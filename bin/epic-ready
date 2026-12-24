@@ -69,9 +69,10 @@ def fetch_epic_branch_from_origin(branch):
     such branch, or no origin remote at all each stand, so the caller compares
     the two tips as they stand. Origin that could not be fetched does not stand,
     and no remote-tracking tip left behind by an earlier fetch may then be
-    compared as if it were fresh. This is the one fetch this check and
-    factory-epic-review's epic-target node share, so the two cannot disagree
-    about it (fac-as77.75.2).
+    compared as if it were fresh. This is the one fetch this check,
+    factory-epic-review's epic-target node and factory-resolver's
+    resolver-target node share, so the three cannot disagree about it
+    (fac-as77.75.2).
     """
     try:
         done = subprocess.run(

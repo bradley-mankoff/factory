@@ -71,6 +71,49 @@ pi's; Flows `flows/task`: `closing-account`.
       $bead.output
 ```
 
+### The resolver agent (`resolve`)
+
+In `factory-resolver`, where an approved Epic's squash no longer applies to its destination because work
+landed there meanwhile changed the same lines. `resolve` merges the destination commit `resolver-target`
+names into this Run's branch — the Run stands on its own branch at the Epic head — resolving every clash
+so both sides' work stands, and commits the resolution there. It pushes nothing and moves no named branch:
+nothing reaches another branch until `approve-epic`, after the full check and the review below. When
+keeping both sides is impossible because the two changes want opposite behaviour, it aborts the merge,
+commits nothing, and answers `opposite`, with its `question` worded as what the person would notice under
+each side for the one decision Ask the `opposite` node puts on the Epic — unless the Epic already carries
+the person's answered Ask on that clash, which it follows instead of asking a second time: `factory land`
+run again after the answer starts a fresh resolver, which resolves the clash the way the person
+answered. Its structured answer gates every later node: the full check, the review and the approval
+run only on `resolved`. Prompt `resolve`
+(`prompts/resolve.md`); role `@work`; tools: all of pi's; no Flows file. It depends on `resolver-target`,
+whose output names the Epic branch, its head, the destination branch and the commit to merge, and it
+splices in the Bead from `bead`.
+
+```yaml
+  - id: resolve
+    depends_on: [resolver-target]
+    context: fresh
+    model: ["@work", medium]
+    idle_timeout: 300000
+    prompt: |
+      $prompts.output.resolve
+
+      This Run stands on its own branch at the Epic branch head named below. Merge
+      the base commit named below into this branch and commit the resolution here;
+      push nothing and move no named branch.
+
+      $resolver-target.output
+
+      $bead.output
+    output_format:
+      type: object
+      properties:
+        outcome: {type: string}
+        question: {type: string}
+        summary: {type: string}
+      required: [outcome, question, summary]
+```
+
 ### The spec review agent (`spec`)
 
 Reads the diff and judges only whether it does what the Bead and its Epic's Spec asked, no less and
@@ -119,6 +162,74 @@ Chain, `chain/standards-review`); tools: all of pi's; no Flows file; the same ve
 
       $bead.output
     output_format: {type: object, properties: {approved: {type: boolean}, feedback: {type: string}}, required: [approved, feedback]}
+```
+
+### The resolution review agent (`review`)
+
+`factory-resolver`'s spec review. It reads only the resolution — the commits this Run's branch gained over
+the Epic branch head `resolver-target` named — against both sides' Specs: the Epic's own Spec, and the
+Specs of the Epics whose work stands in the base commit past the Epic head. It does not review the Epic
+again, and it does not review the destination's work; the Epic as a whole was reviewed before it was
+approved. It approves only when the resolution keeps each side's behaviour where the two can stand
+together, drops no side's work silently, and changes nothing the clash did not require; a resolution
+that picks a side where the two changes want opposite behaviour withholds on that point, unless the
+person's answered Ask on the Epic already chose that side, which the person settled themselves. Prompt
+`review_spec` (`prompts/review_spec.md`), the same prompt the spec review above splices in; role
+`@spec-review`, whose Chain is its own; tools: read and bash; no Flows file; the same verdict
+`output_format` as `spec`. It runs only on a `resolved` outcome, after the full check and the code map,
+and `approve-epic` and `review-withheld` read its answer.
+
+```yaml
+  - id: review
+    depends_on: [checks, resolver-target, code-map]
+    when: "$resolve.output.outcome == 'resolved'"
+    context: fresh
+    model: ["@spec-review", large]
+    idle_timeout: 300000
+    allowed_tools: [read, bash]
+    prompt: |
+      $prompts.output.review_spec
+
+      This Run settles one clash between an approved Epic and the latest work on its
+      destination. It does not review the Epic again, and it does not review the
+      destination's work: read only the resolution — the commits this branch gained
+      over the Epic branch head named below — against both sides' Specs. The Bead
+      below is the Epic itself, so its own description is the Epic's Spec.
+      The destination side's Specs are the Specs of the Epics whose commits stand in
+      the base commit past the Epic head (`git log --oneline <epic head>..<base
+      commit>` names each landed Epic in its subjects; read each one's Spec the same
+      way). Approve only when the resolution keeps each side's behaviour where the
+      two can stand together, drops no side's work silently, and changes nothing the
+      clash did not require. Where the two changes want opposite behaviour, the
+      resolver has already asked the person instead of resolving, so a resolution
+      that picks a side there withholds — unless the person's answered Ask on the
+      Epic already chose that side: a resolution that follows the answer the
+      person gave approves on that point, because the person settled that clash
+      themselves.
+
+      The Epic branch, its head, the base branch and the base commit are:
+
+      $resolver-target.output
+
+      The resolution is the diff from the Epic branch head to this branch's HEAD, and
+      the merged tree it makes with the base commit is the diff from the base commit
+      to HEAD; the commits are `git log --oneline` over those spans. This Run stands
+      on its own branch at the resolved head, so the tree in this folder is the
+      merged tree the landing will check.
+
+      $bead.output
+
+      $checks.output
+
+      The checks output above shows only the check's last forty lines: its whole output is
+      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
+      when a failing test you need to name is not in the lines shown.
+    output_format:
+      type: object
+      properties:
+        approved: {type: boolean}
+        feedback: {type: string}
+      required: [approved, feedback]
 ```
 
 ### The demo agent (`demo`)
@@ -513,14 +624,135 @@ what it holds, which the gate quotes.
     bash: 'FULL_CHECK_NODE=land-hold "$HOME/.local/share/factory/bin/land" --hold'
 ```
 
+### The resolver's target and endings (`resolver-target`, `opposite`, `review-withheld`)
+
+`factory-resolver` starts from an Epic branch with its destination as base, the way `factory-epic-review`
+starts from its Epic (the Epic nodes below). `resolver-target` resolves the Epic branch from its
+`epic-branch:` label, fetches it from origin through `bin/epic-branch-fetch`, and takes origin's tip as
+the Epic head, the base branch the Run was started with (`$BASE_BRANCH` from `--base`) and that base's
+origin tip as the base commit — the destination commit the resolver agent merges. A repo with no origin
+fails the node before any agent runs: the approval node puts the resolution on the Epic branch on origin,
+so there is nowhere for it to put one. The head it took must also still carry the epic review's approval
+for this base, both labels naming it and the approval unused, or the node refuses it in one plain sentence
+saying a fresh epic review is needed, commented on the Epic in the same words — a commit pushed to the
+Epic branch after that approval carries neither label, and no review has read the resolution built on it.
+It writes the Epic branch, the base branch, the
+Epic head and the base commit to the Run's artifacts (`resolver-epic-branch`, `resolver-epic-target`,
+`resolver-epic-head`, `resolver-base-commit`) for every later node, and prints all of it for the resolver
+and review agents. Origin that could not be fetched fails the node before any agent runs, with one plain
+sentence commented on the Epic in the same words; a branch this repo cannot name likewise fails the node.
+Unlike `epic-target` below, it joins nothing and moves no worktree: the Run already stands on its own
+branch at the Epic head `factory land` started it from, and the resolver agent merges the base commit
+there.
+
+```yaml
+  - id: resolver-target
+    depends_on: [bead]
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      epic_branch=$(bd label list "$epic_id" --json 2>/dev/null | sed -n 's/.*"epic-branch:\([^",]*\)".*/\1/p' | head -1)
+      [ -n "$epic_branch" ] || { echo "factory-resolver: $epic_id names no Epic branch, so there is no clash to settle" >&2; exit 1; }
+      base_branch=${BASE_BRANCH:-main}
+      if ! git remote get-url origin >/dev/null 2>&1; then
+        no_origin_sentence="This repo has no origin, so the clash on Epic branch $epic_branch cannot be settled by factory-resolver, which puts its resolution on that branch on origin."
+        bd comments add "$epic_id" "$no_origin_sentence" || true
+        echo "factory-resolver: $no_origin_sentence" >&2
+        exit 1
+      fi
+      if ! "$HOME/.local/share/factory/bin/epic-branch-fetch" "$epic_branch"; then
+        fetch_sentence="Origin could not be fetched, so Epic branch $epic_branch could not be read before the clash can be settled."
+        bd comments add "$epic_id" "$fetch_sentence" || true
+        echo "factory-resolver: $fetch_sentence" >&2
+        exit 1
+      fi
+      if ! git fetch -q origin "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" 2>/dev/null; then
+        fetch_sentence="Origin could not be fetched, so $base_branch could not be read before the clash can be settled."
+        bd comments add "$epic_id" "$fetch_sentence" || true
+        echo "factory-resolver: $fetch_sentence" >&2
+        exit 1
+      fi
+      epic_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      base_commit=$(git rev-parse --verify -q "refs/remotes/origin/$base_branch" 2>/dev/null || true)
+      [ -n "$epic_head" ] || { echo "factory-resolver: $epic_id names Epic branch $epic_branch, which this repo cannot name, so there is no clash to settle" >&2; exit 1; }
+      [ -n "$base_commit" ] || { echo "factory-resolver: $epic_id names base branch $base_branch, which this repo cannot name, so there is no clash to settle" >&2; exit 1; }
+      labels=$(bd label list "$epic_id" --json 2>/dev/null || true)
+      if ! printf '%s\n' "$labels" | grep -Fq "\"epic-review-approved:$epic_head\"" || ! printf '%s\n' "$labels" | grep -Fq "\"epic-review-approved-on:$base_branch:$epic_head\""; then
+        unapproved_sentence="The epic review has not approved $epic_id's head $epic_head against $base_branch, so a fresh epic review is needed before the clash can be settled."
+        bd comments add "$epic_id" "$unapproved_sentence" || true
+        echo "factory-resolver: $unapproved_sentence" >&2
+        exit 1
+      fi
+      if printf '%s\n' "$labels" | grep -Fq '"landing-used"'; then
+        used_sentence="The epic review approval of $epic_id's head $epic_head against $base_branch was already used to land, so a fresh epic review is needed before the clash can be settled."
+        bd comments add "$epic_id" "$used_sentence" || true
+        echo "factory-resolver: $used_sentence" >&2
+        exit 1
+      fi
+      printf '%s\n' "$epic_branch" >"$ARTIFACTS_DIR/resolver-epic-branch"
+      printf '%s\n' "$base_branch" >"$ARTIFACTS_DIR/resolver-epic-target"
+      printf '%s\n' "$epic_head" >"$ARTIFACTS_DIR/resolver-epic-head"
+      printf '%s\n' "$base_commit" >"$ARTIFACTS_DIR/resolver-base-commit"
+      printf 'Epic: %s\nEpic branch: %s\nEpic branch head: %s\nBase branch: %s\nBase commit: %s\n' "$epic_id" "$epic_branch" "$epic_head" "$base_branch" "$base_commit"
+```
+
+`opposite` is the resolver's opposite ending. It runs only when `resolve` answered `opposite`: it puts
+the one decision Ask on the Epic, in the words `resolve` wrote and worded as what the person would notice
+under each side, from the main checkout the way a Manager puts one in, and lands nothing — the merge was
+aborted and committed nowhere, so the Epic branch and the destination stand as they were. It takes the
+question as `question=$resolve.output.question`, unquoted and with no heredoc: Archon already shell-quotes
+an AI node's output in a shell node, so a question spliced inside a quoted heredoc would keep Archon's
+quotes and escaped apostrophes as text, and the person would read the Ask garbled. It writes the
+`resolver-ending` note only after the Ask stands, and `bin/finish` reports that ending.
+
+```yaml
+  - id: opposite
+    depends_on: [resolve]
+    when: "$resolve.output.outcome == 'opposite'"
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      question=$resolve.output.question
+      main_checkout=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+      [ -n "$main_checkout" ] || { echo "factory-resolver: the main checkout could not be found, so no decision Ask was put on $epic_id" >&2; exit 1; }
+      (cd "$main_checkout" && "$HOME/.local/share/factory/bin/factory" ask "$epic_id" decision "$question") || exit $?
+      printf 'put one decision Ask on Bead %s and landed nothing, with the Epic branch and %s as they were; the Ask words what each side would change for the person\n' "$epic_id" "$(cat "$ARTIFACTS_DIR/resolver-epic-target")" >"$ARTIFACTS_DIR/resolver-ending"
+```
+
+`review-withheld` is the resolver's withheld ending. It runs only when `review` withheld approval: it
+takes its feedback as `feedback=$review.output.feedback`, unquoted, for the reason `opposite` gives, and
+comments the findings on the Epic, where the Epic's Project Manager reads them, and writes the
+`resolver-ending` note only after the comment lands, since the Notice points at those findings. No branch
+has moved: the resolution stands only on this Run's branch, which lands nothing. A resolver that fails any
+other way before `approve-epic` puts the resolution on the Epic branch — a failed full check on the merged
+tree is the one a resolution can reach — likewise moves no branch, because nothing is pushed until
+`approve-epic`, after the review, and `bin/finish` sends that Notice to the Epic's Project Manager, which
+names the Run and the ending: only some failures also leave a comment on the Epic (these findings, an
+origin that could not be fetched, a head the epic review has not approved), so the Notice, not the Epic,
+is the record a failure is read from. The one exception to no branch moving is a failure after
+`approve-epic` has put the resolution on the Epic branch — its own fast-forward of the Epic Manager's
+worktree, or the `land-epic` landing step after it — which leaves the Epic branch and the approval at the
+resolved head, with the destination unmoved.
+
+```yaml
+  - id: review-withheld
+    depends_on: [review]
+    when: "$review.output.approved == false"
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      feedback=$review.output.feedback
+      bd comments add "$epic_id" "Resolution review withheld approval in Run $WORKFLOW_ID; nothing was landed and both branches stand as they were:
+      $feedback
+      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
+      printf 'ended at the resolution review, which withheld approval, so nothing was landed and both branches stand as they were; the findings are on Bead %s\n' "$epic_id" >"$ARTIFACTS_DIR/resolver-ending"
+```
+
 ### The Epic's target, approval, verdict, restore and landing (`epic-target`, `approve-epic`, `restore-worktree`, `record-verdict`, `land-epic`)
 
 `factory-epic-review` takes an Epic id, because the Run reviews a whole Epic branch, not one Bead's
 commits on a branch of its own. `epic-target` resolves the Epic branch from its `epic-branch:` label,
 fetches that branch from origin through `bin/epic-branch-fetch`, the one fetch `bin/epic-ready`
-also makes, and takes origin's tip as the Epic head, the base branch the Run
-was started with (`$BASE_BRANCH` from `--base`) and that base's commit (origin's tip where the repo
-has an origin, so a stale local branch is never joined by mistake), then joins the base commit
+and `factory-resolver`'s `resolver-target` node also make, and takes origin's tip as the Epic head, the
+base branch the Run was started with (`$BASE_BRANCH` from `--base`) and that base's commit (origin's tip
+where the repo has an origin, so a stale local branch is never joined by mistake), then joins the base commit
 and the Epic head with `git merge-tree --write-tree`, makes a local commit of the joined tree
 that no branch names, and stands the Run's worktree on it detached, so the checks and both
 reviews judge the tree the Epic makes once joined with its base; the join itself moves no branch

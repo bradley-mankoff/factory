@@ -171,7 +171,13 @@ moves and leaving the approval unused, a branch the recorded approval did not co
 against, a head the approval did not review, and a branch the Profile protects. The epic
 review's own landing passes the base it judged as --onto, so a review started with --base
 main lands on main, while `factory land <epic id>` with no destination lands on the
-project's landing branch, for a landing run by hand. It also lands nothing while an open Ask
+project's landing branch, for a landing run by hand. When the landing does not apply
+cleanly to the destination's latest tip, `factory land` starts the factory-resolver
+Workflow on the Epic branch against that destination instead of failing, leaving the
+approval unused and the Epic open, and its last line says so for the Notice the epic
+review composes; the resolver merges that tip into the Epic branch, settles the clash
+and, on approval, moves the approval to the resolved head and lands the Epic through
+`factory land` again (fac-as77.92.2). It also lands nothing while an open Ask
 waits on the Epic or any Bead under it, naming each such Bead and its Ask kind and leaving the approval
 unused, so the Manager settles the question first. Before any git command moves a branch it
 runs bin/epic-ready, the check an Epic Manager runs before its ready-to-land Notice, and
@@ -4893,6 +4899,10 @@ def epic_branch_of(bead):
     return None
 
 
+# The status bin/land's refuse_clash exits with: the Run's commits do not apply cleanly.
+LAND_CLASH_STATUS = 76
+
+
 def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     """Lands the worktree's branch on the base through bin/land, the project's way.
 
@@ -4913,10 +4923,12 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     ends — except that a refused landing which
     left a squash check's whole output there keeps that folder standing, at the
     path the refusal names, for the caller to read the failure from. This returns
-    (True, that line, left_steps) — the merged pull request or the squash, and the
+    (True, that line, left_steps, False) — the merged pull request or the squash, and the
     steps bin/land itself left after the landing (the merged branch left on origin
     when deleting it was refused, in bin/land's own sentence with git's reason) —
-    or (False, '', []) when bin/land refused. Its output is passed through to this
+    or (False, '', [], clashed) when bin/land refused, clashed being True only when
+    it exited LAND_CLASH_STATUS, its commits not applying cleanly to the base, so a
+    caller can tell that from any other refusal (fac-as77.92.2). Its output is passed through to this
     command's own, so a caller reads the landing as bin/land told it.
     The note is the wording a Run's Bead record and an
     Epic's close reason share, read from the place bin/land writes it for a
@@ -5002,12 +5014,12 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
                 left_steps.append(sentence[:1].lower() + sentence[1:])
         if done.returncode != 0:
             refused = True
-            return False, "", []
+            return False, "", [], done.returncode == LAND_CLASH_STATUS
         try:
             with open(os.path.join(landing_artifacts_dir, "landing")) as note:
-                return True, note.read().strip(), left_steps
+                return True, note.read().strip(), left_steps, False
         except OSError:
-            return True, "", left_steps
+            return True, "", left_steps, False
     finally:
         # A folder of this command's own goes away with the landing, unless the
         # landing was refused and a squash check's whole output stands in it: the
@@ -5017,6 +5029,39 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
             refused and os.path.isfile(os.path.join(landing_artifacts_dir, "squash-check-output"))
         ):
             shutil.rmtree(landing_artifacts_dir, ignore_errors=True)
+
+
+def run_message(pane, bead_id):
+    """The Run message naming a Manager pane before a Bead, or the Bead alone where no pane is named."""
+    return f"{pane} \u00b7 {bead_id}" if pane else bead_id
+
+
+def start_resolver(main, epic, branch, target, pane):
+    """Starts the factory-resolver Workflow on an Epic whose landing did not apply.
+
+    The resolver merges the destination's latest tip into the Epic branch, resolves
+    the clash and, on its review's approval, moves the Epic's approval to the resolved
+    head and lands the Epic through this command again (fac-as77.92.2). It starts from
+    the Epic branch against the destination it could not apply to, named the way an
+    epic review starts, with the Epic Manager's pane and the Epic id as the Run's
+    message, so bin/finish can compose its Notice. True only when Archon accepted the
+    start or queued it; a start Archon refuses, or no Archon to ask, is False, and the
+    caller reports the landing's own refusal instead of a start that never happened.
+    """
+    archon = find_archon()
+    if not archon:
+        return False
+    message = run_message(pane, epic)
+    try:
+        done = subprocess.run(
+            [archon, "workflow", "run", "factory-resolver", "--from", branch, "--base", target, "--detach", message],
+            cwd=main,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return False
+    return done.returncode == 0
 
 
 def find_herdr():
@@ -5295,10 +5340,28 @@ def land_epic(epic, onto=None):
     # The Run message bin/land reads the Bead from names the Epic Manager's pane before
     # the Epic; where bin/pm-pane names no pane it is the Epic alone.
     epic_manager_pane = epic_pane_name(main, epic)
-    landed, landing_note, land_left_steps = run_bin_land(
-        worktree, target, f"{epic_manager_pane} \u00b7 {epic}" if epic_manager_pane else epic, main, title=landing_title
+    landed, landing_note, land_left_steps, land_clashed = run_bin_land(
+        worktree, target, run_message(epic_manager_pane, epic), main, title=landing_title
     )
     if not landed:
+        # A landing that does not apply cleanly to the destination's latest tip — the
+        # squash landing's refusal, or the pull-request landing's same one for the
+        # merge it tests before pushing or again after GitHub refuses it — is a
+        # clash for the resolver agent, not a landing that failed: the resolver merges
+        # that tip into the Epic branch and settles it, so no Epic Manager stops and no
+        # person merges by hand. The approval stands unused and the Epic stays open
+        # here; the resolver's approval moves it to the resolved head when it lands
+        # the Epic through this command again (fac-as77.92.2). A start Archon refused
+        # falls through to the landing's own refusal below.
+        if land_clashed and start_resolver(
+            main, epic, branch, target, epic_manager_pane
+        ):
+            print(
+                f"factory: {epic}'s branch onto {target} did not apply cleanly, so factory land started "
+                f"the factory-resolver Workflow on {branch} against {target}; the Epic stays open with "
+                "its approval unused, and nothing was landed"
+            )
+            return
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so every step below runs even when an earlier one fails: a
     # failure is named in the last line as a step left for the Manager that started the review, and never
@@ -5457,8 +5520,8 @@ def land_promote():
     try:
         # The root Bead names the landing in its pull request or commit, as an Epic does.
         pm_pane = pane_named_by_pm_pane(main)
-        landed, landing_note, land_left_steps = run_bin_land(
-            worktree, "main", f"{pm_pane} \u00b7 {root_id}" if pm_pane else root_id, main, ("--keep-branch",)
+        landed, landing_note, land_left_steps, _land_clashed = run_bin_land(
+            worktree, "main", run_message(pm_pane, root_id), main, ("--keep-branch",)
         )
     finally:
         if made_here:

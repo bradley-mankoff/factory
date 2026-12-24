@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -92,6 +92,8 @@ type Mac = {
 	clearWaitingExtras: () => void;
 	approveEpicReview: (head?: string, base?: string) => void;
 	herdrCalls: () => Array<string>;
+	/** The calls the stand-in archon received, one per line as it was handed them. */
+	archonCalls: () => Array<string>;
 	bead: (id: string) => ShownBead;
 	/** The comments bd holds on a Bead, as texts. */
 	comments: (id: string) => Array<string>;
@@ -324,7 +326,7 @@ exit 0
 		);
 	}
 
-	writeFileSync(join(bin, "archon"), `#!/bin/sh\nif [ "$1 $2" = "workflow attention" ] && [ "$3" = "--json" ]; then printf '{"items":[]}\\n'; exit 0; fi\nprintf '{"ok":false}\\n'\nexit 1\n`, { mode: 0o755 });
+	writeFileSync(join(bin, "archon"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$ARCHON_LOG"\nif [ "$1 $2" = "workflow attention" ] && [ "$3" = "--json" ]; then printf '{"items":[]}\\n'; exit 0; fi\nif [ "$1 $2" = "workflow run" ]; then printf 'started\\n'; exit 0; fi\nprintf '{"ok":false}\\n'\nexit 1\n`, { mode: 0o755 });
 
 	// GitHub, at the edge, for a pull-request landing: it records each call, opens one
 	// pull request naming the branch and base it was given, answers its head from the
@@ -445,6 +447,7 @@ if (args[1] === "create") {
 		SHELL: join(bin, "login-shell"),
 		BD_STATE: stateFile,
 		HERDR_LOG: herdrLog,
+		ARCHON_LOG: join(dir, "archon.log"),
 		FACTORY_PM_AGENT: "pm-repo",
 		FACTORY_CHECK: "true",
 		GH_LOG: join(dir, "gh.log"),
@@ -562,6 +565,9 @@ if (args[1] === "create") {
 		});
 	};
 
+	const archonCalls = (): Array<string> =>
+		(existsSync(join(dir, "archon.log")) ? readFileSync(join(dir, "archon.log"), "utf8") : "").split("\n").filter(Boolean);
+
 	const herdrCalls = (): Array<string> =>
 		(existsSync(herdrLog) ? readFileSync(herdrLog, "utf8") : "").split("\n").filter(Boolean);
 
@@ -580,7 +586,7 @@ if (args[1] === "create") {
 	const notice = (pane: string): string => noticesFileText(`${pane}.md`);
 	const accumulated = (): string => noticesFileText("gm.accumulated");
 
-	return { dir, home, repo, remote, epicWorktree, herdrLog, run, approveEpicReview, herdrCalls, bead, ghCalls, notice, accumulated, comments, closeBead, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, };
+	return { dir, home, repo, remote, epicWorktree, herdrLog, run, approveEpicReview, herdrCalls, archonCalls, bead, ghCalls, notice, accumulated, comments, closeBead, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, };
 };
 
 /** Puts the landing Ask and takes the Human's answer, the way a PM and the Human do. */
@@ -2963,6 +2969,575 @@ void test("factory acted refuses a pending-empty Bead with no genuine acted-on c
 		assert.deepEqual(mac.comments(bead), before, "nothing was written");
 		assert.ok(mac.bead(bead).labels.includes("answered"), "the answered label stands");
 		assert.equal(mac.bead(bead).status, "open", "--close did not close the Bead");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** A clash on develop: the same file added on both sides with other content. */
+const clashOnDevelop = (mac: Mac): void => {
+	const writer = concurrentWriter(mac, "develop");
+	writeFileSync(join(writer, "epic.txt"), "another Epic's work on develop\n");
+	git(writer, "add", "epic.txt");
+	git(writer, "commit", "-qm", "destination work");
+	git(writer, "push", "-q", "origin", "develop");
+};
+
+/** Lands the approved Epic into the clash, and checks the resolver started and nothing else moved. */
+const assertLandingStartsResolver = (mac: Mac): void => {
+	mac.approveEpicReview();
+	const approvedHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+	const developBefore = ref(mac, "develop");
+	const epicBranchBefore = ref(mac, epicBranch);
+
+	const result = mac.run(["land", epic]);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const line = lastLandingLine(result.stdout);
+	assert.match(line, /started the factory-resolver Workflow/, "the last line the epic review keeps for its Notice says the resolver started");
+	assert.match(line, /against develop/, "the last line names the destination");
+	assert.match(line, /nothing was landed/, "the last line says nothing landed yet");
+
+	const starts = mac.archonCalls().filter((call) => call.startsWith("workflow run factory-resolver"));
+	assert.equal(starts.length, 1, "one resolver Run was started");
+	assert.match(starts[0], new RegExp(`--from ${epicBranch} --base develop`), "the resolver starts from the Epic branch against the destination");
+	assert.ok(starts[0].endsWith(`· ${epic}`), "the resolver's message names the Epic for bin/finish");
+
+	assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+	assert.equal(ref(mac, epicBranch), epicBranchBefore, "the Epic branch did not move");
+	assert.ok(mac.bead(epic).labels.includes(`epic-review-approved:${approvedHead}`), "the approval still stands, unused");
+	assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval was not spent");
+	assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+};
+
+void test("factory land starts the resolver when the Epic's squash does not apply cleanly, says so in its last line, and leaves the approval unused and both branches unmoved", () => {
+	const mac = makeMac();
+
+	try {
+		// The destination side of the clash: another Epic landed on develop first,
+		// adding the same file the Epic branch adds, with other content.
+		clashOnDevelop(mac);
+
+		assertLandingStartsResolver(mac);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land starts the resolver where the Epic lands by pull request when its branch would clash with the destination, opens no pull request, and leaves the approval unused and both branches unmoved", () => {
+	const mac = makeMac({ pullRequest: true });
+
+	try {
+		// The destination side of the clash: another Epic landed on develop first,
+		// adding the same file the Epic branch adds, with other content.
+		clashOnDevelop(mac);
+
+		assertLandingStartsResolver(mac);
+		assert.doesNotMatch(mac.ghCalls(), /pr create/, "no pull request was opened for a branch that does not apply cleanly");
+		assert.doesNotMatch(mac.ghCalls(), /pr merge/, "nothing was merged");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land starts no resolver when the squash check fails, even when the check's own output speaks of commits that do not apply cleanly", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const developBefore = ref(mac, "develop");
+
+		// A project whose own tests print the landing's clash words, as this repo's do.
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: "echo \"the Run's commits do not apply cleanly to develop\"; false" } });
+
+		assert.notEqual(result.status, 0, "a failed check is a failed landing");
+		assert.equal(mac.archonCalls().filter((call) => call.startsWith("workflow run factory-resolver")).length, 0, "no resolver Run was started");
+		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** One shell node of factory-resolver, as lines, read out of its YAML the way tests/epic-review.test.ts reads factory-epic-review's. */
+const resolverNodeBlock = (id: string): string => {
+	const lines = readFileSync(join(root, "workflows", "factory", "factory-resolver", "factory-resolver.yaml"), "utf8").split("\n");
+	const start = lines.indexOf(`  - id: ${id}`);
+	assert.ok(start >= 0, `factory-resolver has a ${id} node`);
+	let keyLine = start + 1;
+
+	while (keyLine < lines.length && !lines[keyLine].startsWith("  - id: ") && !lines[keyLine].startsWith("    bash:")) {keyLine++;}
+
+	assert.ok(lines[keyLine]?.startsWith("    bash:"), `factory-resolver's ${id} node carries a bash block`);
+	assert.equal(lines[keyLine].slice("    bash:".length).trim(), "|", `factory-resolver's ${id} node is a bash block this test can read`);
+	const body: Array<string> = [];
+
+	for (const line of lines.slice(keyLine + 1)) {
+		if (line.trim() !== "" && !line.startsWith("      ")) {break;}
+
+		body.push(line.slice(6));
+	}
+
+	return body.join("\n");
+};
+
+/** Links the real Factory helpers the resolver's shell nodes call by their installed path into a test Mac's home, as install does. */
+const linkFactoryBin = (mac: Mac): void => {
+	const factoryBin = join(mac.home, ".local", "share", "factory", "bin");
+	mkdirSync(factoryBin, { recursive: true });
+
+	for (const name of ["bead", "epic-branch-fetch", "factory", "full-check", "full-check-record"]) {
+		symlinkSync(join(root, "bin", name), join(factoryBin, name));
+	}
+};
+
+/**
+ * Runs one factory-resolver shell node the way Archon does, in the given worktree:
+ * the Run's environment, with the stand-in bd and archon first on PATH. A splice a
+ * node takes from an AI node's output is handed in as `splice`: Archon shell-quotes
+ * an AI node's output in a shell node, so the value is handed in single-quoted the
+ * same way, standing in for Archon's own splicing at that edge.
+ */
+const runResolverNode = (
+	mac: Mac,
+	worktree: string,
+	artifacts: string,
+	id: string,
+	options: { env?: Record<string, string>; splice?: Record<string, string> } = {},
+): { status: number | null; stdout: string; stderr: string } => {
+	let body = resolverNodeBlock(id);
+
+	for (const [token, value] of Object.entries(options.splice ?? {})) {
+		body = body.replaceAll(token, `'${value.replaceAll("'", String.raw`'\''`)}'`);
+	}
+
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		HOME: mac.home,
+		PATH: `${join(mac.dir, "bin")}:${process.env.PATH ?? ""}`,
+		BD_STATE: join(mac.dir, "beads.json"),
+		ARCHON_LOG: join(mac.dir, "archon.log"),
+		HERDR_LOG: join(mac.dir, "herdr.log"),
+		ARTIFACTS_DIR: artifacts,
+		WORKFLOW_ID: "resolver-run-1",
+		ARGUMENTS: `pm-repo · ${epic}`,
+		BASE_BRANCH: "develop",
+		FACTORY_CHECK: "true",
+		...options.env,
+	};
+
+	delete env.INPUTS_CHECK_COMMAND;
+	delete env.ADOPTED_RUN_DIR;
+
+	return spawnSync("bash", ["-c", body], { cwd: worktree, encoding: "utf8", env });
+};
+
+/**
+ * A resolver Run as it stands before its first node: the Factory's helpers installed, an
+ * artifacts folder, and a linked worktree on its own branch at the Epic head, as Archon
+ * starts it with --from.
+ */
+const startResolverRun = (mac: Mac) => {
+	linkFactoryBin(mac);
+	const artifacts = join(mac.dir, "resolver-artifacts");
+	mkdirSync(artifacts, { recursive: true });
+	const worktree = join(mac.dir, "resolver-worktree");
+	execFileSync("git", ["-C", mac.repo, "worktree", "add", "-q", "-b", "resolver-run", worktree, epicBranch]);
+
+	return { artifacts, worktree };
+};
+
+/** The stub resolver agent's merge: merge origin's develop, settle epic.txt keeping both sides, commit. */
+const stubResolveMerge = (worktree: string): string => {
+	git(worktree, "fetch", "-q", "origin", "develop");
+	const merged = spawnSync("git", ["-C", worktree, "merge", "--no-commit", "refs/remotes/origin/develop"], { encoding: "utf8" });
+	assert.notEqual(merged.status, 0, "the stub merge meets the clash it settles");
+	writeFileSync(join(worktree, "epic.txt"), "the Epic's work\nanother Epic's work on develop\n");
+	git(worktree, "add", "epic.txt");
+	git(worktree, "commit", "-qm", `settled the clash with develop on ${epic}`);
+
+	return git(worktree, "rev-parse", "HEAD");
+};
+
+void test("a stub resolver Run settles the clash, moves the approval to the resolved head and lands the Epic through factory land, end to end against a bare remote", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		const developTip = ref(mac, "develop");
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		const target = runResolverNode(mac, worktree, artifacts, "resolver-target");
+		assert.equal(target.status, 0, target.stderr);
+		assert.equal(readFileSync(join(artifacts, "resolver-epic-head"), "utf8").trim(), oldHead, "the target read the Epic head the approval names");
+		assert.equal(readFileSync(join(artifacts, "resolver-base-commit"), "utf8").trim(), developTip, "the target read the destination's latest tip");
+
+		const resolvedHead = stubResolveMerge(worktree);
+
+		const checks = runResolverNode(mac, worktree, artifacts, "checks");
+		assert.equal(checks.status, 0, checks.stderr);
+
+		const approved = runResolverNode(mac, worktree, artifacts, "approve-epic");
+		assert.equal(approved.status, 0, approved.stderr);
+		assert.equal(ref(mac, epicBranch), resolvedHead, "the resolution stands on the Epic branch on the remote");
+		assert.equal(git(mac.epicWorktree, "rev-parse", "HEAD"), resolvedHead, "the Epic Manager's worktree fast-forwarded to the resolved head");
+		let labels = mac.bead(epic).labels;
+		assert.ok(labels.includes(`epic-review-approved:${resolvedHead}`), "the approval moved to the resolved head");
+		assert.ok(!labels.includes(`epic-review-approved:${oldHead}`), "no approval of the old head stands");
+
+		const landed = runResolverNode(mac, worktree, artifacts, "land-epic");
+		assert.equal(landed.status, 0, landed.stderr);
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\nanother Epic's work on develop\n", "develop carries the resolution");
+		assert.equal(mac.bead(epic).status, "closed", "the landing closed the Epic");
+		labels = mac.bead(epic).labels;
+		assert.ok(labels.includes("landing-used"), "the moved approval was spent by the landing");
+		assert.match(readFileSync(join(artifacts, "landing"), "utf8"), /^landed fac-9 on develop/, "the landing note is factory land's last line, for bin/finish");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a stub resolver Run settles the clash and the resolved head lands by pull request where the project lands that way, end to end against a bare remote", () => {
+	const mac = makeMac({ pullRequest: true });
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		// The stand-in gh at the edge, with the folders it records its pull request in:
+		// the resolver nodes run with this Mac's stand-ins first on PATH, so the
+		// landing they start opens and merges its pull request through it.
+		const ghEnv = {
+			GH_LOG: join(mac.dir, "gh.log"),
+			GH_OPEN: join(mac.dir, "gh-open"),
+			GH_HEAD: join(mac.dir, "gh-head"),
+			GH_BASE: join(mac.dir, "gh-base"),
+			REMOTE: mac.remote,
+			FACTORY_LAND_HEAD_DELAY: "0",
+		};
+
+		const target = runResolverNode(mac, worktree, artifacts, "resolver-target", { env: ghEnv });
+		assert.equal(target.status, 0, target.stderr);
+
+		const resolvedHead = stubResolveMerge(worktree);
+
+		const checks = runResolverNode(mac, worktree, artifacts, "checks", { env: ghEnv });
+		assert.equal(checks.status, 0, checks.stderr);
+
+		const approved = runResolverNode(mac, worktree, artifacts, "approve-epic", { env: ghEnv });
+		assert.equal(approved.status, 0, approved.stderr);
+		assert.equal(ref(mac, epicBranch), resolvedHead, "the resolution stands on the Epic branch on the remote");
+		let labels = mac.bead(epic).labels;
+		assert.ok(labels.includes(`epic-review-approved:${resolvedHead}`), "the approval moved to the resolved head");
+		assert.ok(!labels.includes(`epic-review-approved:${oldHead}`), "no approval of the old head stands");
+
+		const landed = runResolverNode(mac, worktree, artifacts, "land-epic", { env: ghEnv });
+		assert.equal(landed.status, 0, landed.stderr);
+		assert.match(mac.ghCalls(), /pr create --base develop /, "a pull request into develop is opened for the resolved head");
+		assert.match(mac.ghCalls(), /pr merge --squash --subject Epic fac-9: Build the Epic work, landed by Archon Run resolver-run-1 /, "the resolved head is squash-merged by pull request, titled after the Epic");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\nanother Epic's work on develop\n", "develop carries the resolution");
+		assert.equal(mac.bead(epic).status, "closed", "the landing closed the Epic");
+		labels = mac.bead(epic).labels;
+		assert.ok(labels.includes("landing-used"), "the moved approval was spent by the landing");
+		assert.match(readFileSync(join(artifacts, "landing"), "utf8"), /^landed fac-9 on develop/, "the landing note is factory land's last line, for bin/finish");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a resolver started for an approved Epic head refuses a head pushed after approval that no epic review approved, so no approval moves and nothing lands", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		const developTip = ref(mac, "develop");
+
+		// A commit pushed to the Epic branch after the epic review approved it, while
+		// the resolver Run that factory land started waits to run: no review read it.
+		writeFileSync(join(mac.epicWorktree, "unreviewed.txt"), "never reviewed\n");
+		git(mac.epicWorktree, "add", "unreviewed.txt");
+		git(mac.epicWorktree, "commit", "-qm", "unreviewed work");
+		git(mac.epicWorktree, "push", "-q", "origin", epicBranch);
+		const unreviewedHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		assert.notEqual(unreviewedHead, oldHead, "the pushed commit moved the Epic branch past the approved head");
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		const target = runResolverNode(mac, worktree, artifacts, "resolver-target");
+		assert.notEqual(target.status, 0, "resolver-target refuses a head no epic review approved");
+		assert.match(target.stderr, /has not approved/, "the refusal says the epic review has not approved this head");
+		assert.match(target.stderr, /fresh epic review is needed/, "the refusal says a fresh epic review is needed");
+		assert.ok(!existsSync(join(artifacts, "resolver-epic-head")), "no agent is handed a target to settle");
+
+		const labels = mac.bead(epic).labels;
+		assert.ok(labels.includes(`epic-review-approved:${oldHead}`), "the approval still names the old head");
+		assert.ok(!labels.includes(`epic-review-approved:${unreviewedHead}`), "no approval of the unreviewed head stands");
+		assert.ok(!labels.includes(`epic-review-approved-on:develop:${unreviewedHead}`), "no compared-against approval of the unreviewed head stands");
+		assert.ok(!labels.includes("landing-used"), "the approval was not spent");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+		assert.equal(ref(mac, epicBranch), unreviewedHead, "the Epic branch on the remote did not move");
+		assert.equal(ref(mac, "develop"), developTip, "the destination did not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a resolver started for an approved Epic head refuses when that approval was already used to land, so no second landing is settled", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		const developTip = ref(mac, "develop");
+
+		// The approval was spent by a landing that stood while this resolver waited:
+		// both approval labels still name the head, but one approval lands once.
+		const spent = spawnSync(join(mac.dir, "bin", "bd"), ["label", "add", epic, "landing-used"], {
+			encoding: "utf8",
+			env: { ...process.env, HOME: mac.home, BD_STATE: join(mac.dir, "beads.json") },
+		});
+
+		assert.equal(spent.status, 0, spent.stderr);
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		const target = runResolverNode(mac, worktree, artifacts, "resolver-target");
+		assert.notEqual(target.status, 0, "resolver-target refuses an approval already used to land");
+		assert.match(target.stderr, /already used to land/, "the refusal says the approval was already used");
+		assert.match(target.stderr, /fresh epic review is needed/, "the refusal says a fresh epic review is needed");
+		assert.ok(!existsSync(join(artifacts, "resolver-epic-head")), "no agent is handed a target to settle");
+
+		const labels = mac.bead(epic).labels;
+		assert.ok(labels.includes(`epic-review-approved-on:develop:${oldHead}`), "the approval still names the old head");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+		assert.equal(ref(mac, epicBranch), oldHead, "the Epic branch on the remote did not move");
+		assert.equal(ref(mac, "develop"), developTip, "the destination did not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a resolver whose approval labels cannot be added moves no branch and leaves the approval naming the old head", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		mac.approveEpicReview(oldHead, "develop");
+		const developTip = ref(mac, "develop");
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target").status, 0);
+		const resolvedHead = stubResolveMerge(worktree);
+		assert.equal(runResolverNode(mac, worktree, artifacts, "checks").status, 0);
+
+		// The second approval label cannot be added (fac-as77.92.2 review): the
+		// label the node added first comes back off, and nothing has been pushed yet.
+		const approved = runResolverNode(mac, worktree, artifacts, "approve-epic", {
+			env: { BD_FAIL_LABEL: `epic-review-approved-on:develop:${resolvedHead}` },
+		});
+
+		assert.notEqual(approved.status, 0, "approve-epic fails when an approval label cannot be added");
+		assert.equal(ref(mac, epicBranch), oldHead, "the Epic branch on the remote did not move");
+		assert.equal(ref(mac, "develop"), developTip, "the destination did not move");
+		assert.equal(git(mac.epicWorktree, "rev-parse", "HEAD"), oldHead, "the Epic Manager's worktree still stands at the approved head");
+		const labels = mac.bead(epic).labels;
+		assert.ok(labels.includes(`epic-review-approved:${oldHead}`), "the approval still names the old head");
+		assert.ok(labels.includes(`epic-review-approved-on:develop:${oldHead}`), "the approval's compared-against label still names the old head");
+		assert.ok(!labels.includes(`epic-review-approved:${resolvedHead}`), "no approval of the resolved head stands");
+		assert.ok(!labels.includes(`epic-review-approved-on:develop:${resolvedHead}`), "no compared-against approval of the resolved head stands");
+		assert.ok(!labels.includes("landing-used"), "the approval was not spent");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a resolver whose push of the resolved head is refused leaves the approval naming the old head", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		const developTip = ref(mac, "develop");
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target").status, 0);
+		const resolvedHead = stubResolveMerge(worktree);
+		assert.equal(runResolverNode(mac, worktree, artifacts, "checks").status, 0);
+
+		// The Epic branch moves on origin after the resolver read it, without the
+		// Epic Manager's worktree moving, so the node's lease on the old head
+		// refuses its push: the new approval labels come back off again.
+		writeFileSync(join(mac.epicWorktree, "concurrent.txt"), "concurrent Epic work\n");
+		git(mac.epicWorktree, "add", "concurrent.txt");
+		git(mac.epicWorktree, "commit", "-qm", "concurrent Epic work");
+		git(mac.epicWorktree, "push", "-q", "origin", epicBranch);
+		const concurrentHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		git(mac.epicWorktree, "reset", "-q", "--hard", oldHead);
+
+		const approved = runResolverNode(mac, worktree, artifacts, "approve-epic");
+		assert.notEqual(approved.status, 0, "approve-epic fails when its push is refused");
+		assert.equal(ref(mac, epicBranch), concurrentHead, "the Epic branch on the remote stands where the concurrent work left it");
+		assert.equal(ref(mac, "develop"), developTip, "the destination did not move");
+		assert.equal(git(mac.epicWorktree, "rev-parse", "HEAD"), oldHead, "the Epic Manager's worktree still stands at the approved head");
+		const labels = mac.bead(epic).labels;
+		assert.ok(labels.includes(`epic-review-approved:${oldHead}`), "the approval still names the old head");
+		assert.ok(!labels.includes(`epic-review-approved:${resolvedHead}`), "no approval of the resolved head stands");
+		assert.ok(!labels.includes("landing-used"), "the approval was not spent");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a resolver that fails its full check moves no branch and spends no approval", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		const developBefore = ref(mac, "develop");
+		const epicBranchBefore = ref(mac, epicBranch);
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target").status, 0);
+		stubResolveMerge(worktree);
+
+		// Archon never runs the approval or landing nodes after a failed checks
+		// node; what stands here is what a failed resolver leaves behind.
+		const checks = runResolverNode(mac, worktree, artifacts, "checks", { env: { FACTORY_CHECK: "false" } });
+		assert.notEqual(checks.status, 0, "the full check failed on the merged tree");
+
+		assert.equal(ref(mac, epicBranch), epicBranchBefore, "the Epic branch did not move");
+		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+		assert.equal(git(mac.epicWorktree, "rev-parse", "HEAD"), oldHead, "the Epic Manager's worktree still stands at the approved head");
+		const labels = mac.bead(epic).labels;
+		assert.ok(labels.includes(`epic-review-approved:${oldHead}`), "the approval still names the old head");
+		assert.ok(!labels.includes("landing-used"), "the approval was not spent");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a resolver that judges the two changes opposite puts one decision Ask on the Epic, worded as what each side would change, and lands nothing", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		const developBefore = ref(mac, "develop");
+		const epicBranchBefore = ref(mac, epicBranch);
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target").status, 0);
+		// The stub resolver found the clash, judged it opposite, and aborted its merge.
+		git(worktree, "fetch", "-q", "origin", "develop");
+		const merged = spawnSync("git", ["-C", worktree, "merge", "--no-commit", "refs/remotes/origin/develop"], { encoding: "utf8" });
+		assert.notEqual(merged.status, 0, "the stub merge meets the clash it judges");
+		git(worktree, "merge", "--abort");
+
+		const question = "If the Epic wins, you won't see a prompt when saving. If the destination wins, every save asks first. Which should you see?";
+		const result = runResolverNode(mac, worktree, artifacts, "opposite", { splice: { "$resolve.output.question": question } });
+
+		assert.equal(result.status, 0, result.stderr);
+		const asks = mac.comments(epic).filter((comment) => comment.startsWith("Ask: "));
+		assert.equal(asks.length, 1, "exactly one Ask stands on the Epic");
+		assert.match(asks[0], /^Ask: decision$/m, "the Ask is a decision Ask");
+		assert.equal(asks[0].split("\n").at(-1), `Question: ${question}`, "the Ask holds the resolver's question exactly as worded, apostrophe and all");
+		assert.ok(mac.bead(epic).labels.includes("waiting-on-human"), "the Epic waits on the Human");
+		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /put one decision Ask/, "the ending note bin/finish reports");
+
+		assert.equal(ref(mac, epicBranch), epicBranchBefore, "the Epic branch did not move");
+		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval was not spent");
+		assert.ok(mac.bead(epic).labels.includes(`epic-review-approved:${oldHead}`), "the approval still names the old head");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a resolver in a repo with no origin refuses at its target, before any agent runs, instead of settling a clash it could never put on the Epic branch", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		const developTip = ref(mac, "develop");
+
+		// No origin: the destination's clash commit stands on the local develop (in
+		// this fixture it landed through the bare remote), and the bare remote
+		// beside the repo is no longer its origin.
+		git(mac.repo, "fetch", "-q", "origin", "develop");
+		git(mac.repo, "update-ref", "refs/heads/develop", developTip);
+		git(mac.repo, "remote", "remove", "origin");
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		const target = runResolverNode(mac, worktree, artifacts, "resolver-target");
+		assert.notEqual(target.status, 0, "resolver-target refuses a repo with no origin");
+		assert.match(target.stderr, /no origin/, "the refusal says the repo has no origin");
+		assert.ok(!existsSync(join(artifacts, "resolver-epic-head")), "no agent is handed a target to settle");
+
+		const labels = mac.bead(epic).labels;
+		assert.ok(labels.includes(`epic-review-approved:${oldHead}`), "the approval still names the old head");
+		assert.ok(!labels.includes("landing-used"), "the approval was not spent");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+		assert.equal(execFileSync("git", ["-C", mac.repo, "rev-parse", `refs/heads/${epicBranch}`], { encoding: "utf8" }).trim(), oldHead, "the local Epic branch did not move");
+		assert.equal(execFileSync("git", ["-C", mac.repo, "rev-parse", "refs/heads/develop"], { encoding: "utf8" }).trim(), developTip, "the local destination did not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a resolution review that withholds leaves its findings on the Epic and moves no branch", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const developBefore = ref(mac, "develop");
+		const epicBranchBefore = ref(mac, epicBranch);
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target").status, 0);
+		stubResolveMerge(worktree);
+		assert.equal(runResolverNode(mac, worktree, artifacts, "checks").status, 0);
+
+		const feedback = "The resolution drops the destination's prompt on save, which its Spec asks for.";
+
+		const result = runResolverNode(mac, worktree, artifacts, "review-withheld", {
+			splice: { "$review.output.feedback": feedback },
+		});
+
+		assert.equal(result.status, 0, result.stderr);
+		const comments = mac.comments(epic);
+		assert.equal(comments.length, 1, "the withheld findings stand on the Epic");
+		assert.match(comments[0], /Resolution review withheld approval/, "the comment names the withheld resolution review");
+		assert.ok(comments[0].includes(feedback), "the comment holds the review's feedback exactly as worded, apostrophe and all");
+		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /withheld approval/, "the ending note bin/finish reports");
+		assert.equal(ref(mac, epicBranch), epicBranchBefore, "the Epic branch did not move");
+		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

@@ -744,10 +744,11 @@ for (const workflow of ["factory-build", "factory-build-gated"]) {
 }
 
 /**
- * Every step that runs a Run's full check through bin/full-check: the builds' checks (given
- * no scoped check) and recheck, factory-epic-review's checks and recheck, and factory-task's
- * checks. The checks steps of the builds and the Epic review report a failure and still
- * succeed, so the reviews read it; a recheck and factory-task's checks fail their node.
+ * Every step that runs a Run's full check through bin/full-check: the builds' checks
+ * (given no scoped check) and recheck, factory-epic-review's checks and recheck,
+ * factory-task's checks, and factory-resolver's checks. The checks steps of the builds
+ * and the Epic review report a failure and still succeed, so the reviews read it; a
+ * recheck, factory-task's checks and the resolver's checks fail their node.
  */
 const fullCheckOutputSites = [
 	{ workflow: "factory-build", node: "checks", output: "checks-output", nodeFails: false },
@@ -757,6 +758,7 @@ const fullCheckOutputSites = [
 	{ workflow: "factory-epic-review", node: "checks", output: "checks-output", nodeFails: false },
 	{ workflow: "factory-epic-review", node: "recheck", output: "recheck-output", nodeFails: true },
 	{ workflow: "factory-task", node: "checks", output: "checks-output", nodeFails: true },
+	{ workflow: "factory-resolver", node: "checks", output: "checks-output", nodeFails: true },
 ];
 
 for (const site of fullCheckOutputSites) {

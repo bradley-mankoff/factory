@@ -218,6 +218,21 @@ merge)
 		echo 'no pull requests found' >&2
 		exit 1
 	fi
+	# A clash arriving while the merge runs, when a test sets GH_MERGE_CLASH: the base
+	# moves on the remote to a commit adding the Run's file with other content, and
+	# the merge is refused as GitHub refuses a conflicted pull request.
+	if [ -n "\${GH_MERGE_CLASH:-}" ]; then
+		blob=$(printf 'work that arrived while the merge was running\n' | git -C "$REMOTE" hash-object -w --stdin)
+		idx=$(mktemp)
+		GIT_INDEX_FILE=$idx git -C "$REMOTE" read-tree "refs/heads/$BASE_BRANCH"
+		GIT_INDEX_FILE=$idx git -C "$REMOTE" update-index --add --cacheinfo "100644,$blob,squash.txt"
+		tree=$(GIT_INDEX_FILE=$idx git -C "$REMOTE" write-tree)
+		rm -f "$idx"
+		clash=$(git -C "$REMOTE" -c user.name='Factory Test' -c user.email='factory-test@example.invalid' commit-tree "$tree" -p "refs/heads/$BASE_BRANCH" -m 'late destination work')
+		git -C "$REMOTE" update-ref "refs/heads/$BASE_BRANCH" "$clash"
+		echo 'gh: pull request is not mergeable: a conflict is preventing the merge' >&2
+		exit 1
+	fi
 	git -C "$REMOTE" update-ref "refs/heads/$BASE_BRANCH" "$(pr_head)"
 	rm -f "$GH_OPEN" "$GH_HEAD"
 	;;
@@ -1335,6 +1350,26 @@ void test("under the pull-request landing a Run's work lands on main through a p
 		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n");
 		assert.equal(ref(mac, "develop"), before.develop, "develop is untouched");
 		assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/7 into main\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("under the pull-request landing a clash that arrives while GitHub merges is refused in the same words as a clash found first, and nothing merges", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		const result = mac.land([], { GH_MERGE_CLASH: "1" });
+
+		assert.equal(result.status, 76, "the merge is refused with the clash status, so factory land starts the resolver on it");
+		assert.match(result.stderr, /do not apply cleanly to main/, "the refusal uses the squash landing's words for a clash");
+		assert.match(landingNote(mac), /^refused to land: .*do not apply cleanly to main/, "the landing note carries the same refusal");
+		assert.match(ghCalls(mac), /^pr create --base main /m, "the pull request was opened: the clash arrived after the test before the push passed");
+		assert.match(ghCalls(mac), /^pr merge --squash /m, "the merge was attempted and GitHub refused it");
+		assert.notEqual(ref(mac, "main"), before, "main moved only by the destination work that arrived");
+		assert.equal(fileAt(mac, "main", "squash.txt"), "work that arrived while the merge was running\n", "the Run's work did not merge onto main");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

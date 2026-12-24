@@ -955,7 +955,7 @@ void test("the Project Manager's instructions say the EM decides nothing and sen
 void test("the Opening an Epic Manager section says the PM hears from an EM directly for an Epic with no Owner, in three cases, and a Notice about an Epic with an Owner reaches it only when the Owner's pane was not running (fac-as77.81.7)", () => {
 	const flat = part("## Opening an Epic Manager").replaceAll(/\s+/g, " ");
 	assert.match(flat, /You hear from an Epic Manager directly when its Epic has no Owner, in the three cases its Epic Manager file names/);
-	assert.match(flat, /For an Epic with an Owner those Notices reach its Owner instead, and you hear of that Owner's Epic only that it landed, from the epic review's own Notice: `bin\/finish` leaves a landed review's Notice in your pane whether or not the landing closed the Owner's tab, and you finish the steps its landing line names/);
+	assert.match(flat, /For an Epic with an Owner those Notices reach its Owner instead, and you hear of that Owner's Epic only that it landed, from the epic review's own Notice or from a resolver's Notice that lands it, apart from the resolver's own Notices, which reach you on every ending: `bin\/finish` leaves a landed review's Notice in your pane whether or not the landing closed the Owner's tab, and you finish the steps its landing line names/);
 	assert.match(flat, /when a Bead's Run ended without landing/);
 	assert.match(flat, /A Notice about an Epic that has an Owner reaches you only when that Owner's pane was not running/, "the fallback is named in the Project Manager's file");
 	assert.doesNotMatch(flat, /only in the two cases/, "the old two-cases wording is gone");
@@ -1609,6 +1609,17 @@ void test(
 		assert.equal(commentCount(revised.repo, revised.id), revised.comments, "the real checker wrote no comment on the revised fixture Epic");
 	},
 );
+
+void test("the resolver follows an answer the person already gave on the Epic, and its resolution review approves a resolution that follows it", () => {
+	const resolve = readFileSync(join(root, "prompts", "resolve.md"), "utf8").replaceAll(/\s+/g, " ");
+	assert.match(resolve, /an answered decision Ask on this clash is the person's choice already made/, "the resolver prompt tells the resolver to read an answered decision Ask on the Epic as the person's choice");
+	assert.match(resolve, /resolve the clash the way the answer chooses/, "the resolver prompt tells the resolver to settle the clash the way the person's answer chose");
+	assert.match(resolve, /ask nothing a second time/, "the resolver prompt tells the resolver to put no second decision Ask on a clash the person already answered");
+
+	const review = workflowNode("factory-resolver", "review");
+	assert.ok(review, "factory-resolver has a review node");
+	assert.match(review.replaceAll(/\s+/g, " "), /unless the person's answered Ask on the Epic already chose that side/, "the resolution review withholds on a resolution that picks a side only where the person has not already answered");
+});
 
 void test("the instructions send a blocking question to a Scout and a waiting question to factory-research", () => {
 	const research = part("## Research");

@@ -9,9 +9,15 @@
 #                 behind origin, and the lookup and the create name the Run's branch, so a
 #                 fork's upstream remote never gets the pull request and one a gate held is
 #                 found again. A found pull request gets the branch pushed to it again, so a
-#                 Run adopting a withheld one shows the gate its own commits, and a merge
-#                 waits briefly for the pull request's head to name the worktree's HEAD
-#                 (GitHub serving the previous head for a short while after a force-push)
+#                 Run adopting a withheld one shows the gate its own commits. Before the
+#                 branch is pushed, the merge with origin's tip for the base is tested
+#                 with `git merge-tree --write-tree`, and a clash refuses as the squash
+#                 landing's does — the Run's commits do not apply cleanly, exit 76 — so no
+#                 pull request is opened for a branch that cannot merge and `factory
+#                 land` starts the resolver on an Epic landing that way too
+#                 (fac-as77.92.2); a merge waits briefly for the pull request's head
+#                 to name the worktree's HEAD (GitHub serving the previous head for a
+#                 short while after a force-push)
 #                 and refuses when the two are still apart once the wait passes.
 #   squash        squash the Run's commits onto the base branch, run the check again on
 #                 that tree and push the branch — unless this Run already passed that
@@ -126,10 +132,11 @@ done
 note() {
 	if [ -n "${ARTIFACTS_DIR:-}" ]; then printf '%s\n' "$2" >"$ARTIFACTS_DIR/$1"; fi
 }
+refusal_status=1
 refuse() {
 	echo "land: $*" >&2
 	note landing "refused to land: $*"
-	exit 1
+	exit "$refusal_status"
 }
 
 # An empty check command passes every check without running anything: `sh -c ""` exits 0,
@@ -262,6 +269,15 @@ for bead in beads:
 fail() {
 	printf '%s\n' "$1" | tail -40 >&2
 	refuse "$2"
+}
+# refuse_clash [git output]: the one refusal for commits that do not apply cleanly to
+# the base, in both landings. It exits 76, the status `factory land` reads to start the
+# resolver: the words alone would not do, since a failing check's own output, printed
+# above its refusal, can say them too (fac-as77.92.2).
+refuse_clash() {
+	[ -z "${1:-}" ] || printf '%s\n' "$1" | tail -40 >&2
+	refusal_status=76
+	refuse "the Run's commits do not apply cleanly to $base"
 }
 # git_failure_reason <git output>: git's own reason for a failed push, in one place, so
 # the squash push and the branch deletion after a pull-request landing cannot drift
@@ -494,6 +510,40 @@ pull-request)
 	if [ -z "$url" ] && { [ -z "$bead" ] || { [ -z "${WORKFLOW_ID:-}" ] && [ -z "$factory_land_alone" ]; }; }; then
 		refuse "a pull request's body names the Bead and the Run, and this landing names none in \$ARGUMENTS or \$WORKFLOW_ID"
 	fi
+	# Whether this branch applies cleanly to the base's latest tip, tested before the
+	# push below with `git merge-tree --write-tree`, which joins the two trees without
+	# touching the worktree and exits 1 exactly when the join conflicts. A clash refuses
+	# as the squash landing's clash does, so `factory land` starts the resolver on an
+	# Epic landing by pull request as it does by squash, and no pull request is opened
+	# for a branch GitHub would only refuse as conflicted (fac-as77.92.2). A fetch that
+	# fails, or a merge-tree exit above 1, refuses in other words naming the untested
+	# join, so the resolver is not started for a clash nobody saw. The one test serves
+	# both calls: before the push, and again when GitHub refuses a merge the first test
+	# passed, a clash that arrived meanwhile.
+	refuse_unless_applies_cleanly() {
+		# Fetch the base from origin's push address first, as the push below goes there
+		# and as update_landed_worktree fetches after a landing: a test's origin can name
+		# a GitHub address it cannot reach while its push address is the bare remote
+		# beside the repo, and a real fork's push address is its origin either way. A
+		# push address holding no base branch at all — a push diverted elsewhere — falls
+		# back to fetching origin by name, which is the address that held the base.
+		clash_fetch_address=$(git remote get-url --push origin 2>/dev/null || true)
+		clash_fetched=
+		if [ -n "$clash_fetch_address" ] && git fetch -q "$clash_fetch_address" "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null; then
+			clash_fetched=1
+		elif git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null; then
+			clash_fetched=1
+		fi
+		[ -n "$clash_fetched" ] || refuse "could not fetch $base from origin to test whether this branch applies cleanly to it, so nothing was landed"
+		clash_status=0
+		git merge-tree --write-tree "refs/remotes/origin/$base" HEAD >/dev/null 2>&1 || clash_status=$?
+		if [ "$clash_status" -eq 1 ]; then
+			refuse_clash
+		elif [ "$clash_status" -ne 0 ]; then
+			refuse "whether this branch applies cleanly to $base could not be tested (git merge-tree exited $clash_status), so nothing was landed"
+		fi
+	}
+	refuse_unless_applies_cleanly
 	git push -q -u --force-with-lease origin HEAD
 	if [ -z "$url" ]; then
 		if [ -n "$factory_land_alone" ]; then
@@ -546,11 +596,22 @@ pull-request)
 	# request's squash commit after that commit, and another repo default
 	# titles it differently again (fac-as77.70.1). A landing naming no
 	# title keeps the merge it always had, as a Bead's landing does.
+	merge_out=
+	merge_status=0
 	if [ -n "$landing_title" ]; then
-		gh_pr "$origin_name" merge --squash --subject "$landing_title" "$url"
+		merge_out=$(gh_pr "$origin_name" merge --squash --subject "$landing_title" "$url" 2>&1) || merge_status=$?
 	else
-		gh_pr "$origin_name" merge --squash "$url"
+		merge_out=$(gh_pr "$origin_name" merge --squash "$url" 2>&1) || merge_status=$?
 	fi
+	if [ "$merge_status" -ne 0 ]; then
+		# GitHub can still refuse a clash that arrived after the test before the push:
+		# test the join again on the destination's newest tip, and refuse in the same
+		# words when it is the clash GitHub refused, so an Epic landing starts the
+		# resolver here too. Any other refusal carries gh's own output, above its reason.
+		refuse_unless_applies_cleanly
+		fail "$merge_out" "the pull request $url into $base could not be merged, so nothing was landed"
+	fi
+	[ -z "$merge_out" ] || printf '%s\n' "$merge_out"
 	note landing "merged pull request $url into $base"
 	printf 'merged pull request %s into %s\n' "$url" "$base"
 	# The landing note stands before the merged branch is deleted on origin: deleting it is
@@ -646,7 +707,7 @@ squash)
 	trap 'rm -rf "$tmp"; git worktree prune 2>/dev/null' EXIT
 	git worktree add -q --detach "$tmp/tree" "$base_tip"
 	if ! out=$(git -C "$tmp/tree" merge --squash "$branch" 2>&1); then
-		fail "$out" "the Run's commits do not apply cleanly to $base"
+		refuse_clash "$out"
 	fi
 	# A Run re-run after its work already landed squashes to an empty tree: committing
 	# that would fail with git's own message and no note, so refuse it with a reason.

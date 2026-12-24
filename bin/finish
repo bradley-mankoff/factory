@@ -35,6 +35,10 @@
 #                    changed during the Run and were restored, one per line.
 #                    factory-task has no work-finished node to name them on
 #                    the Bead, so the Notice names them here (fac-as77.3).
+#   resolver-ending factory-resolver's opposite and review-withheld nodes: the one
+#                    sentence naming how the resolver ended without landing — a
+#                    decision Ask put on the Epic, or a review that withheld —
+#                    written only after the Ask or the findings stand (fac-as77.92.2).
 #   findings.md      a research Run's combine node: the answer.
 #
 # The Run leaves its worktree behind, so the Notice ends with how to remove it, naming
@@ -252,6 +256,7 @@ held=$(note held)
 rejected=$(note rejected)
 withheld=$(note withheld)
 review_only=$(note review-only)
+resolver_ending=$(note resolver-ending)
 demo_failed=$(note demo-failed)
 bead_state=$(note bead-state)
 failures=$(note flows-failed.txt)
@@ -335,6 +340,11 @@ else
 		else
 			how="ended because $demo_failed, so the Human gate did not open; archon workflow get $run names the demo's failure"
 		fi
+	elif [ "$workflow" = factory-resolver ] && [ -n "$resolver_ending" ]; then
+		# A resolver ending that landed nothing leaves its own sentence, written by the
+		# node that put the decision Ask or commented the withheld findings, so the
+		# Notice says that ending instead of a generic failure (fac-as77.92.2).
+		how=$resolver_ending
 	elif [ -n "$landing" ]; then
 		how=$landing
 		# Only a real landing proves the content is in its destination (fac-dpn).
@@ -471,11 +481,16 @@ fi
 # tab close) are the Project Manager's to finish, so the Notice goes to the project's
 # Project Manager pane whether or not the Owner's pane still runs. A review that did not
 # land (a withheld or review-only one) keeps the starter pane, which is the Owner's.
-if [ "$workflow" = factory-epic-review ] && [ -n "$landed" ]; then
-	if [ "$("$here/pm-pane" --kind "$pane")" = eo ]; then
-		main_dir=$("$here/epic-owner-pane" --main-checkout) || main_dir=$PWD
-		notice_pane=$("$here/pm-pane" "$main_dir" 2>/dev/null) || notice_pane=$pane
-	fi
+# A resolver's Notice goes to the Epic's Project Manager on every ending
+# (fac-as77.92.2): factory land starts the resolver from the Epic Manager's pane, but
+# a resolver that fails any other way is the Project Manager's to settle, a landed
+# Epic's leftover steps are the Project Manager's as a landed epic review's are,
+# and a decision Ask it puts on the Epic waits on the Human through the GM either way.
+# The starter pane keeps the Notice only where the Project Manager's pane cannot be
+# named.
+if [ "$workflow" = factory-resolver ] || { [ "$workflow" = factory-epic-review ] && [ -n "$landed" ] && [ "$("$here/pm-pane" --kind "$pane")" = eo ]; }; then
+	main_dir=$("$here/epic-owner-pane" --main-checkout) || main_dir=$PWD
+	notice_pane=$("$here/pm-pane" "$main_dir" 2>/dev/null) || notice_pane=$pane
 fi
 # --known: the pane is the one this Run started from, named by bin/pm-pane when
 # its Manager started, or the running Epic Owner pane above where a rejected

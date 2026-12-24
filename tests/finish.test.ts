@@ -796,6 +796,59 @@ void test("a landed epic review whose Epic Owner pane still runs because closing
 	assert.equal(h.hasNotice(ownerPane), false, "the Owner's pane, still running, gets no copy of a Notice its Project Manager finishes");
 });
 
+void test("a failed resolver's Notice goes to the Epic's Project Manager, not to the pane that started it", () => {
+	// A resolver that fails any other way — its check, say — sends its Notice to the
+	// Epic's Project Manager (fac-as77.92.2): the pane factory land started it from
+	// is the Epic Manager's, and settling the Epic is the Project Manager's to order.
+	const h = makeHarness();
+	h.branch("factory-resolver-1795000000045");
+	const starterPane = h.managerPane("fac-1", "em");
+	const pmPane = h.projectManagerPane();
+
+	const result = h.run("factory-resolver", {
+		ARGUMENTS: `${starterPane} \u00b7 fac-1`,
+		...h.runningPanes([pmPane, starterPane]),
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(noticeText(h, pmPane), /^Run run-123 \(factory-resolver\) for Bead fac-1 ended without a landing;/, "the Project Manager's Notice names the failed resolver Run");
+	assert.equal(h.hasNotice(starterPane), false, "the starting pane gets no copy");
+});
+
+void test("a resolver that lands the Epic leaves its Notice for the Project Manager, carrying factory land's last line", () => {
+	const h = makeHarness();
+	h.branch("factory-resolver-1795000000046");
+	const starterPane = h.managerPane("fac-1", "em");
+	const pmPane = h.projectManagerPane();
+	h.note("landing", "landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree.\n");
+
+	const result = h.run("factory-resolver", {
+		ARGUMENTS: `${starterPane} \u00b7 fac-1`,
+		...h.runningPanes([pmPane, starterPane]),
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(noticeText(h, pmPane), /^Run run-123 \(factory-resolver\) for Bead fac-1 landed fac-1 on develop/, "the Project Manager hears the Epic landed through the resolver");
+	assert.equal(h.hasNotice(starterPane), false, "the starting pane gets no copy");
+});
+
+void test("a resolver that put a decision Ask on the Epic leaves its Notice for the Project Manager, saying nothing was landed", () => {
+	const h = makeHarness();
+	h.branch("factory-resolver-1795000000047");
+	const starterPane = h.managerPane("fac-1", "em");
+	const pmPane = h.projectManagerPane();
+	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person\n");
+
+	const result = h.run("factory-resolver", {
+		ARGUMENTS: `${starterPane} \u00b7 fac-1`,
+		...h.runningPanes([pmPane, starterPane]),
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(noticeText(h, pmPane), /^Run run-123 \(factory-resolver\) for Bead fac-1 put one decision Ask on Bead fac-1 and landed nothing/, "the Project Manager's Notice carries the resolver's ending");
+	assert.equal(h.hasNotice(starterPane), false, "the starting pane gets no copy");
+});
+
 void test("a withheld epic review whose Epic Owner pane still runs leaves its Notice for that Owner", () => {
 	// A withheld review ends before any landing, so its Owner's tab is open and the
 	// Owner reads the findings and decides the next step; the Project Manager hears
@@ -1446,7 +1499,7 @@ void test("a Run resumed twice, failing each time, sends one Notice per ending n
 });
 
 /** Every core Workflow that sends a Notice; factory-register sends none and has no finish node. */
-const workflowsSendingNotice = ["factory-build", "factory-build-gated", "factory-epic-review", "factory-research", "factory-task"];
+const workflowsSendingNotice = ["factory-build", "factory-build-gated", "factory-epic-review", "factory-research", "factory-resolver", "factory-task"];
 
 /** A temporary Archon home: links to this Mac's Archon binary and provider plugins, and an empty Workflow library. */
 function makeArchonHome(prefix: string) {

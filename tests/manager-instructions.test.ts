@@ -172,6 +172,29 @@ void test("the Epic Owner's instructions say it starts the final review on its E
 	assert.doesNotMatch(text, /tell your Project Manager only that this Epic landed/, "the old sentence is gone");
 });
 
+void test("the Project Manager and Epic Owner instructions say what happens when factory land starts the resolver instead of landing the Epic (fac-as77.92.2)", () => {
+	const projectManager = flat(pm());
+	const owner = flat(eo());
+
+	assert.match(projectManager, /hears from it only when it withholds approval or when it lands nothing because `factory land` started the `factory-resolver` Workflow/, "the Project Manager file no longer says an Epic Owner hears from a review only on a withheld approval: a review that lands nothing because the resolver started also reaches the Owner");
+	assert.match(projectManager, /you hear of that Owner's Epic only that it landed, from the epic review's own Notice or from a resolver's Notice that lands it, apart from the resolver's own Notices, which reach you on every ending/, "the Project Manager file names the resolver's Notices among what reaches it about an Epic with an Owner");
+	assert.match(projectManager, /start no fresh epic review and merge nothing by hand, and wait for the resolver's Notice/, "the Project Manager waits for the resolver when factory land starts it instead of restarting the review or merging by hand");
+	assert.match(projectManager, /`bin\/finish` leaves every `factory-resolver` Notice in your pane/, "the Project Manager file says every resolver Notice reaches the Project Manager");
+	assert.match(projectManager, /When it landed the Epic, finish each step its landing line names/, "the Project Manager finishes the steps a landing through the resolver names, as for a landed epic review");
+	assert.match(projectManager, /When it put one decision Ask on the Epic because the two changes want opposite behaviour, leave the Ask to wait for the Human's answer through the GM and start nothing/, "a decision Ask from the resolver waits on the Human and starts nothing");
+	assert.match(projectManager, /Once the Human has answered it, run `factory land <epic id> --onto <destination>` again/, "once the Human answers the resolver's decision Ask, factory land runs again on that Epic so the fresh resolver settles the clash the way the person answered");
+	assert.match(projectManager, /When its review withheld approval, the findings stand on the Epic and no branch has moved: send the findings to the Epic's Owner as a Notice for rework where it has one/, "a withheld resolver's findings, which stand on the Epic, go to the Epic's Owner for rework where the Epic has one");
+	assert.match(projectManager, /When it failed any other way, read the failure from its Notice and the Run the Notice names/, "a resolver that failed any other way is read from its Notice and Run, the record that ending leaves");
+	assert.match(projectManager, /only some failures also leave a comment on the Epic/, "the Project Manager file does not send it to findings on the Epic for every failure");
+	assert.match(projectManager, /no branch has moved unless the failure came after `approve-epic` put the resolution on the Epic branch/, "the Project Manager file names the exception where a failure after the approval moved leaves the Epic branch at the resolved head");
+	assert.doesNotMatch(projectManager, /the findings or the failure stand on the Epic and both branches stand as they were/, "the Project Manager file no longer claims every failure's findings stand on the Epic with both branches unmoved");
+	assert.match(owner, /read the review's Notice when it ends, if it withheld approval or if it landed nothing because `factory land` started the `factory-resolver` Workflow/, "the Epic Owner reads a review's Notice when the resolver started as well as when it withheld approval");
+	assert.match(owner, /start no fresh review and merge nothing by hand/, "the Epic Owner waits for the resolver instead of restarting the review or merging by hand");
+	assert.match(owner, /A resolver's own Notice never reaches you: `bin\/finish` leaves every `factory-resolver` Notice in your Project Manager's pane/, "the Epic Owner file says no resolver Notice reaches it, on any ending");
+	assert.match(owner, /When your Project Manager sends you a resolver's withheld findings from the Epic, send them to your Epic Manager as a Notice for rework/, "the Epic Owner sends a withheld resolution's findings to its Epic Manager for rework");
+	assert.match(owner, /When your Project Manager sends you a resolver failure that is not withheld findings on the Epic, read the failure from the Notice and Run your Project Manager sends you, not from the Epic/, "the Epic Owner reads a resolver failure that left no withheld findings from the Notice and Run, not from the Epic");
+});
+
 void test("factory-epic-review's description and the core Workflows router name both starters, the Epic's Owner for an Epic opened with one and the Project Manager for an Epic opened before Owners existed, for starting the review and for sending back withheld findings (fac-as77.81.6)", () => {
 	const workflow = flat(readFileSync(join(root, "workflows", "factory", "factory-epic-review", "factory-epic-review.yaml"), "utf8"));
 	const router = flat(readFileSync(join(root, "workflows", "factory", "README.md"), "utf8"));

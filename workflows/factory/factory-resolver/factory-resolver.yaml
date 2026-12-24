@@ -1,0 +1,352 @@
+name: factory-resolver
+description: >-
+  Settle a clash between an approved Epic and the latest work on its destination:
+  merge the destination's latest tip into the Epic branch, resolve the clash so both
+  sides' work stands, run the full check on the merged tree, and have a spec review
+  read only the resolution against both sides' Specs. On the review's approval the
+  Run moves the Epic's approval to the resolved head and lands the Epic through
+  `factory land <epic id> --onto <destination>`, back in the landing queue. When the
+  two changes want opposite behaviour, the resolver puts one decision Ask on the Epic,
+  worded as what the person would notice under each side, and lands nothing. Any other
+  failure sends its Notice to the Epic's Project Manager, which names the Run and the
+  ending: only some failures also leave a comment on the Epic, and no branch has moved
+  unless the failure came after `approve-epic` put the resolution on the Epic branch
+  — its own fast-forward of the Epic Manager's worktree, or the `land-epic` landing
+  step after it — which leaves the Epic branch and the approval at the resolved head
+  and the destination unmoved. The resolver settles only the head the epic review approved
+  against the destination, refusing a head pushed after that approval, and a repo with
+  no origin, before any agent runs. `factory land` starts it when an Epic's squash does not
+  apply cleanly to the destination, from the Epic branch with that destination as base:
+  `archon workflow run factory-resolver --from <epic branch> --base <destination> --detach "<pane> · <epic id>"`.
+  No landing Ask is put to the Human for an Epic: this Run settles only the clash, and
+  its review judges only that settlement.
+provider: pi
+nodes:
+  # The shared git config, recorded before any agent node runs (fac-as77.3), as in the
+  # build Workflows: a resolver or review agent that changed a guarded key would be
+  # caught by the git-config node after the reviews.
+  - id: bead
+    bash: |
+      "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
+      "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
+
+  - id: prompts
+    bash: '"$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-resolver"'
+
+  # The Epic branch and the destination this Run settles, read fresh from origin the
+  # way factory-epic-review's epic-target reads them: the Epic head is origin's tip
+  # for the Epic branch (a local branch only behind it is no failure here, because
+  # the approval node puts this Run's resolution on the Epic branch only from the
+  # head read here), and the base commit is origin's tip for the branch named
+  # with --base. A repo with no origin fails this node before any agent runs,
+  # with one plain sentence commented on the Epic in the same words: the approval
+  # node puts the resolution on the Epic branch on origin, so a resolver with no
+  # origin must not settle a clash it could never put there. The head read here
+  # must still carry the epic
+  # review's approval for this base — both labels naming it (`epic-review-
+  # approved:<head>` and `epic-review-approved-on:<base>:<head>`), and that
+  # approval must still be unused — as `factory
+  # land` required when it started this Run: a commit pushed to the Epic branch
+  # after that approval (a start queued at the building cap makes the gap long)
+  # carries neither, and no review has read the resolution built on it, so this
+  # node refuses it before any agent runs, with one plain sentence saying a fresh
+  # epic review is needed, commented on the Epic in the same words. Origin that
+  # could not be fetched, or holding no Epic branch, fails this node the same
+  # way. The identifiers are written to the Run's
+  # artifacts for every later node and printed for the resolver agent.
+  - id: resolver-target
+    depends_on: [bead]
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      epic_branch=$(bd label list "$epic_id" --json 2>/dev/null | sed -n 's/.*"epic-branch:\([^",]*\)".*/\1/p' | head -1)
+      [ -n "$epic_branch" ] || { echo "factory-resolver: $epic_id names no Epic branch, so there is no clash to settle" >&2; exit 1; }
+      base_branch=${BASE_BRANCH:-main}
+      if ! git remote get-url origin >/dev/null 2>&1; then
+        no_origin_sentence="This repo has no origin, so the clash on Epic branch $epic_branch cannot be settled by factory-resolver, which puts its resolution on that branch on origin."
+        bd comments add "$epic_id" "$no_origin_sentence" || true
+        echo "factory-resolver: $no_origin_sentence" >&2
+        exit 1
+      fi
+      if ! "$HOME/.local/share/factory/bin/epic-branch-fetch" "$epic_branch"; then
+        fetch_sentence="Origin could not be fetched, so Epic branch $epic_branch could not be read before the clash can be settled."
+        bd comments add "$epic_id" "$fetch_sentence" || true
+        echo "factory-resolver: $fetch_sentence" >&2
+        exit 1
+      fi
+      if ! git fetch -q origin "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" 2>/dev/null; then
+        fetch_sentence="Origin could not be fetched, so $base_branch could not be read before the clash can be settled."
+        bd comments add "$epic_id" "$fetch_sentence" || true
+        echo "factory-resolver: $fetch_sentence" >&2
+        exit 1
+      fi
+      epic_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      base_commit=$(git rev-parse --verify -q "refs/remotes/origin/$base_branch" 2>/dev/null || true)
+      [ -n "$epic_head" ] || { echo "factory-resolver: $epic_id names Epic branch $epic_branch, which this repo cannot name, so there is no clash to settle" >&2; exit 1; }
+      [ -n "$base_commit" ] || { echo "factory-resolver: $epic_id names base branch $base_branch, which this repo cannot name, so there is no clash to settle" >&2; exit 1; }
+      labels=$(bd label list "$epic_id" --json 2>/dev/null || true)
+      if ! printf '%s\n' "$labels" | grep -Fq "\"epic-review-approved:$epic_head\"" || ! printf '%s\n' "$labels" | grep -Fq "\"epic-review-approved-on:$base_branch:$epic_head\""; then
+        unapproved_sentence="The epic review has not approved $epic_id's head $epic_head against $base_branch, so a fresh epic review is needed before the clash can be settled."
+        bd comments add "$epic_id" "$unapproved_sentence" || true
+        echo "factory-resolver: $unapproved_sentence" >&2
+        exit 1
+      fi
+      if printf '%s\n' "$labels" | grep -Fq '"landing-used"'; then
+        used_sentence="The epic review approval of $epic_id's head $epic_head against $base_branch was already used to land, so a fresh epic review is needed before the clash can be settled."
+        bd comments add "$epic_id" "$used_sentence" || true
+        echo "factory-resolver: $used_sentence" >&2
+        exit 1
+      fi
+      printf '%s\n' "$epic_branch" >"$ARTIFACTS_DIR/resolver-epic-branch"
+      printf '%s\n' "$base_branch" >"$ARTIFACTS_DIR/resolver-epic-target"
+      printf '%s\n' "$epic_head" >"$ARTIFACTS_DIR/resolver-epic-head"
+      printf '%s\n' "$base_commit" >"$ARTIFACTS_DIR/resolver-base-commit"
+      printf 'Epic: %s\nEpic branch: %s\nEpic branch head: %s\nBase branch: %s\nBase commit: %s\n' "$epic_id" "$epic_branch" "$epic_head" "$base_branch" "$base_commit"
+
+  # The resolver agent: merges the base commit into this branch (this Run stands on
+  # its own branch at the Epic head) and commits the resolution there, or aborts the
+  # merge and answers that the two changes want opposite behaviour, with the one
+  # decision Ask's question worded as what the person would notice under each side.
+  # Its structured answer gates every later node: the opposite ending runs no check,
+  # no review and no landing, and no branch has moved, because nothing is pushed
+  # until the approval node after the review.
+  - id: resolve
+    depends_on: [resolver-target]
+    context: fresh
+    model: ["@work", medium]
+    idle_timeout: 300000
+    prompt: |
+      $prompts.output.resolve
+
+      This Run stands on its own branch at the Epic branch head named below. Merge
+      the base commit named below into this branch and commit the resolution here;
+      push nothing and move no named branch.
+
+      $resolver-target.output
+
+      $bead.output
+    output_format:
+      type: object
+      properties:
+        outcome: {type: string}
+        question: {type: string}
+        summary: {type: string}
+      required: [outcome, question, summary]
+
+  # The opposite ending: one decision Ask on the Epic, put in from the main checkout
+  # the way a Manager puts one in, and nothing landed — the merge was aborted and
+  # committed nowhere, so the Epic branch and the destination stand as they were.
+  # The resolver-ending note is written only after the Ask stands, and is the ending
+  # bin/finish reports. Archon already shell-quotes $resolve.output.question in a
+  # shell node, so it is assigned unquoted and no heredoc is used: a question
+  # spliced inside a quoted heredoc would keep Archon's own quotes and escaped
+  # apostrophes as text, and the person would read the Ask garbled. The
+  # review-withheld node below takes its feedback the same way.
+  - id: opposite
+    depends_on: [resolve]
+    when: "$resolve.output.outcome == 'opposite'"
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      question=$resolve.output.question
+      main_checkout=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+      [ -n "$main_checkout" ] || { echo "factory-resolver: the main checkout could not be found, so no decision Ask was put on $epic_id" >&2; exit 1; }
+      (cd "$main_checkout" && "$HOME/.local/share/factory/bin/factory" ask "$epic_id" decision "$question") || exit $?
+      printf 'put one decision Ask on Bead %s and landed nothing, with the Epic branch and %s as they were; the Ask words what each side would change for the person\n' "$epic_id" "$(cat "$ARTIFACTS_DIR/resolver-epic-target")" >"$ARTIFACTS_DIR/resolver-ending"
+
+  # The full check on the merged tree this Run stands on, always the project's full
+  # FACTORY_CHECK: a resolution that passes only a scoped check has not earned the
+  # landing queue. This node shell ignores the termination signals around its
+  # full-check call only, as in factory-epic-review, so a check stopped by a signal
+  # is named stopped in its output. bin/full-check saves the whole output as
+  # `checks-output` and records the passed tree and command in this Run's artifacts,
+  # so the landing's squash check skips when its tree is this tree exactly. A failed
+  # check ends the Run here, before any review or approval: no branch has moved, and
+  # bin/finish sends the failure's Notice to the Epic's Project Manager.
+  - id: checks
+    depends_on: [resolve]
+    when: "$resolve.output.outcome == 'resolved'"
+    bash: |
+      if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
+      trap '' TERM INT HUP
+      out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+      trap - TERM INT HUP
+      if [ $status -eq 0 ]; then r=PASSED; elif printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then r=STOPPED; else r=FAILED; fi
+      printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
+      printf 'CHECKS %s\n%s\n' "$r" "$out"
+      exit $status
+
+  - id: code-map
+    depends_on: [checks]
+    bash: '"$HOME/.local/share/factory/bin/code-map"'
+
+  # The spec review reads only the resolution: the commits this branch gained over
+  # the Epic head, judged against both sides' Specs — the Epic's own, and the Specs
+  # of the Epics whose work stands in the base commit past the Epic head. The Epic
+  # as a whole was already reviewed before it was approved; this review settles only
+  # whether the clash was settled without dropping either side.
+  - id: review
+    depends_on: [checks, resolver-target, code-map]
+    when: "$resolve.output.outcome == 'resolved'"
+    context: fresh
+    model: ["@spec-review", large]
+    idle_timeout: 300000
+    allowed_tools: [read, bash]
+    prompt: |
+      $prompts.output.review_spec
+
+      This Run settles one clash between an approved Epic and the latest work on its
+      destination. It does not review the Epic again, and it does not review the
+      destination's work: read only the resolution — the commits this branch gained
+      over the Epic branch head named below — against both sides' Specs. The Bead
+      below is the Epic itself, so its own description is the Epic's Spec.
+      The destination side's Specs are the Specs of the Epics whose commits stand in
+      the base commit past the Epic head (`git log --oneline <epic head>..<base
+      commit>` names each landed Epic in its subjects; read each one's Spec the same
+      way). Approve only when the resolution keeps each side's behaviour where the
+      two can stand together, drops no side's work silently, and changes nothing the
+      clash did not require. Where the two changes want opposite behaviour, the
+      resolver has already asked the person instead of resolving, so a resolution
+      that picks a side there withholds — unless the person's answered Ask on the
+      Epic already chose that side: a resolution that follows the answer the
+      person gave approves on that point, because the person settled that clash
+      themselves.
+
+      The Epic branch, its head, the base branch and the base commit are:
+
+      $resolver-target.output
+
+      The resolution is the diff from the Epic branch head to this branch's HEAD, and
+      the merged tree it makes with the base commit is the diff from the base commit
+      to HEAD; the commits are `git log --oneline` over those spans. This Run stands
+      on its own branch at the resolved head, so the tree in this folder is the
+      merged tree the landing will check.
+
+      $bead.output
+
+      $checks.output
+
+      The checks output above shows only the check's last forty lines: its whole output is
+      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
+      when a failing test you need to name is not in the lines shown.
+    output_format:
+      type: object
+      properties:
+        approved: {type: boolean}
+        feedback: {type: string}
+      required: [approved, feedback]
+
+  # The withheld ending: the findings go on the Epic, where the Epic's Project
+  # Manager reads them, and the resolver-ending note is written only after the
+  # comment lands, since the Notice points at those findings. The feedback is
+  # assigned unquoted for the reason the opposite node gives: Archon shell-quotes
+  # it, and a quoted heredoc would keep those quotes as text. No branch has moved:
+  # the resolution stands only on this Run's branch, which lands nothing.
+  - id: review-withheld
+    depends_on: [review]
+    when: "$review.output.approved == false"
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      feedback=$review.output.feedback
+      bd comments add "$epic_id" "Resolution review withheld approval in Run $WORKFLOW_ID; nothing was landed and both branches stand as they were:
+      $feedback
+      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
+      printf 'ended at the resolution review, which withheld approval, so nothing was landed and both branches stand as they were; the findings are on Bead %s\n' "$epic_id" >"$ARTIFACTS_DIR/resolver-ending"
+
+  # The shared git config restored after the agent nodes (fac-as77.3), as in the
+  # build Workflows. It runs on every ending the agents reached, the opposite and
+  # withheld ones included, so no agent's config change stands whichever way the
+  # Run ends.
+  - id: git-config
+    depends_on: [resolve, review]
+    trigger_rule: all_done
+    bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
+
+  # On the review's approval, the approval moves to the resolved head and the
+  # resolution goes onto the Epic branch, in that order and nowhere else: the merged
+  # head must build on both the Epic head read at the start and the base commit it
+  # merged, the Epic Manager's worktree must still stand clean on the Epic branch at
+  # that same head, and only then are the new approval labels put on the resolved
+  # head (the old ones stay until the push stands), the resolved head pushed to the
+  # Epic branch on origin naming the head it replaces as the expected value, the old
+  # approval labels taken off, and that worktree fast-forwarded. Putting the labels
+  # before the push is what keeps a failure from stranding the branch: a label that
+  # cannot be added, or a push the lease refuses, leaves both branches as they were
+  # and the approval naming the old head, because the new labels come back off again
+  # (and a comment on the Epic says so when even that removal fails, so no later
+  # factory land refuses with no cause in sight). The destination has not moved yet:
+  # if any check above failed, both branches stand as they were.
+  - id: approve-epic
+    depends_on: [review, git-config]
+    when: "$review.output.approved == true"
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      epic_branch=$(cat "$ARTIFACTS_DIR/resolver-epic-branch")
+      base_branch=$(cat "$ARTIFACTS_DIR/resolver-epic-target")
+      epic_head=$(cat "$ARTIFACTS_DIR/resolver-epic-head")
+      base_commit=$(cat "$ARTIFACTS_DIR/resolver-base-commit")
+      resolved_head=$(git rev-parse HEAD)
+      git merge-base --is-ancestor "$epic_head" "$resolved_head" || { echo "factory-resolver: the resolution at $resolved_head does not build on Epic branch $epic_branch at $epic_head, so the approval does not move and nothing was pushed" >&2; exit 1; }
+      git merge-base --is-ancestor "$base_commit" "$resolved_head" || { echo "factory-resolver: the resolution at $resolved_head did not merge $base_branch at $base_commit, so the approval does not move and nothing was pushed" >&2; exit 1; }
+      main_checkout=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+      [ -n "$main_checkout" ] || { echo "factory-resolver: the main checkout could not be found, so the resolution was not put on $epic_branch" >&2; exit 1; }
+      project=$(basename "$main_checkout")
+      em_worktree="$HOME/.local/share/factory/epics/$project/$epic_id"
+      [ -d "$em_worktree" ] || { echo "factory-resolver: $epic_id's Epic Manager worktree is gone at $em_worktree, so the resolution cannot be put on $epic_branch and nothing was pushed" >&2; exit 1; }
+      em_branch=$(git -C "$em_worktree" branch --show-current)
+      [ "$em_branch" = "$epic_branch" ] || { echo "factory-resolver: $epic_id's worktree at $em_worktree stands on ${em_branch:-no branch}, not its Epic branch $epic_branch, so the resolution was not put on it and nothing was pushed" >&2; exit 1; }
+      em_head=$(git -C "$em_worktree" rev-parse HEAD)
+      [ "$em_head" = "$epic_head" ] || { echo "factory-resolver: Epic branch $epic_branch moved to $em_head since $epic_head was read, so the resolution was not put on it and nothing was pushed; a fresh factory land must start a fresh resolver" >&2; exit 1; }
+      [ -z "$(git -C "$em_worktree" status --porcelain)" ] || { echo "factory-resolver: $epic_id's worktree at $em_worktree holds uncommitted work, so it cannot take the resolution and nothing was pushed" >&2; exit 1; }
+      # The new approval labels stand before anything is pushed, and every label
+      # this node adds comes back off again when the push does not stand, so a
+      # failure leaves both branches as they were and the approval naming the old
+      # head. When even taking a new label back off fails, a comment on the Epic
+      # says the approval may name the resolved head the branch does not hold.
+      drop_new_labels() {
+        dropped=0
+        bd label remove "$epic_id" "epic-review-approved:$resolved_head" || dropped=1
+        bd label remove "$epic_id" "epic-review-approved-on:$base_branch:$resolved_head" || dropped=1
+        return $dropped
+      }
+      comment_unlanded_approval() {
+        bd comments add "$epic_id" "factory-resolver Run $WORKFLOW_ID: this Run moved the approval on Bead $epic_id to the resolved head $resolved_head, but $1, so the approval may name $resolved_head while $epic_branch on origin still stands at $epic_head. Move the approval back to $epic_head, or start a fresh epic review, before landing the Epic." || true
+      }
+      comment_unfastforwarded_worktree() {
+        bd comments add "$epic_id" "factory-resolver Run $WORKFLOW_ID: $epic_branch on origin and its approval both stand at $resolved_head, but Bead $epic_id's Epic Manager worktree at $em_worktree could not be fast-forwarded to it. Fast-forward that worktree before building on the Epic branch again." || true
+      }
+      bd label add "$epic_id" "epic-review-approved:$resolved_head" || { echo "factory-resolver: the approval label for $resolved_head could not be put on $epic_id, so nothing was pushed" >&2; exit 1; }
+      bd label add "$epic_id" "epic-review-approved-on:$base_branch:$resolved_head" || { echo "factory-resolver: the approval label for $resolved_head on $base_branch could not be put on $epic_id, so nothing was pushed" >&2; bd label remove "$epic_id" "epic-review-approved:$resolved_head" || comment_unlanded_approval "adding the second approval label failed and taking the first new label back off failed too"; exit 1; }
+      git push --force-with-lease="refs/heads/$epic_branch:$epic_head" origin "HEAD:refs/heads/$epic_branch" || { echo "factory-resolver: pushing $resolved_head to $epic_branch on origin failed, so the resolution was not put on the Epic branch" >&2; drop_new_labels || comment_unlanded_approval "pushing the resolved head to $epic_branch on origin failed and taking the new approval labels back off failed too"; exit 1; }
+      bd label remove "$epic_id" "epic-review-approved:$epic_head" || true
+      bd label remove "$epic_id" "epic-review-approved-on:$base_branch:$epic_head" || true
+      bd label remove "$epic_id" landing-used || true
+      git -C "$em_worktree" fetch -q origin "$epic_branch" || { echo "factory-resolver: $epic_branch on origin and its approval stand at $resolved_head, but $epic_id's worktree at $em_worktree could not fetch it, so it was not fast-forwarded" >&2; comment_unfastforwarded_worktree; exit 1; }
+      git -C "$em_worktree" merge -q --ff-only "refs/remotes/origin/$epic_branch" || { echo "factory-resolver: $epic_branch on origin and its approval stand at $resolved_head, but $epic_id's worktree at $em_worktree could not fast-forward to it" >&2; comment_unfastforwarded_worktree; exit 1; }
+      printf '%s\n' "$resolved_head" >"$ARTIFACTS_DIR/approved"
+      printf 'epic-review-approved:%s\n' "$resolved_head"
+
+  # The Epic goes back in the queue: factory land lands the resolved Epic branch on
+  # the destination the resolver merged, through bin/land's one queue, its squash
+  # check skipping on the tree this Run's checks node already passed when the
+  # destination has not moved since. Its last line is kept as the landing note for
+  # bin/finish, as in factory-epic-review. When that landing starts a fresh resolver
+  # (the destination moved and clashes again), the note carries that line instead:
+  # this Run landed nothing, and the fresh resolver settles the new clash.
+  - id: land-epic
+    depends_on: [approve-epic]
+    bash: |
+      export FULL_CHECK_NODE=land-epic
+      export FULL_CHECK_PASSED_FILE=$("$HOME/.local/share/factory/bin/full-check-record" path "$ARTIFACTS_DIR")
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      base_branch=$(cat "$ARTIFACTS_DIR/resolver-epic-target")
+      out=$("$HOME/.local/share/factory/bin/factory" land "$epic_id" --onto "$base_branch") || exit $?
+      printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
+      printf '%s\n' "$out"
+
+  # always_run: true makes Archon rerun this node on every resume of the Run instead of
+  # counting it done from an earlier pass, so a resumed pass that fails again, fails at a
+  # new node or lands sends its own one Notice through bin/finish (fac-as77.69.1).
+  - id: tell-project-manager
+    depends_on: [land-epic, opposite, review-withheld, git-config]
+    trigger_rule: all_done
+    always_run: true
+    bash: '"$HOME/.local/share/factory/bin/finish" factory-resolver'

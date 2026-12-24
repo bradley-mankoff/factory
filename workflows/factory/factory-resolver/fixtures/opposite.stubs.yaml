@@ -1,0 +1,7 @@
+bead: "fac-9 · Build the Epic work [P2 · OPEN]"
+prompts: '{"resolve": "Settle the clash.", "review_spec": "Review the resolution."}'
+resolver-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nEpic branch head: 0123abc\nBase branch: develop\nBase commit: 0456def"
+resolve: {outcome: opposite, question: "If the Epic wins, you will see drafts save silently. If the landed work wins, you will see a prompt on every save. Which should you see?", summary: "The two changes want opposite behaviour, so nothing was settled."}
+opposite: "factory: fac-9 is now an Ask waiting on the Human: decision; show the question in full in the pane."
+git-config: "git-config-guard: no guarded shared git config key changed."
+tell-project-manager: ""
