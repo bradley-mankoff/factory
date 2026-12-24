@@ -17,7 +17,8 @@
  * Nothing here looks inside bin/factory.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -122,6 +123,8 @@ type Project = {
 	labels?: Record<string, Array<string>>;
 	closed?: Array<string>;
 	warning?: string;
+	/** Seconds the stand-in bd sleeps before it answers any read for this project, as a bd queued on a busy database does; the pid it sleeps under is written to BD_PID_FILE when that names a file. */
+	sleepSeconds?: number;
 	/** What `bd ready` answers: the Beads ready to start. `list --status=in_progress` answers `building` instead of `list`, as bd answers only the claimed Beads to that query (fac-as77.31.6). */
 	ready?: Array<{ id: string }>;
 	building?: Array<{ id: string }>;
@@ -173,6 +176,11 @@ type Mac = {
 		cwd?: string,
 		options?: { timeout?: number },
 	) => { status: number | null; stdout: string; stderr: string };
+	/** Starts a factory command without waiting, so a test can signal it while a stand-in bd read is still running. */
+	start: (
+		args: Array<string>,
+		cwd?: string,
+	) => { child: ChildProcess; done: Promise<{ status: number | null; stdout: string; stderr: string }> };
 	calls: () => Array<Array<string>>;
 	/** Every call the stand-in Archon answered, with the folder it ran in. */
 	archonCalls: () => Array<{ args: Array<string>; cwd: string; path: string }>;
@@ -264,6 +272,47 @@ const readRecords = (file: string): Array<JsonValue> => {
 		});
 };
 
+/** Waits until a sleeping stand-in bd has written its pid to `file`, and reads that pid back. */
+async function waitForSleepingBdPid(file: string): Promise<number> {
+	const deadline = Date.now() + 15_000;
+
+	while (Date.now() < deadline) {
+		if (existsSync(file)) {
+			const pid = Number(readFileSync(file, "utf8").trim());
+
+			if (Number.isInteger(pid) && pid > 0) {return pid;}
+		}
+
+		await new Promise((resolve) => { setTimeout(resolve, 20); });
+	}
+
+	throw new Error(`the stand-in bd never wrote its pid to ${file}`);
+}
+
+/** Whether `pid` no longer names a running process. */
+function pidGone(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+
+		return false;
+	} catch (error) {
+		return isRecord(error) && error.code === "ESRCH";
+	}
+}
+
+/** Waits until `pid` is gone, within `withinMs`, and says whether it was. */
+async function waitForPidGone(pid: number, withinMs: number): Promise<boolean> {
+	const deadline = Date.now() + withinMs;
+
+	while (Date.now() < deadline) {
+		if (pidGone(pid)) {return true;}
+
+		await new Promise((resolve) => { setTimeout(resolve, 20); });
+	}
+
+	return pidGone(pid);
+}
+
 /** Writes the project's .archon/.env, the one place a pane is named. */
 const projectEnv = (repo: string, lines: Array<string>) => {
 	mkdirSync(join(repo, ".archon"), { recursive: true });
@@ -308,6 +357,10 @@ const project = JSON.parse(fs.readFileSync(process.env.BD_FIXTURE, "utf8"))[repo
 if (!project) {
 	process.stderr.write("bd: no Beads database in " + repo + "\\n");
 	process.exit(1);
+}
+if (project.sleepSeconds) {
+	if (process.env.BD_PID_FILE) fs.writeFileSync(process.env.BD_PID_FILE, String(process.pid));
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, project.sleepSeconds * 1000);
 }
 if (project.warning) {
 	process.stdout.write(project.warning + "\\n");
@@ -493,6 +546,23 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	const run = (args: Array<string>, cwd = home, options: { timeout?: number } = {}) =>
 		spawnSync(factoryCommand, args, { cwd, encoding: "utf8", env, ...options });
 
+	const start = (args: Array<string>, cwd = home) => {
+		const child = spawn(factoryCommand, args, { cwd, env });
+		let stdout = "";
+		let stderr = "";
+		child.stdout?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk: string) => { stdout += chunk; });
+		child.stderr?.setEncoding("utf8");
+		child.stderr?.on("data", (chunk: string) => { stderr += chunk; });
+
+		const done = new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+			child.on("close", (status) => resolve({ status, stdout, stderr }));
+			child.on("error", () => resolve({ status: null, stdout, stderr }));
+		});
+
+		return { child, done };
+	};
+
 	const calls = () => {
 		const parsed: unknown = readRecords(log);
 
@@ -549,6 +619,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		profile,
 		setEnv,
 		run,
+		start,
 		calls,
 		archonCalls,
 		herdrCalls,
@@ -1992,6 +2063,281 @@ void test("factory asks --open leaves the answered Asks out", () => {
 		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "only the Ask still waiting on the Human is listed");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --open reads no answered Ask: the answered label is never asked for", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }, { id: "fac-2" }],
+				comments: {
+					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
+					"fac-2": [{ text: askComment("grilling", "fac-2", "Which feeds?", "2026-11-17 16:40") }],
+				},
+				labels: { "fac-1": ["waiting-on-human"], "fac-2": ["answered"] },
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--open"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "only the Ask still waiting on the Human is listed");
+		const answeredReads = mac.calls().filter((call) => call[call.indexOf("--label") + 1] === "answered");
+		assert.deepEqual(answeredReads, [], "no bd read asked for the answered label, so no answered Ask's comments were read either");
+		const answeredComments = mac.calls().filter((call) => call[0] === "comments" && call.includes("fac-2"));
+		assert.deepEqual(answeredComments, [], "no bd read asked for an answered Ask's comments");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project against a bd that never answers ends at its one-read limit, exits nonzero naming the project, and leaves no bd running", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				sleepSeconds: 30,
+			},
+		});
+		const pidFile = join(mac.dir, "bd.pid");
+		mac.setEnv({ FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1", FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS: "30", BD_PID_FILE: pidFile });
+
+		const started = Date.now();
+		const result = mac.run(["asks", "--json", "--project", calc], undefined, { timeout: 20_000 });
+
+		assert.ok(Date.now() - started < 10_000, "the command ends at its one-read limit, not when the sleeping bd answers");
+		assert.notEqual(result.status, 0, "a read cut off at the limit is a failure, never read as nothing waiting");
+		assert.match(result.stderr, /calc/, "the project whose read was cut off is named on standard error");
+		assert.equal(mac.calls().length, 1, "the project's remaining reads are not started after one is cut off");
+		const pid = Number(readFileSync(pidFile, "utf8").trim());
+		assert.ok(pidGone(pid), "no bd process is left running behind the cut-off read");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project ends at its whole-command limit even when one read may run longer", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				sleepSeconds: 30,
+			},
+		});
+		mac.setEnv({ FACTORY_ASKS_READ_TIMEOUT_SECONDS: "30", FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS: "1" });
+
+		const started = Date.now();
+		const result = mac.run(["asks", "--json", "--project", calc], undefined, { timeout: 20_000 });
+
+		assert.ok(Date.now() - started < 10_000, "the whole command ends at its own limit");
+		assert.notEqual(result.status, 0, "a command cut off at its whole-command limit fails");
+		assert.match(result.stderr, /calc/, "the project is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks over every project prints the Asks it did read when one project is cut off, and exits nonzero", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		const news = mac.project("news");
+		mac.projects([calc, news]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+			[news]: { list: [{ id: "news-1" }], comments: {}, sleepSeconds: 30 },
+		});
+		mac.setEnv({ FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1" });
+
+		const started = Date.now();
+		const result = mac.run(["asks", "--json"], undefined, { timeout: 20_000 });
+
+		assert.ok(Date.now() - started < 15_000, "the Mac-wide list ends at the cut-off project's read limit");
+		assert.notEqual(result.status, 0, "a Mac-wide list with a project cut off exits nonzero");
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the other project's Asks are still printed");
+		assert.match(result.stderr, /news/, "the cut-off project is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project whose Beads bd cannot read at all exits nonzero naming the project", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({ [calc]: { list: [], comments: {}, warning: "bd: warning: no database yet" } });
+
+		const result = mac.run(["asks", "--json", "--project", calc]);
+
+		assert.notEqual(result.status, 0, "naming one project whose Beads could not be read is a failure");
+		assert.match(result.stderr, /calc/, "the project is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("SIGTERM to factory asks during a bd read exits 143 and leaves no bd process running", async () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				sleepSeconds: 30,
+			},
+		});
+		const pidFile = join(mac.dir, "bd.pid");
+		mac.setEnv({ BD_PID_FILE: pidFile });
+
+		const { child, done } = mac.start(["asks", "--json", "--project", calc]);
+		const pid = await waitForSleepingBdPid(pidFile);
+		child.kill("SIGTERM");
+		const result = await done;
+
+		assert.equal(result.status, 143, "factory asks ends with 128 plus SIGTERM's number");
+		assert.ok(await waitForPidGone(pid, 2000), "the bd read it had running is gone within two seconds");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("SIGTERM to factory out-of-work during a bd read exits 143 and leaves no bd process running", async () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: {},
+				sleepSeconds: 30,
+			},
+		});
+		const pidFile = join(mac.dir, "bd.pid");
+		mac.setEnv({ BD_PID_FILE: pidFile });
+
+		const { child, done } = mac.start(["out-of-work", "--project", calc], calc);
+		const pid = await waitForSleepingBdPid(pidFile);
+		child.kill("SIGTERM");
+		const result = await done;
+
+		assert.equal(result.status, 143, "factory out-of-work ends with 128 plus SIGTERM's number");
+		assert.ok(await waitForPidGone(pid, 2000), "the bd read it had running is gone within two seconds");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("SIGTERM landing while a read is being spawned still ends that read and exits 143", async () => {
+	// The spawn is slowed on purpose (fac-as77.141): the driver wraps subprocess.Popen
+	// so starting the read takes a second, and a timer SIGTERMs the driver a third of
+	// the way through that second — after the read's stopping check, before the read
+	// exists to be registered. The read must still be ended: a stop signal falling
+	// inside the spawn leaves no bd queued behind the dead command.
+	const dir = scratchDir("factory-spawn-signal-");
+	const bin = join(dir, "bin");
+	mkdirSync(bin, { recursive: true });
+	const pidFile = join(dir, "bd.pid");
+	writeFileSync(join(bin, "bd"), `#!/bin/sh\nprintf '%s' "$$" > "$BD_PID_FILE"\nexec sleep 30\n`, { mode: 0o755 });
+	const driver = join(dir, "driver.py");
+	writeFileSync(
+		driver,
+		[
+			"import importlib.machinery",
+			"import importlib.util",
+			"import os",
+			"import signal",
+			"import subprocess",
+			"import sys",
+			"import threading",
+			"import time",
+			"sys.dont_write_bytecode = True",
+			'loader = importlib.machinery.SourceFileLoader("factory-command", sys.argv[1])',
+			"spec = importlib.util.spec_from_loader(loader.name, loader)",
+			"factory = importlib.util.module_from_spec(spec)",
+			"loader.exec_module(factory)",
+			"factory.stop_reads_when_signalled()",
+			"real_popen = subprocess.Popen",
+			"",
+			"",
+			"def slow_popen(*args, **kwargs):",
+			"    time.sleep(1)",
+			"    process = real_popen(*args, **kwargs)",
+			"    time.sleep(0.5)  # let the spawned bd write its pid before it is registered and ended",
+			"    return process",
+			"",
+			"",
+			"subprocess.Popen = slow_popen",
+			"threading.Timer(0.4, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()",
+			'factory.run_bounded(["bd", "list"])',
+			'print("returned normally", flush=True)',
+			"",
+		].join("\n"),
+	);
+
+	try {
+		const child = spawn("python3", [driver, factoryCommand], {
+			env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, BD_PID_FILE: pidFile },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		let stdout = "";
+		let stderr = "";
+
+		child.stdout?.on("data", (chunk) => { stdout += String(chunk); });
+		child.stderr?.on("data", (chunk) => { stderr += String(chunk); });
+
+		const status = await new Promise<number | null>((resolve) => {
+			const giveUp = setTimeout(() => { child.kill("SIGKILL"); }, 20_000);
+
+			child.on("close", (code) => { clearTimeout(giveUp); resolve(code); });
+			child.on("error", () => { clearTimeout(giveUp); resolve(null); });
+		});
+
+		// The driver could only have spawned the bd after the signal arrived, so its
+		// pid lands shortly before the driver ends; a short poll, not the long one the
+		// sleeping-bd waits above use, is all that is left to find it.
+		let pid = 0;
+
+		for (let waited = 0; waited < 3000 && pid === 0; waited += 20) {
+			if (existsSync(pidFile)) { pid = Number(readFileSync(pidFile, "utf8").trim()); }
+			else { await new Promise((resolve) => { setTimeout(resolve, 20); }); }
+		}
+
+		assert.ok(Number.isInteger(pid) && pid > 0, "the bd read was spawned after the signal landed, so it wrote its pid");
+
+		assert.equal(status, 143, `the driver ends with 128 plus SIGTERM's number (stdout: ${stdout} stderr: ${stderr})`);
+		assert.ok(await waitForPidGone(pid, 2000), "the bd read spawned into the arriving signal is gone within two seconds");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
 });
 

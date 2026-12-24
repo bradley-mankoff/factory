@@ -65,6 +65,12 @@ type Fixtures = {
 	tabLabel?: string;
 	/** Make the stand-in herdr fail every call, the way a Manager that cannot reach herdr would meet it. */
 	herdrFails?: boolean;
+	/** The seconds the extension gives one `factory asks` lookup before it stops it, as FACTORY_BLOCKED_MARK_TIMEOUT_MS names it; unset, the production 150 seconds stand. */
+	factoryTimeoutMs?: string;
+	/** Make the stand-in herdr never answer its first call (it sleeps until stopped), the way a hung herdr would meet the tab update. */
+	herdrHangsFirst?: boolean;
+	/** The milliseconds each `herdr` call may run before the extension stops it, as FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS names it; unset, the production 5 seconds stand. */
+	herdrTimeoutMs?: string;
 };
 
 type Machine = {
@@ -175,6 +181,7 @@ printf '%s\\n' "$out"
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
 [ -n "$HERDR_STUB_FAIL" ] && exit 1
+if [ -n "$HERDR_STUB_HANG_FIRST" ]; then calls=$(wc -l < "$HERDR_LOG"); if [ "$((calls))" = 1 ]; then exec sleep 30; fi; fi
 if [ "$1" = tab ] && [ "$2" = get ]; then
   label=$(cat "$HERDR_TAB_LABEL")
   printf '{"result":{"tab":{"label":"%s","tab_id":"%s"}}}\n' "$label" "$3"
@@ -286,6 +293,18 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	if (machine.fixtures.tabId) {child.HERDR_TAB_ID = machine.fixtures.tabId;}
 
 	if (machine.fixtures.herdrFails) {child.HERDR_STUB_FAIL = "1";}
+
+	if (machine.fixtures.herdrHangsFirst) {child.HERDR_STUB_HANG_FIRST = "1";}
+	else {delete child.HERDR_STUB_HANG_FIRST;}
+
+	// The herdr-call limit the test names, when it names one, the way the lookup limit is named above.
+	if (machine.fixtures.herdrTimeoutMs) {child.FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS = machine.fixtures.herdrTimeoutMs;}
+	else {delete child.FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS;}
+
+	// The lookup limit the test names, when it names one: the inherited environment's
+	// never reaches the session, so the production 150 seconds stand otherwise.
+	if (machine.fixtures.factoryTimeoutMs) {child.FACTORY_BLOCKED_MARK_TIMEOUT_MS = machine.fixtures.factoryTimeoutMs;}
+	else {delete child.FACTORY_BLOCKED_MARK_TIMEOUT_MS;}
 
 	return child;
 }
@@ -512,13 +531,40 @@ async function waitForTabLabel(machine: Machine, label: string, timeoutMs = 15_0
 	);
 }
 
+/** Waits until no new `factory` lookup has started for QUIET_MS, so a test starts from a
+ * drained check loop. Checks asked for while a lookup runs are answered by one follow-up
+ * lookup, so a turn's start, turn-end and settle checks read two or three times between
+ * them, and no exact count is promised. */
+async function waitForChecksDrained(machine: Machine): Promise<void> {
+	const deadline = Date.now() + 15_000;
+	let lastCount = lines(machine.factoryLog).length;
+	let lastChange = Date.now();
+
+	for (;;) {
+		const count = lines(machine.factoryLog).length;
+
+		if (count !== lastCount) {
+			lastCount = count;
+			lastChange = Date.now();
+		}
+
+		if (count > 0 && Date.now() - lastChange >= QUIET_MS) {return;}
+
+		if (Date.now() > deadline) {throw new Error("factory lookups never went quiet");}
+
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
+	}
+}
+
 /** Runs the first turn to its end and waits until the open Ask's mark has been raised and
- * read by the run's three checks, at its start, its turn's end and its end, so a test
- * starts from a standing mark with the first run's checks all answered. */
+ * the run's checks, at its start, its turn's end and its end, have all been answered, so a
+ * test starts from a standing mark. */
 async function firstTurnMarked(machine: Machine, pi: Pi): Promise<void> {
 	await pi.turn("plan the next Bead");
 	await waitForEvents(machine.blockedLog, 1);
-	await waitForLines(machine.factoryRead, 3);
+	await waitForChecksDrained(machine);
 }
 
 void test("an open Ask raises herdr:blocked with a label naming it", async () => {
@@ -626,18 +672,21 @@ void test("a resumed session with an open Ask raises the mark, asking factory ab
 		await first.stop();
 	}
 
+	const callsBeforeResume = lines(machine.factoryLog).length;
 	const resumed = startPi(machine, { continueSession: true });
 
 	try {
 		await resumed.turn("read the Run's report");
 		const recorded = await waitForEvents(machine.blockedLog, 2);
-		const calls = await waitForLines(machine.factoryLog, 6);
+		await waitForChecksDrained(machine);
+		const resumedCalls = lines(machine.factoryLog).slice(callsBeforeResume);
 
 		assert.deepEqual(recorded[1], {
 			active: true,
 			label: "fac-1 decision: Ship the smaller screen first?",
 		});
-		assert.deepEqual(calls.slice(3), [askCall(machine), askCall(machine), askCall(machine)]);
+		assert.ok(resumedCalls.length >= 2, "the resumed session's checks asked factory");
+		assert.ok(resumedCalls.every((call) => call === askCall(machine)), "every resumed check asked factory about the project's folder");
 	} finally {
 		await resumed.stop();
 	}
@@ -650,7 +699,7 @@ void test("a later turn with the Ask still open raises no second event", async (
 	try {
 		await firstTurnMarked(machine, pi);
 		await pi.turn("read the Run's report");
-		await waitForLines(machine.factoryLog, 6);
+		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -693,9 +742,10 @@ void test("an Ask answered during a turn clears the mark when the turn ends", as
 	try {
 		await firstTurnMarked(machine, pi);
 
+		const readsBefore = lines(machine.factoryRead).length;
 		fs.writeFileSync(machine.replyHold, "");
 		pi.send("check the board");
-		await waitForLines(machine.factoryRead, 4);
+		await waitForLines(machine.factoryRead, readsBefore + 1);
 		setAsks(machine, ANSWERED_ASK);
 		release(machine.replyHold);
 		await pi.waitForSettled(2);
@@ -816,7 +866,7 @@ void test("a factory that cannot answer leaves a standing mark alone", async () 
 
 		fs.writeFileSync(machine.asksFile, "bd: could not read the Beads database\n");
 		await pi.turn("read the Run's report");
-		await waitForLines(machine.factoryRead, 4);
+		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -968,11 +1018,11 @@ void test("an Ask that comes back after a clear raises the mark again", async ()
 		setAsks(machine, ANSWERED_ASK);
 		await pi.turn("take up the answer");
 		await waitForEvents(machine.blockedLog, 2);
-		await waitForLines(machine.factoryRead, 6);
+		await waitForChecksDrained(machine);
 
 		setAsks(machine, OPEN_ASK);
 		await pi.turn("ask the next question");
-		await waitForLines(machine.factoryRead, 9);
+		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -984,10 +1034,11 @@ void test("an Ask that comes back after a clear raises the mark again", async ()
 	}
 });
 
-void test("a check overtaken by a later one raises no stale mark", async () => {
-	// A turn can end before the check at its start has answered. That older read must not
-	// raise a mark the later one has already decided against, or the pane would stay blocked
-	// on an Ask the Human has answered.
+void test("a check asked for while one runs is answered by the one follow-up lookup, and raises no stale mark", async () => {
+	// A turn can end before the check at its start has answered. The checks its end
+	// asks for start nothing while that lookup runs; exactly one follow-up lookup
+	// runs when it ends, and the older read must not raise a mark the follow-up has
+	// already decided against, or the pane would stay blocked on an answered Ask.
 	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "first" });
 	const pi = startPi(machine);
 
@@ -998,10 +1049,118 @@ void test("a check overtaken by a later one raises no stale mark", async () => {
 		setAsks(machine, ANSWERED_ASK);
 		release(machine.replyHold);
 		await pi.waitForSettled(1);
-		await waitForLines(machine.factoryRead, 3);
+		assert.equal(lines(machine.factoryLog).length, 1, "the turn's later checks start no lookup while the first is held");
 		release(machine.factoryHold);
+		await waitForLines(machine.factoryRead, 2);
 
 		assert.deepEqual(await quietEvents(machine), []);
+		assert.equal(lines(machine.factoryLog).length, 2, "exactly one follow-up lookup ran for the checks asked for meanwhile");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("many checks fired while factory sleeps run one lookup at a time and two in all", async () => {
+	// Four turns fire twelve checks (at each start, turn end and settle) while the
+	// stand-in factory sleeps: never more than one lookup runs at a time, and the
+	// checks asked for meanwhile are answered by exactly one follow-up lookup.
+	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "every" });
+	const pi = startPi(machine);
+
+	try {
+		for (const message of ["one", "two", "three", "four"]) {
+			await pi.turn(message);
+		}
+
+		await waitForLines(machine.factoryLog, 1);
+		assert.equal(lines(machine.factoryLog).length, 1, "one lookup runs while factory sleeps, however many checks were fired");
+		release(machine.factoryHold);
+		await waitForLines(machine.factoryRead, 2);
+
+		assert.deepEqual(await quietEvents(machine), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		], "the standing mark is raised by the lookup that finally answers");
+		assert.equal(lines(machine.factoryLog).length, 2, "exactly one follow-up lookup ran for every check asked for meanwhile");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an Ask put in while a lookup runs is shown by the one follow-up lookup", async () => {
+	const machine = makeMachine({ asks: ANSWERED_ASK, factoryHolds: "first" });
+	const pi = startPi(machine);
+
+	try {
+		fs.writeFileSync(machine.replyHold, "");
+		pi.send("plan the next Bead");
+		await waitForLines(machine.factoryRead, 1);
+		setAsks(machine, OPEN_ASK);
+		release(machine.replyHold);
+		await pi.waitForSettled(1);
+		release(machine.factoryHold);
+
+		assert.deepEqual(await waitForEvents(machine.blockedLog, 1), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		], "the follow-up lookup reads the Ask put in meanwhile and raises the mark");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a herdr call that hangs is stopped at its limit, and an Ask answered meanwhile still clears the mark", async () => {
+	// The tab update runs inside the one-lookup loop, so a herdr call that never
+	// answers must be stopped at its limit (here shortened to 300ms): the pane
+	// mark still rises, the loop is freed, and the follow-up lookup for the Ask
+	// answered meanwhile clears it in moments instead of never (fac-as77.141).
+	const machine = makeMachine({ asks: OPEN_ASK, tabId: "w1:t1", tabLabel: "pm-calc", herdrHangsFirst: true, herdrTimeoutMs: "300" });
+	const pi = startPi(machine);
+
+	try {
+		await firstTurnMarked(machine, pi);
+
+		setAsks(machine, ANSWERED_ASK);
+		await pi.turn("take up the answer");
+
+		assert.deepEqual(await waitForEvents(machine.blockedLog, 2), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+			{ active: false },
+		], "the hung herdr call did not hold back the lookup that clears the mark");
+		assert.equal(fs.readFileSync(machine.tabLabelFile, "utf8"), "pm-calc", "the tab keeps its own name: the hanging call renamed nothing, and the clearing read answers");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a factory that never answers is stopped at the limit, a standing mark stays up, and the next check starts a new lookup", async () => {
+	const machine = makeMachine({ asks: OPEN_ASK, factoryTimeoutMs: "1200" });
+	const pi = startPi(machine);
+
+	try {
+		await firstTurnMarked(machine, pi);
+		const callsBefore = lines(machine.factoryLog).length;
+		fs.writeFileSync(machine.factoryHold, "every\n");
+		const heldAt = Date.now();
+		await pi.turn("work while factory sleeps");
+		// The follow-up lookup starts only when the first was stopped: the hold file
+		// still stands, so nothing but the limit could have ended it.
+		await waitForLines(machine.factoryLog, callsBefore + 2);
+		await pi.turn("more work while it sleeps");
+		// A third lookup starting under the same hold proves the follow-up was stopped
+		// at the limit too, one after the other.
+		await waitForLines(machine.factoryLog, callsBefore + 3);
+		assert.ok(Date.now() - heldAt >= 2000, "each sleeping lookup was stopped at the limit, one after the other");
+		assert.deepEqual(events(machine.blockedLog), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		], "the standing mark stays up through the stopped lookups");
+
+		release(machine.factoryHold);
+		setAsks(machine, ANSWERED_ASK);
+		await pi.turn("take up the answer");
+
+		assert.deepEqual(await waitForEvents(machine.blockedLog, 2), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+			{ active: false },
+		], "the next check starts a new lookup, which clears the mark");
 	} finally {
 		await pi.stop();
 	}
