@@ -247,6 +247,10 @@ if (verb === "show") {
 } else if (verb === "label" && args[1] === "remove") {
 	if (process.env.BD_FAIL_LABEL === args[3]) { process.stderr.write("bd: could not remove the label " + args[3] + "\\n"); process.exit(1); }
 	if (bead) bead.labels = bead.labels.filter((l) => l !== args[3]); save();
+} else if (verb === "export") {
+	for (const b of Object.values(state.beads)) {
+		process.stdout.write(JSON.stringify({ ...pub(b), comments: b.comments }) + "\\n");
+	}
 } else if (verb === "list") {
 	const flag = args.indexOf("--label");
 	const label = flag === -1 ? null : args[flag + 1];

@@ -55,13 +55,17 @@ caller reads it as nothing waiting. `factory asks --project <folder>` naming a p
 whose Beads bd cannot read at all likewise exits nonzero, while such a project in a
 Mac-wide list is only reported and skipped, as before. With `--project`, a failed read
 an open question depends on likewise exits nonzero after printing the Asks that were
-read, with each failed read named on standard error: an open question's comments,
-Archon's queue of gates, or the Run behind a gate when Archon could not answer for it.
-A paused Run whose message was read and names no Bead is not a failed read: it keeps its
-skipped line on standard error and changes no exit code, because failing every lookup
-while that Run waits would hide every other question behind it. A failed comments read
-of an answered question likewise keeps exit 0. `--open` reads only open
-questions: it never asks for the answered label or an answered Ask's comments. The
+read, with each failed read named on standard error: a project's Beads, Archon's queue
+of gates, or the Run behind a gate when Archon could not answer for it. A paused Run
+whose message was read and names no Bead is not a failed read: it keeps its skipped line
+on standard error and changes no exit code, because failing every lookup while that Run
+waits would hide every other question behind it. One read of a project's Bead Asks is
+one `bd export` to standard output, with or without `--open`: it carries every Bead
+with its labels, status and comments, however many questions there are, in place of
+labelled lists and a comments read per Bead, and `--open` lists only the open ones from
+it. An export cut off at a limit, refused, or printing a line that is not JSON is a
+project whose Beads could not be read, never a project with no questions, under the
+same exit rules. The
 seconds can be shortened for tests through FACTORY_ASKS_READ_TIMEOUT_SECONDS,
 FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS and FACTORY_ASKS_TIMEOUT_SECONDS (fac-as77.141).
 A listed folder that is gone, or a project with no Asks, contributes nothing and does
@@ -1052,14 +1056,14 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
-def run_bd(*args, timeout=None, limits=None, track=True):
+def run_bd(*args, timeout=None, track=True):
     """Runs the Beads CLI in the current folder and hands back what it answered.
 
     A read cut off at its timeout hands back a failure with nothing answered, the same
     shape as a refusal, so callers that read JSON report a bd that could not answer.
     A write passes track=False, so a signal stopping the command ends only its reads.
     """
-    result = run_bounded(["bd", *args], default_timeout=timeout, limits=limits, track=track)
+    result = run_bounded(["bd", *args], default_timeout=timeout, track=track)
     if result is None:
         return subprocess.CompletedProcess(["bd", *args], 1, "", "")
     return result
@@ -1077,7 +1081,7 @@ def bd_write(bead, *args):
         sys.exit(f"factory: could not write to {bead}: bd {' '.join(args[:2])} failed")
 
 
-def bd_json(*args, hard_deadline=None, limits=None):
+def bd_json(*args, hard_deadline=None):
     """Runs the Beads CLI and reads its JSON, or None when it could not answer.
 
     bd may refuse, or print something other than its JSON on stdout (a warning, say). Both
@@ -1085,7 +1089,7 @@ def bd_json(*args, hard_deadline=None, limits=None):
     `hard_deadline` already passed answers None without starting the read, and a read the
     hard deadline cuts off is None too (fac-as77.37.4).
     """
-    result = run_bounded(["bd", *args], hard_deadline=hard_deadline, limits=limits)
+    result = run_bounded(["bd", *args], hard_deadline=hard_deadline)
     if result is None:
         return None
     if result.returncode != 0:
@@ -1703,60 +1707,85 @@ def checkout_for_pane(repos, pane):
     return None
 
 
-def project_asks(repo, open_only=False, limits=None):
-    """One project's Asks, open ones first and then answered ones, read from its Beads.
+def exported_beads(repo, limits=None):
+    """Every Bead in the project as the rows of one `bd export`, or None when bd could not answer.
 
-    A Beads it cannot read is reported on stderr and skipped, so one broken project never
-    hides the rest. A Bead carrying both labels is listed once, as open: the open label is
-    the one that still waits on the Human. With `open_only` the answered label is never
-    read at all — no labelled read and no comments read for an Ask the caller would only
-    filter away — and no open Ask is checked for a GM-marked answer after it, a second
-    comments read per Ask: recording an answer writes its comment and then swaps the
-    label to answered in the same step, so an Ask still carrying the open label never
-    carries one to show. Under `limits`, every read runs under them and no further
-    read starts once one is cut off, so the Asks read so far are the whole answer
-    this project gives. Answers the Asks and whether a read an open question depends
-    on could not be read — the waiting label, or one open question's comments — which a
-    caller naming this one project reports as a failure. A failed comments read of an
-    answered question is reported but answers False: no open question depends on it.
+    The export's lines are JSON, one Bead per line, carrying its labels, status and comments
+    in the order the comments were written, so this one read supplies everything `factory asks`
+    lists for a project's Bead Asks, however many questions there are (fac-as77.141.4). A read
+    cut off at `limits` answers None and marks the limits, as every bounded read does. A
+    refusal, a line that is not JSON, a row naming no Bead, or labels or comments of another
+    shape likewise answers None: a project that could not be read, never a partial list to
+    read as nothing waiting. A Bead with no labels or no comments exports with neither field,
+    which reads here as an empty list of each.
+    """
+    result = run_bounded(["bd", "-C", repo, "export"], limits=limits)
+    if result is None:
+        return None
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr)
+        return None
+    beads = []
+    # Split on the newline only: splitlines also breaks at characters such as U+0085 (NEL),
+    # which bd writes raw inside JSON strings, cutting a Bead's line in two (fac-as77.141.4).
+    for line in result.stdout.split("\n"):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row.get("id"):
+            return None
+        if not isinstance(row.get("labels") or [], list) or not isinstance(row.get("comments") or [], list):
+            return None
+        beads.append(row)
+    return beads
+
+
+def project_asks(repo, open_only=False, limits=None):
+    """One project's Asks, open ones first and then answered ones, from one bd export.
+
+    One `bd export` read supplies the labels and comments of every Bead, however
+    many questions there are, in place of two labelled lists and a comments read per Bead,
+    with or without `open_only`: `--open` lists only the open ones from that one read. Each
+    Bead's latest Ask-shaped comment holds its fields, with its comments after it scanned for
+    a GM-marked answer, exactly as the per-Bead comments reads read them before. A Bead
+    carrying both labels is listed once, as open, and a Bead is listed whatever its status,
+    closed Beads included, because the export carries every Bead and the list reads no status.
+    Answers the Asks and whether a read an open question depends on could not be read: the
+    export, on which every question depends, refused, cut off at `limits`, or printing a line
+    that is not JSON, after which the project is reported skipped and contributes no Asks,
+    never a list read as nothing waiting. A project already cut off at a limit starts no read.
     """
     if not os.path.isdir(repo):
+        return [], False
+    if limits is not None and limits.cut_off:
         return [], False
     project = project_name(repo)
     # An Ask with no recorded asker is the project's Project Manager's, the way every Ask was
     # before asking panes were recorded, so the list names that pane for it (fac-as77.1.1).
     manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    beads = exported_beads(repo, limits=limits)
+    if beads is None:
+        # The one export is the whole read: report it once, and every open
+        # question depends on it, so the failure answers True.
+        print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
+        return [], True
     found = []
     seen = set()
-    skipped = False
-    open_read_unreadable = False
-    labels = [("open", LABEL)]
+    passes = [("open", LABEL)]
     if not open_only:
-        labels.append(("answered", ANSWERED))
-    for status, label in labels:
-        if limits is not None and limits.cut_off:
-            break
-        listed = labelled_beads(repo, label, limits=limits)
-        if listed is None:
-            # Both label queries read the same database, so they fail together: report once.
-            if label == LABEL:
-                open_read_unreadable = True
-            if not skipped:
-                print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
-                skipped = True
-            continue
-        for bead in listed:
-            if limits is not None and limits.cut_off:
-                break
+        passes.append(("answered", ANSWERED))
+    for status, label in passes:
+        for bead in beads:
+            if label not in (bead.get("labels") or []):
+                continue
             if bead["id"] in seen:
                 continue
             seen.add(bead["id"])
-            fields, readable, index = latest_ask_fields(repo, bead["id"], limits=limits)
-            if not readable:
-                print(f"factory: skipped {project} {bead['id']}: bd could not read its comments", file=sys.stderr)
-                if status == "open":
-                    open_read_unreadable = True
-                continue
+            comments = bead.get("comments") or []
+            fields, index = latest_ask_in(comments)
             if fields:
                 entry = {
                     "project": project,
@@ -1768,19 +1797,17 @@ def project_asks(repo, open_only=False, limits=None):
                     "asked": fields["asked"],
                     "asking_pane": fields.get("asking_pane") or manager_pane,
                 }
-                # A GM-marked answer after the Ask shows the Ask as the GM's,
-                # on its standing grant, in both forms of the list; the
-                # person's own answer carries neither field (fac-as77.31.7).
-                # An open-only read holds no answered Ask to show it on (above).
-                if index is not None and not open_only and not (limits is not None and limits.cut_off):
-                    comments = bd_json("-C", repo, "comments", bead["id"], "--json", limits=limits)
-                    if isinstance(comments, list):
-                        grant = gm_grant_of_answers(comments[index + 1 :])
-                        if grant:
-                            entry["answered_by"] = "gm"
-                            entry["grant"] = grant
+                # A GM-marked answer after the Ask shows the Ask as the GM's, on its standing
+                # grant, in both forms of the list; the person's own answer carries neither
+                # field (fac-as77.31.7). An open-only list shows no answered Ask, so it checks
+                # none, as the open-only read before it did.
+                if not open_only:
+                    grant = gm_grant_of_answers(comments[index + 1 :])
+                    if grant:
+                        entry["answered_by"] = "gm"
+                        entry["grant"] = grant
                 found.append(entry)
-    return found, open_read_unreadable
+    return found, False
 
 
 def is_human_gate(item):
@@ -1934,7 +1961,7 @@ def asks(argv):
     # incomplete, so the command exits nonzero after printing what it did read.
     cut_off_projects = []
     # Whether a read an open question depends on could not be read — a project's
-    # Beads, one open question's comments, Archon's queue of gates, or the Run behind
+    # export, Archon's queue of gates, or the Run behind
     # a gate — which fails a command naming that one project, where a Mac-wide list
     # only skips it, as it always did (fac-as77.141.6).
     some_open_read_unreadable = False
@@ -1989,7 +2016,7 @@ def asks(argv):
         sys.exit(1)
 
 
-def labelled_beads(repo, label, hard_deadline=None, limits=None):
+def labelled_beads(repo, label, hard_deadline=None):
     """The project's Beads carrying a label, closed ones included, or None when bd could not answer.
 
     --all reads closed Beads too, so an Ask stays listed after its Bead closes: an open
@@ -2002,7 +2029,6 @@ def labelled_beads(repo, label, hard_deadline=None, limits=None):
     listed = bd_json(
         "-C", repo, "list", "--all", "--label", label, "--json", "--limit", "0", "--flat", "--brief",
         hard_deadline=hard_deadline,
-        limits=limits,
     )
     return listed if isinstance(listed, list) else None
 
@@ -3034,12 +3060,23 @@ def comment_text(comment):
     return text if isinstance(text, str) else ""
 
 
-def latest_ask_occurrence(repo, bead, hard_deadline=None, limits=None):
-    """The latest Ask as the quiet check reads it: its fields, whether bd could read
-    its comments, its place among the Bead's comments and how many comments the Bead holds.
+def latest_ask_in(comments):
+    """The latest Ask among a Bead's comments as (fields, place), or (None, None) when none is one.
 
     The latest Ask's comment holds the Ask, as it holds the asking pane: an answer's
     comment is not one, so the scan runs backwards to the last Ask-shaped comment.
+    """
+    for index in range(len(comments) - 1, -1, -1):
+        fields = parse_ask(comment_text(comments[index]))
+        if fields:
+            return fields, index
+    return None, None
+
+
+def latest_ask_occurrence(repo, bead, hard_deadline=None):
+    """The latest Ask as the quiet check reads it: its fields, whether bd could read
+    its comments, its place among the Bead's comments and how many comments the Bead holds.
+
     Readable is False only when bd could not answer; a readable Bead carrying no Ask
     answers (None, True, None, the count). The quiet check keys an Ask by where its
     comment sits among the Bead's comments, so the same Bead asked again is a fresh
@@ -3047,32 +3084,22 @@ def latest_ask_occurrence(repo, bead, hard_deadline=None, limits=None):
     the minute the comment records cannot tell apart; and it records the Bead's
     comment count beside the key, so a later turn can tell an unchanged Ask from a
     changed Bead from the label list alone, without reading the comments again
-    (fac-as77.37.4). Callers that need only the fields, whether bd could read and the
-    index keep `latest_ask_fields`, which drops the count.
+    (fac-as77.37.4). Callers that need only the fields keep `latest_ask_fields`.
     """
-    comments = bd_json("-C", repo, "comments", bead, "--json", hard_deadline=hard_deadline, limits=limits)
+    comments = bd_json("-C", repo, "comments", bead, "--json", hard_deadline=hard_deadline)
     if not isinstance(comments, list):
         return None, False, None, None
-    for index in range(len(comments) - 1, -1, -1):
-        fields = parse_ask(comment_text(comments[index]))
-        if fields:
-            return fields, True, index, len(comments)
-    return None, True, None, len(comments)
+    fields, index = latest_ask_in(comments)
+    return fields, True, index, len(comments)
 
 
-def latest_ask_fields(repo, bead, hard_deadline=None, limits=None):
-    """The latest Ask on the Bead: its fields, whether bd could read its comments, and its place.
+def latest_ask_fields(repo, bead):
+    """The fields of the latest Ask on the Bead, or None when it carries none bd could read.
 
-    The same scan as `latest_ask_occurrence` above, in the 3-value shape that predated
-    the comment count: a caller listing Asks reports an
-    unreadable Bead skipped, while a caller that only needs the asking pane falls back
-    to the project's Project Manager rather than losing the answer (fac-as77.34.2,
-    fac-as77.1.1). A readable Bead carrying no Ask answers (None, True, None).
+    Answering an Ask reads the asking pane and the Ask's kind from them, and the landing
+    guard reads the kind (fac-as77.34.2, fac-as77.1.1).
     """
-    fields, readable, index, _count = latest_ask_occurrence(
-        repo, bead, hard_deadline=hard_deadline, limits=limits
-    )
-    return fields, readable, index
+    return latest_ask_occurrence(repo, bead)[0]
 
 
 def pane_named_by_pm_pane(main, *extra):
@@ -3629,7 +3656,7 @@ def answer(argv):
     if LABEL not in labels:
         sys.exit(f"factory: {ask_id} carries no open Ask, so nothing was recorded")
     # The asking pane is read before the answer is written, from the Ask as it was put in.
-    fields, _readable, _index = latest_ask_fields(os.getcwd(), ask_id)
+    fields = latest_ask_fields(os.getcwd(), ask_id)
     asking_pane = fields.get("asking_pane") or None if fields else None
     # A GM-marked answer stands only on a standing grant for this Ask's kind, read
     # from the grants list the person keeps: without one the command refuses
@@ -5242,7 +5269,7 @@ def bead_under_epic(repo, bead_id, epic):
 
 def open_ask_kind(repo, bead):
     """The kind of a Bead's latest Ask, or None when it carries none bd could read."""
-    fields, _readable, _index = latest_ask_fields(repo, bead)
+    fields = latest_ask_fields(repo, bead)
     return fields.get("kind") if fields else None
 
 

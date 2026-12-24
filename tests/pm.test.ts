@@ -1900,6 +1900,8 @@ void test("an Ask put on the new repo's Beads reaches factory asks from the Mana
 			"done",
 			"if [ \"$3\" = list ]; then",
 			String.raw`  if [ "$label" = "waiting-on-human" ]; then printf '%s\n' '[{"id": "t-1"}]'; else printf '%s\n' '[]'; fi`,
+			"elif [ \"$3\" = export ]; then",
+			String.raw`  printf '%s\n' '{"id": "t-1", "status": "open", "labels": ["waiting-on-human"], "comments": [{"text": "Ask: decision\nAsked: 2026-12-07\nHow to answer: factory answer t-1 \"ship it\"\nQuestion: Shall we?"}]}'`,
 			"elif [ \"$3\" = comments ]; then",
 			String.raw`  printf '%s\n' '[{"text": "Ask: decision\nAsked: 2026-12-07\nHow to answer: factory answer t-1 \"ship it\"\nQuestion: Shall we?"}]'`,
 			"else",

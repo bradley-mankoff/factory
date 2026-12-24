@@ -2148,12 +2148,11 @@ function isIdRow(value: unknown): value is { id: string } {
 
 /**
  * Whether the scratch project's Beads still carry the open-Ask label, read
- * through `bd` alone: the one-label read `factory asks` makes for open Asks,
- * without its gate queue and answered list. A verification that an answer
- * landed reads this (with the Bead's comments and the stand-in Archon's calls
- * log, at the edges the answer itself touched) instead of paying a full
- * `factory asks` — two labelled lists, a comments read per Ask, and the gate
- * queue — to learn one Bead's state (fac-as77.102).
+ * through `bd` alone, without `factory asks`' bd export and gate queue. A
+ * verification that an answer landed reads this (with the Bead's comments and
+ * the stand-in Archon's calls log, at the edges the answer itself touched)
+ * instead of paying a full `factory asks` — one bd export and the gate queue —
+ * to learn one Bead's state (fac-as77.102).
  */
 const stillOpenAsk = async (repo: string, beadId: string): Promise<boolean> => {
 	const stdout = await runAsync(repo, "bd", ["-C", repo, "list", "--all", "--label", "waiting-on-human", "--json", "--limit", "0", "--flat", "--brief"]);

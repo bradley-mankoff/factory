@@ -397,12 +397,13 @@ if during_file and during_target and os.path.exists(during_file):
     with open(during_target, "a") as evidence:
         evidence.write(line if line.endswith("\\n") else line + "\\n")
     os.remove(during_file)
+def ask_comments():
+    path = os.environ.get("BD_ASK_COMMENTS_FILE", "")
+    if path and os.path.exists(path):
+        return json.load(open(path))
+    return {}
 if args[:1] == ["comments"] and len(args) > 1 and args[1] != "add":
-    ask_comments = {}
-    comments_path = os.environ.get("BD_ASK_COMMENTS_FILE", "")
-    if comments_path and os.path.exists(comments_path):
-        ask_comments = json.load(open(comments_path))
-    print(json.dumps(ask_comments.get(args[1], [])))
+    print(json.dumps(ask_comments().get(args[1], [])))
     sys.exit(0)
 beads = json.load(open(os.environ["BD_BEADS_FILE"]))
 if args[:1] == ["show"] and len(args) > 1:
@@ -411,12 +412,8 @@ if args[:1] == ["show"] and len(args) > 1:
         print("bd: no such Bead", file=sys.stderr)
         sys.exit(1)
     print(json.dumps(found))
-elif args[:1] == ["list"]:
-    label = None
-    for i, arg in enumerate(args[:-1]):
-        if arg == "--label":
-            label = args[i + 1]
-    if label == "waiting-on-human" and os.environ.get("BD_ASK_SLEEP_SECONDS"):
+elif args[:1] == ["export"]:
+    if os.environ.get("BD_ASK_SLEEP_SECONDS"):
         import time
         pid_path = os.environ.get("BD_ASK_SLEEP_PID_FILE", "")
         if pid_path:
@@ -426,6 +423,16 @@ elif args[:1] == ["list"]:
         os.dup2(devnull, 1)
         os.dup2(devnull, 2)
         time.sleep(float(os.environ["BD_ASK_SLEEP_SECONDS"]))
+    comments = ask_comments()
+    for b in beads:
+        row = dict(b)
+        row["comments"] = comments.get(b["id"], [])
+        print(json.dumps(row))
+elif args[:1] == ["list"]:
+    label = None
+    for i, arg in enumerate(args[:-1]):
+        if arg == "--label":
+            label = args[i + 1]
     if label:
         beads = [b for b in beads if label in (b.get("labels") or [])]
     print(json.dumps(beads))
@@ -2576,7 +2583,7 @@ void test("one pass leaves alone a dialog pane an open Ask on a closed Bead name
 });
 
 void test("one pass cancels no dialog when factory asks exits nonzero after a partial list, and logs why", () => {
-	// The sleeping bd label read is cut off at factory asks' one-read limit, so the
+	// The sleeping bd export read is cut off at factory asks' one-read limit, so the
 	// command prints what it read and exits nonzero: that partial list must never be
 	// read as no Ask waiting, or the pass would cancel a dialog the person may own.
 	const m = makeMachine();

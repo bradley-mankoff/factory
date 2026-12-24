@@ -7,7 +7,7 @@
  * The seam is the command:
  * it runs in a temporary HOME whose projects file names
  * temporary repos, with a stand-in for the Beads CLI on PATH that answers `list`,
- * `comments` and `label list` from fixtures and writes down every call, and that a test
+ * `export`, `comments` and `label list` from fixtures and writes down every call, and that a test
  * can tell to refuse a verb the way bd refuses a mistyped Bead. A stand-in for Archon on
  * PATH answers `workflow attention` and `workflow get` from fixtures, writes down every
  * call in the folder it ran in, and accepts `workflow approve` and `workflow reject`. A
@@ -113,12 +113,16 @@ function isArchonCallList(value: unknown): value is Array<{ args: Array<string>;
 
 /** What the stand-in bd answers for one project: its Beads, each one's comments in the
  * shape `bd comments --json` prints and each one's labels in the shape `bd label list
- * --json` prints. `list` filters by the `--label` it is given from `labels`, so a labelled
+ * --json` prints: `export` answers one JSON line per Bead in `list`, carrying that Bead's
+ * labels and comments, closed Beads included, as bd does (a fixture naming no `labels`
+ * gives every Bead the waiting-on-human label).
+ * `list` filters by the `--label` it is given from `labels`, so a labelled
  * Bead answers only the query for its own label, and leaves `closed` Beads out unless
  * `--all` is given, as bd does. A project carrying a warning has bd print that line on
  * stdout instead of its JSON, as a bd with a broken setup does. */
 type Project = {
-	list: Array<{ id: string }>;
+	/** The Beads `list` answers, each with the free-form description `export` carries for it when it names one, as bd writes a Bead's text raw inside its export JSON. */
+	list: Array<{ id: string; description?: string }>;
 	comments: Record<string, Array<{ text: string }>>;
 	labels?: Record<string, Array<string>>;
 	closed?: Array<string>;
@@ -130,8 +134,10 @@ type Project = {
 	building?: Array<{ id: string }>;
 	/** What `bd show --json` answers for a Bead id, as the rows it prints. */
 	show?: Record<string, Array<JsonRecord>>;
-	/** The Beads whose comments bd refuses, as when the database is locked. */
-	commentsRefused?: Array<string>;
+	/** bd refuses the export read, as when the database is locked. */
+	exportRefused?: boolean;
+	/** bd prints a line that is not JSON after its export lines. */
+	exportBadLine?: boolean;
 };
 
 /** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. An Ask a pane put in carries the pane that asked it; one made before panes were recorded, or by a caller naming none, has no such line. */
@@ -331,7 +337,7 @@ const projectEnv = (repo: string, lines: Array<string>) => {
 
 /**
  * One temporary Mac: a HOME holding the projects file, project folders, and a stand-in
- * `bd` that records every call, answers `list`, `comments` and `label list` from the
+ * `bd` that records every call, answers `list`, `export`, `comments` and `label list` from the
  * fixture file, and refuses the verbs a test names in `failOn`.
  */
 const makeMac = (): Mac => {
@@ -361,7 +367,7 @@ if ((process.env.BD_FAIL || "").split(",").includes(verb)) {
 	process.stderr.write("bd: error: no Bead matches '" + (rest[2] || verb) + "'\\n");
 	process.exit(1);
 }
-const reads = verb === "list" || verb === "show" || verb === "ready" || (verb === "comments" && rest[1] !== "add") || (verb === "label" && rest[1] === "list");
+const reads = verb === "list" || verb === "show" || verb === "ready" || verb === "export" || (verb === "comments" && rest[1] !== "add") || (verb === "label" && rest[1] === "list");
 if (!reads) process.exit(0);
 const project = JSON.parse(fs.readFileSync(process.env.BD_FIXTURE, "utf8"))[repo];
 if (!project) {
@@ -393,11 +399,18 @@ if (project.warning) {
 		return !label || !project.labels || (labels[bead.id] || []).includes(label);
 	});
 	process.stdout.write(JSON.stringify(listed) + "\\n");
-} else if (verb === "comments") {
-	if ((project.commentsRefused || []).includes(rest[1])) {
+} else if (verb === "export") {
+	if (project.exportRefused) {
 		process.stderr.write("bd: error: database is locked\\n");
 		process.exit(1);
 	}
+	for (const bead of project.list) {
+		const labels = project.labels ? (project.labels[bead.id] || []) : ["waiting-on-human"];
+		const status = (project.closed || []).includes(bead.id) ? "closed" : "open";
+		process.stdout.write(JSON.stringify({ id: bead.id, status, labels, comments: project.comments[bead.id] || [], description: bead.description }) + "\\n");
+	}
+	if (project.exportBadLine) process.stdout.write("bd: this line is not JSON\\n");
+} else if (verb === "comments") {
 	process.stdout.write(JSON.stringify(project.comments[rest[1]] || []) + "\\n");
 } else if (verb === "label") {
 	process.stdout.write(JSON.stringify((project.labels || {})[rest[2]] || []) + "\\n");
@@ -2217,9 +2230,10 @@ void test("factory answer whose tell-pm refuses is reported as its failure, not 
 	}
 });
 
-void test("factory asks lists an answered Ask with its status beside the open ones", () => {
+void test("factory asks lists an answered Ask with its status after the open ones", () => {
 	// An answered Ask whose Notice was lost still shows here until its Project Manager acts
-	// and removes the label, so no answer waits on a Notice (fac-3mz.2).
+	// and removes the label, so no answer waits on a Notice (fac-3mz.2). The export holds the
+	// answered Bead first, so the open one leads only because the command orders it so.
 	const mac = makeMac();
 
 	try {
@@ -2227,7 +2241,7 @@ void test("factory asks lists an answered Ask with its status beside the open on
 		mac.projects([calc]);
 		mac.beads({
 			[calc]: {
-				list: [{ id: "fac-1" }, { id: "fac-2" }],
+				list: [{ id: "fac-2" }, { id: "fac-1" }],
 				comments: {
 					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
 					"fac-2": [{ text: askComment("grilling", "fac-2", "Which feeds?", "2026-11-17 16:40") }],
@@ -2278,7 +2292,59 @@ void test("factory asks --open leaves the answered Asks out", () => {
 	}
 });
 
-void test("factory asks --open reads no answered Ask: the answered label is never asked for", () => {
+void test("factory asks, --open and --json each start exactly one bd process for a project's Bead Asks, however many questions there are (fac-as77.141.4)", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		const list: Array<{ id: string }> = [];
+		const comments: Record<string, Array<{ text: string }>> = {};
+		const labels: Record<string, Array<string>> = {};
+
+		for (let index = 1; index <= 30; index++) {
+			const id = `fac-ans-${index}`;
+			list.push({ id });
+			comments[id] = [{ text: askComment("decision", id, `Answered question ${index}?`, "2026-12-24 09:00") }];
+			labels[id] = ["answered"];
+		}
+
+		for (const id of ["fac-open-1", "fac-open-2"]) {
+			list.push({ id });
+			comments[id] = [{ text: askComment("decision", id, `Open question ${id}?`, "2026-12-24 09:00") }];
+			labels[id] = ["waiting-on-human"];
+		}
+
+		mac.beads({ [calc]: { list, comments, labels } });
+
+		let before = mac.calls().length;
+		const full = mac.run(["asks", "--json", "--project", calc]);
+		assert.equal(full.status, 0, full.stderr);
+		const listed: Array<unknown> = JSON.parse(full.stdout);
+		assert.equal(listed.length, 32, "every open and answered Ask is listed");
+		let bdCalls = mac.calls().slice(before);
+		assert.equal(bdCalls.length, 1, `factory asks started one bd process: ${JSON.stringify(bdCalls)}`);
+		assert.ok(bdCalls[0]?.includes("export"), "the one bd process is the export that carries labels, statuses and comments");
+
+		before = mac.calls().length;
+		const open = mac.run(["asks", "--json", "--open", "--project", calc]);
+		assert.equal(open.status, 0, open.stderr);
+		assert.deepEqual(askBeads(open.stdout), ["fac-open-1", "fac-open-2"], "--open lists only the open Asks");
+		bdCalls = mac.calls().slice(before);
+		assert.equal(bdCalls.length, 1, `factory asks --open started one bd process: ${JSON.stringify(bdCalls)}`);
+
+		before = mac.calls().length;
+		const text = mac.run(["asks", "--project", calc]);
+		assert.equal(text.status, 0, text.stderr);
+		assert.match(text.stdout, /fac-open-1/, "the text list shows the open Asks");
+		bdCalls = mac.calls().slice(before);
+		assert.equal(bdCalls.length, 1, `factory asks in text started one bd process: ${JSON.stringify(bdCalls)}`);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks lists a Bead carrying both labels once, as open (fac-as77.141.4)", () => {
 	const mac = makeMac();
 
 	try {
@@ -2286,23 +2352,79 @@ void test("factory asks --open reads no answered Ask: the answered label is neve
 		mac.projects([calc]);
 		mac.beads({
 			[calc]: {
-				list: [{ id: "fac-1" }, { id: "fac-2" }],
-				comments: {
-					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
-					"fac-2": [{ text: askComment("grilling", "fac-2", "Which feeds?", "2026-11-17 16:40") }],
-				},
-				labels: { "fac-1": ["waiting-on-human"], "fac-2": ["answered"] },
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human", "answered"] },
 			},
 		});
 
-		const result = mac.run(["asks", "--json", "--open"]);
+		const result = mac.run(["asks", "--json", "--project", calc]);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "only the Ask still waiting on the Human is listed");
-		const answeredReads = mac.calls().filter((call) => call[call.indexOf("--label") + 1] === "answered");
-		assert.deepEqual(answeredReads, [], "no bd read asked for the answered label, so no answered Ask's comments were read either");
-		const answeredComments = mac.calls().filter((call) => call[0] === "comments" && call.includes("fac-2"));
-		assert.deepEqual(answeredComments, [], "no bd read asked for an answered Ask's comments");
+		const listed: Array<{ bead: string; status: string }> = JSON.parse(result.stdout);
+		assert.deepEqual(
+			listed.map((ask) => [ask.bead, ask.status]),
+			[["fac-1", "open"]],
+			"a Bead with both labels is listed once, as open",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks shows the latest Ask comment on a Bead asked twice (fac-as77.141.4)", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: {
+					"fac-1": [
+						{ text: askComment("decision", "fac-1", "The first question?", "2026-11-18 09:05") },
+						{ text: "The Human's answer, 2026-11-18 10:00: Yes." },
+						{ text: askComment("grilling", "fac-1", "The second question?", "2026-11-19 09:05") },
+					],
+				},
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--project", calc]);
+
+		assert.equal(result.status, 0, result.stderr);
+		const listed: Array<{ kind: string; question: string; asked: string }> = JSON.parse(result.stdout);
+		assert.deepEqual(
+			listed.map((ask) => [ask.kind, ask.question, ask.asked]),
+			[["grilling", "The second question?", "2026-11-19 09:05"]],
+			"the latest Ask comment wins",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks names the project's Project Manager for an Ask recording no asking pane (fac-as77.141.4)", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projectEnv(calc, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--project", calc]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(JSON.parse(result.stdout)[0].asking_pane, "pm-calc", "the Ask falls back to the project's Project Manager pane");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -2412,69 +2534,109 @@ void test("factory asks --project whose Beads bd cannot read at all exits nonzer
 	}
 });
 
-/** One project with a question on fac-1 and a second on fac-2, carrying the label given, whose comments bd refuses. */
-const projectWithRefusedComments = (mac: Mac, secondLabel: string): string => {
-	const repo = mac.project("calc");
-	mac.projects([repo]);
-	mac.beads({
-		[repo]: {
-			list: [{ id: "fac-1" }, { id: "fac-2" }],
-			comments: {
-				"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
-				"fac-2": [{ text: askComment("decision", "fac-2", "Which feeds?", "2026-11-18 09:05") }],
-			},
-			labels: { "fac-1": ["waiting-on-human"], "fac-2": [secondLabel] },
-			commentsRefused: ["fac-2"],
-		},
-	});
-
-	return repo;
-};
-
-void test("factory asks --project prints the open Ask it did read and exits nonzero when bd refuses one open question's comments", () => {
+void test("factory asks --project exits nonzero naming the project when bd export fails, and never as a project with no questions (fac-as77.141.4)", () => {
 	const mac = makeMac();
 
 	try {
-		const calc = projectWithRefusedComments(mac, "waiting-on-human");
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				exportRefused: true,
+			},
+		});
 
-		const result = mac.run(["asks", "--json", "--open", "--project", calc]);
+		const result = mac.run(["asks", "--json", "--project", calc]);
 
-		assert.notEqual(result.status, 0, "naming one project with an open question whose comments could not be read is a failure");
-		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the open Ask that was read is still printed");
-		assert.match(result.stderr, /fac-2/, "the Bead whose comments were refused is named on standard error");
-		assert.match(result.stderr, /could not read its comments/, "the failed comments read is named on standard error");
+		assert.notEqual(result.status, 0, "naming one project whose export could not be read is a failure, not nothing waiting");
+		assert.match(result.stderr, /calc/, "the project is named on standard error");
+		assert.match(result.stderr, /could not read its Beads/, "the failed read is named");
+		assert.deepEqual(JSON.parse(result.stdout), [], "no Ask is invented for the unread project");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("factory asks over every project exits 0 when bd refuses one open question's comments", () => {
+void test("factory asks over every project skips a project whose bd export fails and still lists the rest, exiting 0 (fac-as77.141.4)", () => {
 	const mac = makeMac();
 
 	try {
-		projectWithRefusedComments(mac, "waiting-on-human");
+		const calc = mac.project("calc");
+		const news = mac.project("news");
+		mac.projects([calc, news]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				exportRefused: true,
+			},
+			[news]: {
+				list: [{ id: "news-7" }],
+				comments: { "news-7": [{ text: askComment("decision", "news-7", "Is the Spec right?", "2026-11-18 08:15") }] },
+				labels: { "news-7": ["waiting-on-human"] },
+			},
+		});
 
-		const result = mac.run(["asks", "--json", "--open"]);
+		const result = mac.run(["asks", "--json"]);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the open Ask that was read is still printed");
-		assert.match(result.stderr, /fac-2/, "the Bead whose comments were refused is named on standard error");
+		assert.deepEqual(askBeads(result.stdout), ["news-7"], "the other project's Asks are still listed");
+		assert.match(result.stderr, /calc/, "the skipped project is named on standard error");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("factory asks --project exits 0 when bd refuses an answered question's comments", () => {
+void test("factory asks --project exits nonzero naming the project when an export line is not JSON (fac-as77.141.4)", () => {
 	const mac = makeMac();
 
 	try {
-		const calc = projectWithRefusedComments(mac, "answered");
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				exportBadLine: true,
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--project", calc]);
+
+		assert.notEqual(result.status, 0, "an export printing a line that is not JSON is a project that could not be read");
+		assert.match(result.stderr, /calc/, "the project is named on standard error");
+		assert.deepEqual(JSON.parse(result.stdout), [], "the Asks before the bad line are not read as a partial list");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks still lists an Ask when an unrelated Bead's text carries a raw U+0085 (NEL) in an export line (fac-as77.141.4)", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [
+					{ id: "fac-1" },
+					{ id: "fac-notes", description: "pasted text\u0085with a next-line character" },
+				],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"], "fac-notes": [] },
+			},
+		});
 
 		const result = mac.run(["asks", "--json", "--project", calc]);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the open Ask that was read is still printed");
-		assert.match(result.stderr, /fac-2/, "the answered Bead whose comments were refused is named on standard error");
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the Ask is still listed when other Bead text in the export carries a raw U+0085");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
