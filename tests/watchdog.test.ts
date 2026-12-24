@@ -30,7 +30,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
@@ -42,7 +42,7 @@ const watchdog = join(repoRoot, "bin", "watchdog");
 /** One herdr pane as `herdr pane list` prints it: a pane whose pi has exited carries no agent. */
 type Pane = {
 	pane_id: string;
-	label: string;
+	label?: string;
 	cwd?: string;
 	focused?: boolean;
 	agent?: string;
@@ -143,6 +143,87 @@ function isFaultInstance(value: unknown): value is { kind: string; pane: string;
 		typeof value.kind === "string" &&
 		typeof value.pane === "string" &&
 		typeof value.fix === "string"
+	);
+}
+
+/** One record-only evidence entry as the test reads it back from the evidence file. */
+type EvidenceEntry = {
+	when: string;
+	would: string;
+	pane: string;
+	run: string;
+	project: string;
+	bead: string;
+	why: string;
+	text: string;
+	target: string;
+	pane_screen: Array<string>;
+	pane_screen_error: string;
+	fault_id: string;
+	fault_kind: string;
+};
+
+/** One record-only faults-list entry as the test reads it back from the faults file. */
+type FaultEntry = {
+	fault_id: string;
+	kind: string;
+	pane: string;
+	run: string;
+	project: string;
+	bead: string;
+	first_seen: string;
+	last_seen: string;
+	times_seen: number;
+	counted: boolean;
+};
+
+/** A guard that checks one evidence entry before the test reads it: its core fields as text and its screen as text lines. */
+function isEvidenceEntry(value: unknown): value is EvidenceEntry {
+
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		!Array.isArray(value) &&
+		"when" in value &&
+		"would" in value &&
+		"pane" in value &&
+		"run" in value &&
+		"text" in value &&
+		"pane_screen" in value &&
+		isText(value.when) &&
+		isText(value.would) &&
+		isText(value.pane) &&
+		isText(value.run) &&
+		isText(value.text) &&
+		Array.isArray(value.pane_screen) &&
+		value.pane_screen.every(isText)
+	);
+}
+
+/** A guard that checks one faults-list entry before the test reads it: its fault identity and kind as text, as the watchdog itself requires of an entry. */
+function isFaultListEntry(value: unknown): value is FaultEntry {
+
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		!Array.isArray(value) &&
+		"fault_id" in value &&
+		"kind" in value &&
+		isText(value.fault_id) &&
+		isText(value.kind)
+	);
+}
+
+/** A guard that checks one triage running stamp before the test reads it back: its agent's pid and start time as numbers. */
+function isRunningStamp(value: unknown): value is { pid: number; started_at: number } {
+
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"pid" in value &&
+		"started_at" in value &&
+		typeof value.pid === "number" &&
+		typeof value.started_at === "number"
 	);
 }
 
@@ -308,6 +389,14 @@ if args[:1] == ["-C"]:
     args = args[2:]
 with open(os.environ["BD_LOG"], "a") as log:
     log.write(json.dumps({"repo": repo, "args": args}) + "\\n")
+during_file = os.environ.get("EVIDENCE_DURING_FILE", "")
+during_target = os.environ.get("EVIDENCE_DURING_TARGET", "")
+if during_file and during_target and os.path.exists(during_file):
+    with open(during_file) as during:
+        line = during.read()
+    with open(during_target, "a") as evidence:
+        evidence.write(line if line.endswith("\\n") else line + "\\n")
+    os.remove(during_file)
 if args[:1] == ["comments"] and len(args) > 1 and args[1] != "add":
     ask_comments = {}
     comments_path = os.environ.get("BD_ASK_COMMENTS_FILE", "")
@@ -412,6 +501,9 @@ function makeMachine() {
 	let leakedEnv: Record<string, string> = {};
 	const watchdogLog = join(home, "Library", "Logs", "factory", "watchdog.log");
 	const stampDir = join(home, ".local", "share", "factory", "watchdog");
+	const recordStampDir = join(home, ".local", "share", "factory", "watchdog-record");
+	const evidenceFile = join(home, "Library", "Logs", "factory", "watchdog-evidence.jsonl");
+	const faultsFile = join(home, "Library", "Logs", "factory", "watchdog-evidence-faults.json");
 
 	mkdirSync(stubBin, { recursive: true });
 	mkdirSync(transcriptsDir, { recursive: true });
@@ -533,9 +625,10 @@ function makeMachine() {
 		writeFileSync(archonRunFile, JSON.stringify(current));
 	};
 
-	/** Ages the stamp a first pass left for a pane's showing dialog, as the next pass two minutes on would find it. */
+	/** Ages the stamp a first pass left for a pane's showing dialog, as the next pass two minutes on would find it. A record-only pass leaves that stamp in the record folder instead, so both folders are aged. */
 	const agePromptSeen = (pane: string, secondsAgo: number): void => {
 		ageStampFile(join(stampDir, `${pane}.prompt-seen`), secondsAgo);
+		ageStampFile(join(recordStampDir, `${pane}.prompt-seen`), secondsAgo);
 	};
 
 	/** Clears one pass's recorded calls and log so the next pass in a test reads back its own alone. */
@@ -756,14 +849,16 @@ function makeMachine() {
 		return { result };
 	};
 
-	/** Ages the stamp a first pass left for a pane's unclassified state, as the next pass two minutes on would find it. */
+	/** Ages the stamp a first pass left for a pane's unclassified state, as the next pass two minutes on would find it. A record-only pass leaves that stamp in the record folder instead, so both folders are aged. */
 	const ageTriageSeen = (pane: string, secondsAgo: number): void => {
 		ageStampFile(join(stampDir, `${pane}.triage-seen`), secondsAgo);
+		ageStampFile(join(recordStampDir, `${pane}.triage-seen`), secondsAgo);
 	};
 
 	/** Ages a pane's none-sent triage stamp, as thirty minutes passing between passes would, so the same fault may be handed to triage again. */
 	const ageTriageNoneSent = (pane: string, secondsAgo: number): void => {
 		ageStampFile(join(stampDir, `${pane}.triage-none-sent`), secondsAgo);
+		ageStampFile(join(recordStampDir, `${pane}.triage-none-sent`), secondsAgo);
 	};
 
 	/** Sets environment a watchdog pass inherits leaking into its triage agent unless the watchdog clears it, so a test reads back what the agent's session saw. */
@@ -804,6 +899,7 @@ function makeMachine() {
 
 	/** Makes the triage test provider end its turn saying no Notice was sent, so a test sees the watchdog decide from the evidence file the Notice tools write. */
 	const sendNoNotice = (): void => {triageNoneSent = true;};
+	const sendNotice = (): void => {triageNoneSent = false;};
 
 	/** Makes the triage test provider try `factory land`, `factory answer` and `git push` through `look` before its Notice, so a test reads back that look refused each one. */
 	const probeForbiddenLooks = (): void => {triageProbeLook = true;};
@@ -948,6 +1044,130 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 	/** The copies report-pm saves for the GM beside its Notice file, which only a report sent through report-pm leaves. */
 	const accumulated = (): Array<string> => linesOf(join(noticesDir, "gm.accumulated"));
 
+	/** The watchdog setting the Profile names, or no WATCHDOG line at all when null names none: only that line changes, so a floor set beside it stays. */
+	const setWatchdogMode = (modeValue: string | null): void => {
+		const profileFile = join(configDir, "profile");
+		const lines = existsSync(profileFile) && lstatSync(profileFile).isFile() ? readFileSync(profileFile, "utf8").split("\n").filter((line) => line && !line.trim().startsWith("WATCHDOG=")) : [];
+
+		if (modeValue !== null) {
+			lines.push(`WATCHDOG=${modeValue}`);
+		}
+
+		if (lines.length) {
+			writeFileSync(profileFile, `${lines.join("\n")}\n`);
+		} else {
+			rmSync(profileFile, { force: true });
+		}
+	};
+
+	/** A Profile a pass cannot read: a folder stands where its file belongs. */
+	const makeWatchdogProfileUnreadable = (): void => {
+		rmSync(join(configDir, "profile"), { recursive: true, force: true });
+		mkdirSync(join(configDir, "profile"), { recursive: true });
+	};
+
+	/** The Profile's whole text, as a hand edit left it: every line a test names stands, in the order it names them. */
+	const setWatchdogProfileRaw = (contents: string): void => {
+		mkdirSync(configDir, { recursive: true });
+		writeFileSync(join(configDir, "profile"), contents);
+	};
+
+	/** A Profile that is not valid UTF-8: a Latin-1 letter in a comment above its WATCHDOG line, as a hand edit in another encoding leaves it. */
+	const makeWatchdogProfileNonUtf8 = (): void => {
+		mkdirSync(configDir, { recursive: true });
+		writeFileSync(join(configDir, "profile"), Buffer.concat([Buffer.from("# caf", "utf8"), Buffer.from([0xe9]), Buffer.from("\nWATCHDOG=record\n", "utf8")]));
+	};
+
+	/** Ages the nudge stamp a record-only pass left, as a pass after several cooldowns would find it. */
+	const ageRecordedNudge = (pane: string, secondsAgo: number): void => {
+		ageStampFile(join(recordStampDir, `${pane}.nudge-recorded`), secondsAgo);
+	};
+
+	/** Every record-only evidence entry the passes wrote, as the JSON objects the file holds a line each. */
+	const evidence = (): Array<EvidenceEntry> =>
+		linesOf(evidenceFile).flatMap((line) => {
+			const parsed: unknown = JSON.parse(line);
+
+			return isEvidenceEntry(parsed) ? [parsed] : [];
+		});
+
+	/** An evidence file a pass cannot write: a folder stands where its file belongs. */
+	const blockEvidence = (): void => {
+		mkdirSync(evidenceFile, { recursive: true });
+	};
+
+	/** Ages the restart stamp a record-only pass left, as a pass after the cooldown would find it. */
+	const ageRecordedRestart = (pane: string, secondsAgo: number): void => {
+		ageStampFile(join(recordStampDir, `${pane}.restarted`), secondsAgo);
+	};
+
+	/** Ages the triaged stamp a sent triage outcome left, in whichever folder it stands, as a pass a day on would find it. */
+	const ageTriaged = (pane: string, secondsAgo: number): void => {
+		ageStampFile(join(stampDir, `${pane}.triaged`), secondsAgo);
+		ageStampFile(join(recordStampDir, `${pane}.triaged`), secondsAgo);
+	};
+
+	/** Every entry in the record-only faults list beside the evidence file, as the passes wrote them whole. */
+	const faults = (): Array<FaultEntry> => {
+		if (!existsSync(faultsFile) || !lstatSync(faultsFile).isFile()) {
+			return [];
+		}
+
+		const parsed: unknown = JSON.parse(readFileSync(faultsFile, "utf8"));
+
+		return Array.isArray(parsed) ? parsed.filter(isFaultListEntry) : [];
+	};
+
+	/** Ages every faults-list entry's first_seen and last_seen, as that many seconds passing between passes would leave them. */
+	const ageFaultSightings = (secondsAgo: number): void => {
+		const entries = faults();
+
+		const shifted = (stamp: string): string => {
+			const at = Date.parse(stamp);
+
+			return Number.isNaN(at) ? stamp : new Date(at - secondsAgo * 1000).toISOString().replace(/\.000Z$/, "Z");
+		};
+
+		for (const entry of entries) {
+			entry.first_seen = shifted(entry.first_seen);
+			entry.last_seen = shifted(entry.last_seen);
+		}
+
+		writeFileSync(faultsFile, `${JSON.stringify(entries, null, 1)}\n`);
+	};
+
+
+	/** A Beads read bd cannot answer, as an unreadable Beads file leaves it: the next pass restores the standing Beads with setBeads. */
+	const setBeadsUnreadable = (): void => {
+		writeFileSync(beadsFile, "not json\n");
+	};
+
+	/** Every fault instance a record-only pass recorded in its own fault log, as the passes wrote them. */
+	const recordedFaultInstances = (): Array<{ kind: string; pane: string; fix: string }> =>
+		linesOf(join(recordStampDir, "faults.jsonl")).flatMap((line) => {
+			try {
+				const parsed: unknown = JSON.parse(line);
+
+				return isFaultInstance(parsed) ? [parsed] : [];
+			} catch {
+				return [];
+			}
+		});
+
+	/** Runs passes until a record-only triage outcome stands in the log and the evidence, as later passes would record it: the agent ended, its Notice was recorded, and its outcome comment was recorded. */
+	const finishTriageRecorded = async (): Promise<void> => {
+		for (let attempt = 0; attempt < 100; attempt++) {
+			const result = run();
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+
+			if (log().join("\n").includes("sent one Notice") && evidence().some((entry) => entry.would === "comment")) {return;}
+
+			await new Promise((resolve) => {setTimeout(resolve, 100);});
+		}
+
+		assert.fail("a later pass never recorded the triage agent's record-only outcome");
+	};
+
 	/** The Mac's priority floor as the Profile names it, or no floor at all when null names none, as `factory floor` would leave it. */
 	const setPriorityFloor = (floorValue: string | null): void => {
 		const profileFile = join(configDir, "profile");
@@ -991,12 +1211,13 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 	return {
 		root, home, project: realProject, projectsDir: realProjectsDir, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree, emSession,
 		targetPane, setPanes, setBeads, setPaneGet, setRead, setForeground, setForegroundUnreadable, blockNotice, blockNoticeFile, addSession, seedNoticeStatus, stampRestarted, run, startRun,
-		ageTriageSeen, ageTriageNoneSent, leakTriageEnv, triageEnv, runUntilLog, holdTriage, releaseTriage, useTriageProvider, triageCalls, waitForTriageCalls, setReadUnreadable, sendNoNotice, probeForbiddenLooks, triageTools, triageRequests, finishTriage,
+		ageTriageSeen, ageTriageNoneSent, leakTriageEnv, triageEnv, runUntilLog, holdTriage, releaseTriage, useTriageProvider, triageCalls, waitForTriageCalls, setReadUnreadable, sendNoNotice, sendNotice, probeForbiddenLooks, triageTools, triageRequests, finishTriage,
 		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices, stampCancelled,
 		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun, exitedRestartPass,
 		bdCalls, setHeldNotices, setPriorityFloor, setPiLauncher, addPidRecord, faultInstances,
 		setArchonRuns, runRow, addTranscript, setRunDetail,
 		factoryProject: realFactoryProject, factoryPmPane, listFactoryProject, accumulated, shiftFaultLogBack, noticesDir,
+		setWatchdogMode, makeWatchdogProfileUnreadable, setWatchdogProfileRaw, makeWatchdogProfileNonUtf8, ageRecordedNudge, evidence, evidenceFile, faults, faultsFile, setBeadsUnreadable, ageTriaged, ageFaultSightings, blockEvidence, ageRecordedRestart, recordedFaultInstances, finishTriageRecorded, recordStampDir,
 	};
 }
 
@@ -1040,6 +1261,25 @@ void test("one pass restarts an Epic Manager whose pi exited while its Epic has 
 
 	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 	assert.ok(m.archonCalls().some((call) => call.includes("workflow runs")), "a pass reads Archon's Runs");
+});
+
+void test("one acting pass logs a focused exited pane as focused, however its Epic's open work reads", () => {
+	const m = makeMachine();
+	m.setPanes([{ ...m.targetPane, focused: true }]);
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "finished work", status: "closed", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a focused pane is not restarted");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.ok(m.log().some((line) => /left alone em-repo-fac-99 is focused or its focus could not be read/.test(line)), `the pass logs the focus reason: ${JSON.stringify(m.log())}`);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 });
 
 void test("one pass leaves alone a pane whose foreground process is not a shell at its prompt", () => {
@@ -3543,4 +3783,1515 @@ void test("a pass reads each Notice file at most once however many ended Runs it
 			writer.kill("SIGKILL");
 		}
 	}
+});
+
+void test("with WATCHDOG=record, a pass that would restart an Epic Manager whose pi exited writes the Evidence file instead, typing, telling and commenting nothing", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPanes([m.targetPane]);
+	m.setRead("w1:p1", Array.from({ length: 35 }, (_, index) => `screen line ${index + 1}`).join("\n"));
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart or keystroke reaches herdr");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left for the Manager");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+	assert.equal(m.bdCalls().filter((call) => call.includes('"add"')).length, 0, "bd receives no comment write");
+
+	const restart = m.evidence().find((entry) => entry.would === "restart");
+	assert.ok(restart, `the Evidence file holds the restart that would have run: ${JSON.stringify(m.evidence())}`);
+	assert.equal(restart.pane, "em-repo-fac-99");
+	assert.equal(restart.bead, "fac-99");
+	assert.equal(restart.project, m.project);
+	assert.match(String(restart.why), /pi had exited/, "the entry says why it would restart");
+	assert.match(String(restart.text), /project-manager\/start/, "the entry holds the start command that would have been typed");
+	assert.ok(isText(restart.when) && restart.when.length > 0, "the entry is dated");
+	assert.deepEqual(restart.pane_screen, Array.from({ length: 30 }, (_, index) => `screen line ${index + 6}`), "the entry holds the pane's last 30 lines");
+	assert.equal(restart.pane_screen_error, "");
+
+	const notice = m.evidence().find((entry) => entry.would === "notice");
+	assert.ok(notice, "the carry-on Notice is recorded");
+	assert.equal(notice.pane, "em-repo-fac-99");
+	assert.match(String(notice.text), /carry on from your last instructions/, "the entry holds the full Notice text");
+
+	const comment = m.evidence().find((entry) => entry.would === "comment");
+	assert.ok(comment, "the restart comment is recorded");
+	assert.equal(comment.bead, "fac-99");
+	assert.match(String(comment.text), /Watchdog restarted em-repo-fac-99/, "the entry holds the full comment text");
+
+	assert.ok(m.log().length > 0 && m.log().every((line) => line.includes("record-only")), `every pass log line says the pass only recorded: ${m.log().join("; ")}`);
+	assert.match(m.log().join("\n"), /restarted em-repo-fac-99/);
+});
+
+void test("with WATCHDOG=record, a pass that would restart a stale Project Manager writes the restart, its Notice and its comment to the Evidence file and types nothing", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPiLauncher(3600);
+	m.addSession(m.project, "2026-12-20T06-00-00-000Z_pm-stale.jsonl", "work on the project", Date.now() / 1000 - 1800);
+	m.addPidRecord(7102, 7200);
+	m.setPanes([{ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi", 7102);
+	m.seedNoticeStatus("pm-repo");
+	m.setRead("w1:p1", "a stale screen\n");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no /quit or start command is typed");
+	assert.deepEqual(m.notices("pm-repo"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+
+	const restart = m.evidence().find((entry) => entry.would === "restart");
+	assert.ok(restart, `the stale restart is recorded: ${JSON.stringify(m.evidence())}`);
+	assert.equal(restart.pane, "pm-repo");
+	assert.equal(restart.bead, "fac-1");
+	assert.equal(restart.project, m.project);
+	assert.match(String(restart.why), /started before the Factory's pi launcher/, "the entry says why it would restart");
+	assert.match(String(restart.text), /project-manager\/pm/, "the entry holds the start command that would have been typed");
+	assert.deepEqual(restart.pane_screen, ["a stale screen"]);
+	assert.ok(m.evidence().some((entry) => entry.would === "notice" && /carry on from your last instructions/.test(String(entry.text))), "the carry-on Notice is recorded");
+	assert.ok(m.evidence().some((entry) => entry.would === "comment" && entry.bead === "fac-1"), "the restart comment is recorded on the root Bead");
+	assert.ok(m.log().every((line) => line.includes("record-only")), "every pass log line says the pass only recorded");
+	assert.match(m.log().join("\n"), /restarted pm-repo/);
+});
+
+void test("with WATCHDOG=record, a pass that would restart a Manager whose turns all failed quits nothing and starts nothing", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-failed.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["error", "error", "error"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", "a failing screen\n");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "neither /quit nor the start command is typed");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+
+	const restart = m.evidence().find((entry) => entry.would === "restart");
+	assert.ok(restart, `the failing-turns restart is recorded: ${JSON.stringify(m.evidence())}`);
+	assert.equal(restart.pane, "em-repo-fac-99");
+	assert.equal(restart.bead, "fac-99");
+	assert.match(String(restart.why), /last turns all ended in a provider error/, "the entry says why it would restart");
+	assert.ok(m.evidence().some((entry) => entry.would === "comment" && entry.bead === "fac-99"), "the restart comment is recorded");
+	assert.match(m.log().join("\n"), /restarted em-repo-fac-99/);
+});
+
+void test("with WATCHDOG=record, a pass that would restart a Manager whose session stood still records the restart and types nothing", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	const session = m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-stale.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 2400, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.seedNoticeStatus("em-repo-fac-99");
+	m.setRead("w1:p1", "a still screen\n");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no /quit or start command is typed");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+
+	const restart = m.evidence().find((entry) => entry.would === "restart");
+	assert.ok(restart, `the stood-still restart is recorded: ${JSON.stringify(m.evidence())}`);
+	assert.equal(restart.pane, "em-repo-fac-99");
+	assert.equal(restart.bead, "fac-99");
+	assert.match(String(restart.why), /stood still for 35 minutes/, "the entry says why it would restart");
+	assert.ok(String(restart.text).includes(`--session ${session}`), "the entry holds the start command on the Manager's own conversation");
+	assert.match(m.log().join("\n"), /restarted em-repo-fac-99/);
+});
+
+void test("with WATCHDOG=record, a stood-still restart behind a dialog records the Escape, the restart, the Notice and the comment, treating the pane as clear after the recorded Escape", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	const session = m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-stale-dialog.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 2400, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.seedNoticeStatus("em-repo-fac-99");
+	m.setRead("w1:p1", selectorDialog);
+	m.setReadAfterEsc("w1:p1", plainEditor);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no Escape, /quit or start command is typed");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+	assert.doesNotMatch(m.log().join("\n"), /has typed text in its editor/, "the untouched dialog is not read as typed text once the Escape stands recorded");
+
+	const escape = m.evidence().find((entry) => entry.would === "escape");
+	assert.ok(escape, `the Escape is recorded: ${JSON.stringify(m.evidence())}`);
+	assert.equal(escape.pane, "em-repo-fac-99");
+	assert.equal(escape.project, m.project);
+	assert.equal(escape.bead, "fac-99");
+	assert.match(String(escape.why), /stood still for 35 minutes/, "the Escape entry says why, as the restart entry does");
+	const restart = m.evidence().find((entry) => entry.would === "restart");
+	assert.ok(restart, "the restart behind the dialog is recorded");
+	assert.equal(restart.bead, "fac-99");
+	assert.match(String(restart.why), /stood still for 35 minutes/);
+	assert.ok(String(restart.text).includes(`--session ${session}`), "the entry holds the start command on the Manager's own conversation");
+	assert.ok(m.evidence().some((entry) => entry.would === "notice" && /restarted you in this pane/.test(String(entry.text))), "the carry-on Notice is recorded");
+	assert.ok(m.evidence().some((entry) => entry.would === "comment" && entry.bead === "fac-99" && /stood still/.test(String(entry.text))), "the restart comment is recorded");
+	assert.match(m.log().join("\n"), /restarted em-repo-fac-99/);
+});
+
+void test("with WATCHDOG=record, a pass that would cancel an unseen dialog records the Escape, the Notice and the comment and sends no key", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", editorDialog);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.evidence(), [], "a dialog first seen records nothing yet");
+
+	// The second pass as a pass two minutes on finds it, with its own calls cleared.
+	m.agePromptSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call === "pane send-keys w1:p1 esc"), [], "no Escape reaches herdr");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+
+	const escape = m.evidence().find((entry) => entry.would === "escape");
+	assert.ok(escape, `the Escape is recorded: ${JSON.stringify(m.evidence())}`);
+	assert.equal(escape.pane, "em-repo-fac-99");
+	assert.equal(escape.bead, "fac-99");
+	assert.equal(escape.project, m.project);
+	assert.match(String(escape.why), /input prompt no Ask shows/, "the entry says why it would cancel");
+	assert.ok(Array.isArray(escape.pane_screen) && escape.pane_screen.length > 0, "the entry holds the pane's screen");
+	assert.ok(m.evidence().some((entry) => entry.would === "notice" && /cancelled it; carry on/.test(String(entry.text))), "the carry-on Notice is recorded with its full text");
+	assert.ok(m.evidence().some((entry) => entry.would === "comment" && entry.bead === "fac-99"), "the cancellation comment is recorded");
+	assert.match(m.log().join("\n"), /cancelled em-repo-fac-99's unseen input prompt/);
+	assert.ok(m.log().every((line) => line.includes("record-only")), "every pass log line says the pass only recorded");
+});
+
+void test("with WATCHDOG=record, a pass that would nudge an idle Manager records the nudge Notice and its comment and leaves no Notice", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+	m.setRead("w1:p1", "an idle screen\n");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "a nudge types nothing either way");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the waiting Notice stands alone: no nudge is left beside it");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+
+	const notice = m.evidence().find((entry) => entry.would === "notice");
+	assert.ok(notice, `the nudge Notice is recorded: ${JSON.stringify(m.evidence())}`);
+	assert.equal(notice.pane, "em-repo-fac-99");
+	assert.equal(notice.bead, "fac-99");
+	assert.equal(notice.project, m.project);
+	assert.match(String(notice.why), /Notice waits for it/, "the entry says why it would nudge");
+	assert.match(String(notice.text), /Watchdog nudge:.*take that waiting Notice up/, "the entry holds the full nudge text");
+	assert.deepEqual(notice.pane_screen, ["an idle screen"]);
+	assert.ok(m.evidence().some((entry) => entry.would === "comment" && /Watchdog nudged em-repo-fac-99/.test(String(entry.text))), "the nudge comment is recorded");
+	assert.match(m.log().join("\n"), /nudged em-repo-fac-99/);
+});
+
+void test("with WATCHDOG=record, an exited Manager standing over several cooldowns is one fault in the faults list, its actions recorded once and counting once toward a chronic report", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.listFactoryProject();
+	m.setPanes([m.targetPane, m.factoryPmPane]);
+
+	const pass = (screen: string): Array<EvidenceEntry> => {
+		m.setRead("w1:p1", screen);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed on any recorded pass");
+
+		return m.evidence();
+	};
+
+	pass("first screen\n");
+	m.ageRecordedRestart("em-repo-fac-99", 3600);
+	pass("second screen\n");
+	m.ageRecordedRestart("em-repo-fac-99", 3600);
+	const entries = pass("third screen\n");
+
+	const faultList = m.faults().filter((entry) => entry.kind === "manager-pi-exited");
+	assert.equal(faultList.length, 1, `one standing fault is one faults-list entry: ${JSON.stringify(m.faults())}`);
+	const fault = faultList[0];
+	assert.equal(fault.pane, "em-repo-fac-99", "the fault entry names its pane");
+	assert.equal(fault.run, "", "a pane fault names no Run");
+	assert.equal(fault.project, m.project, "the fault entry names its project");
+	assert.equal(fault.bead, "fac-99", "the fault entry names its Bead");
+	assert.equal(fault.times_seen, 3, "each pass that found the fault again counted on the same entry");
+	assert.ok(String(fault.first_seen) <= String(fault.last_seen), "last_seen stands at or after first_seen");
+	assert.equal(m.faults().length, 1, "the whole faults list holds that one fault alone");
+	assert.equal("ended" in fault, false, "no entry carries an ended stamp: nothing judges a fault gone");
+
+	const restarts = entries.filter((entry) => entry.would === "restart");
+	assert.equal(restarts.length, 1, `one standing fault is one restart entry: ${JSON.stringify(entries)}`);
+	const restart = restarts[0];
+	assert.equal(restart.fault_kind, "manager-pi-exited", "the entry names the fault kind");
+	assert.equal(restart.fault_id, fault.fault_id, "the entry is tied to the faults-list fault");
+	assert.deepEqual(restart.pane_screen, ["first screen"], "the screen is the one from first_seen");
+
+	for (const would of ["notice", "comment"]) {
+		const tied = entries.filter((entry) => entry.would === would);
+		assert.equal(tied.length, 1, `the ${would} the fault would have had is recorded once`);
+		assert.equal(tied[0].fault_id, fault.fault_id, `the ${would} is tied to the same fault`);
+		assert.equal(tied[0].fault_kind, "manager-pi-exited");
+	}
+
+	assert.deepEqual(entries.filter((entry) => entry.would === "report-pm"), [], "one standing fault never makes a chronic report by itself");
+	assert.deepEqual(m.notices("pm-factory"), [], "nothing reaches the Factory Project Manager");
+	assert.equal(m.recordedFaultInstances().filter((instance) => instance.kind === "manager-pi-exited").length, 1, "the standing fault counts once toward three in 24 hours");
+	assert.equal(m.faultInstances().length, 0, "the live fault log holds none of it");
+});
+
+void test("with WATCHDOG=record, a fault sighted again past the hour is a new faults-list entry each time, and three separate faults record the chronic report", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.listFactoryProject();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-back.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+
+	const exitedPass = (): void => {
+		m.setPanes([m.targetPane, m.factoryPmPane]);
+		m.setRead("w1:p1", "an exited screen\n");
+		m.ageRecordedRestart("em-repo-fac-99", 3600);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed");
+
+	};
+
+	exitedPass();
+	m.ageFaultSightings(3660);
+	exitedPass();
+	m.ageFaultSightings(3660);
+	exitedPass();
+	const entries = m.evidence();
+
+	const faultList = m.faults().filter((entry) => entry.kind === "manager-pi-exited");
+
+	assert.equal(faultList.length, 3, `each returned fault is a new faults-list entry: ${JSON.stringify(m.faults())}`);
+	assert.equal(new Set(faultList.map((entry) => entry.fault_id)).size, 3, "each returned fault stands apart from the last");
+
+	for (const fault of faultList) {
+		assert.equal(fault.times_seen, 1, "each separate fault was sighted by one pass alone");
+		assert.equal("ended" in fault, false, "no entry carries an ended stamp");
+	}
+
+	assert.equal(m.faults().length, 3, "the whole faults list holds the three separate faults alone");
+
+	const restarts = entries.filter((entry) => entry.would === "restart");
+	assert.equal(restarts.length, 3, `each returned fault records its restart again: ${JSON.stringify(entries)}`);
+	assert.deepEqual(restarts.map((entry) => entry.fault_id), faultList.map((entry) => entry.fault_id), "each restart entry is tied to its own faults-list entry");
+
+	assert.equal(m.recordedFaultInstances().filter((instance) => instance.kind === "manager-pi-exited").length, 3, "three separate faults count three times in the record fault log");
+	const report = entries.find((entry) => entry.would === "report-pm");
+	assert.ok(report, `the chronic report is recorded on the third separate fault: ${JSON.stringify(entries)}`);
+	assert.equal(report.bead, "watchdog-chronic:manager-pi-exited");
+	assert.equal(report.fault_id, faultList[2].fault_id, "the chronic report is tied to the fault that made it chronic");
+	assert.deepEqual(m.notices("pm-factory"), [], "the chronic report is not delivered to the Factory Project Manager");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left on any recorded pass");
+});
+
+void test("with WATCHDOG=record, a later pass only appends: an entry another writer left, with line separators in its text, and torn bytes stand exactly, while the fault's count rises in the faults list", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPanes([m.targetPane]);
+	m.setRead("w1:p1", "an exited screen\n");
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+
+	const foreign = {
+		when: "2026-12-20T07:00:00Z",
+		would: "tell_pm",
+		pane: "em-repo-fac-99",
+		run: "",
+		project: m.project,
+		bead: "fac-99",
+		why: "a triage agent's Notice, written while later passes ran",
+		text: "a Notice with\u2028 and \u0085 separators inside it",
+		target: "em-repo-fac-99",
+		pane_screen: [],
+		pane_screen_error: "",
+		fault_id: "a-foreign-entry",
+		fault_kind: "triage-pane",
+	};
+
+	const foreignLine = `${JSON.stringify(foreign)}\n`;
+
+	appendFileSync(m.evidenceFile, foreignLine);
+	appendFileSync(m.evidenceFile, Buffer.from([0xff, 0xfe, 0x61, 0x0a]));
+
+	m.ageRecordedRestart("em-repo-fac-99", 3600);
+	m.clearPassFiles();
+	const second = m.run();
+	assert.equal(second.status, 0, second.stderr || second.stdout, "torn bytes another writer left do not crash the pass");
+
+	const raw = readFileSync(m.evidenceFile);
+	assert.ok(raw.includes(Buffer.from(foreignLine, "utf8")), "the other writer's entry stands exactly as it was left, line separators and all");
+	assert.ok(raw.includes(Buffer.from([0xff, 0xfe, 0x61, 0x0a])), "the torn bytes stand exactly as they were left");
+
+	const parsed = raw.toString("utf8").split("\n").flatMap((line) => {
+		try {
+			const value: unknown = JSON.parse(line);
+
+			return isEvidenceEntry(value) ? [value] : [];
+		} catch {
+			return [];
+		}
+	});
+
+	const restarts = parsed.filter((entry) => entry.would === "restart");
+	assert.equal(restarts.length, 1, "the standing fault is still one restart entry");
+	const faultList = m.faults().filter((entry) => entry.kind === "manager-pi-exited");
+	assert.equal(faultList.length, 1, "the standing fault is still one faults-list entry");
+	assert.equal(faultList[0].times_seen, 2, "and its count rose in the faults list, where the count now stands");
+	assert.equal(restarts[0].fault_id, faultList[0].fault_id, "the restart entry is tied to that faults-list entry");
+});
+
+void test("with WATCHDOG=record, an entry a triage writer appends while a pass is running loses nothing", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPanes([m.targetPane]);
+	m.setRead("w1:p1", "an exited screen\n");
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+
+	const during = {
+		when: "2026-12-20T07:00:00Z",
+		would: "tell_pm",
+		pane: "em-repo-fac-99",
+		run: "",
+		project: m.project,
+		bead: "fac-99",
+		why: "a triage agent's Notice, appended while this pass ran",
+		text: "a Notice written during the pass",
+		target: "em-repo-fac-99",
+		pane_screen: [],
+		pane_screen_error: "",
+		fault_id: "a-during-entry",
+		fault_kind: "triage-pane",
+	};
+
+	const duringFile = join(m.root, "evidence-during.jsonl");
+
+	writeFileSync(duringFile, `${JSON.stringify(during)}\n`);
+	process.env.EVIDENCE_DURING_FILE = duringFile;
+	process.env.EVIDENCE_DURING_TARGET = m.evidenceFile;
+	m.ageRecordedRestart("em-repo-fac-99", 3600);
+	m.clearPassFiles();
+	const second = m.run();
+
+	delete process.env.EVIDENCE_DURING_FILE;
+	delete process.env.EVIDENCE_DURING_TARGET;
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+
+	const entries = m.evidence();
+	assert.deepEqual(entries.find((entry) => entry.fault_id === "a-during-entry"), during, "the entry appended mid-pass stands exactly as it was left");
+	assert.equal(entries.filter((entry) => entry.would === "restart").length, 1, "the standing fault adds no second restart entry");
+	assert.equal(m.faults().filter((entry) => entry.kind === "manager-pi-exited")[0]?.times_seen, 2, "the pass still counted the standing fault in the faults list");
+});
+
+void test("with WATCHDOG=record, a triaged pane fault starts the triage agent as today, its tell_pm is recorded and reported sent, and nothing is delivered or commented", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setWatchdogMode("record");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", "a blocked screen\n");
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.triageCalls(), [], "a state first seen starts no triage agent yet");
+
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the record pass starts the triage agent as an acting pass does");
+	await m.finishTriageRecorded();
+
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "tell_pm delivers nothing in record mode");
+	assert.deepEqual(m.notices("pm-factory"), [], "the Factory Project Manager gets no Notice either");
+	assert.deepEqual(m.comments(), [], "the triage outcome comment is not left on bd");
+	assert.equal(m.bdCalls().filter((call) => call.includes('"add"')).length, 0, "bd receives no comment write");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "nothing is typed into any pane");
+	assert.ok(m.triageRequests().includes("Notice sent to em-repo-fac-99"), "the triage agent is told its Notice was sent, so it ends as it does today");
+
+	const told = m.evidence().find((entry) => entry.would === "tell_pm");
+	assert.ok(told, `the tell_pm Notice is recorded: ${JSON.stringify(m.evidence())}`);
+	assert.equal(told.pane, "em-repo-fac-99");
+	assert.equal(told.project, m.project);
+	assert.equal(told.bead, "fac-99");
+	assert.match(String(told.text), /triage/i, "the entry holds the full Notice text");
+	assert.match(String(told.text), /blocked/, "the Notice names the blocked state");
+	assert.deepEqual(told.pane_screen, ["a blocked screen"], "the entry holds the pane's last lines");
+
+	const outcome = m.evidence().find((entry) => entry.would === "comment");
+	assert.ok(outcome, "the triage outcome comment is recorded");
+	assert.equal(outcome.bead, "fac-99");
+	assert.match(String(outcome.text), /sent one Notice to em-repo-fac-99/, "the recorded comment says who would have got the Notice");
+	assert.match(m.log().join("\n"), /triaged em-repo-fac-99.*sent one Notice to em-repo-fac-99/, "the log records the outcome as acted");
+	assert.ok(m.log().every((line) => line.includes("record-only")), "every pass log line says the pass only recorded");
+	const wholeFaults = m.faults();
+	assert.equal(wholeFaults.length, 1, `the whole faults list holds the one triaged fault alone (no second fault stands beside it): ${JSON.stringify(wholeFaults)}`);
+	assert.equal(wholeFaults[0].kind, "triage-pane");
+	assert.equal(wholeFaults[0].pane, "em-repo-fac-99");
+	assert.equal(wholeFaults[0].times_seen, 1, "sighted once, when its agent started");
+	assert.equal(wholeFaults[0].fault_id, told.fault_id, "the Notice is tied to that one fault");
+	assert.equal(outcome.fault_id, told.fault_id, "and so is the outcome comment");
+});
+
+void test("with WATCHDOG=record, a triaged pane's tell_pm entry holds its screen though herdr also lists a pane with no label", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setWatchdogMode("record");
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" },
+		{ pane_id: "w1:p9", cwd: m.epicWorktree, focused: false, workspace_id: "w1", tab_id: "w1:t1" },
+	]);
+	m.setRead("w1:p1", "a blocked screen\n");
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.triageCalls(), [], "a state first seen starts no triage agent yet");
+
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the record pass starts the triage agent as an acting pass does");
+	await m.finishTriageRecorded();
+
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "tell_pm delivers nothing in record mode");
+	const told = m.evidence().find((entry) => entry.would === "tell_pm");
+	assert.ok(told, `the tell_pm Notice is recorded: ${JSON.stringify(m.evidence())}`);
+	assert.deepEqual(told.pane_screen, ["a blocked screen"], "the entry holds the triaged pane's last lines though an unlabelled pane stands beside it");
+	assert.equal(told.pane_screen_error, "", "the entry carries no screen error");
+});
+
+void test("with WATCHDOG=record, a triaged Run fault's report_pm is recorded and reported sent, and nothing reaches the Factory Project Manager or the Run's Bead", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	m.setWatchdogMode("record");
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", "a paused screen\n");
+	m.setArchonRuns([m.runRow({ id: "run-paused-1", status: "paused", last_activity_at: isoAgo(1800) })]);
+
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the record pass starts exactly one triage agent for the Run");
+	await m.finishTriageRecorded();
+
+	assert.deepEqual(m.notices("pm-factory"), [], "report_pm delivers nothing in record mode");
+	assert.deepEqual(m.accumulated(), [], "no copy is kept for the GM");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the starting pane gets no Notice");
+	assert.deepEqual(m.comments(), [], "the triage outcome comment is not left on the Run's Bead");
+	assert.deepEqual(m.archonCalls().filter((call) => /\b(resume|cancel|adopt|abandon)\b/.test(call)), [], "the watchdog sends Archon no resume, cancel, adopt or abandon");
+	assert.ok(m.triageRequests().includes(`Notice sent to that project's Project Manager`) || m.triageRequests().includes("Notice sent"), "the triage agent is told its report was sent");
+
+	const reported = m.evidence().find((entry) => entry.would === "report_pm");
+	assert.ok(reported, `the report_pm Notice is recorded: ${JSON.stringify(m.evidence())}`);
+	assert.equal(reported.run, "run-paused-1");
+	assert.equal(reported.pane, "em-repo-fac-99");
+	assert.equal(reported.bead, "fac-99.1");
+	assert.equal(reported.target, m.factoryProject);
+	assert.match(String(reported.text), /run-paused-1/, "the entry holds the full report text naming the Run");
+	assert.deepEqual(reported.pane_screen, ["a paused screen"], "the entry holds the starting pane's last lines");
+
+	const outcome = m.evidence().find((entry) => entry.would === "comment");
+	assert.ok(outcome, "the triage outcome comment is recorded");
+	assert.equal(outcome.run, "run-paused-1");
+	assert.equal(outcome.bead, "fac-99.1");
+	assert.match(String(outcome.text), /run-paused-1/, "the recorded comment names the Run");
+	assert.match(m.log().join("\n"), /triaged Run run-paused-1/, "the log records the Run's outcome as acted");
+	assert.ok(m.log().every((line) => line.includes("record-only")), "every pass log line says the pass only recorded");
+	const wholeFaults = m.faults();
+	assert.equal(wholeFaults.length, 1, `the whole faults list holds the one triaged Run fault alone: ${JSON.stringify(wholeFaults)}`);
+	assert.equal(wholeFaults[0].kind, "triage-run");
+	assert.equal(wholeFaults[0].run, "run-paused-1");
+	assert.equal(wholeFaults[0].times_seen, 1, "sighted once, when its agent started");
+	assert.equal(wholeFaults[0].fault_id, reported.fault_id, "the report is tied to that one fault");
+	assert.equal(outcome.fault_id, reported.fault_id, "and so is the outcome comment");
+});
+
+void test("switching from on to record stops a triage agent started to act at the first record pass, so it delivers nothing and comments nothing", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	m.holdTriage();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+	await m.waitForTriageCalls(1);
+	const runningStamp = join(m.stampDir, "em-repo-fac-99.triage-running");
+	const parsedStamp: unknown = JSON.parse(readFileSync(runningStamp, "utf8").split("\n")[0]);
+
+	if (!isRunningStamp(parsedStamp)) {
+
+		throw new Error("the running stamp holds no readable pid");
+	}
+
+	const agentPid = parsedStamp.pid;
+
+	m.setWatchdogMode("record");
+	m.clearPassFiles();
+	const switched = m.run();
+	assert.equal(switched.status, 0, switched.stderr || switched.stdout);
+
+	assert.throws(() => process.kill(agentPid, 0), "the agent started to act was stopped, so it can deliver nothing later");
+	assert.equal(existsSync(runningStamp), false, "its running stamp is gone in the folder it started in");
+	assert.match(m.log().join("\n"), /record-only/, "the stopping pass is a record pass");
+	assert.match(m.log().join("\n"), /sent no Notice:.*record-only.*stopped/, "the pass log says the agent was stopped for the switch");
+	assert.ok(m.log().every((line) => line.includes("record-only")), "every pass log line says the pass only recorded");
+	m.releaseTriage();
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the stopped agent delivered no Notice");
+	assert.deepEqual(m.comments(), [], "record mode posts no comment for the agent it stopped");
+	assert.deepEqual(m.evidence().filter((entry) => entry.would === "tell_pm"), [], "no Notice stands in the evidence either: the agent sent none before it was stopped");
+});
+
+void test("switching from record to on stops a record-started triage agent past its ten minutes, its outcome recorded and nothing delivered or commented live", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setWatchdogMode("record");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	m.holdTriage();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+	await m.waitForTriageCalls(1);
+	const runningStamp = join(m.recordStampDir, "em-repo-fac-99.triage-running");
+	const parsedStamp: unknown = JSON.parse(readFileSync(runningStamp, "utf8").split("\n")[0]);
+
+	if (!isRunningStamp(parsedStamp)) {
+
+		throw new Error("the running stamp holds no readable pid and start time");
+	}
+
+	parsedStamp.started_at = Date.now() / 1000 - 700;
+	writeFileSync(runningStamp, `${JSON.stringify(parsedStamp)}\n`);
+	const agentPid = parsedStamp.pid;
+
+	m.setWatchdogMode("on");
+	m.clearPassFiles();
+	const switched = m.run();
+	assert.equal(switched.status, 0, switched.stderr || switched.stdout);
+
+	assert.throws(() => process.kill(agentPid, 0), "the record-started agent was stopped on its usual ten-minute limit");
+	assert.equal(existsSync(runningStamp), false, "its running stamp is gone in the folder it started in");
+	assert.match(m.log().join("\n"), /still running after 10 minutes, so the watchdog stopped it/, "the acting pass logs the stop");
+	m.releaseTriage();
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice was delivered");
+	assert.deepEqual(m.comments(), [], "no live comment was posted for the record-started agent");
+	const outcome = m.evidence().find((entry) => entry.would === "comment" && entry.bead === "fac-99");
+	assert.ok(outcome, `its outcome stands in the evidence file instead: ${JSON.stringify(m.evidence())}`);
+	assert.match(String(outcome.text), /no Notice is known to have been sent|sent no Notice/, "the recorded outcome says no Notice was sent");
+	assert.equal(m.recordedFaultInstances().filter((instance) => instance.kind === "triage-sent-nothing").length, 1, "its none-sent instance stands in the record fault log");
+	assert.equal(m.faultInstances().length, 0, "and in no live fault log");
+});
+
+void test("switching from record to on collects a record-started triage agent that has ended: its Notice stays in the evidence file only", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setWatchdogMode("record");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+
+	await m.waitForTriageCalls(1);
+
+	for (let attempt = 0; attempt < 200 && !m.evidence().some((entry) => entry.would === "tell_pm"); attempt++) {
+		await new Promise((resolve) => {setTimeout(resolve, 50);});
+
+	}
+
+	assert.ok(m.evidence().some((entry) => entry.would === "tell_pm"), "the record agent's Notice stands in the evidence file");
+
+	m.setWatchdogMode("on");
+	m.clearPassFiles();
+	await m.runUntilLog("triaged em-repo-fac-99", 1);
+
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the Notice was never delivered");
+	assert.deepEqual(m.comments(), [], "no live comment was posted for the record-started agent");
+	const entries = m.evidence();
+	assert.equal(entries.filter((entry) => entry.would === "tell_pm").length, 1, "its Notice stands once, in the evidence file only");
+	const outcome = entries.find((entry) => entry.would === "comment" && entry.bead === "fac-99");
+	assert.ok(outcome, `its outcome comment is recorded, not posted: ${JSON.stringify(entries)}`);
+	assert.match(String(outcome.text), /sent one Notice to em-repo-fac-99/);
+	assert.match(m.log().join("\n"), /triaged em-repo-fac-99.*sent one Notice to em-repo-fac-99/, "the acting pass logs the outcome it collected");
+});
+
+void test("with no WATCHDOG line in the Profile, a pass acts as it always has on an exited Manager", () => {
+	const m = makeMachine();
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "the exited Manager is restarted");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the carry-on Notice is left");
+	assert.equal(m.comments().length, 1, "the restart is commented");
+	assert.deepEqual(m.evidence(), [], "no evidence is written");
+	assert.ok(m.log().every((line) => !line.includes("record-only")), "no pass log line says record-only");
+});
+
+void test("with WATCHDOG=on, a pass acts as it always has on an exited Manager", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("on");
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "the exited Manager is restarted");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the carry-on Notice is left");
+	assert.equal(m.comments().length, 1, "the restart is commented");
+	assert.deepEqual(m.evidence(), [], "no evidence is written");
+	assert.ok(m.log().every((line) => !line.includes("record-only")), "no pass log line says record-only");
+});
+
+void test("with an unknown WATCHDOG value, a pass records only and never acts on an exited Manager", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("banana");
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+	assert.ok(m.evidence().some((entry) => entry.would === "restart" && entry.pane === "em-repo-fac-99"), "the restart is recorded instead");
+	assert.ok(m.log().every((line) => line.includes("record-only")), "every pass log line says the pass only recorded");
+});
+
+void test("with a Profile that cannot be read, a pass records only and never acts on an exited Manager", () => {
+	const m = makeMachine();
+	m.makeWatchdogProfileUnreadable();
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+	assert.ok(m.evidence().some((entry) => entry.would === "restart" && entry.pane === "em-repo-fac-99"), "the restart is recorded instead");
+	assert.ok(m.log().every((line) => line.includes("record-only")), "every pass log line says the pass only recorded");
+});
+
+void test("with a Profile that is not valid UTF-8, a pass still runs and records only, and its log says the Profile could not be read", () => {
+	const m = makeMachine();
+	m.makeWatchdogProfileNonUtf8();
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+	assert.ok(m.evidence().some((entry) => entry.would === "restart" && entry.pane === "em-repo-fac-99"), "the restart is recorded instead");
+	assert.ok(m.log().every((line) => line.includes("record-only")), "every pass log line says the pass only recorded");
+	assert.match(m.log().join("\n"), /Profile could not be read/, "the log says why the pass recorded");
+});
+
+for (const [name, profile, offending] of [
+	["an exported line", "export WATCHDOG=record\n", "export WATCHDOG=record"],
+	["a spaced line", "WATCHDOG = record\n", "WATCHDOG = record"],
+	["two lines that disagree", "WATCHDOG=on\nWATCHDOG=record\n", "WATCHDOG=record"],
+]) {
+	void test(`${name} in the Profile records only, and the log names the line that made it record`, () => {
+		const m = makeMachine();
+		m.setWatchdogProfileRaw(profile);
+		m.setPanes([m.targetPane]);
+
+		const result = m.run();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed");
+		assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+		assert.deepEqual(m.comments(), [], "no Bead comment is left");
+		assert.ok(m.evidence().some((entry) => entry.would === "restart" && entry.pane === "em-repo-fac-99"), "the restart is recorded instead");
+		assert.ok(m.log().join("\n").includes(offending), "the log names the line that made it record");
+	});
+}
+
+for (const [name, profile] of [
+	["two plainly-on lines", "WATCHDOG=on\nWATCHDOG=on\n"],
+	["a commented record line above a plainly-on one", "# WATCHDOG=record\nWATCHDOG=on\n"],
+]) {
+	void test(`${name} in the Profile act`, () => {
+		const m = makeMachine();
+		m.setWatchdogProfileRaw(profile);
+		m.setPanes([m.targetPane]);
+
+		const result = m.run();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(m.herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "the exited Manager is restarted");
+		assert.equal(m.notices("em-repo-fac-99").length, 1, "the carry-on Notice is left");
+		assert.equal(m.comments().length, 1, "the restart is commented");
+		assert.deepEqual(m.evidence(), [], "no evidence is written");
+	});
+}
+
+void test("with WATCHDOG=record, an exited Manager standing over passes inside its cooldown stays one fault, sighted once because the gate is not asked again inside the cooldown", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPanes([m.targetPane]);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	const afterFirst = m.evidence().find((entry) => entry.would === "restart");
+	assert.ok(afterFirst, "the first pass records the restart once");
+	assert.equal(m.faults().filter((entry) => entry.kind === "manager-pi-exited")[0]?.times_seen, 1);
+
+	m.clearPassFiles();
+	const second = m.run();
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	assert.equal(m.evidence().filter((entry) => entry.would === "restart").length, 1, "the standing fault adds no entry on the next pass inside its cooldown");
+	assert.equal(m.faults().filter((entry) => entry.kind === "manager-pi-exited").length, 1, "nor a second faults-list entry");
+	assert.equal(m.faults().filter((entry) => entry.kind === "manager-pi-exited")[0]?.times_seen, 1, "but a pass inside the cooldown asks the gate nothing, so it does not sight the fault again");
+	assert.match(m.log().join("\n"), /was restarted by the watchdog within 10 minutes/, "the second pass logs the cooldown the recorded restart stamped");
+
+	m.clearPassFiles();
+	const third = m.run();
+	assert.equal(third.status, 0, third.stderr || third.stdout);
+	assert.equal(m.evidence().filter((entry) => entry.would === "restart").length, 1, "nor does a third pass inside the cooldown");
+	assert.equal(m.faults().filter((entry) => entry.kind === "manager-pi-exited")[0]?.times_seen, 1, "and the third pass inside the cooldown sights it no more than the second did");
+	assert.equal(m.faults().length, 1, "the whole faults list still holds that one fault alone");
+});
+
+void test("with WATCHDOG=record, a waiting Notice standing over several passes stays one nudge fault, its times_seen rising each pass in the faults list", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	const afterFirst = m.evidence();
+	assert.equal(afterFirst.filter((entry) => entry.would === "notice").length, 1, "the first pass records the nudge once");
+	assert.equal(m.faults().filter((entry) => entry.kind === "manager-idle-notice-waited")[0]?.times_seen, 1);
+
+	m.clearPassFiles();
+	const second = m.run();
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	const afterSecond = m.evidence();
+	assert.equal(afterSecond.filter((entry) => entry.would === "notice").length, 1, "the standing fault adds no nudge entry on the next pass");
+	assert.equal(m.faults().filter((entry) => entry.kind === "manager-idle-notice-waited").length, 1, "nor a second faults-list entry");
+	assert.equal(m.faults().filter((entry) => entry.kind === "manager-idle-notice-waited")[0]?.times_seen, 2, "but the pass that found it again counts on the same faults-list entry");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "still no nudge Notice is left");
+});
+
+void test("with WATCHDOG=record, one standing nudge stands however long its Notices wait and however old its stamp grows: no second nudge, comment or chronic count", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.listFactoryProject();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }, m.factoryPmPane]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+
+	for (let pass = 0; pass < 4; pass++) {
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		m.ageRecordedNudge("em-repo-fac-99", 3600);
+	}
+
+	const entries = m.evidence();
+	assert.equal(entries.filter((entry) => entry.would === "notice").length, 1, "one recorded nudge stands for the standing fault");
+	assert.equal(entries.filter((entry) => entry.would === "comment" && /Watchdog nudged/.test(String(entry.text))).length, 1, "one nudge comment is recorded");
+	assert.deepEqual(entries.filter((entry) => entry.would === "report-pm"), [], "the standing nudge invents no chronic report");
+	assert.equal(m.recordedFaultInstances().filter((instance) => instance.kind === "manager-idle-notice-waited").length, 1, "the standing fault counts once toward three in 24 hours");
+	assert.equal(m.faults().length, 1, "the whole faults list holds the one nudge fault alone");
+	assert.equal(m.faults()[0].times_seen, 4, "each held pass sighted it again, without recording a second nudge");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "no nudge Notice is ever left");
+	assert.deepEqual(m.notices("pm-factory"), [], "nothing reaches the Factory Project Manager");
+});
+
+void test("switching WATCHDOG from record to on acts at once on a fault that was only recorded", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPanes([m.targetPane]);
+
+	const recorded = m.run();
+	assert.equal(recorded.status, 0, recorded.stderr || recorded.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "the record pass restarts nothing");
+	const recordedEntries = m.evidence();
+	assert.equal(recordedEntries.filter((entry) => entry.would === "restart").length, 1);
+
+	m.setWatchdogMode("on");
+	m.clearPassFiles();
+	const acted = m.run();
+
+	assert.equal(acted.status, 0, acted.stderr || acted.stdout);
+	assert.equal(m.herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "the acting pass restarts the Manager at once: nothing recorded counts as done");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the carry-on Notice is left");
+	assert.equal(m.comments().length, 1, "the restart is commented");
+	assert.deepEqual(m.evidence(), recordedEntries, "the acting pass writes no evidence");
+	assert.ok(existsSync(join(m.stampDir, "em-repo-fac-99.restarted")), "the restart stands in the live stamps");
+	assert.ok(m.log().every((line) => !line.includes("record-only")), "no pass log line says record-only once it acts");
+});
+
+void test("with WATCHDOG=record and an evidence file that cannot be written, a pass logs the failure and takes no action at all", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.blockEvidence();
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(lstatSync(m.evidenceFile).isDirectory(), true, "the evidence path stands as the folder that blocks it");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed when recording fails");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+	assert.equal(existsSync(join(m.recordStampDir, "em-repo-fac-99.restarted")), false, "no pretend restart stamp stands either");
+	assert.equal(existsSync(join(m.stampDir, "em-repo-fac-99.restarted")), false, "and no live one");
+	assert.match(m.log().join("\n"), /could not write its record-only evidence file/, "the failure is logged on the pass log");
+	assert.ok(m.log().every((line) => line.includes("record-only")), "every pass log line says the pass only recorded");
+});
+
+void test("with WATCHDOG=record, an entry whose pane screen cannot be read says why beside it instead of lines", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+	m.setReadUnreadable("w1:p1");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "no nudge Notice is left");
+
+	const notice = m.evidence().find((entry) => entry.would === "notice");
+	assert.ok(notice, `the nudge is still recorded: ${JSON.stringify(m.evidence())}`);
+	assert.deepEqual(notice.pane_screen, [], "no screen lines stand");
+	assert.match(String(notice.pane_screen_error), /could not be read/, "the entry says why the screen could not be read");
+});
+
+void test("with WATCHDOG=record, a Beads read failure between passes neither sights nor splits a standing fault, however often it alternates", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.listFactoryProject();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-alt.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	const healthyPane: Pane = { pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" };
+
+	const exitedPass = (): void => {
+		m.setPanes([m.targetPane, m.factoryPmPane]);
+		m.setRead("w1:p1", "an exited screen\n");
+		m.ageRecordedRestart("em-repo-fac-99", 3600);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed on any recorded pass");
+
+	};
+
+	const unreadablePass = (): void => {
+		m.setPanes([m.targetPane, m.factoryPmPane]);
+		m.setBeadsUnreadable();
+		m.ageRecordedRestart("em-repo-fac-99", 3600);
+		m.clearPassFiles();
+		const result = m.run();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout, "a pass that cannot read Beads still runs");
+
+		m.setBeads(defaultBeads());
+	};
+
+	const healthyPass = (): void => {
+		m.setPanes([healthyPane, m.factoryPmPane]);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	};
+
+	const exitedFaults = (): Array<FaultEntry> => m.faults().filter((entry) => entry.kind === "manager-pi-exited");
+
+	exitedPass();
+	assert.equal(exitedFaults().length, 1, "the first fault stands in the faults list");
+	assert.equal(exitedFaults()[0].times_seen, 1);
+	const firstId = exitedFaults()[0].fault_id;
+
+	unreadablePass();
+	assert.equal(exitedFaults().length, 1, "the unreadable pass sights no fault");
+	assert.equal(exitedFaults()[0].fault_id, firstId, "nor starts a new one");
+	assert.equal(exitedFaults()[0].times_seen, 1, "nor counts the fault as seen");
+
+	exitedPass();
+	assert.equal(exitedFaults().length, 1, "the fault returning to a readable pass is the same fault");
+	assert.equal(exitedFaults()[0].times_seen, 2, "and is sighted once for that readable pass");
+	assert.equal(m.evidence().filter((entry) => entry.would === "restart").length, 1, "its restart was still recorded only once");
+
+	healthyPass();
+	assert.equal(exitedFaults().length, 1, "a healthy pass sights nothing and splits nothing");
+	assert.equal(exitedFaults()[0].times_seen, 2, "so its count stands where the readable passes left it");
+
+	exitedPass();
+	unreadablePass();
+	exitedPass();
+	healthyPass();
+
+	assert.equal(m.faults().length, 1, "the whole faults list holds the one standing fault alone, however often Beads failed between its passes");
+	assert.equal(exitedFaults()[0].fault_id, firstId, "under the identity it first stood under");
+	assert.equal(exitedFaults()[0].times_seen, 4, "sighted once by each of the four readable passes that asked the gate");
+	assert.deepEqual(m.evidence().filter((entry) => entry.would === "report-pm"), [], "alternating unreadable passes invent no chronic report");
+	assert.equal(m.recordedFaultInstances().filter((instance) => instance.kind === "manager-pi-exited").length, 1, "the one standing fault counted once toward three in 24 hours");
+});
+
+void test("with WATCHDOG=record, a Beads read failure neither sights nor splits a standing Run fault, keyed by the Run", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	m.setWatchdogMode("record");
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", "a paused screen\n");
+	m.setArchonRuns([m.runRow({ id: "run-paused-1", status: "paused", last_activity_at: isoAgo(1800) })]);
+
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	await m.waitForTriageCalls(1);
+	await m.finishTriageRecorded();
+
+	const runFaults = (): Array<FaultEntry> => m.faults().filter((entry) => entry.run === "run-paused-1");
+
+	assert.equal(m.faults().length, 1, `the whole faults list holds the one Run fault alone: ${JSON.stringify(m.faults())}`);
+	assert.ok(runFaults().some((entry) => entry.kind === "triage-run"), "the Run fault stands keyed by its Run");
+	assert.equal(runFaults()[0].times_seen, 1, "sighted once, when its agent started");
+
+	m.setBeadsUnreadable();
+	m.clearPassFiles();
+	const unreadable = m.run();
+	assert.equal(unreadable.status, 0, unreadable.stderr || unreadable.stdout, "a pass that cannot read Beads still runs");
+
+	assert.equal(runFaults().length, 1, "the unreadable pass sights no second Run fault");
+	assert.equal(runFaults()[0].times_seen, 1, "and does not sight the standing one");
+
+	m.setBeads(defaultBeads());
+	m.clearPassFiles();
+	const restored = m.run();
+	assert.equal(restored.status, 0, restored.stderr || restored.stdout);
+	assert.equal(runFaults().length, 1, "the restored pass still finds the one Run fault standing");
+	assert.equal(runFaults()[0].times_seen, 1, "and a pass whose fault was already handed to triage sights it no more");
+	assert.deepEqual(m.evidence().filter((entry) => entry.would === "report_pm").length, 1, "its one report_pm Notice still stands once");
+});
+
+void test("with WATCHDOG=record, a triage outcome after its pane recovered ties to the fault the agent started under, and counts nothing as seen", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setWatchdogMode("record");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", "a blocked screen\n");
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	m.holdTriage();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+	await m.waitForTriageCalls(1);
+
+	const triageFaults = (): Array<FaultEntry> => m.faults().filter((entry) => entry.kind === "triage-pane");
+
+	assert.equal(triageFaults().length, 1, "the fault the agent started under stands in the faults list");
+	const savedId = triageFaults()[0].fault_id;
+	const seenBefore = triageFaults()[0].times_seen;
+
+	// The pane recovers while the held agent still runs.
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.clearPassFiles();
+	const recovered = m.run();
+	assert.equal(recovered.status, 0, recovered.stderr || recovered.stdout);
+	assert.equal(triageFaults()[0].times_seen, seenBefore, "the recovered pass sighted it no more while its agent still ran");
+
+	m.releaseTriage();
+	await m.finishTriageRecorded();
+
+	const entries = m.evidence();
+	const told = entries.find((entry) => entry.would === "tell_pm");
+	const outcome = entries.find((entry) => entry.would === "comment");
+
+	assert.ok(told, `the agent's Notice is recorded: ${JSON.stringify(entries)}`);
+	assert.ok(outcome, `the outcome comment is recorded: ${JSON.stringify(entries)}`);
+	assert.equal(told.fault_id, savedId, "the Notice carries the fault identity saved when the agent started");
+	assert.equal(outcome.fault_id, savedId, "the outcome comment carries that same fault identity");
+	assert.equal(m.faults().length, 1, "the whole faults list holds that one fault alone");
+	assert.equal(triageFaults()[0].times_seen, seenBefore, "finishing the agent sighted the fault by no pass");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "tell_pm delivered nothing");
+	assert.deepEqual(m.comments(), [], "the outcome comment was posted nowhere");
+});
+
+void test("with WATCHDOG=record, a fault handed to triage again past the day, as acting would, is sighted past the hour as a new fault and its second Notice recorded under it", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setWatchdogMode("record");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", "a blocked screen\n");
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+	await m.waitForTriageCalls(1);
+	await m.finishTriageRecorded();
+	assert.equal(m.evidence().filter((entry) => entry.would === "tell_pm").length, 1, "the first agent's one Notice stands");
+	const firstFaults = m.faults().filter((entry) => entry.kind === "triage-pane");
+	assert.equal(firstFaults.length, 1, "one fault stands for the first handing");
+	const firstId = firstFaults[0].fault_id;
+
+	// A day and more on, the same fault still standing: the standing rules
+	// hand it to triage again past the day, and a sighting past the hour is
+	// a new fault, so the second Notice stands under a new identity.
+	m.ageTriaged("em-repo-fac-99", 25 * 3600);
+	m.ageFaultSightings(25 * 3600);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const later = m.run();
+	assert.equal(later.status, 0, later.stderr || later.stdout);
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the standing rules handed the fault to a second triage agent");
+	await m.finishTriageRecorded();
+
+	const toldEntries = m.evidence().filter((entry) => entry.would === "tell_pm");
+	assert.equal(toldEntries.length, 2, "each handing's Notice is recorded once");
+	assert.notEqual(toldEntries[1].fault_id, firstId, "the second Notice stands under the new fault");
+	const triageFaults = m.faults().filter((entry) => entry.kind === "triage-pane");
+	assert.equal(triageFaults.length, 2, "each handing past the hour is its own faults-list entry");
+	assert.equal(triageFaults[0].fault_id, firstId);
+	assert.equal(triageFaults[0].times_seen, 1, "the first fault was sighted by its handing alone");
+	assert.equal(triageFaults[1].times_seen, 1, "and the second by its own");
+	assert.equal(toldEntries[1].fault_id, triageFaults[1].fault_id, "the second Notice is tied to the second fault");
+	assert.equal(m.faults().length, 2, "the whole faults list holds those two faults alone");
+});
+
+void test("with WATCHDOG=record, an exited pane with no open work counts as no fault, so work returning starts the fault then", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.listFactoryProject();
+	m.setPanes([m.targetPane, m.factoryPmPane]);
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "finished work", status: "closed", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+
+	for (let pass = 0; pass < 3; pass++) {
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	}
+
+	assert.deepEqual(m.faults(), [], "the whole faults list is empty for a pane with nothing to carry on");
+	assert.deepEqual(m.evidence(), [], "and nothing was recorded for it");
+
+	m.setBeads(defaultBeads());
+	m.clearPassFiles();
+	const withWork = m.run();
+	assert.equal(withWork.status, 0, withWork.stderr || withWork.stdout);
+
+	const faultList = m.faults().filter((entry) => entry.kind === "manager-pi-exited");
+	assert.equal(faultList.length, 1, "the fault starts when open work stands");
+	assert.equal(faultList[0].times_seen, 1, "seen by that pass alone, not by the passes before it");
+});
+
+void test("switching to on makes the next recorded sighting a new fault, so switching back starts a fault afresh", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.listFactoryProject();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-switch.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	const healthyPane: Pane = { pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" };
+
+	const exitedFaults = (): Array<FaultEntry> => m.faults().filter((entry) => entry.kind === "manager-pi-exited");
+
+	m.setPanes([m.targetPane, m.factoryPmPane]);
+	m.setRead("w1:p1", "an exited screen\n");
+	const recorded = m.run();
+	assert.equal(recorded.status, 0, recorded.stderr || recorded.stdout);
+	assert.equal(exitedFaults().length, 1, "the recorded fault stands in the list");
+	assert.equal(exitedFaults()[0].times_seen, 1);
+	const firstId = exitedFaults()[0].fault_id;
+
+	m.setWatchdogMode("on");
+	m.setPanes([healthyPane, m.factoryPmPane]);
+	m.clearPassFiles();
+	const acting = m.run();
+	assert.equal(acting.status, 0, acting.stderr || acting.stdout);
+	assert.equal(exitedFaults().length, 1, "the acting pass adds no entry and removes none");
+	assert.equal(exitedFaults()[0].fault_id, firstId, "the recorded fault stands as it was left");
+	assert.equal(exitedFaults()[0].times_seen, 1, "sighted once, by its recorded pass alone");
+
+	m.setWatchdogMode("record");
+	m.setPanes([m.targetPane, m.factoryPmPane]);
+	m.ageRecordedRestart("em-repo-fac-99", 3600);
+	m.clearPassFiles();
+	const again = m.run();
+	assert.equal(again.status, 0, again.stderr || again.stdout);
+
+	assert.equal(exitedFaults().length, 2, "the next recorded sighting after the acting pass is a new faults-list entry");
+	assert.notEqual(exitedFaults()[1].fault_id, firstId, "under a new fault identity");
+	assert.equal(exitedFaults()[1].times_seen, 1, "sighted by that pass alone");
+	assert.equal(m.faults().length, 2, "the whole faults list holds those two faults alone");
+	assert.equal(m.evidence().filter((entry) => entry.would === "restart").length, 2, "and its restart was recorded again under the new fault");
+});
+
+void test("with WATCHDOG=record, a faults file that cannot be written is logged on the pass and nothing is acted on", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPanes([m.targetPane]);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.equal(m.faults().filter((entry) => entry.kind === "manager-pi-exited").length, 1, "the first pass wrote the faults list");
+
+	const logsDir = join(m.home, "Library", "Logs", "factory");
+	m.ageRecordedRestart("em-repo-fac-99", 3600);
+	m.clearPassFiles();
+	chmodSync(logsDir, 0o555);
+	let result: RunResult;
+
+	try {
+		result = m.run();
+	} finally {
+		chmodSync(logsDir, 0o755);
+	}
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(m.log().join("\n"), /could not write its record-only evidence faults file/, "the faults write failure is logged on that pass");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart was typed");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice was left");
+	assert.deepEqual(m.comments(), [], "no Bead comment was left");
+});
+
+void test("with WATCHDOG=record, a faults list that cannot be read is set aside, logged and started afresh, and the pass still records", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPanes([m.targetPane]);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+
+	writeFileSync(m.faultsFile, "not a faults list\n");
+	m.ageRecordedRestart("em-repo-fac-99", 3600);
+	m.clearPassFiles();
+	const second = m.run();
+	assert.equal(second.status, 0, second.stderr || second.stdout, "an unreadable faults list does not crash the pass");
+
+	const aside = `${m.faultsFile}.unreadable`;
+
+	assert.equal(readFileSync(aside, "utf8"), "not a faults list\n", "the unreadable list stands set aside exactly as it was");
+	assert.match(m.log().join("\n"), /could not read its evidence faults file.*started afresh/, "the set-aside is logged on the pass");
+	const faultList = m.faults().filter((entry) => entry.kind === "manager-pi-exited");
+	assert.equal(faultList.length, 1, "a fresh faults list holds the fault afresh");
+	assert.equal(faultList[0].times_seen, 1, "seen by this pass alone in the fresh list");
+	assert.equal(m.evidence().filter((entry) => entry.would === "restart").length, 2, "its restart was recorded again, the fresh list holding no standing fault to tie it to");
+});
+
+void test("with WATCHDOG=record, a stale Manager that works between passes is sighted once over three idle passes past its cooldown, and counts once toward a chronic report", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPiLauncher(3600);
+	m.addPidRecord(7103, 7200);
+	m.setForeground("w1:p1", "pi", 7103);
+	m.seedNoticeStatus("em-repo-fac-99");
+	const idlePane: Pane = { pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" };
+	const workingPane: Pane = { ...idlePane, agent_status: "working" };
+
+	const idlePass = (): void => {
+		m.setPanes([idlePane]);
+		m.ageRecordedRestart("em-repo-fac-99", 3600);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed on any recorded pass");
+	};
+
+	const workingPass = (): void => {
+		m.setPanes([workingPane]);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	};
+
+	idlePass();
+	workingPass();
+	idlePass();
+	workingPass();
+	idlePass();
+
+	const wholeFaults = m.faults();
+	assert.equal(wholeFaults.length, 1, `the whole faults list holds the one stale fault alone: ${JSON.stringify(wholeFaults)}`);
+	assert.equal(wholeFaults[0].kind, "stale-launcher");
+	assert.equal(wholeFaults[0].pane, "em-repo-fac-99");
+	assert.equal(wholeFaults[0].times_seen, 3, "sighted once by each idle pass that asked the gate, and not by the working passes between them");
+	assert.equal(m.evidence().filter((entry) => entry.would === "restart").length, 1, "its restart was recorded once");
+	assert.deepEqual(m.evidence().filter((entry) => entry.would === "report-pm"), [], "the same old pi running throughout invents no chronic report");
+	assert.equal(m.recordedFaultInstances().filter((instance) => instance.kind === "stale-launcher").length, 1, "the standing fault counts once toward three in 24 hours");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is left");
+	assert.deepEqual(m.comments(), [], "no Bead comment is left");
+});
+
+void test("with WATCHDOG=record, a stale Manager whose foreground process cannot be read on alternate passes is sighted once over its readable passes, and counts once", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPiLauncher(3600);
+	m.addPidRecord(7103, 7200);
+	m.seedNoticeStatus("em-repo-fac-99");
+	const idlePane: Pane = { pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" };
+
+	const readablePass = (): void => {
+		m.setForeground("w1:p1", "pi", 7103);
+		m.setPanes([idlePane]);
+		m.ageRecordedRestart("em-repo-fac-99", 3600);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed on any recorded pass");
+	};
+
+	const unreadablePass = (): void => {
+		m.setForegroundUnreadable("w1:p1");
+		m.setPanes([idlePane]);
+		m.ageRecordedRestart("em-repo-fac-99", 3600);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	};
+
+	readablePass();
+	unreadablePass();
+	readablePass();
+	unreadablePass();
+	readablePass();
+
+	const wholeFaults = m.faults();
+	assert.equal(wholeFaults.length, 1, `the whole faults list holds the one stale fault alone: ${JSON.stringify(wholeFaults)}`);
+	assert.equal(wholeFaults[0].kind, "stale-launcher");
+	assert.equal(wholeFaults[0].times_seen, 3, "sighted once by each readable pass, and not by the passes that could not read its process");
+	assert.equal(m.evidence().filter((entry) => entry.would === "restart").length, 1, "its restart was recorded once");
+	assert.deepEqual(m.evidence().filter((entry) => entry.would === "report-pm"), [], "alternating unreadable passes invent no chronic report");
+	assert.equal(m.recordedFaultInstances().filter((instance) => instance.kind === "stale-launcher").length, 1, "the standing fault counts once toward three in 24 hours");
+});
+
+void test("with WATCHDOG=record, a Manager whose turns failed and whose session cannot be read on alternate passes is sighted once over its readable passes, and counts once", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	const session = m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-failed-alt.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["error", "error", "error"]);
+	const idlePane: Pane = { pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" };
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", "a failing screen\n");
+
+	const readablePass = (): void => {
+		chmodSync(session, 0o644);
+		m.setPanes([idlePane]);
+		m.ageRecordedRestart("em-repo-fac-99", 3600);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ") || call.startsWith("pane send-keys ")), [], "no restart is typed on any recorded pass");
+	};
+
+	const unreadablePass = (): void => {
+		chmodSync(session, 0o000);
+		m.setPanes([idlePane]);
+		m.ageRecordedRestart("em-repo-fac-99", 3600);
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	};
+
+	readablePass();
+	unreadablePass();
+	readablePass();
+	unreadablePass();
+	readablePass();
+	chmodSync(session, 0o644);
+
+	const wholeFaults = m.faults();
+	assert.equal(wholeFaults.length, 1, `the whole faults list holds the one failed-turns fault alone: ${JSON.stringify(wholeFaults)}`);
+	assert.equal(wholeFaults[0].kind, "manager-turns-failed");
+	assert.equal(wholeFaults[0].times_seen, 3, "sighted once by each readable pass, and not by the passes that could not read its session");
+	assert.equal(m.evidence().filter((entry) => entry.would === "restart").length, 1, "its restart was recorded once");
+	assert.deepEqual(m.evidence().filter((entry) => entry.would === "report-pm"), [], "alternating unreadable passes invent no chronic report");
+	assert.equal(m.recordedFaultInstances().filter((instance) => instance.kind === "manager-turns-failed").length, 1, "the standing fault counts once toward three in 24 hours");
+});
+
+void test("with WATCHDOG=record, an exited Manager in a project below the priority floor sights no fault at all", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	for (let pass = 0; pass < 2; pass++) {
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	}
+
+	assert.deepEqual(m.faults(), [], "the whole faults list is empty: the gate was never asked for a held project");
+	assert.deepEqual(m.evidence(), [], "and nothing was recorded for it");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "and nothing was restarted");
+});
+
+void test("with WATCHDOG=record, an exited pane running another program sights no fault at all", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPanes([m.targetPane]);
+	m.setForeground(m.targetPane.pane_id, "vim");
+
+	for (let pass = 0; pass < 2; pass++) {
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	}
+
+	assert.deepEqual(m.faults(), [], "the whole faults list is empty: the gate was never asked for a pane running vim");
+	assert.deepEqual(m.evidence(), [], "and nothing was recorded for it");
+});
+
+void test("with WATCHDOG=record, a blocked Manager in a project below the priority floor sights no fault at all and starts no triage agent", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setWatchdogMode("record");
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", "a blocked screen\n");
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const second = m.run();
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+
+	assert.deepEqual(m.triageCalls(), [], "no triage agent was started for a held project");
+	assert.deepEqual(m.faults(), [], "the whole faults list is empty: the gate was never asked");
+	assert.deepEqual(m.evidence(), [], "and nothing was recorded for it");
+});
+
+void test("with WATCHDOG=record, a waiting Notice in a project below the priority floor sights no fault at all", () => {
+	const m = makeMachine();
+	m.setWatchdogMode("record");
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle-held.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+
+	for (let pass = 0; pass < 2; pass++) {
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	}
+
+	assert.deepEqual(m.faults(), [], "the whole faults list is empty: the gate was never asked for a held project");
+	assert.deepEqual(m.evidence(), [], "and no nudge was recorded for it");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "and no nudge Notice was left");
+});
+
+void test("with WATCHDOG=record, a triage fault whose first agent sent no Notice and whose retry sent one records both outcome comments", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.sendNoNotice();
+	m.setWatchdogMode("record");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", "a blocked screen\n");
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const outcome = "triage for em-repo-fac-99 (em) for fac-99 sent no Notice";
+	const started1 = m.run();
+	assert.equal(started1.status, 0, started1.stderr || started1.stdout);
+	await m.waitForTriageCalls(1);
+	await m.runUntilLog(outcome, 1);
+
+	const afterFirst = m.evidence().filter((entry) => entry.would === "comment");
+	assert.equal(afterFirst.length, 1, "the first outcome's comment is recorded");
+	assert.match(String(afterFirst[0].text), /no Notice is known to have been sent/, "it says no Notice was sent");
+
+	m.sendNotice();
+	m.ageTriageNoneSent("em-repo-fac-99", 31 * 60);
+	const started2 = m.run();
+	assert.equal(started2.status, 0, started2.stderr || started2.stdout);
+	await m.waitForTriageCalls(2);
+	await m.finishTriageRecorded();
+
+	const comments = m.evidence().filter((entry) => entry.would === "comment");
+	assert.equal(comments.length, 2, `both different outcome comments stand in the evidence file: ${JSON.stringify(m.evidence())}`);
+	assert.match(String(comments[0].text), /no Notice is known to have been sent/, "the first says no Notice was sent");
+	assert.match(String(comments[1].text), /sent one Notice to em-repo-fac-99/, "the second says a Notice was sent");
+	assert.equal(m.evidence().filter((entry) => entry.would === "tell_pm").length, 1, "the retry's one Notice stands once");
+	const wholeFaults = m.faults();
+	assert.deepEqual(wholeFaults.map((entry) => entry.kind), ["triage-pane", "triage-sent-nothing"], "the whole faults list holds the triage fault and, created only when an agent ended without a Notice, its sent-nothing fault");
+	assert.equal(wholeFaults[0].times_seen, 2, "the triage fault was sighted once by each handing within the hour");
+	assert.equal(wholeFaults[1].times_seen, 1, "the sent-nothing fault was sighted by the first agent's ending alone");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "nothing was delivered");
+	assert.deepEqual(m.comments(), [], "no Bead comment was left");
 });

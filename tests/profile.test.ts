@@ -564,3 +564,37 @@ void test("the one shipped Profile is a neutral example that installs nothing ou
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
+
+void test("the one shipped Profile names WATCHDOG on beside a comment saying what record does (fac-as77.139.7)", () => {
+	const profile = shippedProfile();
+	assert.match(profile, /^WATCHDOG=on$/m, "the example names the watchdog on, so a new install's watchdog acts as it always has");
+	assert.match(profile, /watchdog-evidence\.jsonl/, "a comment names the evidence file record mode writes");
+	assert.match(profile, /record-only/, "a comment says the pass log says record-only on every line");
+	assert.match(profile, /watchdog-record\//, "a comment names record mode's own stamps folder");
+	assert.match(profile, /anything\s+(?:# )?but\s+(?:# )?on\s+(?:# )?or\s+(?:# )?record/, "a comment says any other value on the line records instead");
+});
+
+void test("reinstalling as factory update does leaves the Profile's WATCHDOG line and the watchdog evidence file as they were (fac-as77.139.7)", () => {
+	const mac = makeMac();
+
+	try {
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+
+		// This Mac runs its watchdog in record mode and has evidence worth reviewing.
+		const mine = readFileSync(mac.profile, "utf8").replace(/^WATCHDOG=on$/m, "WATCHDOG=record");
+		assert.match(mine, /^WATCHDOG=record$/m);
+		writeFileSync(mac.profile, mine);
+		const evidence = join(mac.home, "Library", "Logs", "factory", "watchdog-evidence.jsonl");
+		mkdirSync(dirname(evidence), { recursive: true });
+		const kept = "{\"when\":\"2026-12-23T00:00:00Z\",\"would\":\"restart\",\"pane\":\"em-repo-fac-99\"}\n";
+		writeFileSync(evidence, kept);
+
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.equal(readFileSync(mac.profile, "utf8"), mine, "a reinstall leaves the Profile, WATCHDOG=record included, as it is");
+		assert.equal(readFileSync(evidence, "utf8"), kept, "a reinstall leaves the evidence file as it is");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});

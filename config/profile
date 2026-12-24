@@ -231,6 +231,32 @@ MAX_RUNS=4
 # the person's word to the GM; no setup step writes it.
 PRIORITY_FLOOR=
 
+# Whether the watchdog acts on this Mac, or only records what it would have done.
+# Default: on, the line below, so a new install's watchdog acts as it always has.
+# Set it to record and each pass still makes every check and decision and starts a
+# triage agent as today, but writes what it would have done (every restart, every
+# keystroke, a nudge or other Notice, a Bead comment and a chronic report) as one
+# JSON object a line to ~/Library/Logs/factory/watchdog-evidence.jsonl, and touches
+# nothing else. Lines are only ever added to that file, each tied by a fault id
+# to one fault; beside it, watchdog-evidence-faults.json holds one entry per fault
+# with when it was first and last seen and how many times it was sighted at the gate
+# (the same kind on the same pane or Run within 60 minutes is the same fault; a later
+# sighting, or the first after an acting pass, is a new one), and one fault counts
+# once toward a chronic report however many cooldowns it stands through. The pass log says
+# record-only on every line. Record mode keeps its pretend stamps and fault log
+# in ~/.local/share/factory/watchdog-record/, so its cooldowns and its counts
+# hold over time, and switching back to on starts from the real stamps: nothing
+# recorded counts as done. The watchdog acts only when no uncommented line
+# names WATCHDOG, or every such line is plainly WATCHDOG=on. A line naming
+# anything but on or record, an export, spaces around the equals sign, two lines
+# that disagree, and a Profile that cannot be read or is not valid UTF-8 all
+# record, as record does, and the pass log names the line or failure that decided
+# it, so a mistake never makes the watchdog act. The watchdog reads the line
+# itself each pass, so changing it needs no reinstall, and install never
+# overwrites this file, so an update leaves the line and the evidence file as
+# they are. Hand-edited; no setup step writes it.
+WATCHDOG=on
+
 # The other Mac, for the two-computer GM link. Default: none, the empty value below, so a
 # single-Mac Factory works unchanged and has no peer, as on a new install. Set it to the
 # other Mac's ssh host (or user@host, over the ssh access this Mac already has) and each

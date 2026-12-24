@@ -293,6 +293,23 @@ open Asks or transcript log cannot be read is left alone and logged rather than
 guessed at. Every outcome of a Run handed to triage is one comment on the Run's
 Bead and one line in the watchdog log, as a pane fault's outcome is. The watchdog
 reads Archon's Runs each pass and names their count in flight in its log line.
+
+Record-only mode (fac-as77.139.7): the Profile's WATCHDOG line says `on` or `record`, read fresh
+each pass. No such line acts as today; anything else naming WATCHDOG, and a Profile that cannot
+be read, record instead. In record mode a pass makes every check and decision above and starts a
+triage agent as today, but every action goes through the one gate below (`outside_action` and its
+named primitives), which appends what it would have done to ~/Library/Logs/factory/watchdog-
+evidence.jsonl -- only ever appended to, tied by fault_id -- and does nothing else. Beside it,
+watchdog-evidence-faults.json lists one entry per fault (fault_id, kind, pane or Run, project,
+Bead, first_seen, last_seen, times_seen), written whole by the pass alone. A fault is sighted
+only at the gate, once every condition for acting has passed: a sighting of the same kind on the
+same pane or Run within 60 minutes is the same fault, a later one (or the first after an acting
+pass) is a new fault, and one fault counts once toward three in 24 hours. Nothing decides that a
+fault is gone, so one cured and returning within the hour counts as one: the record may
+undercount, and must never invent. Record mode keeps its pretend stamps and fault log in
+~/.local/share/factory/watchdog-record/, every pass-log line says so, and a failed write of
+either record file is logged and never leads to acting. The triage agent is started as today;
+its tell_pm and report_pm then record their Notices instead of delivering them.
 """
 import contextlib
 import hashlib
@@ -317,6 +334,13 @@ HOME = os.path.expanduser("~")
 NOTICES = os.path.join(HOME, ".local", "share", "factory", "notices")
 LOG = os.path.join(HOME, "Library", "Logs", "factory", "watchdog.log")
 STAMP_DIR = os.path.join(HOME, ".local", "share", "factory", "watchdog")
+# The Profile, and record mode's folders/files: a record pass swaps STAMP_DIR (here and
+# in the restart helper) to RECORD_STAMP_DIR for that pass only.
+PROFILE = os.path.join(HOME, ".config", "factory", "profile")
+LIVE_STAMP_DIR = STAMP_DIR
+RECORD_STAMP_DIR = os.path.join(HOME, ".local", "share", "factory", "watchdog-record")
+EVIDENCE_LOG = os.path.join(HOME, "Library", "Logs", "factory", "watchdog-evidence.jsonl")
+_record_only_pass = False
 SESSION_TIMEOUT = 60
 RESTART_COOLDOWN = 600
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"}
@@ -365,8 +389,45 @@ def iso_now(moment=None):
     return (moment or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def watchdog_mode():
+    """`(record_only, why)`, read fresh: acts only when no uncommented line names WATCHDOG
+    or every such line is plainly `WATCHDOG=on`. Anything else naming it (`record`, an
+    unknown value, `export`, spaces, quotes, disagreeing lines) records, as does a Profile
+    that cannot be read or decoded -- a mistake must never make it act. A missing Profile
+    acts, as one with no line does. `why` names the line or failure that made it record,
+    for the pass log, and is empty when it acts."""
+    try:
+        with open(PROFILE, encoding="utf8") as profile:
+            lines = profile.read().splitlines()
+    except FileNotFoundError:
+        return False, ""
+    except (OSError, UnicodeDecodeError) as error:
+        return True, f"the Profile could not be read ({error}), so the watchdog records only"
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or not re.search(r"\bWATCHDOG\b", line):
+            continue
+        if line == "WATCHDOG=on":
+            continue
+        return True, f"the Profile line '{line}' is not plainly WATCHDOG=on, so the watchdog records only"
+    return False, ""
+
+
+def apply_watchdog_mode(record_only):
+    """Points this pass's stamps and fault log at its mode's folder (here and in the restart
+    helper), so recorded faults are held off by pretend stamps as acted-on ones are by real
+    stamps, and switching to `on` starts from the real ones untouched."""
+    global _record_only_pass, STAMP_DIR, FAULT_LOG
+    _record_only_pass = record_only
+    STAMP_DIR = RECORD_STAMP_DIR if record_only else LIVE_STAMP_DIR
+    FAULT_LOG = os.path.join(STAMP_DIR, "faults.jsonl")
+    _restart.STAMP_DIR = STAMP_DIR
+
+
 def log_line(text):
-    """Appends one dated line to the Mac's watchdog log, making its folder when needed."""
+    """Appends one dated line to the watchdog log (marked record-only in a record pass)."""
+    if _record_only_pass:
+        text = f"record-only: {text}"
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     with open(LOG, "a", encoding="utf8") as log:
         log.write(f"{iso_now()} {text}\n")
@@ -449,9 +510,7 @@ pm_agent_dir = _restart.pm_agent_dir
 find_session = _restart.find_session
 live_session = _restart.live_session
 start_command = _restart.start_command
-restart_stale_pane = _restart.restart_stale_pane
 stale_guard = _restart.stale_guard
-quit_wait_start = _restart.quit_wait_start
 
 def pane_get(pane_id):
     """One pane as herdr pane get names it now, or None when herdr did not answer.
@@ -472,6 +531,379 @@ def pane_get(pane_id):
     return pane if isinstance(pane, dict) else None
 
 
+def pane_screen(label="", pane_id=""):
+    """A pane's last 30 lines for the evidence file (by id, else by label), or why they
+    could not be read."""
+    if not label and not pane_id:
+        return [], "no pane was named for this action"
+    target_id = pane_id
+    if not target_id:
+        panes = pane_list()
+        if panes is None:
+            return [], "herdr's pane list could not be read"
+        for pane in panes:
+            if isinstance(pane, dict) and str(pane.get("label") or "") == label:
+                target_id = str(pane.get("pane_id") or "")
+                break
+        if not target_id:
+            return [], f"no pane named {label} stands in herdr's pane list"
+    shown = pane_text(target_id)
+    if shown is None:
+        return [], "the pane's text could not be read"
+    return shown.splitlines()[-30:], ""
+
+
+# Standing faults (fac-as77.139.7): the evidence file only ever gets lines added, each tied by
+# fault_id to one entry in watchdog-evidence-faults.json beside it, written whole by this command
+# alone. A sighting is the gate being asked to act after every condition has passed; nothing
+# earlier sights a fault.
+FAULTS_FILE = os.path.join(HOME, "Library", "Logs", "factory", "watchdog-evidence-faults.json")
+FAULTS_ACTED_AT = FAULTS_FILE + ".acted-at"
+FAULT_WINDOW_SECONDS = 60 * 60
+_faults_cache = None
+_faults_seen_ids = set()
+_faults_write_failure_logged = False
+_faults_acted_cutoff = None
+_current_fault = None
+
+
+def _parse_instant(value):
+    """The epoch an ISO stamp names, or None when it names none."""
+    try:
+        moment = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.timestamp()
+
+
+def _log_quietly(line):
+    """Logs a record-file failure without letting the logging itself fail the pass."""
+    try:
+        log_line(line)
+    except Exception:
+        pass
+
+
+def _load_faults():
+    """Every faults-file entry, loaded once a pass; an unreadable file is set aside, logged,
+    and started afresh."""
+    global _faults_cache
+    if _faults_cache is not None:
+        return _faults_cache
+    faults = []
+    try:
+        with open(FAULTS_FILE, encoding="utf8") as faults_file:
+            data = json.load(faults_file)
+        if not isinstance(data, list) or any(
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("fault_id"), str)
+            or not isinstance(entry.get("kind"), str)
+            for entry in data
+        ):
+            raise ValueError("the faults file is not a list of fault entries")
+        faults = data
+    except FileNotFoundError:
+        faults = []
+    except (OSError, ValueError) as error:
+        aside = FAULTS_FILE + ".unreadable"
+        try:
+            os.replace(FAULTS_FILE, aside)
+        except OSError:
+            aside = aside + " (and it could not be set aside)"
+        _log_quietly(
+            f"watchdog could not read its evidence faults file {FAULTS_FILE} ({error}), "
+            f"so it set that file aside as {aside} and started afresh"
+        )
+        faults = []
+    _faults_cache = faults
+    return _faults_cache
+
+
+def _save_faults():
+    """Writes the faults list whole through a temporary file and a rename (a pass killed
+    halfway leaves the last whole list); a failure is logged once and never leads to acting."""
+    global _faults_write_failure_logged
+    tmp = f"{FAULTS_FILE}.tmp.{os.getpid()}"
+    try:
+        os.makedirs(os.path.dirname(FAULTS_FILE), exist_ok=True)
+        with open(tmp, "w", encoding="utf8") as faults_file:
+            json.dump(_faults_cache or [], faults_file, indent=1)
+            faults_file.write("\n")
+            faults_file.flush()
+            os.fsync(faults_file.fileno())
+        os.replace(tmp, FAULTS_FILE)
+    except (OSError, ValueError) as error:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        if not _faults_write_failure_logged:
+            _faults_write_failure_logged = True
+            _log_quietly(
+                f"watchdog could not write its record-only evidence faults file {FAULTS_FILE} ({error}), "
+                "so nothing was acted on instead"
+            )
+
+
+def _acted_cutoff():
+    """When the last acting pass ran (epoch, loaded once a pass from beside the faults file),
+    or None: a fault last sighted before it starts afresh at its next sighting."""
+    global _faults_acted_cutoff
+    if _faults_acted_cutoff is None:
+        try:
+            with open(FAULTS_ACTED_AT, encoding="utf8") as acted_file:
+                _faults_acted_cutoff = _parse_instant(acted_file.read())
+        except OSError:
+            _faults_acted_cutoff = False
+    return _faults_acted_cutoff or None
+
+
+def _note_acting_pass():
+    """Stores this acting pass's moment, so the next recorded sighting starts a new fault.
+    The moment carries sub-second precision fault stamps do not, so an acting pass in the
+    same second as the last recorded sighting still stands after it."""
+    global _faults_acted_cutoff
+    stamp = datetime.now(timezone.utc).isoformat()
+    _faults_acted_cutoff = _parse_instant(stamp)
+    try:
+        os.makedirs(os.path.dirname(FAULTS_ACTED_AT), exist_ok=True)
+        with open(FAULTS_ACTED_AT, "w", encoding="utf8") as acted_file:
+            acted_file.write(stamp + "\n")
+    except OSError as error:
+        _log_quietly(
+            f"watchdog could not write when it last acted ({FAULTS_ACTED_AT}: {error}), "
+            "so a fault recorded before this pass may merge with one recorded after it"
+        )
+
+
+def _fault_by_id(fault_id):
+    """The faults-list entry carrying fault_id, or None."""
+    for entry in _load_faults():
+        if entry.get("fault_id") == fault_id:
+            return entry
+    return None
+
+
+def _already_recorded(fault, would, text):
+    """Whether this fault's evidence already holds this action with this text."""
+    return [str(would), str(text or "")] in (fault.get("_recorded") or [])
+
+
+def _mark_fault_recorded(fault_id, would, text):
+    """Marks one action with its text as recorded for its fault, sighting nothing, so a triage
+    outcome ties to the fault its agent started under."""
+    fault = _fault_by_id(fault_id) if fault_id else None
+    if fault is not None and not _already_recorded(fault, would, text):
+        fault.setdefault("_recorded", []).append([str(would), str(text or "")])
+        _save_faults()
+
+
+def _sight_fault(kind, pane="", run="", project="", bead=""):
+    """Counts one sighting at the gate: the latest entry for this kind on this pane or Run,
+    sighted within the hour and not before the last acting pass, is the same fault (times_seen
+    rises once a pass; its first project and Bead stand); any later sighting is a new entry."""
+    faults = _load_faults()
+    now = time.time()
+    stamp = iso_now()
+    cutoff = _acted_cutoff()
+    latest = None
+    latest_at = None
+    for entry in faults:
+        if (
+            entry.get("kind") == kind
+            and (entry.get("pane") or "") == pane
+            and (entry.get("run") or "") == run
+        ):
+            at = _parse_instant(entry.get("last_seen"))
+            if at is not None and (latest_at is None or at > latest_at):
+                latest, latest_at = entry, at
+    if (
+        latest is not None
+        and now - latest_at <= FAULT_WINDOW_SECONDS
+        and (cutoff is None or latest_at >= cutoff)
+    ):
+        fault = latest
+        if fault.get("fault_id") not in _faults_seen_ids:
+            try:
+                fault["times_seen"] = int(fault.get("times_seen") or 1) + 1
+            except (TypeError, ValueError):
+                fault["times_seen"] = 2
+            fault["last_seen"] = stamp
+        if not fault.get("project") and project:
+            fault["project"] = str(project)
+        if not fault.get("bead") and bead:
+            fault["bead"] = str(bead)
+    else:
+        fault = {
+            "fault_id": hashlib.sha256(os.urandom(16)).hexdigest()[:32],
+            "kind": kind,
+            "pane": pane,
+            "run": run,
+            "project": str(project or ""),
+            "bead": str(bead or ""),
+            "first_seen": stamp,
+            "last_seen": stamp,
+            "times_seen": 1,
+            "counted": False,
+            "_recorded": [],
+        }
+        faults.append(fault)
+    _faults_seen_ids.add(fault["fault_id"])
+    _save_faults()
+    return fault
+
+
+@contextlib.contextmanager
+def fault_context(kind, pane="", run="", fault_id=None):
+    """Stands one fault as current for the gated actions inside it (sighted at the first);
+    with a saved fault_id, ties to that entry as it stands, sighting nothing."""
+    global _current_fault
+    previous = _current_fault
+    _current_fault = {"kind": kind, "pane": pane, "run": run, "fault_id": fault_id or ""}
+    try:
+        yield None
+    finally:
+        _current_fault = previous
+
+
+def record_evidence(would, *, pane_label="", pane_id="", run_id="", project="", bead="", why="", text=""):
+    """Appends one evidence entry (when, would, pane or Run, project, Bead, why, full
+    text, pane's last 30 lines or why unreadable, tied by fault_id), or False when the
+    file cannot be written (logged, nothing done instead). The same action with the
+    same text already recorded for this fault appends nothing."""
+    screen, screen_error = pane_screen(pane_label, pane_id)
+    entry = {
+        "when": iso_now(),
+        "would": would,
+        "pane": pane_label,
+        "run": run_id,
+        "project": str(project or ""),
+        "bead": str(bead or ""),
+        "why": why,
+        "text": text,
+        "pane_screen": screen,
+        "pane_screen_error": screen_error,
+    }
+    context = _current_fault
+    fault = None
+    write_error = None
+    try:
+        if context and context.get("fault_id"):
+            entry["fault_id"] = context["fault_id"]
+            entry["fault_kind"] = context.get("kind", "")
+            fault = _fault_by_id(context["fault_id"])
+            if fault is not None and _already_recorded(fault, would, text):
+                return True
+        elif context:
+            fault = _sight_fault(context["kind"], context["pane"], context["run"], project, bead)
+            entry["fault_id"] = fault["fault_id"]
+            entry["fault_kind"] = context["kind"]
+        else:
+            # No fault wrapped it: its own wording is its fault, recorded once per window.
+            fault = _sight_fault(f"action:{why}:{project}:{bead}", pane_label, run_id, project, bead)
+            entry["fault_id"] = fault["fault_id"]
+            entry["fault_kind"] = ""
+        if fault is not None and _already_recorded(fault, would, text):
+            return True
+        os.makedirs(os.path.dirname(EVIDENCE_LOG), exist_ok=True)
+        with open(EVIDENCE_LOG, "a", encoding="utf8") as evidence:
+            evidence.write(json.dumps(entry, default=str) + "\n")
+    except (OSError, ValueError) as error:
+        write_error = error
+    if write_error is not None:
+        _log_quietly(
+            f"watchdog could not write its record-only evidence file {EVIDENCE_LOG} ({write_error}), "
+            f"so nothing was done: it would have {would}"
+        )
+        return False
+    if fault is not None:
+        _mark_fault_recorded(fault["fault_id"], would, text)
+    return True
+
+
+def outside_action(would, do, recorded, failed, force_record=False, **evidence_fields):
+    """The one gate for every action on the outside world. Acting, it only calls `do`.
+    Recording, it records the entry (`would` plus pane_label, pane_id, run_id, project,
+    bead, why, text), returns `recorded` (called first when callable, so it can stamp the
+    record folder) and never calls `do`; a failed evidence write returns `failed` and does
+    nothing. A new action goes through a named primitive built here (the restart routines,
+    escape_dialog, leave_notice, comment_target, the chronic report), so its author records
+    without remembering the mode. Starting the triage agent is not gated (a record pass
+    starts it as today; its Notices are gated in its tools). `force_record` records even
+    in an acting pass: finishing a record-started agent, whose Notice stands in evidence only."""
+    if not force_record and not _record_only_pass:
+        return do()
+    if not record_evidence(would, **evidence_fields):
+        return failed
+    return recorded() if callable(recorded) else recorded
+
+
+def stamp_recorded(path):
+    """Stamps a recorded action in the record folder, ignoring a stamp that cannot be
+    written: the evidence entry stands, so it must not crash the pass."""
+    try:
+        stamp_now(path)
+    except OSError:
+        pass
+
+
+def _gated_restart(pane, do, text, project, bead, why):
+    """One helper restart through the gate: acting, `do`; recording, the restart is written
+    to evidence, the pane stamped in the record folder, and (True, None) reported so the
+    caller goes on to tell and comment."""
+    label = str(pane.get("label") or "")
+    pane_id = str(pane.get("pane_id") or "")
+
+    def recorded():
+        stamp_recorded(stamp_path(label))
+        return True, None
+
+    return outside_action(
+        "restart",
+        do,
+        recorded,
+        (False, "the record-only evidence file could not be written, so the pane was not restarted"),
+        pane_label=label,
+        pane_id=pane_id,
+        project=project,
+        bead=bead,
+        why=why,
+        text=text,
+    )
+
+
+def quit_wait_start(pane, command, quit_first, project, bead, why):
+    """The one quit-wait-start every watchdog restart types, the helper's own through the gate."""
+    return _gated_restart(
+        pane,
+        lambda: _restart.quit_wait_start(pane, command, quit_first=quit_first),
+        command,
+        project,
+        bead,
+        why,
+    )
+
+
+def restart_stale_pane(pane, kind, cwd, epic, epic_bead, session, project, bead, why):
+    """The stale restart through the gate, on the helper's shared routine: recording writes
+    its start command to evidence, read as the helper builds it."""
+    text = ""
+    if _record_only_pass:
+        text = start_command(kind, epic, epic_bead, cwd, session)
+        # No start command: refused recording exactly as acting, so nothing is recorded.
+        if not text:
+            return False, "its Epic or branch could not be read"
+    return _gated_restart(
+        pane,
+        lambda: _restart.restart_stale_pane(pane, kind, cwd, epic, epic_bead, session),
+        text,
+        project,
+        bead,
+        why,
+    )
+
 
 def wait_for_dialog_close(pane_id):
     """Whether pi's dialog is gone after Escape: waits briefly for pi to redraw
@@ -489,6 +921,41 @@ def wait_for_dialog_close(pane_id):
 def cancel_stamp_path(label):
     """The file naming when the watchdog last cancelled a prompt in this label's pane."""
     return os.path.join(STAMP_DIR, f"{label}.cancelled")
+
+
+def nudge_recorded_path(label):
+    """The record-folder stamp holding the ids a recorded nudge was left for: it stands
+    exactly while any of them still waits (an acted nudge's Notice itself stands waiting
+    in the pane's file, so it needs no stamp), so no second nudge is recorded whatever
+    the stamp's age, and a new Notice meanwhile is judged as beside a real nudge."""
+    return os.path.join(STAMP_DIR, f"{label}.nudge-recorded")
+
+
+# The waiting Notice ids waiting_notices last read for a pane, so nudge_pane can stamp
+# a recorded nudge with the Notices it answers (the one caller that follows that read).
+_waiting_notice_ids = {}
+
+
+def stamp_nudge_recorded(label):
+    """Stamps a recorded nudge with the ids of the waited Notices it answers."""
+    os.makedirs(STAMP_DIR, exist_ok=True)
+    with open(nudge_recorded_path(label), "w", encoding="utf8") as stamp:
+        stamp.write("".join(f"{notice}\n" for notice in _waiting_notice_ids.get(label) or []))
+
+
+def recorded_nudge_ids(label):
+    """The Notice ids a recorded nudge's stamp names, none when no stamp can be read."""
+    try:
+        with open(nudge_recorded_path(label), encoding="utf8") as stamp:
+            return set(stamp.read().split())
+    except OSError:
+        return set()
+
+
+def recorded_nudge_stands(label):
+    """Whether a recorded nudge still stands (its stamp names a Notice waiting_notices
+    last read as waited); its one caller sights the fault on it, the gate not being asked."""
+    return bool(recorded_nudge_ids(label) & set(_waiting_notice_ids.get(label) or []))
 
 
 def prompt_seen_path(label):
@@ -544,24 +1011,24 @@ def triage_seen_path(label):
     return os.path.join(STAMP_DIR, f"{label}.triage-seen")
 
 
-def triage_running_path(label):
+def triage_running_path(label, stamp_dir=None):
     """The file standing while a triage agent for this pane runs, so no second pass hands the same fault again."""
-    return os.path.join(STAMP_DIR, f"{label}.triage-running")
+    return os.path.join(stamp_dir or STAMP_DIR, f"{label}.triage-running")
 
 
-def triaged_path(label):
+def triaged_path(label, stamp_dir=None):
     """The file naming the unclassified fault signature this pane was last handed to triage for, and when."""
-    return os.path.join(STAMP_DIR, f"{label}.triaged")
+    return os.path.join(stamp_dir or STAMP_DIR, f"{label}.triaged")
 
 
-def triage_none_sent_path(label):
+def triage_none_sent_path(label, stamp_dir=None):
     """The file naming the unclassified fault signature this pane's last triage sent no Notice for, and when its outcome was recorded."""
-    return os.path.join(STAMP_DIR, f"{label}.triage-none-sent")
+    return os.path.join(stamp_dir or STAMP_DIR, f"{label}.triage-none-sent")
 
 
-def triage_none_commented_path(label):
+def triage_none_commented_path(label, stamp_dir=None):
     """The file naming the unclassified fault signature this pane last got a none-sent triage comment for, and when."""
-    return os.path.join(STAMP_DIR, f"{label}.triage-none-commented")
+    return os.path.join(stamp_dir or STAMP_DIR, f"{label}.triage-none-commented")
 
 
 def signature_stamp_is_recent(path, signature, window_seconds):
@@ -576,7 +1043,7 @@ def signature_stamp_is_recent(path, signature, window_seconds):
 
 def write_signature_stamp(path, signature):
     """Stamps path now holding the fault's signature, so its write time names when that outcome stood."""
-    os.makedirs(STAMP_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf8") as stamped:
         stamped.write(f"{signature}\n")
 
@@ -610,9 +1077,9 @@ def clear_triage_seen(label):
         pass
 
 
-def triage_notices_path(label):
+def triage_notices_path(label, stamp_dir=None):
     """The evidence file the watchdog names for one pane's triage agent, in which its tell_pm and report_pm tools record each Notice they left."""
-    return os.path.join(STAMP_DIR, f"{label}.triage-notices")
+    return os.path.join(stamp_dir or STAMP_DIR, f"{label}.triage-notices")
 
 
 def triage_output_path(label):
@@ -627,10 +1094,10 @@ def write_triage_running(label, info):
         stamp.write(json.dumps(info) + "\n")
 
 
-def read_triage_running(label):
+def read_triage_running(label, stamp_dir=None):
     """One pane's triage-running record as the pass that started its agent wrote it, or None when no stamp stands or it cannot be read as one."""
     try:
-        with open(triage_running_path(label), encoding="utf8") as stamp:
+        with open(triage_running_path(label, stamp_dir), encoding="utf8") as stamp:
             info = json.loads(stamp.readline())
     except (OSError, ValueError):
         return None
@@ -653,32 +1120,34 @@ def pid_is_running(pid):
 
 
 def triage_agents_running():
-    """The triage agents still running, as {pane label: its running record}: every running stamp naming a process that still runs. At most one stands at a time on a Mac, because a pass starts none while one runs."""
+    """The triage agents still running, as {pane label: its running record}: every running stamp naming a process that still runs, in either mode's folder (a mode switch strands none). At most one stands at a time on a Mac, because a pass starts none while one runs."""
     running = {}
-    try:
-        names = os.listdir(STAMP_DIR)
-    except OSError:
-        return running
+    folders = [RECORD_STAMP_DIR if STAMP_DIR == LIVE_STAMP_DIR else LIVE_STAMP_DIR, STAMP_DIR]
     suffix = ".triage-running"
-    for name in names:
-        if not name.endswith(suffix):
+    for folder in folders:
+        try:
+            names = os.listdir(folder)
+        except OSError:
             continue
-        label = name[: -len(suffix)]
-        info = read_triage_running(label)
-        if info is None:
-            continue
-        if pid_is_running(info.get("pid")):
-            running[label] = info
-        elif info.get("pid") is None:
-            # A pass that claimed this fault is still starting its agent and has not
-            # written the process id yet: the stamp's first minute is that start in
-            # flight, so the agent counts as running until its id stands or the
-            # minute passes and a later pass records the start's failure.
-            try:
-                if time.time() - os.path.getmtime(triage_running_path(label)) <= 60:
-                    running[label] = info
-            except OSError:
-                pass
+        for name in names:
+            if not name.endswith(suffix):
+                continue
+            label = name[: -len(suffix)]
+            info = read_triage_running(label, folder)
+            if info is None:
+                continue
+            if pid_is_running(info.get("pid")):
+                running[label] = info
+            elif info.get("pid") is None:
+                # A pass that claimed this fault is still starting its agent and has not
+                # written the process id yet: the stamp's first minute is that start in
+                # flight, so the agent counts as running until its id stands or the
+                # minute passes and a later pass records the start's failure.
+                try:
+                    if time.time() - os.path.getmtime(triage_running_path(label, folder)) <= 60:
+                        running[label] = info
+                except OSError:
+                    pass
     return running
 
 
@@ -894,11 +1363,21 @@ def waiting_notices(label):
         return stamped.startswith(NUDGE_PREFIX)
 
     nudge_waits = any(is_nudge(lines_by_id.get(notice_id_, "")) for notice_id_ in waiting)
-    notice_waited = any(
-        waited_long_enough(notice_id_) and not is_nudge(lines_by_id.get(notice_id_, ""))
+    waited_ids = sorted(
+        notice_id_
         for notice_id_ in waiting
+        if waited_long_enough(notice_id_) and not is_nudge(lines_by_id.get(notice_id_, ""))
     )
-    return (notice_waited and not nudge_waits, notice_waited)
+    _waiting_notice_ids[label] = waited_ids
+    notice_waited = bool(waited_ids)
+    needs_nudge = notice_waited and not nudge_waits
+    if needs_nudge and _record_only_pass and recorded_nudge_ids(label) & waiting:
+        # A recorded nudge left no waiting Notice above, so its stamp stands for it
+        # exactly while any stamped Notice still waits: no second nudge, comment or
+        # chronic count, however old it grows, and a fresh Notice meanwhile waits beside
+        # it as beside a left one. The waited answer is untouched.
+        needs_nudge = False
+    return (needs_nudge, notice_waited)
 
 
 def last_turns_failed(session):
@@ -1108,33 +1587,75 @@ def wait_for_session(label, opened_at):
         time.sleep(0.2)
 
 
-def comment_target(factory, project, target, text):
+def comment_target(factory, project, target, text, why="", pane_label="", run_id="", force_record=False):
     """Comments a restart on its Bead or Epic in the project's Beads, through bin/factory's
-    own comment_bead, False when that command cannot be loaded or bd refused."""
+    own comment_bead, False when that command cannot be loaded or bd refused.
+
+    Through the gate: a record pass writes the comment to the evidence file and reports
+    it left, so the caller goes on as if bd had taken it. The pane or Run the comment is
+    about stands in the entry where the caller names it. `force_record` writes it to
+    the evidence file even in an acting pass, for finishing a record-started triage
+    agent whose outcome must never become a live comment (see finalize_triage_agents).
+    """
     if factory is None:
         return False
-    try:
-        return bool(factory.comment_bead(project, target, text))
-    except Exception:
-        return False
+
+    def do_comment():
+        try:
+            return bool(factory.comment_bead(project, target, text))
+        except Exception:
+            return False
+
+    return outside_action(
+        "comment",
+        do_comment,
+        True,
+        False,
+        force_record=force_record,
+        pane_label=pane_label,
+        run_id=run_id,
+        project=project,
+        bead=target,
+        why=why,
+        text=text,
+    )
 
 
-def leave_notice(label, notice):
+def leave_notice(label, notice, project="", bead="", why=""):
     """Leaves one Notice for a pane through bin/tell-pm, False when tell-pm refused
-    it or cannot be run, so a Manager is never recorded as told when it was not."""
-    try:
-        return subprocess.run(
-            [os.path.join(BIN, "tell-pm"), "--known", label, notice], capture_output=True, text=True
-        ).returncode == 0
-    except OSError:
-        return False
+    it or cannot be run, so a Manager is never recorded as told when it was not.
+
+    Through the gate: a record pass writes the Notice to the evidence file and reports
+    it left, so the restart or nudge it belongs to goes on as if the Manager had been
+    told.
+    """
+
+    def do_leave():
+        try:
+            return subprocess.run(
+                [os.path.join(BIN, "tell-pm"), "--known", label, notice], capture_output=True, text=True
+            ).returncode == 0
+        except OSError:
+            return False
+
+    return outside_action(
+        "notice",
+        do_leave,
+        True,
+        False,
+        pane_label=label,
+        project=project,
+        bead=bead,
+        why=why,
+        text=notice,
+    )
 
 
-def load_fault_entries():
-    """Every entry in the Mac's fault log, or none when it cannot be read: one JSON line an instance, a report, the Bead found for a report, or a reset, in the order the watchdog wrote them. A line that is not JSON, or not an entry, is skipped, so a torn last line never stops a pass."""
+def load_fault_entries(path=None):
+    """Every entry in the Mac's fault log (or the log at path, when a pass finishes another mode's triage agent in that mode's folder), or none when it cannot be read: one JSON line an instance, a report, the Bead found for a report, or a reset, in the order the watchdog wrote them. A line that is not JSON, or not an entry, is skipped, so a torn last line never stops a pass."""
     entries = []
     try:
-        with open(FAULT_LOG, encoding="utf8", errors="ignore") as faults:
+        with open(path or FAULT_LOG, encoding="utf8", errors="ignore") as faults:
             for raw in faults:
                 try:
                     entry = json.loads(raw)
@@ -1147,10 +1668,11 @@ def load_fault_entries():
     return entries
 
 
-def append_fault_entry(entry):
-    """Appends one entry to the Mac's fault log, making its folder when needed."""
-    os.makedirs(STAMP_DIR, exist_ok=True)
-    with open(FAULT_LOG, "a", encoding="utf8") as faults:
+def append_fault_entry(entry, path=None):
+    """Appends one entry to the Mac's fault log (or the log at path), making its folder when needed."""
+    target = path or FAULT_LOG
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "a", encoding="utf8") as faults:
         faults.write(json.dumps(entry) + "\n")
 
 
@@ -1245,7 +1767,7 @@ def chronic_bead_for_report(factory, beads_by_project, kind, reported_at, record
     return bead["id"], "closed" if bead.get("status") == "closed" else "open"
 
 
-def send_chronic_report(factory, kind, sentence, needs_machinery_change, instances):
+def send_chronic_report(factory, kind, sentence, needs_machinery_change, instances, force_record=False, fault_id=None):
     """Sends one chronic report to the Factory Project Manager through bin/report-pm.
 
     Returns (True, "") when report-pm left or kept the report, or (False, reason)
@@ -1253,7 +1775,9 @@ def send_chronic_report(factory, kind, sentence, needs_machinery_change, instanc
     nobody received and the next instance tries again. The one line names the
     kind, each instance (its pane, when, and what fixed it) and the label the
     Bead filed for it carries, so that Manager files one Bead and the watchdog
-    can learn that Bead from its label.
+    can learn that Bead from its label. Through the gate: a record pass writes the
+    report to the evidence file instead and reports it sent, so the kind stands
+    reported in the record fault log exactly as an acted report leaves it.
     """
     if factory is None:
         return False, "bin/factory could not be loaded"
@@ -1273,19 +1797,37 @@ def send_chronic_report(factory, kind, sentence, needs_machinery_change, instanc
         f"File one Bead for this kind labelled watchdog-chronic:{kind} with these instances as evidence; "
         "the watchdog reports this kind once until that Bead is closed."
     )
-    try:
-        done = subprocess.run(
-            [os.path.join(BIN, "report-pm"), project, line], capture_output=True, text=True
+
+    def do_report():
+        try:
+            done = subprocess.run(
+                [os.path.join(BIN, "report-pm"), project, line], capture_output=True, text=True
+            )
+        except OSError as failure:
+            return False, str(failure)
+        if done.returncode != 0:
+            detail = ((done.stderr or done.stdout).strip().splitlines() or ["report-pm refused the report"])[0]
+            return False, detail
+        return True, ""
+
+    first_pane = str(instances[0].get("pane") or "") if instances else ""
+    # In record mode the report ties to the fault that made it chronic.
+    with fault_context(f"chronic:{kind}", first_pane, fault_id=fault_id or None):
+        return outside_action(
+            "report-pm",
+            do_report,
+            (True, ""),
+            (False, "the record-only evidence file could not be written, so the chronic report was not sent"),
+            force_record=force_record,
+            pane_label=first_pane,
+            project=project,
+            bead=f"watchdog-chronic:{kind}",
+            why=sentence,
+            text=line,
         )
-    except OSError as failure:
-        return False, str(failure)
-    if done.returncode != 0:
-        detail = ((done.stderr or done.stdout).strip().splitlines() or ["report-pm refused the report"])[0]
-        return False, detail
-    return True, ""
 
 
-def record_fault(kind, pane_label, fix, factory, beads_by_project):
+def record_fault(kind, pane_label, fix, factory, beads_by_project, force_record=False, run_id="", project="", bead=""):
     """Records one fault instance and reports it if it has become chronic.
 
     The instance — which pane, when, and what fixed it — goes in the Mac's fault
@@ -1304,15 +1846,32 @@ def record_fault(kind, pane_label, fix, factory, beads_by_project):
     report again. Returns the log line for a report sent or a report that could
     not be sent, or None when this instance reports nothing, so a caller logs it
     after its own action line.
+
+    In record mode (or forced) one fault counts once, on its first sighting within the
+    hour: that sighting appends its instance and marks it counted, later sightings of
+    the same fault append and report nothing. Three separate faults still count three
+    and report, recorded instead of sent. The gate's sighting already stands; this call
+    sights only where no gate did. A forced call reads and appends
+    the record folder's fault log, any other this pass's own.
     """
     if kind not in FAULT_KINDS:
         return None
     sentence, needs_machinery_change = FAULT_KINDS[kind]
+    fault_log = os.path.join(RECORD_STAMP_DIR, "faults.jsonl") if force_record else None
+    fault = _sight_fault(kind, "" if run_id else pane_label, run_id, project, bead) if (force_record or _record_only_pass) else None
+    if fault is not None and fault.get("counted"):
+        return None
+
+    def mark_counted():
+        if fault is not None:
+            fault["counted"] = True
+            _save_faults()
+
     reported = False
     reported_at = None
     recorded_bead = None
     run = []
-    for entry in load_fault_entries():
+    for entry in load_fault_entries(fault_log):
         if entry.get("kind") != kind:
             continue
         if entry.get("type") == "instance":
@@ -1339,26 +1898,29 @@ def record_fault(kind, pane_label, fix, factory, beads_by_project):
     if reported:
         watched_bead, bead_state = chronic_bead_for_report(factory, beads_by_project, kind, reported_at, recorded_bead)
         if watched_bead and watched_bead != recorded_bead:
-            append_fault_entry({"type": "bead", "kind": kind, "at": now, "bead": watched_bead})
+            append_fault_entry({"type": "bead", "kind": kind, "at": now, "bead": watched_bead}, fault_log)
             recorded_bead = watched_bead
         if bead_state == "closed":
-            append_fault_entry({"type": "reset", "kind": kind, "at": now})
+            append_fault_entry({"type": "reset", "kind": kind, "at": now}, fault_log)
             reported = False
             reported_at = None
             recorded_bead = None
             run = []
         else:
-            append_fault_entry(instance)
+            append_fault_entry(instance, fault_log)
+            mark_counted()
             return None
-    append_fault_entry(instance)
+    append_fault_entry(instance, fault_log)
     run.append(instance)
     window = [entry for entry in run if now - float(entry["at"]) <= CHRONIC_WINDOW_SECONDS]
     if not needs_machinery_change and len(window) < CHRONIC_INSTANCES:
+        mark_counted()
         return None
-    sent, reason = send_chronic_report(factory, kind, sentence, needs_machinery_change, window)
+    sent, reason = send_chronic_report(factory, kind, sentence, needs_machinery_change, window, force_record=force_record, fault_id=fault.get("fault_id") if fault else None)
     if not sent:
         return f"chronic fault {sentence} ({kind}) could not be reported to the Factory's Project Manager: {reason}"
-    append_fault_entry({"type": "reported", "kind": kind, "at": time.time()})
+    mark_counted()
+    append_fault_entry({"type": "reported", "kind": kind, "at": time.time()}, fault_log)
     return (
         f"reported chronic fault {sentence} ({kind}) to the Factory's Project Manager "
         f"({len(window)} instance(s) named; the Bead filed for it is labelled watchdog-chronic:{kind})"
@@ -1374,7 +1936,7 @@ def restart_outcome(label, kind, project, target, reason_you, reason_it, waited)
             f"your own conversation; carry on from your last instructions: read "
             f"{target} and continue the open work there."
         )
-        told = leave_notice(label, notice)
+        told = leave_notice(label, notice, project=str(project or ""), bead=str(target or ""), why=str(reason_it))
     fault = f"{reason_it}, so the watchdog restarted it in its pane on its own conversation"
     if told:
         ending = " and told it by Notice to carry on from its last instructions"
@@ -1390,6 +1952,8 @@ def restart_outcome(label, kind, project, target, reason_you, reason_it, waited)
         project,
         target,
         f"Watchdog restarted {label} ({iso_now()[:10]}): {fault}{ending}.",
+        why=str(reason_it),
+        pane_label=label,
     )
     comment_suffix = "" if commented else f"; its comment on {target} could not be left"
     return f"restarted {label} ({kind}) for {target} on its own conversation{suffix}{comment_suffix}", f"{fault}{ending}"
@@ -1409,9 +1973,22 @@ class RestartPaneInfo:
     session: object = None
     reason_you: object = None
     reason_it: object = None
+    # The fault kind this restart answers for, the one its caller records the
+    # instance under: in record mode it ties the restart, Notice and comment to
+    # that one standing fault.
+    fault_kind: str = ""
 
 
 def restart_pane(pane_restart):
+    """Restarts one pane under its fault's context, tying restart, Notice and comment
+    to the one fault named in fault_kind."""
+    pane = pane_restart.pane
+    label = str(pane.get("label") or "")
+    with fault_context(pane_restart.fault_kind, label):
+        return _restart_pane_inside(pane_restart)
+
+
+def _restart_pane_inside(pane_restart):
     """Restarts one Manager in its pane on its own conversation, tells it to carry
     on, and comments the restart. Returns (log line, what fixed it) for the restart,
     or (None, None) when the restart itself was refused, so the caller can record
@@ -1453,14 +2030,6 @@ def restart_pane(pane_restart):
     command = start_command(kind, target, epic_bead, cwd, session)
     if not command:
         return None, None
-    opened_at = time.time()
-    # The one quit-wait-start routine in bin/restart-stale-managers (quit_first where
-    # pi still runs, then the start command and the stamp), shared with the stale
-    # restart factory update calls, so no second copy of that sequence stands here.
-    restarted, _failure = quit_wait_start(pane, command, quit_first=quit_first)
-    if not restarted:
-        return None, None
-    waited = wait_for_session(label, opened_at)
     if reason_you is None:
         reason_you = "your last turns all ended in a provider error" if quit_first else "your pi had exited"
     if reason_it is None:
@@ -1469,6 +2038,21 @@ def restart_pane(pane_restart):
             if quit_first
             else f"its pi had exited while {target} still had open work"
         )
+    opened_at = time.time()
+    # The one quit-wait-start routine in bin/restart-stale-managers (quit_first where
+    # pi still runs, then the start command and the stamp), shared with the stale
+    # restart factory update calls, so no second copy of that sequence stands here.
+    # It is this module's gated quit_wait_start: a record pass writes the restart to
+    # the evidence file instead of typing it.
+    restarted, _failure = quit_wait_start(
+        pane, command, quit_first=quit_first, project=str(project or ""), bead=str(target or ""), why=str(reason_it)
+    )
+    if not restarted:
+        return None, None
+    # A recorded restart starts no session to wait for, and its recorded Notice needs
+    # no session to have taken the pane's Notices first: it stands as waited, as if
+    # the new session had taken them.
+    waited = True if _record_only_pass else wait_for_session(label, opened_at)
     return restart_outcome(label, kind, project, target, reason_you, reason_it, waited)
 
 
@@ -1565,37 +2149,77 @@ def restart_stale_launcher(stale_launcher):
         return "left-alone", stale_guard_line(label, guard_reason), None
     if held_reason is not None:
         return "left-alone", held_line(label, held_reason, "its stale pi was not restarted"), None
-    opened_at = time.time()
-    restarted, failure = restart_stale_pane(
-        pane, kind, str(cwd) if cwd else None, target if kind in ("em", "eo") else None, epic_bead, session
-    )
-    if not restarted:
-        return "left-alone", f"{label} is stale but could not be restarted: {failure}", None
-    waited = wait_for_session(label, opened_at)
-    line, fix = restart_outcome(
-        label,
-        kind,
-        project,
-        target,
-        "your pi started before the Factory's pi launcher last changed",
-        "its pi started before the Factory's pi launcher last changed",
-        waited,
-    )
-    return "restarted", line, fix
+    with fault_context("stale-launcher", label):
+        opened_at = time.time()
+        restarted, failure = restart_stale_pane(
+            pane,
+            kind,
+            str(cwd) if cwd else None,
+            target if kind in ("em", "eo") else None,
+            epic_bead,
+            session,
+            project=str(project or ""),
+            bead=str(target or ""),
+            why="its pi started before the Factory's pi launcher last changed",
+        )
+        if not restarted:
+            return "left-alone", f"{label} is stale but could not be restarted: {failure}", None
+        waited = True if _record_only_pass else wait_for_session(label, opened_at)
+        line, fix = restart_outcome(
+            label,
+            kind,
+            project,
+            target,
+            "your pi started before the Factory's pi launcher last changed",
+            "its pi started before the Factory's pi launcher last changed",
+            waited,
+        )
+        return "restarted", line, fix
 
 
-def escape_dialog(pane_id, label):
-    """Cancels a pane's dialog with Escape and waits for pi to redraw: "closed" once a re-read confirms it gone, "still-showing" when it stands (or cannot be read again), and "refused" when herdr refused the Escape itself. A sent Escape stamps the cancellation, so no second follows within ten minutes; the seen-dialog stamp is forgotten only once the dialog has closed."""
-    if herdr("pane", "send-keys", pane_id, "esc") is None:
-        return "refused"
-    stamp_now(cancel_stamp_path(label))
-    if not wait_for_dialog_close(pane_id):
-        return "still-showing"
-    clear_prompt_seen(label)
-    return "closed"
+def escape_dialog(pane_id, label, project, bead, why):
+    """Cancels a pane's dialog with Escape and waits for pi to redraw: "closed" once a re-read confirms it gone, "still-showing" when it stands (or cannot be read again), and "refused" when herdr refused the Escape itself. A sent Escape stamps the cancellation, so no second follows within ten minutes; the seen-dialog stamp is forgotten only once the dialog has closed.
+
+    Through the gate: recording writes the Escape to evidence, stamps the record folder
+    and stands as "closed" without sending a key.
+    """
+
+    def do_escape():
+        if herdr("pane", "send-keys", pane_id, "esc") is None:
+            return "refused"
+        stamp_now(cancel_stamp_path(label))
+        if not wait_for_dialog_close(pane_id):
+            return "still-showing"
+        clear_prompt_seen(label)
+        return "closed"
+
+    def recorded_escape():
+        stamp_recorded(cancel_stamp_path(label))
+        return "closed"
+
+    return outside_action(
+        "escape",
+        do_escape,
+        recorded_escape,
+        "refused",
+        pane_label=label,
+        pane_id=pane_id,
+        project=project,
+        bead=bead,
+        why=why,
+        text="Escape",
+    )
 
 
 def cancel_unseen_prompt(pane, kind, project, target):
+    """Cancels an unseen dialog under its fault's context, tying Escape, Notice and
+    comment to the one fault in record mode."""
+    label = str(pane.get("label") or "")
+    with fault_context("unseen-input-prompt", label):
+        return _cancel_unseen_prompt_inside(pane, kind, project, target)
+
+
+def _cancel_unseen_prompt_inside(pane, kind, project, target):
     """Cancels the dialog a Manager waits on with Escape and, once a re-read
     after a brief wait for pi to redraw (retried a few times) confirms it
     closed, tells it by Notice to carry on and comments the
@@ -1607,7 +2231,13 @@ def cancel_unseen_prompt(pane, kind, project, target):
     round had been dismissed."""
     label = str(pane.get("label") or "")
     pane_id = str(pane.get("pane_id") or "")
-    outcome = escape_dialog(pane_id, label)
+    outcome = escape_dialog(
+        pane_id,
+        label,
+        project=str(project or ""),
+        bead=str(target or ""),
+        why="it was waiting on an input prompt no Ask shows the person",
+    )
     if outcome != "closed":
         return outcome, None, None
     notice = (
@@ -1615,7 +2245,13 @@ def cancel_unseen_prompt(pane, kind, project, target):
         f"so the watchdog cancelled it; carry on from your last instructions: read "
         f"{target} and continue the open work there."
     )
-    told = leave_notice(label, notice)
+    told = leave_notice(
+        label,
+        notice,
+        project=str(project or ""),
+        bead=str(target or ""),
+        why="it was waiting on an input prompt no Ask shows the person",
+    )
     if told:
         ending = " and told it by Notice to carry on from its last instructions"
         suffix = " and told it to carry on"
@@ -1628,6 +2264,8 @@ def cancel_unseen_prompt(pane, kind, project, target):
         target,
         f"Watchdog cancelled {label}'s input prompt ({iso_now()[:10]}): it was waiting on "
         f"an input prompt no Ask shows the person, so the watchdog cancelled it{ending}.",
+        why="it was waiting on an input prompt no Ask shows the person",
+        pane_label=label,
     )
     comment_suffix = "" if commented else f"; its comment on {target} could not be left"
     return "cancelled", f"cancelled {label}'s unseen input prompt ({kind}) for {target}{suffix}{comment_suffix}", (
@@ -1636,6 +2274,13 @@ def cancel_unseen_prompt(pane, kind, project, target):
 
 
 def nudge_pane(pane, kind, project, target):
+    """Nudges a pane under its fault's context, tying nudge Notice and comment to it."""
+    label = str(pane.get("label") or "")
+    with fault_context("manager-idle-notice-waited", label):
+        return _nudge_pane_inside(pane, kind, project, target)
+
+
+def _nudge_pane_inside(pane, kind, project, target):
     """Leaves one watchdog nudge Notice for an idle Manager whose waiting Notice has
     not been acted on, telling it to take that Notice up, and comments the nudge.
     Returns (log line, what fixed it) for the nudge, so the caller can record the
@@ -1646,7 +2291,21 @@ def nudge_pane(pane, kind, project, target):
         "Watchdog nudge: a Notice waits for you and has not been acted on; "
         "take that waiting Notice up now."
     )
-    told = leave_notice(label, notice)
+    told = leave_notice(
+        label,
+        notice,
+        project=str(project or ""),
+        bead=str(target or ""),
+        why="a Notice waits for it and has not been acted on",
+    )
+    if told and _record_only_pass:
+        # The recorded nudge stands in the record folder as the left Notice would
+        # stand in the pane's Notice file, holding the ids of the Notices it was
+        # recorded for: waiting_notices holds the next one off while any still waits.
+        try:
+            stamp_nudge_recorded(label)
+        except OSError:
+            pass
     if told:
         ending = " and told it by a watchdog nudge Notice to take that Notice up"
         suffix = ""
@@ -1662,6 +2321,8 @@ def nudge_pane(pane, kind, project, target):
         f"Watchdog nudged {label} ({iso_now()[:10]}): a Notice waits for it and has not "
         f"been acted on, so the watchdog left a nudge Notice telling it to take that "
         f"waiting Notice up{ending}.",
+        why="a Notice waits for it and has not been acted on",
+        pane_label=label,
     )
     comment_suffix = "" if commented else f"; its comment on {target} could not be left"
     return f"nudged {label} ({kind}) for {target} to take up its waiting Notice{suffix}{comment_suffix}", fix
@@ -1746,7 +2407,12 @@ def triage_final_line(info):
     return ""
 
 
-def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads_by_project=None):
+def triage_fault_identity(key, run_id):
+    """The (kind, pane, Run) a triage agent's fault is sighted under: its Run's, else its pane's."""
+    return ("triage-run", "", run_id) if run_id else ("triage-pane", key, "")
+
+
+def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads_by_project=None, stamp_dir=None, cross_mode=False, stop_reason=None):
     """Records one ended triage agent's outcome and returns its log line.
 
     Whether a Notice was sent is decided from the evidence file the agent's
@@ -1765,7 +2431,13 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
     Factory's Project Manager once. The running stamp and the files the agent
     owned — its evidence file, its output and its prompt — are removed, so the
     record of the start does not outlive its outcome.
+
+    A cross-mode finish finishes the record way in either mode: outcome comment to
+    evidence only, stamps and none-sent instance in the record folder, only its own
+    files removed, its log line this pass's own.
     """
+    agent_stamp_dir = stamp_dir or STAMP_DIR
+    outcome_stamp_dir = RECORD_STAMP_DIR if cross_mode else agent_stamp_dir
     kind = str(info.get("kind") or "")
     target = str(info.get("target") or "")
     evidence = str(info.get("evidence") or info.get("signature") or "unnamed")
@@ -1783,7 +2455,17 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
         or f"{label} stood in a herdr state no watchdog rule names ({evidence}) while {target} still had open work"
     )
     agent_phrase = "one short-lived triage agent on the watchdog Chain"
+    # The pane or Run the outcome comment is about, for its evidence entry in record
+    # mode: a pane fault's label is its pane, a Run fault's run id stands in its record.
+    evidence_pane = "" if kind == "run" else str(info.get("pane") or label)
+    evidence_run = str(info.get("run") or "")
+    # The fault_id saved at its start (none from an acting pass): the outcome ties to
+    # that fault however long ago sighted, sighting nothing.
+    saved_fault_id = str(info.get("fault_id") or "")
+    outcome_context = fault_context(*triage_fault_identity(label, evidence_run), fault_id=saved_fault_id or None)
     if sent_entries:
+        for sent_entry in sent_entries:
+            _mark_fault_recorded(saved_fault_id, str(sent_entry.get("tool") or ""), str(sent_entry.get("line") or ""))
         first = sent_entries[0]
         first_target = str(first.get("target") or "")
         if first.get("tool") == "tell_pm":
@@ -1792,7 +2474,12 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
             to_whom = f"the Project Manager of {first_target}" if first_target else "that project's Project Manager"
         else:
             to_whom = first_target
-        stopped_note = " It was still running after ten minutes, so the watchdog stopped it." if stopped else ""
+        if stop_reason:
+            stopped_note = " It was still running when the watchdog switched to record-only mode, so the watchdog stopped it."
+        elif stopped:
+            stopped_note = " It was still running after ten minutes, so the watchdog stopped it."
+        else:
+            stopped_note = ""
         comment = (
             f"Watchdog triage ({iso_now()[:10]}): {fault}, so the watchdog started {agent_phrase}, "
             f"which sent one Notice to {to_whom}.{stopped_note}"
@@ -1801,14 +2488,21 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
         if stopped:
             line += " (stopped after ten minutes still running)"
         try:
-            write_signature_stamp(triaged_path(label), signature)
+            write_signature_stamp(triaged_path(label, outcome_stamp_dir), signature)
         except OSError:
             pass
-        commented = comment_target(factory, str(info.get("project") or ""), target, comment)
+        with outcome_context:
+            commented = comment_target(
+                factory, str(info.get("project") or ""), target, comment, why=fault, pane_label=evidence_pane, run_id=evidence_run, force_record=cross_mode
+            )
         comment_suffix = "" if commented else f"; its comment on {target} could not be left"
     else:
         if failure:
             why = failure
+        elif stop_reason:
+            why = stop_reason
+            if final_line:
+                why += f"; its last line was: {final_line}"
         elif stopped:
             why = f"it was still running after {TRIAGE_TIMEOUT_SECONDS // 60} minutes, so the watchdog stopped it, and no Notice is recorded as sent"
             if final_line:
@@ -1825,17 +2519,20 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
         )
         line = f"triage for {display} ({kind}) for {target} sent no Notice: {why}"
         try:
-            write_signature_stamp(triage_none_sent_path(label), signature)
+            write_signature_stamp(triage_none_sent_path(label, outcome_stamp_dir), signature)
         except OSError:
             pass
-        if signature_stamp_is_recent(triage_none_commented_path(label), signature, TRIAGE_NONE_SENT_COMMENT_SECONDS):
+        if signature_stamp_is_recent(triage_none_commented_path(label, outcome_stamp_dir), signature, TRIAGE_NONE_SENT_COMMENT_SECONDS):
             comment_suffix = f"; no second none-sent comment was left on {target} within 24 hours"
         else:
-            commented = comment_target(factory, str(info.get("project") or ""), target, comment)
+            with outcome_context:
+                commented = comment_target(
+                    factory, str(info.get("project") or ""), target, comment, why=fault, pane_label=evidence_pane, run_id=evidence_run, force_record=cross_mode
+                )
             comment_suffix = "" if commented else f"; its comment on {target} could not be left"
             if commented:
                 try:
-                    write_signature_stamp(triage_none_commented_path(label), signature)
+                    write_signature_stamp(triage_none_commented_path(label, outcome_stamp_dir), signature)
                 except OSError:
                     pass
         chronic_line = record_fault(
@@ -1844,10 +2541,14 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
             f"the triage agent sent no Notice: {why}",
             factory,
             beads_by_project if beads_by_project is not None else {},
+            force_record=cross_mode,
+            run_id=evidence_run,
+            project=str(info.get("project") or ""),
+            bead=target,
         )
         if chronic_line:
             line += f"; {chronic_line}"
-    for path in (triage_running_path(label), notices_file, output_file, info.get("prompt_file")):
+    for path in (triage_running_path(label, agent_stamp_dir), notices_file, output_file, info.get("prompt_file")):
         if isinstance(path, str) and path:
             try:
                 os.remove(path)
@@ -1872,30 +2573,22 @@ def stop_triage_process(pid):
             time.sleep(0.1)
 
 
-def finalize_triage_agents(factory, beads_by_project=None):
-    """Records the outcome of every triage agent that has ended, as one log line each.
-
-    A later pass finds each running stamp, sees whether its process still runs and
-    hands nothing new for that fault while it does — the pane loop reads the same
-    stamps, so a running fault is left to its agent — and once the process is gone
-    records its outcome from its evidence file. An agent still running after ten
-    minutes is stopped here and recorded as stopped. A stamp whose record cannot be
-    read is judged by its age, as a watchdog killed mid-start would leave it: young
-    stamps are a concurrent pass still starting its agent and are left alone, old
-    ones are forgotten with a line saying no outcome could be recorded.
-    """
-    lines = []
+def _finalize_triage_in_folder(folder, cross_mode, factory, beads_by_project, lines):
+    """Records one folder's triage agents into lines. Cross-mode: a record pass stops
+    an acting-started agent at once (its tools could still deliver after the switch);
+    an acting pass leaves a record-started one to its ten minutes (it can deliver
+    nothing live). Either way it is finished the record way."""
     try:
-        names = sorted(os.listdir(STAMP_DIR))
+        names = sorted(os.listdir(folder))
     except OSError:
-        return lines
+        return
     suffix = ".triage-running"
     for name in names:
         if not name.endswith(suffix):
             continue
         label = name[: -len(suffix)]
-        path = triage_running_path(label)
-        info = read_triage_running(label)
+        path = triage_running_path(label, folder)
+        info = read_triage_running(label, folder)
         if info is None:
             try:
                 age = time.time() - os.path.getmtime(path)
@@ -1919,9 +2612,21 @@ def finalize_triage_agents(factory, beads_by_project=None):
                     started = os.path.getmtime(path)
                 except OSError:
                     continue
-            if time.time() - started > TRIAGE_TIMEOUT_SECONDS:
+            switched = cross_mode and _record_only_pass
+            if switched or time.time() - started > TRIAGE_TIMEOUT_SECONDS:
                 stop_triage_process(pid)
-                lines.append(finish_triage_agent(label, info, factory, stopped=True, beads_by_project=beads_by_project))
+                lines.append(
+                    finish_triage_agent(
+                        label,
+                        info,
+                        factory,
+                        stopped=True,
+                        beads_by_project=beads_by_project,
+                        stamp_dir=folder,
+                        cross_mode=cross_mode,
+                        stop_reason="the watchdog switched to record-only mode, so it stopped it before it could send a Notice" if switched else None,
+                    )
+                )
             continue
         if pid is None:
             try:
@@ -1937,10 +2642,43 @@ def finalize_triage_agents(factory, beads_by_project=None):
                     factory,
                     failure="its start never finished naming a running process, so no Notice is recorded as sent",
                     beads_by_project=beads_by_project,
+                    stamp_dir=folder,
+                    cross_mode=cross_mode,
                 )
             )
             continue
-        lines.append(finish_triage_agent(label, info, factory, beads_by_project=beads_by_project))
+        lines.append(
+            finish_triage_agent(
+                label,
+                info,
+                factory,
+                beads_by_project=beads_by_project,
+                stamp_dir=folder,
+                cross_mode=cross_mode,
+            )
+        )
+
+
+def finalize_triage_agents(factory, beads_by_project=None):
+    """Records the outcome of every triage agent that has ended, as one log line each.
+
+    A later pass finds each running stamp, sees whether its process still runs and
+    hands nothing new for that fault while it does — the pane loop reads the same
+    stamps, so a running fault is left to its agent — and once the process is gone
+    records its outcome from its evidence file. An agent still running after ten
+    minutes is stopped here and recorded as stopped. A stamp whose record cannot be
+    read is judged by its age, as a watchdog killed mid-start would leave it: young
+    stamps are a concurrent pass still starting its agent and are left alone, old
+    ones are forgotten with a line saying no outcome could be recorded.
+
+    Both modes' folders are looked after through _finalize_triage_in_folder, so a
+    switch strands no agent.
+    """
+    lines = []
+    _finalize_triage_in_folder(STAMP_DIR, False, factory, beads_by_project, lines)
+    other_folder = LIVE_STAMP_DIR if _record_only_pass else RECORD_STAMP_DIR
+    if other_folder != STAMP_DIR:
+        _finalize_triage_in_folder(other_folder, True, factory, beads_by_project, lines)
     return lines
 
 
@@ -1990,6 +2728,11 @@ def start_triage(record, task_text, factory, beads_by_project=None):
     running_now = triage_agents_running()
     if key in running_now:
         return "running", None
+    # This fault's running stamp still stands in either folder: its agent died after
+    # this pass's finalize look, so no outcome stamp stands yet. Wait for the next
+    # pass to record that outcome rather than starting a second agent for the fault.
+    if os.path.exists(triage_running_path(key, LIVE_STAMP_DIR)) or os.path.exists(triage_running_path(key, RECORD_STAMP_DIR)):
+        return "running", None
     if triage_already_handed(key, signature):
         return "already", None
     if signature_stamp_is_recent(triage_none_sent_path(key), signature, TRIAGE_NONE_SENT_RETRY_SECONDS):
@@ -2007,12 +2750,23 @@ def start_triage(record, task_text, factory, beads_by_project=None):
         "evidence": evidence,
         "project": project,
         "target": target,
+        "pane": str(record.get("pane") or ""),
+        "run": str(record.get("run") or ""),
         "pid": None,
         "started_at": time.time(),
         "notices_file": triage_notices_path(key),
         "output_file": triage_output_path(key),
         "prompt_file": None,
     }
+    # A record pass ties this fault's Notice and outcome comment to the one
+    # sighted fault: starting the agent is the act every condition above has
+    # passed for, so the fault is sighted here and its identity rides to the
+    # agent's tools in its environment, so the entry the agent writes and
+    # the outcome comment a later pass records carry the same fault_id.
+    if _record_only_pass:
+        fault_kind, fault_pane, fault_run = triage_fault_identity(key, str(record.get("run") or ""))
+        info["fault_id"] = _sight_fault(fault_kind, fault_pane, fault_run, project, target)["fault_id"]
+        info["fault_kind"] = fault_kind
     try:
         os.makedirs(STAMP_DIR, exist_ok=True)
         with open(triage_running_path(key), "x", encoding="utf8") as stamp:
@@ -2050,8 +2804,21 @@ def start_triage(record, task_text, factory, beads_by_project=None):
     env["PI_SKIP_VERSION_CHECK"] = "1"
     env["FACTORY_TRIAGE_BIN"] = BIN
     env["FACTORY_TRIAGE_NOTICES_FILE"] = info["notices_file"]
-    for name in ("FACTORY_PM_AGENT", "FACTORY_EM_EPIC", "FACTORY_EO_EPIC", "HERDR_PANE_ID", "HERDR_ENV", "FACTORY_NOTICES_FILE", "PI_NOTICES_FILE"):
+    for name in ("FACTORY_PM_AGENT", "FACTORY_EM_EPIC", "FACTORY_EO_EPIC", "HERDR_PANE_ID", "HERDR_ENV", "FACTORY_NOTICES_FILE", "PI_NOTICES_FILE", "FACTORY_WATCHDOG_RECORD_ONLY", "FACTORY_WATCHDOG_EVIDENCE_FILE", "FACTORY_TRIAGE_PANE", "FACTORY_TRIAGE_RUN", "FACTORY_TRIAGE_PROJECT", "FACTORY_TRIAGE_TARGET", "FACTORY_TRIAGE_WHY", "FACTORY_TRIAGE_FAULT_ID", "FACTORY_TRIAGE_FAULT_KIND"):
         env.pop(name, None)
+    # This pass's mode for the agent's tools: recording passes' tell_pm/report_pm write
+    # to evidence instead of delivering (the fault's facts ride beside it for their entry).
+    if _record_only_pass:
+        env["FACTORY_WATCHDOG_RECORD_ONLY"] = "1"
+        env["FACTORY_WATCHDOG_EVIDENCE_FILE"] = EVIDENCE_LOG
+        if info.get("fault_id"):
+            env["FACTORY_TRIAGE_FAULT_ID"] = str(info["fault_id"])
+            env["FACTORY_TRIAGE_FAULT_KIND"] = str(info.get("fault_kind") or "")
+    env["FACTORY_TRIAGE_PANE"] = info["pane"]
+    env["FACTORY_TRIAGE_RUN"] = info["run"]
+    env["FACTORY_TRIAGE_PROJECT"] = str(project or "")
+    env["FACTORY_TRIAGE_TARGET"] = str(target or "")
+    env["FACTORY_TRIAGE_WHY"] = str(evidence or "")
     args = [
         triage_pi(),
         "-p",
@@ -2120,6 +2887,8 @@ def triage_fault(pane, kind, project, target, status, evidence, factory, shown_t
             "signature": signature,
             "project": project,
             "target": target,
+            "pane": label,
+            "run": "",
             "evidence": evidence,
             "fault": fault,
         },
@@ -2402,6 +3171,8 @@ def triage_run_fault(fault, factory, beads_by_project=None):
             "signature": fault["signature"],
             "project": fault["project"],
             "target": bead,
+            "pane": fault.get("pane") or "",
+            "run": run_id,
             "evidence": evidence,
             "fault": sentence,
         },
@@ -2420,6 +3191,18 @@ def main(argv=None):
     if argv:
         print(USAGE, file=sys.stderr)
         return 2
+    # The pass reads the setting itself: changing the Profile's WATCHDOG line takes
+    # effect on the next pass with no reinstall, and this pass's stamps and fault log
+    # stand in its mode's folder from here on.
+    record_only, mode_note = watchdog_mode()
+    apply_watchdog_mode(record_only)
+    _faults_seen_ids.clear()
+    if not _record_only_pass:
+        _note_acting_pass()
+    if mode_note:
+        # The line or failure that made this pass record (see watchdog_mode), said once
+        # on the pass log so the mode is never a silent surprise.
+        log_line(mode_note)
     _held_reason_by_project.clear()
     factory = factory_command()
     # The count in flight stays on runs_in_flight's list, the one it has always
@@ -2455,9 +3238,9 @@ def main(argv=None):
         log_line(line)
     chronic_lines = []
 
-    def note_fault(fault_kind, pane_label, fix):
+    def note_fault(fault_kind, pane_label, fix, project="", bead=""):
         """Records one fault instance, keeping any chronic line it earns for the log lines at the pass's end."""
-        line = record_fault(fault_kind, pane_label, fix, factory, beads_by_project)
+        line = record_fault(fault_kind, pane_label, fix, factory, beads_by_project, project=str(project or ""), bead=str(bead or ""))
         if line:
             chronic_lines.append(line)
 
@@ -2467,7 +3250,7 @@ def main(argv=None):
         if outcome == "restarted":
             restarted.append(line)
             log_line(line)
-            note_fault("stale-launcher", str(stale_launcher.pane.get("label") or ""), fix)
+            note_fault("stale-launcher", str(stale_launcher.pane.get("label") or ""), fix, project=str(stale_launcher.project or ""), bead=str(stale_launcher.target or ""))
             return True
         if outcome == "left-alone":
             skipped.append(line)
@@ -2607,16 +3390,24 @@ def main(argv=None):
                         if recently_stamped(cancel_stamp_path(label), CANCEL_COOLDOWN):
                             skipped.append(f"{label}'s session stood still for 35 minutes while it was marked working but a dialog is still showing in its pane and its cancellation was skipped because the watchdog cancelled a dialog in this pane within 10 minutes, so /quit was not typed into the dialog")
                             continue
-                        outcome = escape_dialog(pane_id, label)
+                        with fault_context("manager-session-stood-still", label):
+                            outcome = escape_dialog(
+                                pane_id,
+                                label,
+                                project=str(project or ""),
+                                bead=str(target or ""),
+                                why="its session stood still for 35 minutes while it was marked working",
+                            )
                         if outcome == "refused":
                             skipped.append(f"{label}'s session stood still for 35 minutes while it was marked working but its dialog could not be cancelled, so /quit was not typed into the dialog")
                             continue
                         if outcome == "still-showing":
                             skipped.append(f"{label}'s session stood still for 35 minutes while it was marked working but a dialog is still showing in its pane after Escape, so /quit was not typed into the dialog")
-                            note_fault("input-prompt-still-showing", label, "Escape was sent but the prompt still showed, so it was left alone and /quit was not typed into the dialog")
+                            note_fault("input-prompt-still-showing", label, "Escape was sent but the prompt still showed, so it was left alone and /quit was not typed into the dialog", project=project, bead=target)
                             continue
                         dialog_closed = True
-                    if dialog_closed and (not pane_id or typed_text_or_unreadable(pane_id)):
+                    # Recording: the pane is treated as clear after the recorded Escape.
+                    if dialog_closed and not _record_only_pass and (not pane_id or typed_text_or_unreadable(pane_id)):
                         skipped.append(f"{label} has typed text in its editor or its pane could not be read")
                         continue
                     line, fix = restart_pane(
@@ -2631,6 +3422,7 @@ def main(argv=None):
                             session=stale_session,
                             reason_you="your session stood still for 35 minutes while you were marked working",
                             reason_it="its session stood still for 35 minutes while it was marked working",
+                            fault_kind="manager-session-stood-still",
                         )
                     )
                     if line is None:
@@ -2638,7 +3430,7 @@ def main(argv=None):
                         continue
                     restarted.append(line)
                     log_line(line)
-                    note_fault("manager-session-stood-still", label, fix)
+                    note_fault("manager-session-stood-still", label, fix, project=project, bead=target)
                     continue
             # The unseen-dialog check, for every live Manager pane this pass has
             # not already handled as standing still: what the pane shows, never
@@ -2697,10 +3489,10 @@ def main(argv=None):
                                 if outcome == "cancelled":
                                     restarted.append(line)
                                     log_line(line)
-                                    note_fault("unseen-input-prompt", label, fix)
+                                    note_fault("unseen-input-prompt", label, fix, project=project, bead=target)
                                 elif outcome == "still-showing":
                                     skipped.append(f"{label}'s input dialog is still showing after Escape, so no cancellation was recorded")
-                                    note_fault("input-prompt-still-showing", label, "Escape was sent but the prompt still showed, so it was left alone")
+                                    note_fault("input-prompt-still-showing", label, "Escape was sent but the prompt still showed, so it was left alone", project=project, bead=target)
                                 else:
                                     skipped.append(f"{label}'s unseen input prompt could not be cancelled")
                 continue
@@ -2795,6 +3587,9 @@ def main(argv=None):
             )
             failed = bool(session and last_turns_failed(session))
             nudge_needed, notice_waited = waiting_notices(label)
+            if notice_waited and not failed and reason is None and held_reason is None and _record_only_pass and recorded_nudge_stands(label):
+                # A held recorded nudge sights its fault each pass (the gate is not asked).
+                _sight_fault("manager-idle-notice-waited", label, project=str(project or ""), bead=str(target or ""))
             if not failed and not nudge_needed:
                 # A healthy idle pane can still be stale: its pi started before
                 # the launcher last changed, so the backstop restarts it here
@@ -2845,6 +3640,7 @@ def main(argv=None):
                         cwd=str(cwd),
                         quit_first=True,
                         session=session,
+                        fault_kind="manager-turns-failed",
                     )
                 )
                 if line is None:
@@ -2852,7 +3648,7 @@ def main(argv=None):
                     continue
                 restarted.append(line)
                 log_line(line)
-                note_fault("manager-turns-failed", label, fix)
+                note_fault("manager-turns-failed", label, fix, project=project, bead=target)
                 continue
             # The stale-launcher restart comes before the nudge, as the
             # failing-turns restart does: a restarted session redelivers its
@@ -2889,7 +3685,7 @@ def main(argv=None):
                 line, fix = nudge_pane(pane, kind, project, target)
                 restarted.append(line)
                 log_line(line)
-                note_fault("manager-idle-notice-waited", label, fix)
+                note_fault("manager-idle-notice-waited", label, fix, project=project, bead=target)
             continue
         blocker = restart_rule_blocker(pane, label, pane_id)
         if blocker is not None:
@@ -2937,6 +3733,7 @@ def main(argv=None):
                 target=target,
                 epic_bead=epic_bead,
                 cwd=str(cwd),
+                fault_kind="manager-pi-exited",
             )
         )
         if line is None:
@@ -2944,7 +3741,7 @@ def main(argv=None):
             continue
         restarted.append(line)
         log_line(line)
-        note_fault("manager-pi-exited", label, fix)
+        note_fault("manager-pi-exited", label, fix, project=project, bead=target)
     # Every Run Archon lists, after every pane: a Run in a state no rule covers
     # is handed to the same triage agent a pane fault goes to (fac-as77.104.7),
     # once per Run id under the same bounds, and never resumed, cancelled,
