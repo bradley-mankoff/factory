@@ -17,8 +17,10 @@
  * runs at a time in a session: a check asked for while one runs starts nothing and is
  * answered by exactly one follow-up lookup when it ends, each lookup stops at 150 seconds,
  * each `herdr` call that updates the tab stops at 5 seconds so one that hangs cannot hold
- * back later lookups, and a failed or stopped lookup leaves the mark as it stood
- * (fac-as77.141).
+ * back later lookups, and a failed or stopped lookup leaves the mark as it stood — save
+ * that a chain of lookups ending in failure raises the mark from the newest good answer a
+ * follow-up overtook, only ever raising it and never clearing it (fac-as77.141,
+ * fac-as77.141.8).
  *
  * The mark runs only in a Manager's own session. A helper agent a Manager starts
  * through pi's subagent tool runs pi in print mode with JSON output and no screen,
@@ -48,11 +50,14 @@
  * current command leaves no Epic Manager counting another pane's old Ask.
  *
  * The mark is checked at three points: when a run starts (`agent_start`), so the Notice
- * that carries the Human's answer clears the mark at once; at the end of every model turn
- * inside the run (`turn_end`), so the mark clears within moments of the Manager recording
- * the answer with factory answer and appears within moments of a new Ask being put in,
- * instead of staying stale for the whole working turn; and when the run settles
- * (`agent_settled`), as the net for anything the earlier checks missed. `turn_end` is the
+ * that carries the Human's answer clears the mark; at the end of every model turn inside
+ * the run (`turn_end`), so the mark clears when the Manager records the answer with
+ * factory answer and appears when a new Ask is put in, instead of staying stale for the
+ * whole working turn; and when the run settles (`agent_settled`), as the net for anything
+ * the earlier checks missed. A check asks for a lookup and moves no mark itself: the mark
+ * moves when the last lookup of the chain the check belongs to ends, so while lookups take
+ * longer than turns it moves then, not when the turn that asked for it ends
+ * (fac-as77.141.8). `turn_end` is the
  * cheapest point inside a run: one check per model turn, while checking every tool call's
  * end would run the command once per tool call, many per turn.
  */
@@ -285,8 +290,12 @@ export default function blockedMark(pi: ExtensionAPI): void {
 	let running: AbortController | null = null;
 
 	/** Moves the pane and tab marks to what one answered lookup read. An undefined answer
-	 * — a lookup that failed or was stopped at its limit — moves nothing. */
-	async function applyAsks(asks: Array<Ask> | undefined, signal: AbortSignal): Promise<void> {
+	 * — a lookup that failed or was stopped at its limit — moves nothing. With
+	 * `raiseOnly`, an answer with no Ask of this pane's own also moves nothing: it is the
+	 * kept answer of a chain ending in failure, which may be older than a new question, so
+	 * it may raise the mark but must never clear one and hide that question
+	 * (fac-as77.141.8). */
+	async function applyAsks(asks: Array<Ask> | undefined, signal: AbortSignal, raiseOnly = false): Promise<void> {
 		if (asks === undefined || signal.aborted) {return;}
 
 		// This pane's own Asks: the ones it asked, read against the pane name its session
@@ -308,7 +317,7 @@ export default function blockedMark(pi: ExtensionAPI): void {
 			// The tab mark follows the pane mark, but never holds it up: it is placed after
 			// the event above, and a tab herdr cannot reach leaves the pane mark standing.
 			await syncTabMark(true, signal);
-		} else {
+		} else if (!raiseOnly) {
 			if (marked) {
 				marked = false;
 				pi.events.emit("herdr:blocked", { active: false });
@@ -322,18 +331,37 @@ export default function blockedMark(pi: ExtensionAPI): void {
 	 * for while a lookup runs is remembered in `pendingRepo`, and exactly one follow-up
 	 * lookup runs when the current one ends, however many were asked for: that later
 	 * check is the later truth about the project, so an answer a follow-up has overtaken
-	 * is dropped rather than moving the mark on a stale read (fac-as77.141). */
+	 * moves no mark while that follow-up is still to run. It is kept, though — the newest
+	 * good answer overtaken replaces any kept before it and a failed lookup replaces none
+	 * — and when the chain ends in a failure the kept answer raises the mark, never
+	 * clearing it, so an open Ask just read is not lost until the next check an idle
+	 * Manager may never ask for. A chain ending in a good answer uses that answer alone
+	 * (fac-as77.141, fac-as77.141.8). */
 	async function runChecks(firstRepo: string): Promise<void> {
 		let repo = firstRepo;
 		const controller = new AbortController();
 		running = controller;
+		let overtakenAsks: Array<Ask> | undefined;
 
 		try {
 			for (;;) {
 				const asks = await openAsks(repo, controller.signal);
 
-				// An answer a follow-up has already overtaken moves no mark.
-				if (pendingRepo === null) {await applyAsks(asks, controller.signal);}
+				if (pendingRepo !== null) {
+					// A follow-up is already asked for: keep the newest good answer it
+					// overtook without moving the mark on it yet.
+					if (asks !== undefined) {overtakenAsks = asks;}
+				} else if (asks !== undefined) {
+					// This answer is applied, so it alone stands: drop any answer a
+					// follow-up overtook before it, before the await, because a check
+					// arriving while the apply's tab update runs must not revive that
+					// older answer when its own follow-up then fails (fac-as77.141.8).
+					overtakenAsks = undefined;
+					await applyAsks(asks, controller.signal);
+				} else if (overtakenAsks !== undefined) {
+					// The chain ends in failure: the kept answer may only raise the mark.
+					await applyAsks(overtakenAsks, controller.signal, true);
+				}
 
 				if (pendingRepo === null) {break;}
 

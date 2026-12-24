@@ -163,6 +163,8 @@ type Machine = {
 	setPane: (pane: string | null) => void;
 	/** Makes the bd label-list read sleep for the seconds named before it answers. */
 	setBdLabelSleepSeconds: (seconds: number) => void;
+	/** Makes the bd label-list read spawn a child that sleeps for the seconds named holding the read's stdout and stderr, as a bd that left a child behind does. */
+	setBdLabelChildSleepSeconds: (seconds: number) => void;
 	/** Seconds the stand-in bd sleeps before it answers a comments read, its pid appended to `bdCommentsPidFile` first. */
 	setBdCommentsSleepSeconds: (seconds: number) => void;
 	/** Makes every `bd` read fail, the way a Beads database bd cannot read fails. */
@@ -312,6 +314,7 @@ fi
 case "$*" in
 	*"--label waiting-on-human"*)
 		[ -n "$QUIET_BD_PID" ] && printf '%s' "$$" > "$QUIET_BD_PID"
+		if [ -n "$QUIET_BD_LIST_CHILD_SLEEP" ]; then sleep "$QUIET_BD_LIST_CHILD_SLEEP" & fi
 		[ -n "$QUIET_BD_LIST_SLEEP" ] && sleep "$QUIET_BD_LIST_SLEEP" </dev/null >/dev/null 2>&1
 		cat "$QUIET_ASKS" ;;
 	*comments*)
@@ -377,6 +380,7 @@ esac
 		QUIET_BD_STATUS: bdStatus,
 		QUIET_FAIL_COMMENTS_BEAD: "",
 		QUIET_BD_LIST_SLEEP: "",
+		QUIET_BD_LIST_CHILD_SLEEP: "",
 		QUIET_BD_COMMENTS_SLEEP: "",
 		QUIET_BD_COMMENTS_PID: bdCommentsPidFile,
 		QUIET_ASKS: asksFile,
@@ -574,6 +578,9 @@ print(json.dumps(answer))
 		},
 		setBdLabelSleepSeconds: (seconds) => {
 			env.QUIET_BD_LIST_SLEEP = String(seconds);
+		},
+		setBdLabelChildSleepSeconds: (seconds) => {
+			env.QUIET_BD_LIST_CHILD_SLEEP = String(seconds);
 		},
 		setBdCommentsSleepSeconds: (seconds) => {
 			env.QUIET_BD_COMMENTS_SLEEP = String(seconds);
@@ -1451,6 +1458,27 @@ void test("opening reads past the hard deadline the turn names leave the Ask for
 	machine.setBdLabelSleepSeconds(0);
 	machine.setQuietDeadlines(ORDINARY_READ_BUDGET_SECONDS, ORDINARY_HARD_DEADLINE_SECONDS);
 	assert.notEqual(machine.run().status, 0, "the Ask the cut-off turn never read sounds on the next turn");
+});
+
+void test("a label read whose child holds its output still ends at the hard deadline the turn names", () => {
+	// The same child-holding stand-in shape as `factory asks`: the label read spawns a
+	// child sleeping six seconds holding its stdout and stderr, then sleeps ten itself.
+	// The turn names a three-second hard deadline, so the cut-off opening read ends the
+	// turn close to that deadline, not when the child it left behind ends
+	// (fac-as77.141.8).
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setQuietDeadlines(1, 3);
+	machine.setBdLabelSleepSeconds(10);
+	machine.setBdLabelChildSleepSeconds(6);
+
+	const started = Date.now();
+	const cutOff = machine.runRealProcess();
+	const elapsed = Date.now() - started;
+
+	assert.ok(elapsed < 5000, `the turn ends close to its hard deadline, not when the child holding the read's output ends (${elapsed}ms)`);
+	assert.equal(cutOff.status, 0, "a label read cut off at the named hard deadline sounds for nothing");
+	assert.equal(cutOff.stderr, "", "quiet stays silent");
 });
 
 /** Waits until the sleeping stand-in bd has written its pid to `file`, and reads that pid back. */

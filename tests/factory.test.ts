@@ -129,6 +129,8 @@ type Project = {
 	warning?: string;
 	/** Seconds the stand-in bd sleeps before it answers any read for this project, as a bd queued on a busy database does; the pid it sleeps under is written to BD_PID_FILE when that names a file. */
 	sleepSeconds?: number;
+	/** Seconds a child the stand-in bd spawns as a read starts sleeps holding that read's stdout and stderr, as a bd that left a child behind does; the child outlives the bd process a cut-off kill ends. */
+	childSleepSeconds?: number;
 	/** What `bd ready` answers: the Beads ready to start. `list --status=in_progress` answers `building` instead of `list`, as bd answers only the claimed Beads to that query (fac-as77.31.6). */
 	ready?: Array<{ id: string }>;
 	building?: Array<{ id: string }>;
@@ -373,6 +375,9 @@ const project = JSON.parse(fs.readFileSync(process.env.BD_FIXTURE, "utf8"))[repo
 if (!project) {
 	process.stderr.write("bd: no Beads database in " + repo + "\\n");
 	process.exit(1);
+}
+if (project.childSleepSeconds) {
+	require("node:child_process").spawn("sleep", [String(project.childSleepSeconds)], { stdio: "inherit" });
 }
 if (project.sleepSeconds) {
 	if (process.env.BD_PID_FILE) fs.writeFileSync(process.env.BD_PID_FILE, String(process.pid));
@@ -2456,6 +2461,40 @@ void test("factory asks --project against a bd that never answers ends at its on
 		assert.equal(mac.calls().length, 1, "the project's remaining reads are not started after one is cut off");
 		const pid = Number(readFileSync(pidFile, "utf8").trim());
 		assert.ok(pidGone(pid), "no bd process is left running behind the cut-off read");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project against a bd whose child holds its output ends close to its one-read limit, not when the child ends", () => {
+	// The stand-in bd spawns a child that inherits its stdout and stderr and sleeps six
+	// seconds, then sleeps itself: killing the bd at the one-second limit leaves the
+	// child holding the output pipes, and waiting for those pipes to close would end
+	// the command at six seconds, not at its limit (fac-as77.141.8).
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				sleepSeconds: 30,
+				childSleepSeconds: 6,
+			},
+		});
+		mac.setEnv({ FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1", FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS: "30" });
+
+		const started = Date.now();
+		const result = mac.run(["asks", "--json", "--project", calc], undefined, { timeout: 20_000 });
+		const elapsed = Date.now() - started;
+
+		assert.ok(elapsed < 4000, `the command ends close to its one-read limit, not when the child holding bd's output ends (${elapsed}ms)`);
+		assert.notEqual(result.status, 0, "a read cut off at the limit is a failure, never read as nothing waiting");
+		assert.match(result.stderr, /calc/, "the project whose read was cut off is named on standard error");
+		assert.equal(mac.calls().length, 1, "the project's remaining reads are not started after one is cut off");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
