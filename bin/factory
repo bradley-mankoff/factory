@@ -16,7 +16,7 @@ reads it from there instead of from a label.
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
     factory quiet --project <repo>                                 does this pane have a new Ask at the computer?
     factory out-of-work --project <repo>                           has this project run out of work?
-    factory stuck "<what the project waits on>"                    tell the GM this project is stuck outside itself
+    factory stuck "<what the project waits on>"                    record that this project is stuck outside itself
     factory land <epic id>                                         land an approved Epic
     factory land <epic id> --onto <branch>                         land an approved Epic on a named branch
     factory land --promote                                         move develop onto main
@@ -46,12 +46,29 @@ project's Archon queue lists the Run paused at it, with the Run's id and the Bea
 message names, and with the private link to its demo video when the Mac's Profile names
 DEMOS_URL and the video is there, which bin/demos-link owns; the link is named in the text
 list too, so the Human can tap it wherever the list is shown. Its JSON form is what
-screens such as archon-bar read, so they never reimplement the list. A listed folder that
-is gone, or a project with no Asks, contributes nothing and does not fail the command; a
-project whose Beads or Archon cannot be read is reported and skipped, so one broken
-project never hides the rest. A listed folder with no Beads is named in one plain
-sentence, `<folder> is not a Factory project yet (it has no Beads)`, instead of bd's
-error, and `factory asks --project <folder>` pointed at such a folder prints nothing
+screens such as archon-bar read, so they never reimplement the list. Every read is
+bounded: one read gets at most 120 seconds and the whole command at most 120 seconds
+naming one project or 300 seconds over every project, and a project whose read is cut
+off starts no remaining reads. Its list is then incomplete: the Asks read are still
+printed, the project is named on standard error, and the command exits nonzero, so no
+caller reads it as nothing waiting. `factory asks --project <folder>` naming a project
+whose Beads bd cannot read at all likewise exits nonzero, while such a project in a
+Mac-wide list is only reported and skipped, as before. With `--project`, a failed read
+an open question depends on likewise exits nonzero after printing the Asks that were
+read, with each failed read named on standard error: an open question's comments,
+Archon's queue of gates, or the Run behind a gate when Archon could not answer for it.
+A paused Run whose message was read and names no Bead is not a failed read: it keeps its
+skipped line on standard error and changes no exit code, because failing every lookup
+while that Run waits would hide every other question behind it. A failed comments read
+of an answered question likewise keeps exit 0. `--open` reads only open
+questions: it never asks for the answered label or an answered Ask's comments. The
+seconds can be shortened for tests through FACTORY_ASKS_READ_TIMEOUT_SECONDS,
+FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS and FACTORY_ASKS_TIMEOUT_SECONDS (fac-as77.141).
+A listed folder that is gone, or a project with no Asks, contributes nothing and does
+not fail the command; a project whose Beads or Archon cannot be read is reported and
+skipped in a Mac-wide list, so one broken project never hides the rest. A listed folder
+with no Beads is named in one plain sentence,
+`<folder> is not a Factory project yet (it has no Beads)`, instead of bd's error, and `factory asks --project <folder>` pointed at such a folder prints nothing
 and ends well, because a folder outside any project has no Asks (fac-as77.78).
 
 `factory ask` writes the comment first and the label second. When bd refuses the Bead (a
@@ -63,12 +80,15 @@ id, and a label would make `factory asks` read a second, stale copy of it.
 
 Once the Ask is written, `factory ask` prints one line saying the question must be shown
 in full in the pane: the pane is the only way the Human sees it in full. It also leaves a
-one-line real-time event in the GM's Notice file through bin/tell-pm, naming the project
-and the new question, so the GM hears of it between the person's messages to it rather
-than only when the person next asks (fac-as77.31.4). That event is attempted only after
-the Ask is recorded, so its failure is a warning, not the command's failure: the command
-still prints that the question must be shown in full in the pane and ends well, so a
-Manager seeing it never retries into a duplicate Ask. A Profile that still names retired
+one-line event naming the project and the new question through bin/tell-pm, where the
+new-question setting (GM_NEW_QUESTION in the Profile, off when the key is absent) sends
+it: on, the GM's Notice file, so the GM hears of it between the person's messages to it
+rather than only when the person next asks (fac-as77.31.4); off, the kept-for-catch-up
+store beside that file (gm.kept), waking nothing until the person asks to be caught up
+(fac-as77.125.1). That event is attempted only after the Ask is recorded, so its failure
+is a warning, not the command's failure: the command still prints that the question must
+be shown in full in the pane and ends well, so a Manager seeing it never retries into a
+duplicate Ask. A Profile that still names retired
 keys changes nothing there either. The Ask's comment also records the pane that asked it, from the caller's
 `FACTORY_PM_AGENT` when the caller names one, so the answer can go back to that pane
 (fac-as77.1.1). A caller naming no pane records none, as every caller did before this was
@@ -189,10 +209,15 @@ factory land where no Run lands it) in its pull request and squash commit — a 
 landing, which passes no title, keeps its current one (fac-as77.70.1) —
 the way the project lands, so protected targets still apply (and, under --onto, are
 refused here first); where that target is main, the
-landing also leaves a one-line accumulated event for the GM through bin/tell-pm
---accumulated, so the GM meets it with the person's next message rather than being woken
-for it, and a landing on develop leaves none until a promotion moves the work onto main
-(fac-as77.31.5), and, the landing having happened, whichever worktree of the repo
+landing also leaves a one-line work-reached-main event for the GM where the reaching-main
+setting (GM_REACHING_MAIN in the Profile, off when the key is absent) sends it: on, an
+accumulated event through bin/tell-pm --accumulated, so the GM meets it with the person's
+next message rather than being woken for it, as today (fac-as77.31.5); off, the
+kept-for-catch-up store beside that file (gm.kept), waking nothing and handed with no
+ordinary message until the person asks to be caught up (fac-as77.125.2). A landing on
+develop leaves none until a promotion moves the work onto main, and a failure to leave
+or keep the line only warns, as a failure to tell the GM warns today. The landing having
+happened, whichever worktree of the repo
 stands on the target is fast-forwarded to it and, when that worktree was the main
 checkout, the project's AFTER_LAND command, when its `.archon/.env` names one, runs
 there in the background logging to a file the output names (fac-mre8.39, fac-as77.75);
@@ -205,8 +230,10 @@ take: no uncommitted or untracked file and no commit origin does not have, read
 by a short script with no model call. Finding any, it keeps the worktree, still
 closes the Epic and its tab, names in its last line which worktree it kept and
 what it holds so a person or a Manager can look before removing it, and still
-tells the GM the work reached main where the landing is on main, because the work
-reached main either way (fac-as77.71.2, fac-as77.77). Every step after the landing —
+leaves the GM its work-reached-main line where the landing is on main, because the
+work reached main either way. That line goes in `gm.accumulated` while
+`GM_REACHING_MAIN` is on and in the kept store while it is off (fac-as77.71.2,
+fac-as77.77, fac-as77.125.2). Every step after the landing —
 marking the approval used, the develop label, closing or commenting the Epic, closing
 the tab, removing the worktree and telling the GM — runs even when an earlier one
 fails; the command's last line names the landing's reason, the outcome and each failed
@@ -226,8 +253,8 @@ landing closes nothing and leaves the Epic open, as it left everything else stan
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
 (those carrying `carried-on-develop`); it refuses without that approval and on a project
 with no develop, and one approval promotes once, the way an Epic approval lands once. A
-promotion that happened leaves the same one-line accumulated event for the GM, naming the
-Epics it carried (fac-as77.31.5). A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
+promotion that happened leaves the same one-line event where the reaching-main setting
+sends it, naming the Epics it carried (fac-as77.31.5, fac-as77.125.2). A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
 words, as every Ask's answer is.
 
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
@@ -342,14 +369,26 @@ inside the budget and leaves the rest for the next — instead of running past
 pi-herdr-ding's 2-second kill on the arrival turn and sounding without ever reading
 presence (fac-as77.37.4).
 
+Stopping `factory asks`, this command or the quiet check above with SIGTERM, SIGINT
+or SIGHUP ends every read it has running — the quiet check's Bead and gate reads run in
+two threads — asks each read to end first and kills one that has not within a second,
+then exits with 128 plus the signal's number, so no bd is left queued on a project's
+lock behind the stopped command; only reads are ended this way, never a bd write
+(fac-as77.141). SIGKILL cannot be caught: the quiet check's caller, pi-herdr-ding,
+already kills the whole process group.
+
 `factory out-of-work --project <repo>` is machinery for the check at the end of each
 Project Manager turn, which project-manager/out-of-work.ts runs: it reads the project's
 Beads the way the status check does — any Bead in progress is work building, and
 `bd ready --exclude-type=spike,epic` is work ready to start — and when neither exists it
-leaves one real-time line in the GM's Notice file through bin/tell-pm, naming the project.
-It writes the project's folder in gm.out-of-work beside the GM's Notice file once that
-line is sent, and sends nothing while the mark stands; a check that finds work again
-takes the mark away, so the next run-out sends again: once per run-out, not every turn.
+leaves one real-time line in the GM's Notice file through bin/tell-pm, naming the project,
+and one dated copy of the same line in the kept-for-catch-up store beside that file
+(gm.kept), so a later catch-up lists the run-out the waking line had the GM dispatch on.
+It writes the project's folder in gm.out-of-work beside the GM's Notice file once the
+waking line is left, before it tries to keep the copy, and sends neither while the mark
+stands; a check that finds work again takes the mark away, so the next run-out sends
+both again: once per run-out, not every turn. A kept line tell-pm cannot write warns
+and ends well, never repeating the waking line already delivered.
 A read bd cannot answer completely sends nothing, changes no mark and ends nonzero,
 because a check that cannot see the state must not claim a project ran out of work on
 a guess (fac-as77.31.6). Pointed at a folder with no Beads it prints nothing and ends
@@ -357,11 +396,14 @@ well, making no bd call: a folder outside any project has no ready or building w
 so the per-turn check stays silent there (fac-as77.78).
 
 `factory stuck "<what the project waits on>"` runs in the project's folder and leaves one
-real-time line in the GM's Notice file naming the project and what it waits on. Sending
-it is the Project Manager's judgment — a sign-in only the person can do, the other Mac,
-another project's release — so no script decides it and the command only carries the
-line: it ends nonzero and tells the GM nothing when tell-pm cannot leave the line, so
-the Project Manager sees the block still waits to be sent (fac-as77.31.6).
+line naming the project and what it waits on where the stuck setting (GM_STUCK in the
+Profile, off when the key is absent) sends it: on, a real-time line in the GM's Notice
+file, as today; off, the kept-for-catch-up store beside that file, waking nothing until
+the person asks to be caught up (fac-as77.125.1). Sending it is the Project Manager's
+judgment — a sign-in only the person can do, the other Mac, another project's release —
+so no script decides it and the command only carries the line: it ends nonzero and
+claims neither telling nor keeping when tell-pm cannot leave or keep the line, so the
+Project Manager sees the block still waits to be sent (fac-as77.31.6).
 `factory gm-send "<line>" [files or folders...]` sends one line, and any files or folders
 named after it, to the other Mac's GM (fac-as77.48.1; files in fac-as77.48.2): the two-
 computer link of fac-as77.48, beside the single-Mac Factory above, which needs no peer and
@@ -398,6 +440,7 @@ import pwd
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -688,6 +731,17 @@ REQUIRED_FIELDS = tuple(field for field in PREFIXES if field != "asking_pane")
 # (fac-as77.37.4).
 QUIET_READ_BUDGET_SECONDS = 1.2
 QUIET_HARD_DEADLINE_SECONDS = 1.65
+# How long one lookup of what waits on the person may run, in `factory asks`: one
+# read (a bd read or an Archon read) gets at most ASK_READ_TIMEOUT_SECONDS, and the
+# whole command gets at most ASK_PROJECT_TIMEOUT_SECONDS naming one project or
+# ASK_TIMEOUT_SECONDS over every project, so a busy database can never hold the
+# command — or the bd reads queued behind it — without end (fac-as77.141). The
+# environment can shorten each of them for tests, as the quiet deadlines above
+# allow, through FACTORY_ASKS_READ_TIMEOUT_SECONDS, FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS
+# and FACTORY_ASKS_TIMEOUT_SECONDS.
+ASK_READ_TIMEOUT_SECONDS = 120
+ASK_PROJECT_TIMEOUT_SECONDS = 120
+ASK_TIMEOUT_SECONDS = 300
 
 
 def _deadline_seconds_from_env(environment_name, default_seconds):
@@ -754,7 +808,189 @@ class ReadBudget:
         return True, self.hard_deadline
 
 
-def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None):
+class AskReadLimits:
+    """One `factory asks` command's time bounds: one read's limit and the whole command's.
+
+    A read gets at most the smaller of the two limits left: its own share and the
+    seconds left before the whole command's deadline, so both bounds hold at once
+    however long the reads before it took. A read cut off at either limit is
+    remembered in `cut_off` until the caller starts the next project with
+    `begin_project`, so the caller can stop starting that project's remaining reads
+    and report its list as incomplete — never as nothing waiting (fac-as77.141).
+    """
+
+    def __init__(self, whole_seconds, per_read_seconds):
+        self._deadline = time.monotonic() + whole_seconds
+        self._per_read_seconds = per_read_seconds
+        self.cut_off = False
+
+    def begin_project(self):
+        """Clears the cut-off mark for the next project the command reads."""
+        self.cut_off = False
+
+    def note_cutoff(self):
+        """Remembers that a read was cut off at one of the limits."""
+        self.cut_off = True
+
+    def timeout(self):
+        """The seconds the next read may run, or None when the whole command's limit is spent."""
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            self.cut_off = True
+            return None
+        return min(self._per_read_seconds, remaining)
+
+
+# Every bounded read currently running, registered where the read starts, so a
+# command stopped by SIGTERM, SIGINT or SIGHUP ends its reads — in whichever
+# threads they run — instead of leaving a bd queued on the lock behind it
+# (fac-as77.141). A write never registers: `bd_write` and the other write callers
+# pass track=False, and only a read is ever ended this way.
+_RUNNING_READS = set()
+_RUNNING_READS_LOCK = threading.Lock()
+# Set the moment a stop signal arrives. A thread starting a read after that
+# moment starts none, the handler that set it ends the reads running then,
+# and a handler re-entered by a second signal returns at once instead of
+# acting twice. `_STOPPING_SIGNUM` holds the first signal's number, which the
+# thread finishing the stop exits with.
+_STOPPING = threading.Event()
+_STOPPING_SIGNUM = 0
+
+
+def _spawn(command, cwd):
+    """Starts one read or write with its output captured as text."""
+    return subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _launch_read(command, cwd):
+    """Starts one bounded read and registers it, as one step a stop signal cannot break into.
+
+    Checking the stopping flag, spawning the read and registering it happen
+    here, under `_RUNNING_READS_LOCK`, and the steps after the lock — checking
+    the flag again and finishing the stop if it was set meanwhile — are what
+    make that one step whole. While this thread holds the lock, a stop signal
+    interrupts the main thread, but the handler only sets the flag and steps
+    aside: taking the lock there would wait on a lock the interrupted thread
+    itself holds, so the handler never blocks on it. This thread, once its
+    read is registered and the lock released, sees the flag and finishes the
+    stop the handler deferred: every running read ended, then the command
+    exits. A signal arriving before the step is taken likewise ends the
+    command from here, starting no read. The handler's own snapshot therefore
+    never falls inside the step: it is taken either before the flag check,
+    with no read started, or after the registration, with this read in it.
+    Returns the process. When a stop signal had already arrived it starts none
+    and never returns, because finishing the stop exits the command.
+    """
+    with _RUNNING_READS_LOCK:
+        process = None
+        if not _STOPPING.is_set():
+            process = _spawn(command, cwd)
+            _RUNNING_READS.add(process)
+    if _STOPPING.is_set():
+        _finish_stop()
+    return process
+
+
+def _unregister_running_read(process):
+    """Drops a finished read from the running reads.
+
+    A stop signal that arrived while this thread held the lock for the
+    discard set the flag and stepped aside, so this thread finishes that stop
+    here, after releasing the lock, as `_launch_read` does after a start.
+    """
+    with _RUNNING_READS_LOCK:
+        _RUNNING_READS.discard(process)
+    if _STOPPING.is_set():
+        _finish_stop()
+
+
+def _finish_stop():
+    """Ends every running read, then exits with 128 plus the stop signal's number.
+
+    Called by the signal handler when the lock is free, and otherwise by the
+    thread the handler left the stop to: one that has just started or
+    unregistered a read under the lock and found the stopping flag set once it
+    let go. The reads are copied under the lock, which waits for a read another
+    thread is still starting, so that one is ended too.
+    """
+    with _RUNNING_READS_LOCK:
+        running = list(_RUNNING_READS)
+    _end_running_reads(running)
+    os._exit(128 + _STOPPING_SIGNUM)
+
+
+def _still_running_after_a_second(running):
+    """The reads in `running` that have not ended after waiting up to a second for them."""
+    # Bounded by iteration, not by the monotonic clock: a caller that has replaced
+    # this module's clock (the quiet tests' step clock) must not spin here forever.
+    for _ in range(100):
+        running = [process for process in running if process.poll() is None]
+        if not running:
+            break
+        time.sleep(0.01)
+    return running
+
+
+def _end_running_reads(running):
+    """Asks every read in `running` to end, and kills one that has not ended within a second."""
+    for process in running:
+        try:
+            process.terminate()
+        except (OSError, ValueError):
+            pass
+    stubborn = _still_running_after_a_second(running)
+    for process in stubborn:
+        try:
+            process.kill()
+        except (OSError, ValueError):
+            pass
+    _still_running_after_a_second(stubborn)
+
+
+def _stop_reads_on_signal(signum, _frame):
+    """Ends every running read, then exits with 128 plus the signal's number.
+
+    Sets the stopping flag first, so no thread starts another read from that
+    moment. It then finishes the stop only if it can take the lock at once:
+    a thread starting a read holds that lock across the spawn and the
+    registration, and — when the signal interrupts the main thread in the
+    middle of that step — the lock is held by this very thread, so waiting
+    for it here would deadlock against itself. When the lock is held the
+    handler steps aside and returns; the thread holding the lock finishes
+    the stop once it lets go (`_launch_read`, `_unregister_running_read`),
+    with the new read already registered and ended with the rest. Signals
+    are never blocked around a spawn, so no child inherits a blocked mask.
+    """
+    global _STOPPING_SIGNUM
+    if _STOPPING.is_set():
+        return
+    _STOPPING_SIGNUM = signum
+    _STOPPING.set()
+    if not _RUNNING_READS_LOCK.acquire(blocking=False):
+        return
+    _RUNNING_READS_LOCK.release()
+    _finish_stop()
+
+
+def stop_reads_when_signalled():
+    """Makes SIGTERM, SIGINT and SIGHUP end this command's running reads first.
+
+    Installed by the commands that look up what waits on the person — `factory
+    asks`, `factory out-of-work` and the quiet check, whose reads run in threads —
+    so stopping the command leaves no bd behind it (fac-as77.141). The handlers
+    stay installed for the life of the process: each of these commands is the
+    process, and a caller that loads this module without running one installs
+    nothing. Outside the main thread there is no handler to install, and reads
+    keep the limits they already had.
+    """
+    try:
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(signum, _stop_reads_on_signal)
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None, track=True):
     """Runs one external read, cut off at a hard deadline, or None when it does not answer.
 
     The one timeout plumbing every bounded read shares — a bd read, an Archon read, a
@@ -763,30 +999,51 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None):
     answers None, a read that could not answer, instead of carrying its caller past
     pi-herdr-ding's 2-second kill (fac-as77.37.4). With no hard deadline, the read runs
     under `default_timeout` instead, and `default_timeout` is ignored when a hard
-    deadline is given. An OSError propagates: the caller words its own refusal for the
+    deadline is given; `limits` (`factory asks`'s AskReadLimits), when given, decides
+    alone: the read runs under the smaller of its one-read and whole-command shares, and a cut-off read
+    marks the limits, as a spent whole-command limit does without starting a read.
+    A read cut off at its timeout is killed and waited for, so no bd is left running
+    behind it. While it runs it is registered, unless track=False, where
+    `stop_reads_when_signalled` can end it: only reads register, never a bd write
+    (fac-as77.141). An OSError propagates: the caller words its own refusal for the
     command it ran.
     """
-    if hard_deadline is not None:
+    if limits is not None:
+        timeout = limits.timeout()
+        if timeout is None:
+            return None
+    elif hard_deadline is not None:
         timeout = hard_deadline - time.monotonic()
         if timeout <= 0:
             return None
     else:
         timeout = default_timeout
+    process = _launch_read(command, cwd) if track else _spawn(command, cwd)
     try:
-        return subprocess.run(
-            command, cwd=cwd, capture_output=True, text=True, timeout=timeout
-        )
+        stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        if limits is not None:
+            limits.note_cutoff()
+        process.kill()
+        try:
+            process.communicate()
+        except Exception:
+            pass
         return None
+    finally:
+        if track:
+            _unregister_running_read(process)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
-def run_bd(*args, timeout=None):
+def run_bd(*args, timeout=None, limits=None, track=True):
     """Runs the Beads CLI in the current folder and hands back what it answered.
 
     A read cut off at its timeout hands back a failure with nothing answered, the same
     shape as a refusal, so callers that read JSON report a bd that could not answer.
+    A write passes track=False, so a signal stopping the command ends only its reads.
     """
-    result = run_bounded(["bd", *args], default_timeout=timeout)
+    result = run_bounded(["bd", *args], default_timeout=timeout, limits=limits, track=track)
     if result is None:
         return subprocess.CompletedProcess(["bd", *args], 1, "", "")
     return result
@@ -798,13 +1055,13 @@ def bd_write(bead, *args):
     bd refuses a mistyped Bead id or a folder with no Beads; that is an ordinary refusal,
     not a crash, so the command ends with a factory: line naming the Bead.
     """
-    result = run_bd(*args)
+    result = run_bd(*args, track=False)
     if result.returncode != 0:
         sys.stderr.write(result.stderr)
         sys.exit(f"factory: could not write to {bead}: bd {' '.join(args[:2])} failed")
 
 
-def bd_json(*args, hard_deadline=None):
+def bd_json(*args, hard_deadline=None, limits=None):
     """Runs the Beads CLI and reads its JSON, or None when it could not answer.
 
     bd may refuse, or print something other than its JSON on stdout (a warning, say). Both
@@ -812,7 +1069,7 @@ def bd_json(*args, hard_deadline=None):
     `hard_deadline` already passed answers None without starting the read, and a read the
     hard deadline cuts off is None too (fac-as77.37.4).
     """
-    result = run_bounded(["bd", *args], hard_deadline=hard_deadline)
+    result = run_bounded(["bd", *args], hard_deadline=hard_deadline, limits=limits)
     if result is None:
         return None
     if result.returncode != 0:
@@ -824,7 +1081,7 @@ def bd_json(*args, hard_deadline=None):
         return None
 
 
-def archon_json(repo, *args, hard_deadline=None):
+def archon_json(repo, *args, hard_deadline=None, limits=None):
     """Runs the Archon CLI in the project's folder and reads its JSON, or None.
 
     Archon answers `workflow attention <run-id>` with ok false when the id names no Run,
@@ -834,7 +1091,7 @@ def archon_json(repo, *args, hard_deadline=None):
     cuts off is None too (fac-as77.37.4).
     """
     try:
-        result = run_bounded(["archon", *args], hard_deadline=hard_deadline, cwd=repo)
+        result = run_bounded(["archon", *args], hard_deadline=hard_deadline, cwd=repo, limits=limits)
     except OSError as error:
         sys.stderr.write(f"factory: could not run archon: {error}\n")
         return None
@@ -848,42 +1105,54 @@ def archon_json(repo, *args, hard_deadline=None):
         return None
 
 
-def archon_list(repo, key, *args, hard_deadline=None):
+def archon_list(repo, key, *args, hard_deadline=None, limits=None):
     """The list one Archon read answered with, or None when it could not answer.
 
     Archon puts its lists inside an object, the attention queue's waits under `items` and
     the Runs under `runs`, so the caller names the key. A read that failed, or that answered
     another shape, is None: a caller may treat it as no answer, never as an empty list.
     """
-    answer = archon_json(repo, *args, hard_deadline=hard_deadline)
+    answer = archon_json(repo, *args, hard_deadline=hard_deadline, limits=limits)
     listed = answer.get(key) if isinstance(answer, dict) else None
     return listed if isinstance(listed, list) else None
 
 
-def run_details(repo, run, hard_deadline=None):
-    """The Bead a Run's message names and the pane that started it, or (None, None).
+def run_details(repo, run, hard_deadline=None, limits=None):
+    """The Bead a Run's message names, the pane that started it, and whether Archon answered.
 
     A Project Manager starts a Run with "<pane> · <bead id>", and bin/bead owns reading
     the Bead from that message, so this asks it for the Bead and reads the pane heading
-    the message itself, in the one Archon read both come from.
+    the message itself, in the one Archon read both come from. The third answer is False
+    only when Archon could not answer for the Run at all: a Run Archon answered for whose
+    message names no Bead answers (None, None, True), so a caller listing open questions
+    can tell a failed read from a gate with no Bead to name. Under `--json` Archon refuses
+    a Run it cannot answer for with an object whose `ok` is false and whose `error` names
+    why, exiting nonzero, and `archon_json` passes that object through as the answer: it is
+    Archon not answering, whatever the error says. A successful `workflow get` carries no
+    `ok` key, so the check below is for `ok` being false, not for it being absent. A gate
+    naming no Run has nothing to ask Archon, so it answers (None, None, True) too.
     """
-    run_row = archon_json(repo, "workflow", "get", run, "--json", hard_deadline=hard_deadline)
-    message = run_row.get("user_message", "") if isinstance(run_row, dict) else ""
+    if not run:
+        return None, None, True
+    run_row = archon_json(repo, "workflow", "get", run, "--json", hard_deadline=hard_deadline, limits=limits)
+    if not isinstance(run_row, dict) or run_row.get("ok") is False:
+        return None, None, False
+    message = run_row.get("user_message", "")
     if not message:
-        return None, None
+        return None, None, True
     try:
         result = run_bounded(
-            [os.path.join(BIN, "bead"), "--id", message], hard_deadline=hard_deadline
+            [os.path.join(BIN, "bead"), "--id", message], hard_deadline=hard_deadline, limits=limits
         )
     except OSError:
-        return None, None
+        return None, None, True
     if result is None:
-        return None, None
+        return None, None, True
     bead = result.stdout.strip()
     if result.returncode != 0 or not bead:
-        return None, None
+        return None, None, True
     pane = message.split(" · ", 1)[0].strip() if " · " in message else ""
-    return bead, (pane if pane and pane != bead else None)
+    return bead, (pane if pane and pane != bead else None), True
 
 
 def local_date(stamp):
@@ -955,19 +1224,43 @@ def ask_comment(record):
     return "\n".join(lines)
 
 
-def tell_gm(line, accumulated=False):
+def gm_kind_on(key, missing_on=False):
+    """Whether one governed kind of GM news takes today's live route while it is on.
+
+    Each kind has its own Profile key holding yes while the kind is on: GM_NEW_QUESTION,
+    GM_STUCK, GM_REACHING_MAIN and GM_PM_REQUEST (fac-as77.125.1). A key present with any
+    other value is off. A key absent or empty takes the kind's shipped default -- off for
+    the first three, on for requests between Project Managers -- so a Profile predating
+    these keys behaves as shipped with no edit. The one reader every governed kind reads
+    through, so the kinds cannot drift apart on what the line says.
+    """
+    value = file_value(PROFILE, key)
+    if value is None or value.strip() == "":
+        return missing_on
+    return value.strip() == "yes"
+
+
+def tell_gm(line, where="notice"):
     """Leaves one dated line for the GM through bin/tell-pm, or says why not.
 
     The line goes with --known, the pane name its caller derived rather than typed by
     hand, like every other Notice this command leaves: tell-pm dates it and flattens
-    it to the one line the Notice reader delivers. With accumulated, the line goes to
-    the GM's second file instead (gm.accumulated, fac-as77.31.5), never to its Notice
-    file, so no Notice reader delivers it and the GM is handed it when the person next
-    sends it a message. True when the line is left; on failure tell-pm's own words are
-    passed on and False comes back, so each caller decides what the failure means for
-    the work it already did (fac-as77.31.6).
+    it to the one line the Notice reader delivers. Where the line goes is the one
+    choice a caller makes: "notice" leaves it in the GM's Notice file; "accumulated"
+    leaves it in the GM's second file instead (gm.accumulated, fac-as77.31.5), never
+    in its Notice file, so no Notice reader delivers it and the GM is handed it when
+    the person next sends it a message; "kept" leaves it in the kept-for-catch-up
+    store instead (gm.kept, beside both files, fac-as77.125.1), where no Notice
+    reader delivers it and no ordinary message hands it over, so it wakes nothing
+    and waits only for the person's catch-up ask. True when the line is left; on
+    failure tell-pm's own words are passed on and False comes back, so each caller
+    decides what the failure means for the work it already did (fac-as77.31.6).
     """
-    flags = ["--known", "--accumulated"] if accumulated else ["--known"]
+    flags = {
+        "notice": ["--known"],
+        "accumulated": ["--known", "--accumulated"],
+        "kept": ["--known", "--kept"],
+    }[where]
     told = subprocess.run(
         [os.path.join(BIN, "tell-pm"), *flags, "gm", line], capture_output=True, text=True
     )
@@ -977,46 +1270,89 @@ def tell_gm(line, accumulated=False):
     return True
 
 
-def tell_gm_of_new_ask(record):
-    """Leaves the one-line real-time event for a new Ask in the GM's Notice file.
+def keep_gm_line_for_catchup(line):
+    """Keeps one dated line for the GM in the kept-for-catch-up store (gm.kept).
 
-    The line goes through bin/tell-pm with --known, the pane name its caller derived
-    rather than typed by hand, like every other Notice this command leaves: tell-pm dates
+    The writer every governed kind shares while its setting is off (fac-as77.125.1),
+    and the one `factory out-of-work` uses for its copy of a waking line
+    (fac-as77.125.8): the line goes through bin/tell-pm with --known and --kept, so
+    tell-pm dates it and flattens it to one line beside the GM's Notice file, where
+    no Notice reader delivers it and no ordinary message hands it over. True when
+    the line is kept; on failure
+    tell-pm's own words are passed on and False comes back, so each caller decides what
+    the failure means for the work it already did.
+    """
+    return tell_gm(line, where="kept")
+
+
+def tell_gm_of_new_ask(record):
+    """Leaves the one-line new-question event where its setting sends it.
+
+    While GM_NEW_QUESTION is on, the line goes through bin/tell-pm with --known into the
+    GM's Notice file, the way every other Notice this command leaves does: tell-pm dates
     it and flattens a question over several lines to the one line the Notice reader
-    delivers. It runs only after the Ask is recorded, so a failure here is a warning,
-    never the command's failure: `factory ask` ends well and still prints that the
-    question must be shown in full in the pane, so a Manager seeing the warning never
-    retries into a duplicate Ask. The GM still meets the question on a fresh read of
-    the board when the person next talks to it.
+    delivers between the person's messages to the GM. While it is off -- its shipped
+    default, key absent included -- the same line is kept for the catch-up instead and
+    wakes nothing (fac-as77.125.1). Either way it runs only after the Ask is recorded,
+    so a failure here is a warning, never the command's failure: `factory ask` ends well
+    and still prints that the question must be shown in full in the pane, so a Manager
+    seeing the warning never retries into a duplicate Ask. The GM still meets the
+    question on a fresh read of the board when the person next talks to it. True only
+    when the line was kept for the catch-up, so `factory ask` can say so in its success
+    words as `factory stuck` does while its setting is off (fac-as77.125.10); False
+    when the line was left in the GM's Notice file, or could not be left or kept.
     """
     notice = (
         f"New question waiting on the person in {record['project']} "
         f"({record['bead']}, {record['kind']}): {record['question']}"
     )
-    if not tell_gm(notice):
-        sys.stderr.write(
-            f"factory: warning: {record['bead']} is now an Ask waiting on the Human, but "
-            "bin/tell-pm could not tell gm, so the GM has not heard of it yet\n"
+    if gm_kind_on("GM_NEW_QUESTION"):
+        left = tell_gm(notice)
+        failure = "bin/tell-pm could not tell gm, so the GM has not heard of it yet"
+        kept = False
+    else:
+        left = keep_gm_line_for_catchup(notice)
+        failure = (
+            "bin/tell-pm could not keep the line for the catch-up, so the line has not been kept yet"
         )
+        kept = left
+    if not left:
+        sys.stderr.write(
+            f"factory: warning: {record['bead']} is now an Ask waiting on the Human, but {failure}\n"
+        )
+    return kept
 
 
 def tell_gm_of_work_reaching_main(line):
-    """Leaves one accumulated line for the GM saying work reached main in a project.
+    """Leaves one line for the GM saying work reached main in a project, where its setting sends it.
 
-    The line goes through bin/tell-pm with --known and --accumulated, so it is dated and
-    kept in the GM's second file beside its Notice file (gm.accumulated), never in the
-    Notice file itself: no Notice reader delivers it, and the GM is handed it when the
-    person next sends it a message (fac-as77.31.5). It runs only after the landing
-    happened, so a failure here is a warning, never the landing command's failure: the
-    work is already on main, and failing would invite a retry on an approval already spent.
-    True when the line was left, False when it was not, so a caller in `factory land` can
-    name telling the GM among the steps it left for the Manager that started the review (fac-as77.77).
+    While GM_REACHING_MAIN is on, the line goes through bin/tell-pm with --known and
+    --accumulated, so it is dated and kept in the GM's second file beside its Notice file
+    (gm.accumulated), never in the Notice file itself: no Notice reader delivers it, and
+    the GM is handed it when the person next sends it a message, exactly as today
+    (fac-as77.31.5). While it is off -- its shipped default, key absent included -- the
+    same line is kept for the catch-up instead (gm.kept, beside both files), where no
+    ordinary message hands it over, so it waits only for the person's catch-up ask
+    (fac-as77.125.2). Either way it runs only after the landing happened, so a failure
+    here is a warning, never the landing command's failure: the work is already on main,
+    and failing would invite a retry on an approval already spent. True when the line
+    was left or kept, False when it was not, so a caller in `factory land` can name
+    telling the GM among the steps it left for the Manager that started the review
+    (fac-as77.77).
     """
-    if not tell_gm(line, accumulated=True):
-        sys.stderr.write(
-            f"factory: warning: {line} but bin/tell-pm could not keep the copy for gm, "
-            "so the GM has not heard of it yet\n"
+    if gm_kind_on("GM_REACHING_MAIN"):
+        left = tell_gm(line, where="accumulated")
+        failure = (
+            "bin/tell-pm could not keep the copy for gm, "
+            "so the GM has not heard of it yet"
         )
+    else:
+        left = keep_gm_line_for_catchup(line)
+        failure = (
+            "bin/tell-pm could not keep the line for the catch-up, so the line has not been kept yet"
+        )
+    if not left:
+        sys.stderr.write(f"factory: warning: {line} but {failure}\n")
         return False
     return True
 
@@ -1212,10 +1548,16 @@ def ask(argv):
         # A fresh landing Ask starts unused: whatever an earlier approval landed is
         # history, and this Ask's answer must be asked for again (fac-as77.1.5).
         bd_write(bead, "label", "remove", bead, LANDING_USED)
-    # The GM hears of the new question at once, between the person's messages to it.
-    tell_gm_of_new_ask(record)
+    # Where GM_NEW_QUESTION sends the line is that function's call: the GM's Notice file
+    # while on, so it hears of the new question between the person's messages to it, and
+    # gm.kept, the kept-for-catch-up store, while off, its shipped default.
+    kept_for_catchup = tell_gm_of_new_ask(record)
     # The pane is the only way the Human sees this Ask in full, and the line says so plainly.
+    # A line kept for the catch-up says so here too, for a gate's question and every
+    # other kind alike, the way factory stuck's words do (fac-as77.125.10).
     delivery = "show the question in full in the pane."
+    if kept_for_catchup:
+        delivery += " The line was kept for the catch-up."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
         # `factory asks` read a second, stale copy of the same gate.
@@ -1345,15 +1687,25 @@ def checkout_for_pane(repos, pane):
     return None
 
 
-def project_asks(repo):
+def project_asks(repo, open_only=False, limits=None):
     """One project's Asks, open ones first and then answered ones, read from its Beads.
 
     A Beads it cannot read is reported on stderr and skipped, so one broken project never
     hides the rest. A Bead carrying both labels is listed once, as open: the open label is
-    the one that still waits on the Human.
+    the one that still waits on the Human. With `open_only` the answered label is never
+    read at all — no labelled read and no comments read for an Ask the caller would only
+    filter away — and no open Ask is checked for a GM-marked answer after it, a second
+    comments read per Ask: recording an answer writes its comment and then swaps the
+    label to answered in the same step, so an Ask still carrying the open label never
+    carries one to show. Under `limits`, every read runs under them and no further
+    read starts once one is cut off, so the Asks read so far are the whole answer
+    this project gives. Answers the Asks and whether a read an open question depends
+    on could not be read — the waiting label, or one open question's comments — which a
+    caller naming this one project reports as a failure. A failed comments read of an
+    answered question is reported but answers False: no open question depends on it.
     """
     if not os.path.isdir(repo):
-        return []
+        return [], False
     project = project_name(repo)
     # An Ask with no recorded asker is the project's Project Manager's, the way every Ask was
     # before asking panes were recorded, so the list names that pane for it (fac-as77.1.1).
@@ -1361,21 +1713,33 @@ def project_asks(repo):
     found = []
     seen = set()
     skipped = False
-    for status, label in (("open", LABEL), ("answered", ANSWERED)):
-        listed = labelled_beads(repo, label)
+    open_read_unreadable = False
+    labels = [("open", LABEL)]
+    if not open_only:
+        labels.append(("answered", ANSWERED))
+    for status, label in labels:
+        if limits is not None and limits.cut_off:
+            break
+        listed = labelled_beads(repo, label, limits=limits)
         if listed is None:
             # Both label queries read the same database, so they fail together: report once.
+            if label == LABEL:
+                open_read_unreadable = True
             if not skipped:
                 print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
                 skipped = True
             continue
         for bead in listed:
+            if limits is not None and limits.cut_off:
+                break
             if bead["id"] in seen:
                 continue
             seen.add(bead["id"])
-            fields, readable, index = latest_ask_fields(repo, bead["id"])
+            fields, readable, index = latest_ask_fields(repo, bead["id"], limits=limits)
             if not readable:
                 print(f"factory: skipped {project} {bead['id']}: bd could not read its comments", file=sys.stderr)
+                if status == "open":
+                    open_read_unreadable = True
                 continue
             if fields:
                 entry = {
@@ -1391,15 +1755,16 @@ def project_asks(repo):
                 # A GM-marked answer after the Ask shows the Ask as the GM's,
                 # on its standing grant, in both forms of the list; the
                 # person's own answer carries neither field (fac-as77.31.7).
-                if index is not None:
-                    comments = bd_json("-C", repo, "comments", bead["id"], "--json")
+                # An open-only read holds no answered Ask to show it on (above).
+                if index is not None and not open_only and not (limits is not None and limits.cut_off):
+                    comments = bd_json("-C", repo, "comments", bead["id"], "--json", limits=limits)
                     if isinstance(comments, list):
                         grant = gm_grant_of_answers(comments[index + 1 :])
                         if grant:
                             entry["answered_by"] = "gm"
                             entry["grant"] = grant
                 found.append(entry)
-    return found
+    return found, open_read_unreadable
 
 
 def is_human_gate(item):
@@ -1424,7 +1789,7 @@ def attention_run(item):
     return item.get("runId")
 
 
-def demo_link(repo, run):
+def demo_link(repo, run, limits=None):
     """The private link to a gate's video, or None when the Mac names none or it is gone.
 
     The Mac's Profile names the base address and bin/demos-link owns the rule: the link is
@@ -1435,38 +1800,50 @@ def demo_link(repo, run):
     """
     demos = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_DEMOS") or FACTORY_DEMOS
     try:
-        result = subprocess.run([os.path.join(BIN, "demos-link"), run, demos], capture_output=True, text=True)
+        result = run_bounded([os.path.join(BIN, "demos-link"), run, demos], limits=limits)
     except OSError:
         # A Mac whose install predates the helper still lists its Asks, with no video link.
+        return None
+    if result is None:
         return None
     link = result.stdout.strip()
     return link if result.returncode == 0 and link else None
 
 
-def project_gates(repo):
+def project_gates(repo, limits=None):
     """One project's Human gates: the Runs its Archon queue lists paused at an approval wait.
 
     A gate lives in Archon, not on a Bead, so it is listed while the Run is in the queue and
     gone once the Run is answered; the Bead's dated comment is only the record. The Run's id
     is how `factory answer` names the gate, and its Bead is the one the Run's message names.
     A queue or a Run Archon cannot answer for is reported and skipped, so one broken project
-    never hides the rest.
+    never hides the rest. Answers the gates and whether Archon's queue could not be read
+    or Archon could not answer for a gate's Run, which a caller naming this one project
+    reports as a failure beside the Asks it did read. A paused Run Archon answered for
+    whose message names no Bead is not a failed read and answers False here: it keeps its
+    skipped line, because failing every lookup while such a Run waits would hide every
+    other question behind it (fac-as77.141.6).
     """
     if not os.path.isdir(repo):
-        return []
+        return [], False
     project = project_name(repo)
     # The project's Project Manager, read once for the gates naming no pane of their own.
     manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
-    queue = archon_list(repo, "items", "workflow", "attention", "--json")
+    queue = archon_list(repo, "items", "workflow", "attention", "--json", limits=limits)
     if queue is None:
         print(f"factory: skipped {project} gates: archon could not read its attention queue", file=sys.stderr)
-        return []
+        return [], True
     found = []
+    gates_unreadable = False
     for item in queue:
+        if limits is not None and limits.cut_off:
+            break
         if not is_human_gate(item):
             continue
         run = attention_run(item)
-        bead, started_pane = run_details(repo, run) if run else (None, None)
+        bead, started_pane, archon_answered = run_details(repo, run, limits=limits)
+        if not archon_answered:
+            gates_unreadable = True
         if not bead:
             print(f"factory: skipped {project} gate {run}: its Bead could not be read", file=sys.stderr)
             continue
@@ -1485,11 +1862,11 @@ def project_gates(repo):
         }
         # The video is the one thing a gate's Ask adds beyond a question: the Human judges
         # taste and fit from it, and a link lets any screen that shows text play it.
-        video = demo_link(repo, run)
+        video = demo_link(repo, run, limits=limits)
         if video:
             ask["video"] = video
         found.append(ask)
-    return found
+    return found, gates_unreadable
 
 
 def asks(argv):
@@ -1514,6 +1891,21 @@ def asks(argv):
         # A folder outside any project has no Asks: print nothing and end well, so
         # the per-turn blocked-mark check stays silent there (fac-as77.78).
         return
+    # Stopping this command ends every read it has running, bd reads included, so
+    # nothing is left queued on a project's lock behind it (fac-as77.141).
+    stop_reads_when_signalled()
+    # One read gets at most the one-read limit and the whole command at most its
+    # own, shorter when one project is named; the environment can shorten either
+    # for tests. A read cut off at either limit makes the list incomplete, below.
+    whole_seconds = (
+        _deadline_seconds_from_env("FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS", ASK_PROJECT_TIMEOUT_SECONDS)
+        if wanted is not None
+        else _deadline_seconds_from_env("FACTORY_ASKS_TIMEOUT_SECONDS", ASK_TIMEOUT_SECONDS)
+    )
+    limits = AskReadLimits(
+        whole_seconds,
+        _deadline_seconds_from_env("FACTORY_ASKS_READ_TIMEOUT_SECONDS", ASK_READ_TIMEOUT_SECONDS),
+    )
     repos = listed_repos()
     if wanted is not None:
         # The projects file can list linked checkouts beside main checkouts, so a
@@ -1522,6 +1914,14 @@ def asks(argv):
         main = main_checkout(wanted)
         repos = [repo for repo in repos if same_repo(wanted, repo) or same_repo(main, repo)]
     found = []
+    # The projects a read was cut off for, named again at the end: their lists are
+    # incomplete, so the command exits nonzero after printing what it did read.
+    cut_off_projects = []
+    # Whether a read an open question depends on could not be read — a project's
+    # Beads, one open question's comments, Archon's queue of gates, or the Run behind
+    # a gate — which fails a command naming that one project, where a Mac-wide list
+    # only skips it, as it always did (fac-as77.141.6).
+    some_open_read_unreadable = False
     for reader, group in repo_groups(repos):
         if not_a_project(reader):
             # One plain sentence instead of bd's error; the other projects still list.
@@ -1532,33 +1932,48 @@ def asks(argv):
         # by bin/beads-groups' rule — and each Ask is listed under the checkout
         # whose Manager pane asked it, falling back to the main checkout (fac-uf8d.1).
         fallback = main_checkout(reader)
+        limits.begin_project()
         # A paused Run comes first: a gate holds work that is ready to land, where a
         # Bead's Ask waits on a question the Project Manager can carry on around.
-        for ask in project_gates(reader) + project_asks(reader):
+        gates, gates_unreadable = project_gates(reader, limits=limits)
+        # After a cut-off gate read, project_asks starts no read: it checks the limits first.
+        bead_asks, asks_unreadable = project_asks(reader, open_only=open_only, limits=limits)
+        some_open_read_unreadable = some_open_read_unreadable or gates_unreadable or asks_unreadable
+        if limits.cut_off:
+            cut_off_projects.append(project_name(reader))
+        for ask in gates + bead_asks:
             ask["project"] = project_name(checkout_for_pane(group, ask.get("asking_pane")) or fallback)
             found.append(ask)
     if open_only:
         found = [ask for ask in found if ask["status"] == "open"]
     if as_json:
         print(json.dumps(found, indent=2))
-        return
-    for index, ask in enumerate(found):
-        if index:
-            print()
-        heading = f"{ask['project']}  {ask['bead']}  {ask['kind']}  {ask['status']}  asked {ask['asked']}"
-        if ask.get("asking_pane"):
-            heading += f"  asked by {ask['asking_pane']}"
-        if ask.get("answered_by") == "gm":
-            heading += f"  answered by the GM on the standing grant {ask.get('grant', '')}".rstrip()
-        print(heading)
-        for line in ask["question"].split("\n"):
-            print(f"  {line}")
-        if ask.get("video"):
-            print(f"  Video: {ask['video']}")
-        print(f"  How to answer: {ask['how_to_answer']}")
+    else:
+        for index, ask in enumerate(found):
+            if index:
+                print()
+            heading = f"{ask['project']}  {ask['bead']}  {ask['kind']}  {ask['status']}  asked {ask['asked']}"
+            if ask.get("asking_pane"):
+                heading += f"  asked by {ask['asking_pane']}"
+            if ask.get("answered_by") == "gm":
+                heading += f"  answered by the GM on the standing grant {ask.get('grant', '')}".rstrip()
+            print(heading)
+            for line in ask["question"].split("\n"):
+                print(f"  {line}")
+            if ask.get("video"):
+                print(f"  Video: {ask['video']}")
+            print(f"  How to answer: {ask['how_to_answer']}")
+    # An incomplete list is a failure, never read as nothing waiting: a project cut
+    # off at a limit is named here, and a named project whose failed read an open
+    # question depends on was already named where its read was skipped. The Asks read
+    # are printed above either way, so a Mac-wide list still shows the rest.
+    for project in cut_off_projects:
+        print(f"factory: skipped {project}: its Asks could not be read within the time limit", file=sys.stderr)
+    if cut_off_projects or (wanted is not None and some_open_read_unreadable):
+        sys.exit(1)
 
 
-def labelled_beads(repo, label, hard_deadline=None):
+def labelled_beads(repo, label, hard_deadline=None, limits=None):
     """The project's Beads carrying a label, closed ones included, or None when bd could not answer.
 
     --all reads closed Beads too, so an Ask stays listed after its Bead closes: an open
@@ -1571,6 +1986,7 @@ def labelled_beads(repo, label, hard_deadline=None):
     listed = bd_json(
         "-C", repo, "list", "--all", "--label", label, "--json", "--limit", "0", "--flat", "--brief",
         hard_deadline=hard_deadline,
+        limits=limits,
     )
     return listed if isinstance(listed, list) else None
 
@@ -1755,10 +2171,11 @@ def gate_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
     complete = True
 
     def read_run(waiting, read_deadline):
-        # run_details already turns every failure it meets into (None, None), so a Run
-        # that cannot be read needs no second guard here.
+        # run_details already turns every failure it meets into a Bead of None, so a Run
+        # that cannot be read needs no second guard here, whether Archon answered for it
+        # or not: either way the gate stays unread this turn and the read is incomplete.
         key, run = waiting
-        bead, started_pane = run_details(repo, run, hard_deadline=read_deadline) if run else (None, None)
+        bead, started_pane, _answered = run_details(repo, run, hard_deadline=read_deadline)
         return key, bead, started_pane
 
     pending_at = 0
@@ -1963,6 +2380,9 @@ def quiet(argv):
     repo = os.path.realpath(os.path.expanduser(project))
     if pane is None or not has_beads_project(repo):
         return
+    # Stopping this check ends every read it has running — its Bead and gate
+    # reads run in two threads — so no bd is left queued behind it (fac-as77.141).
+    stop_reads_when_signalled()
     # Presence is read first, before any Ask read starts: pi-herdr-ding plays the sound
     # when it kills this check at 2 seconds, so a check that read presence only at the
     # end sounds while the person is away whenever its Ask reads ran over (fac-as77.37.4).
@@ -2103,14 +2523,20 @@ def out_of_work(argv):
 
     It takes the project folder as --project, with ~ and a link resolved, the way
     `factory quiet` does, and reads the project's state from there. Work found
-    clears the run-out's mark and sends nothing; no work sends one line and writes
-    the mark, unless the mark already stands, when it sends nothing. A read that
-    cannot answer ends nonzero and changes no mark, and a line tell-pm cannot
-    leave ends nonzero with no mark written, so the next turn's check tries again:
-    the caller is a Project Manager's turn-end script, which ignores the answer,
-    and a person running it by hand sees why nothing was sent (fac-as77.31.6). A folder
-    with no Beads is no project and has no work: it prints nothing, makes no bd call
-    and ends well, so the per-turn check stays silent there (fac-as77.78).
+    clears the run-out's mark and sends nothing; no work sends one waking line,
+    writes the mark, and then keeps one dated copy of it for the catch-up,
+    unless the mark already stands, when it sends neither (fac-as77.125.8).
+    The waking line goes first, so no copy waits for a run-out the GM never heard
+    of, and the mark is written as soon as that line is left: a delivered Notice is
+    never repeated in the same run-out, whatever happens to the kept copy. A read
+    that cannot answer ends nonzero and changes no mark, and a waking line tell-pm
+    cannot leave ends nonzero with no mark written, so the next turn's check tries
+    again; a kept copy tell-pm cannot write warns and ends well, the mark standing
+    so no check repeats the wake. The caller is a Project Manager's turn-end
+    script, which ignores the answer, and a person running it by hand sees why
+    nothing was sent (fac-as77.31.6). A folder with no Beads is no project and has
+    no work: it prints nothing, makes no bd call and ends well, so the per-turn
+    check stays silent there (fac-as77.78).
     """
     project = None
     while argv:
@@ -2128,6 +2554,9 @@ def out_of_work(argv):
         # A folder outside any project has no ready or building work: print nothing
         # and end well, so the per-turn check stays silent there (fac-as77.78).
         return
+    # Stopping this command ends the bd read it has running, so nothing is left
+    # queued on the project's lock behind it (fac-as77.141).
+    stop_reads_when_signalled()
     name = project_name(repo)
     is_out_of_work = project_out_of_work(repo)
     if is_out_of_work is None:
@@ -2137,29 +2566,43 @@ def out_of_work(argv):
         return
     if out_of_work_told(repo):
         return
-    if not tell_gm(f"{name} is out of work: nothing ready and nothing building"):
+    line = f"{name} is out of work: nothing ready and nothing building"
+    if not tell_gm(line):
         sys.exit(f"factory: out-of-work could not tell gm that {name} is out of work")
     mark_out_of_work_told(repo)
+    if not keep_gm_line_for_catchup(line):
+        sys.stderr.write(
+            f"factory: warning: {line} but bin/tell-pm could not keep the line "
+            "for the catch-up, so no catch-up will list this run-out\n"
+        )
 
 
 def stuck(argv):
-    """Sends the GM one stuck line for the project this command runs in.
+    """Sends one stuck line for the project this command runs in where its setting sends it.
 
     The words are what the project waits on outside itself, in the Project
     Manager's judgment, given as one quoted line the way `factory ask` takes its
     question; the rest of the words still make the one block named. The project is
-    the folder the command runs in, named the way its Asks name it. A line
-    tell-pm cannot leave ends nonzero with tell-pm's words passed on, and nothing
-    claims the GM was told, so the Project Manager can send it again
-    (fac-as77.31.6)."""
+    the folder the command runs in, named the way its Asks name it. While GM_STUCK
+    is on, the line goes to the GM's Notice file as today and the words say the GM
+    has been told; while it is off -- its shipped default, key absent included --
+    the line is kept for the catch-up instead, wakes nothing, and the words say it
+    was kept (fac-as77.125.1). A line tell-pm cannot leave or keep ends nonzero
+    with tell-pm's words passed on, and nothing claims the GM was told or the line
+    kept, so the Project Manager can send it again (fac-as77.31.6)."""
     if not argv:
         sys.exit(f"factory: stuck needs what the project waits on\n{USAGE}")
     words = " ".join(argv)
     name = project_name(os.getcwd())
     line = f"{name} is stuck: {words}"
-    if not tell_gm(line):
-        sys.exit(f"factory: stuck could not tell gm that {name} is stuck")
-    print(f"factory: {line}; the GM has been told.")
+    if gm_kind_on("GM_STUCK"):
+        if not tell_gm(line):
+            sys.exit(f"factory: stuck could not tell gm that {name} is stuck")
+        print(f"factory: {line}; the GM has been told.")
+    else:
+        if not keep_gm_line_for_catchup(line):
+            sys.exit(f"factory: stuck could not keep the line for the catch-up that {name} is stuck")
+        print(f"factory: {line}; the line was kept for the catch-up.")
 
 
 def due_moment(stamp):
@@ -2575,7 +3018,7 @@ def comment_text(comment):
     return text if isinstance(text, str) else ""
 
 
-def latest_ask_occurrence(repo, bead, hard_deadline=None):
+def latest_ask_occurrence(repo, bead, hard_deadline=None, limits=None):
     """The latest Ask as the quiet check reads it: its fields, whether bd could read
     its comments, its place among the Bead's comments and how many comments the Bead holds.
 
@@ -2591,7 +3034,7 @@ def latest_ask_occurrence(repo, bead, hard_deadline=None):
     (fac-as77.37.4). Callers that need only the fields, whether bd could read and the
     index keep `latest_ask_fields`, which drops the count.
     """
-    comments = bd_json("-C", repo, "comments", bead, "--json", hard_deadline=hard_deadline)
+    comments = bd_json("-C", repo, "comments", bead, "--json", hard_deadline=hard_deadline, limits=limits)
     if not isinstance(comments, list):
         return None, False, None, None
     for index in range(len(comments) - 1, -1, -1):
@@ -2601,7 +3044,7 @@ def latest_ask_occurrence(repo, bead, hard_deadline=None):
     return None, True, None, len(comments)
 
 
-def latest_ask_fields(repo, bead, hard_deadline=None):
+def latest_ask_fields(repo, bead, hard_deadline=None, limits=None):
     """The latest Ask on the Bead: its fields, whether bd could read its comments, and its place.
 
     The same scan as `latest_ask_occurrence` above, in the 3-value shape that predated
@@ -2611,7 +3054,7 @@ def latest_ask_fields(repo, bead, hard_deadline=None):
     fac-as77.1.1). A readable Bead carrying no Ask answers (None, True, None).
     """
     fields, readable, index, _count = latest_ask_occurrence(
-        repo, bead, hard_deadline=hard_deadline
+        repo, bead, hard_deadline=hard_deadline, limits=limits
     )
     return fields, readable, index
 
@@ -3092,7 +3535,7 @@ def answer_gate(run, words):
         command = ["workflow", REJECT, run, "--reason", reason, "--detach"]
         answer = f"rejected gate Run {run}: {reason}"
     repo = os.getcwd()
-    bead, asking_pane = run_details(repo, run)
+    bead, asking_pane, _answered = run_details(repo, run)
     if not bead:
         sys.exit(f"factory: could not read the Bead Run {run} names, so nothing was recorded")
     result = subprocess.run(["archon", *command], cwd=repo, capture_output=True, text=True)
@@ -4489,7 +4932,7 @@ def close_bead(repo, bead, reason):
     happened it is one more step left for the Manager that started the review, never a reason to stop
     the steps after it (fac-as77.77).
     """
-    done = run_bd("-C", repo, "close", bead, "--reason", reason)
+    done = run_bd("-C", repo, "close", bead, "--reason", reason, track=False)
     if done.returncode != 0:
         sys.stderr.write(done.stderr)
     return done.returncode == 0
@@ -4503,7 +4946,7 @@ def comment_bead(repo, bead, text):
     happened it is one more step left for the Manager that started the review, never a reason to stop
     the steps after it (fac-as77.77).
     """
-    done = run_bd("-C", repo, "comments", "add", bead, text)
+    done = run_bd("-C", repo, "comments", "add", bead, text, track=False)
     if done.returncode != 0:
         sys.stderr.write(done.stderr)
     return done.returncode == 0

@@ -120,7 +120,7 @@ void test("the answered Asks a closing command names as whole words are the ones
 	assert.deepEqual(named('echo "bd close fac-1"'), [], "bd close mentioned in prose gets no notice");
 });
 
-type Step = { text: string } | { bash: string };
+type Step = { text: string } | { bash: string } | { bashes: Array<string> };
 
 type Machine = {
 	dir: string;
@@ -133,6 +133,8 @@ type Machine = {
 	bdLog: string;
 	asksFile: string;
 	asksFails: boolean;
+	/** Seconds the stand-in `factory asks` sleeps before it answers, or null for none. */
+	asksSleepSeconds: number | null;
 	/** The WORKFLOW_ID exported for a Run node session, or null for a session with none. */
 	workflowId: string | null;
 	/** The pane name exported as FACTORY_PM_AGENT, or null for a session with none. */
@@ -143,6 +145,7 @@ type Machine = {
 type MachineOptions = {
 	asks?: Array<{ bead: string; kind: string; status: string }>;
 	asksFails?: boolean;
+	asksSleepSeconds?: number;
 	workflowId?: string;
 };
 
@@ -172,6 +175,7 @@ function makeMachine(steps: Array<Step>, agent: string | null = "pm-calc", optio
 			`    printf '%s\\n' "factory asks cannot be read" >&2`,
 			"    exit 1",
 			"  fi",
+			`  [ -n "$FACTORY_STUB_SLEEP" ] && sleep "$FACTORY_STUB_SLEEP"`,
 			`  cat "$FACTORY_STUB_ASKS"`,
 			"fi",
 			"exit 0",
@@ -197,6 +201,7 @@ function makeMachine(steps: Array<Step>, agent: string | null = "pm-calc", optio
 		bdLog,
 		asksFile,
 		asksFails: options.asksFails ?? false,
+		asksSleepSeconds: options.asksSleepSeconds ?? null,
 		workflowId: options.workflowId ?? null,
 		agent,
 	};
@@ -274,6 +279,7 @@ function startPi(machine: Machine) {
 		FACTORY_STUB_LOG: machine.factoryLog,
 		FACTORY_STUB_ASKS: machine.asksFile,
 		FACTORY_STUB_ASKS_FAIL: machine.asksFails ? "1" : "",
+		FACTORY_STUB_SLEEP: machine.asksSleepSeconds === null ? "" : String(machine.asksSleepSeconds),
 		BD_STUB_LOG: machine.bdLog,
 	};
 
@@ -541,6 +547,36 @@ void test("a Manager closing a Bead that still carries an answered Ask sees one 
 			"the answered list is read once, for the Manager's folder, and nothing else is run through factory",
 		);
 		assert.equal(fs.readFileSync(machine.bdLog, "utf8"), "close fac-1 --reason done\n", "only the Manager's own close ran through bd");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("two Bead closes finishing together share one Asks lookup, and both get their notice line", async () => {
+	const machine = makeMachine(
+		[{ bashes: ["bd close fac-1", "bd close fac-2"] }, { text: "closed" }],
+		"pm-calc",
+		{
+			asks: [ANSWERED_ASK, { bead: "fac-2", kind: "grilling", status: "answered" }],
+			asksSleepSeconds: 1,
+		},
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Close both Beads.");
+		const [, afterClose] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterClose);
+
+		assert.ok(seen.includes("factory acted fac-1"), `the first close got its line: ${seen}`);
+		assert.ok(seen.includes("factory acted fac-2"), `the second close got its line: ${seen}`);
+		assert.equal(
+			fs.readFileSync(machine.factoryLog, "utf8").trim().split("\n").filter(Boolean).length,
+			1,
+			"the two closes finishing together started one factory asks lookup",
+		);
 	} finally {
 		await pi.stop();
 	}

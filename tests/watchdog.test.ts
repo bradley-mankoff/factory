@@ -327,6 +327,16 @@ elif args[:1] == ["list"]:
     for i, arg in enumerate(args[:-1]):
         if arg == "--label":
             label = args[i + 1]
+    if label == "waiting-on-human" and os.environ.get("BD_ASK_SLEEP_SECONDS"):
+        import time
+        pid_path = os.environ.get("BD_ASK_SLEEP_PID_FILE", "")
+        if pid_path:
+            with open(pid_path, "a") as pid_file:
+                pid_file.write(str(os.getpid()) + "\\n")
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, 1)
+        os.dup2(devnull, 2)
+        time.sleep(float(os.environ["BD_ASK_SLEEP_SECONDS"]))
     if label:
         beads = [b for b in beads if label in (b.get("labels") or [])]
     print(json.dumps(beads))
@@ -398,6 +408,7 @@ function makeMachine() {
 	const archonLog = join(root, "archon.log");
 	const piLog = join(root, "pi.log");
 	const bdAskCommentsFile = join(root, "bd-ask-comments.json");
+	const askSleepPidFile = join(root, "bd-ask-sleep.pid");
 	const archonAttentionFile = join(root, "archon-attention.json");
 	const archonRunFile = join(root, "archon-runs.json");
 	const archonRunsFile = join(root, "archon-runs-list.json");
@@ -409,7 +420,7 @@ function makeMachine() {
 	const triageHold = join(root, "triage-hold");
 	let triageNoneSent = false;
 	let triageProbeLook = false;
-	let leakedEnv: Record<string, string> = {};
+	let passEnv: Record<string, string> = {};
 	const watchdogLog = join(home, "Library", "Logs", "factory", "watchdog.log");
 	const stampDir = join(home, ".local", "share", "factory", "watchdog");
 
@@ -540,7 +551,7 @@ function makeMachine() {
 
 	/** Clears one pass's recorded calls and log so the next pass in a test reads back its own alone. */
 	const clearPassFiles = (): void => {
-		for (const file of [herdrLog, bdLog, commentsFile, archonLog, piLog, watchdogLog]) {
+		for (const file of [herdrLog, bdLog, commentsFile, archonLog, piLog, watchdogLog, askSleepPidFile]) {
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, "");
 		}
@@ -717,6 +728,7 @@ function makeMachine() {
 			BD_BEADS_FILE: beadsFile,
 			BD_COMMENTS_FILE: commentsFile,
 			BD_ASK_COMMENTS_FILE: bdAskCommentsFile,
+			BD_ASK_SLEEP_PID_FILE: askSleepPidFile,
 			ARCHON_ATTENTION_FILE: archonAttentionFile,
 			ARCHON_RUN_FILE: archonRunFile,
 			ARCHON_RUNS_FILE: archonRunsFile,
@@ -730,7 +742,7 @@ function makeMachine() {
 			TRIAGE_TEST_PROBE_LOOK: triageProbeLook ? "1" : "",
 			FACTORY_WATCHDOG_PM_AGENT_DIR: pmAgentDir,
 			FACTORY_WATCHDOG_PI_LAUNCHER: piLauncherFile,
-			...leakedEnv,
+			...passEnv,
 		};
 	};
 
@@ -766,9 +778,9 @@ function makeMachine() {
 		ageStampFile(join(stampDir, `${pane}.triage-none-sent`), secondsAgo);
 	};
 
-	/** Sets environment a watchdog pass inherits leaking into its triage agent unless the watchdog clears it, so a test reads back what the agent's session saw. */
-	const leakTriageEnv = (values: Record<string, string>): void => {
-		leakedEnv = values;
+	/** Sets environment every later pass inherits, so a test can make one pass's `factory asks` sleep or run out its limit, or leak a Manager pane's names into the triage agent unless the watchdog clears them. */
+	const setPassEnv = (values: Record<string, string>): void => {
+		passEnv = values;
 	};
 
 	/** The Manager-pane environment the last triage session recorded seeing, or every name null when none has run. */
@@ -991,10 +1003,10 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 	return {
 		root, home, project: realProject, projectsDir: realProjectsDir, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree, emSession,
 		targetPane, setPanes, setBeads, setPaneGet, setRead, setForeground, setForegroundUnreadable, blockNotice, blockNoticeFile, addSession, seedNoticeStatus, stampRestarted, run, startRun,
-		ageTriageSeen, ageTriageNoneSent, leakTriageEnv, triageEnv, runUntilLog, holdTriage, releaseTriage, useTriageProvider, triageCalls, waitForTriageCalls, setReadUnreadable, sendNoNotice, probeForbiddenLooks, triageTools, triageRequests, finishTriage,
+		ageTriageSeen, ageTriageNoneSent, setPassEnv, triageEnv, runUntilLog, holdTriage, releaseTriage, useTriageProvider, triageCalls, waitForTriageCalls, setReadUnreadable, sendNoNotice, probeForbiddenLooks, triageTools, triageRequests, finishTriage,
 		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices, stampCancelled,
 		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun, exitedRestartPass,
-		bdCalls, setHeldNotices, setPriorityFloor, setPiLauncher, addPidRecord, faultInstances,
+		bdCalls, setHeldNotices, setPriorityFloor, setPiLauncher, addPidRecord, faultInstances, askSleepPidFile,
 		setArchonRuns, runRow, addTranscript, setRunDetail,
 		factoryProject: realFactoryProject, factoryPmPane, listFactoryProject, accumulated, shiftFaultLogBack, noticesDir,
 	};
@@ -2323,6 +2335,124 @@ void test("one pass leaves alone a dialog pane an open Ask on a closed Bead name
 	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 });
 
+void test("one pass cancels no dialog when factory asks exits nonzero after a partial list, and logs why", () => {
+	// The sleeping bd label read is cut off at factory asks' one-read limit, so the
+	// command prints what it read and exits nonzero: that partial list must never be
+	// read as no Ask waiting, or the pass would cancel a dialog the person may own.
+	const m = makeMachine();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", selectorDialog);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.setPassEnv({ BD_ASK_SLEEP_SECONDS: "30", FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1" });
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a partial Asks list cancels no dialog");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into the pane");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.match(m.log().join("\n"), /open Asks could not be read, so its dialog was left alone/, "the log says why the dialog was left alone");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+/** A guard that checks a thrown process error before the test reads its code. */
+function isProcessError(error: unknown): error is { code: string } {
+	return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string";
+}
+
+/** Whether `pid` no longer names a running process. */
+function pidGone(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+
+		return false;
+	} catch (error) {
+		return isProcessError(error) && error.code === "ESRCH";
+	}
+}
+
+void test("one pass cancels no dialog when its factory asks lookup outlasts its limit, and logs why", () => {
+	const m = makeMachine();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", selectorDialog);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.setPassEnv({ BD_ASK_SLEEP_SECONDS: "30", FACTORY_WATCHDOG_ASKS_TIMEOUT_SECONDS: "2" });
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a lookup that outlasts its limit cancels no dialog");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into the pane");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.match(m.log().join("\n"), /open Asks could not be read, so its dialog was left alone/, "the log says why the dialog was left alone");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+
+	// The lookup stopped at the watchdog's limit is SIGTERMed, not SIGKILLed, so
+	// factory asks' own handler ends the sleeping bd read it had running: no bd
+	// is left queued on the project's lock behind the stopped lookup.
+	const sleepPids = existsSync(m.askSleepPidFile)
+		? readFileSync(m.askSleepPidFile, "utf8").split("\n").filter(Boolean).map(Number)
+		: [];
+
+	assert.ok(sleepPids.length >= 1, "the sleeping bd read ran under factory asks during the pass");
+
+	const deadline = Date.now() + 2000;
+
+	while (Date.now() < deadline && !sleepPids.every(pidGone)) {
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+	}
+
+	assert.ok(sleepPids.every(pidGone), "no sleeping bd is left behind the lookup the watchdog stopped at its limit");
+});
+
+void test("one pass hands no blocked pane to triage when factory asks exits nonzero after a partial list, and logs why", () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	m.setPassEnv({ BD_ASK_SLEEP_SECONDS: "30", FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1" });
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	assert.deepEqual(m.triageCalls(), [], "missing Asks hand no pane to triage");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.match(m.log().join("\n"), /open Asks could not be read, so its blocked state was left alone/, "the log says why the pane was left alone");
+});
+
+void test("one pass hands no paused Run to triage when factory asks exits nonzero after a partial list, and logs why", () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", plainEditor);
+	m.setArchonRuns([m.runRow({ id: "run-paused-1", status: "paused", last_activity_at: isoAgo(1800) })]);
+	m.setPassEnv({ BD_ASK_SLEEP_SECONDS: "30", FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1" });
+
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	assert.deepEqual(m.triageCalls(), [], "missing Asks hand no gate to triage");
+	assert.deepEqual(m.notices("pm-factory"), [], "no Notice reaches the Factory Project Manager");
+	assert.match(m.log().join("\n"), /Run run-paused-1's open Asks could not be read, so it was left alone/, "the log says why the Run was left alone");
+});
+
 void test("one pass leaves alone and logs a dialog still showing after Escape, recording no cancellation", () => {
 	const m = makeMachine();
 	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
@@ -3088,7 +3218,7 @@ void test("look refuses factory land, factory answer and git push, and the triag
 void test("the triage start keeps --model chain/watchdog in place and resolves it from a discovered extension in the Managers pi folder, with the Manager pane environment cleared and the tool allowlist still holding exactly seven tools", async () => {
 	const m = makeMachine();
 	m.useTriageProvider();
-	m.leakTriageEnv({ HERDR_PANE_ID: "w1:p1", HERDR_ENV: "1", FACTORY_NOTICES_FILE: "/tmp/should-not-reach", PI_NOTICES_FILE: "/tmp/should-not-reach" });
+	m.setPassEnv({ HERDR_PANE_ID: "w1:p1", HERDR_ENV: "1", FACTORY_NOTICES_FILE: "/tmp/should-not-reach", PI_NOTICES_FILE: "/tmp/should-not-reach" });
 	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
 	m.setRead("w1:p1", plainEditor);
 
