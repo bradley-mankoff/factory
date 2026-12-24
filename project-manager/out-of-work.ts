@@ -4,7 +4,8 @@
  *
  * The check itself is a script, `factory out-of-work --project <folder>`, which reads
  * the project's Beads and, when nothing is ready and nothing is building, leaves the
- * GM one real-time line — once per run-out, not every turn. This extension only runs
+ * GM one real-time line and keeps a dated copy of it for the catch-up — once per
+ * run-out, not every turn (fac-as77.125.8). This extension only runs
  * it: the Project Manager's judgment is never asked, because whether work remains is
  * a fact bd reads, and a turn that ends without the check because the Manager forgot
  * would leave the GM deaf to exactly the moment it exists for.
@@ -24,11 +25,11 @@
  *
  * The call runs to the end before its handler returns, because the session is
  * settled when this fires and a check still in flight as pi idles or exits could be
- * lost; it reads two Bead lists and may leave one Notice line, so its timeout is
- * fifteen seconds against a hung bd. A failure changes nothing and breaks nothing —
- * no `factory` on PATH, a bd that cannot read the project, a GM line tell-pm cannot
- * leave: the turn has already ended, and the next turn's check reads the state
- * again and sends then if the project is still out of work.
+ * lost; it reads two Bead lists and may leave one Notice line and its kept copy, so
+ * its timeout is fifteen seconds against a hung bd. A failure changes nothing and
+ * breaks nothing — no `factory` on PATH, a bd that cannot read the project, a GM
+ * line tell-pm cannot leave: the turn has already ended, and the next turn's check
+ * reads the state again and sends then if the project is still out of work.
  */
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";

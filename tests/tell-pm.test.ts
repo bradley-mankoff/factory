@@ -135,13 +135,14 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sy
 	const noticeFile = (pane: string) => path.join(home, ".local", "share", "factory", "notices", `${pane}.md`);
 
 	const accumulatedFile = (pane: string) => path.join(home, ".local", "share", "factory", "notices", `${pane}.accumulated`);
+	const keptFile = (pane: string) => path.join(home, ".local", "share", "factory", "notices", `${pane}.kept`);
 
 	const noticeLines = (pane: string): Array<string> =>
 		fs.readFileSync(noticeFile(pane), "utf8").split("\n").filter(Boolean);
 
 	const herdrCalls = () => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8") : "");
 
-	return { root, home, runTellPm, runEpicOwnerPane, runWorkflowNotice, noticeFile, accumulatedFile, noticeLines, herdrCalls, setPanes, beads, managerUsed, project };
+	return { root, home, runTellPm, runEpicOwnerPane, runWorkflowNotice, noticeFile, accumulatedFile, keptFile, noticeLines, herdrCalls, setPanes, beads, managerUsed, project };
 }
 
 void test("tell-pm appends one dated line to the pane's Notice file and types nothing into any pane", () => {
@@ -222,6 +223,60 @@ void test("tell-pm refuses --held and --accumulated together and keeps nothing",
 	assert.equal(fs.existsSync(accumulated), false, "no event is kept");
 	const held = path.join(harness.home, ".local", "share", "factory", "notices", "gm.held");
 	assert.equal(fs.existsSync(held), false, "no held report is kept either");
+});
+
+void test("tell-pm keeps one dated line in the kept store beside the GM's Notice file with --known and --kept", () => {
+	// While a governed kind's setting is off, its one-line news waits in a store beside
+	// the GM's Notice file that no Notice reader delivers and no ordinary message hands
+	// over (gm.kept): the Factory's own helpers pass --known and --kept there, the same
+	// dating and flattening as a Notice (fac-as77.125.1).
+	const harness = makeHarness();
+
+	const result = harness.runTellPm("gm", "New question waiting on the person in calc (fac-9, decision): Should the total round up?", {}, harness.home, ["--known", "--kept"]);
+
+	assert.equal(result.status, 0, result.stderr);
+	const lines = fs.readFileSync(harness.keptFile("gm"), "utf8").split("\n").filter(Boolean);
+	assert.equal(lines.length, 1, "one kept line is kept");
+	assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} New question waiting on the person in calc \(fac-9, decision\): Should the total round up\?$/);
+	assert.equal(fs.existsSync(harness.noticeFile("gm")), false, "no Notice is left in the GM's Notice file");
+	assert.equal(fs.existsSync(harness.accumulatedFile("gm")), false, "nothing is left in the handed file either");
+});
+
+void test("tell-pm refuses --kept without --known and keeps nothing", () => {
+	const harness = makeHarness();
+	harness.managerUsed("gm");
+
+	const result = harness.runTellPm("gm", "New question waiting on the person in calc (fac-9, decision): Should the total round up?", {}, harness.home, ["--kept"]);
+
+	assert.notEqual(result.status, 0, "--kept without --known is refused");
+	assert.match(result.stderr, /--kept/, "the refusal names the flag");
+	assert.match(result.stderr, /--known/, "the refusal names the flag it must go with");
+	assert.equal(fs.existsSync(harness.keptFile("gm")), false, "no line is kept");
+	assert.equal(fs.existsSync(harness.noticeFile("gm")), false, "no Notice is left either");
+});
+
+void test("tell-pm refuses --kept and --accumulated together and keeps nothing", () => {
+	const harness = makeHarness();
+
+	const result = harness.runTellPm("gm", "New question waiting on the person in calc (fac-9, decision): Should the total round up?", {}, harness.home, ["--known", "--kept", "--accumulated"]);
+
+	assert.notEqual(result.status, 0, "a line cannot be kept both ways");
+	assert.match(result.stderr, /--kept/, "the refusal names the flags");
+	assert.match(result.stderr, /--accumulated/, "the refusal names the flags");
+	assert.equal(fs.existsSync(harness.keptFile("gm")), false, "no line is kept for the catch-up");
+	assert.equal(fs.existsSync(harness.accumulatedFile("gm")), false, "no event is accumulated either");
+});
+
+void test("tell-pm refuses --kept and --held together and keeps nothing", () => {
+	const harness = makeHarness();
+
+	const result = harness.runTellPm("gm", "New question waiting on the person in calc (fac-9, decision): Should the total round up?", {}, harness.home, ["--known", "--kept", "--held"]);
+
+	assert.notEqual(result.status, 0, "a line cannot be kept both ways");
+	assert.match(result.stderr, /--kept/, "the refusal names the flags");
+	assert.match(result.stderr, /--held/, "the refusal names the flags");
+	assert.equal(fs.existsSync(harness.keptFile("gm")), false, "no line is kept for the catch-up");
+	assert.equal(fs.existsSync(path.join(harness.home, ".local", "share", "factory", "notices", "gm.held")), false, "no held report is kept either");
 });
 
 void test("tell-pm names the Notice file after the pane it is given, not the folder it runs in", () => {

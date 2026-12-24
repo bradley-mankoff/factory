@@ -1,0 +1,149 @@
+#!/bin/sh
+# The explicit catch-up take (fac-as77.125.4): prints the GM's kept-for-catch-up
+# store and leaves it empty for the next interval. The store is gm.kept beside
+# the GM's Notice file, where bin/tell-pm --kept leaves one dated line for each
+# kind of GM news whose setting is off and a copy of each out-of-work line
+# beside its waking Notice, so nothing wakes or hands kept lines over. The GM
+# runs this command when the person asks to be caught up, and reads what it
+# prints as the lines kept since the last catch-up; no other
+# reader touches the store, and an ordinary message from the person never
+# empties it.
+#
+# Only one take runs at a time, serialized by the operating system's advisory
+# file lock on a persistent lock file beside the store (gm.kept.lock), opened
+# on fd 9 and locked with lockf in its fd form. The kernel holds takes one at
+# a time and releases the lock when a holder exits or is killed, whatever
+# process id it had and however it was started, so no process is identified
+# and nothing goes stale: there is no owner to record, no stolen lock to
+# restore, and the lock file is never unlinked, because unlinking it while a
+# take holds it would let the next take lock a fresh file beside it. A second
+# take that cannot take the lock at once prints nothing and exits 0, leaving
+# every claim and the store to the holder. Because no second take runs while
+# the lock is held, every leftover claim (gm.kept.<pid>) is from a take that
+# died, whatever process holds its id now.
+#
+# The take claims the store the way the Notices extension drains the handed
+# file (project-manager/notices.ts, drainClaimedFiles): a leftover claim is
+# printed first, oldest claim first by modification time rather than by claim
+# name, whose process-id order is not age order when a process id's digit width
+# changes. Each leftover claim is renamed to this take's claim (gm.kept.<pid>)
+# before it is read, so one rename wins and the take that lost the rename finds
+# the claim gone and prints none of it. Then the store itself is renamed to
+# this take's claim before it is read, so a line kept while the take runs lands
+# in a fresh store and waits for the next take rather than joining the lines
+# already claimed. A leftover claim whose lines cannot be read is put back
+# under its own name and stands for the next take rather than losing them,
+# while later claims and the store still print behind it, the way the Notices
+# drain carries on past a claim it cannot read. The one exception is a claim
+# named for this take's own process id, left by a dead take whose id this take
+# reused: renaming it to this take's claim is a rename onto itself, so while
+# its lines cannot be read it still holds this take's claim name, and later
+# claims and the store wait untouched behind it for the next take instead of
+# being renamed onto it and overwriting it. Taking again once the store is
+# empty prints nothing.
+#
+# Prints to stdout only; its writes stay beside the store (claims and the
+# lock file), and the lock file stays beside the store, unlocked, when it exits.
+
+notices=$HOME/.local/share/factory/notices
+kept=$notices/gm.kept
+
+[ -d "$notices" ] || exit 0
+
+my_claim=$kept.$$
+lock=$notices/gm.kept.lock
+
+# Prints one claimed file's lines and removes the claim once its lines are
+# taken. Returns failure when the lines cannot be read, leaving the claim
+# standing for the next take. fd 9 is closed for the cat, so a reader that
+# outlives this shell never keeps holding the lock.
+print_claim() {
+	if cat "$1" 9>&-; then
+		rm -f "$1"
+		return 0
+	fi
+
+	return 1
+}
+
+# Serialize takes with the operating system's advisory file lock: the lock
+# file is opened once on fd 9 and held for the rest of this script, so the
+# kernel lets one take run at a time and frees the lock as soon as a holder
+# exits or is killed. lockf with a zero timeout in the fd form tries at once
+# and fails rather than waiting, so a second take prints nothing and exits 0
+# while a live take holds the lock, and a lock file left unlocked by a dead
+# take is simply locked by the next take. Children that can outlive this
+# shell close fd 9 (the cat calls below), so a killed take's reader never
+# keeps holding the lock.
+exec 9>"$lock" 2>/dev/null || exit 0
+lockf -s -t 0 9 || exit 0
+
+# A claim an interrupted take left is handed over before the store itself,
+# oldest claim first, the way the handed file's drain hands its claims over
+# before the file. Age is the claim's modification time: the name order is
+# process-id order, which reverses age order when a four-digit process id
+# meets a five-digit one, so the claims are sorted by modification time
+# before any of them is read. The Mac's stat prints the time as a fractional
+# epoch, so claims kept moments apart still order by age, and a claim whose
+# time stat cannot read simply stands for the next take.
+claims=
+for claim in "$notices"/gm.kept.*; do
+	[ -e "$claim" ] || continue
+
+	pid=${claim##*/}
+	pid=${pid#gm.kept.}
+
+	case $pid in
+		''|*[!0-9]*) continue ;;
+	esac
+
+	mtime=$(stat -f %Fm "$claim" 2>/dev/null) || continue
+
+	claims="${claims}${mtime} ${claim}
+"
+done
+
+if [ -n "$claims" ]; then
+	sorted=$(printf '%s' "$claims" | sort -n | cut -d ' ' -f 2-)
+
+	while IFS= read -r claim; do
+		[ -n "$claim" ] || continue
+
+		# This take's claim name may already be taken by a leftover claim
+		# named for this take's own process id, whether not yet reached in
+		# this loop or put back after its lines could not be read.
+		# Renaming another claim onto that name would overwrite the lines
+		# it stands for, so it and everything behind it wait for the next
+		# take; the guard after the loop leaves the store waiting too.
+		if [ "$claim" != "$my_claim" ] && [ -e "$my_claim" ]; then
+			break
+		fi
+
+		# One rename wins: the claim is this take's before its lines are
+		# read. Reading the leftover claim in place instead would let a
+		# second take print the same lines a running take is already
+		# printing. A take that lost the rename finds the claim gone and
+		# prints none of it.
+		mv "$claim" "$my_claim" 2>/dev/null || continue
+
+		# If the lines were not taken, the claim stands for the next take
+		# under its own name, and this take carries on with the later claims
+		# and the store rather than losing their lines to one claim it
+		# cannot read.
+		print_claim "$my_claim" || mv "$my_claim" "$claim" 2>/dev/null
+	done <<EOF_CLAIMS
+$sorted
+EOF_CLAIMS
+fi
+
+# This take's claim name still holding a claim whose lines were not taken
+# must not be overwritten by the store: the claim and the store both wait
+# untouched for the next take.
+[ ! -e "$my_claim" ] || exit 0
+
+# Nothing waits, or another take claimed the store first: either way this take
+# has nothing of the store's own left to print.
+mv "$kept" "$my_claim" 2>/dev/null || exit 0
+
+# If the lines were not taken, the claim stands for the next take.
+print_claim "$my_claim" || exit 1

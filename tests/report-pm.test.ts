@@ -28,6 +28,8 @@ type Options = {
 	statusLag?: number;
 	/** The PRIORITY_FLOOR line of the scratch Profile, when the test gives a floor. */
 	floor?: string;
+	/** Lines of the scratch Profile, such as GM_PM_REQUEST=no. */
+	profile?: Array<string>;
 	/** Give the project a real Beads database, holding no root Bead unless rootPriority names one. */
 	beads?: boolean;
 	/** Extra environment for one report-pm call, as a Run's own environment is one. */
@@ -50,6 +52,7 @@ function makeHarness(options: Options = {}) {
 	const herdrLog = path.join(root, "herdr.log");
 	const noticeFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.md");
 	const accumulatedFile = path.join(home, ".local", "share", "factory", "notices", "gm.accumulated");
+	const keptFile = path.join(home, ".local", "share", "factory", "notices", "gm.kept");
 	const heldFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.held");
 	const statusFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.status");
 	fs.mkdirSync(home, { recursive: true });
@@ -90,10 +93,16 @@ function makeHarness(options: Options = {}) {
 		}
 	}
 
+	const profileLines = [...(options.profile ?? [])];
+
 	if (options.floor !== undefined) {
+		profileLines.push(`PRIORITY_FLOOR=${options.floor}`);
+	}
+
+	if (profileLines.length > 0) {
 		const profileDir = path.join(home, ".config", "factory");
 		fs.mkdirSync(profileDir, { recursive: true });
-		fs.writeFileSync(path.join(profileDir, "profile"), `PRIORITY_FLOOR=${options.floor}\n`);
+		fs.writeFileSync(path.join(profileDir, "profile"), `${profileLines.join("\n")}\n`);
 	}
 
 	const herdr = path.join(bin, "herdr");
@@ -185,7 +194,10 @@ exit 0
 	/** The copies kept for the GM's second file: one dated line a request between Project Managers. */
 	const accumulated = (): Array<string> => linesOf(accumulatedFile);
 
-	return { root, project, run, calls, notices, held, accumulated, scratchBin: scratchBin ?? "" };
+	/** The lines kept for the GM's catch-up: one dated line an event whose setting is off. */
+	const kept = (): Array<string> => linesOf(keptFile);
+
+	return { root, project, run, calls, notices, held, accumulated, kept, scratchBin: scratchBin ?? "" };
 }
 
 void test("a report to a project whose Project Manager is running is left at once, with no pane opened", () => {
@@ -208,6 +220,39 @@ void test("a report left for a running Project Manager also saves one dated copy
 	assert.equal(h.notices().length, 1, "the report itself is left as a Notice for its Manager");
 	assert.equal(h.accumulated().length, 1, "one copy waits for the GM in its second file");
 	assert.match(h.accumulated()[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} pm-calc asked radio-silence: The board export is broken in radio-silence\.$/);
+	assert.deepEqual(h.kept(), [], "nothing waits in the kept-for-catch-up store while the key is absent");
+});
+
+void test("a report left while the between-Managers request setting is on still saves its copy in the second file and nothing in the kept store", () => {
+	const h = makeHarness({
+		panes: [{ label: "pm-radio-silence", agent: "pi", pane_id: "w3:p1" }],
+		profile: ["GM_PM_REQUEST=yes"],
+	});
+
+	const result = h.run("The board export is broken in radio-silence.", h.project, "pm-calc");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.notices().length, 1, "the report itself is left as a Notice for its Manager");
+	assert.match(h.notices()[0], /The board export is broken in radio-silence\.$/);
+	assert.equal(h.accumulated().length, 1, "one copy waits for the GM in its second file");
+	assert.match(h.accumulated()[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} pm-calc asked radio-silence: The board export is broken in radio-silence\.$/);
+	assert.deepEqual(h.kept(), [], "nothing waits in the kept-for-catch-up store while the setting is on");
+});
+
+void test("a report left while the between-Managers request setting is off waits in the kept-for-catch-up store, not the second file", () => {
+	const h = makeHarness({
+		panes: [{ label: "pm-radio-silence", agent: "pi", pane_id: "w3:p1" }],
+		profile: ["GM_PM_REQUEST=no"],
+	});
+
+	const result = h.run("The board export is broken in radio-silence.", h.project, "pm-calc");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.notices().length, 1, "the report itself is left as a Notice for its Manager");
+	assert.match(h.notices()[0], /The board export is broken in radio-silence\.$/);
+	assert.deepEqual(h.accumulated(), [], "nothing reaches the GM's second file");
+	assert.equal(h.kept().length, 1, "one copy waits for the GM's catch-up");
+	assert.match(h.kept()[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} pm-calc asked radio-silence: The board export is broken in radio-silence\.$/);
 });
 
 void test("a report the GM itself sends to a Project Manager saves no accumulated copy for the GM", () => {
@@ -221,6 +266,21 @@ void test("a report the GM itself sends to a Project Manager saves no accumulate
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(h.notices().length, 1, "the report is still left for its Manager");
 	assert.deepEqual(h.accumulated(), [], "nothing waits for the GM");
+	assert.deepEqual(h.kept(), [], "nothing waits in the kept-for-catch-up store either");
+});
+
+void test("a report the GM itself sends saves no copy while the between-Managers request setting is off", () => {
+	const h = makeHarness({
+		panes: [{ label: "pm-radio-silence", agent: "pi", pane_id: "w3:p1" }],
+		profile: ["GM_PM_REQUEST=no"],
+	});
+
+	const result = h.run("From the GM, on the person's word: get to work", h.project, "gm");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.notices().length, 1, "the report is still left for its Manager");
+	assert.deepEqual(h.accumulated(), [], "nothing waits for the GM in its second file");
+	assert.deepEqual(h.kept(), [], "nothing waits in the kept-for-catch-up store either");
 });
 
 void test("a report kept below the priority floor also saves its copy in the GM's accumulated file", () => {
@@ -232,6 +292,22 @@ void test("a report kept below the priority floor also saves its copy in the GM'
 	assert.equal(h.held().length, 1, "the report is kept for its Manager's next session");
 	assert.equal(h.accumulated().length, 1, "and its copy waits for the GM");
 	assert.match(h.accumulated()[0], /pm-calc asked radio-silence: The board export is broken in radio-silence\.$/);
+	assert.deepEqual(h.kept(), [], "nothing waits in the kept-for-catch-up store while the key is absent");
+});
+
+void test("a report kept below the priority floor still waits for its Manager and its GM copy goes to the kept store while the request setting is off", () => {
+	const h = makeHarness({ floor: "P2", rootPriority: 3, profile: ["GM_PM_REQUEST=no"] });
+
+	const result = h.run("The board export is broken in radio-silence.", h.project, "pm-calc");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /waits/);
+	assert.match(result.stdout, /next woken/);
+	assert.equal(h.held().length, 1, "the report is kept for its Manager's next session exactly as today");
+	assert.match(h.held()[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The board export is broken in radio-silence\.$/);
+	assert.equal(h.kept().length, 1, "its copy waits in the kept-for-catch-up store");
+	assert.match(h.kept()[0], /pm-calc asked radio-silence: The board export is broken in radio-silence\.$/);
+	assert.deepEqual(h.accumulated(), [], "nothing reaches the second file while the setting is off");
 });
 
 void test("a report whose Project Manager does not start saves no accumulated copy, because nothing was left", () => {
@@ -242,6 +318,19 @@ void test("a report whose Project Manager does not start saves no accumulated co
 	assert.notEqual(result.status, 0);
 	assert.deepEqual(h.notices(), [], "no Notice is left");
 	assert.deepEqual(h.accumulated(), [], "no copy waits for the GM either");
+	assert.deepEqual(h.kept(), [], "nor in the kept-for-catch-up store");
+});
+
+void test("a report that was not left saves no copy while the between-Managers request setting is off", () => {
+	const h = makeHarness({ waitExit: 1, profile: ["GM_PM_REQUEST=no"] });
+
+	const result = h.run("The board export is broken in radio-silence.", h.project, "pm-calc");
+
+	assert.notEqual(result.status, 0);
+	assert.deepEqual(h.notices(), [], "no Notice is left");
+	assert.deepEqual(h.held(), [], "nothing is held for the Manager either");
+	assert.deepEqual(h.accumulated(), [], "no copy waits for the GM in its second file");
+	assert.deepEqual(h.kept(), [], "no copy waits in the kept-for-catch-up store");
 });
 
 void test("a report to a project below the priority floor with no running Project Manager opens nothing, is kept, and says it waits until the project is next woken", () => {
