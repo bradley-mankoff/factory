@@ -1,0 +1,831 @@
+"""The Factory's one list of settings: every key of a Mac's Profile, with what it does.
+
+This module is loaded by bin/factory, which is its terminal face (`factory settings`
+and `factory floor`); the Factory's other programs that read the priority floor read it
+through bin/factory, and so through this module (fac-as77.145.1). The status page still
+reads its other Profile values with bin/factory's file_value (fac-as77.145.2). The
+Profile (`~/.config/factory/profile`) is a shell file: a value in use is what a shell
+sourcing it would leave — the last line for a key wins, and a value may refer to the
+home folder or another line — and a missing or empty key gives the entry's default.
+Writing changes only that key's assignment — every physical line of it, with an
+`export` prefix and a trailing comment kept — (or adds one, or removes it when the new
+value is the default), leaves every other line and comment byte for byte, is atomic,
+and holds a lock so two changes at once do not lose each other. The rewritten file is
+sourced and checked against the intended values before it replaces the Profile, which
+is written through a symlink to the file it points at. A written value is single-quoted
+whenever it needs it, so no character in it can run as a command when the file is
+sourced; a value with a line break or bytes that are not UTF-8 is refused.
+
+The Profile is parsed with the same shell that sources it (`sh -n`) before it is
+listed or changed, and the rewritten text is parsed the same way before it is written.
+A Profile the shell cannot parse is refused in one plain sentence naming the file and
+the shell's own error, and is left unchanged; no attempt is made to work around broken
+shell text. A change goes further and touches only a Profile the command fully
+understands: matched whole from the top as blank lines, comment lines and plain
+assignments, one pattern per kind. A Profile holding anything else — a backtick or
+command-substitution value, a dollar-quoted value, a here-document, a statement of
+any kind — is still listed and read, because a shell reads its values, but a change
+to it is refused in one plain sentence naming the first line at fault and saying to
+change the setting in the file by hand. A change is checked by comparing every byte
+outside the changed assignment's span, not by comparing expanded values: another
+line may refer to the setting being changed, so its value moving with the change is
+what the file says, and the change reports each such setting with its old and new
+value instead of refusing. A leading `~/` typed for a folder or file setting, or for
+a word of a list of paths, is saved as the full home path it names.
+"""
+
+import errno
+import fcntl
+import os
+import re
+import subprocess
+import tempfile
+
+
+class Refused(Exception):
+    """A setting read or change this module refused, in plain words for the caller to print."""
+
+
+def _entry(key, name, description, kind, default, group, effect, **extra):
+    entry = {
+        "key": key,
+        "name": name,
+        "description": description,
+        "kind": kind,
+        "default": default,
+        "group": group,
+        "effect": effect,
+        "choices": None,
+        "minimum": None,
+        "maximum": None,
+        "allows_none": False,
+        "none_means": None,
+        "confirmation": None,
+        "project_key": None,
+    }
+    entry.update(extra)
+    return entry
+
+
+# One entry for every key the shipped Profile (config/profile) documents, commented
+# examples included, in the order that file documents them. A project chooses for
+# itself only SPEC_REVIEW (its .archon/.env key of the same name) and LANDING (the
+# project's FACTORY_LANDING), which bin/land reads first.
+SETTINGS = [
+    _entry(
+        "GIT_NAME", "Name commits carry",
+        "The name a Run commits as. install writes it into each project's .archon/.env and git config, so a project's commits carry this name whatever this Mac's own git settings say.",
+        "text", "", "Identity", "after Apply",
+        allows_none=True,
+        none_means="a project's git stays as this Mac has it",
+        confirmation="Commits carry this name wherever they land, public repos included.",
+    ),
+    _entry(
+        "GIT_EMAIL", "Email commits carry",
+        "The email a Run commits as, written by install into each project's .archon/.env and git config. A public repo must use GitHub's private address, never a work email.",
+        "address", "", "Identity", "after Apply",
+        allows_none=True,
+        none_means="a project's git stays as this Mac has it",
+        confirmation="Commits carry this email wherever they land, public repos included.",
+    ),
+    _entry(
+        "PM_MODEL", "Chain a Project Manager starts on",
+        "The model a Project Manager starts on. It names the role's Chain in the Chains file, and the Chain entry sets the ordered models and thinking level behind it.",
+        "text", "chain/pm", "Models", "when a Manager next starts",
+    ),
+    _entry(
+        "EM_MODEL", "Chain an Epic Manager starts on",
+        "The model an Epic Manager starts on, naming the role's Chain in the Chains file the same way PM_MODEL does.",
+        "text", "chain/em", "Models", "when a Manager next starts",
+    ),
+    _entry(
+        "EO_MODEL", "Chain an Epic Owner starts on",
+        "The model an Epic Owner starts on, naming the role's own Chain in the Chains file the same way PM_MODEL does.",
+        "text", "chain/eo", "Models", "when a Manager next starts",
+    ),
+    _entry(
+        "GM_MODEL", "Chain the GM starts on",
+        "The model the GM starts on, naming the role's Chain in the Chains file the same way PM_MODEL does.",
+        "text", "chain/gm", "Models", "when a Manager next starts",
+    ),
+    _entry(
+        "BOARD_PORT", "Beads board port",
+        "The port the Beads board listens on, and the one a Bead id's link in a Project Manager's reply names.",
+        "whole number", "3917", "Pages and demos", "when a Manager next starts",
+        minimum=1, maximum=65535,
+    ),
+    _entry(
+        "CHAINS", "Chains file",
+        "The Chains file: each role's ordered models and thinking levels, the one place a model is changed. install links it into both Factory pi folders, so a new path takes effect at the next install.",
+        "folder or file", "~/.config/factory/chains.json", "Models", "after Apply",
+    ),
+    _entry(
+        "CLAUDE", "Whether Claude is used",
+        "Whether Claude is used on this Mac, through the Claude bridge. While a Factory pi folder still holds the bridge, install returns CLAUDE to yes at its next run, so hand-removing yes here undoes nothing by itself.",
+        "yes or no", "", "Models", "after Apply",
+        allows_none=True,
+        none_means="Claude is not used on this Mac",
+    ),
+    _entry(
+        "PROJECTS_DIR", "Folder new projects go in",
+        "The folder new projects go in. `factory new` makes a project's folder under it.",
+        "folder or file", "~/Projects", "Folders", "at once",
+    ),
+    _entry(
+        "FACTORY_ADDONS", "Factory add-ons ticked",
+        "The Factory's own add-ons this Mac has ticked, as a space-separated list of names. install acts on the ticked ones at the next install, and on none of them until one is named.",
+        "list of words", "", "Add-ons and packages", "after Apply",
+        allows_none=True,
+        none_means="no Factory add-on is ticked",
+    ),
+    _entry(
+        "VETTED_EXTENSIONS", "Vetted extensions ticked",
+        "The vetted extra extensions and plugins this Mac has ticked, beside the Factory's own add-ons, as a space-separated list of names install acts on at the next install.",
+        "list of words", "", "Add-ons and packages", "after Apply",
+        allows_none=True,
+        none_means="no vetted extension is ticked",
+    ),
+    _entry(
+        "PHONE", "How the phone reaches the Factory",
+        "How the person reaches the Factory from a phone, through Heeler, a screen that shows each Project Manager. The guided setup step (scripts/setup phone) sets Heeler up; this key records the choice for it.",
+        "choice", "none", "Phone and peer", "after Apply",
+        choices=["heeler", "none"],
+    ),
+    _entry(
+        "RUN_EXTENSIONS", "Extra Run extensions",
+        "Extra pi extension files the Factory's Run pi folder loads, as a space-separated list of absolute paths. install links each into that folder alone.",
+        "list of words", "", "Add-ons and packages", "after Apply",
+        allows_none=True,
+        none_means="the Runs' folder loads only what the Factory ships",
+    ),
+    _entry(
+        "RUN_PACKAGES", "Extra Run packages",
+        "Extra pi packages the Factory's Run pi folder loads, as a space-separated list of sources the way pi install takes them. install installs each into that folder alone, never into ~/.pi/agent.",
+        "list of words", "", "Add-ons and packages", "after Apply",
+        allows_none=True,
+        none_means="the Runs' folder loads only what the Factory ships",
+    ),
+    _entry(
+        "PM_PACKAGES", "Extra Manager packages",
+        "Extra pi packages the Project Managers' pi folder loads, in the same form as RUN_PACKAGES and into that folder alone.",
+        "list of words", "", "Add-ons and packages", "after Apply",
+        allows_none=True,
+        none_means="Managers run on the Factory core alone",
+    ),
+    _entry(
+        "PM_EXTENSIONS", "Extra Manager extensions",
+        "Extra pi extension files the Project Managers' pi folder loads, as a space-separated list of absolute paths, each linked into that folder alone by install.",
+        "list of words", "", "Add-ons and packages", "after Apply",
+        allows_none=True,
+        none_means="Managers load only what the Factory ships",
+    ),
+    _entry(
+        "PM_SKILLS_DIR", "This Mac's own Manager skills folder",
+        "A folder of this Mac's own Factory skills, as directories holding SKILL.md. install links each into the Project Managers' pi folder alone, so a Manager loads it and nothing else does.",
+        "folder or file", "", "Add-ons and packages", "after Apply",
+        allows_none=True,
+        none_means="a Manager loads only the Factory skills",
+    ),
+    _entry(
+        "LANDING", "How finished work lands",
+        "How a Run lands its work: pull-request opens a pull request into the base branch and merges it, and squash squashes the Run's commits onto the Project Manager's branch locally, runs the check again, and pushes that branch. A project chooses for itself with FACTORY_LANDING in its .archon/.env, and that value wins over this Mac's.",
+        "choice", "pull-request", "Landing and review", "at once",
+        choices=["pull-request", "squash"],
+        confirmation="This changes how finished work reaches the base branch in every project with no landing of its own.",
+        project_key="FACTORY_LANDING",
+    ),
+    _entry(
+        "FULL_CHECKS", "Full checks at once",
+        "How many full checks may run at the same moment on this Mac, machine-wide across every project. A check that finds no free slot waits and says for whom it waits.",
+        "whole number", "2", "Runs and checks", "at once",
+        minimum=1,
+    ),
+    _entry(
+        "MAX_RUNS", "Runs building at once",
+        "How many Runs may build at the same moment on this Mac, machine-wide across every project, research Runs and epic reviews included, so the Mac stays responsive. A start that finds every slot held queues in priority order and starts by itself when a slot frees.",
+        "whole number", "4", "Runs and checks", "at once",
+        minimum=1,
+    ),
+    _entry(
+        "PRIORITY_FLOOR", "Priority floor",
+        "The lowest project priority this Mac wakes and sets to work: only projects at or above the floor are woken, and `factory roadmap` draws a line at the floor. Changed with `factory floor` or through this list.",
+        "priority", "", "Runs and checks", "at once",
+        allows_none=True,
+        none_means="every project is woken, at any priority",
+    ),
+    _entry(
+        "GM_PEER", "The other Mac",
+        "The other Mac, for the two-computer GM link: its ssh host, or user@host over the ssh access this Mac already has. Each Mac's GM can then leave a line as a Notice for the other Mac's GM with `factory gm-send`.",
+        "address", "", "Phone and peer", "at once",
+        allows_none=True,
+        none_means="this Mac has no peer, so there is no GM link",
+    ),
+    _entry(
+        "SPEC_REVIEW", "Whether a Spec waits for review",
+        "Whether a Spec waits for the person's review before the planner splits it into Beads: ask puts every Spec to the person, auto lets the planner write the Spec and go straight on, and self approves a Spec in its own pane, asking only when it wants the person's judgment. A project chooses for itself with SPEC_REVIEW in its .archon/.env, and that value wins over this Mac's.",
+        "choice", "ask", "Landing and review", "when a Manager next starts",
+        choices=["ask", "auto", "self"],
+        project_key="SPEC_REVIEW",
+    ),
+    _entry(
+        "PROTECTED_TARGETS", "Branches no landing may move",
+        "The branches no landing may move, per repo: entries of <repo>:<branch>,<branch>, or a bare <repo> for a repo with no protected branch, separated by spaces. Under the squash landing this list is also the only set of repos a landing reaches.",
+        "list of words", "", "Landing and review", "at once",
+        allows_none=True,
+        none_means="no branch is protected, so a pull request merges where the Human merged it",
+        confirmation="A landing refuses these branches, and under the squash landing nothing lands on a repo not named here.",
+    ),
+    _entry(
+        "DEMOS_URL", "Where demo videos are reached",
+        "Where a Human gate's demo video is reached: the base address `tailscale serve` publishes, so a gate's Ask carries <DEMOS_URL>/<run id>.mp4 and any screen that shows text can play it, while the video stays on this Mac.",
+        "address", "", "Pages and demos", "at once",
+        allows_none=True,
+        none_means="a gate's message carries the video's file path instead of a link",
+    ),
+    _entry(
+        "DEMOS_SERVE", "Whether install serves demo videos",
+        "Whether install serves the demo folder from a small local web server at login and forwards it on this Mac's Tailscale address, so demo links work from a phone. Without it, install starts no server and publishes nothing to the tailnet.",
+        "choice", "", "Pages and demos", "after Apply",
+        choices=["tailscale"],
+        allows_none=True,
+        none_means="no demo server is started and nothing is published",
+    ),
+    _entry(
+        "HUB_TAILSCALE_LOGIN", "Who may answer on the status page",
+        "The person's Tailscale login, recorded by install from Tailscale itself whenever it forwards the status page to the tailnet, so install records it again at its next run and a hand change here does not stand. The status page's server accepts an answer sent over Tailscale only carrying this login.",
+        "address", "", "Pages and demos", "after Apply",
+        allows_none=True,
+        none_means="no answer is taken over Tailscale",
+        confirmation="Who may open the status page and answer on it over Tailscale is decided by this login.",
+    ),
+    _entry(
+        "HUB_TAILSCALE_NAME", "This Mac's name on the tailnet",
+        "This Mac's own Tailscale name, recorded by install from Tailscale itself likewise and recorded again at its next run. The status page's server accepts an answer sent over Tailscale only at this name; on the Mac alone the loopback address counts.",
+        "address", "", "Pages and demos", "after Apply",
+        allows_none=True,
+        none_means="no answer is taken over Tailscale",
+        confirmation="Answers sent to the status page over Tailscale are accepted only at this name.",
+    ),
+    _entry(
+        "ARCHON_HOME", "Archon's home folder",
+        "Where Archon's home lives on this Mac. install and the archon wrapper read it from the Profile, so a new folder takes effect at the next install.",
+        "folder or file", "~/.local/share/factory/archon", "Folders", "after Apply",
+        confirmation="This moves the folder Runs and the Workflow library live in; Managers already open keep the old folder until they next start.",
+    ),
+    _entry(
+        "LIBRARY", "Workflow library folder",
+        "Where the Workflow library lives: the folder holding the core factory/ group install writes, and the person's own groups beside it. Managers already open keep the old library until they next start.",
+        "folder or file", "~/.local/share/factory/archon/workflows", "Folders", "after Apply",
+        confirmation="This moves the folder every Run reads its Workflows from.",
+    ),
+    _entry(
+        "LIBRARY_REPO", "Repo to clone as the Workflow library",
+        "The repo to clone as the Workflow library when this Mac has none. With none, install makes the library as the person's own new git repo with a first commit and no remote; a library that already exists is never touched either way.",
+        "address", "", "Folders", "after Apply",
+        allows_none=True,
+        none_means="a fresh install makes the library as a new repo with no remote",
+    ),
+]
+
+BY_KEY = {entry["key"]: entry for entry in SETTINGS}
+
+_SAFE_WORD = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")
+
+
+def profile_path():
+    """The Profile this module reads and writes: `~/.config/factory/profile`."""
+    return os.path.join(os.path.expanduser("~"), ".config", "factory", "profile")
+
+
+def _default(entry):
+    """An entry's default as a value in use, with a leading `~` read as the home folder."""
+    return os.path.expanduser(entry["default"])
+
+
+def allowed_words(entry):
+    """What values an entry takes, in plain words, for showing and for a refusal."""
+    kind = entry["kind"]
+    if kind == "choice":
+        words = ", ".join(entry["choices"])
+        if entry["allows_none"] and "none" not in entry["choices"]:
+            words += " or none"
+        return words
+    if kind == "yes or no":
+        return "yes or no" + (" or none" if entry["allows_none"] else "")
+    if kind == "priority":
+        return "P0 to P4" + (" or none" if entry["allows_none"] else "")
+    if kind == "whole number":
+        words = f"a whole number of at least {entry['minimum']}"
+        if entry["maximum"] is not None:
+            words += f" and at most {entry['maximum']}"
+        return words
+    if kind == "text":
+        return "any text on one line" + (", or none" if entry["allows_none"] else "")
+    if kind == "address":
+        return "an address with no spaces" + (", or none" if entry["allows_none"] else "")
+    if kind == "folder or file":
+        return "a folder or file path on one line" + (", or none" if entry["allows_none"] else "")
+    return "a space-separated list of words" + (", or none" if entry["allows_none"] else "")
+
+
+def entry(key):
+    """One setting's entry by its Profile key, in any case, or a refusal naming it."""
+    text = str(key)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise Refused("no setting named a value that is not UTF-8 text")
+    found = BY_KEY.get(text.upper())
+    if found is None:
+        raise Refused(f"no setting named '{text}'")
+    return found
+
+
+def _refuse_value(entry, value):
+    raise Refused(f"'{value}' is not allowed for {entry['name']} ({entry['key']}): it takes {allowed_words(entry)}")
+
+
+def _decimal_compare(text, bound):
+    """Two decimal strings without signs or leading zeros, compared as numbers.
+
+    Comparing the digits as text (longer is larger, then lexicographic) keeps a
+    value with thousands of digits a refusal or a saved number, never a crash from
+    a number parser with a digit limit.
+    """
+    if len(text) != len(bound):
+        return -1 if len(text) < len(bound) else 1
+    if text == bound:
+        return 0
+    return -1 if text < bound else 1
+
+
+def _canonical(entry, value):
+    """A value offered for a setting, as the canonical value in use, or a refusal."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        _refuse_value(entry, "a value that is not UTF-8 text")
+    if "\n" in value or "\r" in value:
+        _refuse_value(entry, "a value with a line break")
+    # Where an entry allows none, the word none stands for no value in every kind,
+    # so a name, address, folder or list is never saved holding the literal word.
+    if entry["allows_none"] and value.lower() == "none":
+        return ""
+    kind = entry["kind"]
+    if kind == "priority":
+        match = re.fullmatch(r"[Pp]([0-4])", value)
+        if match:
+            return f"P{match.group(1)}"
+        _refuse_value(entry, value)
+    if kind == "whole number":
+        digits = value[1:] if value.startswith("+") else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            _refuse_value(entry, value)
+        number = digits.lstrip("0") or "0"
+        if _decimal_compare(number, str(entry["minimum"])) < 0 or (
+            entry["maximum"] is not None and _decimal_compare(number, str(entry["maximum"])) > 0
+        ):
+            _refuse_value(entry, value)
+        return number
+    if kind == "choice":
+        if entry["allows_none"] and value == "":
+            return ""
+        if value in entry["choices"]:
+            return value
+        _refuse_value(entry, value)
+    if kind == "yes or no":
+        lowered = value.lower()
+        if lowered == "yes":
+            return "yes"
+        if lowered == "no" or (entry["allows_none"] and lowered == ""):
+            return "" if entry["allows_none"] else "no"
+        _refuse_value(entry, value)
+    if kind == "list of words":
+        # A leading ~ on a word names the home folder, as it does for a folder or
+        # file setting: a quoted '~/a.ts' in the Profile would never expand.
+        words = " ".join(os.path.expanduser(word) if word.startswith("~") else word for word in value.split())
+        if not words and not entry["allows_none"]:
+            _refuse_value(entry, value)
+        return words
+    # text, address and folder or file hold the words they are given, exactly,
+    # apart from a leading ~ on a folder or file, which names the home folder.
+    if value == "":
+        if entry["allows_none"]:
+            return ""
+        _refuse_value(entry, value)
+    if kind == "address" and any(character.isspace() for character in value):
+        _refuse_value(entry, value)
+    if kind == "folder or file" and value.startswith("~"):
+        value = os.path.expanduser(value)
+    return value
+
+
+def _shell_parse_error(path):
+    """The shell's own error for a file it cannot parse, as one line, or None."""
+    try:
+        checked = subprocess.run(["/bin/sh", "-n", path], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return "the shell could not be run to check it"
+    if checked.returncode == 0:
+        return None
+    detail = (checked.stderr or checked.stdout).decode("utf-8", errors="replace").strip()
+    return " ".join(detail.split()) or "the shell refused it"
+
+
+def _require_parses(path, shown_as=None):
+    """Refuses a file the shell cannot parse, naming it and the shell's own error.
+
+    `shown_as` names a scratch file by the real Profile it stands for, so a check
+    of rewritten text never shows a person a temporary file's name.
+    """
+    shown = shown_as or path
+    error = _shell_parse_error(path)
+    if error is not None:
+        raise Refused(f"the Profile at {shown} is not a shell file the shell can read ({error.replace(path, shown)})")
+
+
+def _sourced_values(profile, shown_as=None):
+    """Every key's value as a shell sourcing the Profile would leave it, or a refusal.
+
+    The Profile is a shell file, so it is read the way bin/full-check and bin/run-slots
+    read their one key: sourced in `sh` with every setting unset first, so nothing the
+    calling shell carries can stand in for the file. A missing Profile reads as no
+    values at all. A Profile the shell cannot parse (`sh -n` with the same shell) is
+    refused rather than guessed at: sourcing a broken file under `sh -c` reports the
+    error and carries on, which would read a swallowed line as an empty value and
+    could lose it on the next rewrite.
+    """
+    if not os.path.isfile(profile):
+        return {}
+    _require_parses(profile, shown_as)
+    keys = [entry["key"] for entry in SETTINGS]
+    prints = "; ".join(f'printf "__{key}__=%s\\n" "${{{key}-}}"' for key in keys)
+    script = "unset " + " ".join(keys) + '; . "$1"; ' + prints
+    try:
+        sourced = subprocess.run(
+            ["/bin/sh", "-c", script, "sh", profile],
+            capture_output=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        sourced = None
+    values = {}
+    if sourced is not None and sourced.returncode == 0:
+        try:
+            output = sourced.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            raise Refused(f"the Profile at {shown_as or profile} is not UTF-8 text")
+        # Split on the newline the prints add only: a value holding a Unicode line
+        # separator or a form feed is that character, never a line break.
+        if output.endswith("\n"):
+            output = output[:-1]
+        current = None
+        for line in output.split("\n") if output else []:
+            match = re.fullmatch(r"__(%s)__=(.*)" % "|".join(keys), line)
+            if match:
+                current = match.group(1)
+                values[current] = match.group(2)
+            elif current is not None:
+                values[current] += "\n" + line
+        if len(values) == len(keys):
+            return values
+    raise Refused(f"the Profile at {shown_as or profile} could not be read as a shell file")
+
+
+def _in_use_value(entry, values):
+    """One entry's value in use out of sourced values: its line's, or its default."""
+    value = values.get(entry["key"], "")
+    return _default(entry) if value == "" else value
+
+
+def list_settings():
+    """Every setting with its state: its entry's words and the value now in use."""
+    profile = profile_path()
+    sourced = _sourced_values(profile)
+    listed = []
+    for entry in SETTINGS:
+        listed.append({
+            "key": entry["key"],
+            "name": entry["name"],
+            "description": entry["description"],
+            "kind": entry["kind"],
+            "value": _in_use_value(entry, sourced),
+            "allowed": allowed_words(entry),
+            "choices": entry["choices"],
+            "minimum": entry["minimum"],
+            "maximum": entry["maximum"],
+            "allows_none": entry["allows_none"],
+            "none_means": entry["none_means"],
+            "default": _default(entry),
+            "group": entry["group"],
+            "effect": entry["effect"],
+            "confirmation": entry["confirmation"],
+            "project_key": entry["project_key"],
+        })
+    return listed
+
+
+def get_value(key):
+    """One setting's value in use: what the Profile names, or its default."""
+    return _in_use_value(entry(key), _sourced_values(profile_path()))
+
+
+def _shell_word(value):
+    """A value as written after `KEY=`: plain when no shell word could turn it into
+    anything else, and single-quoted otherwise, so it reads back exactly and can
+    never run as a command when the Profile is sourced."""
+    if value and _SAFE_WORD.fullmatch(value):
+        return value
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+def _read_profile(profile):
+    """The Profile's text, whether it existed, and its mode, or a refusal to read it."""
+    try:
+        with open(profile, "rb") as handle:
+            raw = handle.read()
+            mode = os.fstat(handle.fileno()).st_mode & 0o7777
+    except FileNotFoundError:
+        return "", False, 0o644
+    except OSError as error:
+        raise Refused(f"could not read the Profile at {profile} ({error.strerror or error})")
+    try:
+        return raw.decode("utf-8"), True, mode
+    except UnicodeDecodeError:
+        raise Refused(f"the Profile at {profile} is not UTF-8 text")
+
+
+# The only Profile text a change may touch, matched whole from the top: a run of
+# blank lines, comment lines and plain assignments, one pattern per kind. A plain
+# assignment is an optional `export`, `NAME=`, then one shell word made only of
+# unquoted ordinary characters, backslash escapes, single-quoted and
+# double-quoted text and `$NAME` or `${NAME}` references, then optionally blanks
+# and a comment, then the line's end. Quoted text may run over lines. Backticks,
+# `$(...)`, `$'...'` and every other `${...}` form are outside it, as is every
+# other statement, so a Profile holding one is still listed, because a shell reads
+# its values, but is never changed by this module: where such a value ends is not
+# something this command guesses at, since a guess that runs on could swallow the
+# lines below it. The match runs from the top of the file, so no line is ever
+# skipped and taken for an assignment of its own. Each kind of word piece
+# takes one character or one whole quoted piece, and the kinds start with
+# different characters, so a faulty line cannot be split between pieces in
+# exponentially many ways while the match tries and backs off: an unquoted
+# `$NAME` is followed by a character that cannot continue the name, and a
+# backslash outside quotes is followed by a character on the same line, so a
+# line ending in a backslash is not taken for an assignment. A `#` starts a
+# trailing comment only after a blank; without one it is an ordinary
+# character of the value, as a shell reads it, so `x#c` stays a value and a
+# second statement after it on the same line is refused.
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_EXPANSION = r"\$(?:%s(?![A-Za-z0-9_])|{%s})" % (_NAME, _NAME)
+_SINGLE_QUOTED = r"'[^']*'"
+_DOUBLE_QUOTED = r'"(?:[^"$`\\]|%s|\\.)*"' % _EXPANSION
+_ORDINARY = r"[^ \t\r\n'\"\\$`;|&<>()]"
+_ESCAPE = r"\\[^\r\n]"
+_WORD = r"(?:%s|%s|%s|%s|%s)*" % (_ORDINARY, _ESCAPE, _EXPANSION, _SINGLE_QUOTED, _DOUBLE_QUOTED)
+_LINE_END = r"(?:\r\n|\n|\Z)"
+_BLANK_LINE = re.compile(r"[ \t]*" + _LINE_END)
+_COMMENT_LINE = re.compile(r"[ \t]*#[^\r\n]*" + _LINE_END)
+_PLAIN_ASSIGNMENT = re.compile(
+    r"(?P<prefix>[ \t]*(?:export[ \t]+)?)(?P<key>%s)=(?P<word>%s)(?P<suffix>[ \t]+#[^\r\n]*|[ \t]*)(?P<ending>%s)"
+    % (_NAME, _WORD, _LINE_END),
+    re.DOTALL,
+)
+
+
+def _plain_assignments(content, key, profile):
+    """Every plain assignment in the Profile text, in the order they stand.
+
+    Each record holds the assignment's key, its prefix (leading blanks and any
+    `export`), what follows its value (kept, without trailing blanks, when the
+    value changes), its line ending, and the span it covers from its first
+    byte to the end of that ending: the span a change replaces or removes.
+    The whole text must match as blank lines, comment lines and plain
+    assignments, or the first line that does not is refused in one plain
+    sentence naming that line and saying to change the setting in the file by
+    hand, with nothing changed.
+    """
+    found = []
+    position = 0
+    while position < len(content):
+        matched = _BLANK_LINE.match(content, position) or _COMMENT_LINE.match(content, position)
+        if matched is None:
+            matched = _PLAIN_ASSIGNMENT.match(content, position)
+            if matched is None:
+                line = content.count("\n", 0, position) + 1
+                raise Refused(
+                    f"the Profile at {profile} has a line {line} that is not a blank line, a comment or a plain assignment, so change {key} in the file by hand"
+                )
+            found.append({
+                "key": matched.group("key"),
+                "prefix": matched.group("prefix"),
+                "suffix": matched.group("suffix").rstrip(" \t"),
+                "ending": matched.group("ending"),
+                "start": position,
+                "end": matched.end(),
+            })
+        position = matched.end()
+    return found
+
+
+def _splice(content, splices):
+    """`content` with each (start, end, replacement) span replaced, in order.
+
+    Every byte outside the spans is the content's own, taken directly, so a
+    change can neither reformat another line nor lose one.
+    """
+    pieces = []
+    at = 0
+    for start, end, replacement in splices:
+        pieces.append(content[at:start])
+        pieces.append(replacement)
+        at = end
+    pieces.append(content[at:])
+    return "".join(pieces)
+
+
+def _rewritten(content, entry, canonical, profile):
+    """The Profile's text with one setting's assignment changed, and its spans.
+
+    Returns the rewritten text and the spans it replaced in the old text, for
+    `_checked` to compare bytes against. A change to a new value replaces the
+    last assignment for the key (the one a shell sourcing the file keeps),
+    whole, on one line that keeps its prefix and a trailing comment; a change
+    to the default removes every assignment for the key; a key with no
+    assignment gains one at the end, on its own line. The line ending is part
+    of the changed assignment: a CRLF ending with no comment after the value
+    is written with a plain newline, because a shell sourcing the file would
+    otherwise read the carriage return as part of the new value; a CRLF line
+    with a comment keeps its ending, since the comment runs to the end of the
+    line either way.
+    """
+    key = entry["key"]
+    assignments = [one for one in _plain_assignments(content, key, profile) if one["key"] == key]
+    if canonical == _default(entry):
+        splices = [(one["start"], one["end"], "") for one in assignments]
+    elif assignments:
+        last = assignments[-1]
+        ending = last["ending"]
+        if ending == "\r\n" and "#" not in last["suffix"]:
+            ending = "\n"
+        replacement = f"{last['prefix']}{key}={_shell_word(canonical)}{last['suffix']}{ending}"
+        splices = [(last["start"], last["end"], replacement)]
+    else:
+        added = ("" if not content or content.endswith("\n") else "\n") + f"{key}={_shell_word(canonical)}\n"
+        splices = [(len(content), len(content), added)]
+    return _splice(content, splices), splices
+
+
+def _write_atomic(profile, content, mode, existed):
+    """Replaces the Profile by rename. `profile` is the resolved path `_change` passes,
+    so a symlinked Profile is written through to the file it points at."""
+    directory = os.path.dirname(profile)
+    # Replacing the file by rename would not notice a Profile nobody may write, so a
+    # read-only Profile is refused here instead of silently rewritten past its mode.
+    if existed and not os.access(profile, os.W_OK):
+        raise Refused(f"could not write the Profile at {profile} ({os.strerror(errno.EACCES)})")
+    try:
+        descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".profile.", suffix=".tmp")
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temporary, mode)
+            os.replace(temporary, profile)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+    except OSError as error:
+        raise Refused(f"could not write the Profile at {profile} ({error.strerror or error})")
+
+
+def _sourced_from_text(text, profile):
+    """Every key's value a Profile text would leave, sourced from a scratch file beside
+    the Profile it would replace."""
+    descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(profile), prefix=".profile-check.", suffix=".tmp")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        return _sourced_values(temporary, profile)
+    finally:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+
+
+def _moved_settings(setting, old_values, new_values):
+    """Settings other than the changed one whose value in use moved with the change.
+
+    Another line may refer to the changed setting (`LIBRARY=$ARCHON_HOME/workflows`),
+    so its expanded value moves when the setting it names changes. That is what
+    the file says, not a reason to refuse: the caller names each such setting
+    with its old and new value.
+    """
+    moved = []
+    for other in SETTINGS:
+        if other["key"] == setting["key"]:
+            continue
+        old_value = _in_use_value(other, old_values)
+        new_value = _in_use_value(other, new_values)
+        if old_value != new_value:
+            moved.append((other, old_value, new_value))
+    return moved
+
+
+def _checked(setting, canonical, content, updated, splices, profile):
+    """The rewritten Profile is refused unless everything outside the changed
+    spans is byte for byte as it was, it parses, and sourcing it leaves the
+    intended value for the changed key. Returns the values the rewritten
+    Profile would leave.
+
+    The byte comparison is direct, on the spans in the old text and the
+    rewritten text, never through the pattern that matched them, so a rewrite
+    that reformed or lost a line outside its spans is caught here, before the
+    rename. Other settings are protected by their text standing unchanged,
+    not by their expanded values, because a value that moves only by referring
+    to the changed setting is the file working as written; `_moved_settings`
+    reports those moves instead.
+    """
+    at_old = 0
+    at_new = 0
+    for start, end, replacement in splices:
+        before = content[at_old:start]
+        if updated[at_new : at_new + len(before)] != before or updated[at_new + len(before) : at_new + len(before) + len(replacement)] != replacement:
+            raise Refused(f"changing {setting['name']} ({setting['key']}) would also change another line in the Profile")
+        at_new += len(before) + len(replacement)
+        at_old = end
+    if updated[at_new:] != content[at_old:]:
+        raise Refused(f"changing {setting['name']} ({setting['key']}) would also change another line in the Profile")
+    try:
+        new_values = _sourced_from_text(updated, profile)
+    except OSError:
+        raise Refused(f"the changed Profile for {setting['key']} could not be checked before writing it")
+    expected = _default(setting) if canonical == "" else canonical
+    if _in_use_value(setting, new_values) != expected:
+        raise Refused(f"changing {setting['name']} ({setting['key']}) would not leave it at the new value in the Profile")
+    return new_values
+
+
+def _change(key, canonical):
+    """Writes one setting's canonical value.
+
+    Returns the old and new value in use for the changed setting, and each
+    other setting whose value moved with it (see `_moved_settings`) as
+    (entry, old value, new value) tuples.
+
+    The read, the rewrite, the check and the write hold an exclusive lock on a lock
+    file beside the Profile, so two changes at once serialize instead of losing
+    each other, and the write itself is a rename over the Profile, so no reader
+    sees half a file. The Profile path is resolved first, so a symlinked Profile
+    is read, locked and written through to the file it points at.
+    """
+    setting = entry(key)
+    profile = os.path.realpath(profile_path())
+    try:
+        os.makedirs(os.path.dirname(profile), exist_ok=True)
+        lock = open(profile + ".lock", "a+")
+    except OSError as error:
+        raise Refused(f"could not write the Profile at {profile} ({error.strerror or error})")
+    try:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        content, existed, mode = _read_profile(profile)
+        old_values = _sourced_values(profile)
+        old = _in_use_value(setting, old_values)
+        updated, splices = _rewritten(content, setting, canonical, profile)
+        moved = []
+        # The check also runs when the rewrite left the text as it was but the
+        # value in use is not the canonical one, so a change the writer could
+        # not make is refused instead of reported as made.
+        if updated != content or canonical != old:
+            new_values = _checked(setting, canonical, content, updated, splices, profile)
+            moved = _moved_settings(setting, old_values, new_values)
+            if updated != content:
+                _write_atomic(profile, updated, mode, existed)
+    finally:
+        lock.close()
+    return old, canonical, moved
+
+
+def set_value(key, value):
+    """Sets one setting to an allowed value.
+
+    Returns the old and new value in use, and each other setting whose value
+    moved with it; see `_change`.
+
+    A set that lands on the entry's default removes the key's line, exactly as
+    returning the setting to its default does.
+    """
+    return _change(key, _canonical(entry(key), value))
+
+
+def reset_value(key):
+    """Returns one setting to its default, removing its line.
+
+    Returns the old and new value in use, and each other setting whose value
+    moved with it; see `_change`.
+    """
+    return _change(key, _default(entry(key)))

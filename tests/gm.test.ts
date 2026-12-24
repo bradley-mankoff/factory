@@ -39,7 +39,7 @@ function readLaunch(capture: string): Launch {
   return launch;
 }
 
-function makeHarness(options: { gmModel?: string | null; chains?: Record<string, Array<{ model: string; thinking: string }>> } = {}) {
+function makeHarness(options: { gmModel?: string | null; omitFolderLines?: boolean; chains?: Record<string, Array<{ model: string; thinking: string }>> } = {}) {
   const root = scratchDir("factory-gm-");
   const home = path.join(root, "home");
   const repo = path.join(root, "repo");
@@ -63,8 +63,7 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
       "PM_MODEL=test-provider/chosen-model",
       ...(gmModel ? [`GM_MODEL=${gmModel}`] : []),
       `PROJECTS_DIR=${projects}`,
-      "LIBRARY=$HOME/.local/share/factory/archon/workflows",
-      "ARCHON_HOME=$HOME/.local/share/factory/archon",
+      ...(options.omitFolderLines ? [] : ["LIBRARY=$HOME/.local/share/factory/archon/workflows", "ARCHON_HOME=$HOME/.local/share/factory/archon"]),
     ].join("\n") + "\n",
   );
 
@@ -87,6 +86,7 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
   printf 'env.PI_CHAINS_FILE=%s\\n' "\${PI_CHAINS_FILE-<unset>}"
   printf 'env.PI_SKIP_VERSION_CHECK=%s\\n' "\${PI_SKIP_VERSION_CHECK-<unset>}"
   printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
+  printf 'env.LIBRARY=%s\\n' "\${LIBRARY-<unset>}"
   printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
   printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
   printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
@@ -256,6 +256,31 @@ void test("gm typed inside a scratch project starts pi in the Profile's projects
     fs.realpathSync(h.readLaunch(result.capture).cwd),
     fs.realpathSync(h.projects),
     "pi starts in PROJECTS_DIR even when gm is typed inside a project",
+  );
+});
+
+void test("a GM start exports the default library and Archon home when the Profile names neither", () => {
+  const h = makeHarness({ omitFolderLines: true });
+
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
+    cwd: h.repo,
+    env: { LIBRARY: "", ARCHON_HOME: "" },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+
+  const launch = h.readLaunch(result.capture);
+
+  assert.equal(
+    launch.env.LIBRARY,
+    path.join(h.home, ".local", "share", "factory", "archon", "workflows"),
+    "the library pi is pointed at is the settings list's default, not nothing",
+  );
+  assert.equal(
+    launch.env.ARCHON_HOME,
+    path.join(h.home, ".local", "share", "factory", "archon"),
+    "Archon's home pi is pointed at is the settings list's default, not nothing",
   );
 });
 

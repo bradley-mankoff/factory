@@ -54,6 +54,11 @@ unset PM_MODEL GM_MODEL CHAINS WORKSPACE PROJECTS_DIR
 # it changes nothing here either.
 unset WORKSPACE
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
+# LIBRARY and ARCHON_HOME are exported below with no other fallback, so a Profile that
+# returns either to its default (removing its line) takes the settings list's default
+# here instead of exporting nothing (fac-as77.145.1).
+LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
+ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
 # The GM's model, the gm role's Chain (named by bin/archon-roles, fac-as77.29.1) unless
 # the Profile names another (fac-as77.1.7). While any role has no model the GM still
 # starts on it and the model-roles block in its session warns and refuses prompts

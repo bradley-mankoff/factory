@@ -134,6 +134,11 @@ read_profile() {
 	# The PM's model, the pm role's Chain (named by bin/archon-roles, fac-as77.29.1) unless
 	# the Profile names one, and the EM's and the Owner's models beside it likewise unless
 	# the Profile names another for either (fac-as77.1.7, fac-as77.133.2).
+	# LIBRARY and ARCHON_HOME are exported below with no other fallback, so a Profile
+	# that returns either to its default (removing its line) takes the settings list's
+	# default here instead of exporting nothing (fac-as77.145.1).
+	LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
+	ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
 	PM_MODEL=${PM_MODEL:-$("$factory/bin/archon-roles" --chain pm)}
 	EM_MODEL=${EM_MODEL:-$("$factory/bin/archon-roles" --chain em)}
 	EO_MODEL=${EO_MODEL:-$("$factory/bin/archon-roles" --chain eo)}

@@ -95,6 +95,30 @@ void test("install copies the one example Profile when none exists and never ove
 	}
 });
 
+void test("install still runs when the Profile returns ARCHON_HOME, LIBRARY and CHAINS to their defaults", () => {
+	const mac = makeMac();
+
+	try {
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+
+		for (const key of ["ARCHON_HOME", "LIBRARY", "CHAINS"]) {
+			const reset = spawnSync(join(root, "bin", "factory"), ["settings", key, "--default"], { encoding: "utf8", env: mac.env });
+
+			assert.equal(reset.status, 0, reset.stderr || reset.stdout);
+			assert.doesNotMatch(readFileSync(mac.profile, "utf8"), new RegExp(`^${key}=`, "m"), `${key}: returning it to its default removes its line`);
+		}
+
+		const second = mac.install();
+
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.ok(existsSync(join(mac.home, ".config", "factory", "chains.json")), "install keeps the Chains file at the default path");
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "archon", "workflows", "factory")), "install keeps the Workflow library at the default path");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("install ships no models: a fresh Mac gets a blank Chains file at the Profile's CHAINS path and an existing one is left unchanged", () => {
 	// The Profile names a Chains file outside the default folder, so the blank file
 	// landing there proves install writes it where the Profile's CHAINS names, not

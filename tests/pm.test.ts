@@ -318,6 +318,27 @@ void test("pm starts the Manager in the Factory's own pi folder, with the role a
 	);
 });
 
+void test("a Manager start exports the default library and Archon home when the Profile names neither", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\n" });
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), { env: { LIBRARY: "", ARCHON_HOME: "" } });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stderr, "");
+
+	const launch = h.readLaunch(result.capture);
+
+	assert.equal(
+		launch.env.LIBRARY,
+		path.join(h.home, ".local", "share", "factory", "archon", "workflows"),
+		"the library pi is pointed at is the settings list's default, not nothing",
+	);
+	assert.equal(
+		launch.env.ARCHON_HOME,
+		path.join(h.home, ".local", "share", "factory", "archon"),
+		"Archon's home pi is pointed at is the settings list's default, not nothing",
+	);
+});
+
 void test("a Manager start leaves a pid record naming its pid in the Managers' folder, for an install to read (fac-as77.68.1)", () => {
 	const h = makeHarness();
 	// Start names the Managers' folder beside itself, so this test runs a copy of the

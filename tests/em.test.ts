@@ -478,6 +478,9 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 		"bin/merge-json",
 		"bin/manager-skills",
 		"bin/factory",
+		// factory-settings rides along: bin/factory loads the settings module beside
+		// itself (fac-as77.145.1), so a copy of bin/factory without it cannot load.
+		"bin/factory-settings",
 		"bin/landing-branch",
 		"bin/missing-model-roles",
 		"bin/herdr-default-guard",

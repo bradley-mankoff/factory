@@ -12,6 +12,22 @@
 # `scripts/setup <step> --yes` command where a guided step writes it, a hand edit where
 # the Mac's owner chooses. Code that reads a key falls back to the default when the key
 # is missing, so a Profile written before the key existed keeps working after an update.
+#
+# Every key here can also be shown and changed with `factory settings`, which prints each
+# setting's plain name, key, what it does, value, allowed values, default and when a change
+# takes effect (`--json` prints the same list as data for other programs):
+# `factory settings <KEY> <value>` sets one setting and prints the old and new value, and
+# `factory settings <KEY> --default` returns one to its default, removing its line. A value
+# that is not allowed is refused, naming what the setting takes, and changes nothing.
+# If another line refers to the setting you change, that line stays as it is and the output
+# names the other setting whose value moved with it, old and new. A Profile the shell cannot
+# parse is refused for every listing and change, naming the file and the shell's own error,
+# and is left unchanged. The command changes only a Profile made of blank lines, comments
+# and plain assignments — an optional export, NAME= and a word of ordinary characters,
+# backslash escapes, quoted text and $NAME or ${NAME} references, then optionally blanks
+# and a comment — matched whole from the top of the file; a line of any other kind refuses
+# the change, naming that line and saying to change the setting in the file by hand, while
+# listing and reading still work. Hand edits still work exactly as they did.
 
 # The identity a Run commits as. Default: none, so a project's git stays as the Mac has
 # it. Set it with scripts/setup github --yes, which reads the account's private noreply
@@ -227,7 +243,9 @@ MAX_RUNS=4
 # priority or above it (P2 when a root Bead names none), and `factory roadmap` draws
 # a line at the floor; a project with no root Bead counts as at or above it. Changed
 # with `factory floor P2`, or removed with `factory floor none`, which print the old
-# and new value and change only this line. Change it only through that command, on
+# and new value and change only this line; `factory settings PRIORITY_FLOOR P2` and
+# `factory settings PRIORITY_FLOOR --default` change it through the same list.
+# Change it only through one of those commands, on
 # the person's word to the GM; no setup step writes it.
 PRIORITY_FLOOR=
 

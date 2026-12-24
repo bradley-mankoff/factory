@@ -3987,7 +3987,9 @@ void describe("the page actions that set projects going and change the floor", {
 		assert.equal(refused.status, 403, "without the person's key the floor change is refused");
 		const removed = await floorViaHub(hub, { floor: null }, key);
 		assert.equal(removed.status, 200, removed.body);
-		assert.ok(readFileSync(profilePath, "utf8").split("\n").includes("PRIORITY_FLOOR="), "removing the floor leaves its line empty, as factory floor none does");
+		// factory floor none returns the floor to its default through the settings
+		// list, which removes the key's line (fac-as77.145.1).
+		assert.equal(readFileSync(profilePath, "utf8").split("\n").includes("PRIORITY_FLOOR=P1"), false, "removing the floor removes its line, as factory floor none does");
 		const cleared = hubDataOf((await hub.ask("/data.json")).body);
 		assert.equal(cleared.priority_floor, null, "and the next data carries no floor");
 	});

@@ -216,10 +216,13 @@ void test("factory floor none removes the floor, prints the old and new value, a
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stdout, /from P2 to no floor/, "it prints the old and new value");
+		// Returning the floor to its default goes through the settings list
+		// (fac-as77.145.1), whose rule is that a return to the default removes
+		// the key's line, so the line goes rather than standing empty.
 		assert.equal(
 			harness.readProfile(),
-			"PM_MODEL=chain/pm\nPRIORITY_FLOOR=\nBOARD_PORT=3917\n",
-			"the floor line is emptied and the rest stays byte for byte",
+			"PM_MODEL=chain/pm\nBOARD_PORT=3917\n",
+			"the floor line is removed and the rest stays byte for byte",
 		);
 	});
 });
@@ -432,5 +435,22 @@ void test("roadmap --json carries no floor answer when there is no floor", () =>
 		assert.ok(isRecordList(parsed), "roadmap --json prints a list of entries");
 		assert.equal(parsed.length, 1, "the one project is listed");
 		assert.equal("at_or_above_floor" in (parsed[0] ?? {}), false, "with no floor the JSON is exactly as it was");
+	});
+});
+
+void test("factory floor on a CRLF line with no comment writes that one line with a plain line ending and leaves every other CRLF line byte for byte", () => {
+	onMac((harness) => {
+		harness.setProfile("PM_MODEL=chain/pm\r\nPRIORITY_FLOOR=P1\r\nBOARD_PORT=3917\r\n");
+
+		const result = harness.run(["floor", "P2"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /from P1 to P2/, "it prints the old and new value");
+		assert.equal(harness.readProfile(), "PM_MODEL=chain/pm\r\nPRIORITY_FLOOR=P2\nBOARD_PORT=3917\r\n", "only the changed line's ending became a plain newline, so the shell reads the new floor; every other byte stays");
+
+		const shown = harness.run(["floor"]);
+
+		assert.equal(shown.status, 0, shown.stderr || shown.stdout);
+		assert.match(shown.stdout, /priority floor is P2/, "the new floor reads back");
 	});
 });

@@ -286,6 +286,12 @@ read_profile() {
 	# here however often this read runs.
 	[ -z "${WORKSPACE+x}" ] || [ -n "${WORKSPACE_NOTED-}" ] || { echo "note: WORKSPACE in $profile is no longer read and is ignored."; WORKSPACE_NOTED=1; }
 	unset WORKSPACE
+	# The folders install cannot run without take the settings list's defaults when the
+	# Profile names none — returning one to its default removes its line, and install
+	# runs under set -u (fac-as77.145.1).
+	ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
+	LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
+	CHAINS=${CHAINS:-$HOME/.config/factory/chains.json}
 	# bin/archon-roles reads Archon's home from the environment.
 	export ARCHON_HOME
 }

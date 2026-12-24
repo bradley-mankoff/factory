@@ -22,6 +22,7 @@ reads it from there instead of from a label.
     factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
     factory floor [<priority>|none]                                show, set or remove this Mac's priority floor
+    factory settings [--json] [<KEY> [<value>|--default]]          show or change every Factory setting of this Mac
     factory spaces [--close]                                       list herdr spaces as CLOSE or KEEP, closing the CLOSE ones with --close
     factory new <name>                                             make a project, on GitHub or on this Mac
     factory publish [<name>]                                       move a local project to GitHub
@@ -277,12 +278,42 @@ or empty, both forms print exactly as they did before the floor existed.
 Factory wakes, kept as the PRIORITY_FLOOR line of the Profile (fac-as77.22.1). With
 no argument it prints the floor the Profile names, or that there is none. With a
 priority, `factory floor P2`, it sets the floor to that priority (P0 to P4); with
-`factory floor none` it removes the floor, leaving the line empty. Each change
-prints the old and new value, changes only the PRIORITY_FLOOR line and leaves every
-other Profile line byte for byte as it was, adding the line at the end of a Profile
-written before the key existed. A value that is not a priority or none is refused
-and changes nothing. Missing or empty means no floor, so every project is woken, as
-on a new install.
+`factory floor none` it returns the floor to its default, removing its line. Each
+change prints the old and new value and goes through the settings list below,
+changing only the PRIORITY_FLOOR line and leaving every other Profile line byte for
+byte as it was, adding the line at the end of a Profile written before the key
+existed. A value that is not a priority or none is refused and changes nothing,
+as a change to a Profile holding anything besides blank lines, comments and
+plain assignments is refused the same way `factory settings` refuses it, below.
+Missing or empty means no floor, so every project is woken, as on a new install.
+
+`factory settings` shows every setting of this Mac from the one settings list
+(bin/factory-settings, fac-as77.145.1): each setting's plain name and Profile key,
+what it does, the value in use, its allowed values, its default and when a change
+takes effect. `--json` prints the same list as data, for other programs.
+`factory settings <KEY> <value>` sets one setting and prints the old and new
+value; `factory settings <KEY> --default` returns one to its default, removing
+its line. When another line refers to the setting being changed, that line is
+left as it is and the output names the other setting whose value moved with
+it, with its old and new value. A value that is not allowed changes nothing
+and is refused naming what the setting takes. The words `--json` and
+`--default` are this command's own, so a setting value never spells either of
+them. `factory settings <KEY>` shows that one setting. The Profile is read as
+a shell sourcing it would leave it — the last line for a key wins — and a
+change replaces only that key's line, leaving every other line and comment as
+it was, so a hand-edited Profile keeps its comments. A Profile the shell
+cannot parse is refused for every listing and change in one plain sentence
+naming the file and the shell's own error, and is left unchanged, as is a
+change whose result the shell could not parse; the programs that read only
+the priority floor still read such a Profile as no floor, as they did before.
+A change goes only through a Profile made of blank lines, comments and plain
+assignments — an optional `export`, `NAME=` and a word of ordinary characters,
+backslash escapes, quoted text and `$NAME` or `${NAME}` references, then
+optionally blanks and a comment — matched whole from the top of the file. A
+line of any other kind, such as a command substitution, a here-document, an
+if or two statements on one line, refuses the change in one plain sentence
+naming that line and saying to change the setting in the file by hand, while
+listing and reading still work, because a shell reads the values.
 
 `factory spaces` prints each herdr space as CLOSE or KEEP with a plain reason, so
 the GM can tidy the person's spaces (fac-mre8.32). A space is CLOSE only when it is not
@@ -392,6 +423,8 @@ import time as _process_clock
 # just the time inside the check itself (fac-as77.37.4).
 _PROCESS_STARTED_AT = _process_clock.monotonic()
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pwd
@@ -569,6 +602,29 @@ LANDING_REWORK_APPROVAL_WORDS = {
 BIN = os.path.dirname(os.path.realpath(__file__))
 # The one Profile install writes and every command reads for this Mac's settings.
 PROFILE = os.path.join(os.path.expanduser("~"), ".config", "factory", "profile")
+
+
+def _load_factory_settings():
+    """The settings module beside this command, loaded from there, not copied here.
+
+    bin/factory-settings holds the one list of this Mac's settings and everything
+    that reads, checks and writes them (fac-as77.145.1); `factory settings` is its
+    terminal face and `factory floor` writes through it, so the two cannot disagree
+    about the priority floor. Loading the sibling must write no bytecode: the loader
+    would otherwise leave a __pycache__ folder beside it, dirtying every checkout
+    and installed copy that runs this command.
+    """
+    sys.dont_write_bytecode = True
+    path = os.path.join(BIN, "factory-settings")
+    loader = importlib.machinery.SourceFileLoader("factory_settings", path)
+    spec = importlib.util.spec_from_file_location("factory_settings", path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+FACTORY_SETTINGS = _load_factory_settings()
 # The Factory root install puts this Mac's copies under. It holds the copy of scripts/install.sh
 # that sets up one project, which `factory new` runs for the project it makes (fac-amz.4).
 FACTORY_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "factory")
@@ -639,6 +695,7 @@ USAGE = (
     "| factory out-of-work --project <repo> | factory stuck <words> "
     "| factory roadmap [--json] "
     "| factory floor [<priority>|none] "
+    "| factory settings [--json] [<key> [<value>|--default]] "
     "| factory spaces [--close] "
     "| factory land <epic id> [--onto <branch>] | factory land --promote "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
@@ -2287,11 +2344,17 @@ def priority_floor():
 
     The PRIORITY_FLOOR line names it (P0 to P4); the key missing, empty, or naming
     anything else means no floor, so every project is woken, as on a new install
-    (fac-as77.22.1). The one helper every reader of the floor reads through, so the
-    roadmap and `factory floor` cannot disagree about what the line says.
+    (fac-as77.22.1). Read through the settings list (fac-as77.145.1), as a shell
+    sourcing the Profile would leave it, so the roadmap and `factory floor` read
+    the same value `factory settings` shows. A Profile that cannot be read at all
+    counts as no floor here, as it did when this read the line itself, so showing
+    the roadmap never breaks on a Profile it cannot read.
     """
-    value = file_value(PROFILE, "PRIORITY_FLOOR")
-    return priority_number(value.strip()) if value is not None else None
+    try:
+        value = FACTORY_SETTINGS.get_value("PRIORITY_FLOOR")
+    except FACTORY_SETTINGS.Refused:
+        return None
+    return priority_number(value.strip()) if value else None
 
 
 def priority_number(text):
@@ -2309,59 +2372,18 @@ def floor_name(floor_value):
     return f"P{floor_value}" if floor_value is not None else "no floor"
 
 
-def write_priority_floor(value):
-    """Writes the PRIORITY_FLOOR line of the Profile to the value given, changing no other line.
-
-    The first line naming the key is replaced in place, keeping its line ending, and
-    every other line stays byte for byte as it was; a Profile naming no such line
-    gains one at its end, unless the value is empty, when removing a floor from a
-    Profile that names none changes nothing there. A missing Profile is made, holding
-    only the floor line a set asked for. Only a missing Profile counts as missing:
-    a Profile that cannot be read is refused rather than rewritten from empty,
-    which would lose every other line, and a Profile that cannot be written is
-    refused the same way, each as a plain `factory:` line saying the floor was
-    not changed instead of a traceback (fac-as77.22.1).
-    """
-    try:
-        with open(PROFILE, newline="") as handle:
-            content = handle.read()
-        existed = True
-    except FileNotFoundError:
-        content = ""
-        existed = False
-    except OSError as error:
-        sys.exit(f"factory: could not read the Profile ({error.strerror or error}), so the priority floor was not changed")
-    lines = content.splitlines(True)
-    for index, line in enumerate(lines):
-        if line.strip().startswith("PRIORITY_FLOOR="):
-            ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
-            lines[index] = f"PRIORITY_FLOOR={value}{ending}"
-            updated = "".join(lines)
-            break
-    else:
-        if existed and not value:
-            return
-        prefix = content
-        if prefix and not prefix.endswith("\n"):
-            prefix += "\n"
-        updated = prefix + f"PRIORITY_FLOOR={value}\n"
-    try:
-        if not existed:
-            os.makedirs(os.path.dirname(PROFILE), exist_ok=True)
-        with open(PROFILE, "w", newline="") as handle:
-            handle.write(updated)
-    except OSError as error:
-        sys.exit(f"factory: could not write the Profile ({error.strerror or error}), so the priority floor was not changed")
-
-
 def floor(argv):
     """Shows, sets or removes this Mac's priority floor, printing the old and new value.
 
     With no argument it prints the floor the Profile names, or that there is none.
     `factory floor P2` sets it to the priority named (P0 to P4, in either case);
-    `factory floor none` removes it. A change writes only the PRIORITY_FLOOR line of
-    the Profile; any other value is refused, naming what a floor may be, and changes
-    nothing (fac-as77.22.1).
+    `factory floor none` returns it to its default, removing its line. The words
+    and output are this command's own; the reading and writing go through the
+    settings list (fac-as77.145.1), so a change writes only the PRIORITY_FLOOR line
+    of the Profile, leaves every other line as it was, and a Profile that cannot be
+    read or written is refused as a plain `factory:` line saying the floor was not
+    changed instead of a traceback. Any other value is refused, naming what a floor
+    may be, and changes nothing (fac-as77.22.1).
     """
     if len(argv) > 1:
         sys.exit(f"factory: floor takes a priority (P0 to P4) or none, or no argument to show the floor\n{USAGE}")
@@ -2374,13 +2396,107 @@ def floor(argv):
         return
     number = priority_number(argv[0])
     if argv[0].lower() == "none":
-        new, value = None, ""
+        new = None
     elif number is not None:
-        new, value = number, f"P{number}"
+        new = number
     else:
-        sys.exit(f"factory: '{argv[0]}' is not a priority (P0 to P4) or none, so the priority floor was not changed")
-    write_priority_floor(value)
+        try:
+            shown = argv[0]
+            shown.encode("utf-8")
+        except UnicodeEncodeError:
+            shown = "a value that is not UTF-8 text"
+        sys.exit(f"factory: '{shown}' is not a priority (P0 to P4) or none, so the priority floor was not changed")
+    try:
+        if new is None:
+            FACTORY_SETTINGS.reset_value("PRIORITY_FLOOR")
+        else:
+            FACTORY_SETTINGS.set_value("PRIORITY_FLOOR", f"P{new}")
+    except FACTORY_SETTINGS.Refused as error:
+        sys.exit(f"factory: {error}, so the priority floor was not changed")
     print(f"factory: priority floor changed from {floor_name(old)} to {floor_name(new)}")
+
+
+def _shown_setting_value(setting, value):
+    """A setting's value as a person reads it: its words, or none where none is allowed.
+
+    One trailing carriage return is dropped: a CRLF line ending leaves it on the
+    value a shell reads, and printing it would send the terminal cursor back to
+    the line's start and garble the sentence. The stored value and the --json
+    form keep it; only what a person reads as text is changed (fac-as77.145.1).
+    """
+    if value and value.endswith("\r"):
+        value = value[:-1]
+    return value if value else ("none" if setting["allows_none"] else "(empty)")
+
+
+def _setting_block(setting):
+    """One setting as text: its plain name and key, what it does, value, allowed
+    values, default and when a change takes effect (fac-as77.145.1)."""
+    lines = [
+        f"{setting['name']} ({setting['key']})",
+        f"  What it does: {setting['description']}",
+        f"  Value: {_shown_setting_value(setting, setting['value'])}",
+        f"  Allowed: {setting['allowed']}",
+        f"  Default: {_shown_setting_value(setting, setting['default'])}",
+        f"  Takes effect: {setting['effect']}",
+    ]
+    if setting["allows_none"] and setting["none_means"]:
+        lines.append(f"  None means: {setting['none_means']}")
+    if setting["confirmation"]:
+        lines.append(f"  Ask first: {setting['confirmation']}")
+    return "\n".join(lines)
+
+
+def settings(argv):
+    """Shows or changes this Mac's settings, through the one settings list.
+
+    With no argument it prints every setting (see the module docstring at the top);
+    `--json` prints the same list as data for other programs. One key shows that
+    setting; a key and a value sets it; a key and `--default` returns it to its
+    default, removing its line. Each change prints the old and new value, and
+    names each other setting whose value moved with it because its line refers
+    to the changed one, with its old and new value too. A value that is not
+    allowed, and a key the list does not hold, change nothing and are refused
+    naming what the setting takes. A Profile the shell cannot parse is refused
+    the same way, in one sentence naming the file and the shell's own error
+    (fac-as77.145.1).
+    """
+    as_json = "--json" in argv
+    args = [word for word in argv if word != "--json"]
+    if len(args) > 2:
+        sys.exit(f"factory: settings takes no argument, --json, a setting key, a key and a value, or a key and --default\n{USAGE}")
+    try:
+        if not args:
+            if as_json:
+                print(json.dumps(FACTORY_SETTINGS.list_settings(), indent=2))
+            else:
+                print("\n\n".join(_setting_block(setting) for setting in FACTORY_SETTINGS.list_settings()))
+            return
+        key = args[0].upper()
+        if len(args) == 1:
+            FACTORY_SETTINGS.entry(key)
+            setting = next(item for item in FACTORY_SETTINGS.list_settings() if item["key"] == key)
+            if as_json:
+                print(json.dumps(setting, indent=2))
+            else:
+                print(_setting_block(setting))
+            return
+        entry = FACTORY_SETTINGS.entry(key)
+        if args[1] == "--default":
+            old, new, moved = FACTORY_SETTINGS.reset_value(key)
+        else:
+            old, new, moved = FACTORY_SETTINGS.set_value(key, args[1])
+    except FACTORY_SETTINGS.Refused as error:
+        sys.exit(f"factory: {error}, so nothing was changed")
+    if as_json:
+        print(json.dumps({
+            "key": key, "old": old, "new": new,
+            "also_changed": [{"key": other["key"], "old": before, "new": after} for other, before, after in moved],
+        }, indent=2))
+    else:
+        print(f"factory: {key} changed from {_shown_setting_value(entry, old)} to {_shown_setting_value(entry, new)}")
+        for other, before, after in moved:
+            print(f"factory: {other['key']} changed from {_shown_setting_value(other, before)} to {_shown_setting_value(other, after)} with {key}")
 
 
 def roadmap(argv):
@@ -5876,6 +5992,8 @@ def main(argv):
         roadmap(rest)
     elif verb == "floor":
         floor(rest)
+    elif verb == "settings":
+        settings(rest)
     elif verb == "spaces":
         spaces(rest)
     elif verb == "new":

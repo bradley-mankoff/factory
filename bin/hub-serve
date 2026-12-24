@@ -91,11 +91,12 @@ as every other.
 
 The top of the page is a global section holding only this Mac's priority
 floor and one global go (fac-ook.14). The floor is an editable control: changing
-it runs `factory floor`, the one command that writes the Profile's
-PRIORITY_FLOOR line, under the same key and identity guard as every other
-page action. The global go sets going every active project at or above the
-floor: for each one it leaves that project's Project Manager the get-to-work
-Notice through bin/report-pm, the Notices left in parallel — one report-pm
+it runs `factory floor`, which writes the Profile's PRIORITY_FLOOR line
+through the settings list, as `factory settings` does, under the same key and
+identity guard as every other page action. The global go sets going every
+active project at or above the floor: for each one it leaves that project's
+Project Manager the get-to-work Notice through bin/report-pm, the Notices left
+in parallel — one report-pm
 that opens a stopped Project Manager can wait a minute for pi to start and
 another for its session to take its Notices, so sending them one by one
 could outlast the browser's request while the Notices were still being
@@ -598,10 +599,11 @@ def em_panes(repos):
 def profile_value(key):
     """One value from the Factory Profile, read through bin/factory's file_value.
 
-    FACTORY.file_value is the one Profile reading — the first line naming the
-    key wins, as `factory floor` and the roadmap read it — with $HOME in the
-    value read as this home, as this server's CHAINS and ARCHON_HOME lines
-    are written. A key no line names is None: the caller takes its default.
+    FACTORY.file_value returns the first line naming the key, with $HOME in
+    the value read as this home, as this server's CHAINS and ARCHON_HOME lines
+    are written. `factory floor` and the roadmap read the last line naming
+    the key, through the settings list, as a shell sourcing the Profile
+    would leave it. A key no line names is None: the caller takes its default.
     """
     home = os.path.expanduser("~")
     value = FACTORY.file_value(FACTORY.PROFILE, key)
@@ -1688,11 +1690,12 @@ def change_priority_floor(payload):
     """Changes this Mac's priority floor, from the page's global control, through `factory floor`.
 
     The payload names the new floor: a whole P0 to P4, or null for no floor.
-    The change runs bin/factory's floor command — the one command that writes
-    the Profile's PRIORITY_FLOOR line, changing no other line — so the page
-    holds no second rule for writing the floor, as it holds none for reading
-    it (fac-ook.14). A floor that is neither a priority nor null is refused and
-    changes nothing. Returns (status, message) as answer_ask does.
+    The change runs bin/factory's floor command, which writes the Profile's
+    PRIORITY_FLOOR line through the settings list, as `factory settings` does
+    and changing no other line, so the page holds no second rule for writing
+    the floor, as it holds none for reading it (fac-ook.14). A floor that is
+    neither a priority nor null is refused and changes nothing. Returns
+    (status, message) as answer_ask does.
     """
     if not isinstance(payload, dict) or "floor" not in payload:
         return 400, "the floor change must name the new priority floor"
