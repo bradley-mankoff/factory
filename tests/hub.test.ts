@@ -39,6 +39,18 @@ import { scratchDir } from "./fixtures/scratch.ts";
 const repoRoot = join(import.meta.dirname, "..");
 const hubServe = join(repoRoot, "bin", "hub-serve");
 const factoryCommand = join(repoRoot, "bin", "factory");
+
+// How long a test waits for a question it asked to show before failing: well past a
+// first build whose Beads reads are cut off at the server's own limit under load.
+const SHOW_LIMIT_MS = 120_000;
+
+// A stand-in bd in `bin`: `script` runs first, then the real bd answers.
+function writeStandInBd(bin: string, script: string): void {
+	const realBd = execFileSync("which", ["bd"], { encoding: "utf8" }).trim();
+
+	writeFileSync(join(bin, "bd"), `#!/bin/sh\n${script}exec ${JSON.stringify(realBd)} "$@"\n`, { mode: 0o755 });
+}
+
 const pmPane = join(repoRoot, "bin", "pm-pane");
 
 type Reply = { status: number; headers: Record<string, string | Array<string> | undefined>; body: string };
@@ -71,6 +83,8 @@ type HubAsk = {
 	closed_beads?: Array<{ id: string; title: string }>;
 	/** The branch the landing Ask's Epic lands from (fac-ook.13), from its epic-branch label: the change's branch where the question names no pull request address; empty when its Epic names none and on every other kind, absent only on older fixtures. */
 	change_branch?: string;
+	/** True only on a landing Ask whose closed Beads and branch were never read for it: the Beads in hand do not name its Epic and no context was ever read to keep (fac-as77.24.14). False when they were read, however empty; absent only on older fixtures. */
+	landing_context_unread?: boolean;
 };
 
 /** One entry in the sidebar the hub server lists its pages with (fac-as77.24.1): its title, the address relative to the page carrying it, and whether that page is the one open. */
@@ -96,6 +110,10 @@ type HubData = {
 	projects: Array<{
 		project: string;
 		priority: number | null;
+		/** The root Bead's due date as the page data carries it, or null when the root names none; absent only on older fixtures. */
+		due?: string | null;
+		/** The project's open Epics as the page data carries the count, the root apart; absent only on older fixtures. */
+		open_epics?: number;
 		em_count: number;
 		run_count: number;
 		asks: Array<HubAsk>;
@@ -186,6 +204,7 @@ function isHubAsk(value: unknown): value is HubAsk {
 		(value.video_gone === undefined || typeof value.video_gone === "boolean") &&
 		(value.spec === undefined || isText(value.spec)) &&
 		(value.change_branch === undefined || isText(value.change_branch)) &&
+		(value.landing_context_unread === undefined || typeof value.landing_context_unread === "boolean") &&
 		closedOk
 	);
 }
@@ -231,6 +250,8 @@ function isHubProject(value: unknown): value is HubData["projects"][number] {
 		isRecord(value) &&
 		isText(value.project) &&
 		isNumberOrNothing(value.priority) &&
+		(value.due === undefined || value.due === null || isText(value.due)) &&
+		(value.open_epics === undefined || isNumber(value.open_epics)) &&
 		isNumber(value.em_count) &&
 		isNumber(value.run_count) &&
 		Array.isArray(value.asks) &&
@@ -272,6 +293,16 @@ function isHubData(value: unknown): value is HubData {
 		value.projects.every(isHubProject)
 	);
 }
+
+/** Beta's project-level Asks in one page-data reading, or none when beta has no section. */
+const betaAsksOf = (data: HubData): Array<HubAsk> => data.projects.find((each) => each.project === "beta")?.asks ?? [];
+
+/** Every Ask in one named project's section, at its own level and under its Epic Managers. */
+const asksOfProject = (data: HubData, project: string): Array<HubAsk> => {
+	const entry = data.projects.find((each) => each.project === project);
+
+	return [...(entry?.asks ?? []), ...(entry?.epic_managers.flatMap((manager) => manager.asks) ?? [])];
+};
 
 /** The hub server's data body, parsed once at the boundary the server answers on. */
 const hubDataOf = (body: string): HubData => {
@@ -664,6 +695,7 @@ type Mac = {
 	env: NodeJS.ProcessEnv;
 	repos: { alpha: string; gamma: string };
 	alphaRoot: string;
+	betaRoot: string;
 	deltaRoot: string;
 	epsilonRoot: string;
 	gammaBead: string;
@@ -1171,6 +1203,7 @@ esac
 		panes,
 		repos: { alpha: alpha.repo, gamma: gamma.repo },
 		alphaRoot: alpha.rootId,
+		betaRoot: beta.rootId,
 		deltaRoot: delta.rootId,
 		epsilonRoot: epsilon.rootId,
 		gammaBead,
@@ -1549,6 +1582,112 @@ void test("the shared stylesheet follows the device's light or dark setting", as
 	assert.match(sheet.body, /prefers-color-scheme:\s*dark\s*\)\s*\{\s*:root\s*\{[^}]*--bg:\s*var\(--gray-12\)/, "and a device set to dark draws it on Open Props' darkest gray instead");
 });
 
+/** A stand-in `bd` ahead of the scratch Mac's PATH that writes down every call it takes, then runs the real bd: a test reads the log back to count the bd calls one build made. */
+const bdCallLog = (machine: Mac) => {
+	const dir = scratchDir("factory-hub-bdlog-");
+	const bin = join(dir, "bin");
+	mkdirSync(bin, { recursive: true });
+	const log = join(dir, "bd-calls.log");
+	writeFileSync(log, "");
+	writeStandInBd(bin, `printf '%s\\n' "$*" >> ${JSON.stringify(log)}\n`);
+
+	return {
+		env: { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}` },
+		calls: () => readFileSync(log, "utf8").split("\n").filter(Boolean),
+	};
+};
+
+/**
+ * A copy of the hub server beside stand-ins at its own edges, for the reads it makes through the
+ * factory command beside it (fac-as77.24.14): the server calls that factory by the path beside
+ * itself, so a PATH stand-in cannot take its place, and a copy of the server stands beside one
+ * that delegates every verb to the real factory command except `asks`, which, while the failure
+ * flag stands, prints the given text and exits with the given code — the shape `factory asks
+ * --project` takes when a read inside it could not finish (fac-as77.141.6). Beside it, a stand-in
+ * `bd` ahead of the server's PATH refuses the server's own `list` reads of alpha while its flag
+ * stands, so the server takes its factory fallback for alpha's Asks. `failAsks` raises both;
+ * `stopFailing` lowers both.
+ */
+const copiedHub = async (machine: Mac) => {
+	const dir = scratchDir("factory-hub-copied-");
+	const bin = join(dir, "bin");
+	mkdirSync(bin, { recursive: true });
+	cpSync(hubServe, join(bin, "hub-serve"));
+	cpSync(join(repoRoot, "bin", "hub.css"), join(bin, "hub.css"));
+	cpSync(join(repoRoot, "bin", "open-props-license.txt"), join(bin, "open-props-license.txt"));
+	chmodSync(join(bin, "hub-serve"), 0o755);
+	const asksFlag = join(dir, "factory-asks-fails");
+	const asksStdout = join(dir, "factory-asks-stdout.txt");
+	const asksExit = join(dir, "factory-asks-exit.txt");
+	writeFileSync(asksStdout, "");
+	writeFileSync(asksExit, "1");
+	writeFileSync(join(bin, "factory"), `#!/usr/bin/env python3
+import importlib.machinery, importlib.util, os, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("factory_real", os.environ["HUB_TEST_REAL_FACTORY"])
+spec = importlib.util.spec_from_file_location("factory_real", os.environ["HUB_TEST_REAL_FACTORY"], loader=loader)
+real = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = real
+loader.exec_module(real)
+_is_main = __name__ == "__main__"
+globals().update(real.__dict__)
+if _is_main:
+    if os.path.exists(os.environ["HUB_TEST_FACTORY_FLAG"]) and sys.argv[1:2] == ["asks"]:
+        sys.stdout.write(open(os.environ["HUB_TEST_FACTORY_STDOUT"]).read())
+        sys.exit(int(open(os.environ["HUB_TEST_FACTORY_EXIT"]).read() or "1"))
+    real.main(sys.argv[1:])
+`, { mode: 0o755 });
+	const listFlag = join(dir, "hub-list-fails");
+	const alphaRepo = machine.repos.alpha;
+	writeStandInBd(bin, `if [ -f ${JSON.stringify(listFlag)} ]; then
+listing=0
+alpha_repo=0
+parent=$(ps -ww -o command= -p "$PPID")
+hub_own=0
+case "$parent" in
+*hub-serve*) hub_own=1 ;;
+esac
+prev=""
+for arg in "$@"; do
+if [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(alphaRepo)} ]; then
+alpha_repo=1
+fi
+if [ "$arg" = "list" ]; then
+listing=1
+fi
+prev="$arg"
+done
+if [ "$hub_own" = 1 ] && [ "$alpha_repo" = 1 ] && [ "$listing" = 1 ]; then
+echo "bd: database is locked" >&2
+exit 1
+fi
+fi
+`);
+
+	const hub = await start(join(bin, "hub-serve"), {
+		...machine.env,
+		PATH: `${bin}:${machine.env.PATH ?? ""}`,
+		HUB_TEST_REAL_FACTORY: factoryCommand,
+		HUB_TEST_FACTORY_FLAG: asksFlag,
+		HUB_TEST_FACTORY_STDOUT: asksStdout,
+		HUB_TEST_FACTORY_EXIT: asksExit,
+	});
+
+	return {
+		hub,
+		failAsks: (stdout: string, exit: number): void => {
+			writeFileSync(asksStdout, stdout);
+			writeFileSync(asksExit, String(exit));
+			writeFileSync(asksFlag, "");
+			writeFileSync(listFlag, "");
+		},
+		stopFailing: (): void => {
+			rmSync(asksFlag, { force: true });
+			rmSync(listFlag, { force: true });
+		},
+	};
+};
+
 void describe("the page data", { concurrency: 1 }, () => {
 	// The pristine reads run first, serially, so the shared build they read is
 	// captured before any test below changes the Profile, the projects file or a
@@ -1848,6 +1987,1167 @@ void describe("the page data", { concurrency: 1 }, () => {
 		assert.ok(calls.every((call) => call.includes("bin/factory")), "every archon command the build caused was run by bin/factory");
 	});
 
+	void test("one build reads no project's Asks by label, and every open Ask still shows word for word (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		withRunsSnapshot(t, machine);
+		const logged = bdCallLog(machine);
+		const hub = await start(hubServe, logged.env);
+		t.after(hub.stop);
+
+		await hub.ask("/data.json");
+		const calls = logged.calls();
+		assert.ok(calls.some((call) => call.includes("list --all")), "the stand-in bd logged the build's Beads reads, so its log can tell the calls apart");
+		assert.deepEqual(calls.filter((call) => call.includes("--label")), [], "no labelled bd read: the Beads the build already read name each project's open Asks");
+
+		const data = hubDataOf((await hub.ask("/data.json")).body);
+		const gamma = data.projects.find((each) => each.project === "gamma");
+		assert.ok(gamma, "gamma has a section");
+
+		const expectedGammaAsks = [
+			...machine.gates.map((gate) => ({ bead: machine.gateBead(gate.run), run: gate.run, kind: "gate", question: gate.question, video: gateVideo(gate.run), asking_pane: "pm-gamma" })),
+			{ bead: machine.gammaBead, run: null, kind: "decision", question: gammaQuestion, video: null, asking_pane: "pm-gamma" },
+		];
+
+		assert.deepEqual(gamma.asks.map((ask) => ({ bead: ask.bead, run: ask.run, kind: ask.kind, question: ask.question, video: ask.video, asking_pane: ask.asking_pane })), expectedGammaAsks, "gamma's Asks read exactly as factory asks gave them");
+		const alpha = data.projects.find((each) => each.project === "alpha");
+		assert.ok(alpha, "alpha has a section");
+		assert.deepEqual(alpha.epic_managers.flatMap((em) => em.asks).map((ask) => ({ bead: ask.bead, run: ask.run, kind: ask.kind, question: ask.question, video: ask.video, asking_pane: ask.asking_pane })), [{ bead: machine.alphaEpic, run: null, kind: "decision", question: alphaAskQuestion, video: null, asking_pane: "em-alpha-fac-99" }], "and alpha's Epic Manager Ask reads as it did");
+	});
+
+	void test("a new Ask shows within 15 seconds at the server's own cache length, not a minute later (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const env = { ...machine.env };
+		delete env.HUB_CACHE_SECONDS;
+		const hub = await start(hubServe, env);
+		t.after(hub.stop);
+
+		await hub.ask("/data.json");
+		const betaRepo = reposByName(machine).get("beta");
+		assert.ok(betaRepo, "the scratch Mac lists beta");
+		const probeBead = bead(betaRepo, ["--type=task", "--title=Lag probe bead"]);
+		const question = "Lag probe: does a fresh question reach the page quickly?";
+		const asked = spawnSync(factoryCommand, ["ask", probeBead, "decision", question], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(asked.status, 0, asked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", probeBead, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env }));
+		const askedAt = Date.now();
+
+		let shown: HubAsk | undefined;
+
+		while (Date.now() - askedAt < 15_000) {
+			shown = betaAsksOf(hubDataOf((await hub.ask("/data.json")).body)).find((ask) => ask.bead === probeBead);
+
+			if (shown) {break;}
+
+			await new Promise((resolve) => { setTimeout(resolve, 250); });
+		}
+
+		assert.ok(shown, "the new Ask stands on the page within 15 seconds of factory ask returning");
+		assert.equal(shown.question, question, "word for word as it was asked");
+	});
+
+	void test("a new Ask landing while a build waits on the gates read shows without waiting for that build (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		// A stand-in archon ahead of this server's PATH only: each attention read
+		// (the bulk gates read's calls) writes its start and end to a log eight
+		// seconds apart, so a build is plainly still waiting on the gates when
+		// the log holds starts with no ends to match.
+		const dir = scratchDir("factory-hub-slow-gates-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const log = join(dir, "archon-attention.log");
+		writeFileSync(log, "");
+		writeFileSync(join(bin, "archon"), `#!/bin/sh\nif [ "$1 $2" = "workflow attention" ]; then\nprintf 'start\\n' >> ${JSON.stringify(log)}\nsleep 8\nprintf 'end\\n' >> ${JSON.stringify(log)}\nfi\nexec ${JSON.stringify(join(machine.standin, "archon"))} "$@"\n`, { mode: 0o755 });
+		const attentionEnds = (): number => readFileSync(log, "utf8").split("\n").filter((line) => line === "end").length;
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}` });
+		t.after(hub.stop);
+		await hub.ask("/data.json");
+		const betaRepo = reposByName(machine).get("beta");
+		assert.ok(betaRepo, "the scratch Mac lists beta");
+		const probeBead = bead(betaRepo, ["--type=task", "--title=Mid-build probe bead"]);
+		const question = "Mid-build probe: does a question asked during a build reach the page without waiting for the build?";
+		// Outlast the scratch cache's one second, so the next poll starts a
+		// background rebuild that then waits on the sleeping gates read.
+		await new Promise((resolve) => { setTimeout(resolve, 1200); });
+		const rebuilding = hubDataOf((await hub.ask("/data.json")).body);
+		assert.equal(betaAsksOf(rebuilding).some((ask) => ask.bead === probeBead), false, "the poll that starts the slow rebuild still serves the warm build");
+		const asked = spawnSync(factoryCommand, ["ask", probeBead, "decision", question], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(asked.status, 0, asked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", probeBead, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env }));
+		const endsBefore = attentionEnds();
+		let shown: HubAsk | undefined;
+
+		while (!shown && attentionEnds() === endsBefore) {
+			shown = betaAsksOf(hubDataOf((await hub.ask("/data.json")).body)).find((ask) => ask.bead === probeBead);
+		}
+
+		assert.ok(shown, "a poll after the Ask shows it though the rebuild is still waiting on the gates read");
+		assert.equal(shown.question, question, "word for word as it was asked");
+		assert.equal(attentionEnds(), endsBefore, "and it showed without the gates read finishing");
+	});
+
+	void test("one project's slow Beads read delays neither a poll nor another project's new Ask (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const repos = reposByName(machine);
+		const betaRepo = repos.get("beta");
+		const gammaRepo = repos.get("gamma");
+		assert.ok(betaRepo && gammaRepo, "the scratch Mac lists beta and gamma");
+		// A stand-in bd ahead of this server's PATH only: while the flag file
+		// stands, every bd read of gamma sleeps eight seconds before running
+		// the real bd, so gamma's re-read plainly outlasts a poll while beta's
+		// stays fast. The flag is raised only after the first build and both
+		// probe Asks, so neither waits on the stand-in.
+		const dir = scratchDir("factory-hub-slow-bd-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const flag = join(dir, "slow-gamma");
+		writeStandInBd(bin, `if [ -f ${JSON.stringify(flag)} ]; then\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(gammaRepo)} ]; then\nsleep 8\nfi\nprev="$arg"\ndone\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}` });
+
+		t.after(hub.stop);
+		t.after(() => rmSync(flag, { force: true }));
+		await hub.ask("/data.json");
+		const betaProbe = bead(betaRepo, ["--type=task", "--title=Fast probe bead"]);
+		const gammaProbe = bead(gammaRepo, ["--type=task", "--title=Slow probe bead"]);
+		const betaQuestion = "Fast probe: does a quick project's question reach the page while another project's read sleeps?";
+		const gammaQuestion = "Slow probe: does a sleeping project's question still land once its read finishes?";
+
+		for (const [repo, probe, question] of [[betaRepo, betaProbe, betaQuestion], [gammaRepo, gammaProbe, gammaQuestion]] as const) {
+			const asked = spawnSync(factoryCommand, ["ask", probe, "decision", question], { cwd: repo, encoding: "utf8", env: machine.env });
+
+			assert.equal(asked.status, 0, asked.stderr);
+			t.after(() => spawnSync(factoryCommand, ["answer", probe, "yes"], { cwd: repo, encoding: "utf8", env: machine.env }));
+		}
+
+		writeFileSync(flag, "");
+		const askedAt = Date.now();
+		const pollStartedAt = Date.now();
+		const first = hubDataOf((await hub.ask("/data.json")).body);
+		const firstPollSeconds = (Date.now() - pollStartedAt) / 1000;
+
+		assert.ok(firstPollSeconds < 6, `a poll answered in ${firstPollSeconds.toFixed(1)}s though gamma's Beads read sleeps eight seconds a call`);
+		assert.equal(asksOfProject(first, "gamma").some((ask) => ask.bead === gammaProbe), false, "gamma's own new Ask is not shown by a poll its sleeping read outlasts");
+		let shown = asksOfProject(first, "beta").find((ask) => ask.bead === betaProbe);
+
+		while (!shown && Date.now() - askedAt < 15_000) {
+			shown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === betaProbe);
+		}
+
+		assert.ok(shown, "beta's new Ask shows within 15 seconds though gamma's read is still sleeping");
+		assert.equal(shown.question, betaQuestion, "word for word as it was asked");
+	});
+
+	void test("an Ask shown while a build waits on the gates read stays on every later poll when that build finishes (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const betaRepo = reposByName(machine).get("beta");
+		assert.ok(betaRepo, "the scratch Mac lists beta");
+		// Two stand-ins ahead of this server's PATH only. The archon stand-in
+		// sleeps eight seconds on each attention read, so a build plainly waits
+		// on the gates read, and logs each end. The bd stand-in sleeps three
+		// seconds on each call for beta while its flag stands; the flag is
+		// raised only after the Ask has shown, so the patch that shows it
+		// reads beta quickly, while a re-read after the waiting build
+		// finishes would outlast a poll's bounded wait and leave that poll
+		// serving the build the waiting build stored.
+		const dir = scratchDir("factory-hub-rebuild-keeps-ask-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const log = join(dir, "archon-attention.log");
+		writeFileSync(log, "");
+		writeFileSync(join(bin, "archon"), `#!/bin/sh\nif [ "$1 $2" = "workflow attention" ]; then\nprintf 'start\\n' >> ${JSON.stringify(log)}\nsleep 8\nprintf 'end\\n' >> ${JSON.stringify(log)}\nfi\nexec ${JSON.stringify(join(machine.standin, "archon"))} "$@"\n`, { mode: 0o755 });
+		const flag = join(dir, "slow-beta");
+		writeStandInBd(bin, `if [ -f ${JSON.stringify(flag)} ]; then\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(betaRepo)} ]; then\nsleep 3\nfi\nprev="$arg"\ndone\nfi\n`);
+		const attentionEnds = (): number => readFileSync(log, "utf8").split("\n").filter((line) => line === "end").length;
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}` });
+		t.after(hub.stop);
+		t.after(() => rmSync(flag, { force: true }));
+		await hub.ask("/data.json");
+		const probeBead = bead(betaRepo, ["--type=task", "--title=Stays-shown probe bead"]);
+		const question = "Stays-shown probe: does a question shown during a build stay while the build finishes?";
+		// Outlast the scratch cache's one second, so the next poll starts a
+		// background rebuild that then waits on the sleeping gates read and
+		// has already read beta before the Ask lands.
+		await new Promise((resolve) => { setTimeout(resolve, 1200); });
+		await hub.ask("/data.json");
+		const asked = spawnSync(factoryCommand, ["ask", probeBead, "decision", question], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(asked.status, 0, asked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", probeBead, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env }));
+		let shown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+
+		const showBy = Date.now() + SHOW_LIMIT_MS;
+
+		while (!shown) {
+			assert.ok(Date.now() < showBy, "the questions this test asked showed on the page");
+			shown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+		}
+
+		assert.equal(shown.question, question, "word for word as it was asked");
+		// The Ask has shown while the rebuild still waits. From here beta's
+		// reads sleep, so a build that overwrites the patch and leaves the
+		// next poll to re-read beta cannot put the Ask back within that
+		// poll's bounded wait: every poll from here must show it anyway. An
+		// unrelated second write lands in beta now, while the waiting build
+		// still holds its earlier read: the store has moved again since the
+		// patch read it, so a reapply refused for that move alone would
+		// still erase the shown Ask (fac-as77.24.14).
+		writeFileSync(flag, "");
+		runOrFail(betaRepo, "bd", ["comments", "add", probeBead, "An unrelated note while the build waits."]);
+		const endsWhenShown = attentionEnds();
+		const deadline = Date.now() + 60_000;
+		let gatesEndedAt: number | undefined;
+
+		while (Date.now() < deadline) {
+			const stillShown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+			assert.ok(stillShown, "the Ask stays on every poll after it first showed, though the build that waited on the gates read has finished");
+
+			if (gatesEndedAt === undefined && attentionEnds() > endsWhenShown) {
+				gatesEndedAt = Date.now();
+			}
+
+			if (gatesEndedAt !== undefined && Date.now() > gatesEndedAt + 10_000) {break;}
+		}
+
+		assert.ok(gatesEndedAt !== undefined, "the waiting build's gates read finished while the test polled");
+	});
+
+	void test("a bd list read that outlasts the hub's Beads time limit holds no poll, and the project's Asks still show through the fallback (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const gammaRepo = reposByName(machine).get("gamma");
+		assert.ok(gammaRepo, "the scratch Mac lists gamma");
+		// A stand-in bd ahead of this server's PATH only: this server's own
+		// list read of gamma's Beads sleeps twenty seconds before running
+		// the real bd, while every other read stays fast. It sleeps only
+		// when the hub server itself is the caller (its parent process
+		// names hub-serve) and the read carries no label: bin/factory
+		// makes its own labelled reads inside its calls, and those carry
+		// bin/factory's own limits (fac-as77.141), not this server's. The
+		// server's Beads time limit is shortened to two seconds here.
+		const dir = scratchDir("factory-hub-bd-timeout-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		writeStandInBd(bin, `listing=0\ngamma_repo=0\nlabelled=0\nparent=$(ps -ww -o command= -p "$PPID")\nhub_own=0\ncase "$parent" in\n*hub-serve*) hub_own=1 ;;\nesac\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(gammaRepo)} ]; then\ngamma_repo=1\nfi\nif [ "$arg" = "list" ]; then\nlisting=1\nfi\nif [ "$arg" = "--label" ]; then\nlabelled=1\nfi\nprev="$arg"\ndone\nif [ "$hub_own" = 1 ] && [ "$gamma_repo" = 1 ] && [ "$listing" = 1 ] && [ "$labelled" = 0 ]; then\nsleep 20\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "2" });
+		t.after(hub.stop);
+		const startedAt = Date.now();
+		const data = hubDataOf((await hub.ask("/data.json")).body);
+		const elapsedSeconds = (Date.now() - startedAt) / 1000;
+		assert.ok(elapsedSeconds < 12, `the first poll answered in ${elapsedSeconds.toFixed(1)}s though this server's bd list of gamma sleeps twenty seconds`);
+		assert.ok(asksOfProject(data, "gamma").some((ask) => ask.bead === machine.gammaBead), "gamma's Ask still shows, through the fallback read taken when a project's Beads cannot be read");
+	});
+
+	void test("a bd update that outlasts the hub's Beads time limit is refused in time instead of holding the page (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const alphaRepo = reposByName(machine).get("alpha");
+		assert.ok(alphaRepo, "the scratch Mac lists alpha");
+		// The same stand-in shape, sleeping on alpha's update write instead:
+		// the priority change reaches bd, bd does not answer, and the page
+		// is owed a refusal inside the server's Beads time limit.
+		const dir = scratchDir("factory-hub-bd-update-timeout-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		writeStandInBd(bin, `updating=0\nalpha_repo=0\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(alphaRepo)} ]; then\nalpha_repo=1\nfi\nif [ "$arg" = "update" ]; then\nupdating=1\nfi\nprev="$arg"\ndone\nif [ "$alpha_repo" = 1 ] && [ "$updating" = 1 ]; then\nsleep 20\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "2" });
+		t.after(hub.stop);
+		const page = await hub.ask("/");
+		const startedAt = Date.now();
+		const reply = await priorityViaHub(hub, { project: "alpha", priority: 1 }, { "X-Hub-Key": pageKey(page.body) });
+		const elapsedSeconds = (Date.now() - startedAt) / 1000;
+		assert.ok(elapsedSeconds < 10, `the priority change was refused in ${elapsedSeconds.toFixed(1)}s though bd's update sleeps twenty seconds`);
+		assert.equal(reply.status, 502, "a bd write cut off at the time limit is refused, never left holding the page");
+	});
+
+	void test("a Beads read that outlasts the hub's time limit refuses a priority change as unread, never as no root Bead (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const alphaRepo = reposByName(machine).get("alpha");
+		assert.ok(alphaRepo, "the scratch Mac lists alpha");
+		// A stand-in bd ahead of this server's PATH only: alpha's list read
+		// sleeps twenty seconds, past this server's two-second limit for its
+		// own bd calls, so the root-Bead lookup answers nothing. Alpha has a
+		// root Bead, so the refusal must say its Beads could not be read,
+		// never that it has none.
+		const dir = scratchDir("factory-hub-bd-list-timeout-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		writeStandInBd(bin, `listing=0\nalpha_repo=0\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(alphaRepo)} ]; then\nalpha_repo=1\nfi\nif [ "$arg" = "list" ]; then\nlisting=1\nfi\nprev="$arg"\ndone\nif [ "$alpha_repo" = 1 ] && [ "$listing" = 1 ]; then\nsleep 20\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "2" });
+		t.after(hub.stop);
+		const page = await hub.ask("/");
+		const startedAt = Date.now();
+		const reply = await priorityViaHub(hub, { project: "alpha", priority: 1 }, { "X-Hub-Key": pageKey(page.body) });
+		const elapsedSeconds = (Date.now() - startedAt) / 1000;
+		assert.ok(elapsedSeconds < 10, `the priority change was refused in ${elapsedSeconds.toFixed(1)}s though bd's list sleeps twenty seconds`);
+		assert.equal(reply.status, 502, reply.body);
+		assert.match(reply.body, /could not be read/, "the refusal says alpha's Beads could not be read");
+		assert.match(reply.body, /priority was not changed/, "and that the priority was not changed");
+		assert.doesNotMatch(reply.body, /no root Bead/, "and never claims alpha has no root Bead");
+	});
+
+	void test("a comments read cut off at the time limit keeps the Ask last read for that Bead (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const betaRepo = reposByName(machine).get("beta");
+		assert.ok(betaRepo, "the scratch Mac lists beta");
+		// A stand-in bd ahead of this server's PATH only: while the flag file
+		// stands, every comments read of beta sleeps six seconds, past this
+		// server's three-second limit for its own bd calls, so each such read
+		// is cut off and answers nothing. The flag is raised only after the
+		// Ask has shown, so the server has read it word for word once.
+		const dir = scratchDir("factory-hub-slow-comments-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const flag = join(dir, "slow-comments");
+		writeStandInBd(bin, `if [ -f ${JSON.stringify(flag)} ]; then\ncommenting=0\nbeta_repo=0\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(betaRepo)} ]; then\nbeta_repo=1\nfi\nif [ "$arg" = "comments" ]; then\ncommenting=1\nfi\nprev="$arg"\ndone\nif [ "$beta_repo" = 1 ] && [ "$commenting" = 1 ]; then\nsleep 6\nfi\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "3" });
+		t.after(hub.stop);
+		t.after(() => rmSync(flag, { force: true }));
+		const probeBead = bead(betaRepo, ["--type=task", "--title=Slow-comments probe bead"]);
+		const question = "Slow-comments probe: does a cut-off comments read keep the question shown?";
+		const asked = spawnSync(factoryCommand, ["ask", probeBead, "decision", question], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(asked.status, 0, asked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", probeBead, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env }));
+		let shown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+
+		const showBy = Date.now() + SHOW_LIMIT_MS;
+
+		while (!shown) {
+			assert.ok(Date.now() < showBy, "the questions this test asked showed on the page");
+			shown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+		}
+
+		assert.equal(shown.question, question, "word for word as it was asked");
+		writeFileSync(flag, "");
+		const deadline = Date.now() + 20_000;
+
+		while (Date.now() < deadline) {
+			const stillShown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+			assert.ok(stillShown, "the Ask stays shown though every comments read is now cut off at the time limit");
+			assert.equal(stillShown.question, question, "still word for word as it was asked");
+		}
+	});
+
+	void test("an Ask shown through the fallback read stays shown when the next comments read is cut off, and leaves once answered (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const betaRepo = reposByName(machine).get("beta");
+		assert.ok(betaRepo, "the scratch Mac lists beta");
+		// A stand-in bd ahead of this server's PATH only, with two spells
+		// of slowness raised by flag files: while the list flag stands,
+		// this server's own unlabelled list read of beta sleeps six
+		// seconds, past this server's three-second limit, so the server
+		// cannot read beta's Beads and shows its Asks through the
+		// bin/factory fallback instead — its own labelled reads inside
+		// that call stay fast, as a factory read carries factory's own
+		// limits; while the comments flag stands, every comments read
+		// of beta sleeps six seconds and is cut off at the same limit.
+		// The sequence is the reviewer's: the first build reads no
+		// comments at all, so nothing about the Ask has been last read
+		// from its comments when the cut-off spell begins.
+		const dir = scratchDir("factory-hub-fallback-then-slow-comments-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const listFlag = join(dir, "slow-list");
+		const commentsFlag = join(dir, "slow-comments");
+		writeStandInBd(bin, `sleeping=0\nif [ -f ${JSON.stringify(listFlag)} ]; then\nlisting=0\nbeta_repo=0\nlabelled=0\nparent=$(ps -ww -o command= -p "$PPID")\nhub_own=0\ncase "$parent" in\n*hub-serve*) hub_own=1 ;;\nesac\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(betaRepo)} ]; then\nbeta_repo=1\nfi\nif [ "$arg" = "list" ]; then\nlisting=1\nfi\nif [ "$arg" = "--label" ]; then\nlabelled=1\nfi\nprev="$arg"\ndone\nif [ "$hub_own" = 1 ] && [ "$beta_repo" = 1 ] && [ "$listing" = 1 ] && [ "$labelled" = 0 ]; then\nsleeping=1\nfi\nfi\nif [ -f ${JSON.stringify(commentsFlag)} ]; then\ncommenting=0\nbeta_repo=0\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(betaRepo)} ]; then\nbeta_repo=1\nfi\nif [ "$arg" = "comments" ]; then\ncommenting=1\nfi\nprev="$arg"\ndone\nif [ "$beta_repo" = 1 ] && [ "$commenting" = 1 ]; then\nsleeping=1\nfi\nfi\nif [ "$sleeping" = 1 ]; then\nsleep 6\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "3" });
+		t.after(hub.stop);
+		t.after(() => rmSync(listFlag, { force: true }));
+		t.after(() => rmSync(commentsFlag, { force: true }));
+		const probeBead = bead(betaRepo, ["--type=task", "--title=Fallback-then-slow-comments probe bead"]);
+		const question = "Fallback probe: does a question shown through the fallback read stay shown when its comments read is cut off?";
+		const asked = spawnSync(factoryCommand, ["ask", probeBead, "decision", question], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(asked.status, 0, asked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", probeBead, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env }));
+		writeFileSync(listFlag, "");
+		let shown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+
+		const showBy = Date.now() + SHOW_LIMIT_MS;
+
+		while (!shown) {
+			assert.ok(Date.now() < showBy, "the questions this test asked showed on the page");
+			shown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+		}
+
+		assert.equal(shown.question, question, "word for word as it was asked, through the fallback read");
+		rmSync(listFlag, { force: true });
+		writeFileSync(commentsFlag, "");
+		const deadline = Date.now() + 20_000;
+
+		while (Date.now() < deadline) {
+			const stillShown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+			assert.ok(stillShown, "the Ask shown through the fallback stays shown though its comments reads are now cut off");
+			assert.equal(stillShown.question, question, "still word for word as it was asked");
+		}
+
+		rmSync(commentsFlag, { force: true });
+		const answered = spawnSync(factoryCommand, ["answer", probeBead, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(answered.status, 0, answered.stderr);
+		const goneDeadline = Date.now() + 15_000;
+		let stillShown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+
+		while (stillShown && Date.now() < goneDeadline) {
+			stillShown = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "beta").find((ask) => ask.bead === probeBead);
+		}
+
+		assert.ok(!stillShown, "the answered Ask leaves the page and is not kept back by its fallback showing");
+	});
+
+	void test("a Spec read that fails or is cut off keeps the Spec last read, and says so when none was read (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const alphaRepo = machine.repos.alpha;
+		const spec = "The alpha Spec, word for word, under a question that must not offer Yes with nothing to judge.";
+		const epic = bead(alphaRepo, ["--type=epic", "--title=Failed-show spec epic", `--parent=${machine.alphaRoot}`, `--description=${spec}`]);
+		const question = "Approve this Spec?";
+		const asked = spawnSync(factoryCommand, ["ask", epic, "spec-review", question], { cwd: alphaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(asked.status, 0, asked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: alphaRepo, encoding: "utf8", env: machine.env }));
+		// A stand-in bd ahead of this server's PATH only: while the refuse
+		// flag stands, this server's bd show of the Epic exits 1; while the
+		// slow flag stands, it sleeps six seconds, past this server's
+		// three-second limit for its own bd calls, so the read is cut off.
+		// Every other bd read runs the real bd.
+		const dir = scratchDir("factory-hub-failed-show-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const refuseFlag = join(dir, "refuse-show");
+		const slowFlag = join(dir, "slow-show");
+		writeStandInBd(bin, `showing=0\nalpha_repo=0\nepic_bead=0\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(alphaRepo)} ]; then\nalpha_repo=1\nfi\nif [ "$arg" = "show" ]; then\nshowing=1\nfi\nif [ "$arg" = ${JSON.stringify(epic)} ]; then\nepic_bead=1\nfi\nprev="$arg"\ndone\nif [ "$alpha_repo" = 1 ] && [ "$showing" = 1 ] && [ "$epic_bead" = 1 ]; then\nif [ -f ${JSON.stringify(refuseFlag)} ]; then\necho "bd show refused by the stand-in" >&2\nexit 1\nfi\nif [ -f ${JSON.stringify(slowFlag)} ]; then\nsleep 6\nfi\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "3" });
+		t.after(hub.stop);
+		t.after(() => rmSync(refuseFlag, { force: true }));
+		t.after(() => rmSync(slowFlag, { force: true }));
+		writeFileSync(refuseFlag, "");
+		let shownData = hubDataOf((await hub.ask("/data.json")).body);
+		let shown = asksOfProject(shownData, "alpha").find((each) => each.bead === epic);
+		const firstDeadline = Date.now() + 25_000;
+
+		while (!shown && Date.now() < firstDeadline) {
+			shownData = hubDataOf((await hub.ask("/data.json")).body);
+			shown = asksOfProject(shownData, "alpha").find((each) => each.bead === epic);
+		}
+
+		assert.ok(shown, "the spec-review Ask shows though its Spec read is refused");
+		assert.equal(shown.spec, "The Spec could not be read.", "with no Spec ever read, the data says the Spec could not be read instead of leaving it blank");
+		const noticeData = shownData;
+		const page = await runPage(await sharedPage(), () => noticeData);
+		const block = askBlockOf(page, question);
+		assert.ok(shownText(block).includes("The Spec could not be read."), "the page itself says the Spec could not be read under the question still offering Yes");
+		rmSync(refuseFlag, { force: true });
+		let recovered = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "alpha").find((each) => each.bead === epic);
+		const recoverDeadline = Date.now() + 25_000;
+
+		while (recovered?.spec !== spec && Date.now() < recoverDeadline) {
+			recovered = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "alpha").find((each) => each.bead === epic);
+		}
+
+		assert.equal(recovered?.spec, spec, "the Spec shows word for word once the show read reads again");
+		writeFileSync(slowFlag, "");
+		const slowDeadline = Date.now() + 20_000;
+
+		while (Date.now() < slowDeadline) {
+			const current = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "alpha").find((each) => each.bead === epic);
+			assert.equal(current?.spec, spec, "the Spec last read stays shown word for word though the show read is now cut off at the time limit");
+		}
+
+		rmSync(slowFlag, { force: true });
+		writeFileSync(refuseFlag, "");
+		const refuseDeadline = Date.now() + 15_000;
+
+		while (Date.now() < refuseDeadline) {
+			const current = asksOfProject(hubDataOf((await hub.ask("/data.json")).body), "alpha").find((each) => each.bead === epic);
+			assert.equal(current?.spec, spec, "the Spec last read still stays shown word for word though the show read is now refused");
+		}
+	});
+
+	void test("a Beads list cut off at the time limit keeps the last-read Spec, closed Beads, branch, priority, due and open Epics (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const betaRepo = reposByName(machine).get("beta");
+		assert.ok(betaRepo, "the scratch Mac lists beta");
+		const spec = "The beta Spec, word for word, shown before the list read is cut off.";
+		const specEpic = bead(betaRepo, ["--type=epic", "--title=Cut-off list spec epic", `--parent=${machine.betaRoot}`, `--description=${spec}`]);
+		const specQuestion = "Approve the beta Spec?";
+		const specAsked = spawnSync(factoryCommand, ["ask", specEpic, "spec-review", specQuestion], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(specAsked.status, 0, specAsked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", specEpic, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env }));
+		const landingEpic = bead(betaRepo, ["--type=epic", "--title=Cut-off list landing epic", `--parent=${machine.betaRoot}`, "--description=The Epic being landed after the list read is cut off."]);
+		const branch = `${landingEpic}-cutoff-list`;
+		runOrFail(betaRepo, "bd", ["update", landingEpic, "--add-label", `epic-branch:${branch}`]);
+		const closedBead = bead(betaRepo, ["--type=task", "--title=Cut-off list closed work", `--parent=${landingEpic}`]);
+		runOrFail(betaRepo, "bd", ["close", closedBead]);
+		const landingQuestion = `Land the Cut-off list landing epic? The change is on branch ${branch}.`;
+		const landingAsked = spawnSync(factoryCommand, ["ask", landingEpic, "landing", landingQuestion], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(landingAsked.status, 0, landingAsked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", landingEpic, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env }));
+		// A stand-in bd ahead of this server's PATH only, with two spells:
+		// while the list flag stands, this server's own unlabelled list read
+		// of beta sleeps six seconds, past this server's three-second limit
+		// for its own bd calls, so the server cannot read beta's Beads and
+		// shows its Asks through the bin/factory fallback instead (its own
+		// reads inside that call stay fast, as a factory read carries
+		// factory's own limits); while the show flag stands, this server's
+		// bd show of the spec Epic exits 1, so the Spec cannot be rescued by
+		// a fresh read and must come from what was last read.
+		const dir = scratchDir("factory-hub-cutoff-list-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const listFlag = join(dir, "slow-list");
+		const showFlag = join(dir, "refuse-show");
+		writeStandInBd(bin, `sleeping=0\nif [ -f ${JSON.stringify(listFlag)} ]; then\nlisting=0\nbeta_repo=0\nlabelled=0\nparent=$(ps -ww -o command= -p "$PPID")\nhub_own=0\ncase "$parent" in\n*hub-serve*) hub_own=1 ;;\nesac\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(betaRepo)} ]; then\nbeta_repo=1\nfi\nif [ "$arg" = "list" ]; then\nlisting=1\nfi\nif [ "$arg" = "--label" ]; then\nlabelled=1\nfi\nprev="$arg"\ndone\nif [ "$hub_own" = 1 ] && [ "$beta_repo" = 1 ] && [ "$listing" = 1 ] && [ "$labelled" = 0 ]; then\nsleeping=1\nfi\nfi\nif [ -f ${JSON.stringify(showFlag)} ]; then\nshowing=0\nbeta_repo=0\nepic_bead=0\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(betaRepo)} ]; then\nbeta_repo=1\nfi\nif [ "$arg" = "show" ]; then\nshowing=1\nfi\nif [ "$arg" = ${JSON.stringify(specEpic)} ]; then\nepic_bead=1\nfi\nprev="$arg"\ndone\nif [ "$beta_repo" = 1 ] && [ "$showing" = 1 ] && [ "$epic_bead" = 1 ]; then\necho "bd show refused by the stand-in" >&2\nexit 1\nfi\nfi\nif [ "$sleeping" = 1 ]; then\nsleep 6\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "3" });
+		t.after(hub.stop);
+		t.after(() => rmSync(listFlag, { force: true }));
+		t.after(() => rmSync(showFlag, { force: true }));
+		let goodData = hubDataOf((await hub.ask("/data.json")).body);
+		let goodEntry = goodData.projects.find((each) => each.project === "beta");
+		let goodSpecAsk = asksOfProject(goodData, "beta").find((each) => each.bead === specEpic);
+		let goodLandingAsk = asksOfProject(goodData, "beta").find((each) => each.bead === landingEpic);
+		const goodDeadline = Date.now() + 30_000;
+
+		while (Date.now() < goodDeadline && !(goodSpecAsk?.spec === spec && goodLandingAsk?.change_branch === branch && goodLandingAsk.closed_beads?.length === 1)) {
+			goodData = hubDataOf((await hub.ask("/data.json")).body);
+			goodEntry = goodData.projects.find((each) => each.project === "beta");
+			goodSpecAsk = asksOfProject(goodData, "beta").find((each) => each.bead === specEpic);
+			goodLandingAsk = asksOfProject(goodData, "beta").find((each) => each.bead === landingEpic);
+		}
+
+		assert.equal(goodSpecAsk?.spec, spec, "the spec-review Ask carries its Epic's Spec word for word before the spells");
+		assert.deepEqual(goodLandingAsk?.closed_beads, [{ id: closedBead, title: "Cut-off list closed work" }], "the landing Ask carries its Epic's closed Bead before the spells");
+		assert.equal(goodLandingAsk?.change_branch, branch, "and the branch its Epic lands from");
+		assert.ok(goodEntry, "beta has its section before the spells");
+		const baseline = { priority: goodEntry.priority, due: goodEntry.due, openEpics: goodEntry.open_epics };
+		assert.equal(baseline.priority, 0, "beta's root is P0 as the scratch Mac built it");
+		assert.ok(baseline.due?.startsWith("2099-01-01"), "and its root due date stands as built");
+		assert.ok(baseline.openEpics !== undefined && baseline.openEpics > 0, "and it has the open Epics the scratch Mac built in it");
+		writeFileSync(listFlag, "");
+		writeFileSync(showFlag, "");
+		const spellDeadline = Date.now() + 20_000;
+
+		while (Date.now() < spellDeadline) {
+			const currentData = hubDataOf((await hub.ask("/data.json")).body);
+			const currentEntry = currentData.projects.find((each) => each.project === "beta");
+			const currentAsks = asksOfProject(currentData, "beta");
+			assert.ok(currentEntry, "beta keeps its section though its Beads list read is cut off");
+			assert.equal(currentEntry?.priority, baseline.priority, "its priority stands from the last Beads read though the list read is cut off");
+			assert.equal(currentEntry?.due, baseline.due, "its due date stands from the last Beads read though the list read is cut off");
+			assert.equal(currentEntry?.open_epics, baseline.openEpics, "its open-Epic count stands from the last Beads read though the list read is cut off");
+			assert.equal(currentAsks.find((each) => each.bead === specEpic)?.spec, spec, "the Spec last read stays shown word for word though the list read is cut off and the show read is refused");
+			assert.deepEqual(currentAsks.find((each) => each.bead === landingEpic)?.closed_beads, [{ id: closedBead, title: "Cut-off list closed work" }], "the closed Beads last read stay shown though the list read is cut off");
+			assert.equal(currentAsks.find((each) => each.bead === landingEpic)?.change_branch, branch, "and the branch last read stays shown though the list read is cut off");
+		}
+	});
+
+	void test("a question on an Epic the Beads in hand do not name shows its Spec by its own show read and says its landing context could not be read while the list read is cut off (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const alphaRepo = machine.repos.alpha;
+		// A stand-in bd ahead of this server's PATH only: while the flag
+		// stands, this server's own unlabelled list read of alpha sleeps six
+		// seconds, past this server's three-second limit for its own bd
+		// calls, so the server cannot read alpha's Beads and shows its Asks
+		// through the bin/factory fallback instead, standing their context
+		// from the last Beads read that finished (its own reads inside that
+		// call stay fast, as a factory read carries factory's own limits).
+		// Every other bd read, the show read included, runs the real bd.
+		const dir = scratchDir("factory-hub-unread-epic-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const listFlag = join(dir, "slow-list");
+		writeStandInBd(bin, `if [ -f ${JSON.stringify(listFlag)} ]; then\nlisting=0\nalpha_repo=0\nlabelled=0\nparent=$(ps -ww -o command= -p "$PPID")\nhub_own=0\ncase "$parent" in\n*hub-serve*) hub_own=1 ;;\nesac\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(alphaRepo)} ]; then\nalpha_repo=1\nfi\nif [ "$arg" = "list" ]; then\nlisting=1\nfi\nif [ "$arg" = "--label" ]; then\nlabelled=1\nfi\nprev="$arg"\ndone\nif [ "$hub_own" = 1 ] && [ "$alpha_repo" = 1 ] && [ "$listing" = 1 ] && [ "$labelled" = 0 ]; then\nsleep 6\nfi\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "3" });
+		t.after(hub.stop);
+		t.after(() => rmSync(listFlag, { force: true }));
+		// One good read first: the server has read alpha's Beads, and they
+		// name neither Epic asked below, because neither exists yet.
+		await hub.ask("/data.json");
+		writeFileSync(listFlag, "");
+		const spec = "The unread Epic's Spec, word for word, read by show while the list read is cut off.";
+		const specEpic = bead(alphaRepo, ["--type=epic", "--title=Unread spec epic", `--parent=${machine.alphaRoot}`, `--description=${spec}`]);
+		const specAsked = spawnSync(factoryCommand, ["ask", specEpic, "spec-review", "Approve the unread Spec?"], { cwd: alphaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(specAsked.status, 0, specAsked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", specEpic, "yes"], { cwd: alphaRepo, encoding: "utf8", env: machine.env }));
+		const landingEpic = bead(alphaRepo, ["--type=epic", "--title=Unread landing epic", `--parent=${machine.alphaRoot}`, "--description=The Epic being landed while its Beads read is cut off."]);
+		const branch = `${landingEpic}-unread-landing`;
+		runOrFail(alphaRepo, "bd", ["update", landingEpic, "--add-label", `epic-branch:${branch}`]);
+		const closedBead = bead(alphaRepo, ["--type=task", "--title=Unread landing closed work", `--parent=${landingEpic}`]);
+		runOrFail(alphaRepo, "bd", ["close", closedBead]);
+		const landingAsked = spawnSync(factoryCommand, ["ask", landingEpic, "landing", `Land the unread landing epic? The change is on branch ${branch}.`], { cwd: alphaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(landingAsked.status, 0, landingAsked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", landingEpic, "yes"], { cwd: alphaRepo, encoding: "utf8", env: machine.env }));
+
+		const shownNow = (body: string) => {
+			const asks = asksOfProject(hubDataOf(body), "alpha");
+
+			return { specAsk: asks.find((each) => each.bead === specEpic), landingAsk: asks.find((each) => each.bead === landingEpic) };
+		};
+
+		let spellBody = (await hub.ask("/data.json")).body;
+		let shown = shownNow(spellBody);
+		const shownDeadline = Date.now() + 90_000;
+
+		while ((!shown.specAsk || !shown.landingAsk) && Date.now() < shownDeadline) {
+			await new Promise((resolve) => { setTimeout(resolve, 1000); });
+			spellBody = (await hub.ask("/data.json")).body;
+			shown = shownNow(spellBody);
+		}
+
+		assert.ok(shown.specAsk && shown.landingAsk, "both questions on the Epics the Beads in hand do not name show while the list read is cut off");
+
+		for (let poll = 0; poll < 3; poll++) {
+			if (poll > 0) {
+				await new Promise((resolve) => { setTimeout(resolve, 1000); });
+				spellBody = (await hub.ask("/data.json")).body;
+				shown = shownNow(spellBody);
+			}
+
+			assert.equal(shown.specAsk?.spec, spec, "the spec-review Ask shows its Spec word for word though the Beads in hand do not name its Epic: its own bd show was tried, not skipped for want of a Bead row");
+			assert.equal(shown.landingAsk?.landing_context_unread, true, "the landing Ask says its context was not read, no context for it having ever been read");
+			assert.deepEqual(shown.landingAsk?.closed_beads, [], "its closed Beads stand empty beside that saying, never a guess at them");
+			assert.equal(shown.landingAsk?.change_branch, "", "and its branch stands empty beside it");
+		}
+
+		const spellData = hubDataOf(spellBody);
+		const page = await runPage(await sharedPage(), () => spellData);
+		const specBlock = askBlockOf(page, "Approve the unread Spec?");
+		assert.ok(shownText(specBlock).includes("The unread Epic's Spec"), "the page shows the Spec under the spec-review question");
+		const landingBlock = askBlockOf(page, "Land the unread landing epic?");
+		assert.ok(shownText(landingBlock).includes("Its closed Beads and branch could not be read."), "the page says the landing Ask's closed Beads and branch could not be read under its question");
+		buttonIn(landingBlock, "Yes");
+		rmSync(listFlag, { force: true });
+		let recoveredBody = (await hub.ask("/data.json")).body;
+		let recovered = shownNow(recoveredBody);
+		const recoverDeadline = Date.now() + 90_000;
+
+		while (!(recovered.landingAsk?.closed_beads?.length === 1 && recovered.landingAsk?.change_branch === branch && recovered.landingAsk?.landing_context_unread !== true) && Date.now() < recoverDeadline) {
+			await new Promise((resolve) => { setTimeout(resolve, 1000); });
+			recoveredBody = (await hub.ask("/data.json")).body;
+			recovered = shownNow(recoveredBody);
+		}
+
+		assert.deepEqual(recovered.landingAsk?.closed_beads, [{ id: closedBead, title: "Unread landing closed work" }], "once the list read reads again the landing Ask carries its closed Bead");
+		assert.equal(recovered.landingAsk?.change_branch, branch, "and the branch its Epic lands from");
+		assert.notEqual(recovered.landingAsk?.landing_context_unread, true, "and the could-not-be-read saying is gone once its context was read");
+		assert.equal(recovered.specAsk?.spec, spec, "and the spec-review Ask still carries its Spec word for word");
+		const recoveredPage = await runPage(await sharedPage(), () => hubDataOf(recoveredBody));
+		const recoveredBlock = askBlockOf(recoveredPage, "Land the unread landing epic?");
+		assert.ok(shownText(recoveredBlock).includes("Unread landing closed work"), "the page then shows its closed Bead under the question");
+		assert.ok(!shownText(recoveredBlock).includes("could not be read"), "and no longer says its closed Beads and branch could not be read");
+	});
+
+	void test("on the first build, while the Beads list read is cut off, a spec-review Ask shows its Spec by its own show read and a landing Ask says its closed Beads and branch could not be read (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const alphaRepo = machine.repos.alpha;
+		const spec = "The first-build Spec, word for word, read by show while the list read is cut off.";
+		const specEpic = bead(alphaRepo, ["--type=epic", "--title=First-build spec epic", `--parent=${machine.alphaRoot}`, `--description=${spec}`]);
+		const specAsked = spawnSync(factoryCommand, ["ask", specEpic, "spec-review", "Approve the first-build Spec?"], { cwd: alphaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(specAsked.status, 0, specAsked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", specEpic, "yes"], { cwd: alphaRepo, encoding: "utf8", env: machine.env }));
+		const landingEpic = bead(alphaRepo, ["--type=epic", "--title=First-build landing epic", `--parent=${machine.alphaRoot}`, "--description=The Epic being landed while its Beads read is cut off."]);
+		const branch = `${landingEpic}-first-build-landing`;
+		runOrFail(alphaRepo, "bd", ["update", landingEpic, "--add-label", `epic-branch:${branch}`]);
+		const closedBead = bead(alphaRepo, ["--type=task", "--title=First-build landing closed work", `--parent=${landingEpic}`]);
+		runOrFail(alphaRepo, "bd", ["close", closedBead]);
+		const landingAsked = spawnSync(factoryCommand, ["ask", landingEpic, "landing", `Land the first-build landing epic? The change is on branch ${branch}.`], { cwd: alphaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(landingAsked.status, 0, landingAsked.stderr);
+		t.after(() => spawnSync(factoryCommand, ["answer", landingEpic, "yes"], { cwd: alphaRepo, encoding: "utf8", env: machine.env }));
+		// The same stand-in bd as above, its flag already standing when this
+		// fresh server starts: no Beads read of alpha has ever finished in
+		// it, so the last read it could stand context from is no read at
+		// all, and a spec-review Ask's Spec can only come from its own show.
+		const dir = scratchDir("factory-hub-first-build-unread-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const listFlag = join(dir, "slow-list");
+		writeStandInBd(bin, `if [ -f ${JSON.stringify(listFlag)} ]; then\nlisting=0\nalpha_repo=0\nlabelled=0\nparent=$(ps -ww -o command= -p "$PPID")\nhub_own=0\ncase "$parent" in\n*hub-serve*) hub_own=1 ;;\nesac\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(alphaRepo)} ]; then\nalpha_repo=1\nfi\nif [ "$arg" = "list" ]; then\nlisting=1\nfi\nif [ "$arg" = "--label" ]; then\nlabelled=1\nfi\nprev="$arg"\ndone\nif [ "$hub_own" = 1 ] && [ "$alpha_repo" = 1 ] && [ "$listing" = 1 ] && [ "$labelled" = 0 ]; then\nsleep 6\nfi\nfi\n`);
+		writeFileSync(listFlag, "");
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "3" });
+		t.after(hub.stop);
+		t.after(() => rmSync(listFlag, { force: true }));
+
+		const shownNow = (body: string) => {
+			const asks = asksOfProject(hubDataOf(body), "alpha");
+
+			return { specAsk: asks.find((each) => each.bead === specEpic), landingAsk: asks.find((each) => each.bead === landingEpic) };
+		};
+
+		let spellBody = (await hub.ask("/data.json")).body;
+		let shown = shownNow(spellBody);
+		const shownDeadline = Date.now() + 90_000;
+
+		while ((!shown.specAsk || !shown.landingAsk) && Date.now() < shownDeadline) {
+			await new Promise((resolve) => { setTimeout(resolve, 1000); });
+			spellBody = (await hub.ask("/data.json")).body;
+			shown = shownNow(spellBody);
+		}
+
+		assert.ok(shown.specAsk && shown.landingAsk, "both questions show on the first build though no list read of alpha has finished in this server");
+
+		for (let poll = 0; poll < 3; poll++) {
+			if (poll > 0) {
+				await new Promise((resolve) => { setTimeout(resolve, 1000); });
+				spellBody = (await hub.ask("/data.json")).body;
+				shown = shownNow(spellBody);
+			}
+
+			assert.equal(shown.specAsk?.spec, spec, "the spec-review Ask shows its Spec word for word on a first build whose list read was cut off: its own bd show was tried");
+			assert.equal(shown.landingAsk?.landing_context_unread, true, "the landing Ask says its context was not read, no context for it having ever been read");
+			assert.deepEqual(shown.landingAsk?.closed_beads, [], "its closed Beads stand empty beside that saying, never a guess at them");
+			assert.equal(shown.landingAsk?.change_branch, "", "and its branch stands empty beside it");
+		}
+
+		const spellData = hubDataOf(spellBody);
+		const page = await runPage(await sharedPage(), () => spellData);
+		const specBlock = askBlockOf(page, "Approve the first-build Spec?");
+		assert.ok(shownText(specBlock).includes("The first-build Spec"), "the page shows the Spec under the spec-review question");
+		const landingBlock = askBlockOf(page, "Land the first-build landing epic?");
+		assert.ok(shownText(landingBlock).includes("Its closed Beads and branch could not be read."), "the page says the landing Ask's closed Beads and branch could not be read under its question");
+		buttonIn(landingBlock, "Yes");
+		rmSync(listFlag, { force: true });
+		let recoveredBody = (await hub.ask("/data.json")).body;
+		let recovered = shownNow(recoveredBody);
+		const recoverDeadline = Date.now() + 90_000;
+
+		while (!(recovered.landingAsk?.closed_beads?.length === 1 && recovered.landingAsk?.change_branch === branch && recovered.landingAsk?.landing_context_unread !== true) && Date.now() < recoverDeadline) {
+			await new Promise((resolve) => { setTimeout(resolve, 1000); });
+			recoveredBody = (await hub.ask("/data.json")).body;
+			recovered = shownNow(recoveredBody);
+		}
+
+		assert.deepEqual(recovered.landingAsk?.closed_beads, [{ id: closedBead, title: "First-build landing closed work" }], "once the list read reads again the landing Ask carries its closed Bead");
+		assert.equal(recovered.landingAsk?.change_branch, branch, "and its branch");
+		assert.notEqual(recovered.landingAsk?.landing_context_unread, true, "and the could-not-be-read saying is gone once its context was read");
+		assert.equal(recovered.specAsk?.spec, spec, "and the spec-review Ask still carries its Spec word for word");
+	});
+
+	void test("an answered Ask leaves the page while another Ask's comments read is cut off, and answering it again says no longer open (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const betaRepo = reposByName(machine).get("beta");
+		assert.ok(betaRepo, "the scratch Mac lists beta");
+		const slowBead = bead(betaRepo, ["--type=task", "--title=Slow-comments answered-leaves probe bead"]);
+		const fastBead = bead(betaRepo, ["--type=task", "--title=Answered-under-slow-comments probe bead"]);
+		const slowQuestion = "Slow probe: does a cut-off comments read keep this question shown?";
+		const fastQuestion = "Fast probe: does an answered question leave while the slow one's read is cut off?";
+		const slowAsked = spawnSync(factoryCommand, ["ask", slowBead, "decision", slowQuestion], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(slowAsked.status, 0, slowAsked.stderr);
+		const fastAsked = spawnSync(factoryCommand, ["ask", fastBead, "decision", fastQuestion], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(fastAsked.status, 0, fastAsked.stderr);
+		// A stand-in bd ahead of this server's PATH only: while the flag file
+		// stands, comments reads of the slow Bead alone sleep six seconds, past
+		// this server's three-second limit for its own bd calls, so that one
+		// read is cut off and answers nothing. The flag is raised only after
+		// both Asks have shown, so the server has read each word for word once.
+		const dir = scratchDir("factory-hub-answered-under-slow-comments-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const flag = join(dir, "slow-comments");
+		writeStandInBd(bin, `if [ -f ${JSON.stringify(flag)} ]; then\ncommenting=0\nbeta_repo=0\nslow_bead=0\nprev=""\nfor arg in "$@"; do\nif [ "$prev" = "-C" ] && [ "$arg" = ${JSON.stringify(betaRepo)} ]; then\nbeta_repo=1\nfi\nif [ "$arg" = "comments" ]; then\ncommenting=1\nfi\nif [ "$arg" = ${JSON.stringify(slowBead)} ]; then\nslow_bead=1\nfi\nprev="$arg"\ndone\nif [ "$beta_repo" = 1 ] && [ "$commenting" = 1 ] && [ "$slow_bead" = 1 ]; then\nsleep 6\nfi\nfi\n`);
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, HUB_BD_TIMEOUT_SECONDS: "3" });
+		t.after(hub.stop);
+		t.after(() => rmSync(flag, { force: true }));
+		t.after(() => spawnSync(factoryCommand, ["answer", slowBead, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env }));
+
+		const bothShown = (body: string) => {
+			const asks = asksOfProject(hubDataOf(body), "beta");
+
+			return { slow: asks.find((ask) => ask.bead === slowBead), fast: asks.find((ask) => ask.bead === fastBead) };
+		};
+
+		let shown = bothShown((await hub.ask("/data.json")).body);
+
+		const showBy = Date.now() + SHOW_LIMIT_MS;
+
+		while (!shown.slow || !shown.fast) {
+			assert.ok(Date.now() < showBy, "the questions this test asked showed on the page");
+			shown = bothShown((await hub.ask("/data.json")).body);
+		}
+
+		assert.equal(shown.slow.question, slowQuestion, "the slow Ask word for word as it was asked");
+		assert.equal(shown.fast.question, fastQuestion, "the answered-to-be Ask word for word as it was asked");
+		writeFileSync(flag, "");
+		const page = await hub.ask("/");
+		const answered = await answerViaHub(hub, { project: "beta", bead: fastBead, run: null, answer: "Yes, from the page." }, { "X-Hub-Key": pageKey(page.body) });
+		assert.equal(answered.status, 200, answered.body);
+		const leaveDeadline = Date.now() + 30_000;
+		let current = bothShown((await hub.ask("/data.json")).body);
+
+		while (current.fast && Date.now() < leaveDeadline) {
+			await new Promise((resolve) => { setTimeout(resolve, 1000); });
+			current = bothShown((await hub.ask("/data.json")).body);
+		}
+
+		assert.equal(current.fast, undefined, "the answered Ask leaves the page though the slow Ask's comments read is still cut off at the limit");
+		assert.ok(current.slow, "the slow Ask whose comments cannot be read stays shown");
+		assert.equal(current.slow.question, slowQuestion, "still word for word as last read");
+		const watchDeadline = Date.now() + 20_000;
+
+		while (Date.now() < watchDeadline) {
+			const polled = bothShown((await hub.ask("/data.json")).body);
+			assert.equal(polled.fast, undefined, "the answered Ask does not return on a later poll or build");
+			assert.ok(polled.slow, "the slow Ask stays shown on every later poll");
+			await new Promise((resolve) => { setTimeout(resolve, 2000); });
+		}
+
+		const again = await answerViaHub(hub, { project: "beta", bead: fastBead, run: null, answer: "Yes, from the page." }, { "X-Hub-Key": pageKey(page.body) });
+		assert.equal(again.status, 404, again.body);
+		assert.match(again.body, /no longer open/, "answering the answered Ask again says it is no longer open, though another read is unfinished");
+		assert.doesNotMatch(again.body, /could not be read/, "and never blames the other Ask's unfinished read");
+		const slowReply = await answerViaHub(hub, { project: "beta", bead: slowBead, run: null, answer: "Yes, from the page." }, { "X-Hub-Key": pageKey(page.body) });
+		assert.equal(slowReply.status, 502, slowReply.body);
+		assert.match(slowReply.body, /could not be read completely/, "answering the slow Ask while its own comments cannot be read says so");
+		assert.equal(await stillOpenAsk(betaRepo, slowBead), true, "nothing was answered for the slow Ask");
+	});
+
+	void test("an unfinished gates read keeps the gates last shown while an answered Bead Ask leaves and answers no longer open (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const betaRepo = reposByName(machine).get("beta");
+		assert.ok(betaRepo, "the scratch Mac lists beta");
+		const fastBead = bead(betaRepo, ["--type=task", "--title=Answered-under-unfinished-gates probe bead"]);
+		const fastQuestion = "Fast probe: does an answered question leave while the gates read cannot finish?";
+		const fastAsked = spawnSync(factoryCommand, ["ask", fastBead, "decision", fastQuestion], { cwd: betaRepo, encoding: "utf8", env: machine.env });
+		assert.equal(fastAsked.status, 0, fastAsked.stderr);
+		t.after(() => {
+			if (spawnSync(factoryCommand, ["asks", "--open", "--json", "--project", betaRepo], { cwd: betaRepo, encoding: "utf8", env: machine.env }).stdout.includes(fastBead)) {spawnSync(factoryCommand, ["answer", fastBead, "yes"], { cwd: betaRepo, encoding: "utf8", env: machine.env });}
+		});
+		// A stand-in archon ahead of this server's PATH only: while the flag
+		// file stands, every attention queue read sleeps six seconds, and
+		// this server's FACTORY_ASKS_READ_TIMEOUT_SECONDS of one second cuts
+		// each gates read off at bin/factory's own one-read limit, so the
+		// bulk gates read exits nonzero having printed no gates at all. The
+		// flag is raised only after gamma's gate and beta's Ask have shown
+		// on a finished gates read.
+		const dir = scratchDir("factory-hub-unfinished-gates-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const flag = join(dir, "slow-gates");
+		writeFileSync(join(bin, "archon"), `#!/bin/sh\nif [ -f ${JSON.stringify(flag)} ] && [ "$1 $2" = "workflow attention" ]; then\nsleep 6\nfi\nexec ${JSON.stringify(join(machine.standin, "archon"))} "$@"\n`, { mode: 0o755 });
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}`, FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1" });
+		t.after(hub.stop);
+		t.after(() => rmSync(flag, { force: true }));
+
+		const shownNow = (body: string) => {
+			const betaAsks = asksOfProject(hubDataOf(body), "beta").find((ask) => ask.bead === fastBead);
+			const gammaGate = asksOfProject(hubDataOf(body), "gamma").find((ask) => ask.run === "run-gate-1");
+
+			return { betaAsk: betaAsks, gammaGate };
+		};
+
+		let shown = shownNow((await hub.ask("/data.json")).body);
+
+		const showBy = Date.now() + SHOW_LIMIT_MS;
+
+		while (!shown.betaAsk || !shown.gammaGate) {
+			assert.ok(Date.now() < showBy, "the questions this test asked showed on the page");
+			shown = shownNow((await hub.ask("/data.json")).body);
+		}
+
+		assert.equal(shown.betaAsk.question, fastQuestion, "beta's Ask word for word as it was asked");
+		assert.equal(shown.gammaGate.question, gateQuestion1, "gamma's gate word for word as the queue gave it");
+		writeFileSync(flag, "");
+		const page = await hub.ask("/");
+		const answered = await answerViaHub(hub, { project: "beta", bead: fastBead, run: null, answer: "Yes, from the page." }, { "X-Hub-Key": pageKey(page.body) });
+		assert.equal(answered.status, 200, answered.body);
+		const leaveDeadline = Date.now() + 30_000;
+		let current = shownNow((await hub.ask("/data.json")).body);
+
+		while (current.betaAsk && Date.now() < leaveDeadline) {
+			await new Promise((resolve) => { setTimeout(resolve, 1000); });
+			current = shownNow((await hub.ask("/data.json")).body);
+		}
+
+		assert.equal(current.betaAsk, undefined, "the answered Bead Ask leaves the page though the gates read cannot finish");
+		const watchDeadline = Date.now() + 20_000;
+
+		while (Date.now() < watchDeadline) {
+			const polled = shownNow((await hub.ask("/data.json")).body);
+			assert.equal(polled.betaAsk, undefined, "the answered Bead Ask does not return on a later poll or build");
+			assert.ok(polled.gammaGate, "gamma's gate stays shown though its gates read printed nothing");
+			assert.equal(polled.gammaGate.question, gateQuestion1, "still word for word as last shown");
+			await new Promise((resolve) => { setTimeout(resolve, 2000); });
+		}
+
+		const again = await answerViaHub(hub, { project: "beta", bead: fastBead, run: null, answer: "Yes, from the page." }, { "X-Hub-Key": pageKey(page.body) });
+		assert.equal(again.status, 404, again.body);
+		assert.match(again.body, /no longer open/, "answering the answered Ask again says it is no longer open, though the gates read is unfinished");
+		assert.doesNotMatch(again.body, /could not be read/, "and never blames the unfinished gates read");
+	});
+
+	void test("a refused gates read keeps that project's gate last shown while another project's answered gate leaves (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const betaRepo = reposByName(machine).get("beta");
+		assert.ok(betaRepo, "the scratch Mac lists beta");
+		// Beta carries a gate of its own in the stand-in Archon's queue, as
+		// gamma carries its gates: both show on a finished gates read first.
+		const betaGateBead = bead(betaRepo, ["--type=task", "--title=Refused-gates beta gate bead"]);
+		const betaGateRun = "run-beta-gate-1";
+		const betaGateQuestion = "Does the beta demo look right? Reply yes to approve, or no with what to change.";
+		const attentionPath = join(machine.attention, "beta.json");
+		const getDir = machine.env.HUB_GET;
+		assert.ok(getDir, "the scratch Mac names where its stand-in Archon answers a Run get");
+		const getPath = join(getDir, `${betaGateRun}.json`);
+		const runAttentionPath = join(machine.attention, `run-${betaGateRun}.json`);
+		const saved = backupFiles([attentionPath, getPath, runAttentionPath]);
+		t.after(() => restoreFiles(saved));
+		writeFileSync(attentionPath, `${JSON.stringify({ ok: true, items: [gateItem(betaGateRun, betaGateQuestion)] })}\n`);
+		writeFileSync(runAttentionPath, `${JSON.stringify({ ok: true, item: gateItem(betaGateRun, betaGateQuestion) })}\n`);
+		writeFileSync(getPath, `${JSON.stringify({ user_message: `pm-beta \u00b7 ${betaGateBead}`, working_path: betaRepo })}\n`);
+		// A stand-in archon ahead of this server's PATH only: while the flag
+		// file stands, gamma's attention queue read is refused — exit 1 and
+		// no gates printed, as an Archon that cannot answer does — while
+		// every other project's queue still answers. The flag is raised only
+		// after both gates have shown on a finished gates read.
+		const dir = scratchDir("factory-hub-refused-gates-");
+		const bin = join(dir, "bin");
+		mkdirSync(bin, { recursive: true });
+		const flag = join(dir, "refuse-gamma-gates");
+		writeFileSync(join(bin, "archon"), `#!/bin/sh\nif [ -f ${JSON.stringify(flag)} ] && [ "$1 $2" = "workflow attention" ] && [ "$(basename "$PWD")" = "gamma" ]; then\necho "archon: could not read its attention queue" >&2\nexit 1\nfi\nexec ${JSON.stringify(join(machine.standin, "archon"))} "$@"\n`, { mode: 0o755 });
+		const hub = await start(hubServe, { ...machine.env, PATH: `${bin}:${machine.env.PATH ?? ""}` });
+		t.after(hub.stop);
+		t.after(() => rmSync(flag, { force: true }));
+
+		const shownNow = (body: string) => ({
+			betaGate: asksOfProject(hubDataOf(body), "beta").find((ask) => ask.run === betaGateRun),
+			gammaGate: asksOfProject(hubDataOf(body), "gamma").find((ask) => ask.run === "run-gate-1"),
+		});
+
+		let shown = shownNow((await hub.ask("/data.json")).body);
+
+		const showBy = Date.now() + SHOW_LIMIT_MS;
+
+		while (!shown.betaGate || !shown.gammaGate) {
+			assert.ok(Date.now() < showBy, "the questions this test asked showed on the page");
+			await new Promise((resolve) => { setTimeout(resolve, 1000); });
+			shown = shownNow((await hub.ask("/data.json")).body);
+		}
+
+		assert.equal(shown.betaGate.question, betaGateQuestion, "beta's gate word for word as the queue gave it");
+		assert.equal(shown.gammaGate.question, gateQuestion1, "gamma's gate word for word as the queue gave it");
+		writeFileSync(flag, "");
+		const page = await hub.ask("/");
+		const answered = await answerViaHub(hub, { project: "beta", bead: betaGateBead, run: betaGateRun, answer: "Yes, from the page." }, { "X-Hub-Key": pageKey(page.body) });
+		assert.equal(answered.status, 200, answered.body);
+		const leaveDeadline = Date.now() + 30_000;
+		let current = shownNow((await hub.ask("/data.json")).body);
+
+		while (current.betaGate && Date.now() < leaveDeadline) {
+			await new Promise((resolve) => { setTimeout(resolve, 1000); });
+			current = shownNow((await hub.ask("/data.json")).body);
+		}
+
+		assert.equal(current.betaGate, undefined, "beta's answered gate leaves the page though gamma's gates read is refused");
+		const watchDeadline = Date.now() + 15_000;
+
+		while (Date.now() < watchDeadline) {
+			const polled = shownNow((await hub.ask("/data.json")).body);
+			assert.equal(polled.betaGate, undefined, "beta's answered gate does not return on a later poll or build");
+			assert.ok(polled.gammaGate, "gamma's gate stays shown though its gates read is refused");
+			assert.equal(polled.gammaGate.question, gateQuestion1, "still word for word as last shown");
+			await new Promise((resolve) => { setTimeout(resolve, 2000); });
+		}
+	});
+
+	void test("an asks read that prints some questions and fails still answers from the printed list (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const alphaRepo = machine.repos.alpha;
+		const copied = await copiedHub(machine);
+		t.after(copied.hub.stop);
+		t.after(copied.stopFailing);
+		const id = await freshAsk(machine, alphaRepo, "Printed, though the read fails?");
+		t.after(async () => {
+			if (await stillOpenAsk(alphaRepo, id)) {spawnSync(factoryCommand, ["answer", id, "yes"], { cwd: alphaRepo, encoding: "utf8", env: machine.env });}
+		});
+		let shown = asksOfProject(hubDataOf((await copied.hub.ask("/data.json")).body), "alpha").find((ask) => ask.bead === id);
+
+		const showBy = Date.now() + SHOW_LIMIT_MS;
+
+		while (!shown) {
+			assert.ok(Date.now() < showBy, "the questions this test asked showed on the page");
+			shown = asksOfProject(hubDataOf((await copied.hub.ask("/data.json")).body), "alpha").find((ask) => ask.bead === id);
+		}
+
+		copied.failAsks(JSON.stringify([shown]), 1);
+		// A write lands in alpha now, so the server's cached Beads read no
+		// longer answers for it and its next read takes the failing path.
+		runOrFail(alphaRepo, "bd", ["comments", "add", id, "A note while the read fails."]);
+		const deadline = Date.now() + 12_000;
+
+		while (Date.now() < deadline) {
+			const stillShown = asksOfProject(hubDataOf((await copied.hub.ask("/data.json")).body), "alpha").find((ask) => ask.bead === id);
+			assert.ok(stillShown, "the printed question still shows though the asks read failed");
+		}
+
+		const page = await copied.hub.ask("/");
+		const reply = await answerViaHub(copied.hub, { project: "alpha", bead: id, run: null, answer: "Yes, from the page." }, { "X-Hub-Key": pageKey(page.body) });
+		assert.equal(reply.status, 200, reply.body);
+		assert.equal(await stillOpenAsk(alphaRepo, id), false, "the printed question was answered, not thrown away");
+	});
+
+	void test("an asks read that cannot finish says the questions could not be read and keeps the last shown (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const alphaRepo = machine.repos.alpha;
+		const copied = await copiedHub(machine);
+		t.after(copied.hub.stop);
+		t.after(copied.stopFailing);
+		const id = await freshAsk(machine, alphaRepo, "Shown, then the read cannot finish?");
+		t.after(async () => {
+			if (await stillOpenAsk(alphaRepo, id)) {spawnSync(factoryCommand, ["answer", id, "yes"], { cwd: alphaRepo, encoding: "utf8", env: machine.env });}
+		});
+		let shown = asksOfProject(hubDataOf((await copied.hub.ask("/data.json")).body), "alpha").find((ask) => ask.bead === id);
+
+		const showBy = Date.now() + SHOW_LIMIT_MS;
+
+		while (!shown) {
+			assert.ok(Date.now() < showBy, "the questions this test asked showed on the page");
+			shown = asksOfProject(hubDataOf((await copied.hub.ask("/data.json")).body), "alpha").find((ask) => ask.bead === id);
+		}
+
+		copied.failAsks("", 1);
+		// A write lands in alpha now, so the server's cached Beads read no
+		// longer answers for it and its next read takes the failing path.
+		runOrFail(alphaRepo, "bd", ["comments", "add", id, "A note while the read fails."]);
+		const deadline = Date.now() + 12_000;
+
+		while (Date.now() < deadline) {
+			const stillShown = asksOfProject(hubDataOf((await copied.hub.ask("/data.json")).body), "alpha").find((ask) => ask.bead === id);
+			assert.ok(stillShown, "the last shown question stays shown though the asks read cannot finish");
+		}
+
+		const page = await copied.hub.ask("/");
+		const reply = await answerViaHub(copied.hub, { project: "alpha", bead: id, run: null, answer: "Yes, from the page." }, { "X-Hub-Key": pageKey(page.body) });
+		assert.equal(reply.status, 502, reply.body);
+		assert.match(reply.body, /could not be read/, "the answer says the questions could not be read");
+		assert.doesNotMatch(reply.body, /no longer open/, "and never calls the question closed");
+		assert.equal(await stillOpenAsk(alphaRepo, id), true, "nothing was answered");
+		copied.stopFailing();
+		spawnSync(factoryCommand, ["answer", id, "yes, elsewhere"], { cwd: alphaRepo, encoding: "utf8", env: machine.env });
+		const closed = await answerViaHub(copied.hub, { project: "alpha", bead: id, run: null, answer: "Yes, from the page." }, { "X-Hub-Key": pageKey(page.body) });
+		assert.equal(closed.status, 404, closed.body);
+		assert.match(closed.body, /no longer open/, "a question answered on a complete read is no longer open");
+	});
+
+	void test("starting the server builds nothing and reads no bd until the page asks (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const logged = bdCallLog(machine);
+		const hub = await start(hubServe, logged.env);
+		t.after(hub.stop);
+
+		await new Promise((resolve) => { setTimeout(resolve, 2000); });
+		assert.deepEqual(logged.calls(), [], "no page open, no build: the server asked bd for nothing");
+	});
+
+	void test("a build is served again for five seconds by default, and HUB_CACHE_SECONDS still overrides it (fac-as77.24.14)", () => {
+		const output = execFileSync("python3", [join(repoRoot, "tests", "fixtures", "hub-cache-seconds.py"), hubServe], { encoding: "utf8" });
+		const parsed: unknown = JSON.parse(output.trim().split("\n").pop() ?? "");
+		assert.ok(isRecord(parsed) && isNumber(parsed.default_seconds) && isNumber(parsed.override_seconds), "the fixture printed the cache lengths");
+		assert.equal(parsed.default_seconds, 5, "five seconds by default, not sixty");
+		assert.equal(parsed.override_seconds, 7, "and an override still wins");
+	});
+
+	void test("a stale archon-bar snapshot does not hold the main page's build: the file serves now and the program's answer lands in a later build (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		const saved = backupFiles([snapshotPathOf(machine, "archon-bar"), programPathOf(machine, "archon-bar")]);
+		t.after(() => restoreFiles(saved));
+		const log = join(barsFolderOf(machine), "archon-bar-program.log");
+		rmSync(log, { force: true });
+		t.after(() => rmSync(log, { force: true }));
+
+		const markedSnapshot: unknown = JSON.parse(runsSnapshotText());
+		assert.ok(isRecord(markedSnapshot) && Array.isArray(markedSnapshot.sections), "the fixed snapshot holds sections");
+		// A three-second refresh on both snapshots, so this test watches several
+		// cache expiries and background refreshes without waiting out the fifteen
+		// seconds the fixed snapshot names.
+		markedSnapshot.refreshSeconds = 3;
+
+		for (const section of markedSnapshot.sections) {
+			if (isRecord(section) && Array.isArray(section.items)) {
+				for (const item of section.items) {
+					if (isRecord(item) && isRecord(item.tags)) {
+						item.tags.workflow = "markerflow";
+					}
+				}
+			}
+		}
+
+		const snapshotPath = snapshotPathOf(machine, "archon-bar");
+		mkdirSync(join(snapshotPath, ".."), { recursive: true });
+		const oldSnapshot: unknown = JSON.parse(runsSnapshotText());
+		assert.ok(isRecord(oldSnapshot), "the snapshot file's text holds one snapshot");
+		oldSnapshot.refreshSeconds = 3;
+		writeFileSync(snapshotPath, JSON.stringify(oldSnapshot));
+		const stale = new Date(Date.now() - 7_200_000);
+		utimesSync(snapshotPath, stale, stale);
+		mkdirSync(join(machine.home, ".local", "bin"), { recursive: true });
+		writeFileSync(programPathOf(machine, "archon-bar"), `#!/bin/sh\nprintf 'ran\\n' >> '${log}'\nsleep 2\ncat <<'SNAPSHOT_JSON'\n${JSON.stringify(markedSnapshot)}\nSNAPSHOT_JSON\n`, { mode: 0o755 });
+
+		const hub = await start();
+		t.after(hub.stop);
+		const first = hubDataOf((await hub.ask("/data.json")).body);
+
+		assert.equal(JSON.stringify(first).includes("markerflow"), false, "the first build serves the snapshot file as it stands, markerless");
+
+		const startedBy = Date.now() + 5000;
+
+		while ((!existsSync(log) || readFileSync(log, "utf8").split("\n").filter(Boolean).length === 0) && Date.now() < startedBy) {
+			await new Promise((resolve) => { setTimeout(resolve, 100); });
+		}
+
+		assert.ok(existsSync(log) && readFileSync(log, "utf8").includes("ran"), "the snapshot program started in the background while the first build answered");
+
+		let landed = first;
+		const landedBy = Date.now() + 20_000;
+
+		while (!JSON.stringify(landed).includes("markerflow") && Date.now() < landedBy) {
+			await new Promise((resolve) => { setTimeout(resolve, 250); });
+			landed = hubDataOf((await hub.ask("/data.json")).body);
+		}
+
+		assert.ok(JSON.stringify(landed).includes("markerflow"), "a later build serves the snapshot the program printed");
+
+		// Past the cached answer's three-second refreshSeconds the build starts
+		// background refreshes again; while one runs it must keep serving the last
+		// program answer, never the hours-old file behind it (fac-as77.24.14).
+		const neverBy = Date.now() + 15_000;
+
+		while (Date.now() < neverBy) {
+			const again = hubDataOf((await hub.ask("/data.json")).body);
+			assert.ok(JSON.stringify(again).includes("markerflow"), "past the refresh window the old snapshot file never returns");
+			await new Promise((resolve) => { setTimeout(resolve, 250); });
+		}
+	});
+
+	void test("a linked checkout listed beside its main checkout shows the main checkout's Human gate (fac-as77.24.14)", async (t) => {
+		const machine = await macReady();
+		// A project of this test's own, listed twice over: its main checkout and a
+		// linked worktree of it, as an Epic Manager's worktree can stand beside the
+		// main checkout in the projects file. Both read one Beads store and one
+		// Archon queue, through the main checkout.
+		const kappaDir = scratchDir("factory-hub-kappa-");
+		const { repo: kappa } = scratchProject(kappaDir, "kappa", 1);
+		const gateBeadId = bead(kappa, ["--type=task", "--title=Kappa gate bead"]);
+		const question = "Does the kappa demo look right? Reply yes to approve, or no with what to change.";
+		const run = "run-kappa-gate-1";
+		const attentionPath = join(machine.attention, "kappa.json");
+		const getDir = machine.env.HUB_GET;
+		assert.ok(getDir, "the scratch Mac names where its stand-in Archon answers a Run get");
+		const getPath = join(getDir, `${run}.json`);
+		const saved = backupFiles([attentionPath, getPath]);
+		t.after(() => restoreFiles(saved));
+		writeFileSync(attentionPath, `${JSON.stringify({ ok: true, items: [gateItem(run, question)] })}\n`);
+		writeFileSync(getPath, `${JSON.stringify({ user_message: `pm-kappa \u00b7 ${gateBeadId}`, working_path: kappa })}\n`);
+		// One commit, so git can add the linked checkout beside the main one.
+		writeFileSync(join(kappa, "marker.txt"), "kappa\n");
+		runOrFail(kappa, "git", ["add", "marker.txt"]);
+		runOrFail(kappa, "git", ["commit", "-q", "-m", "kappa marker"]);
+		const linked = join(kappaDir, "kappa-build");
+		runOrFail(kappa, "git", ["worktree", "add", "--quiet", "--detach", linked]);
+		const projectsPath = join(machine.home, ".config", "factory", "projects");
+		const asBuilt = readFileSync(projectsPath, "utf8");
+		t.after(() => writeFileSync(projectsPath, asBuilt));
+		writeFileSync(projectsPath, `${asBuilt}${kappa}\n${linked}\n`);
+		const hub = await start();
+		t.after(hub.stop);
+		const data = hubDataOf((await hub.ask("/data.json")).body);
+
+		const showsGate = (project: string): boolean =>
+			data.projects.find((each) => each.project === project)?.asks.some((ask) => ask.kind === "gate" && ask.question === question) ?? false;
+
+		assert.ok(showsGate("kappa"), "the main checkout's section shows its Human gate");
+		assert.ok(showsGate("kappa-build"), "the linked checkout's section shows the same Human gate, read through its main checkout");
+	});
+
 	void test("building the main page never touches archon-bar's wanted marker", async (t) => {
 		const machine = await macReady();
 		withRunsSnapshot(t, machine);
@@ -1997,7 +3297,7 @@ void describe("the page over HTTP", { concurrency: 6 }, () => {
  * under a parent whose summary starts with a prefix: a project's first child, an
  * Epic Manager's first child, a Bead's first child.
  */
-const runPage = async (body: string, data: () => HubData, postReply?: () => { status: number; message: string }, hash = ""): Promise<{
+const runPage = async (body: string, data: () => HubData, postReply?: () => { status: number; message: string }, hash = "", holdGetAnswer?: () => Promise<void>): Promise<{
 	counts: PageElement;
 	globalSection: PageElement;
 	projects: PageElement;
@@ -2026,7 +3326,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 	let refresh: (() => Promise<void>) | undefined;
 	const fetches = fetchesOf();
 
-	/** The stand-in hub's answer to one of the page's asks, recorded as the page starts it so the harness can wait for the page's own asks to be answered. */
+	/** The stand-in hub's answer to one of the page's asks, recorded as the page starts it so the harness can wait for the page's own asks to be answered. A data ask held by `holdGetAnswer` answers with the data as it stood when the ask started, however long the hold lasts: the answer a slow server sends is the one it built when the ask reached it. */
 	const fetchPage = async (asked: string, options?: { method?: string; headers?: Record<string, string>; body?: string }) => {
 		if (options?.method === "POST") {
 			sentToServer.push({ path: asked, headers: options.headers ?? {}, body: options.body ?? "" });
@@ -2035,6 +3335,13 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 			if (replied) {
 				return { ok: replied.status >= 200 && replied.status < 300, status: replied.status, json: async () => ({ message: replied.message }) };
 			}
+		}
+
+		if (holdGetAnswer) {
+			const held = data();
+			await holdGetAnswer();
+
+			return { ok: true, status: 200, json: async () => held };
 		}
 
 		return { ok: true, status: 200, json: async () => data() };
@@ -2099,6 +3406,71 @@ const openedEpicManagerData: HubData = {
 };
 
 void describe("the page in the browser stand-in", { concurrency: 8 }, () => {
+	void test("the page starts no second load while one is still answering, and loads again on the next tick (fac-as77.24.14)", async () => {
+		let reads = 0;
+
+		const page = await runPage(await sharedPage(), () => {
+			reads++;
+
+			return dataOf(0);
+		});
+
+		const before = reads;
+
+		await Promise.all([page.refreshPage(), page.refreshPage(), page.refreshPage()]);
+		assert.equal(reads - before, 1, "interval ticks fired while a load is still answering fetch the page's data once, not once a tick");
+		await page.refreshPage();
+		assert.equal(reads - before, 2, "and the next tick after that load answers loads again");
+	});
+
+	void test("an action taken while a load is still answering reloads the page again after it, so the action's effect shows (fac-as77.24.14)", async () => {
+		const answer = { body: await sharedPage() };
+
+		let current: HubData = {
+			counts: { projects: 2, ems: 0, runs: 0 },
+			projects: [hubProject("beta", 0), hubProject("gamma", 1)],
+		};
+
+		let releaseHeld: (() => void) | undefined;
+		const held = new Promise<void>((resolve) => { releaseHeld = resolve; });
+
+		let armed = false;
+		let holdStarted = false;
+		let holdConsumed = false;
+
+		const page = await runPage(answer.body, () => current, () => {
+			current = {
+				counts: { projects: 1, ems: 0, runs: 0 },
+				projects: [hubProject("beta", 0)],
+			};
+
+			return { status: 200, message: "set going: beta" };
+		}, "", async () => {
+			if (!armed || holdConsumed) {return;}
+
+			holdConsumed = true;
+			holdStarted = true;
+			await held;
+		});
+
+		const go = buttonIn(page.sectionUnder(page.projects, "beta \u00b7").children[0], "go");
+		armed = true;
+		const ticking = page.refreshPage();
+		assert.equal(holdStarted, true, "the tick's load is still answering when the action is taken");
+		const acting = go.onclick?.();
+
+		while (page.sentToServer.length === 0) {
+			await tick();
+		}
+
+		await tick();
+		assert.ok(releaseHeld, "the held load can be let go");
+		releaseHeld();
+		await acting;
+		await ticking;
+		assert.deepEqual(headersOf(page.projects), ["beta"], "the reload after the action ran though a load was in flight, so the page shows the action's effect and not the data the tick carried");
+	});
+
 	void test("a project section the person opens stays open when the next data arrives", async (t) => {
 		const answer = { body: await sharedPage() };
 
@@ -2563,10 +3935,26 @@ void describe("Asks and demo videos in the page data", { concurrency: 4 }, () =>
  * One fresh build's data and the Ask it carries on the Bead named, in the project
  * named: the Ask was put in a moment ago, so a fresh build reads it where a live
  * server's cached build might still show the moment before it (fac-as77.102).
+ * `contextReady`, when a test names one, is polled for through fresh builds:
+ * a build whose Beads list read is cut off at the hub limit falls back to
+ * `factory asks` and can show the Ask before the context it must judge by
+ * (its Epic's Spec, closed Beads or branch) was read, and under load that
+ * list read is cut off sometimes however long its limit stands. Polling
+ * until the context arrives — the same wait the server-backed tests make —
+ * keeps those assertions about the context a finished read carries, and a
+ * deadline that passes hands the Ask back unread so its assertions say so
+ * (fac-as77.24.14).
  */
-const dataWithAsk = async (project: string, beadId: string): Promise<{ data: HubData; ask: HubAsk }> => {
-	const data = await freshData();
-	const found = data.projects.find((each) => each.project === project)?.asks.find((ask) => ask.bead === beadId);
+const dataWithAsk = async (project: string, beadId: string, contextReady?: (ask: HubAsk) => boolean): Promise<{ data: HubData; ask: HubAsk }> => {
+	let data = await freshData();
+	let found = data.projects.find((each) => each.project === project)?.asks.find((ask) => ask.bead === beadId);
+	const deadline = Date.now() + 90_000;
+
+	while ((!found || (contextReady && !contextReady(found))) && Date.now() < deadline) {
+		data = await freshData();
+		found = data.projects.find((each) => each.project === project)?.asks.find((ask) => ask.bead === beadId);
+	}
+
 	assert.ok(found, `the data shows an Ask on ${beadId} in ${project}`);
 
 	return { data, ask: found };
@@ -2793,7 +4181,7 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 			spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
 		});
 
-		const { data, ask } = await dataWithAsk("alpha", epic);
+		const { data, ask } = await dataWithAsk("alpha", epic, (each) => each.spec === spec);
 		assert.equal(ask.kind, "spec-review", "the Ask rides along in the page's data as a spec-review Ask");
 		assert.equal(ask.spec, spec, "carrying its Epic's description whole, as the Spec it is");
 
@@ -2852,7 +4240,7 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 			spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
 		});
 
-		const { data, ask } = await dataWithAsk("alpha", epic);
+		const { data, ask } = await dataWithAsk("alpha", epic, (each) => each.closed_beads?.length === 2);
 		assert.equal(ask.kind, "landing", "the Ask rides along in the page's data as a landing Ask");
 		assert.equal(ask.spec, "", "and it carries no Spec: that context belongs to a spec-review Ask");
 		assert.deepEqual(
@@ -2917,7 +4305,7 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 			spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
 		});
 
-		const { data, ask } = await dataWithAsk("alpha", epic);
+		const { data, ask } = await dataWithAsk("alpha", epic, (each) => each.change_branch === branch && each.closed_beads?.length === 1);
 		assert.equal(ask.kind, "landing", "the Ask rides along in the page's data as a landing Ask");
 		assert.equal(ask.change_branch, branch, "carrying its Epic's branch from the Epic's own label, the branch its question names");
 		assert.equal(ask.video, "demos/run-gate-2.mp4", "and the demo its question names, addressed through the hub server the way a gate's is");
@@ -2961,7 +4349,7 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 			spawnSync(factoryCommand, ["answer", machine.alphaRoot, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
 		});
 
-		const { data, ask } = await dataWithAsk("alpha", machine.alphaRoot);
+		const { data, ask } = await dataWithAsk("alpha", machine.alphaRoot, (each) => each.change_branch === "develop");
 		assert.equal(ask.kind, "landing", "the Ask rides along in the page's data as a landing Ask");
 		assert.equal(ask.change_branch, "develop", "carrying develop, the branch a promotion moves onto main, its root Bead naming no branch of its own");
 

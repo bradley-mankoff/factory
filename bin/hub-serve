@@ -8,18 +8,74 @@ by priority, then name A to Z. The page asks this server for its data every
 few seconds and
 renders it; a script builds that data from the Factory's own state — the
 project list, each project's root Bead and open Epics (bd), its open Asks
-(`factory asks --open --json --project <repo>`), its Runs (archon-bar's snapshot alone,
+read from those same Beads (one comments read per open Ask; every project's
+Human gates through one `factory asks --gates --json` a build, the one
+Archon read the page still makes, in bin/factory rather than here), its Runs (archon-bar's snapshot alone,
 each told to its project and Manager pane by its own tags — this server runs no archon
 command to build the page, so Runs have one source on every screen, fac-as77.24.7), and
 which Manager panes herdr has up — an Epic Manager's project is read
 from its working folder under the Factory's epics root, not from its label, whose
 project part bin/pm-pane truncates to fit 32 characters. No model takes part. One build reads every
 project, and on a Mac with many projects that takes seconds even with the
-projects read in parallel, so the last build is served again for a minute by
-default (HUB_CACHE_SECONDS) and a stale build is refreshed by one build
-running in the background while polls keep serving the last answer: the page
-polling every few seconds then costs about one build a minute, not one a
-poll. The page's own order is priority, then name A to Z, read from each
+projects read in parallel, so the last build is served again for five
+seconds by default (HUB_CACHE_SECONDS) and a stale build is refreshed by
+one build running in the background while polls keep serving the last
+answer: the page polling every few seconds then costs about one build
+every few seconds, not one a poll. A poll also compares each project's
+Beads signature — the contents of its Dolt manifest, read from disk —
+against the build it is about to serve and, where a store changed, starts
+a background re-read of only that project, each changed project in its
+own thread and published as its read finishes. The poll waits only a
+short bounded time for those re-reads and then serves the last build with
+whatever patches have landed, so a question asked a moment ago reaches
+the page by one project's read instead of waiting out the cache and a
+full build, and a project whose reads sleep delays a poll by at most
+that wait and never delays another project's patch (fac-as77.24.14). A
+background rebuild that finishes after a patch has shown a question
+reapplies every patch published since it started to the build it stores
+— the build may have read that project before the question landed — so
+a shown question stays on the page instead of vanishing until a re-read
+lands, taking a half-typed answer under it with it: a patch is set aside
+only when the build read that project after the patch did, and a further
+write to the project after the patch does not defeat the reapply, the
+patch's signature being kept instead so the next poll re-reads as before.
+One bd call this server makes itself (a list, a comments read, an update)
+is cut off at thirty seconds (HUB_BD_TIMEOUT_SECONDS), so no bd call of
+this server's holds a build, a patch or an action for minutes; the reads
+bin/factory makes for the page carry bin/factory's own asks limits (one
+read at most 120 seconds, the whole command at most 120 seconds naming
+one project or 300 seconds over every project), which this server does
+not add to. A read of the questions that could not finish keeps what was
+last read instead of dropping it: a Bead whose comments cannot be read
+keeps the Ask last shown for it (read from its comments, shown through
+the fallback read, or shown by a patch) while its `waiting-on-human`
+label still stands in the Beads just read, an unfinished gates read puts back only
+that project's gates last shown — the bulk gates read names each reader
+whose read did not finish, so an answered gate whose own read finished
+leaves though another project's read is refused or cut off — and only
+where the Beads themselves could not be
+read does an unfinished `factory asks` read keep the whole list last
+shown beside what it printed. So a Bead Ask the Beads just read as
+answered — its label gone — leaves the page even while another Bead's
+comments read is cut off, and answering it again says it is no longer
+open; an answer whose own read could not finish — its Bead's comments
+cut off while its label stands, its gates read unfinished, or a fallback
+read that did not finish — is told the questions could not be read
+completely, never that the question is no longer open. The same
+keeping covers what a question carries to judge it by: a Spec whose
+`bd show` fails or is cut off keeps the Spec last read for that Bead,
+and where no Spec was ever read the page says the Spec could not be
+read rather than offering Yes with nothing to judge; a spec-review
+Ask whose Epic the Beads in hand do not name — the last finished read
+predates it, or none ever finished — still tries that show read for
+its Bead alone, so a Spec is not called unread untried; and where a
+project's Beads themselves could not be read, its priority, due date
+and open-Epic count stand from the last Beads read that finished for
+it and a landing Ask keeps the closed Beads and branch last read, or
+where none was ever read for it says on the page that its closed
+Beads and branch could not be read, while which questions are open
+still comes from the fallback read alone. The page's own order is
+priority, then name A to Z, read from each
 project's root Bead priority — the earliest Bead bin/factory recognises as
 the root (the Epic carrying the `project-root` label with no parent) among
 the Beads this build already read, the same pick the roadmap makes, P2 when
@@ -91,7 +147,9 @@ the change updates the project's root Bead — the one record of its priority,
 the same Bead `factory roadmap` reads — through `bd update`, and the next data
 build lists the project in its new place, so reordering needs no pane. A
 priority is P0 to P4 and nothing else; a project with no root Bead has nothing
-to hold a new one and is refused. The same key and identity guard this action
+to hold a new one and is refused, and a project whose Beads could not be read
+is refused as unreadable, never as having no root Bead. The same key and
+identity guard this action
 as every other.
 
 Each project section and each Epic Manager section also shows that
@@ -213,6 +271,8 @@ change a priority, change the priority floor, set projects going and hand a
 Bar page's settings save to that Bar's settings program.
 """
 import contextlib
+import contextvars
+import copy
 import importlib.machinery
 import importlib.util
 import io
@@ -227,6 +287,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import NamedTuple
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -241,8 +302,33 @@ with open(os.path.join(BIN, "hub.css"), encoding="utf-8") as handle:
 with open(os.path.join(BIN, "open-props-license.txt"), encoding="utf-8") as handle:
     OPEN_PROPS_LICENSE = handle.read()
 # How many of the slow outside reads, and of a global go's Notice-leavings, run
-# at once: enough to overlap the waits, few enough not to crowd the Mac.
-PARALLEL_LIMIT = 8
+# at once: enough to overlap the waits, few enough not to crowd the Mac. Sixteen
+# because a build's reads are process waits, and at sixteen a warm build under
+# load measured seconds faster than at eight (fac-as77.24.14).
+PARALLEL_LIMIT = 16
+
+
+BD_TIMEOUT_DEFAULT_SECONDS = 30.0
+
+
+def bd_timeout_seconds():
+    """How long one bd call this server makes itself may run, from HUB_BD_TIMEOUT_SECONDS or 30 seconds.
+
+    Thirty seconds for one read: a bd list under contention has been seen
+    running for minutes, and a read that long holds a build, a patch or
+    the action that sent it with nothing answering. The limit is cut
+    short in tests through the environment, as the cache length is.
+    This server bounds only the bd calls it makes itself. The reads
+    bin/factory makes for it carry bin/factory's own asks limits — one
+    read at most 120 seconds, the whole command at most 120 seconds
+    naming one project or 300 seconds over every project — and this
+    server adds no limit of its own to them (fac-as77.141, fac-as77.24.14).
+    """
+    try:
+        seconds = float(os.environ.get("HUB_BD_TIMEOUT_SECONDS", str(BD_TIMEOUT_DEFAULT_SECONDS)))
+    except ValueError:
+        return BD_TIMEOUT_DEFAULT_SECONDS
+    return seconds if seconds > 0 else BD_TIMEOUT_DEFAULT_SECONDS
 
 
 def run_json(argv, cwd=None):
@@ -250,18 +336,40 @@ def run_json(argv, cwd=None):
 
     A read that fails — herdr not answering, bd refusing a project — is no
     answer, never an empty list the caller mistakes for one: a broken
-    project contributes nothing and hides nothing else.
+    project contributes nothing and hides nothing else. A bd read of this
+    server's own is cut off at bd_timeout_seconds(): subprocess.run ends
+    the bd process it started when the limit passes, and the cut-off read
+    answers None, a read that could not answer, like any other failure.
     """
+    answer, complete, _stderr = run_json_partial(argv, cwd)
+    return answer if complete else None
+
+
+def run_json_partial(argv, cwd=None):
+    """A command's JSON answer with whether it finished: (answer or None, complete, stderr).
+
+    `factory asks --project` can fail a read inside it and still print every
+    question it did read, exiting nonzero with that list on its standard
+    output (fac-as77.141.6): throwing the output away for the exit code would
+    turn a partial read into no questions at all, so the printed answer is
+    handed back beside the truth that the read did not finish, and the caller
+    keeps the last Asks it showed beside what was printed. An answer that
+    cannot be read at all — the command would not run, was cut off, or
+    printed no JSON — hands back (None, False, stderr): nothing was read.
+    The command's standard error rides along for the one caller that reads
+    it: the bulk gates read names each reader repo whose gates read did not
+    finish there (fac-as77.24.14).
+    """
+    timeout = bd_timeout_seconds() if argv and argv[0] == "bd" else None
     try:
-        result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
-    except OSError:
-        return None
-    if result.returncode != 0:
-        return None
+        result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, False, ""
     try:
-        return json.loads(result.stdout)
+        answer = json.loads(result.stdout)
     except json.JSONDecodeError:
-        return None
+        return None, False, result.stderr or ""
+    return answer, result.returncode == 0, result.stderr or ""
 
 
 def listed_repos():
@@ -294,15 +402,14 @@ def repo_named(project):
     return next((each for each in listed_repos() if project_name(each) == project), None)
 
 
-def open_asks(repo):
-    """A project's open Asks in full, from `factory asks --open --json --project`.
+def shaped_asks(asks):
+    """Asks as `factory asks` gives them, in the page's own shape.
 
     Each Ask rides along as factory asks gives it: its Bead, its Run when it is a
     gate, its kind, its question word for word, its demo video link when it has
     one, when it was asked and the pane that asked it. An Ask list that cannot be
     read is no Asks here, never a guess at one.
     """
-    asks = run_json([os.path.join(BIN, "factory"), "asks", "--open", "--json", "--project", repo])
     if not isinstance(asks, list):
         return []
     found = []
@@ -324,6 +431,380 @@ def open_asks(repo):
         entry["video"], entry["video_gone"] = ask_video_address(entry)
         found.append(entry)
     return found
+
+
+def gate_asks(repo):
+    """A project's Human gates, from `factory asks --gates --json --project`.
+
+    A gate lives in Archon's queue alone, so the page still asks bin/factory for
+    it — the one Archon read left near the page, and never this server's own
+    (fac-as77.24.7). The Bead Asks beside the gates are not read here: this
+    build already read the project's Beads, and they name its open Asks
+    (bead_asks), so asking factory for them too cost two labelled bd reads
+    and a read of every answered Ask's comments on every build
+    (fac-as77.24.14). The gates printed are handed back with whether the
+    read finished (run_json_partial): a read that failed but printed some
+    gates is used, and marked unfinished, never thrown away whole.
+    """
+    raw, complete, _stderr = run_json_partial([os.path.join(BIN, "factory"), "asks", "--gates", "--open", "--json", "--project", repo])
+    if not isinstance(raw, list):
+        return [], False
+    return shaped_asks(raw), complete
+
+
+def gates_reader_covers(reader, repo):
+    """Whether the gates read through `reader` are `repo`'s gates.
+
+    The bulk gates read keys gates by the reader its group was read
+    through — its main checkout when listed, else its first listed
+    checkout — so a linked checkout listed beside its main checkout takes
+    its gates from that reader, through the store both checkouts share:
+    the gates are `repo`'s when the two paths name the same folder or
+    their Beads folders are the same folder (fac-as77.24.14).
+    """
+    if not isinstance(reader, str) or not reader:
+        return False
+    return FACTORY.same_repo(reader, repo) or os.path.realpath(beads_folder(reader)) == os.path.realpath(beads_folder(repo))
+
+
+def gate_asks_by_repo():
+    """Every listed project's Human gates in one bin/factory read, by reader repo.
+
+    `factory asks --gates --json` with no project asks each project's queue
+    inside bin/factory, in parallel there, and names the reader each gate
+    came from, so a whole page build pays one factory start instead of one
+    per project (fac-as77.24.14). Beside the gates by reader it hands back
+    the readers whose gates read did not finish — Archon refused the
+    queue or a Run behind a gate, or the read was cut off — named by
+    bin/factory on its standard error (`factory: unfinished gates:`),
+    or None when the read could not be answered at all or named no
+    unfinished reader though it did not finish, so the caller cannot
+    tell which projects finished and keeps every project's gates last
+    shown. A read that exits well naming no unfinished reader hands back
+    an empty set: every reader finished, so an answered gate leaves even
+    while another project's read is still being refused (fac-as77.24.14).
+    """
+    raw, complete, stderr = run_json_partial([os.path.join(BIN, "factory"), "asks", "--gates", "--open", "--json"])
+    grouped = {}
+    if isinstance(raw, list):
+        for ask in raw:
+            if isinstance(ask, dict):
+                grouped.setdefault(ask.get("repo"), []).append(ask)
+    shaped = {reader: shaped_asks(group) for reader, group in grouped.items()}
+    if not isinstance(raw, list):
+        return shaped, None
+    prefix = "factory: unfinished gates: "
+    for line in (stderr or "").splitlines():
+        if line.startswith(prefix):
+            try:
+                named = json.loads(line[len(prefix):])
+            except json.JSONDecodeError:
+                named = None
+            if isinstance(named, list) and all(isinstance(reader, str) for reader in named):
+                return shaped, set(named)
+    return shaped, set() if complete else None
+
+
+# The last Ask read for each Bead, by (Beads folder, Bead id), and the last
+# whole Ask list shown for each project, by Beads folder: a read that could
+# not finish keeps what was last read instead of dropping a question for
+# slowness alone, the Bead's own `waiting-on-human` label still standing in
+# the Beads just read (fac-as77.24.14, fac-as77.141). Holds page-shaped Asks
+# only, replaced whole whenever a read finishes, and noted whenever Asks
+# are remembered as shown, from whichever read showed them.
+_LAST_BEAD_ASK = {}
+_LAST_BEAD_ASK_LOCK = threading.Lock()
+_LAST_SHOWN_ASKS = {}
+_LAST_SHOWN_ASKS_LOCK = threading.Lock()
+
+
+def last_shown_asks(repo):
+    """The Asks last shown for a project, as the page showed them."""
+    with _LAST_SHOWN_ASKS_LOCK:
+        return copy.deepcopy(_LAST_SHOWN_ASKS.get(beads_folder(repo), []))
+
+
+# What a spec-review or landing Ask carries for the person to judge by.
+JUDGING_CONTEXT_FIELDS = ("spec", "closed_beads", "change_branch", "landing_context_unread")
+
+
+def _last_shown_by_key(folder):
+    """The Ask last shown per (Bead, Run) for the store in `folder`, by that key.
+
+    The per-Bead entries stand first and the whole list last shown over
+    them, so an Ask a read hands back with no judging context of its own
+    (the fallback's printed list, a fresh comments entry, the answer
+    path's read) can still be given the context it last showed instead of
+    blanked when the read that would recompute it cannot finish
+    (fac-as77.24.14). Takes a plain snapshot under each lock in turn,
+    never both at once.
+    """
+    last = {}
+    with _LAST_BEAD_ASK_LOCK:
+        for (stored_folder, bead_id), ask in _LAST_BEAD_ASK.items():
+            if stored_folder == folder and isinstance(ask, dict):
+                last[(bead_id, None)] = copy.deepcopy(ask)
+    with _LAST_SHOWN_ASKS_LOCK:
+        for ask in copy.deepcopy(_LAST_SHOWN_ASKS.get(folder, [])):
+            if isinstance(ask, dict) and ask.get("bead"):
+                last[(ask["bead"], ask.get("run"))] = ask
+    return last
+
+
+def _carry_judging_context(ask, prior):
+    """Gives `ask` the judging context of `prior`, an earlier showing of the same kind of Ask, where it carries none."""
+    if prior is None or prior.get("kind") != ask.get("kind"):
+        return
+    for field in JUDGING_CONTEXT_FIELDS:
+        if field not in ask and field in prior:
+            ask[field] = copy.deepcopy(prior[field])
+
+
+def _remember_shown_in(folder, asks):
+    """Notes `asks` as the ones now shown for the store in `folder`.
+
+    A Bead Ask among them is also noted as the Ask last read for its
+    Bead: an Ask first shown through the bin/factory fallback (its
+    Beads unreadable, so no comments were ever read) or by a
+    background patch is kept the same way when a later comments read
+    cannot finish, instead of vanishing for slowness alone. A gate
+    (an Ask carrying its Run) is never noted per-Bead: gates are kept
+    from the last shown only by their own unfinished read.
+
+    An Ask handed here carrying no judging context of its own (the
+    answer path's read computes none) takes the context last shown
+    for the same Bead and Run and kind, so remembering it does not
+    blank the Spec a later failed read must keep. An Ask carrying
+    context its own read computed — an empty Spec included — keeps
+    exactly that.
+    """
+    previous = _last_shown_by_key(folder)
+    shown = copy.deepcopy(list(asks))
+    for ask in shown:
+        if isinstance(ask, dict):
+            _carry_judging_context(ask, previous.get((ask.get("bead"), ask.get("run"))))
+    with _LAST_SHOWN_ASKS_LOCK:
+        _LAST_SHOWN_ASKS[folder] = shown
+    with _LAST_BEAD_ASK_LOCK:
+        for ask in shown:
+            if isinstance(ask, dict) and ask.get("bead") and ask.get("run") is None:
+                _LAST_BEAD_ASK[(folder, ask["bead"])] = copy.deepcopy(ask)
+
+
+def remember_shown_asks(repo, asks):
+    """Notes `asks` as the ones now shown for a project, beside its Beads folder."""
+    _remember_shown_in(beads_folder(repo), asks)
+
+
+def merged_with_last_shown(repo, asks):
+    """`asks` beside every last-shown Ask it does not already carry, printed first.
+
+    The whole union an unfinished read shows when the project's Beads
+    could not be read at all, so nothing in that read names what is still
+    open: what it printed stands as read, and no question it failed to
+    read vanishes. Where the Beads were read this merge is never used —
+    bead_asks already keeps the last Ask read for each Bead still
+    carrying its label, and an unfinished gates read puts back only the
+    gates last shown (merged_gates_with_last_shown) — so a Bead Ask the
+    Beads just read as answered leaves the page even while another Bead's
+    comments read could not finish (fac-as77.24.14).
+    """
+    return _with_unseen(asks, last_shown_asks(repo))
+
+
+def _with_unseen(asks, earlier):
+    """`asks`, then every Ask of `earlier` whose (Bead, Run) they do not already carry."""
+    merged = list(asks)
+    seen = {(ask.get("bead"), ask.get("run")) for ask in merged}
+    for ask in earlier:
+        key = (ask.get("bead"), ask.get("run"))
+        if key not in seen:
+            seen.add(key)
+            merged.append(ask)
+    return merged
+
+
+def merged_gates_with_last_shown(repo, gates):
+    """`gates` beside every last-shown gate it does not already carry, printed first.
+
+    The merge an unfinished gates read shows. A gate is an Ask carrying
+    its Run; a Bead Ask carries none and is never put back here, because
+    when the Beads were read bead_asks has already kept the last Ask read
+    for each Bead still carrying `waiting-on-human`, and a Bead Ask
+    missing from that read is answered in the Beads just read. Putting
+    last-shown Bead Asks back beside an unfinished read would keep every
+    answered question of the project on the page for as long as any one
+    read in it kept failing (fac-as77.24.14).
+    """
+    return _with_unseen(gates, [ask for ask in last_shown_asks(repo) if ask.get("run") is not None])
+
+
+def fallback_asks(repo):
+    """A project's open Asks read whole through bin/factory, for when its Beads cannot be read: (read, shown, complete).
+
+    `read` is what this read printed. `shown` is that beside the Asks last
+    shown when the read did not finish, or those alone when it printed
+    nothing readable, so a failed read never drops a project's questions
+    (fac-as77.24.14).
+    """
+    raw, complete, _stderr = run_json_partial([os.path.join(BIN, "factory"), "asks", "--open", "--json", "--project", repo])
+    read = shaped_asks(raw)
+    complete = complete and isinstance(raw, list)
+    return read, read if complete else merged_with_last_shown(repo, read), complete
+
+
+class BeadAsks(NamedTuple):
+    """One read of a project's Bead Asks: what to show, and what the read proves."""
+
+    asks: list
+    complete: bool  # every comments read finished
+    fresh: set  # the Beads whose comments were read now
+    labelled: set  # the Beads still carrying the label
+
+
+def bead_asks(repo, beads):
+    """A project's open Bead Asks, as BeadAsks.
+
+    The `waiting-on-human` label on a Bead is the Ask's state, exactly as
+    `factory asks` finds it, and the latest Ask comment on such a Bead holds
+    its fields, read with bin/factory's own parse_ask so the page and
+    `factory asks` cannot disagree about a question. An Ask with no recorded
+    asker is the project's Project Manager's, as factory asks reads it. A
+    Bead holding no Ask comment contributes no Ask, never a guess at one. A
+    Bead whose comments bd cannot read — cut off at this server's limit, or
+    refused — keeps the Ask last shown for that Bead (read from its
+    comments, shown through the fallback read, or shown by a patch)
+    while its label still stands in these Beads, and the read is
+    marked unfinished: slowness alone
+    never turns a shown question into no question (fac-as77.24.14). The
+    comments reads run together — they are bd startups waited on, not work
+    here — and keep the Beads' order, so re-reading one project waits on the
+    slowest of them, not their sum.
+    """
+    manager_pane = FACTORY.file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    candidates = [
+        bead_id
+        for bead in beads
+        if isinstance(bead, dict)
+        and FACTORY.LABEL in (bead.get("labels") or [])
+        and (bead_id := text_or_none(bead.get("id"))) is not None
+    ]
+    folder = beads_folder(repo)
+    # A Bead no longer carrying the label in these Beads takes its last-read
+    # Ask with it, so a later label cannot resurrect it through a failed read.
+    with _LAST_BEAD_ASK_LOCK:
+        for key in [key for key in _LAST_BEAD_ASK if key[0] == folder and key[1] not in candidates]:
+            del _LAST_BEAD_ASK[key]
+    if not candidates:
+        return BeadAsks([], True, set(), set())
+
+    def entry_for(bead_id):
+        comments = run_json(["bd", "-C", repo, "comments", bead_id, "--json"])
+        if not isinstance(comments, list):
+            with _LAST_BEAD_ASK_LOCK:
+                kept = _LAST_BEAD_ASK.get((folder, bead_id))
+            if kept is None:
+                # Shown through a path that never read its comments
+                # (the fallback, a patch) and was never noted per-Bead:
+                # the whole list last shown for this store is the last
+                # read of it there is. Its label stands in these Beads
+                # — it is a candidate — so keeping it matches the last
+                # read above, and an Ask the Beads read as answered is
+                # never a candidate to be kept at all.
+                with _LAST_SHOWN_ASKS_LOCK:
+                    shown = _LAST_SHOWN_ASKS.get(folder, [])
+                kept = next(
+                    (
+                        ask
+                        for ask in shown
+                        if isinstance(ask, dict) and ask.get("bead") == bead_id and ask.get("run") is None
+                    ),
+                    None,
+                )
+                if kept is not None:
+                    with _LAST_BEAD_ASK_LOCK:
+                        _LAST_BEAD_ASK[(folder, bead_id)] = copy.deepcopy(kept)
+            return (copy.deepcopy(kept) if kept is not None else None), False, False
+        fields = None
+        for comment in reversed(comments):
+            fields = FACTORY.parse_ask(FACTORY.comment_text(comment))
+            if fields:
+                break
+        if not fields:
+            with _LAST_BEAD_ASK_LOCK:
+                _LAST_BEAD_ASK.pop((folder, bead_id), None)
+            return None, True, True
+        entry = {
+            "bead": bead_id,
+            "run": None,
+            "kind": fields.get("kind") if isinstance(fields.get("kind"), str) else "",
+            "question": fields.get("question") if isinstance(fields.get("question"), str) else "",
+            "video": text_or_none(fields.get("video")),
+            "asking_pane": text_or_none(fields.get("asking_pane")) or manager_pane,
+            "asked": text_or_none(fields.get("asked")),
+        }
+        entry["video"], entry["video_gone"] = ask_video_address(entry)
+        with _LAST_BEAD_ASK_LOCK:
+            # A fresh comments entry carries no judging context —
+            # ask_context recomputes it from the project's Beads — so
+            # it takes the context last read for this Bead (same kind)
+            # rather than overwriting it with nothing: when the Spec
+            # read below cannot finish, that context is what stands.
+            _carry_judging_context(entry, _LAST_BEAD_ASK.get((folder, bead_id)))
+            _LAST_BEAD_ASK[(folder, bead_id)] = copy.deepcopy(entry)
+        return entry, True, True
+
+    with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(candidates))) as pool:
+        read = list(pool.map(entry_for, candidates))
+    asks = [entry for entry, _finished, _fresh in read if entry is not None]
+    fresh = {bead_id for bead_id, (_entry, _finished, was_fresh) in zip(candidates, read) if was_fresh}
+    return BeadAsks(asks, all(finished for _entry, finished, _fresh in read), fresh, set(candidates))
+
+
+def open_asks(repo, bead=None, run=None):
+    """A project's open Asks as factory asks reads them now, gates first: (Asks, absent_proven).
+
+    The answer path looks one Ask up here before recording anything, so it
+    reads the gates and the Bead Asks whole — the same read the page build
+    makes from its Beads, with bin/factory's whole open read as the fallback
+    when bd cannot read the project's Beads at all. Hands back only what
+    this read freshly read — the questions `factory asks` printed, however
+    it exited (fac-as77.141.6), beside the Bead Asks whose comments read
+    finished — never handed back as read what it merely kept from the
+    last read. Beside them it answers one narrower question than whether
+    the whole read finished: whether this read proves the sought Ask
+    (`bead`, and its `run` for a gate) absent when it is not among them.
+    A Bead Ask is proven absent when the Beads just read carry no
+    `waiting-on-human` label on its Bead, or when its comments were
+    freshly read and held no Ask — another Bead's unfinished comments
+    read and an unfinished gates read prove nothing about it, so an
+    answered question still answers no longer open while either is still
+    failing. A gate is proven absent when its gates read finished. On the
+    fallback, where no Beads were read, only a finished whole read proves
+    either absent. A miss the read does not prove absent says the
+    questions could not be read instead of calling a shown question no
+    longer open (fac-as77.24.14). What the page shows is remembered as
+    last shown beside the fresh read: gates put back from the last shown
+    only when their own read did not finish, Bead Asks as bead_asks kept
+    them, and the whole last shown only on the fallback.
+    """
+    beads = project_beads(repo)
+    if beads is None:
+        read, shown, complete = fallback_asks(repo)
+        remember_shown_asks(repo, shown)
+        return read, complete
+    gates, gates_complete = gate_asks(repo)
+    from_beads = bead_asks(repo, beads)
+    shown_gates = gates if gates_complete else merged_gates_with_last_shown(repo, gates)
+    remember_shown_asks(repo, shown_gates + from_beads.asks)
+    fresh = gates + [ask for ask in from_beads.asks if ask.get("bead") in from_beads.fresh]
+    if run:
+        absent_proven = gates_complete
+    elif bead is not None:
+        absent_proven = bead not in from_beads.labelled or bead in from_beads.fresh
+    else:
+        absent_proven = gates_complete and from_beads.complete
+    return fresh, absent_proven
 
 
 def video_file_present(path):
@@ -388,10 +869,122 @@ def ask_video_address(ask):
     return None, False
 
 
+def beads_folder(repo):
+    """The .beads folder holding this repo's Beads store.
+
+    A linked worktree's own .beads holds no store — bd reads and writes
+    the main checkout's — so a worktree resolves through its .git file
+    (which names its gitdir under the main checkout's .git/worktrees) to
+    the main checkout's folder, by file reading alone. Anything else is
+    the repo's own folder.
+    """
+    dotgit = os.path.join(repo, ".git")
+    if os.path.isfile(dotgit):
+        try:
+            with open(dotgit, encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("gitdir:"):
+                        worktree_gitdir = line[len("gitdir:") :].strip()
+                        main = os.path.dirname(os.path.dirname(os.path.dirname(worktree_gitdir)))
+                        return os.path.join(main, ".beads")
+        except OSError:
+            pass
+    return os.path.join(repo, ".beads")
+
+
+def beads_signature(folder):
+    """What names the state of a Beads store: its Dolt manifests' contents.
+
+    Embedded Dolt keeps one noms manifest per store under .beads, naming
+    the store's root. Reading the store leaves a manifest's bytes
+    untouched (bd rewrites its journal on open, which is why file times
+    and sizes cannot name the state), while every write — a comment, a
+    label, a priority — lands a new root and new manifest bytes. The
+    signature is those bytes, taken before a read: a write during the
+    read changes the manifest after it was taken, so the next build
+    reads the project again rather than serving the read it raced.
+    A folder with no manifest — a store this server does not know how
+    to name — answers None, and the caller simply reads every time.
+    """
+    found = []
+    for root, _dirs, files in os.walk(folder):
+        if "manifest" in files and os.path.basename(root) == "noms":
+            try:
+                with open(os.path.join(root, "manifest"), "rb") as handle:
+                    found.append((os.path.relpath(root, folder), handle.read()))
+            except OSError:
+                return None
+    return tuple(sorted(found)) if found else None
+
+
+# The last Beads read per store folder, by the signature taken before it:
+# a build re-reads only the projects whose store changed since their last
+# read, which is what lets a build under load finish in seconds — the
+# reads that remain are the changed projects', the gates', and the open
+# Asks' comments (fac-as77.24.14). Holds brief Beads rows only, never a
+# failed read, each with the signature it was read at and the moment that
+# signature was taken — the two facts a finishing rebuild compares a patch
+# against to tell whether its own read of the project came before or after
+# the patch's read (see _rebuild).
+_BEADS_CACHE = {}
+_BEADS_CACHE_LOCK = threading.Lock()
+
+
+def project_beads_with_signature(repo):
+    """A project's Beads as data with the signature they were read at: (Beads or None, signature, taken at).
+
+    None, not [], is the unreadable project: with no Beads read this build
+    cannot name the project's open Asks from them, so its caller falls back
+    to asking bin/factory for the Asks the way the page always did, rather
+    than showing a project with no Asks because one read failed. The read
+    is the flat, brief one: it keeps every field the page reads — identity,
+    labels, parent, priority, due, status, title — and leaves the long
+    free-form text behind, which only a spec-review Ask's Spec needs and
+    ask_context fetches for that one Bead alone (fac-as77.24.14).
+
+    A store whose signature is unchanged since its last read in this
+    server answers that read again, with that read's signature and taking
+    moment: no write landed in it, so it holds the same Beads. Callers read
+    the rows but never change them.
+    """
+    folder = beads_folder(repo)
+    signature = beads_signature(folder)
+    taken_at = time.monotonic()
+    if signature is not None:
+        with _BEADS_CACHE_LOCK:
+            cached = _BEADS_CACHE.get(folder)
+        if cached is not None and cached[0] == signature:
+            return cached[2], cached[0], cached[1]
+    beads = run_json(["bd", "-C", repo, "list", "--all", "--json", "--limit", "0", "--flat", "--brief"])
+    if not isinstance(beads, list):
+        return None, signature, taken_at
+    if signature is not None:
+        with _BEADS_CACHE_LOCK:
+            _BEADS_CACHE[folder] = (signature, taken_at, beads)
+    return beads, signature, taken_at
+
+
 def project_beads(repo):
-    """A project's Beads as data, or [] when bd cannot read them."""
-    beads = run_json(["bd", "-C", repo, "list", "--all", "--json", "--limit", "0"])
-    return beads if isinstance(beads, list) else []
+    """A project's Beads as data, or None when bd cannot read them (project_beads_with_signature)."""
+    beads, _signature, _taken_at = project_beads_with_signature(repo)
+    return beads
+
+
+def last_successful_beads(repo):
+    """The Beads of a project's last read that finished, or [] when none ever did.
+
+    The cache above holds only finished reads, signature and all, and a
+    failed read never replaces the entry it could not match, so this is
+    the last successful read however old its signature now is. A build
+    whose own read of the project could not finish stands its priority,
+    due date, open-Epic count, an Epic Manager section's title and a
+    landing Ask's closed Beads and branch from this read, instead of
+    from no Beads at all (fac-as77.24.14). Which questions are open is
+    never taken from it: that still comes from the fallback read alone.
+    """
+    with _BEADS_CACHE_LOCK:
+        cached = _BEADS_CACHE.get(beads_folder(repo))
+    return cached[2] if cached is not None else []
 
 
 def earliest_root_bead(beads):
@@ -461,7 +1054,21 @@ def epic_branch_of(bead):
     return ""
 
 
-def ask_context(asks, beads):
+# What a spec-review Ask carries in place of its Spec when no Spec was
+# ever read for it: the page renders it under the question as the Spec's
+# first section, so a failed read says so on the page instead of
+# offering Yes with nothing to judge (fac-as77.24.14).
+SPEC_COULD_NOT_BE_READ = "The Spec could not be read."
+
+
+def _carries_read_landing_context(ask):
+    """Whether `ask` carries closed Beads or a branch that some read answered, not the unread mark's empty ones."""
+    return ask.get("landing_context_unread") is not True and (
+        isinstance(ask.get("closed_beads"), list) or isinstance(ask.get("change_branch"), str)
+    )
+
+
+def ask_context(asks, beads, repo):
     """What each Ask adds beyond its question, read from the project's Beads (fac-ook.13).
 
     A spec-review Ask carries the Spec it asks about — the description of the
@@ -479,12 +1086,51 @@ def ask_context(asks, beads):
     develop word for word. Every other kind
     carries neither: its question, video and answer controls stay exactly
     as they were. The Beads are the ones this build already read for the
-    project, so the context costs no extra read, and an Ask whose Bead
-    cannot be read carries an empty Spec, no closed Beads and no branch
-    rather than a guess.
+    project, so the context costs no extra read beyond a spec-review Ask's
+    own Bead, whose description the brief read left behind. A read that
+    cannot finish never blanks what was last read: a Spec whose own
+    `bd show` is refused or cut off keeps the Spec last read for that
+    Bead — the one this Ask arrived carrying, or the one last shown
+    for it — and where no Spec was ever read the Ask carries the words
+    "The Spec could not be read." in its place, so the page says so
+    under the question rather than offering judgement with nothing to
+    judge. An Ask whose Bead these Beads do not name (a fallback read's
+    Asks, these Beads themselves unread, or the last finished read
+    predating the Epic the Ask sits on) likewise keeps the Spec,
+    closed Beads and branch last shown for it, rather than empty
+    ones — with one exception each: a spec-review Ask in that case
+    still tries its own `bd show`, for these Beads not naming the
+    Epic says nothing about whether the show read answers, and only
+    a show read that cannot finish keeps the last Spec or says it
+    could not be read; and a landing Ask for which no closed Beads
+    or branch was ever read carries `landing_context_unread`, so
+    the page says its closed Beads and branch could not be read
+    rather than offering judgement with empty ones. Context these
+    Beads do name is recomputed whole, an empty Spec, no closed
+    Beads or no branch included: only a failed read keeps the last
+    one.
     """
     by_id = beads_by_id(beads)
+    shown_contexts = _last_shown_by_key(beads_folder(repo))
     for ask in asks:
+        # The context this Ask arrived carrying (kept by bead_asks when
+        # a comments read could not finish, handed here whole by the
+        # last shown list a fallback merged back), beside the context
+        # last shown for this Bead and Run: a failed read keeps the
+        # last of these instead of blanking what the person is judging.
+        prior = shown_contexts.get((ask.get("bead"), ask.get("run"))) or {}
+        prior_spec = ask.get("spec") if isinstance(ask.get("spec"), str) and ask.get("spec") else prior.get("spec") if isinstance(prior.get("spec"), str) else ""
+        prior_closed = ask.get("closed_beads") if isinstance(ask.get("closed_beads"), list) else prior.get("closed_beads") if isinstance(prior.get("closed_beads"), list) else []
+        prior_branch = ask.get("change_branch") if isinstance(ask.get("change_branch"), str) and ask.get("change_branch") else prior.get("change_branch") if isinstance(prior.get("change_branch"), str) else ""
+        # Whether a landing context was ever read for this Ask: one it
+        # arrived carrying, or the one last shown for it, closed Beads
+        # or branch present and neither marked unread. An Ask carrying
+        # the unread mark itself was never read — its empty closed
+        # Beads are the mark's, not a read's — so the mark stands
+        # through a spell of cut-off reads instead of clearing itself
+        # by being kept (fac-as77.24.14).
+        had_landing_context = _carries_read_landing_context(ask) or _carries_read_landing_context(prior)
+        ask.pop("landing_context_unread", None)
         ask["spec"] = ""
         ask["closed_beads"] = []
         ask["change_branch"] = ""
@@ -492,12 +1138,48 @@ def ask_context(asks, beads):
             epic = by_id.get(ask["bead"])
             if epic is not None and isinstance(epic.get("description"), str):
                 ask["spec"] = epic["description"]
+            else:
+                # The brief Beads read leaves descriptions behind, and a
+                # spec-review Ask is the one place the page shows one: fetch
+                # this Bead's alone, never the project's whole text again.
+                # Tried also when these Beads do not name the Epic at all
+                # — the last finished read predates it, or none ever
+                # finished — for not naming it says nothing about whether
+                # its own show read answers (fac-as77.24.14).
+                shown = run_json(["bd", "-C", repo, "show", ask["bead"], "--json"])
+                shown_bead = shown[0] if isinstance(shown, list) and shown else shown
+                if isinstance(shown_bead, dict) and isinstance(shown_bead.get("description"), str):
+                    ask["spec"] = shown_bead["description"]
+                elif isinstance(shown_bead, dict):
+                    # The show read answered and this Bead carries no
+                    # description: an empty Spec, as read. Only a show
+                    # read that could not answer keeps the last Spec.
+                    ask["spec"] = ""
+                else:
+                    # Refused, or cut off at this server's limit: the
+                    # Spec last read stands, and where none was ever
+                    # read the Ask says the Spec could not be read.
+                    ask["spec"] = prior_spec or SPEC_COULD_NOT_BE_READ
         elif ask["kind"] == "landing":
-            ask["closed_beads"] = closed_beads_under(beads, ask["bead"])
             epic = by_id.get(ask["bead"])
-            ask["change_branch"] = epic_branch_of(epic)
-            if not ask["change_branch"] and FACTORY.is_root_bead(epic):
-                ask["change_branch"] = "develop"
+            if epic is not None:
+                ask["closed_beads"] = closed_beads_under(beads, ask["bead"])
+                ask["change_branch"] = epic_branch_of(epic)
+                if not ask["change_branch"] and FACTORY.is_root_bead(epic):
+                    ask["change_branch"] = "develop"
+                # Read, however empty: no closed Beads and no branch is
+                # what these Beads answer, so nothing here is unread.
+                ask["landing_context_unread"] = False
+            else:
+                # These Beads do not name this Epic — the project's own
+                # read could not finish and the fallback named the Ask,
+                # or the last finished read predates the Epic: the
+                # closed Beads and branch last read stand, and where
+                # none was ever read the Ask says so instead of
+                # offering judgement with empty ones (fac-as77.24.14).
+                ask["closed_beads"] = copy.deepcopy(prior_closed)
+                ask["change_branch"] = prior_branch
+                ask["landing_context_unread"] = not had_landing_context
     return asks
 
 
@@ -628,12 +1310,27 @@ def below_priority_floor(repo):
     return floor if entry_below_floor(roadmap_entry(repo), floor) else None
 
 
-def project_state(repo, em_panes):
+# Marks a project_state call that has read no Beads itself: the caller may
+# hand in the Beads it already read (beads_read) instead of having them read
+# again — the signature patch does, so a second read cannot fall back to
+# asking bin/factory for the project's Asks whole (fac-as77.24.14).
+def project_state(repo, em_panes, gates_read=None, beads_read=None):
     """One project's roadmap entry, open Epics, open Asks and Epic Managers.
 
     `em_panes` is the Epic Manager panes up in this project ({label, epic} each).
-    Runs are not read here: the page draws them from archon-bar's snapshot,
-    read once for the whole build (live_runs_by_project, from build_data).
+    `beads_read`, when handed in, is this project's Beads already read by
+    the caller, taken instead of a fresh read.
+    `gates_read` is the build's one bulk gates read (gate_asks_by_repo),
+    shared by every project: this project's Beads and Bead Asks are read
+    while it runs, and its gates are taken from it last, so they still
+    stand first, as `factory asks` lists them. The bulk read keys gates by
+    the reader its group was read through, so a linked checkout listed
+    beside its main checkout takes its gates from that reader's group
+    through their shared Beads folder, the store both checkouts read.
+    `beads_read` stands beside it: handed Beads are read as this project's
+    own, never the bin/factory fallback below. Runs are not read here: the
+    page draws them from archon-bar's snapshot, read once for the whole
+    build (live_runs_by_project, from build_data).
 
     The priority is the root Bead's, read the way `factory roadmap` reads it
     (earliest_root_bead, through FACTORY.is_root_bead on the Beads already
@@ -641,7 +1338,66 @@ def project_state(repo, em_panes):
     root Bead at all. The caller settles the page's order from it: priority,
     then name A to Z.
     """
-    beads = project_beads(repo)
+    if beads_read is None:
+        beads, read_signature, read_taken_at = project_beads_with_signature(repo)
+    else:
+        beads, read_signature, read_taken_at = beads_read, None, None
+    if beads is None:
+        # No Beads read, so no Bead Asks can be named from them: bin/factory
+        # reads the project's open Asks whole, gates included, as before.
+        # A fallback read that did not finish shows what it printed beside
+        # the Asks last shown, or those alone when it printed nothing
+        # readable, so a failed read never drops a project's questions.
+        _read, asks, _complete = fallback_asks(repo)
+        # The last Beads read that finished stands below for everything
+        # except which questions are open — the project's priority, due
+        # date and open-Epic count, an Epic Manager section's title, and
+        # a landing Ask's closed Beads and branch (a spec-review Ask's
+        # Spec comes from that read's Epic by a bd show — tried even
+        # when that read does not name the Epic — or from the last
+        # shown when that read cannot finish; a landing Ask none was
+        # ever read for says its closed Beads and branch could not be
+        # read) — instead of no
+        # Beads at all blanking each of them. Openness above still comes
+        # from the fallback read alone: bead_asks is never run on this
+        # stale read, so no answered question is kept back by it
+        # (fac-as77.24.14).
+        beads = last_successful_beads(repo)
+    else:
+        bead_now = bead_asks(repo, beads).asks
+        gates = []
+        if gates_read is not None:
+            by_repo, unfinished_readers = gates_read.result()
+            gates = by_repo.get(repo)
+            if gates is None:
+                gates = next(
+                    (
+                        grouped
+                        for reader, grouped in by_repo.items()
+                        if gates_reader_covers(reader, repo)
+                    ),
+                    [],
+                )
+            if unfinished_readers is None or any(
+                gates_reader_covers(reader, repo) for reader in unfinished_readers
+            ):
+                # Only this project's gates are put back from the last
+                # shown, and only when its own reader's gates read did not
+                # finish — or the bulk read could not say which readers
+                # finished at all — and only on a build's gates read: a
+                # patch carries no gates of its own, because the entry it
+                # patches keeps the gates it already shows. A project
+                # whose gates read finished drops its answered gates even
+                # while another project's read is refused or cut off, so
+                # one broken project never holds another's answered gate
+                # on the page. No Bead Ask is put back on either path —
+                # bead_asks already kept the last Ask read for each Bead
+                # still carrying its label in these Beads, so a Bead Ask
+                # missing here was read as answered, and putting the last
+                # shown back beside another Bead's unfinished comments
+                # read would keep it on the page (fac-as77.24.14).
+                gates = merged_gates_with_last_shown(repo, gates)
+        asks = gates + bead_now
     root = earliest_root_bead(beads)
     if root is None:
         priority, due = None, None
@@ -659,7 +1415,12 @@ def project_state(repo, em_panes):
         and bead.get("id") != root_id
         and bead.get("status") != "closed"
     )
-    asks = ask_context(open_asks(repo), beads)
+    asks = ask_context(asks, beads, repo)
+    if beads_read is None:
+        # A build's own read of this project: what it shows is now the last
+        # shown, gates and all, whether the read finished or was completed
+        # from the last shown above.
+        remember_shown_asks(repo, asks)
     return {
         "beads": beads,
         "priority": priority,
@@ -668,7 +1429,19 @@ def project_state(repo, em_panes):
         "open_asks": len(asks),
         "asks": asks,
         "em_panes": em_panes,
+        "_read_signature": read_signature,
+        "_read_taken_at": read_taken_at,
     }
+
+
+# The Beads reads of the build running in this thread: (signature, taken at) by Beads folder, set by
+# build_data as it finishes (see _rebuild).
+_BUILD_READS = contextvars.ContextVar("hub_build_reads", default=None)
+
+
+def page_order(priority, name):
+    """A project's place on the page: priority, a project with none counting at P2, then name A to Z."""
+    return (priority if priority is not None else 2, *name_order(name))
 
 
 def build_data():
@@ -688,22 +1461,34 @@ def build_data():
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
     em_total, em_by_project = em_panes(repos)
-    runs_by_project = live_runs_by_project(archon_bar_snapshot())
-    # Each Manager section's latest turn and account usage (fac-as77.24.6):
-    # one read of the activity record and one of usage-bar's snapshot, as the
-    # Usage page reads it, serve every section in this build.
-    turns = latest_manager_turns()
-    usage_snapshot = manager_usage_snapshot()
-    def state_for(repo):
-        return project_state(repo, em_by_project.get(project_name(repo), []))
+    # The Runs snapshot, each Manager section's latest turn and account
+    # usage (fac-as77.24.6) are read beside the project states below, not
+    # before them: a stale bar snapshot is refreshed by running its program
+    # once, which took longer than every project's Beads together when the
+    # build waited on it first (fac-as77.24.14). None of the three feeds a
+    # project state, and the tail below joins all three before it draws.
+    with ThreadPoolExecutor(max_workers=4) as side_reads:
+        runs_read = side_reads.submit(lambda: live_runs_by_project(archon_bar_snapshot()))
+        turns_read = side_reads.submit(latest_manager_turns)
+        usage_read = side_reads.submit(manager_usage_snapshot)
+        gates_read = side_reads.submit(gate_asks_by_repo)
 
-    with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos)) or 1) as pool:
-        states = list(pool.map(state_for, repos))
+        def state_for(repo):
+            return project_state(repo, em_by_project.get(project_name(repo), []), gates_read)
+
+        with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos)) or 1) as pool:
+            states = list(pool.map(state_for, repos))
+
+        runs_by_project = runs_read.result()
+        turns = turns_read.result()
+        usage_snapshot = usage_read.result()
 
     ordered = []
+    bead_reads = {}
     run_total = 0
     projects_in_motion = 0
     for repo, state in zip(repos, states):
+        bead_reads[beads_folder(repo)] = (state.get("_read_signature"), state.get("_read_taken_at"))
         name = project_name(repo)
         em_panes_up = state["em_panes"]
         ems = len(em_panes_up)
@@ -755,7 +1540,7 @@ def build_data():
             # root Bead counts at the P2 default its header shows as P—.
             ordered.append(
                 (
-                    (state["priority"] if state["priority"] is not None else 2, *name_order(name)),
+                    page_order(state["priority"], name),
                     {
                         "project": name,
                         "priority": state["priority"],
@@ -774,6 +1559,11 @@ def build_data():
 
     ordered.sort(key=lambda pair: pair[0])
     projects = [project for _order, project in ordered]
+    # The signature and taking moment of each project's read in this build,
+    # for the rebuild that ran it to compare a patch against (see _rebuild):
+    # handed back in a context variable, in the thread that built, so the
+    # build's own answer keeps its shape for every other caller.
+    _BUILD_READS.set(bead_reads)
     return {
         "counts": {"projects": projects_in_motion, "ems": em_total, "runs": run_total},
         "priority_floor": FACTORY.priority_floor(),
@@ -782,15 +1572,35 @@ def build_data():
 
 
 def cache_seconds():
-    """How long a build is served again, from HUB_CACHE_SECONDS or 60 seconds."""
+    """How long a build is served again, from HUB_CACHE_SECONDS or 5 seconds.
+
+    Five, because the page polls every few seconds and a build now reads
+    each project's Asks from the Beads it already read: that length paces
+    the full rebuilds (the gates and Run reads a build waits on), while the
+    background re-reads a poll starts for changed projects are what put a
+    new question on the page within seconds instead of waiting out a
+    minute (fac-as77.24.14).
+    """
     try:
-        return max(0.0, float(os.environ.get("HUB_CACHE_SECONDS", "60")))
+        return max(0.0, float(os.environ.get("HUB_CACHE_SECONDS", "5")))
     except ValueError:
-        return 60.0
+        return 5.0
 
 
-_cache = {"at": 0.0, "data": None, "refreshing": False, "generation": 0}
+_cache = {"at": 0.0, "data": None, "refreshing": False, "generation": 0, "signatures": {}, "patches": {}, "patch_sequence": 0}
 _cache_lock = threading.Lock()
+# How long a poll waits for the background re-reads it started before
+# serving the last build anyway: long enough for a quick project's read
+# to land on that same poll, short enough that one project's slow reads
+# hold a poll for at most this long (fac-as77.24.14).
+_PATCH_WAIT_SECONDS = 2.0
+# The changed-project re-reads now running, by (repo, Beads folder), and
+# the condition signalled as each finishes. A poll that finds its project
+# already re-reading waits on this condition for at most the bounded
+# wait above instead of queueing behind the re-read or starting a second
+# one beside it; no lock here is held across a Beads read.
+_patch_condition = threading.Condition()
+_patch_inflight = set()
 
 
 def invalidate_cache():
@@ -798,7 +1608,7 @@ def invalidate_cache():
 
     An action (an answer recorded, a priority changed) is exactly what the
     served build no longer shows, so the page must not keep reading the build
-    from before it for the rest of the cache's minute. It also raises the
+    from before it for the rest of the cache's seconds. It also raises the
     cache's generation, so a background rebuild that started before the action
     throws its result away instead of writing the pre-action build back over
     the fresh one the next poll makes.
@@ -806,45 +1616,364 @@ def invalidate_cache():
     with _cache_lock:
         _cache["data"] = None
         _cache["at"] = 0.0
+        _cache["signatures"] = {}
+        _cache["patches"] = {}
         _cache["generation"] += 1
 
 
-def _rebuild(generation):
+def _store_signatures():
+    """Each listed project's Beads signature as it stands now, by store folder.
+
+    Taken before a build reads the stores: a write during the build changes
+    a store's signature from the one taken, so the next poll can tell the
+    built data from a store it raced — and re-read only that project. A
+    store with no manifest signs None and is never told apart this way.
+    """
+    signatures = {}
+    for repo in listed_repos():
+        if os.path.isdir(repo):
+            folder = beads_folder(repo)
+            signatures[folder] = beads_signature(folder)
+    return signatures
+
+
+def _asks_shown_in(projects, repo):
+    """Every Ask `projects` shows for `repo`, Epic Managers' sections included, or None when no entry stands for it."""
+    entry = next((each for each in projects if each.get("project") == project_name(repo)), None)
+    if entry is None:
+        return None
+    shown = list(entry.get("asks") or [])
+    for manager in entry.get("epic_managers") or []:
+        shown += list(manager.get("asks") or [])
+    return shown
+
+
+def _patch_project_entry(projects, repo, state):
+    """One project's entry in `projects` brought to `state`, its gates and Runs kept.
+
+    An entry that stands keeps its Run lines and Epic Manager sections from
+    the build that made it, and takes the re-read project's priority, due,
+    open Epics and Bead Asks under the Human gates it already showed, its
+    Asks re-sorted among the Epic Managers by who asked; a project left
+    with nothing open, up or running leaves the page. A project the re-read
+    puts in motion for the first time joins it, with no Run lines until the
+    next full build reads them.
+    """
+    name = project_name(repo)
+    entry = next((each for each in projects if each.get("project") == name), None)
+    if entry is None:
+        if not state["open_epics"] and not state["open_asks"]:
+            return
+        projects.append(
+            {
+                "project": name,
+                "priority": state["priority"],
+                "due": state["due"],
+                "em_count": 0,
+                "run_count": 0,
+                "runs": [],
+                "open_epics": state["open_epics"],
+                "open_asks": state["open_asks"],
+                "asks": state["asks"],
+                "manager": manager_fact(project_manager_pane(repo), latest_manager_turns(), None),
+                "epic_managers": [],
+            }
+        )
+        return
+    shown = list(entry.get("asks") or [])
+    for manager in entry.get("epic_managers") or []:
+        shown += manager.get("asks") or []
+    asks = [ask for ask in shown if ask.get("kind") == "gate"] + state["asks"]
+    entry["priority"] = state["priority"]
+    entry["due"] = state["due"]
+    entry["open_epics"] = state["open_epics"]
+    entry["open_asks"] = len(asks)
+    labels = {manager.get("label") for manager in entry.get("epic_managers") or []}
+    for manager in entry.get("epic_managers") or []:
+        manager["asks"] = [ask for ask in asks if ask.get("asking_pane") == manager.get("label")]
+    entry["asks"] = [ask for ask in asks if ask.get("asking_pane") not in labels]
+    if not entry["open_epics"] and not entry.get("em_count") and not entry.get("run_count") and not asks:
+        projects.remove(entry)
+
+
+def _patch_and_remember(projects, repo, folder, state):
+    """Patches `repo`'s entry in `projects` to `state` and notes what it now shows as last shown.
+
+    A patch is never a build, so without this an Ask it first showed would
+    be missing from the last shown an unfinished fallback read merges
+    back. A project with no entry before or after shows nothing either
+    way, and its store may be shared with a main checkout whose entry
+    stands under another name, so only a showing (or a leaving) is
+    remembered.
+    """
+    stood = _asks_shown_in(projects, repo) is not None
+    _patch_project_entry(projects, repo, state)
+    shown = _asks_shown_in(projects, repo)
+    if shown is not None or stood:
+        _remember_shown_in(folder, shown or [])
+
+
+def _changed_bead_stores(data, signatures):
+    """Each listed project whose Beads changed since `signatures`, as (repo, folder, signature).
+
+    The signature is the store's Dolt manifest contents as they stand at
+    the check, taken before any re-read of that store: a write during the
+    re-read moves the manifest past it, so the next poll tells the patched
+    data from the store it raced and re-reads the project again. A store
+    with no manifest signs None and is never told apart this way, so it
+    is read only by full builds, as before.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("projects"), list):
+        return []
+    changed = []
+    for repo in listed_repos():
+        if not os.path.isdir(repo):
+            continue
+        folder = beads_folder(repo)
+        signature = beads_signature(folder)
+        if signature is not None and signatures.get(folder) != signature:
+            changed.append((repo, folder, signature))
+    return changed
+
+
+def _publish_bead_patch(repo, folder, signature, generation, state, read_taken_at):
+    """One re-read project's patch published into the served build, its gates kept.
+
+    The patch is applied to a copy of the build served now, so a patch
+    another project published meanwhile rides along, and the copy replaces
+    it under the cache lock. Two refusals keep a stale read from standing
+    in for fresher data: the cache's generation must still be the one the
+    re-read started at (an action invalidated the cache since, so the
+    fresh build the next poll makes already shows that action whole), and
+    the store's signature must still be the one taken before the read (a
+    write landed during it, so this read predates that write and the next
+    poll re-reads the project instead). A project whose Beads could not be
+    read (`state` None) takes only the signature: it is left as the served
+    build shows it and is not retried until its store changes again.
+
+    The patch is also kept, numbered, beside the build it patched: a
+    background rebuild that started before the patch publishes a build
+    whose read of this project may predate the patch, and it reapplies
+    every patch numbered since it started (see _rebuild) instead of
+    overwriting an Ask the page already showed.
+    """
+    if signature is not None and beads_signature(folder) != signature:
+        return
+    with _cache_lock:
+        if _cache["generation"] != generation or _cache["data"] is None:
+            return
+        if state is not None:
+            data = _cache["data"]
+            if not isinstance(data, dict) or not isinstance(data.get("projects"), list):
+                return
+            patched = copy.deepcopy(data)
+            _patch_and_remember(patched["projects"], repo, folder, state)
+            patched["projects"].sort(key=lambda entry: page_order(entry["priority"], entry["project"]))
+            _cache["data"] = patched
+        _cache["patch_sequence"] += 1
+        _cache["patches"][(repo, folder)] = {
+            "repo": repo,
+            "folder": folder,
+            "signature": signature,
+            "taken_at": read_taken_at,
+            "state": copy.deepcopy(state) if state is not None else None,
+            "sequence": _cache["patch_sequence"],
+        }
+        figured = dict(_cache["signatures"])
+        figured[folder] = signature
+        _cache["signatures"] = figured
+
+
+def _refresh_changed_project(repo, folder, signature, generation):
+    """Re-reads one changed project's Beads in the background and publishes the patch.
+
+    Its Bead Asks, priority, due and open Epics are read fresh; the Human
+    gates the project already shows ride along untouched in
+    _patch_project_entry, because they come from Archon's queue, not its
+    Beads, and the next full build reads them again. What
+    this buys is the page's lag: a new Bead Ask reaches the page by
+    re-reading its one project, instead of waiting out the cache, a build
+    racing it, and the poll after that (fac-as77.24.14). Finishing removes
+    the project from the in-flight set and wakes any poll waiting the
+    bounded wait for it, whether the read landed or not.
+    """
+    read_signature, read_taken_at = signature, None
+    try:
+        beads, read_signature, read_taken_at = project_beads_with_signature(repo)
+        state = None if beads is None else project_state(repo, [], None, beads)
+    except Exception:
+        state = None
+    try:
+        _publish_bead_patch(repo, folder, read_signature, generation, state, read_taken_at)
+    except Exception:
+        pass
+    finally:
+        with _patch_condition:
+            _patch_inflight.discard((repo, folder))
+            _patch_condition.notify_all()
+
+
+def _start_bead_refreshes(changed, generation):
+    """A background re-read started for each changed project not already re-reading.
+
+    Returns the (repo, folder) keys the poll waits the bounded wait on:
+    the ones it started and any it found already running from an earlier
+    poll, whose patch lands the same way when it finishes.
+    """
+    keys = []
+    to_start = []
+    with _patch_condition:
+        for repo, folder, signature in changed:
+            key = (repo, folder)
+            keys.append(key)
+            if key not in _patch_inflight:
+                _patch_inflight.add(key)
+                to_start.append((repo, folder, signature))
+    for repo, folder, signature in to_start:
+        try:
+            threading.Thread(target=_refresh_changed_project, args=(repo, folder, signature, generation), daemon=True).start()
+        except RuntimeError:
+            with _patch_condition:
+                _patch_inflight.discard((repo, folder))
+                _patch_condition.notify_all()
+    return keys
+
+
+def _wait_for_bead_refreshes(keys):
+    """Waits for the named re-reads, at most _PATCH_WAIT_SECONDS however slow they run.
+
+    A re-read still running when the wait ends keeps running and publishes
+    its patch when it finishes, so the next poll shows it; nothing here
+    holds a lock across a Beads read, so later polls answer within the
+    same bound instead of queueing behind the slowest project.
+    """
+    deadline = time.monotonic() + _PATCH_WAIT_SECONDS
+    with _patch_condition:
+        while any(key in _patch_inflight for key in keys):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            _patch_condition.wait(timeout=remaining)
+
+
+def _rebuild(generation, signatures, patch_sequence):
     """Build fresh data in the background and store it for the next poll.
 
     The build keeps the generation it started at; if an action invalidated
     the cache meanwhile (the generation moved), the build's data predates
-    that action, so it is thrown away rather than served.
+    that action, so it is thrown away rather than served. The result is
+    stored with the signature each project was read at in this build,
+    except for what a background patch published since the build started:
+    a patch numbered after `patch_sequence` is reapplied to the fresh
+    build, gates and Runs kept from it, and the store takes the patch's
+    signature, so the next poll re-reads that project as before. The build
+    may have read that project before the Ask the patch shows landed, so
+    storing the build whole would take a shown Ask off the page until a
+    re-read put it back — and a half-typed answer under it would go with
+    it. A patch is set aside only when this build read its project after
+    the patch did — at the patch's own signature, or with a signature
+    taken later than the patch's read, so the build's read already holds
+    the patch's write or a later one — and then the build's signature
+    stands. A further write after the patch's read does not by itself set
+    the patch aside: the build may hold only its earlier read, and keeping
+    the patch's signature leaves the next poll to re-read the project
+    either way. A write that landed while the build read its projects and
+    no patch has shown yet still differs from the stored signatures, so
+    the next poll starts its background re-read as before.
     """
+    _BUILD_READS.set(None)
     try:
         data = build_data()
     except Exception:
         data = None
+    bead_reads = _BUILD_READS.get() or {}
     with _cache_lock:
         if data is not None and _cache["generation"] == generation:
+            if isinstance(data, dict) and isinstance(data.get("projects"), list):
+                signatures = dict(signatures)
+                for folder, (read_signature, _taken_at) in bead_reads.items():
+                    if read_signature is not None:
+                        signatures[folder] = read_signature
+                fresh = [patch for patch in _cache["patches"].values() if patch["sequence"] > patch_sequence]
+                fresh.sort(key=lambda patch: patch["sequence"])
+                applied = False
+                for patch in fresh:
+                    build_signature, build_taken_at = bead_reads.get(patch["folder"], (None, None))
+                    patch_taken_at = patch.get("taken_at")
+                    read_at_patch_state = (
+                        patch["signature"] is not None
+                        and build_signature is not None
+                        and build_signature == patch["signature"]
+                    )
+                    read_after_patch = (
+                        build_taken_at is not None
+                        and patch_taken_at is not None
+                        and build_taken_at > patch_taken_at
+                    )
+                    if read_at_patch_state or read_after_patch:
+                        if build_signature is not None:
+                            signatures[patch["folder"]] = build_signature
+                        continue
+                    if patch["state"] is not None:
+                        _patch_and_remember(data["projects"], patch["repo"], patch["folder"], copy.deepcopy(patch["state"]))
+                        applied = True
+                    signatures[patch["folder"]] = patch["signature"]
+                if applied:
+                    data["projects"].sort(key=lambda entry: page_order(entry["priority"], entry["project"]))
             _cache["data"] = data
             _cache["at"] = time.monotonic()
+            _cache["signatures"] = signatures
         _cache["refreshing"] = False
 
 
+def _build_into_cache_locked():
+    """Builds fresh data into the cache and hands it back. The caller holds the cache lock."""
+    _cache["signatures"] = _store_signatures()
+    _cache["data"] = build_data()
+    _cache["patches"] = {}
+    _cache["at"] = time.monotonic()
+    return _cache["data"]
+
+
 def page_data():
-    """The page's data: the last build, refreshed in the background when stale.
+    """The page's data: the last build, patched in the background for changed Beads, refreshed in the background when stale.
 
     The first poll builds synchronously, so the page never shows an empty
-    answer; after that a poll never waits on a build — it serves the last
-    build and, when that build is older than the cache, starts the one
-    background rebuild every later poll then also serves from.
+    answer; after that a poll never waits on a full build — it serves the
+    last build and, when that build is older than the cache, starts the one
+    background rebuild every later poll then also serves from. Before
+    serving, a poll compares each listed store's signature against the
+    served build's and, where one moved — a question asked, an answer
+    recorded — starts a background re-read of only that project, each
+    changed project in its own thread. The poll waits at most
+    _PATCH_WAIT_SECONDS for those re-reads, then serves the last build
+    with whatever patches landed in the wait: a re-read still running at
+    the end of the wait publishes its patch when it finishes, so the next
+    poll shows it, however far the background rebuild still has to go —
+    and when that rebuild does finish, it reapplies the patches
+    published since it started instead of overwriting them (see
+    _rebuild), so a question a patch showed stays shown.
+    One project's slow reads therefore delay a poll by at most that wait
+    and never delay another project's patch, which publishes as soon as
+    its own read finishes (fac-as77.24.14).
     """
     with _cache_lock:
         if _cache["data"] is None:
-            _cache["data"] = build_data()
-            _cache["at"] = time.monotonic()
-            return _cache["data"]
+            return _build_into_cache_locked()
+        data = _cache["data"]
+        signatures = dict(_cache["signatures"])
+        generation = _cache["generation"]
+    changed = _changed_bead_stores(data, signatures)
+    if changed:
+        _wait_for_bead_refreshes(_start_bead_refreshes(changed, generation))
+    with _cache_lock:
+        if _cache["data"] is None:
+            return _build_into_cache_locked()
         if time.monotonic() - _cache["at"] < cache_seconds():
             return _cache["data"]
         if not _cache["refreshing"]:
             _cache["refreshing"] = True
-            threading.Thread(target=_rebuild, args=(_cache["generation"],), daemon=True).start()
+            threading.Thread(target=_rebuild, args=(_cache["generation"], dict(_cache["signatures"]), _cache["patch_sequence"]), daemon=True).start()
         return _cache["data"]
 
 
@@ -1021,7 +2150,13 @@ def answer_ask(payload):
     The payload names the project, the Bead and Run the Ask concerns, and the
     person's words. The Ask is looked up among the project's open Asks as
     factory asks reads them now, so an Ask that is no longer open — already
-    answered in a pane, or never there — is refused and nothing is written.
+    answered in a pane, or never there — is refused and nothing is written;
+    when this Ask's own read could not finish, the lookup runs over only
+    what it freshly read, and a miss there says the questions could not be
+    read instead — while a miss this read proves absent, a Bead whose
+    label these Beads no longer carry among them, says no longer open
+    even though another read in the project is still unfinished
+    (open_asks).
     The words then go to `factory answer` in the project's folder, with this
     server's own FACTORY_PM_AGENT taken out of its environment: the page is
     not the asking pane, so the asking Manager gets its Notice, as it does
@@ -1057,8 +2192,9 @@ def answer_ask(payload):
     repo = repo_named(project)
     if repo is None:
         return 404, f"no project named {project} is on this Mac's project list"
+    asks, absent_proven = open_asks(repo, bead, run or None)
     match = None
-    for ask in open_asks(repo):
+    for ask in asks:
         if run:
             if ask["run"] == run and ask["bead"] == bead:
                 match = ask
@@ -1067,6 +2203,13 @@ def answer_ask(payload):
             match = ask
             break
     if match is None:
+        if not absent_proven:
+            # This Ask's own read could not finish, so its absence from
+            # the fresh read proves nothing about it: say the questions
+            # could not be read rather than calling a shown question
+            # closed. Another Ask's unfinished read proves nothing here
+            # and never turns this refusal into that one.
+            return 502, "the project's questions could not be read completely, so nothing was answered"
         return 404, "that Ask is no longer open, so nothing was answered"
     if match["kind"] == "gate":
         reading = FACTORY.landing_answer_truthiness(words)
@@ -1115,8 +2258,11 @@ def set_priority(payload):
     `bd update` in the project's folder, so every reader of priority sees
     the same change and the next data build lists the project in its new
     place. A project with no root Bead has nothing to hold a priority and
-    is refused, as is any priority that is not a whole P0 to P4. Returns
-    (status, message) as answer_ask does.
+    is refused, as is any priority that is not a whole P0 to P4. A project
+    whose Beads could not be read at all — bd refused, or its list was cut
+    off at this server's limit — is refused as unreadable, never as having
+    no root Bead: slowness alone must not answer a fact the read never
+    reached. Returns (status, message) as answer_ask does.
     """
     if not isinstance(payload, dict):
         return 400, "the change must name a project and its new priority"
@@ -1129,15 +2275,20 @@ def set_priority(payload):
     repo = repo_named(project)
     if repo is None:
         return 404, f"no project named {project} is on this Mac's project list"
-    root = earliest_root_bead(project_beads(repo))
+    beads = project_beads(repo)
+    if beads is None:
+        return 502, f"{project}'s Beads could not be read, so the priority was not changed"
+    root = earliest_root_bead(beads)
     root_id = root.get("id") if root else None
     if not isinstance(root_id, str) or not root_id:
         return 404, f"{project} has no root Bead to hold its priority"
     try:
         result = subprocess.run(
             ["bd", "-C", repo, "update", root_id, f"-p={priority}"],
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=bd_timeout_seconds(),
         )
+    except subprocess.TimeoutExpired:
+        return 502, "bd did not answer in time, so the priority was not changed"
     except OSError as error:
         return 502, f"bd could not be run: {error}"
     if result.returncode != 0:
@@ -1466,6 +2617,42 @@ def run_bar_snapshot_program(source):
     return run_bar_program(bar_snapshot_program(source), [], parse_bar_snapshot)
 
 
+def _refresh_bar_cache(source):
+    """Runs one bar's snapshot program in the background and caches its answer.
+
+    The main page's stale-or-missing snapshot refresh (bar_snapshot with
+    `wanted` false): the program's answer lands in the same cache the
+    waiting path fills, so the next build serves it inside its refresh
+    window. A program that cannot answer caches nothing, and the attempt
+    already recorded keeps another run from starting sooner.
+    """
+    fresh = run_bar_snapshot_program(source)
+    if fresh is not None:
+        with _BAR_PROGRAM_LOCK:
+            _BAR_PROGRAM_CACHE[source] = {"at": time.monotonic(), "wall": time.time(), "snapshot": fresh, "refresh": bar_refresh_seconds(fresh)}
+
+
+def _cached_bar_snapshot_newer_than_file(source):
+    """The last program answer for one bar when it is newer than its snapshot file, or None.
+
+    The cache entry's wall time against the file's modification time: an answer
+    a program printed after the file was last written is the newer reading of
+    the bar however long ago the refresh window ran out, so a build never
+    flips back to the older file while a refresh of that answer is pending
+    (fac-as77.24.14). A file written after the answer stands newer instead and
+    is served as it stands, as before.
+    """
+    with _BAR_PROGRAM_LOCK:
+        cached = _BAR_PROGRAM_CACHE.get(source)
+    if cached is None:
+        return None
+    try:
+        modified = os.path.getmtime(bar_snapshot_path(source))
+    except OSError:
+        modified = 0
+    return cached["snapshot"] if cached.get("wall", 0) >= modified else None
+
+
 def bar_snapshot(page, wanted=True):
     """One bar page's snapshot and its plain line: (snapshot or None, line or None).
 
@@ -1477,7 +2664,14 @@ def bar_snapshot(page, wanted=True):
     that one run until the snapshot's own refreshSeconds pass, and a
     failing program is not asked again sooner — and a stale readable file
     is served when the program cannot answer. With neither, the one plain
-    line is handed back instead of a snapshot.
+    line is handed back instead of a snapshot. For the main page the one
+    exception is timing: a stale or missing file serves what stands now
+    (the last program answer while it is fresh or newer than the file, else
+    the file) and one background run refreshes the cache for the next build,
+    so a main-page build never waits on a bar program that takes seconds
+    under load (fac-as77.24.14). A bar page itself still waits for its fresh
+    answer, and falls back to that same newer cached answer — never the older
+    file — when its program cannot answer in time.
     """
     source = page["source"]
     if wanted:
@@ -1494,10 +2688,16 @@ def bar_snapshot(page, wanted=True):
             attempted = _BAR_PROGRAM_ATTEMPTS.get(source)
             if attempted is None or now - attempted >= refresh:
                 _BAR_PROGRAM_ATTEMPTS[source] = now
-                fresh = run_bar_snapshot_program(source)
-                if fresh is not None:
-                    _BAR_PROGRAM_CACHE[source] = {"at": now, "snapshot": fresh, "refresh": bar_refresh_seconds(fresh)}
-                    return fresh, None
+                if not wanted:
+                    threading.Thread(target=_refresh_bar_cache, args=(source,), daemon=True).start()
+                else:
+                    fresh = run_bar_snapshot_program(source)
+                    if fresh is not None:
+                        _BAR_PROGRAM_CACHE[source] = {"at": now, "wall": time.time(), "snapshot": fresh, "refresh": bar_refresh_seconds(fresh)}
+                        return fresh, None
+    newer = _cached_bar_snapshot_newer_than_file(source)
+    if newer is not None:
+        return newer, None
     if snapshot is not None:
         return snapshot, None
     return None, f"{page['title']} is not available right now."
@@ -2252,7 +3452,7 @@ async function postAction(entry, path, body, unsent, refused) {
     return;
   }
   entry.message.textContent = typeof message === 'string' ? message : '';
-  await load();
+  await reloadAfterAction();
 }
 // One answer sent to the server in the person's words, then the page reloads
 // its data so the answered question leaves it. The words are the person's,
@@ -2721,13 +3921,22 @@ function changeIn(ask) {
 // where a squash landing names no pull request and a promotion names the
 // branch it promotes. The video and the answer controls follow it in the
 // block, so the person reads what would land, where it is, and watches it,
-// in that order. Nothing here for a landing with no closed Beads and no change.
+// in that order. Nothing here for a landing with no closed Beads and no
+// change — unless its closed Beads and branch were never read for it, where
+// the page says they could not be read under the question instead of
+// offering judgement with empty ones (fac-as77.24.14).
 function landingView(ask) {
   const closed = ask.closed_beads || [];
   const change = changeIn(ask);
-  if (!closed.length && !change) { return null; }
+  if (!closed.length && !change && !ask.landing_context_unread) { return null; }
   const container = document.createElement('div');
   container.className = 'landing-context';
+  if (ask.landing_context_unread) {
+    const unread = document.createElement('div');
+    unread.className = 'landing-context-unread';
+    unread.textContent = 'Its closed Beads and branch could not be read.';
+    container.appendChild(unread);
+  }
   if (closed.length) {
     const list = document.createElement('div');
     list.className = 'closed-beads';
@@ -2777,7 +3986,7 @@ function askContextView(ask) {
 // into its box, as they were kept before a changed question rebuilt the box
 // at all.
 function askBodySignature(ask) {
-  return (ask.kind || '') + '\0' + ask.question + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change_branch || '');
+  return (ask.kind || '') + '\0' + ask.question + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change_branch || '') + '\0' + (ask.landing_context_unread ? 'unread' : '');
 }
 function showAskBody(entry, ask) {
   const keptTyped = entry.typed ? entry.typed.value : '';
@@ -3209,20 +4418,52 @@ function showHashTarget() {
   }
   if (typeof target.scrollIntoView === 'function') {target.scrollIntoView();}
 }
+// One load at a time: an interval tick that finds a load still answering
+// stands down instead of piling a second request behind it, and the next
+// tick five seconds later loads again. An action's reload does not stand
+// down: the load in flight may carry the data from before the action, so
+// standing down would leave the action's effect — the answered question
+// gone, say — off the page until the next tick. reloadAfterAction queues
+// one more load behind the one answering and waits for that load, so the
+// action's sender finishes only once the page shows the action's effect;
+// several actions queued behind one load share the one more load.
+let loadInFlight = false;
+let queuedReloads = [];
 async function load() {
+  if (loadInFlight) {return;}
+  await loadNow();
+}
+async function reloadAfterAction() {
+  if (!loadInFlight) {await loadNow(); return;}
+  await new Promise((resolve) => {queuedReloads.push(resolve);});
+}
+async function loadNow() {
+  loadInFlight = true;
   try {
-    // The data address is built from this page's own address, slash-ended, never
-    // from the root: through tailscale serve's /hub/ mount the prefix is stripped
-    // before the server sees the request, so /hub/data.json reaches it as
-    // /data.json, while an absolute /data.json would land outside the mount and
-    // fail — and a bare /hub has no trailing slash to resolve a plain relative
-    // name against. On the Mac alone the page sits at /, so the same build asks
-    // for /data.json there.
-    const answer = await fetch(pagePrefix() + 'data.json');
-    render(await answer.json());
-    showHashTarget();
-  } catch (error) {
-    document.getElementById('counts').textContent = 'Could not load the Factory’s data.';
+    do {
+      const waiting = queuedReloads;
+      queuedReloads = [];
+      try {
+        // The data address is built from this page's own address, slash-ended, never
+        // from the root: through tailscale serve's /hub/ mount the prefix is stripped
+        // before the server sees the request, so /hub/data.json reaches it as
+        // /data.json, while an absolute /data.json would land outside the mount and
+        // fail — and a bare /hub has no trailing slash to resolve a plain relative
+        // name against. On the Mac alone the page sits at /, so the same build asks
+        // for /data.json there.
+        const answer = await fetch(pagePrefix() + 'data.json');
+        render(await answer.json());
+        showHashTarget();
+      } catch (error) {
+        document.getElementById('counts').textContent = 'Could not load the Factory’s data.';
+      }
+      for (const resolve of waiting) {resolve();}
+    } while (queuedReloads.length);
+  } finally {
+    loadInFlight = false;
+    const waiting = queuedReloads;
+    queuedReloads = [];
+    for (const resolve of waiting) {resolve();}
   }
 }
 load();

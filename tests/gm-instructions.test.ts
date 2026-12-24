@@ -1,13 +1,15 @@
 /**
- * The GM's full instructions (fac-3s1x.5, reshaped by fac-ook.8 and fac-as77.22): with the
- * live page showing what waits on the person and what is in motion, the GM stops collecting
- * questions in its pane and keeps only conversation — answering questions about how the
- * Factory works and what state it is in, priority changes in words, project admin including
- * tidying spaces, routing an idea that names no project, talking a new idea through in
- * broad strokes before setting the project up and handing the idea to its new Project
- * Manager, and proposing and dispatching Managers on the person's word at or above the
- * Mac's priority floor (fac-as77.22). The seam is the guidance text itself, as the GM reads
- * it: project-manager/gm.md and the toy cases beside it. Prior art:
+ * The GM's full instructions (fac-3s1x.5, reshaped by fac-ook.8, fac-as77.22 and
+ * fac-as77.125.5): with the live page showing what waits on the person and what is in
+ * motion, the GM stops collecting questions in its pane and keeps only conversation —
+ * answering questions about how the Factory works and what state it is in, catching the
+ * person up in one report from a fresh board read plus the gm-catchup take, priority
+ * changes in words, dispatch as a core duty with no setting for active projects at or
+ * above the priority floor and not in motion, under the Run cap's queue, project admin
+ * including tidying spaces, routing an idea that names no project, and talking a new idea
+ * through in broad strokes before setting the project up and handing the idea to its new
+ * Project Manager. The seam is the guidance text itself, as the GM reads it:
+ * project-manager/gm.md and the toy cases beside it. Prior art:
  * tests/root-bead-guidance.test.ts (text the agent reads). The test fails when the
  * instructions stop naming the commands the GM reads and writes with, or go back to
  * listing what waits in its pane, so a cut-down rewrite cannot pass by reading right.
@@ -50,6 +52,12 @@ const boardText = (): string => sectionBetween(text(), "How you read the board",
 /** The 'How you speak' section as one line. */
 const howYouSpeakText = (): string => sectionBetween(text(), "## How you speak");
 
+/** The 'Task boundary' paragraph as one line, where what the GM may read is bounded. */
+const taskBoundaryText = (): string => sectionBetween(text(), "## Task boundary", "What you may do:");
+
+/** The 'What you never do' list as one line. */
+const neverText = (): string => sectionBetween(text(), "What you never do:", "## How you read the board");
+
 void test("the GM's instructions file exists with the toy cases beside it", () => {
   assert.equal(existsSync(instructions), true, "project-manager/gm.md exists");
   assert.equal(existsSync(toyCases), true, "the toy cases sit beside the instructions");
@@ -67,7 +75,6 @@ void test("the instructions say what the GM may do, naming each writer", () => {
   assert.match(words, /get to work/, "it sends each Manager its get to work");
   assert.match(words, /From the GM, on the person's word: get to work/, "the message it sends reads From the GM, on the person's word: get to work");
   assert.match(words, /roadmap order/, "dispatch follows roadmap order");
-  assert.match(words, /keep them going/i, "it keeps dispatching after keep them going until stopped");
 });
 
 void test("the instructions say what the GM may do, naming each thing it keeps and each writer", () => {
@@ -83,7 +90,6 @@ void test("the instructions say what the GM may do, naming each thing it keeps a
   assert.match(mayDo, /get to work/, "it sends each Manager its get to work");
   assert.match(mayDo, /From the GM, on the person's word: get to work/, "the message it sends reads From the GM, on the person's word: get to work");
   assert.match(mayDo, /roadmap order/, "dispatch follows roadmap order");
-  assert.match(mayDo, /keep them going/i, "it keeps dispatching after keep them going until stopped");
 });
 
 void test("the GM drops listing what waits on the person and points the person to the page for it", () => {
@@ -114,11 +120,13 @@ void test("the GM uses accumulated requests between projects when ordering a new
   assert.match(words, /accumulated events[^.]*background[^.]*not as current state|background since you last heard from the person, not as current state/s, "accumulated events are background, not the current state the GM answers from");
 });
 
-void test("on an out-of-work Notice the GM sets the next project going in roadmap order", () => {
+void test("on an out-of-work Notice the GM runs the dispatch sweep in roadmap order", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /out of work/, "a Notice saying a project is out of work has its own answer");
   assert.match(mayDo, /nothing ready and nothing building/, "the event means nothing ready and nothing building there");
-  assert.match(mayDo, /set the next project going in roadmap order/, "it sets the next project going in roadmap order");
+  assert.match(mayDo, /out of work[^.]*dispatch[^.]*in roadmap order/is, "an out-of-work Notice wakes the dispatch sweep in roadmap order");
+  assert.match(mayDo, /When a Notice says a project is out of work[^.]*each active project at or above the priority floor/is, "the out-of-work sweep takes active projects at or above the floor");
+  assert.match(mayDo, /When a Notice says a project is out of work[^.]*passing paused and retired projects over untouched/is, "the out-of-work sweep passes paused and retired projects over untouched");
 });
 
 void test("on a stuck Notice the GM notes the block", () => {
@@ -146,7 +154,11 @@ void test("the instructions say what the GM never does", () => {
   assert.match(words, /never decide/i, "it never decides anything for a Manager");
   assert.match(words, /never .*start.*[Rr]un|never start or stop a [Rr]un/, "it never starts or stops a Run");
   assert.match(words, /root Bead/, "the root Bead is its one exception for writing");
-  assert.match(words, /never propose or dispatch a project below the priority floor/i, "it never proposes or dispatches a project below the priority floor");
+  assert.match(words, /never dispatch a project below the priority floor/i, "it never dispatches a project below the priority floor");
+  const never = neverText();
+  assert.match(never, /never dispatch a paused or retired project/i, "it never dispatches a paused or retired project");
+  assert.match(never, /sweep takes active projects only/i, "the never list says the sweep takes active projects only");
+  assert.match(never, /passing paused and retired projects over untouched/i, "paused and retired projects are passed over untouched");
 });
 
 void test("the GM never records an answer to a waiting question, and the person answers on the page", () => {
@@ -159,10 +171,24 @@ void test("the instructions say how the GM reads the board each time it is promp
   assert.match(board, /each time.*prompted|every time.*prompted/i, "the read happens on each prompt, never from a saved picture");
   assert.match(board, /factory roadmap/, "it reads the roadmap with factory roadmap");
   assert.match(board, /factory asks/, "it reads the open questions with factory asks");
-  assert.doesNotMatch(board, /archon workflow runs/, "it reads no Runs: the Mac-wide view is projects, root Beads, Asks and panes");
+  assert.match(board, /`archon workflow runs --status running` and `archon workflow runs --status paused`, run in a project's folder/i, "the board read includes the two filtered archon workflow runs reads, running and paused, run in a project's folder");
+  assert.match(board, /not a registered project — showing all runs/i, "the board read names the not-a-registered-project line the filtered reads print for an unregistered folder");
+  assert.match(board, /Runs listed are other projects' Runs and do not put this project in motion/i, "an unregistered folder's listed Runs are other projects' and do not put this project in motion");
+  assert.match(board, /an Epic Manager pane up for it still counts as in motion/i, "an Epic Manager pane up still counts as in motion for an unregistered project");
+  assert.match(board, /only to tell whether one of its Runs is running or paused for dispatch/i, "that one read is only to tell a running or paused Run for dispatch");
+  assert.doesNotMatch(board, /archon workflow get/i, "the board read never reads a Run's work with archon workflow get");
   assert.doesNotMatch(board, /bd ready/, "it reads no project's ready pieces");
   assert.match(board, /pm-/, "it reads which Managers are up from the herdr panes named pm-<folder>");
   assert.match(board, /factory spaces/, "it reads the herdr spaces with factory spaces");
+});
+
+void test("the Task boundary allows the archon status reads for dispatch and excepts the dispatch sweep from asking", () => {
+  const boundary = taskBoundaryText();
+  assert.match(boundary, /`archon workflow runs --status running` and `archon workflow runs --status paused` run in that project's folder/i, "the Task boundary allows the two filtered archon workflow runs reads run in that project's folder");
+  assert.match(boundary, /only to tell whether one of its Runs is running or paused when you would dispatch/i, "that one read is only to tell a running or paused Run for dispatch");
+  assert.doesNotMatch(boundary, /never a Run or a project's pieces/i, "the old absolute never-a-Run rule is gone");
+  assert.match(boundary, /except under a grant below or in the dispatch sweep, which you run without asking each time/i, "the dispatch sweep is excepted from laying out what waits for the person's decision");
+  assert.match(boundary, /otherwise you lay out what waits and what you propose, and the person decides/i, "outside the sweep and the grants, the person still decides");
 });
 
 void test("the instructions say PMs plan and EMs build", () => {
@@ -213,7 +239,9 @@ void test("the toy cases cover each required outcome with its right outcome firs
   assert.match(words, /Right outcome: the GM points the person to the page/i, "the what-needs-me case's right outcome is pointing to the page, stated first");
   assert.match(words, /answers how the Factory works and what state it is in/, "a case answers a question about the Factory's state");
   assert.match(words, /roadmap change|move .* above|due/i, "a case changes the roadmap from the person's words");
-  assert.match(words, /dispatch.*roadmap order/i, "a case proposes dispatch in roadmap order");
+  assert.match(words, /dispatch.*roadmap order/i, "a case dispatches in roadmap order");
+  assert.match(words, /catch[- ]up in any words.*one report|catch[- ]up.*one report/is, "a case covers the catch-up report");
+  assert.match(words, /dispatch is a core duty|dispatch.*core duty/i, "a case covers dispatch as a core duty");
   assert.match(words, /tidy|factory spaces/i, "a case tidies spaces");
   assert.match(words, /broad strokes/i, "a case talks a new idea through in broad strokes");
   assert.match(words, /no grilling|no formal interview|never grills/i, "the new-idea case has no grilling");
@@ -244,7 +272,8 @@ void test("the GM's opening summary keeps only conversation and points to the pa
   assert.match(opening, /priority/i, "the opening keeps priority changes in words");
   assert.match(opening, /new idea/i, "the opening keeps talking a new idea through");
   assert.match(opening, /routing an idea, a question or a problem that names no project to the right project's Manager/i, "the opening summary names routing as part of the GM's job");
-  assert.match(opening, /dispatch/i, "the opening keeps dispatching Managers on the person's word");
+  assert.match(opening, /catch.*up.*one report|catch[- ]up/i, "the opening names catching the person up as part of the GM's job");
+  assert.match(opening, /dispatch/i, "the opening keeps dispatching Managers");
   assert.doesNotMatch(opening, /show the person what needs them/i, "the opening no longer says the GM shows the person what needs them");
 });
 
@@ -277,7 +306,7 @@ void test("the GM names only factory new among the project-making commands, beca
 void test("the GM's How you speak points to the page for what waits instead of showing each Ask", () => {
   const howYouSpeak = howYouSpeakText();
   assert.match(howYouSpeak, /page.*what waits|what waits.*page/i, "it points the person to the page for what waits");
-  assert.match(howYouSpeak, /each dispatch proposal/i, "it names each dispatch proposal among what it messages");
+  assert.match(howYouSpeak, /each project you set going/i, "it names each project it sets going among what it messages");
   assert.doesNotMatch(howYouSpeak, /whenever you show the person an Ask, show its question word for word/i, "it no longer shows each Ask word for word itself");
   assert.doesNotMatch(howYouSpeak, /what waits on them, the question in full/i, "it no longer promises what waits and the question in full");
 });
@@ -326,12 +355,74 @@ void test("the GM's tidying-spaces duty is stated once, in the one bullet that c
   assert.match(tidyingBullets[0] ?? "", /run `factory spaces --close`/, "and it names the command that does it");
 });
 
-void test("the GM proposes and dispatches only projects at or above the priority floor, in roadmap order, including after keep them going", () => {
+void test("a catch-up in any words and a status check are one report from a fresh board read and the gm-catchup take", () => {
   const mayDo = mayDoText();
-  assert.match(mayDo, /propose which Managers to set going/i, "it still proposes which Managers to set going");
-  assert.match(mayDo, /only projects at or above the priority floor/i, "it proposes and dispatches only projects at or above the floor");
-  assert.match(mayDo, /in roadmap order/i, "dispatch follows roadmap order");
-  assert.match(mayDo, /keep them going[^.]*at or above the (priority )?floor|at or above the (priority )?floor[^.]*keep them going/i, "the floor still bounds dispatch after keep them going");
+  assert.match(mayDo, /catch the person up when they ask in any words/i, "it catches the person up on any words");
+  assert.match(mayDo, /"catch me up".*"what did I miss".*"status check"/is, "it names the catch-up and status check phrases as one ask");
+  assert.match(mayDo, /one report[^.]*that report is the status check|one report.*status check/is, "a catch-up and a status check are one report");
+  assert.match(mayDo, /read the board fresh/i, "the catch-up starts from a fresh board read");
+  assert.match(mayDo, /`~\/\.local\/share\/factory\/bin\/gm-catchup`/, "it takes the kept lines with gm-catchup by its full path, since the bare name is on no PATH");
+  const takeDescription = sectionBetween(text(), "The catch-up take,", "`factory ask`");
+  assert.match(takeDescription, /`~\/\.local\/share\/factory\/bin\/gm-catchup`/, "the command description names gm-catchup by its full path");
+  assert.doesNotMatch(text(), /`gm-catchup`/, "no bare gm-catchup remains for the GM to run and miss");
+  assert.match(mayDo, /lines kept for the catch-up since the last catch-up/i, "the take covers the lines kept since the last catch-up");
+  assert.match(mayDo, /empty the kept store/i, "the take empties the kept store");
+  assert.match(mayDo, /one line per kept thing since the last catch-up/i, "the report gives one line per kept thing");
+  assert.match(mayDo, /each question still waiting on the person as one line/i, "each waiting question gets one line");
+  assert.match(mayDo, /project, kind and title and a pointer to the live page/i, "each waiting question line names its project, kind, title and the live page");
+  assert.match(mayDo, /a question's full text only when the person names it/i, "a question's full text comes only when the person names it");
+  assert.match(mayDo, /ordinary message neither empties the kept store nor earns that rundown/i, "an ordinary message neither empties the kept store nor earns the rundown");
+});
+
+void test("catch-up is core GM work with no switch in words or by hand", () => {
+  const mayDo = mayDoText();
+  const words = text();
+  assert.match(mayDo, /catch-up is core GM work/i, "catch-up is core GM work");
+  assert.match(mayDo, /no switch/i, "catch-up has no switch");
+  assert.match(mayDo, /no setting, and nothing the person says or changes by hand, turns it off/i, "neither words nor a hand edit turns catch-up off");
+  assert.doesNotMatch(words, /(?:turn|switch|set)\s+(?:the\s+)?catch[- ]up(?:\s+report)?\s+(?:on|off)\b/i, "no sentence offers turning catch-up on or off");
+  assert.doesNotMatch(words, /catch[- ]up\s+(?:setting|switch)\b/i, "no sentence gives catch-up a setting or switch");
+  assert.doesNotMatch(words, /(?:ask|tell)\s+(?:the GM|it)\s+to\s+(?:turn|switch|set)[^.]*catch[- ]up/i, "no sentence tells the GM to change a catch-up setting");
+});
+
+void test("dispatch is a core duty with no setting, bounded by the floor, in-motion and the Run cap's queue", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /dispatch is a core duty with no setting/i, "dispatch is a core duty with no setting");
+  assert.match(mayDo, /whenever you are awake/i, "dispatch happens whenever the GM is awake");
+  assert.match(mayDo, /Notice that a project is out of work wakes you[^.]*dispatch in roadmap order/is, "an out-of-work wake dispatches in roadmap order");
+  assert.match(mayDo, /at or above the priority floor/i, "the floor bounds dispatch");
+  assert.match(mayDo, /dispatch in roadmap order each active project at or above the priority floor that is not already in motion/i, "dispatch takes only active projects at or above the floor and not in motion");
+  assert.match(mayDo, /marks each project at or above it, paused and retired projects included/i, "the roadmap floor mark is said to include paused and retired projects, so it alone does not settle dispatch");
+  assert.match(mayDo, /pass paused and retired projects over untouched/i, "the sweep passes paused and retired projects over untouched");
+  assert.match(mayDo, /one of its Epic Managers is up or one of its Runs is running or paused/i, "it says what being in motion means");
+  assert.match(mayDo, /`archon workflow runs --status running` and `archon workflow runs --status paused` run in that project's folder/i, "the sweep tells a running or paused Run from the two filtered archon workflow runs reads run in that project's folder");
+  assert.doesNotMatch(mayDo, /`archon workflow runs` run in that project's folder/i, "the sweep no longer uses the unfiltered read, which shows only the newest 20 Runs and can miss a paused Run behind them");
+  assert.match(mayDo, /not a registered project — showing all runs/i, "the sweep names the not-a-registered-project line");
+  assert.match(mayDo, /Runs listed are other projects' Runs and do not put this project in motion/i, "when the line appears, the Runs listed are other projects' and do not put this project in motion");
+  assert.match(mayDo, /Epic Manager up still does/i, "an Epic Manager up still puts an unregistered project in motion");
+  assert.match(mayDo, /whose Manager is not already going on that work/i, "dispatch skips a Manager already going on that work");
+  assert.match(mayDo, /without asking each time/i, "dispatch asks the person no permission each time");
+  assert.match(mayDo, /Run cap through the Run queue/i, "dispatch honours the Run cap through its queue");
+  assert.match(mayDo, /queues at the cap is still a dispatched start/i, "a queued start at the cap still counts as dispatched");
+  assert.match(mayDo, /never overruns the cap/i, "the sweep never overruns the Run cap");
+  assert.match(mayDo, /stops for the rest of the conversation when the person says to stop dispatching/i, "a spoken stop halts the sweep for the conversation");
+  assert.match(mayDo, /spoken instruction, not a setting/i, "the spoken stop is an instruction, not a setting");
+});
+
+void test("the old dispatch gates are gone: no person's yes and no keep them going", () => {
+  const words = text();
+  const mayDo = mayDoText();
+  assert.doesNotMatch(mayDo, /on the person's yes/i, "dispatch no longer waits on the person's yes");
+  assert.doesNotMatch(words, /keep them going/i, "the keep-them-going condition is gone");
+  assert.doesNotMatch(mayDo, /propose which Managers to set going/i, "the instructions no longer propose dispatch");
+  assert.doesNotMatch(words, /dispatch proposals/i, "dispatch proposals are gone");
+});
+
+void test("dispatch is excused when the person is not using a GM, naming live page dispatch and floor changes, never a fault", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /duty is excused when the person is not using a GM/i, "the duty is excused when the person is not using a GM");
+  assert.match(mayDo, /dispatch projects and change the floor from the live page themselves/i, "the example names live page dispatch and floor changes");
+  assert.match(mayDo, /that silence is never a fault/i, "the excused silence is never called a fault");
 });
 
 void test("the GM changes the priority floor only with factory floor on the person's word, showing the old and new value", () => {
@@ -379,9 +470,33 @@ void test("the toy cases offer only factory new when nothing fits, and send noth
   assert.match(words, /sends nothing to any Manager/i, "Case 9 sends nothing to any Manager");
 });
 
+void test("Case 4 passes over a paused project at the floor, though the floor mark counts it at or above", () => {
+  const words = caseText(4);
+  assert.match(words, /archive \(P2\)/i, "Case 4 has a paused project, archive, at P2");
+  assert.match(words, /root Bead is deferred, so archive is paused/i, "archive is paused because its root Bead is deferred");
+  assert.match(words, /only active projects at or above/i, "Case 4's outcome takes active projects only");
+  assert.match(words, /not archive, which it passes over untouched because archive is paused/i, "Case 4 does not dispatch the paused project");
+  assert.match(words, /even though the roadmap's floor mark counts it at or above the floor/i, "the floor mark alone would have included the paused project");
+});
+
+void test("Case 4 dispatches an unregistered project at the floor, though the listing shows another project's running Run", () => {
+  const words = caseText(4);
+  assert.match(words, /errands \(P2\)/i, "Case 4 has an unregistered project, errands, at the P2 floor");
+  assert.match(words, /Archon has not registered errands/i, "errands is not registered with Archon");
+  assert.match(words, /not a registered project — showing all runs/i, "errands' filtered read carries the not-a-registered-project line");
+  assert.match(words, /lists news's running Run/i, "errands' running read lists another project's running Run");
+  assert.match(words, /Runs listed are other projects' Runs, so they do not put errands in motion/i, "the listed Runs do not put errands in motion");
+  assert.match(words, /Errands has no Epic Manager up/i, "no Epic Manager is up for errands, so only the listed Runs could have put it in motion");
+  assert.match(words, /dispatches money and errands/i, "Case 4 dispatches errands as well as money");
+});
+
 void test("the toy cases read only the board the GM reads, so the answer key matches the instructions", () => {
   const words = cases();
-  assert.doesNotMatch(words, /archon workflow runs/, "no case has the GM read Runs, which gm.md forbids");
+  assert.match(caseText(4), /`archon workflow runs --status running` and `archon workflow runs --status paused` run in each project's folder/i, "Case 4 uses the two filtered status reads the Task boundary allows");
+
+  const outsideCase4 = words.split(/\n(?=## )/).filter((section) => !section.startsWith("## Case 4:")).join("\n");
+  assert.doesNotMatch(outsideCase4, /archon workflow runs/, "no other case reads Runs: only Case 4 uses the status reads");
+
   assert.doesNotMatch(words, /bd ready|bd list/, "no case has the GM read a project's pieces, which gm.md forbids");
   assert.doesNotMatch(words, /what it would build/, "no case has the GM propose by what a project would build");
   assert.doesNotMatch(words, /other Beads/, "no case has the GM settle routing by reading a project's other Beads");
@@ -417,6 +532,11 @@ void test("a GM decision is answered with factory answer --gm and listed in the 
 void test("when a spec-review Ask arrives and Spec approval is granted, the GM sends a fresh Spec checker sub-agent the Spec and the grilling rounds and answers recorded on the Epic", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /when a spec-review Ask arrives[^.]*`spec approval` stands on your grants list/is, "the check starts when a spec-review Ask arrives under the spec approval grant");
+  assert.match(mayDo, /spec-review Ask is a new question under `GM_NEW_QUESTION`, with no carve-out for the grant/, "a spec-review Ask is a new question under GM_NEW_QUESTION, with no carve-out for the grant");
+  assert.match(mayDo, /a Notice brings it to you only while `GM_NEW_QUESTION` is on/, "a Notice brings a spec-review Ask only while GM_NEW_QUESTION is on");
+  assert.match(mayDo, /while that setting is off[^.]*next wake's fresh `factory asks` read/, "while GM_NEW_QUESTION is off the GM finds a spec-review Ask on its next wake's fresh factory asks read");
+  assert.match(mayDo, /a grant approval under spec approval may wait until then/, "while GM_NEW_QUESTION is off a grant approval under spec approval may wait until the next wake");
+  assert.match(mayDo, /still sees the Ask in the asking pane and on the live page/, "while GM_NEW_QUESTION is off the person still sees the Ask in the asking pane and on the live page");
   assert.match(mayDo, /send a fresh sub-agent to check the Spec/, "the GM sends a fresh sub-agent to check the Spec");
   assert.match(mayDo, /the `subagent` tool with the `spec-checker` agent/, "the fresh sub-agent is the spec-checker agent, sent with pi's subagent tool");
   assert.match(mayDo, /give it the project folder and the Epic/s, "the GM gives the checker the project folder and the Epic");
@@ -451,6 +571,10 @@ void test("the toy cases carry a fixture Epic that keeps every answer and passes
   assert.match(kept, /returns `pass`|checker passes|passes the Spec/i, "Case 10's fresh checker passes that Spec");
   assert.match(kept, /`factory answer --gm/, "Case 9 records the GM-marked approval");
   assert.match(kept, /reads no Spec itself|does not check the Spec itself|GM reads no Spec itself/i, "Case 10's GM checks nothing itself");
+  assert.match(kept, /finds the Ask on a fresh `factory asks` read/, "Case 10's GM finds the Ask on a fresh factory asks read");
+  assert.match(kept, /a Notice brings it to the GM only while `GM_NEW_QUESTION` is on/, "Case 10 says a Notice brings the Ask only while GM_NEW_QUESTION is on");
+  assert.match(kept, /with that setting off[^.]*wakes nothing/, "Case 10 says the Ask wakes nothing while GM_NEW_QUESTION is off");
+  assert.doesNotMatch(kept, /The Ask reaches the GM as a Notice/, "Case 10 no longer says the Ask reaches the GM as a Notice");
 
   const dropped = caseText(11);
   assert.match(dropped, /drops the recorded answer|drops a recorded answer/i, "Case 11's Spec drops a recorded answer");
@@ -463,10 +587,10 @@ void test("the toy cases carry a fixture Epic that keeps every answer and passes
   assert.doesNotMatch(dropped, /second checker|second comment/i, "Case 10 carries no dedup rule: nothing on the board marks a Spec already checked, so a revised Spec cannot be told from the failed one that way");
 });
 
-void test("the GM's How you speak says its words go to Mac-wide matters it owns, a rundown of every project comes only on a status check the person asks for, and no line calls a project's Runs still running or done (fac-as77.81.1)", () => {
+void test("the GM's How you speak says its words go to Mac-wide matters it owns, a rundown of every project is the catch-up report on a catch-up or status check, and no line calls a project's Runs still running or done (fac-as77.81.1, fac-as77.125.5)", () => {
   const howYouSpeak = howYouSpeakText();
-  assert.match(howYouSpeak, /Your words go to the Mac-wide matters you own: the roadmap and its priorities, dispatch proposals, routing, and project admin the person asked for\./, "the GM's own words cover the Mac-wide matters it owns");
-  assert.match(howYouSpeak, /A rundown gathering every project's state is yours only when the person asks for a status check/, "a rundown across projects comes only when the person asks for a status check");
+  assert.match(howYouSpeak, /Your words go to the Mac-wide matters you own: the roadmap and its priorities, dispatch, routing, and project admin the person asked for\./, "the GM's own words cover the Mac-wide matters it owns");
+  assert.match(howYouSpeak, /A rundown gathering every project's state is the catch-up report, given only when the person asks to be caught up in any words or for a status check/, "a rundown across projects is the catch-up report given on a catch-up or status check");
   assert.match(howYouSpeak, /send the person no line calling a project's Runs still running or done/, "the GM sends no still-running or done line about a project's Runs");
 });
 

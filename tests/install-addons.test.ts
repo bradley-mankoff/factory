@@ -204,6 +204,7 @@ void test("with hub named and Tailscale serving named, install writes the hub pa
 			"the job runs the hub page's server at the pinned port",
 		);
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.hub\.plist/, "install loads the hub job now");
+		assert.equal(job.EnvironmentVariables.HUB_CACHE_SECONDS, undefined, "install writes no cache override: the hub server's own five-second default stands (fac-as77.24.14)");
 		assert.equal(
 			logOf(mac.logs.tailscale).trim(),
 			`status --json\nserve --bg --set-path /hub/ http://127.0.0.1:${hubPort}`,

@@ -46,7 +46,8 @@
  * never read.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -124,6 +125,12 @@ type Machine = {
 	 * controlled clock cannot cut a real read off.
 	 */
 	runRealProcess: (folder?: string) => { status: number | null; stdout: string; stderr: string };
+	/** Starts `factory quiet --project <folder>` as a real process without waiting, so a test can signal it while its threaded reads run. */
+	startRealProcess: (folder?: string) => { child: ChildProcess; done: Promise<{ status: number | null; stdout: string; stderr: string }> };
+	/** The file the stand-in bd writes its pid to before a sleeping label read. */
+	bdPidFile: string;
+	/** The file the stand-in bd appends each sleeping comments read's pid to, one per line. */
+	bdCommentsPidFile: string;
 	/**
 	 * Runs one quiet turn through bin/factory loaded as a module, its clock advancing
 	 * `stepSeconds` on each stand-in read, so the read budget runs out mid-turn
@@ -156,6 +163,8 @@ type Machine = {
 	setPane: (pane: string | null) => void;
 	/** Makes the bd label-list read sleep for the seconds named before it answers. */
 	setBdLabelSleepSeconds: (seconds: number) => void;
+	/** Seconds the stand-in bd sleeps before it answers a comments read, its pid appended to `bdCommentsPidFile` first. */
+	setBdCommentsSleepSeconds: (seconds: number) => void;
 	/** Makes every `bd` read fail, the way a Beads database bd cannot read fails. */
 	failBd: (fail: boolean) => void;
 	/** Makes only the `workflow get` read of a Run fail, leaving the attention queue answering. */
@@ -221,6 +230,8 @@ function makeMachine(): Machine {
 	const attentionFile = path.join(root, "attention.json");
 	const runningFile = path.join(root, "running.json");
 	const bdLog = path.join(root, "bd.log");
+	const bdPidFile = path.join(root, "bd.pid");
+	const bdCommentsPidFile = path.join(root, "bd-comments.pid");
 	const archonLog = path.join(root, "archon.log");
 	const bdStatus = path.join(root, "bd.status");
 	const runGetStatus = path.join(root, "run-get.status");
@@ -300,9 +311,11 @@ if [ -n "$QUIET_FAIL_COMMENTS_BEAD" ]; then
 fi
 case "$*" in
 	*"--label waiting-on-human"*)
+		[ -n "$QUIET_BD_PID" ] && printf '%s' "$$" > "$QUIET_BD_PID"
 		[ -n "$QUIET_BD_LIST_SLEEP" ] && sleep "$QUIET_BD_LIST_SLEEP" </dev/null >/dev/null 2>&1
 		cat "$QUIET_ASKS" ;;
 	*comments*)
+		if [ -n "$QUIET_BD_COMMENTS_SLEEP" ]; then printf '%s\\n' "$$" >> "$QUIET_BD_COMMENTS_PID"; exec sleep "$QUIET_BD_COMMENTS_SLEEP"; fi
 		for a in "$@"; do
 			if [ -f "$QUIET_COMMENTS/$a.json" ]; then cat "$QUIET_COMMENTS/$a.json"; exit 0; fi
 		done
@@ -360,9 +373,12 @@ esac
 		[QUIET_READ_BUDGET_ENVIRONMENT]: String(ORDINARY_READ_BUDGET_SECONDS),
 		[QUIET_HARD_DEADLINE_ENVIRONMENT]: String(ORDINARY_HARD_DEADLINE_SECONDS),
 		QUIET_BD_LOG: bdLog,
+		QUIET_BD_PID: bdPidFile,
 		QUIET_BD_STATUS: bdStatus,
 		QUIET_FAIL_COMMENTS_BEAD: "",
 		QUIET_BD_LIST_SLEEP: "",
+		QUIET_BD_COMMENTS_SLEEP: "",
+		QUIET_BD_COMMENTS_PID: bdCommentsPidFile,
 		QUIET_ASKS: asksFile,
 		QUIET_COMMENTS: commentsDir,
 		QUIET_ARCHON_LOG: archonLog,
@@ -417,7 +433,7 @@ factory._PROCESS_STARTED_AT = started_at
 real_run_bounded = factory.run_bounded
 
 
-def advancing_run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None):
+def advancing_run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None):
     # The step clock decides the budget: a read whose deadline the step clock has
     # passed never starts, as run_bounded itself decides, and every read that
     # starts answers however long parallel load delays its spawn. Passing the
@@ -482,12 +498,32 @@ print(json.dumps(answer))
 	const runRealProcess = (folder: string = repo) =>
 		spawnSync(factoryCommand, ["quiet", "--project", folder], { encoding: "utf8", env });
 
+	const startRealProcess = (folder: string = repo) => {
+		const child = spawn(factoryCommand, ["quiet", "--project", folder], { env });
+		let stdout = "";
+		let stderr = "";
+		child.stdout?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk: string) => { stdout += chunk; });
+		child.stderr?.setEncoding("utf8");
+		child.stderr?.on("data", (chunk: string) => { stderr += chunk; });
+
+		const done = new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+			child.on("close", (status) => resolve({ status, stdout, stderr }));
+			child.on("error", () => resolve({ status: null, stdout, stderr }));
+		});
+
+		return { child, done };
+	};
+
 	const runWithClockAdvancingPerRead = (stepSeconds: number) => runTurn(repo, stepSeconds, true);
 
 	return {
 		repo,
 		run,
 		runRealProcess,
+		startRealProcess,
+		bdPidFile,
+		bdCommentsPidFile,
 		runWithClockAdvancingPerRead,
 		orderOpenAsks: (beads) => {
 			openAsks = beads.flatMap((bead) => openAsks.filter((ask) => ask.id === bead));
@@ -538,6 +574,9 @@ print(json.dumps(answer))
 		},
 		setBdLabelSleepSeconds: (seconds) => {
 			env.QUIET_BD_LIST_SLEEP = String(seconds);
+		},
+		setBdCommentsSleepSeconds: (seconds) => {
+			env.QUIET_BD_COMMENTS_SLEEP = String(seconds);
 		},
 		failBd: (fail) => setStatus(bdStatus, fail),
 		failRunGet: (fail) => setStatus(runGetStatus, fail),
@@ -1412,4 +1451,106 @@ void test("opening reads past the hard deadline the turn names leave the Ask for
 	machine.setBdLabelSleepSeconds(0);
 	machine.setQuietDeadlines(ORDINARY_READ_BUDGET_SECONDS, ORDINARY_HARD_DEADLINE_SECONDS);
 	assert.notEqual(machine.run().status, 0, "the Ask the cut-off turn never read sounds on the next turn");
+});
+
+/** Waits until the sleeping stand-in bd has written its pid to `file`, and reads that pid back. */
+async function waitForSleepingBdPid(file: string): Promise<number> {
+	const deadline = Date.now() + 15_000;
+
+	while (Date.now() < deadline) {
+		if (fs.existsSync(file)) {
+			const pid = Number(fs.readFileSync(file, "utf8").trim());
+
+			if (Number.isInteger(pid) && pid > 0) {return pid;}
+		}
+
+		await new Promise((resolve) => { setTimeout(resolve, 20); });
+	}
+
+	throw new Error(`the stand-in bd never wrote its pid to ${file}`);
+}
+
+/** Waits until `pid` is gone, within `withinMs`, and says whether it was. */
+async function waitForPidGone(pid: number, withinMs: number): Promise<boolean> {
+	const deadline = Date.now() + withinMs;
+
+	while (Date.now() < deadline) {
+		try {
+			process.kill(pid, 0);
+		} catch {
+			return true;
+		}
+
+		await new Promise((resolve) => { setTimeout(resolve, 20); });
+	}
+
+	try {
+		process.kill(pid, 0);
+
+		return false;
+	} catch {
+		return true;
+	}
+}
+
+void test("SIGTERM during the quiet check's threaded reads exits 143 and leaves no bd running", async () => {
+	// The Bead and gate readers run in two threads: a signal stopping the check
+	// must end the sleeping label read in its thread, not leave its bd queued
+	// on the project's lock behind the dead check (fac-as77.141).
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setBdLabelSleepSeconds(30);
+
+	const { child, done } = machine.startRealProcess();
+	const pid = await waitForSleepingBdPid(machine.bdPidFile);
+	child.kill("SIGTERM");
+	const result = await done;
+
+	assert.equal(result.status, 143, "the check ends with 128 plus SIGTERM's number");
+	assert.ok(await waitForPidGone(pid, 2000), "the bd read running in its thread is gone within two seconds");
+	machine.setBdLabelSleepSeconds(0);
+});
+
+void test("SIGTERM during a threaded comments read with two Asks ends that read and starts no next read", async () => {
+	// The Bead reader runs in its own thread and reads each Ask's comments in
+	// turn: a signal stopping the check ends the comments read running, and the
+	// reader must not start the next Ask's comments read behind the handler —
+	// that read would outlive the check queued on the project's lock
+	// (fac-as77.141).
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.ask("fac-2", { askedBy: "pm-test" });
+	machine.setBdCommentsSleepSeconds(30);
+
+	try {
+		const { child, done } = machine.startRealProcess();
+
+		// Wait until the first comments read is sleeping under a written pid: the
+		// stand-in's append creates the file before its printf lands, so the file
+		// existing empty is not yet a read running.
+		const commentsPids = (): Array<number> => fs.existsSync(machine.bdCommentsPidFile)
+			? fs.readFileSync(machine.bdCommentsPidFile, "utf8").split("\n").filter(Boolean).map(Number).filter((pid) => Number.isInteger(pid) && pid > 0)
+			: [];
+
+		const deadline = Date.now() + 15_000;
+
+		while (commentsPids().length === 0 && Date.now() < deadline) {
+			await new Promise((resolve) => { setTimeout(resolve, 20); });
+		}
+
+		child.kill("SIGTERM");
+		const result = await done;
+
+		assert.equal(result.status, 143, "the check ends with 128 plus SIGTERM's number");
+
+		const pids = commentsPids();
+
+		assert.ok(pids.length >= 1, "a comments read was running when the signal arrived");
+
+		for (const pid of pids) {
+			assert.ok(await waitForPidGone(pid, 2000), `the bd comments read ${pid} is gone within two seconds`);
+		}
+	} finally {
+		machine.setBdCommentsSleepSeconds(0);
+	}
 });
