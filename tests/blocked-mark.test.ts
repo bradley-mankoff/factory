@@ -93,6 +93,8 @@ type Machine = {
 	factoryHold: string;
 	/** The file whose removal lets a held model reply. */
 	replyHold: string;
+	/** The file whose removal lets a held `herdr` call answer, when a test writes one. */
+	herdrHold: string;
 	/** The file holding the tab's label, as the stand-in herdr reads and renames it. */
 	tabLabelFile: string;
 	/** What this Mac was built with, so the pi session started on it holds the same case. */
@@ -137,6 +139,7 @@ function makeMachine(fixtures: Fixtures): Machine {
 	const blockedLog = path.join(root, "blocked.jsonl");
 	const factoryHold = path.join(root, "factory.hold");
 	const replyHold = path.join(root, "reply.hold");
+	const herdrHold = path.join(root, "herdr.hold");
 	const asksFile = path.join(root, "asks.json");
 
 	if (fixtures.prints !== undefined) {fs.writeFileSync(asksFile, fixtures.prints);}
@@ -188,6 +191,7 @@ exit "$status"
 printf '%s\\n' "$*" >> "$HERDR_LOG"
 [ -n "$HERDR_STUB_FAIL" ] && exit 1
 if [ -n "$HERDR_STUB_HANG_FIRST" ]; then calls=$(wc -l < "$HERDR_LOG"); if [ "$((calls))" = 1 ]; then exec sleep 30; fi; fi
+if [ -e "$HERDR_HOLD" ]; then while [ -e "$HERDR_HOLD" ]; do sleep 0.1; done; fi
 if [ "$1" = tab ] && [ "$2" = get ]; then
   label=$(cat "$HERDR_TAB_LABEL")
   printf '{"result":{"tab":{"label":"%s","tab_id":"%s"}}}\n' "$label" "$3"
@@ -219,6 +223,7 @@ exit 0
 		asksFile,
 		factoryHold,
 		replyHold,
+		herdrHold,
 		tabLabelFile,
 		fixtures,
 	};
@@ -280,6 +285,7 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 		FACTORY_ASKS: machine.asksFile,
 		FACTORY_STATUS: machine.factoryStatusFile,
 		FACTORY_HOLD: machine.factoryHold,
+		HERDR_HOLD: machine.herdrHold,
 		HERDR_LOG: machine.herdrLog,
 		HERDR_TAB_LABEL: machine.tabLabelFile,
 		HERDR_BLOCKED_LOG: machine.blockedLog,
@@ -414,6 +420,7 @@ function startPi(machine: Machine, options: { continueSession?: boolean; turnDel
 	const stop = async (): Promise<void> => {
 		release(machine.factoryHold);
 		release(machine.replyHold);
+		release(machine.herdrHold);
 		child.stdin!.end();
 		await new Promise<void>((resolve) => {
 			const timer = setTimeout(() => {
@@ -1085,6 +1092,111 @@ void test("a check asked for while one runs is answered by the one follow-up loo
 
 		assert.deepEqual(await quietEvents(machine), []);
 		assert.equal(lines(machine.factoryLog).length, 2, "exactly one follow-up lookup ran for the checks asked for meanwhile");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask read by a lookup a follow-up overtook raises the mark when the follow-up lookup fails", async () => {
+	// A check asked for while the first lookup runs overtakes its answer, so that
+	// answer moves no mark while the follow-up still runs. When the follow-up then
+	// fails and the chain ends, the newest good answer it overtook raises the mark:
+	// without it the open Ask just read would show nothing until an idle Manager
+	// happened to check again (fac-as77.141.8).
+	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "first" });
+	const pi = startPi(machine);
+
+	try {
+		fs.writeFileSync(machine.replyHold, "");
+		pi.send("plan the next Bead");
+		await waitForLines(machine.factoryRead, 1);
+		release(machine.replyHold);
+		await pi.waitForSettled(1);
+		assert.equal(lines(machine.factoryLog).length, 1, "the turn's later checks start no lookup while the first is held");
+		// The held lookup already took its exit status (0) with the Asks it read; the
+		// follow-up lookup takes this one and fails after printing the same Asks.
+		fs.writeFileSync(machine.factoryStatusFile, "1\n");
+		release(machine.factoryHold);
+
+		assert.deepEqual(await waitForEvents(machine.blockedLog, 1), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		], "the failed follow-up raises the mark from the good answer it overtook");
+		assert.deepEqual(await quietEvents(machine), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		], "the mark is raised once");
+		assert.equal(lines(machine.factoryLog).length, 2, "exactly one follow-up lookup ran");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a standing mark stays up when an overtaken empty answer's follow-up lookup fails", async () => {
+	// The kept answer of a chain ending in failure may only raise the mark: it may be
+	// older than a new question, so applying it whole would clear a standing mark on an
+	// empty read taken before that question (fac-as77.141.8).
+	const machine = makeMachine({ asks: OPEN_ASK });
+	const pi = startPi(machine);
+
+	try {
+		await firstTurnMarked(machine, pi);
+		const callsBefore = lines(machine.factoryLog).length;
+		const readsBefore = lines(machine.factoryRead).length;
+		setAsks(machine, []);
+		fs.writeFileSync(machine.factoryHold, "every\n");
+		await pi.turn("work while factory sleeps");
+		// Wait on the read, not the call log: the stand-in writes its log line before
+		// taking the status it will exit with, so a status written on the log line
+		// alone could be taken by this lookup too, and no empty answer overtaken.
+		await waitForLines(machine.factoryRead, readsBefore + 1);
+		// The held lookup already took the empty Asks and an exit status of 0; the
+		// follow-up lookup takes this status and fails after printing the same Asks.
+		fs.writeFileSync(machine.factoryStatusFile, "1\n");
+		release(machine.factoryHold);
+		await waitForLines(machine.factoryLog, callsBefore + 2);
+		await waitForChecksDrained(machine);
+
+		assert.deepEqual(await quietEvents(machine), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		], "the standing mark stays up: the kept empty answer never clears it");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an overtaken open Ask does not raise a mark after a newer empty answer was applied and a check asked for during its tab update fails its follow-up", async () => {
+	// The kept answer is replaced only by a later good answer that was itself
+	// overtaken, so applying a newer answer must drop the kept one before the
+	// apply's tab update is awaited: a check arriving in that wait starts a
+	// follow-up, and if that follow-up fails, the older kept answer must not
+	// raise a mark the newer answer already decided against (fac-as77.141.8).
+	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "first", tabId: "w1:t1", tabLabel: "pm-calc" });
+	const pi = startPi(machine);
+
+	try {
+		fs.writeFileSync(machine.replyHold, "");
+		pi.send("plan the next Bead");
+		await waitForLines(machine.factoryRead, 1);
+		setAsks(machine, ANSWERED_ASK);
+		release(machine.replyHold);
+		await pi.waitForSettled(1);
+		assert.equal(lines(machine.factoryLog).length, 1, "the turn's later checks start no lookup while the first is held");
+		// Hold herdr's tab call: it is the tab update inside applying the follow-up
+		// lookup's empty answer, the first herdr call, because the overtaken open
+		// Ask moved no mark and so called herdr not at all.
+		fs.writeFileSync(machine.herdrHold, "");
+		release(machine.factoryHold);
+		await waitForLines(machine.herdrLog, 1);
+		// This turn's checks arrive while that tab update is still awaited, so the
+		// loop remembers exactly one follow-up lookup for when it ends.
+		await pi.turn("work while the tab update waits");
+		// The empty lookup already took its exit status of 0 before its tab update;
+		// the follow-up lookup takes this one and fails after printing the same Asks.
+		fs.writeFileSync(machine.factoryStatusFile, "1\n");
+		release(machine.herdrHold);
+		await waitForLines(machine.factoryRead, 3);
+
+		assert.deepEqual(await quietEvents(machine), [], "no mark is raised from the overtaken answer a newer answer was applied over");
+		assert.equal(lines(machine.factoryLog).length, 3, "exactly one follow-up lookup ran for the check asked for during the tab update");
 	} finally {
 		await pi.stop();
 	}
