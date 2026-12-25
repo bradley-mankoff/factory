@@ -165,6 +165,35 @@ async function waitForCalls(machine: Machine, count: number, timeoutMs = 10_000)
 	}
 }
 
+/**
+ * Waits until the log has gained no line for 1,000ms and returns how many it holds. herdr
+ * runs as a child process, so under load a call started before session shutdown can log
+ * after stopPi returns; 1,000ms leaves room for that late line, though not for a later
+ * one. A timer still running writes a line every 120ms, so the log never stands still and
+ * this throws.
+ */
+async function waitForQuietLog(machine: Machine, timeoutMs = 10_000): Promise<number> {
+	const start = Date.now();
+	let count = lines(machine.herdrLog).length;
+	let lastChange = start;
+
+	while (Date.now() - lastChange < 1000) {
+		if (Date.now() - start > timeoutMs) {
+			throw new Error(`the herdr log kept growing, ${count} calls and still changing`);
+		}
+
+		await new Promise((resolve) => {setTimeout(resolve, 20);});
+		const written = lines(machine.herdrLog).length;
+
+		if (written !== count) {
+			count = written;
+			lastChange = Date.now();
+		}
+	}
+
+	return count;
+}
+
 void test("a pane whose label differs is renamed to the Manager's name at session start", async () => {
 	const machine = makeMachine("a-persons-title");
 	const env = { FACTORY_PM_AGENT: "pm-calc", HERDR_PANE_ID: "w1:p1" };
@@ -302,9 +331,9 @@ void test("the timer stops at session shutdown", async () => {
 	const pi = await loadExtension(machine, { FACTORY_PM_AGENT: "pm-calc", HERDR_PANE_ID: "w1:p1" });
 	await waitForCalls(machine, 1);
 	await stopPi(pi);
-	const count = lines(machine.herdrLog).length;
+	const settledCount = await waitForQuietLog(machine);
 	await new Promise((resolve) => {setTimeout(resolve, 400);});
-	assert.equal(lines(machine.herdrLog).length, count);
+	assert.equal(lines(machine.herdrLog).length, settledCount);
 });
 
 void test("a label changed later is renamed back within the minute", async () => {
