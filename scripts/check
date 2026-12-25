@@ -6,6 +6,16 @@
 # lint break fails in seconds instead of after the whole suite. Fast by design; a long
 # test belongs in the background with this reading its saved result.
 #
+# Started by hand — with no FACTORY_FULL_CHECK_HELD mark from bin/full-check — this
+# check runs itself through the bin/full-check beside it, with
+# FACTORY_FULL_CHECK_BY_HAND=1: the whole check then holds one of the Mac's
+# full-check slots and runs at nice 10 (set by bin/full-check, not added), waits
+# saying so when no slot is free, writes nothing into an ARTIFACTS_DIR its
+# environment names, and shows its whole output. Run through bin/full-check, with
+# the mark set, it goes straight on, so a check never takes two slots or waits for
+# itself (fac-as77.139.15). The tests run at a concurrency of half the Mac's cores,
+# rounded down and at least 2, so one check never fills the machine alone.
+#
 # Every test and every command a test spawns makes its scratch under $TMPDIR, so the check
 # gives the whole run one parent folder there, `factory-check-<pid>-<rand>`, and exports it
 # as $TMPDIR: the trap below removes it when the check ends, by signal as by exit, and the
@@ -33,6 +43,28 @@
 # still made under $TMPDIR as before, nested inside a live parent when run from one,
 # and removed by the trap at its end.
 set -e
+# By hand, this check first takes a full-check slot through the helper beside it
+# and runs at nice 10 under it; through the helper already (the mark it sets on
+# the check it runs) it goes straight on. Where no helper stands beside it, the
+# check runs as it did before rather than failing for the missing helper.
+if [ -z "${FACTORY_FULL_CHECK_HELD:-}" ]; then
+	check_dir=$(dirname "$0")
+	if [ -x "$check_dir/../bin/full-check" ]; then
+		FACTORY_FULL_CHECK_BY_HAND=1
+		export FACTORY_FULL_CHECK_BY_HAND
+		# This check's own path travels in a variable the command string expands in
+		# double quotes, so the shell bin/full-check runs it through never parses
+		# the path itself: a checkout under a folder holding an apostrophe or a
+		# space still runs its check (fac-as77.139.15).
+		FACTORY_FULL_CHECK_OWN_PATH="$check_dir/check"
+		export FACTORY_FULL_CHECK_OWN_PATH
+		exec "$check_dir/../bin/full-check" check '"$FACTORY_FULL_CHECK_OWN_PATH"'
+	fi
+fi
+# The variable above was the hand start's alone, for reaching the check through
+# the helper: drop it before anything this check runs inherits it, so neither
+# the check's own commands nor its tests see it (fac-as77.139.15).
+unset FACTORY_FULL_CHECK_OWN_PATH
 # A Run that started this check names FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT for
 # the check it runs (fac-as77.58). This check's tests shape their own Runs, each naming
 # its own base, so the outer Run's variables must not leak into the Runs they shape:
@@ -119,8 +151,16 @@ TRIPWIRE
 chmod +x "$factory_check_tmp/herdr-tripwire/herdr"
 PATH="$factory_check_tmp/herdr-tripwire:$PATH"
 export PATH
+# Half the cores at a time, rounded down and at least 2: two whole checks alone
+# must not fill the Mac, each test file spawning bd, git and more (fac-as77.139.15).
+cores=$(sysctl -n hw.nlogicalcpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')
+case "$cores" in ''|*[!0-9]*) cores=2 ;; esac
+concurrency=$((cores / 2))
+if [ "$concurrency" -lt 2 ]; then
+	concurrency=2
+fi
 tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
-[ -z "$tests" ] || node --experimental-strip-types --no-warnings --test $tests
+[ -z "$tests" ] || node --experimental-strip-types --no-warnings --test-concurrency="$concurrency" --test $tests
 if [ -s "$factory_check_tmp/herdr-tripwire-calls" ]; then
 	echo "a test called the real herdr:" >&2
 	cat "$factory_check_tmp/herdr-tripwire-calls" >&2

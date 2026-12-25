@@ -42,6 +42,14 @@ from the holder, even when its Run later fails (bin/finish reports that), and it
 is removed. A refusal quotes Archon's own last words, never the holder's queue lines
 before them. No variable the holder uses reaches the Run.
 
+The holder itself stays at the priority it was started with. The Archon start it
+leaves runs at nice 10, set to that level rather than added to its starter's: a
+start already at 10, or at a lower priority than that, stays where it is. Archon's
+detached owner inherits the level and cannot give it back unprivileged, and the
+nodes under it inherit it in turn, so the agents, scoped checks and hand-run tests
+a Run starts give way to the person (fac-as77.139.15). A priority that cannot be
+set never stops a Run.
+
 When no slot is free, holders wait in one queue on disk — one entry file per start in
 ~/.local/share/factory/run-queue, naming the holder's pid — in order of their Bead's
 priority, then their Epic's, then the order they asked, and only the queue's head
@@ -110,6 +118,11 @@ RUN_ID_PATTERN = re.compile(
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
 )
 RESUME_ACCEPTANCE_PATTERN = re.compile(r"^Started 'resume' for run (\S+) in the background\.$")
+
+# The nice level a Run starts at, so its processes give way to the person's (fac-as77.139.15).
+NICE_LEVEL = 10
+FULL_CHECK_HELD_ENV = "FACTORY_FULL_CHECK_HELD"
+FULL_CHECK_BY_HAND_ENV = "FACTORY_FULL_CHECK_BY_HAND"
 
 # A queue entry's states, as its holder writes them and its starter reads them.
 STATE_WAITING = "waiting"
@@ -537,10 +550,36 @@ def refused_notice(entry_data, log_path, excerpt):
     tell_pane(entry_data.get("pane"), line)
 
 
+def command_at_nice_level(command):
+    """`command` prefixed so it runs at nice 10, or plain when it already does.
+
+    The level is set, not added: only the increment still missing from this
+    process's own level is asked of `nice`, so a start already at 10 — or at a lower
+    priority than 10 — is left exactly as it stands, and a nested start never adds
+    a second 10. Best effort throughout: where this process's level cannot be read,
+    or no `nice` stands to ask, the command runs plain, because a priority that
+    cannot be set never stops a Run (fac-as77.139.15). `nice` execs the command in
+    its own place, so the pid a caller waits on and signals is the command's pid.
+    """
+    try:
+        current = os.getpriority(os.PRIO_PROCESS, 0)
+    except (AttributeError, OSError):
+        return command
+    increment = NICE_LEVEL - current
+    if increment <= 0:
+        return command
+    nice = "/usr/bin/nice"
+    if not os.access(nice, os.X_OK):
+        return command
+    return [nice, "-n", str(increment), *command]
+
+
 def environment_without_holder_variables():
-    """The environment a Run starts in: no holder mark or queue setting reaches it."""
+    """The environment a Run starts in: no holder mark, queue setting or full-check mark reaches it."""
     removed = (
         HOLDER_ENV,
+        FULL_CHECK_HELD_ENV,
+        FULL_CHECK_BY_HAND_ENV,
         "FACTORY_RUN_QUEUE_DIR",
         "FACTORY_RUN_POLL_SECONDS",
         "FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS",
@@ -699,7 +738,9 @@ def install_stop_signal_forwarding(state):
 def start_the_run_with_archon(
     archon, arguments, environment, log_path, acceptance_verb, state
 ):
-    """The start: Archon detached, its output written to the holder's log.
+    """The start: Archon detached at nice 10, its output written to the holder's log.
+
+    Only this start is raised; the holder that spawns it stays at its own level.
 
     Returns (accepted_run_id, archon_offset): the Run id Archon's own output accepts
     the call with, or "" when Archon refused it, and the log offset Archon's output
@@ -709,7 +750,7 @@ def start_the_run_with_archon(
         archon_offset = log_file.tell()
         try:
             archon_child = subprocess.Popen(
-                [archon, *arguments, "--detach"],
+                command_at_nice_level([archon, *arguments, "--detach"]),
                 stdin=subprocess.DEVNULL,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,

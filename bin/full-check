@@ -76,6 +76,31 @@ with, and its last line always begins `full-check: stopped`; that line, not a ra
 exit codes, is the sign a caller reads, because a check killed by a signal exits with the
 same 128-plus-signal numbers a stopped helper does.
 
+The check this helper runs runs at nice 10, set to that level rather than added to
+the helper's own: a check already at 10, or at a lower priority than that, stays
+where it is, and the helper itself stays at the level it was started with. A
+priority that cannot be set never stops a check (fac-as77.139.15). The helper
+marks the check's environment with `FACTORY_FULL_CHECK_HELD=1`, so a check that is
+itself `scripts/check` knows this helper already holds its slot and goes straight
+on, rather than taking a second slot or waiting for itself.
+
+A check started by hand — `scripts/check` started directly sets
+`FACTORY_FULL_CHECK_BY_HAND=1` when it runs itself through this helper — writes
+nothing into an artifacts folder its environment names: no saved output, event,
+timings line or pass record a Run's own steps could mistake for theirs. It shows
+the check's whole output as it arrives instead of the last forty lines, and still
+waits, saying it is waiting for a slot, like any other check.
+
+A reader that closes this helper's standard output early — `scripts/check | head -1`
+— never ends it in an error, for any start: every line the helper prints itself
+goes through the one place that silences a closed stream, the check runs to its
+end, its exit status passes through, and its timings summary is still written
+(fac-as77.139.15). A start whose standard output or error is already closed —
+`scripts/check >&-` — is settled before any file is opened: the helper opens the
+null device on the closed stream and gives Python a stream for it, so every later
+write works, the check is drained to its end rather than left writing to a pipe
+nobody reads while holding its slot, and its exit status still passes through.
+
 Scoped checks never come here: a build Run's checks node runs its `check_command`
 directly and saves its whole output beside this helper's file itself, so only a
 project's full check takes a slot.
@@ -96,6 +121,99 @@ from pathlib import Path
 
 DEFAULT_SLOTS = 2
 POLL_SECONDS = 0.25
+# The nice level a check runs at, so it gives way to the person (fac-as77.139.15).
+NICE_LEVEL = 10
+HELD_ENV = "FACTORY_FULL_CHECK_HELD"
+BY_HAND_ENV = "FACTORY_FULL_CHECK_BY_HAND"
+
+
+def _open_null_device_on_closed_streams():
+    """Open the null device on a standard stream closed at the start, before any file.
+
+    A helper started with its standard output or error already closed —
+    `scripts/check >&-` — begins with no Python stream for it at all (`sys.stdout`
+    or `sys.stderr` is None), so the first write the helper pumps there ends its
+    pump thread in an AttributeError and nobody drains the check's pipe: the check
+    blocks or dies against a full pipe while this helper holds its slot. Settling
+    it here, in main before any file is opened, means every later print, write and
+    flush finds a stream that accepts what it offers, with no other special case:
+    the closed descriptor is opened onto the null device — occupying the descriptor
+    so no later open reuses it for a slot or output file — and Python is given that
+    stream. A stream already open is left exactly as it stands (fac-as77.139.15).
+    """
+    for fd, name in ((1, "stdout"), (2, "stderr")):
+        try:
+            os.fstat(fd)
+        except OSError:
+            pass
+        else:
+            continue
+        try:
+            stream = open(os.devnull, "w")
+        except OSError:
+            continue
+        if stream.fileno() != fd:
+            try:
+                os.dup2(stream.fileno(), fd)
+            except OSError:
+                stream.close()
+                continue
+        setattr(sys, name, stream)
+
+
+def _silence(stream):
+    """Point one of this process's streams at the null device, so nothing writes to it again.
+
+    Called the first time a write to that stream meets a reader that has closed:
+    afterwards every print goes nowhere without error, and Python's flush at exit
+    finds a stream that accepts what it offers, instead of ending the helper in a
+    BrokenPipeError traceback or an 'Exception ignored' at exit. The check and its
+    exit status are unaffected — only this helper's own lines stop (fac-as77.139.15).
+    """
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, fd)
+        finally:
+            os.close(devnull)
+    except OSError:
+        pass
+
+
+def say(message=""):
+    """Print one line on stdout, going nowhere quietly once a reader has closed it.
+
+    Every line this helper prints itself goes through here or say_err, for every
+    start and not only a by-hand one, so a stdout that closes early — a reader
+    taking the first line, as `| head -1` does — never ends the helper in an
+    error, never stops the check short of its end, and never changes the status
+    the check passed through (fac-as77.139.15).
+    """
+    try:
+        print(message, flush=True)
+    except OSError:
+        _silence(sys.stdout)
+
+
+def say_err(message=""):
+    """Print one line on stderr, going nowhere quietly once a reader has closed it."""
+    try:
+        print(message, file=sys.stderr, flush=True)
+    except OSError:
+        _silence(sys.stderr)
+
+
+def write_stdout(data):
+    """Write the check's own output bytes on stdout, silencing it once a reader closes."""
+    try:
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    except OSError:
+        _silence(sys.stdout)
 
 
 def slot_count(home):
@@ -132,10 +250,9 @@ def slot_count(home):
             if line.startswith("__FULL_CHECKS__="):
                 value = line[len("__FULL_CHECKS__="):]
     if value is None:
-        print(
+        say_err(
             f"full-check: the Profile at {profile} could not be read as a shell file, "
-            f"so {DEFAULT_SLOTS} full checks run at once",
-            file=sys.stderr, flush=True,
+            f"so {DEFAULT_SLOTS} full checks run at once"
         )
         return DEFAULT_SLOTS
     text = value.strip()
@@ -146,13 +263,37 @@ def slot_count(home):
     digits = text[1:] if text.startswith("+") else text
     count = int(digits, 10) if digits.isascii() and digits.isdigit() else 0
     if count <= 0:
-        print(
+        say_err(
             f"full-check: the Profile at {profile} names FULL_CHECKS='{value.strip()}', "
-            f"which is not a positive whole number, so {DEFAULT_SLOTS} full checks run at once",
-            file=sys.stderr, flush=True,
+            f"which is not a positive whole number, so {DEFAULT_SLOTS} full checks run at once"
         )
         return DEFAULT_SLOTS
     return count
+
+
+def command_at_nice_level(command):
+    """`command` prefixed so it runs at nice 10, or plain when it already does.
+
+    The level is set, not added: only the increment still missing from this
+    process's own level is asked of `nice`, so a check already at 10 — or at a lower
+    priority than 10 — is left exactly as it stands, and a nested start never adds
+    a second 10. Best effort throughout: where this process's level cannot be read,
+    or no `nice` stands to ask, the command runs plain, because a priority that
+    cannot be set never stops a check (fac-as77.139.15). `nice` execs the command in
+    its own place, so the pid this helper waits on and signals is the command's pid,
+    and this helper itself stays at the level it was started with.
+    """
+    try:
+        current = os.getpriority(os.PRIO_PROCESS, 0)
+    except (AttributeError, OSError):
+        return command
+    increment = NICE_LEVEL - current
+    if increment <= 0:
+        return command
+    nice = "/usr/bin/nice"
+    if not os.access(nice, os.X_OK):
+        return command
+    return [nice, "-n", str(increment), *command]
 
 
 def head_tree_if_clean():
@@ -281,8 +422,11 @@ def free_slot(handles):
 
 
 def main(argv):
+    # Before any file is opened: a stream closed at the start gets the null device
+    # and a Python stream for it, so nothing below meets a missing stream.
+    _open_null_device_on_closed_streams()
     if len(argv) != 3:
-        print("usage: full-check <label> <command>", file=sys.stderr)
+        say_err("usage: full-check <label> <command>")
         return 2
     label, command = argv[1], argv[2]
 
@@ -300,7 +444,11 @@ def main(argv):
     # rather than guessed from the label, which a landing's squash check would
     # misname), the Run is WORKFLOW_ID, and the project is the reading above, named
     # only for a Run, the only case that writes events (fac-as77.73.1).
-    artifacts = os.environ.get("ARTIFACTS_DIR", "")
+    # A check started by hand writes nothing into the artifacts folder its
+    # environment names, so a Run's own steps cannot mistake its output, events
+    # or pass record for theirs; it is shown whole instead (see the header).
+    by_hand = bool(os.environ.get(BY_HAND_ENV))
+    artifacts = "" if by_hand else os.environ.get("ARTIFACTS_DIR", "")
     base_event = {
         "node": os.environ.get("FULL_CHECK_NODE", ""),
         "label": label,
@@ -370,10 +518,7 @@ def main(argv):
                 except OSError:
                     holder = ""
                 holders.append(holder or "another check")
-            print(
-                f"full-check: waiting for a free slot: {description}; held by {'; '.join(holders)}",
-                file=sys.stderr, flush=True,
-            )
+            say_err(f"full-check: waiting for a free slot: {description}; held by {'; '.join(holders)}")
             waiting_announced = True
         time.sleep(POLL_SECONDS)
         if received_signal is not None:
@@ -395,7 +540,7 @@ def main(argv):
         summary = f"full-check: {description} waited {waited:.1f}s, ran {seconds_ran:.1f}s"
         if result == "stopped":
             summary += ", stopped"
-        print(summary, file=sys.stderr, flush=True)
+        say_err(summary)
         if artifacts:
             try:
                 with open(Path(artifacts) / "full-check-timings", "a") as note:
@@ -432,9 +577,9 @@ def main(argv):
             else "full-check: stopped before the check started"
         )
         if output_path is not None:
-            print(f"{stopped_line}; the whole output is saved at {output_path}", flush=True)
+            say(f"{stopped_line}; the whole output is saved at {output_path}")
         else:
-            print(stopped_line, flush=True)
+            say(stopped_line)
         return 128 + received_signal
 
     # Say who holds this slot, for the next check that waits behind it. Best effort: a
@@ -452,18 +597,28 @@ def main(argv):
     # The check's two streams merge into one pipe, pumped on a thread into the saved
     # file as it arrives and into the last forty lines kept for the caller, so the
     # order the check printed in stands in the file and no line of it is the helper's
-    # to reorder. The caller is not shown the output as it runs: every caller is a
-    # Workflow node or bin/land capturing it whole to show its end, so the full output
-    # reaches it at the check's end either way. The pump stops shortly after the check
-    # ends even if something the check started still holds the pipe open, rather than
+    # to reorder. A check run for a step is not shown its output as it runs: every
+    # such caller is a Workflow node or bin/land capturing it whole to show its
+    # end, so the full output reaches it at the check's end either way; a check
+    # started by hand is shown whole as it arrives instead (see the header). The
+    # pump stops shortly after the check ends even if something the check started still holds the pipe open, rather than
     # holding the slot past the check it slots (fac-as77.67.1).
     last_lines = collections.deque(maxlen=40)
     leftover = bytearray()
     child_done = threading.Event()
 
+    # The check runs at nice 10 through `nice`, and in an environment marked with
+    # the held slot it runs under, so a scripts/check run here goes straight on
+    # instead of taking a second slot. The by-hand mark itself is not passed on:
+    # only this helper is by hand, and the check's own children are a Run's again.
+    child_env = {key: value for key, value in os.environ.items() if key != BY_HAND_ENV}
+    child_env[HELD_ENV] = "1"
     began_running = time.monotonic()
     child = subprocess.Popen(
-        ["/bin/sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        command_at_nice_level(["/bin/sh", "-c", command]),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=child_env,
     )
     # A signal that landed between the check above and this start found no child to
     # forward to; it is forwarded now, so the check is stopped rather than left running
@@ -489,13 +644,19 @@ def main(argv):
                         output_file.flush()
                     except OSError:
                         pass
-                leftover.extend(chunk)
-                while True:
-                    newline = leftover.find(b"\n")
-                    if newline < 0:
-                        break
-                    last_lines.append(bytes(leftover[: newline + 1]))
-                    del leftover[: newline + 1]
+                if by_hand:
+                    # Shown whole as it arrives, as a check started by hand showed
+                    # it before this helper held its slot; nothing is kept back
+                    # for a last-forty-lines showing that never happens.
+                    write_stdout(chunk)
+                else:
+                    leftover.extend(chunk)
+                    while True:
+                        newline = leftover.find(b"\n")
+                        if newline < 0:
+                            break
+                        last_lines.append(bytes(leftover[: newline + 1]))
+                        del leftover[: newline + 1]
                 if child_done.is_set():
                     if drain_deadline is None:
                         drain_deadline = time.monotonic() + 1.0
@@ -526,12 +687,9 @@ def main(argv):
     # the saved file on stdout last of all, so a caller merging the two streams and
     # cutting the result to its last forty lines — bin/land on failure — still ends
     # with the name of the file holding the whole output (fac-as77.67.1).
-    try:
+    if not by_hand:
         for line in last_lines:
-            sys.stdout.buffer.write(line if line.endswith(b"\n") else line + b"\n")
-        sys.stdout.buffer.flush()
-    except OSError:
-        pass
+            write_stdout(line if line.endswith(b"\n") else line + b"\n")
 
     # A helper stopped by a signal while the check ran names that ending stopped
     # here too, so the last line a review reads says the check was stopped rather
@@ -559,15 +717,15 @@ def main(argv):
                     saved.write(ending + "\n")
             except OSError:
                 pass
-        print(ending, flush=True)
+        say(ending)
     record_ending("stopped" if stopped else ("passed" if status == 0 else "failed"), check_ended, ran)
     if output_path is not None:
         if stopped:
-            print(f"full-check: stopped; the whole output is saved at {output_path}", flush=True)
+            say(f"full-check: stopped; the whole output is saved at {output_path}")
         else:
-            print(f"full-check: the whole output is saved at {output_path}", flush=True)
+            say(f"full-check: the whole output is saved at {output_path}")
     elif stopped:
-        print("full-check: stopped", flush=True)
+        say("full-check: stopped")
     if artifacts and status == 0 and not stopped and tree and head_tree_if_clean() == tree:
         # Only a passed check is recorded, and only in this Run's folder: the record is what
         # lets a landing skip re-checking this very tree, so a failure writes no pass for it
@@ -593,4 +751,13 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    status = main(sys.argv)
+    # Python's flush at exit meets a stdout or stderr a reader closed early: silence
+    # that stream instead of letting the flush end the process in an 'Exception
+    # ignored' or change the status the check passed through (fac-as77.139.15).
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except OSError:
+            _silence(stream)
+    sys.exit(status)

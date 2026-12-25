@@ -11,7 +11,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
 import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
@@ -1907,6 +1907,63 @@ void test("a resume asked with --json is accepted from Archon's own line, never 
 		assert.match(started.stderr, /started resume of Run 77777777 as Run 77777777-9999, holding a Run slot/, "the resume is reported started, naming its Run");
 		assert.doesNotMatch(started.stderr, /never started|refused/, "nothing calls the --json resume refused");
 		assert.match(logOf(mac.logs.archon), /args=workflow resume 77777777-9999 --detach/, "the holder asked Archon in the form it can read, without the caller's --json");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a stand-in archon started through bin/run-slots reads nice 10, and a process it starts in turn reads the same, while the holder stays at the level it was started with", async () => {
+	// The seam is bin/run-slots itself, with a stand-in archon at the edge: the stand-in
+	// records its own priority, the priority of the holder that started it (its parent),
+	// and the priority of a child process it starts in turn, as a Run's nodes are started
+	// under Archon (fac-as77.139.15). The holder must stay at the starter's level; only
+	// the Archon start goes to nice 10, set rather than added to the starter's level.
+	const mac = makeMac({ profile: squashProfile });
+	const recordPath = join(dirname(mac.home), "nice-record.json");
+	const childRecordPath = join(dirname(mac.home), "nice-child.txt");
+	const stubArchon = join(mac.home, "stub-archon");
+	stub(
+		stubArchon,
+		[
+			"import os, subprocess, sys",
+			"args = sys.argv[1:]",
+			"if args[:2] == ['workflow', 'run']:",
+			"    subprocess.run([sys.executable, '-c', 'import os, sys; open(sys.argv[1], \"w\").write(str(os.getpriority(os.PRIO_PROCESS, 0)))', os.environ['NICE_CHILD_RECORD']], check=True)",
+			"    child = int(open(os.environ['NICE_CHILD_RECORD']).read())",
+			"    handle = open(os.environ['NICE_RECORD'], 'w')",
+			"    handle.write(str(os.getpriority(os.PRIO_PROCESS, 0)) + chr(10))",
+			"    handle.write(str(os.getpriority(os.PRIO_PROCESS, os.getppid())) + chr(10))",
+			"    handle.write(str(child) + chr(10))",
+			"    handle.close()",
+			"    print('Transcript: /stub/11111111-1111-1111-1111-111111111111.jsonl')",
+			"elif args[:2] == ['workflow', 'get']:",
+			"    print('{\"status\": \"completed\"}')",
+		].join("\n"),
+		"/usr/bin/env python3",
+	);
+
+	try {
+		const starterNice = Number(
+			execFileSync("ps", ["-o", "nice=", "-p", String(process.pid)], { encoding: "utf8" }).trim(),
+		);
+
+		const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_RUN_QUEUE_DIR: queueDirOf(mac), FACTORY_RUN_POLL_SECONDS: "0.05", NICE_RECORD: recordPath, NICE_CHILD_RECORD: childRecordPath };
+		delete env.WORKSPACE;
+		stripManagerLaunchEnv(env);
+
+		const started = spawnSync(join(repoRoot, "bin", "run-slots"), ["--", stubArchon, "workflow", "run", "factory-build", "pm-repo · fac-epic.1"], { encoding: "utf8", env });
+
+		assert.equal(started.status, 0, started.stderr || started.stdout);
+		assert.match(started.stderr, /started factory-build Run for Bead fac-epic\.1 as Run 11111111-1111-1111-1111-111111111111/, "the stand-in's accepted start is reported started");
+
+		const recorded = readFileSync(recordPath, "utf8").split("\n").filter(Boolean).map((line) => Number(line.trim()));
+
+		assert.equal(recorded.length, 3, `the stand-in recorded three nice levels: ${recorded}`);
+		const [ownNice, holderNice, childNice] = recorded;
+
+		assert.equal(holderNice, starterNice, "the holder stays at the level the starter was started with");
+		assert.equal(ownNice, Math.max(10, starterNice), "the archon start through bin/run-slots is at nice 10, set not added");
+		assert.equal(childNice, ownNice, "a process the archon start starts in turn reads the same nice level");
 	} finally {
 		await clearMac(mac);
 	}

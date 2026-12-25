@@ -1166,7 +1166,9 @@ fi
 # names none): every fresh or adopting start and every resume goes through bin/run-slots,
 # which leaves a background holder holding one slot lock, starts the Run under Archon's
 # own detached owner so \`archon workflow cancel\` can stop it, and waits on it in the
-# foreground for the Run's whole life. Once Archon accepted the Run, the holder ignores
+# foreground for the Run's whole life. The holder stays at the priority it was started with; the
+# Archon start runs at nice 10, set not added and best effort, so Archon's detached owner and the
+# nodes under it inherit the level (fac-as77.139.15). Once Archon accepted the Run, the holder ignores
 # SIGTERM, SIGINT and SIGHUP, so a logout or restart never cancels a Run that could have
 # been resumed: the Run's process dies with the session and the SIGKILL that follows
 # frees the slot then. \`archon workflow cancel\` is the way to stop a Run; a SIGKILL

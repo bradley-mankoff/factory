@@ -56,8 +56,9 @@ type RunningFullCheck = {
 	stop: () => void;
 };
 
-/** Run bin/full-check with a label and a stub check command, the way a shell node runs it. */
-const runFullCheck = (mac: Mac, label: string, command: string, env: Record<string, string> = {}, cwd: string = mac.dir): RunningFullCheck => {
+/** Run bin/full-check with a label and a stub check command, the way a shell node runs it;
+ * `through` is a program and its arguments that start the helper, when a test needs one. */
+const runFullCheck = (mac: Mac, label: string, command: string, env: Record<string, string> = {}, cwd: string = mac.dir, through: Array<string> = []): RunningFullCheck => {
 	let stderr = "";
 
 	const childEnv: NodeJS.ProcessEnv = {
@@ -71,7 +72,9 @@ const runFullCheck = (mac: Mac, label: string, command: string, env: Record<stri
 	// its node empty, as a caller env layered over this one still may (fac-as77.73.2).
 	delete childEnv.FULL_CHECK_NODE;
 
-	const child = spawn(helper, [label, command], {
+	const [program, ...programArgs] = [...through, helper, label, command];
+
+	const child = spawn(program, programArgs, {
 		cwd,
 		env: { ...childEnv, ...env },
 	});
@@ -904,4 +907,57 @@ void test("the glossary defines a scoped check as the check_command a Run is giv
 void test("the glossary defines a full-check slot by the Profile's FULL_CHECKS", () => {
 	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
 	assert.match(glossary, /^- \*\*Full-check slot\*\*:.*FULL_CHECKS/m, "a full-check slot is one of the FULL_CHECKS full checks a Mac allows at once");
+});
+
+/** A check command that prints its own nice level, the level bin/full-check set for the check it runs. */
+const priorityCheck = String.raw`python3 -c "import os; print(os.getpriority(os.PRIO_PROCESS, 0))"`;
+
+/** The nice level a check command printed as its whole first line of output. */
+const printedNice = (outcome: Outcome): number => {
+	const line = outcome.stdout.split("\n").find((each) => /^-?\d+$/.test(each.trim()));
+
+	assert.ok(line, `the check printed its nice level: ${outcome.stdout}`);
+
+	return Number(line.trim());
+};
+
+void test("a full check run through bin/full-check runs at nice 10", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const starterNice = Number(execFileSync("ps", ["-o", "nice=", "-p", String(process.pid)], { encoding: "utf8" }).trim());
+		const checked = await runFullCheck(mac, "priority check", priorityCheck).done;
+
+		assert.equal(checked.status, 0, checked.stderr);
+		assert.equal(printedNice(checked), Math.max(10, starterNice), "the check bin/full-check runs is at nice 10, set not added to its starter's level");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a full check run through bin/full-check inside a start already at nice 10 is still at nice 10", async () => {
+	const mac = makeMac(null);
+	// A starter that sets its own level to exactly 10 before exec'ing bin/full-check,
+	// the way a Run's start at nice 10 reaches a node check: an implementation that
+	// adds 10 would run the check at 20 here (fac-as77.139.15).
+	const launcher = join(mac.dir, "start-at-ten.py");
+	writeFileSync(
+		launcher,
+		[
+			"import os, sys",
+			"if os.getpriority(os.PRIO_PROCESS, 0) < 10:",
+			"    os.setpriority(os.PRIO_PROCESS, 0, 10)",
+			"os.execv(sys.argv[1], sys.argv[1:])",
+			"",
+		].join("\n"),
+	);
+
+	try {
+		const checked = await runFullCheck(mac, "priority check", priorityCheck, {}, mac.dir, ["python3", launcher]).done;
+
+		assert.equal(checked.status, 0, checked.stderr);
+		assert.equal(printedNice(checked), 10, "a check already inside a start at nice 10 stays at 10, not at 20");
+	} finally {
+		mac.remove();
+	}
 });
