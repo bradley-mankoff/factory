@@ -27,6 +27,38 @@ const outOfWorkExtension = path.join(root, "project-manager", "out-of-work.ts");
 const testProvider = path.join(root, "tests", "fixtures", "reply-test-provider.ts");
 const factory = path.join(root, "bin", "factory");
 
+/** Every place a pi executable is looked for on this Mac, wherever the person's PATH, the Factory's own install or a package manager put it: a Run's check can run with a PATH holding none of them, and these tests start a real pi session either way. */
+const piCommandCandidates = (): Array<string> => {
+	const home = process.env.HOME ?? "";
+
+	return [
+		...(process.env.PATH ?? "").split(path.delimiter).filter((dir) => dir.length > 0).map((dir) => path.join(dir, "pi")),
+		path.join(home, ".local", "share", "factory", "commands", "pi"),
+		"/opt/homebrew/bin/pi",
+		path.join(home, ".local", "bin", "pi"),
+		"/usr/local/bin/pi",
+	];
+};
+
+/** The pi executable a session here starts, failing the test naming every candidate while none is there, so a Mac with no pi at all does not pass with these sessions unrun. */
+const requirePiCommand = (): string => {
+	const candidates = piCommandCandidates();
+
+	const file = candidates.find((candidate) => {
+		try {
+			fs.accessSync(candidate, fs.constants.X_OK);
+
+			return true;
+		} catch {
+			return false;
+		}
+	});
+
+	assert.ok(file, `no pi executable to start a session with; looked for pi at ${candidates.join(", ")}`);
+
+	return file;
+};
+
 type Machine = {
 	dir: string;
 	home: string;
@@ -144,7 +176,7 @@ function isRecordList(value: unknown): value is Array<JsonRecord> {
 function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: Array<string>): Session {
 	const flags = ["--mode", "rpc", "-ns", "-np", "-nc", "--no-mcp", ...extensionFlags, "-e", testProvider, "--model", "reply-test/reply"];
 
-	const child: ChildProcess = spawn("pi", flags, {
+	const child: ChildProcess = spawn(requirePiCommand(), flags, {
 		cwd: machine.dir,
 		stdio: ["pipe", "pipe", "pipe"],
 		env: environment(machine, extra),
