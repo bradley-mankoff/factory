@@ -358,7 +358,7 @@ void test("a full check saves its whole output in the Run's artifacts and shows 
 		assert.match(saved, /output line 50\n/, "the saved file holds the last line the check printed");
 
 		const shown = failed.stdout.split("\n").filter(Boolean);
-		assert.equal(shown.length, 41, "the caller is shown the last forty lines and one line naming the saved file");
+		assert.equal(shown.length, 42, "the caller is shown the last forty lines, the line saying how the failed check ended, and one line naming the saved file");
 		assert.doesNotMatch(failed.stdout, /early failing test/, "the failure printed first is not among the forty lines shown");
 		assert.match(failed.stdout, /output line 50/, "the last line the check printed is shown");
 		assert.equal(shown.at(-1), `full-check: the whole output is saved at ${join(mac.artifacts, "checks-output")}`, "the last line shown names the saved file");
@@ -702,6 +702,85 @@ void test("a full check stopped while the check runs exits 128 plus the signal, 
 		assert.doesNotMatch(shown.at(-1) ?? "", /failed/, "the last output line does not say the check failed");
 	} finally {
 		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a check command killed by a signal ends its saved output with a line naming the signal, the same line is printed, and the line naming the saved file is still last", async () => {
+	const mac = makeMac(null);
+	const pidFile = join(mac.dir, "check.pid");
+	const release = join(mac.dir, "release-killed-check");
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const killedCheck = `printf 'ok 1\\nrunning test 2 ...'; printf '%s' $$ > '${pidFile}'; while [ ! -f '${release}' ]; do sleep 0.05; done`;
+		const runningCheck = runFullCheck(mac, "checks", killedCheck, { WORKFLOW_ID: "run-killed-check" });
+		running.push(runningCheck);
+		await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() !== "", "the check command to name its pid");
+
+		// Only the check command is killed, never the helper: the fault this names is a check
+		// killed by something else while its helper lived on, its saved output breaking off.
+		process.kill(Number(readFileSync(pidFile, "utf8").trim()), "SIGTERM");
+
+		const killed = await Promise.race([
+			runningCheck.done,
+			new Promise<Outcome>((_resolve, reject) => { setTimeout(() => reject(new Error("the helper did not end when its check command was killed")), 5000); }),
+		]);
+
+		assert.equal(killed.status, 143, "a check killed by SIGTERM reads to a caller as 128 plus the signal");
+		const ending = "full-check: the check command was killed by SIGTERM (status 143)";
+		const savedLines = readFileSync(join(mac.artifacts, "checks-output"), "utf8").split("\n").filter(Boolean);
+		assert.equal(savedLines.at(-2), "running test 2 ...", "the partial line the check printed before it was killed stands as it was");
+		assert.equal(savedLines.at(-1), ending, "the saved output's last line is the whole ending line, naming the signal and the status above 128 it stands for, on its own line even though the check stopped mid-line");
+		assert.ok(killed.stdout.split("\n").includes(ending), "the same ending line is printed to the caller");
+		assert.equal(killed.stdout.split("\n").filter(Boolean).at(-1), `full-check: the whole output is saved at ${join(mac.artifacts, "checks-output")}`, "the last line printed still names the saved file");
+	} finally {
+		writeFileSync(release, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a check exiting 1 has its exit status as the last line of its saved output, printed the same way", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const failed = await runFullCheck(mac, "checks", String.raw`printf 'a failing check\n'; exit 1`).done;
+		assert.equal(failed.status, 1, "the helper exits with the check's own status");
+
+		const savedLines = readFileSync(join(mac.artifacts, "checks-output"), "utf8").split("\n").filter(Boolean);
+		assert.match(savedLines.at(-1) ?? "", /exited with status 1/, "the saved output ends with the check's exit status");
+		assert.ok(failed.stdout.split("\n").includes(savedLines.at(-1) ?? ""), "the same ending line is printed to the caller");
+		assert.equal(failed.stdout.split("\n").filter(Boolean).at(-1), `full-check: the whole output is saved at ${join(mac.artifacts, "checks-output")}`, "the last line printed still names the saved file");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a check exiting above 128 has the number and the signal it usually stands for in its saved output's last line", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const failed = await runFullCheck(mac, "checks", "exit 143").done;
+		assert.equal(failed.status, 143, "the helper exits with the check's own status");
+
+		const savedLines = readFileSync(join(mac.artifacts, "checks-output"), "utf8").split("\n").filter(Boolean);
+		assert.match(savedLines.at(-1) ?? "", /143/, "the last line names the status above 128");
+		assert.match(savedLines.at(-1) ?? "", /SIGTERM/, "the last line names the signal 143 usually stands for");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a passing check gains no ending line in its saved output", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const passed = await runFullCheck(mac, "checks", String.raw`printf 'a passing check\n'`).done;
+		assert.equal(passed.status, 0, passed.stderr);
+		assert.equal(readFileSync(join(mac.artifacts, "checks-output"), "utf8"), "a passing check\n", "the saved output is exactly what the check printed");
+		assert.doesNotMatch(passed.stdout, /exited with status/, "no ending line is printed for a passing check");
+	} finally {
 		mac.remove();
 	}
 });

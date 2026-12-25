@@ -12,9 +12,13 @@ under a name made from `label` — `checks-output` for a build's `checks`, `rech
 for its `recheck`, `squash-check-output` for a landing's `squash check` — so a failing
 test the check printed early, long before those last forty lines, is still on record
 for the reviews and the Managers to read without running the check again
-(fac-as77.67.1). `label` also names the check in plain words in the helper's own
-lines — `recheck`, a build's `checks`, a landing's `squash check` — and the helper adds
-the Run from the environment and the project from the repository it runs in, so a line
+(fac-as77.67.1). When the check does not pass and this helper was not itself
+stopped, one line saying how the check command ended — its exit status, or the
+signal that ended it named, with a status above 128 as the number and the signal
+it usually stands for — ends the saved output and is printed the same, still
+before the line naming the saved file (fac-as77.139.12). `label` also names the
+check in plain words in the helper's own lines — `recheck`, a build's `checks`, a
+landing's `squash check` — and the helper adds the Run from the environment and the project from the repository it runs in, so a line
 in a log says whose check it was.
 
 At most the number of full checks named by the Profile's FULL_CHECKS line run at the
@@ -202,6 +206,33 @@ def describe_check(label, project):
     if project:
         description += f" in {project}"
     return description
+
+
+def signal_name(signum):
+    """The name of signal number `signum`, such as SIGTERM, or None when it names no signal."""
+    try:
+        return signal.Signals(signum).name
+    except ValueError:
+        return None
+
+
+def check_ending(status):
+    """How a check command that did not pass ended, in one line, or None for a pass.
+
+    A status Python took from a signalled child is the signal's negative; a shell
+    caller reads that ending as 128 plus the signal, so the line names both. A
+    positive status above 128 is named as the number with the signal it usually
+    stands for, since a shell that saw its own child killed exits that way too.
+    """
+    if status == 0:
+        return None
+    if status < 0:
+        signum = -status
+        name = signal_name(signum) or f"signal {signum}"
+        return f"full-check: the check command was killed by {name} (status {128 + signum})"
+    exited = f"full-check: the check command exited with status {status}"
+    name = signal_name(status - 128) if status > 128 else None
+    return f"{exited}, which usually stands for {name}" if name else exited
 
 
 def utc_now():
@@ -508,6 +539,27 @@ def main(argv):
     # its own is still a check that ended stopped, whatever passed or failed status
     # it exited with (fac-9d33).
     stopped = received_signal is not None
+    # A check that did not pass ends its saved output with one line saying how the
+    # check command ended, and the same line is printed here, before the line naming
+    # the saved file below, so that line stays last: a check killed by something
+    # other than this helper's own stop no longer leaves its saved output breaking
+    # off with nothing saying why. A stopped helper already says stopped in the
+    # lines below, so it gains no second ending (fac-as77.139.12).
+    ending = None if stopped else check_ending(status)
+    if ending is not None:
+        if output_path is not None:
+            try:
+                with open(output_path, "a") as saved:
+                    # A check killed mid-line leaves saved output with no final newline;
+                    # add one before the ending so it stands as a line of its own, as it
+                    # does in the printed lines below. last_lines, with any leftover appended
+                    # above, ends with the saved output's final bytes.
+                    if last_lines and not last_lines[-1].endswith(b"\n"):
+                        saved.write("\n")
+                    saved.write(ending + "\n")
+            except OSError:
+                pass
+        print(ending, flush=True)
     record_ending("stopped" if stopped else ("passed" if status == 0 else "failed"), check_ended, ran)
     if output_path is not None:
         if stopped:

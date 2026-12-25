@@ -120,6 +120,42 @@ void test("the task prompt prepares a Node project's dependencies through the sh
 	assertSharedDepsGuidance(taskPrompts.task, "the task prompt");
 });
 
+/** A prompt an agent with a shell reads says it stops only a process it started, by the id it got when it started it, never one found by name, and leaves a process alone when it no longer has the id (fac-as77.139.12). */
+const assertStopOnlyOwnProcesses = (prompt: string, name: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Stop only a process you started, by the id you got when you started it/, `${name} stops only a process it started, by the id it got when it started it`);
+	assert.match(flat, /Never stop one you found by name in the process list, because other Runs on this Mac run the same commands/, `${name} never stops a process found by name, because other Runs run the same commands`);
+	assert.match(flat, /If you no longer have the id, leave the process alone and say so in your result/, `${name} leaves a process alone when it no longer has the id`);
+};
+
+void test("the work prompt says the agent stops only a process it started, by the id it got when it started it (fac-as77.139.12)", () => {
+	assertStopOnlyOwnProcesses(buildPrompts.work, "the work prompt");
+});
+
+void test("the task prompt says the agent stops only a process it started, by the id it got when it started it (fac-as77.139.12)", () => {
+	assertStopOnlyOwnProcesses(taskPrompts.task, "the task prompt");
+});
+
+void test("the spec review prompt says the agent stops only a process it started, by the id it got when it started it (fac-as77.139.12)", () => {
+	assertStopOnlyOwnProcesses(buildPrompts.review_spec, "the spec review prompt");
+});
+
+void test("the standards review prompt says the agent stops only a process it started, by the id it got when it started it (fac-as77.139.12)", () => {
+	assertStopOnlyOwnProcesses(buildPrompts.review_standards, "the standards review prompt");
+});
+
+void test("the demo prompt says the agent stops only a process it started, by the id it got when it started it (fac-as77.139.12)", () => {
+	assertStopOnlyOwnProcesses(workflowNode("factory-build-gated", "demo") ?? "", "the demo prompt");
+});
+
+void test("the look-a scout prompt says the agent stops only a process it started, by the id it got when it started it (fac-as77.139.12)", () => {
+	assertStopOnlyOwnProcesses(workflowNode("factory-research", "look-a") ?? "", "the look-a scout prompt");
+});
+
+void test("the look-b scout prompt says the agent stops only a process it started, by the id it got when it started it (fac-as77.139.12)", () => {
+	assertStopOnlyOwnProcesses(workflowNode("factory-research", "look-b") ?? "", "the look-b scout prompt");
+});
+
 void test("the work prompt runs only the scoped check, leaves the whole check to recheck, and waits for the results it needs", () => {
 	const flat = buildPrompts.work.replaceAll(/\s+/g, " ");
 	assert.match(flat, /run only that one and leave the project's whole check to recheck/);

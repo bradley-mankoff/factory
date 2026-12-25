@@ -32,6 +32,8 @@ Judge the tests as code, since the spec review judged only whether they reach th
 
 Report each finding with the file and the lines, and say what you changed for it. For a broken documented standard, quote the standard and say which file it is in; for a smell, name it and quote the code. Mention the lesser smells you fixed too, and still approve.
 
+Stop only a process you started, by the id you got when you started it. Never stop one you found by name in the process list, because other Runs on this Mac run the same commands. If you no longer have the id, leave the process alone and say so in your result.
+
 Do not stop at the first problem: keep reviewing past each finding as if it were fixed, fix each one you can, and report every finding in one round, most serious first. Where fixing one finding would moot another, mark the dependency.
 
 Withhold approval only for a defect you cannot fix inside the files the diff touches, a broken documented standard, a smell clearly worth fixing before this merges, or a fix that would remove or reshape the seam the spec review approved, and say why you could not fix it there. Keep the feedback under 400 words.

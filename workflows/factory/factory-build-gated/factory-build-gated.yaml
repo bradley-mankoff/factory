@@ -278,6 +278,11 @@ nodes:
       `rm -rf` on a folder you did not create, including the folder
       `$FACTORY_DEMOS` names: remove only the files you made, by exact path.
 
+      Stop only a process you started, by the id you got when you started it. Never
+      stop one you found by name in the process list, because other Runs on this Mac
+      run the same commands. If you no longer have the id, leave the process alone
+      and say so in your result.
+
       $bead.output
 
   # all_done, so a failed demo still reaches this node, which reads the video from its file

@@ -142,6 +142,11 @@ write; prompt: written into the node; no Flows file, because the gate reads the 
       `rm -rf` on a folder you did not create, including the folder
       `$FACTORY_DEMOS` names: remove only the files you made, by exact path.
 
+      Stop only a process you started, by the id you got when you started it. Never
+      stop one you found by name in the process list, because other Runs on this Mac
+      run the same commands. If you no longer have the id, leave the process alone
+      and say so in your result.
+
       $bead.output
 ```
 
@@ -173,6 +178,12 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
       knowledge as a search result; and never put personal details (a person's name, an email
       address, a private project's name or code) in a search query, because queries go to a third
       party.
+
+      Stop only a process you started, by the id you got when you started it. Never
+      stop one you found by name in the process list, because other Runs on this Mac
+      run the same commands. If you no longer have the id, leave the process alone
+      and say so in your result.
+
       Do not change any file in the repo. Write your findings, with the evidence for
       each (file paths, URLs, command output), to $ARTIFACTS_DIR/findings-a.md.
 
@@ -195,6 +206,12 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
       knowledge as a search result; and never put personal details (a person's name, an email
       address, a private project's name or code) in a search query, because queries go to a third
       party.
+
+      Stop only a process you started, by the id you got when you started it. Never
+      stop one you found by name in the process list, because other Runs on this Mac
+      run the same commands. If you no longer have the id, leave the process alone
+      and say so in your result.
+
       Do not change any file in the repo. Write your findings, with the evidence for
       each (file paths, URLs, command output), to $ARTIFACTS_DIR/findings-b.md.
 ```
