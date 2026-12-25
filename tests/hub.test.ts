@@ -31,11 +31,14 @@ import type { AddressInfo, Server } from "node:net";
 import { networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { createContext, runInContext } from "node:vm";
+import { spawnHubServe } from "./fixtures/hub-serve-spawn.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 const hubServe = join(repoRoot, "bin", "hub-serve");
+const hubServeSpawn = join(repoRoot, "tests", "fixtures", "hub-serve-spawn.ts");
 const factoryCommand = join(repoRoot, "bin", "factory");
 const pmPane = join(repoRoot, "bin", "pm-pane");
 
@@ -1168,6 +1171,12 @@ const buildScratchMac = async (): Promise<Mac> => {
 
 	// Every approve or reject the stand-in accepts is written down, so a test can read
 	// back which answer a gate received without reaching inside the hub server.
+	// An approve or reject changes the project's one attention file under a lock
+	// beside it, and replaces the file with a finished copy rather than writing
+	// over it in place, so the calls the tests below run eight at a time cannot
+	// undo each other and a reader never sees the file half written. The update
+	// is the stand-in call's last step with nothing hiding its failure, so a
+	// failed update makes the call exit nonzero instead of reporting success.
 	const archonCalls = join(root, "archon-calls.log");
 	writeFileSync(archonCalls, "");
 	writeFileSync(
@@ -1178,8 +1187,33 @@ case "$1 $2" in
 \t"workflow runs") cat "$HUB_RUNS/$(basename "$PWD").json" 2>/dev/null || printf '{"runs":[]}\\n' ;;
 \t"workflow get") cat "$HUB_GET/$3.json" 2>/dev/null || printf '{}\\n' ;;
 \t"workflow attention") case "\${3-}" in -*) cat "$HUB_ATTENTION/$(basename "$PWD").json" 2>/dev/null || printf '{"ok":true,"items":[]}\\n' ;; "") cat "$HUB_ATTENTION/$(basename "$PWD").json" 2>/dev/null || printf '{"ok":true,"items":[]}\\n' ;; *) cat "$HUB_ATTENTION/run-$3.json" 2>/dev/null || printf '{"ok":true,"item":null}\\n' ;; esac ;;
-\t"workflow approve") printf '%s %s\\n' "$PWD" "$*" >> "$HUB_ARCHON_CALLS"; python3 -c 'import json,sys; p,r=sys.argv[1],sys.argv[2]; d=json.load(open(p)); d["items"]=[i for i in d.get("items",[]) if not (isinstance(i.get("run"),dict) and i["run"].get("id")==r)]; open(p,"w").write(json.dumps(d)+"\\n")' "$HUB_ATTENTION/$(basename "$PWD").json" "$3" 2>/dev/null || true ;;
-\t"workflow reject") printf '%s %s\\n' "$PWD" "$*" >> "$HUB_ARCHON_CALLS"; python3 -c 'import json,sys; p,r=sys.argv[1],sys.argv[2]; d=json.load(open(p)); d["items"]=[i for i in d.get("items",[]) if not (isinstance(i.get("run"),dict) and i["run"].get("id")==r)]; open(p,"w").write(json.dumps(d)+"\\n")' "$HUB_ATTENTION/$(basename "$PWD").json" "$3" 2>/dev/null || true ;;
+\t"workflow approve"|"workflow reject") printf '%s %s\\n' "$PWD" "$*" >> "$HUB_ARCHON_CALLS"; python3 - "$HUB_ATTENTION/$(basename "$PWD").json" "$3" <<-PYEOF
+\timport fcntl, json, os, sys
+\tpath, run = sys.argv[1], sys.argv[2]
+\tlock = open(path + ".lock", "a+")
+\tfcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+\ttry:
+\t    with open(path) as queue:
+\t        data = json.load(queue)
+\t    data["items"] = [item for item in data.get("items", []) if not (isinstance(item.get("run"), dict) and item["run"].get("id") == run)]
+\t    replacement = path + ".tmp" + str(os.getpid())
+\t    try:
+\t        with open(replacement, "w") as queue:
+\t            queue.write(json.dumps(data) + chr(10))
+\t            queue.flush()
+\t            os.fsync(queue.fileno())
+\t        os.replace(replacement, path)
+\t    except BaseException:
+\t        try:
+\t            os.unlink(replacement)
+\t        except OSError:
+\t            pass
+\t        raise
+\tfinally:
+\t    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+\t    lock.close()
+\tPYEOF
+\t;;
 \t*) printf '{}\\n' ;;
 esac
 `,
@@ -1255,18 +1289,32 @@ const freePort = (): Promise<number> =>
 		});
 	});
 
-/** Wait until something accepts a connection on the port. */
-const listening = (port: number): Promise<void> =>
+/**
+ * Wait until something accepts a connection on the port, for up to
+ * `timeoutMs` — 120 seconds by default, because on a busy Mac a fresh server
+ * under load can take far longer than 10 seconds to open its port, and a
+ * start cut short there fails tests whose servers were fine. `stopped`, when
+ * given, ends the wait's retrying once the caller no longer waits — `start`
+ * passes its server's exit — by leaving the promise unsettled: no timer or
+ * socket is left retrying behind a race the caller has already settled,
+ * which at the 120-second default would outlive the test that gave up.
+ */
+const listening = (port: number, options: { timeoutMs?: number; stopped?: () => boolean } = {}): Promise<void> =>
 	new Promise((resolve, reject) => {
-		const deadline = Date.now() + 10_000;
+		const deadline = Date.now() + (options.timeoutMs ?? 120_000);
 
 		const attempt = () => {
+			if (options.stopped?.()) {return;}
+
 			const socket = connect({ host: "127.0.0.1", port });
 			socket.on("connect", () => {
 				socket.destroy();
-				resolve();
+
+				if (!options.stopped?.()) {resolve();}
 			});
 			socket.on("error", () => {
+				if (options.stopped?.()) {return;}
+
 				if (Date.now() > deadline) {reject(new Error(`nothing listened on 127.0.0.1:${port}`));}
 				else {setTimeout(attempt, 25);}
 			});
@@ -1277,6 +1325,8 @@ const listening = (port: number): Promise<void> =>
 
 type StartedHub = {
 	port: number;
+	/** The spawned server process — through the wrapper, the wrapper itself — so a test can name the program `start` actually ran. */
+	pid: number;
 	ask: (path: string, method?: string, body?: string, headers?: Record<string, string>) => Promise<Reply>;
 	stop: () => void;
 };
@@ -1303,16 +1353,54 @@ const shared = async (): Promise<StartedHub> => {
 // accepts, and an extra GET / per call would queue on the one server every
 // concurrent reader shares.
 
-/** The hub server, started on a free port over the scratch Mac. */
-const start = async (command = hubServe, env?: NodeJS.ProcessEnv): Promise<StartedHub> => {
+/**
+ * The hub server, started on a free port over the scratch Mac, through the
+ * tests/fixtures wrapper on a stdin pipe this process holds open: the pipe
+ * closing is the wrapper's signal to end the server, so a test process that
+ * ends for any reason — killed with SIGKILL included, when no handler in it
+ * can run — leaves no page server behind, while bin/hub-serve run as the
+ * live login job is untouched by the wrapper and behaves as before. The
+ * spawn itself is `spawnHubServe` in tests/fixtures/hub-serve-spawn.ts, the
+ * one spawn this start performs and the one the SIGKILL test's holder also
+ * uses, so the two cannot drift apart. The wait for the port is `listening`'s
+ * 120 seconds by default — `listenTimeoutMs` shortens it for the one test
+ * whose server never listens by construction — and a server that exits
+ * before listening ends the wait at once, its error output in the throw. A
+ * server this start never sees listening, or that exits before listening, is
+ * killed here, before the throw that reports it, so a failed start leaves
+ * nothing running either.
+ */
+const start = async (command = hubServe, env?: NodeJS.ProcessEnv, options: { listenTimeoutMs?: number } = {}): Promise<StartedHub> => {
 	const machine = await macReady();
 	const port = await freePort();
-	const server = spawn(command, [String(port)], { stdio: "ignore", env: env ?? machine.env });
-	server.unref();
-	await listening(port);
+	const { server, stderrText } = spawnHubServe(command, port, env ?? machine.env);
+
+	let exited: boolean = false;
+
+	const serverExit = new Promise<void>((resolve) => {
+		server.once("close", () => { exited = true; resolve(); });
+	});
+
+	try {
+		await Promise.race([
+			listening(port, { timeoutMs: options.listenTimeoutMs, stopped: (): boolean => exited }),
+			serverExit.then((): never => {
+				const output = stderrText().trim();
+				throw new Error(`the hub server exited before it listened on 127.0.0.1:${port}${output ? `: ${output}` : ""}`);
+			}),
+		]);
+	} catch (error) {
+		// SIGKILL, which no server can ignore: a scratch server has nothing to save.
+		// The server was spawned unref'd, so it is ref'd again for the wait on its exit to hold this process open.
+		server.ref();
+		server.kill("SIGKILL");
+		await serverExit;
+		throw error;
+	}
 
 	return {
 		port,
+		pid: server.pid ?? 0,
 		ask: async (path, method = "GET", body, headers = {}) => {
 			// A refused connection on a fresh server under load is a cold start,
 			// not an answer: that one is retried a few times before it fails the
@@ -2172,11 +2260,12 @@ function isGateRow(value: unknown): value is { run: { id: string } } {
 }
 
 /**
- * The stand-in Archon's queue for gamma, as its file holds it: every row a
- * gate row, checked at the file's boundary the way a parsed body is checked.
+ * The stand-in Archon's queue for gamma in an attention folder, as its file
+ * holds it: every row a gate row, checked at the file's boundary the way a
+ * parsed body is checked.
  */
-const gateRows = (machine: Mac): Array<{ run: { id: string } }> => {
-	const parsed: unknown = JSON.parse(readFileSync(join(machine.attention, "gamma.json"), "utf8"));
+const gateRows = (attention: string): Array<{ run: { id: string } }> => {
+	const parsed: unknown = JSON.parse(readFileSync(join(attention, "gamma.json"), "utf8"));
 
 	if (!isRecord(parsed) || !Array.isArray(parsed.items) || !parsed.items.every(isGateRow)) {
 		throw new Error("the stand-in Archon queue did not hold its gate rows");
@@ -2186,7 +2275,7 @@ const gateRows = (machine: Mac): Array<{ run: { id: string } }> => {
 };
 
 /** Whether the stand-in Archon's queue file still waits on the Run named. */
-const gateStillWaits = (machine: Mac, run: string): boolean => gateRows(machine).some((row) => row.run.id === run);
+const gateStillWaits = (machine: Mac, run: string): boolean => gateRows(machine.attention).some((row) => row.run.id === run);
 
 /** A guard that checks one comment row as bd reads it back before the test reads its text. */
 function isCommentRow(value: unknown): value is { text: string } {
@@ -3232,6 +3321,94 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 });
 
 
+/**
+ * A stand-in Archon attention queue of its own, in a scratch folder apart from
+ * the scratch Mac's gamma queue: a test that races many approve and reject
+ * calls against it, and resets it round after round, never takes a gate the
+ * tests below are still waiting on. The queue file is gamma.json because the
+ * stand-in names a project's queue from the folder it was asked in, and the
+ * calls in these tests are asked in gamma's repo.
+ */
+const scratchAttentionQueue = async () => {
+	const machine = await macReady();
+	const root = scratchDir("factory-hub-attention-");
+	const attention = join(root, "attention");
+	mkdirSync(attention);
+	const archonCalls = join(root, "archon-calls.log");
+	writeFileSync(archonCalls, "");
+
+	const file = join(attention, "gamma.json");
+
+	const runs = ["run-race-1", "run-race-2", "run-race-3", "run-race-4", "run-race-5", "run-race-6", "run-race-7", "run-race-8"];
+	const env = { ...machine.env, HUB_ATTENTION: attention, HUB_ARCHON_CALLS: archonCalls };
+
+	/** Put all eight gates back to waiting. */
+	const reset = (): void => {
+		writeFileSync(file, `${JSON.stringify({ ok: true, items: runs.map((run) => gateItem(run, gateQuestion1)) })}\n`);
+	};
+
+	const waiting = (): Array<string> => gateRows(attention).map((row) => row.run.id);
+
+	/** One `archon workflow ...` call to the stand-in, in gamma's repo, over this queue. */
+	const workflow = (...args: Array<string>): Promise<string> => runAsyncEnv(machine.repos.gamma, join(machine.standin, "archon"), ["workflow", ...args], env);
+
+	/** Answer the first four gates at once, approvals and rejections alternating. */
+	const answerFourAtOnce = (): Promise<Array<string>> =>
+		Promise.all(runs.slice(0, 4).map((run, index) => index % 2 === 0 ? workflow("approve", run) : workflow("reject", run, "--reason", "Not yet.")));
+
+	reset();
+
+	return { file, waiting, reset, workflow, answerFourAtOnce };
+};
+
+void test("many approve and reject calls at once to the stand-in Archon each remove their own gate and leave every other gate waiting, round after round", async () => {
+	const queue = await scratchAttentionQueue();
+
+	for (let round = 1; round <= 20; round++) {
+		queue.reset();
+		await queue.answerFourAtOnce();
+		assert.deepEqual(queue.waiting(), ["run-race-5", "run-race-6", "run-race-7", "run-race-8"], `round ${round}: each call removed its own gate and left every other gate waiting`);
+	}
+});
+
+void test("a reader of the stand-in Archon's attention file gets whole JSON while many calls change it at once", async () => {
+	const queue = await scratchAttentionQueue();
+	let settled = false;
+
+	const calls = (async (): Promise<Array<string>> => {
+		try {
+			return await queue.answerFourAtOnce();
+		} finally {
+			settled = true;
+		}
+	})();
+
+	let reads = 0;
+
+	while (!settled) {
+		reads++;
+
+		try {
+			JSON.parse(readFileSync(queue.file, "utf8"));
+		} catch (error) {
+			void calls.catch(() => {});
+			assert.fail(`read ${reads} of the attention file while calls were changing it was not whole JSON: ${String(error)}`);
+		}
+
+		await new Promise((resolve) => { setTimeout(resolve, 1); });
+	}
+
+	await calls;
+	assert.ok(reads > 0, "the attention file was read while the calls were changing it");
+});
+
+void test("a stand-in Archon update that cannot read the attention file makes its call exit nonzero", async () => {
+	const queue = await scratchAttentionQueue();
+	writeFileSync(queue.file, "not json\n");
+
+	await assert.rejects(queue.workflow("approve", "run-race-1"), /workflow approve run-race-1/, "the failed update is the call's answer, not hidden behind a successful exit");
+});
+
 void describe("answering an Ask from the page", { concurrency: 8 }, () => {
 	void test("a grilling Ask answered from the page records the composed answer on its Bead, as factory answer does", async (t) => {
 		const machine = await macReady();
@@ -3672,6 +3849,171 @@ void test("starting the page server writes no __pycache__ beside the bin/factory
 	const answer = await hub.ask("/data.json");
 	assert.equal(answer.status, 200, "the copied server answers the page's data");
 	assert.equal(existsSync(join(binCopy, "__pycache__")), false, "loading bin/factory as a module writes no bytecode cache beside the copy");
+});
+
+void test("start kills a server that never listens before start throws", async () => {
+	const machine = await macReady();
+	const root = scratchDir("factory-hub-never-listens-");
+	const server = join(root, "never-listens.py");
+	// The sleeper runs 600 seconds, far longer than this test waits. A shorter
+	// one would end by itself, and a start that never killed it would still
+	// throw and leave nothing for ps to find.
+	writeFileSync(server, [
+		"#!/usr/bin/env python3",
+		"import time",
+		"time.sleep(600)",
+	].join("\n") + "\n", { mode: 0o755 });
+
+	// This server never listens, so a 2-second listen wait replaces the
+	// 120-second default. A start whose kill is missing waits on the sleeper's
+	// exit, so the race below bounds it at 120 seconds. That bound begins after
+	// macReady(), not as a whole-test timeout: building the scratch Mac can take
+	// over a minute on a busy Mac.
+	const started = start(server, machine.env, { listenTimeoutMs: 2000 });
+
+	// When the timer wins, start is still pending and rejects only once the
+	// clean-up below kills its server. Handling that rejection here, before the
+	// race, stops it failing the test process as unhandled.
+	void started.catch(() => {});
+
+	let timerWon = false;
+	let deadlineTimer: NodeJS.Timeout | undefined;
+	const deadline = new Promise<void>((resolve) => { deadlineTimer = setTimeout(() => { timerWon = true; resolve(); }, 120_000); });
+	let startError: unknown;
+
+	try {
+		await Promise.race([started, deadline]);
+	} catch (error) {
+		startError = error;
+	} finally {
+		if (deadlineTimer !== undefined) {clearTimeout(deadlineTimer);}
+	}
+
+	// Read ps for this script's path in the wrapper's command line, not a pid
+	// file the server writes: on a busy Mac Python may not have started when
+	// start kills it, while the command line names the script from the spawn.
+	// The clean-up runs before any assertion, so a failing test leaves no
+	// sleeper behind.
+	const processes = execFileSync("/bin/ps", ["-wwax", "-o", "pid=,command="], { encoding: "utf8" });
+	const leftRunning = processes.split("\n").filter((line) => line.includes(server));
+
+	for (const line of leftRunning) {
+		const pid = Number(/^\s*(\d+)\s+/.exec(line)?.[1] ?? "");
+
+		if (pid > 0) {try { process.kill(pid, "SIGKILL"); } catch { /* the process is already gone */ }}
+	}
+
+	assert.equal(timerWon, false, "start killed the server it never saw listening and threw within 120 seconds of being asked to start it; the 120-second timer won while start was still waiting for its 600-second server to end, so start had not killed it before throwing");
+	assert.match(startError instanceof Error ? startError.message : String(startError ?? ""), /nothing listened/, "a server start never sees listening is its failure to report");
+	assert.deepEqual(leftRunning, [], "no process naming the server start never saw listening was left running when start threw: start killed it before reporting the failure, not left it sleeping");
+});
+
+void test("start fails at once with the server's error output when the server exits before listening", async () => {
+	const machine = await macReady();
+	const root = scratchDir("factory-hub-exits-early-");
+	const server = join(root, "exits-early.py");
+	writeFileSync(server, [
+		"#!/usr/bin/env python3",
+		"import sys",
+		String.raw`sys.stderr.write("hub server boomed on purpose\n")`,
+		"sys.stderr.flush()",
+		"sys.exit(3)",
+	].join("\n") + "\n", { mode: 0o755 });
+
+	const startedAt = Date.now();
+
+	await assert.rejects(start(server, machine.env), /hub server boomed on purpose/, "the failure shows the exited server's error output");
+	const elapsed = Date.now() - startedAt;
+	// The bound is the whole 120-second listen wait, not a shorter allowance for Python to start and exit: a busy Mac can take longer than a shorter bound to do that, and a start that waited the whole wait would fail the rejection check above instead, its error carrying no server output.
+	assert.ok(elapsed < 120_000, `start gave up at once, in ${elapsed}ms, not after its whole wait for a listen`);
+});
+
+void test("start runs the page server through the wrapper", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	assert.ok(hub.pid > 0, "start names the server process it spawned");
+	const commandLine = execFileSync("/bin/ps", ["-ww", "-o", "command=", "-p", String(hub.pid)], { encoding: "utf8" }).trim();
+	assert.match(commandLine, /hub-serve-wrapper\.py/, "the process start spawned is the wrapper, whose stdin pipe ends the server with this process; a direct spawn of bin/hub-serve would leave a server a killed test process cannot end");
+});
+
+void test("killing the process that started the page server with SIGKILL leaves no page server running", async (t) => {
+	const machine = await macReady();
+	const root = scratchDir("factory-hub-sigkill-");
+	const holder = join(root, "holder.mjs");
+	const ready = join(root, "ready.json");
+	const port = await freePort();
+
+	// The holder stands in for this test process: it spawns the page server
+	// through `spawnHubServe`, the shared spawn `start` itself performs —
+	// imported here, not copied, so changing that spawn changes this holder
+	// too and this test fails with it — writes down the wrapper it spawned,
+	// by a temporary file beside ready.json renamed into place, so this
+	// test, which waits only for ready.json to exist, never reads a file
+	// still being filled — and then only waits. Killing it with SIGKILL
+	// closes that pipe with no handler able to run, which is the death a
+	// killed test process leaves its server.
+	writeFileSync(holder, [
+		`import { spawnHubServe } from ${JSON.stringify(pathToFileURL(hubServeSpawn).href)};`,
+		'import { renameSync, writeFileSync } from "node:fs";',
+		"const [command, port, ready] = process.argv.slice(2);",
+		"const { server } = spawnHubServe(command, Number(port), process.env);",
+		"const temporaryReady = `${ready}.tmp`;",
+		"writeFileSync(temporaryReady, JSON.stringify({ port: Number(port), wrapper: server.pid }));",
+		"renameSync(temporaryReady, ready);",
+		"setInterval(() => {}, 1000);",
+	].join("\n") + "\n");
+
+	const holderProcess = spawn(process.execPath, [holder, hubServe, String(port), ready], { stdio: "ignore", env: machine.env });
+	holderProcess.unref();
+
+	// Registered straight after the spawn, before any wait or read below can
+	// throw: killing the holder closes the wrapper's stdin pipe, which ends
+	// the page server in it, so a failure in this test leaves neither the
+	// holder nor its server running. The wrapper's own clean-up joins this
+	// one below, once its pid is known.
+	t.after(() => {
+		holderProcess.kill("SIGKILL");
+	});
+
+	// 120 seconds, as listening() allows: the holder is a fresh Node process,
+	// and on a busy Mac its start alone can take longer than 10 seconds.
+	const readyDeadline = Date.now() + 120_000;
+
+	while (!existsSync(ready) && Date.now() < readyDeadline) {await new Promise((resolve) => { setTimeout(resolve, 25); });}
+
+	assert.ok(existsSync(ready), "the holder started a page server through the wrapper");
+	const started: unknown = JSON.parse(readFileSync(ready, "utf8"));
+
+	if (!isRecord(started) || !isNumber(started.port) || !isNumber(started.wrapper)) {throw new Error("the holder did not name the wrapper it spawned");}
+
+	const wrapperPid = started.wrapper;
+
+	t.after(() => {
+		try { process.kill(wrapperPid, "SIGKILL"); } catch { /* the wrapper is already gone */ }
+	});
+
+	await listening(port);
+	assert.doesNotThrow(() => { process.kill(wrapperPid, 0); }, "the wrapper, and the page server in it, is running before its starter is killed");
+
+	holderProcess.kill("SIGKILL");
+
+	// 60 seconds, as criterion 2 allows: on a busy Mac the wrapper can take
+	// longer than a few seconds to notice its closed stdin and end, and a
+	// server not tied to its starter runs for ever, so the longer bound
+	// proves the same thing without failing under load.
+	const goneDeadline = Date.now() + 60_000;
+	let wrapperAlive = true;
+
+	while (Date.now() < goneDeadline) {
+		try { process.kill(wrapperPid, 0); } catch { wrapperAlive = false; break; }
+
+		await new Promise((resolve) => { setTimeout(resolve, 25); });
+	}
+
+	assert.equal(wrapperAlive, false, "the page server ended within 60 seconds of its starter being killed with SIGKILL");
+
+	await assert.rejects(listening(port, { timeoutMs: 0 }), /nothing listened/, "nothing listens on the page server's port after its starter was killed");
 });
 
 void test("loading the hub server through the cache race fixture writes no __pycache__ beside the copy it loads", async () => {
