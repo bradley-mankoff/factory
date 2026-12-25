@@ -1,0 +1,36 @@
+#!/bin/bash
+# epic-review-worktree-state: prints everything in this worktree that differs from
+# HEAD, one line per file (fac-as77.43.2).
+#
+# factory-epic-review's one list-maker for the files a project's own check can
+# leave behind: a tracked file changed against HEAD, staged or not, and every
+# untracked file git does not ignore, each printed as the hash of its content in
+# this worktree and its path, tab between them. A tracked file that is gone
+# prints `deleted` for its hash, and one whose content cannot be read prints
+# `unreadable`, so a path that stood in a saved list still stands there to be
+# compared. The code map node's own .code-review-graph folder never prints, as
+# the map is a Run's tooling, not a review's work. The saving node before the
+# standards review and the git-config node after it both print through here, so
+# the two lists cannot be made two different ways.
+set -uo pipefail
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+show_path() {
+	case $1 in
+	.code-review-graph | .code-review-graph/*) return ;;
+	esac
+	if [ -e "$1" ] || [ -h "$1" ]; then
+		hash=$(git hash-object -- "$1" 2>/dev/null) || hash=unreadable
+	else
+		hash=deleted
+	fi
+	printf '%s\t%s\n' "$hash" "$1"
+}
+
+{
+	git diff --name-only -z HEAD
+	git ls-files --others --exclude-standard -z
+} | while IFS= read -r -d '' path; do
+	show_path "$path"
+done
