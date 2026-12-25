@@ -29,6 +29,17 @@ const eo = (): string => read("eo.md");
 const gm = (): string => read("gm.md");
 const notAProject = (): string => read("not-a-project.md");
 const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
+const designDocument = (): string => flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+
+/** One glossary entry, flattened, so a rule checked here cannot pass on another entry's words. */
+const glossaryEntry = (name: string): string => {
+	const glossary = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
+	const start = glossary.indexOf(`- **${name}**`);
+	assert.ok(start >= 0, `GLOSSARY.md has a ${name} entry`);
+	const next = glossary.indexOf("- **", start + 1);
+
+	return glossary.slice(start, next < 0 ? undefined : next);
+};
 
 /** One map/paths.txt entry line, flattened, named by the heading it carries. */
 const pathsEntryFor = (lines: Array<string>, heading: string): string => {
@@ -357,7 +368,7 @@ void test("the Epic Manager file checks an answer is still open without restatin
 });
 
 void test("the Spec names the shared file and the Epic Manager file as the homes of the rules that moved there", () => {
-	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	const spec = designDocument();
 	assert.doesNotMatch(spec, /The Project Manager's instructions carry the conventions/, "the putting-work-down conventions no longer live only in the Project Manager's file");
 	assert.match(spec, /The Managers' shared instructions \(`project-manager\/shared\.md`\) carry the conventions/, "the Spec names the shared file as the home of the putting-work-down conventions");
 	assert.doesNotMatch(spec, /Rules about writing and choosing Workflows live in the project's AGENTS\.md, the Archon skill \(`~\/.agents\/skills\/archon\/`\) and the Project Manager's definition\./, "the Workflow rules no longer live in the Project Manager's definition or in the retired archon skill");
@@ -386,7 +397,7 @@ void test("the Epic Manager file says its words to the Human stay inside its own
 });
 
 void test("the Spec states the who-speaks-about-what rule for the Project Manager and the GM (fac-as77.81.1)", () => {
-	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	const spec = designDocument();
 	assert.match(spec, /Each Manager speaks to the Human only about what it owns/, "the Spec states that each Manager speaks to the Human only about what it owns");
 	assert.match(spec, /no Manager sends "still running" or "done" lines about work another agent owns/, "the Spec states the still-running and done line ban");
 	assert.match(spec, /the Project Manager sums up its project only when the Human asks for a status check, and the GM sums up every project only in the catch-up report it gives when the Human asks to be caught up or for a status check/, "the Spec states the status-check limit on both summaries, with the GM's catch-up report as its status check (fac-as77.125.6)");
@@ -444,7 +455,7 @@ void test("the Epic Manager keys a rejected demo on whether its Epic has an Owne
 	assert.doesNotMatch(text.slice(text.indexOf("## Escalation")), /what follows a rejected demo/, "Escalation no longer sends what follows a rejected demo to the Project Manager when the Epic has no Owner");
 });
 
-void test("the Project Manager file says a Notice about an Epic with an Owner reaches it only when the Owner's pane was not running, that it then brings the Owner back and sends the Notice on to the Owner and decides nothing on that Epic, and the glossary's Project Manager entry agrees (fac-as77.81.7)", () => {
+void test("the Project Manager file says a Notice about an Epic with an Owner reaches it only when the Owner's pane was not running, that it then brings the Owner back and sends the Notice on to the Owner and decides nothing on that Epic (fac-as77.81.7, fac-as77.154.2)", () => {
 	const text = flat(pm());
 	assert.doesNotMatch(text, /You hear from an Epic Manager directly only when its Epic has no Owner/, "the Project Manager no longer hears from an Epic Manager only when its Epic has no Owner: the fallback Notice reaches it while an Owner's pane is down");
 	assert.match(text, /A Notice about an Epic that has an Owner reaches you only when that Owner's pane was not running/, "the fallback is named: a Notice about an Epic with an Owner reaches the Project Manager only when the Owner's pane was not running");
@@ -458,15 +469,6 @@ void test("the Project Manager file says a Notice about an Epic with an Owner re
 	assert.match(text, /pm-pane "<main checkout folder>" "<epic id>" eo/, "the forwarded Notice goes to the Owner's eo pane, the form that reaches an Owner from the Project Manager's pane");
 	assert.match(text, /For an Epic with no Owner, on that Notice you decide/, "deciding what happens next stays scoped to an Epic with no Owner");
 	assert.doesNotMatch(text, /For an Epic with an Owner, on that Notice you decide/, "the Project Manager decides no rework for an Epic with an Owner");
-
-	const glossary = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
-	const pmStart = glossary.indexOf("- **Project Manager**");
-	assert.ok(pmStart >= 0, "GLOSSARY.md has a Project Manager entry");
-	const pmNext = glossary.indexOf("- **", pmStart + 1);
-	const pmEntry = glossary.slice(pmStart, pmNext < 0 ? undefined : pmNext);
-	assert.match(pmEntry, /Owner's pane was not running/, "the glossary's Project Manager entry names the fallback");
-	assert.match(pmEntry, /decide nothing|decides nothing/, "the glossary's Project Manager entry says it decides nothing on that Epic");
-	assert.match(pmEntry, /Epic Manager's tab/, "the glossary's Project Manager entry says the Owner comes back in its Epic Manager's tab");
 
 	assert.match(flat(gm()), /while its Owner's pane is down reaches/, "the GM file's account of an Epic Manager's reports carries the same fallback");
 });
@@ -507,33 +509,21 @@ void test("the Epic Owner settles clashes with another Owner between them and pu
 });
 
 void test("GLOSSARY.md describes the four roles and the spec describes them too, with no sentence leaving a question from an Epic with an Owner to its Project Manager (fac-as77.81.7)", () => {
-	const glossary = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
+	assert.match(glossaryEntry("Epic Owner"), /answers its Epic Manager|decides.*rework/, "the Epic Owner entry gives the Owner the Epic Manager's questions and the rework");
+	assert.match(glossaryEntry("Epic Owner"), /`eo` role's Chain/, "the Epic Owner entry puts the Owner on its own eo role's Chain");
+	assert.doesNotMatch(glossaryEntry("Epic Owner"), /`pm` role's Chain/, "the Epic Owner entry no longer puts the Owner on the pm role's Chain");
+	assert.match(glossaryEntry("Project Manager"), /routes each new Idea/, "the Project Manager entry routes new Ideas");
+	assert.match(glossaryEntry("Project Manager"), /promotion|moving develop onto main/, "the Project Manager entry keeps promotion");
+	assert.match(glossaryEntry("EM (Epic Manager)"), /decides nothing/, "the Epic Manager entry says it decides nothing");
+	assert.match(glossaryEntry("EM (Epic Manager)"), /Epic Owner/, "the Epic Manager entry names its Epic Owner");
+	assert.doesNotMatch(glossaryEntry("EM (Epic Manager)"), /asks its Project Manager what to do rather than deciding alone/, "the Epic Manager entry no longer sends its deferred child to the Project Manager unqualified");
+	assert.match(glossaryEntry("GM"), /status check/, "the GM entry keeps the status-check limit on its summary");
+	assert.match(glossaryEntry("Ask"), /Manager that owns/, "the Ask entry gives the answer to the Manager that owns the question");
+	assert.doesNotMatch(glossaryEntry("Ask"), /answered until its Project Manager has acted/, "the Ask entry no longer makes every answer wait on the Project Manager");
+	assert.doesNotMatch(glossaryEntry("Notice"), /a Run's one-line report to its Project Manager/, "the Notice entry no longer makes the Project Manager every Run's reader");
+	assert.match(glossaryEntry("Epic"), /Epic Owner/, "the Epic entry names the Epic Owner a new Epic gets");
 
-	const entry = (name: string): string => {
-		const start = glossary.indexOf(`- **${name}**`);
-
-		assert.ok(start >= 0, `GLOSSARY.md has a ${name} entry`);
-
-		const next = glossary.indexOf("- **", start + 1);
-
-		return glossary.slice(start, next < 0 ? undefined : next);
-	};
-
-	assert.match(entry("Epic Owner"), /answers its Epic Manager|decides.*rework/, "the Epic Owner entry gives the Owner the Epic Manager's questions and the rework");
-	assert.match(entry("Epic Owner"), /`eo` role's Chain/, "the Epic Owner entry puts the Owner on its own eo role's Chain");
-	assert.doesNotMatch(entry("Epic Owner"), /`pm` role's Chain/, "the Epic Owner entry no longer puts the Owner on the pm role's Chain");
-	assert.match(entry("Project Manager"), /routes each new Idea/, "the Project Manager entry routes new Ideas");
-	assert.match(entry("Project Manager"), /promotion|moving develop onto main/, "the Project Manager entry keeps promotion");
-	assert.match(entry("EM (Epic Manager)"), /decides nothing/, "the Epic Manager entry says it decides nothing");
-	assert.match(entry("EM (Epic Manager)"), /Epic Owner/, "the Epic Manager entry names its Epic Owner");
-	assert.doesNotMatch(entry("EM (Epic Manager)"), /asks its Project Manager what to do rather than deciding alone/, "the Epic Manager entry no longer sends its deferred child to the Project Manager unqualified");
-	assert.match(entry("GM"), /status check/, "the GM entry keeps the status-check limit on its summary");
-	assert.match(entry("Ask"), /Manager that owns/, "the Ask entry gives the answer to the Manager that owns the question");
-	assert.doesNotMatch(entry("Ask"), /answered until its Project Manager has acted/, "the Ask entry no longer makes every answer wait on the Project Manager");
-	assert.doesNotMatch(entry("Notice"), /a Run's one-line report to its Project Manager/, "the Notice entry no longer makes the Project Manager every Run's reader");
-	assert.match(entry("Epic"), /Epic Owner/, "the Epic entry names the Epic Owner a new Epic gets");
-
-	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	const spec = designDocument();
 	assert.match(spec, /[Ff]our Manager roles|[Ff]our roles/, "the spec describes the four roles");
 	assert.match(spec, /Project Manager routes each new Idea/, "the spec gives routing to the Project Manager");
 	assert.match(spec, /Epic Owner grills/, "the spec gives grilling to the Epic Owner");
@@ -543,30 +533,21 @@ void test("GLOSSARY.md describes the four roles and the spec describes them too,
 	assert.doesNotMatch(spec, /asking its Project Manager about a deferred/, "the spec no longer asks the Project Manager about a deferred child unqualified");
 });
 
-void test("GLOSSARY.md's GM entry describes the quiet GM: the kept store, the one catch-up report and dispatch as core duty (fac-as77.125.6)", () => {
-	const glossary = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
-	const gmStart = glossary.indexOf("- **GM**");
-	assert.ok(gmStart >= 0, "GLOSSARY.md has a GM entry");
-	const gmEnd = glossary.indexOf("- **Council**", gmStart);
-	const gmEntry = glossary.slice(gmStart, gmEnd < 0 ? undefined : gmEnd);
+void test("the GM file describes the quiet GM: the kept store, the catch-up report as status check and dispatch as core duty (fac-as77.125.6, fac-as77.154.2)", () => {
+	const gmText = flat(gm());
 
-	assert.match(gmEntry, /kept-for-catch-up store/, "the GM entry names the kept-for-catch-up store");
-	assert.match(gmEntry, /gm\.kept/, "the GM entry names the kept store beside the GM's Notice file");
-	assert.match(gmEntry, /one catch-up report/, "the GM entry gives one catch-up report when the person asks");
-	assert.match(gmEntry, /that report is the status check/, "the GM entry makes the catch-up report the status check");
-	assert.match(gmEntry, /dispatch.*core duty|core duty.*dispatch/, "the GM entry makes dispatch a core duty");
-	assert.match(gmEntry, /at or above the priority floor/, "the GM entry dispatches projects at or above the priority floor");
-	assert.match(gmEntry, /not already in motion/, "the GM entry dispatches only projects not already in motion");
-	assert.match(gmEntry, /without asking each time/, "the GM entry's dispatch asks nothing each time");
-	assert.match(gmEntry, /Q7.*deferred|deferred.*Q7/, "the GM entry records Q7 deferred where the on route is described");
-	assert.match(gmEntry, /not promised/, "the GM entry promises no exactly-as-today behaviour for an on value");
-	assert.doesNotMatch(gmEntry, /are handed to it with the Human's next message, emptied as they are handed over, never delivered as Notices and never waking it/, "the GM entry no longer hands work reaching main and requests over with the next message unconditionally");
-	assert.doesNotMatch(gmEntry, /sets Managers going in that order on the Human's word/, "the GM entry no longer waits for the Human's word for each dispatch");
-
+	assert.match(gmText, /kept-for-catch-up store/, "the GM file names the kept-for-catch-up store");
+	assert.match(gmText, /that report is the status check/, "the GM file makes the catch-up report the status check");
+	assert.match(gmText, /[Dd]ispatch is a core duty/, "the GM file makes dispatch a core duty");
+	assert.match(gmText, /at or above the priority floor/, "the GM file dispatches projects at or above the priority floor");
+	assert.match(gmText, /not already in motion/, "the GM file dispatches only projects not already in motion");
+	assert.match(gmText, /without asking each time/, "the GM file's dispatch asks nothing each time");
+	assert.doesNotMatch(gmText, /are handed to it with the Human's next message, emptied as they are handed over, never delivered as Notices and never waking it/, "the GM file no longer hands work reaching main and requests over with the next message unconditionally");
+	assert.doesNotMatch(gmText, /sets Managers going in that order on the Human's word/, "the GM file no longer waits for the Human's word for each dispatch");
 });
 
 void test("the Spec describes the quiet GM: the kept store, the one catch-up report and dispatch as core duty (fac-as77.125.6)", () => {
-	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	const spec = designDocument();
 	assert.match(spec, /kept-for-catch-up store/, "the Spec names the kept-for-catch-up store");
 	assert.match(spec, /gm\.kept/, "the Spec names gm.kept beside the GM's Notice file");
 	assert.match(spec, /gm-catchup/, "the Spec names bin/gm-catchup, which empties the kept store on a catch-up");
@@ -664,20 +645,15 @@ void test("bin/factory's comments name the settings that route a new question an
 	assert.doesNotMatch(factory, /tells the GM the work reached main where the landing is on main/, "bin/factory's module docstring no longer tells the GM of every landing on main");
 });
 
-void test("the glossary's Ask entry says an Ask is done once its Manager runs factory acted, with the acted-on comment, --close and --all, and the close notice (fac-as77.126.3)", () => {
-	const text = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
-	const start = text.indexOf("- **Ask**");
-	assert.ok(start >= 0, "GLOSSARY.md has an Ask entry");
-
-	const next = text.indexOf("- **", start + 1);
-	assert.ok(next > start, "another glossary entry follows the Ask entry");
-	const entry = text.slice(start, next);
+void test("the glossary's Ask entry says an Ask is done once its Manager runs factory acted, and the shared file carries the acted-on comment, --close, --all and the close notice where a Manager reads them (fac-as77.126.3, fac-as77.154.2)", () => {
+	const entry = glossaryEntry("Ask");
 
 	assert.match(entry, /open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done once[^.]*runs `factory acted <bead id>`/, "the Ask entry states the one lifecycle, ending with factory acted");
-	assert.match(entry, /`factory acted`[^.]*`Acted on <the answer's date>'s answer, <now>` comment/, "the Ask entry describes the acted-on comment factory acted writes");
-	assert.match(entry, /--close/, "the Ask entry names --close on factory acted");
-	assert.match(entry, /--all/, "the Ask entry names --all on factory acted");
-	assert.match(entry, /closes the Bead with `bd close`[^.]*line naming `factory acted <bead id>`/, "the Ask entry describes the close notice a Manager meets in its own pane");
+	const sharedText = flat(shared());
+	assert.match(sharedText, /`factory acted <bead id>`[^.]*`Acted on <the answer's date>'s answer, <now>` comment/, "the shared file describes the acted-on comment factory acted writes");
+	assert.match(sharedText, /Add `--close "<reason>"`/, "the shared file names --close on factory acted");
+	assert.match(sharedText, /`--all` when/, "the shared file names --all on factory acted");
+	assert.match(sharedText, /close the Bead with `bd close`[^.]*names `factory acted <bead id>`/, "the shared file describes the close notice a Manager meets in its own pane");
 });
 
 void test("map/paths.txt describes factory acted with its acted-on comment, --close and --all, and the close notice (fac-as77.126.3)", () => {
@@ -729,7 +705,7 @@ void test("map/paths.txt describes the Epic Manager file and this test with the 
 	}
 });
 
-void test("the Epic Owner, Project Manager, GM, Spec and glossary carry the same known-machine-failure exception, so no document still sends every ending without landing to its Epic Owner or Project Manager unqualified (fac-as77.104.6)", () => {
+void test("the Epic Owner, Epic Manager, Project Manager, GM, Spec and glossary carry the same known-machine-failure exception, so no document still sends every ending without landing to its Epic Owner or Project Manager unqualified (fac-as77.104.6)", () => {
 	const epicOwner = flat(eo());
 	assert.match(epicOwner, /apart from a first failure for a known machine reason \(a work node that timed out after committing, a check that died waiting for a full-check slot, a provider timeout\), which it adopts or resumes at once without asking you, once per Run/, "the Epic Owner hears nothing of a first known machine failure, which its Epic Manager adopts or resumes at once");
 	assert.match(epicOwner, /A second failure of that Run comes to you the same way/, "a second failure of that Run goes to its Epic Owner");
@@ -740,12 +716,13 @@ void test("the Epic Owner, Project Manager, GM, Spec and glossary carry the same
 
 	assert.match(flat(gm()), /apart from a first known machine failure it adopts or resumes at once, once per Run, without asking its Owner — a second failure of that Run reports back to its Owner the same way/, "the GM file carries the same exception");
 
-	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	const spec = designDocument();
 	assert.match(spec, /apart from a first failure for a known machine reason, which it adopts or resumes at once, once per Run, without asking either/, "the Spec's Epic Manager entry carries the exception");
 	assert.match(spec, /a check that died waiting for a full-check slot/, "the Spec names how a check that died waiting for a slot is told");
 	assert.doesNotMatch(spec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Epic Owner one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state — its Project Manager instead when its Epic has no Owner — and ends its turn, then waits\./, "the Spec no longer sends every ending without landing to its Epic Owner unqualified");
 
-	assert.match(flat(readFileSync(join(root, "GLOSSARY.md"), "utf8")), /apart from a first failure for a known machine reason, which it adopts or resumes at once, once per Run, without asking either/, "the glossary's Epic Manager entry carries the same exception");
+	assert.match(glossaryEntry("EM (Epic Manager)"), /apart from a first known machine failure, which it adopts or resumes itself/, "the glossary's Epic Manager entry carries the known-machine-failure exception");
+	assert.match(flat(em()), /adopt or resume it at once, once per Run, without asking your Epic Owner/, "the Epic Manager file carries the same exception the glossary entry states");
 });
 
 void test("every Manager file that starts or resumes a Run says what a queued start does at the Mac's building cap (fac-as77.105.1)", () => {
@@ -795,4 +772,92 @@ void test("the shared file states the bd prime memory shape, its stopgap cap, an
 	assert.match(text, /merge duplicates/, "consolidation upkeep merges duplicates");
 	assert.match(text, /supersede replaced lessons in place under their existing key/, "consolidation supersedes replaced lessons in place under their existing key");
 	assert.match(text, /forget spent dated one-off notes/, "consolidation forgets spent dated one-off notes");
+});
+
+void test("the GM file states the shipped defaults for the four kinds of news, so a Profile naming none still routes each kind (fac-as77.154.2)", () => {
+	const text = flat(gm());
+	assert.match(text, /The first three ship off and requests ship on/, "the GM file states the first three kinds ship off and requests ship on");
+	assert.match(text, /a Profile naming none of the keys gets those shipped defaults/, "the GM file states a Profile naming none of the keys gets the shipped defaults");
+});
+
+void test("the glossary's opening line says each entry is two or three sentences and detail goes in the design document (fac-as77.154.2)", () => {
+	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
+	const opening = glossary.split("\n").find((line) => line !== "" && !line.startsWith("#"));
+	assert.ok(opening, "the glossary has an opening line");
+	assert.match(opening, /two or three sentences/, "the opening line says each entry is two or three sentences");
+	assert.match(opening, /design document/, "the opening line names the design document as the place for detail");
+});
+
+void test("the glossary keeps its list of words the Factory does not use (fac-as77.154.2)", () => {
+	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
+	assert.match(glossary, /^## Words this Factory does not use$/m, "the glossary keeps its list of words the Factory does not use");
+});
+
+void test("the design document states the live page's data moves no project until the person taps (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /Building the data sends nothing and starts nothing; a project moves only when the person taps/, "the Spec says building the live page's data sends and starts nothing and a project moves only on a tap");
+});
+
+void test("the design document states the shared install: the helper, where installs stand and what rekeying removes (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /`bin\/shared-deps`/, "the Spec describes bin/shared-deps, the shared-install helper");
+	assert.match(designDocument(), /git common directory/, "the Spec says a shared install stands under the git common directory");
+	assert.match(designDocument(), /never the install it pointed at/, "the Spec says rekeying removes the link, never the install it pointed at");
+});
+
+void test("the design document states the labels that record an epic review's approval and an Epic landed on develop (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /carried-on-develop/, "the Spec names the carried-on-develop label for an Epic landed on develop");
+	assert.match(designDocument(), /epic-review-approved:<head>/, "the Spec names the epic-review-approved label recording the approved head");
+	assert.match(designDocument(), /epic-review-approved-on:<base branch>:<head>/, "the Spec names the approval label recording the base judged");
+	assert.match(designDocument(), /The epic review's approval is recorded as the `epic-review-approved:<head>` label/, "the Spec names the epic review as the subject whose approval the label records (fac-as77.154.2)");
+	assert.doesNotMatch(designDocument(), /Its approval is recorded as the `epic-review-approved:<head>` label/, "the Spec no longer leaves Its approval to read as the promotion's (fac-as77.154.2)");
+});
+
+void test("the design document states what factory land refuses (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /review has not approved this head/, "the Spec gives the refusal sentence for a head no review approved");
+	assert.match(designDocument(), /refuses an Epic with an open Ask on itself or a Bead under it/, "the Spec says factory land refuses an Epic with an open Ask on itself or a Bead under it");
+});
+
+void test("the design document states the Run queue: its folder, its dead entries, its priority fallback and a resumed Run's Bead (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /~\/.local\/share\/factory\/run-queue/, "the Spec names the run queue folder");
+	assert.match(designDocument(), /queue entry whose holder has died is removed by the next holder/, "the Spec says a dead holder's queue entry is removed by the next holder");
+	assert.match(designDocument(), /counts as P2/, "the Spec says a Bead bd cannot answer for counts as P2 in the run queue");
+	assert.match(designDocument(), /resumed Run's Bead is read from the message it was started with/, "the Spec says a resumed Run's Bead is read from its starting message");
+});
+
+void test("the design document states why a gate answer needs no Run slot (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /an answer is never queued, because what follows a gate is the landing, whose check already holds a full-check slot/, "the Spec says a gate answer needs no Run slot because the landing's check holds a full-check slot (fac-as77.154.2)");
+});
+
+void test("the design document states why the word is Ask (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /The word is Ask, not inbox/, "the Spec says the word is Ask, not inbox");
+});
+
+void test("the design document states which Asks factory asks lists (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /lists every Ask on the Mac, whatever its Bead's status, so archon-bar, Heeler and the pane show the same ones/, "the Spec says factory asks lists every Ask whatever its Bead's status, so every screen shows the same ones (fac-as77.154.2)");
+});
+
+void test("the design document states the GM's grants and their Decided list (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /Decided list beside.*grants.*with what, when, why and the undo/, "the Spec describes the Decided list beside the grants");
+});
+
+void test("the design document states that no setting turns off the GM's catch-up report (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /with no setting able to turn that report off/, "the Spec says no setting turns the GM's catch-up report off (fac-as77.154.2)");
+});
+
+void test("the design document states the priority floor and the report held below it (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /`<pane>\.held`/, "the Spec names the held Notice file beside a pane's Notice file");
+	assert.match(designDocument(), /What the person types, the person's answers and the ending of a Run already started still reach a Manager below the floor/, "the Spec says what still reaches a Manager below the priority floor (fac-as77.154.2)");
+	assert.match(designDocument(), /The floor covers whole projects, never single Beads/, "the Spec says the floor covers whole projects, never single Beads (fac-as77.154.2)");
+});
+
+void test("the design document states why a landing branch follows another and what a project naming none gets (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /so a landing branch can follow a shared branch nobody here may move, and every Epic begins from current work/, "the Spec says why a followed branch exists: every Epic begins from current work, and a landing branch can follow a shared branch nobody here may move (fac-as77.154.2)");
+	assert.match(designDocument(), /A project that names no followed branch cuts its Epics exactly as it did before/, "the Spec says a project naming no followed branch cuts its Epics exactly as before (fac-as77.154.2)");
+});
+
+void test("the design document states what the peer link needs (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /not the same Factory version on both Macs, and nothing is sent when the peer Mac is not ready/, "the Spec says the peer link needs no common Factory version and sends nothing when the peer is not ready (fac-as77.154.2)");
+});
+
+void test("the design document states where an Epic Manager runs for an Epic with no Owner (fac-as77.154.2)", () => {
+	assert.match(designDocument(), /for an Epic opened before Owners existed it runs in its own tab beside the project's Project Manager/, "the Spec says where an Epic Manager runs for an Epic opened before Owners existed (fac-as77.154.2)");
 });
