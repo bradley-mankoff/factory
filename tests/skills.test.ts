@@ -249,6 +249,92 @@ void test("the wayfinder skill tells the Manager to set an Epic's short_name whe
 	assertSkillSetsShortName("wayfinder", /bd update <map id> --set-metadata short_name=/);
 });
 
+/** The planning skills' judged criteria (fac-as77.47.3): a criterion nobody can check — an unchanged promise with no named input and check — costs whole Runs, so each skill makes every criterion say how it is judged, in its steps and in its template. */
+const flatSkill = (name: string): string => installedSkill(name).replaceAll(/\s+/g, " ");
+
+/** A part of a flattened text that must be there, so a test that reads it fails by naming the part that is missing. */
+const requiredSection = (flat: string, from: string, to: string): string => {
+	const section = sectionBetween(flat, from, to);
+	assert.ok(section, `the text has a part from "${from}" to "${to}"`);
+
+	return section;
+};
+
+const toSpecSeamsStep = (): string => requiredSection(flatSkill("to-spec"), "2. Sketch the seams", "3. Write the Spec");
+
+const toSpecTemplate = (): string => requiredSection(flatSkill("to-spec"), "<spec-template>", "</spec-template>");
+
+const toBeadsDraftStep = (): string => requiredSection(flatSkill("to-beads"), "3. Draft the Beads", "4. Create the Beads");
+
+/** Unflattened, so a test can read the criterion template line by line. */
+const toBeadsCreateStep = (): string => requiredSection(installedSkill("to-beads"), "4. Create the Beads", "5. End by listing");
+
+void test("the to-spec skill's steps make every criterion and tested behaviour say how it is judged (fac-as77.47.3)", () => {
+	assert.match(toSpecSeamsStep(), /Every criterion and tested behaviour in the Spec says how it is judged — the test, fixture, command or observation that shows it met/);
+});
+
+void test("the to-spec skill's steps make unchanged behaviour name its input, published result, reference and check (fac-as77.47.3)", () => {
+	const step = toSpecSeamsStep();
+	assert.match(step, /unchanged-behaviour requirement names the behaviour, one named real input, the published result for it, the reference it is compared with/, "unchanged behaviour names the behaviour, a named real input, its published result and the reference");
+	assert.match(step, /the code check, run by the project's check, that compares them/, "and the code check that compares them");
+});
+
+void test("the to-spec skill's template shows how a criterion is judged and the shape of an unchanged-behaviour requirement, with a short example (fac-as77.47.3)", () => {
+	const testing = requiredSection(toSpecTemplate(), "## Testing Decisions", "## Out of Scope");
+	assert.match(testing, /How each criterion or tested behaviour is judged: the test, fixture, command or observation that shows it met/, "Testing Decisions says how each criterion or tested behaviour is judged");
+	assert.match(testing, /names the behaviour, a named real input, its published result, the reference it is compared with and the check that compares them/, "and names what unchanged behaviour must name");
+	assert.match(testing, /still gives `<published result>`, compared with `<fixture>` by `<check>`/, "the example shows the published result compared with a reference by a named check");
+});
+
+void test("the to-spec skill puts behaviour the Spec does not name out of scope, in its steps and its template (fac-as77.47.3)", () => {
+	const unnamed = /Behaviour the Spec does not name is out of scope, and nothing checks it/;
+	assert.match(toSpecSeamsStep(), unnamed, "the steps say it");
+	assert.match(requiredSection(toSpecTemplate(), "## Out of Scope", "## Further Notes"), unnamed, "the template's Out of Scope section says it");
+});
+
+void test("the to-beads skill puts behaviour the Spec does not name out of scope (fac-as77.47.3)", () => {
+	assert.match(toBeadsDraftStep(), /Behaviour the Spec does not name is out of scope, and nothing checks it/);
+});
+
+void test("the to-beads skill's steps make each acceptance criterion name what shows it met (fac-as77.47.3)", () => {
+	assert.match(toBeadsDraftStep(), /Each acceptance criterion names the test, fixture, command or observation that shows it met/);
+});
+
+void test("the to-beads skill has each Bead state its own requirement (fac-as77.47.3)", () => {
+	assert.match(toBeadsDraftStep(), /Each Bead states its own requirement/);
+});
+
+void test("the to-beads skill forbids open-ended unchanged promises without a named input and check (fac-as77.47.3)", () => {
+	assert.match(toBeadsDraftStep(), /Never write "existing behaviour", "input variants" or "every input the old code accepted" without a named real input, its published result, the reference it is compared with and the check that compares them/);
+});
+
+void test("every criterion line in the to-beads skill's template says how it is judged (fac-as77.47.3)", () => {
+	const criterionLines = toBeadsCreateStep().split("\n").map((each) => each.trim()).filter((each) => each.startsWith("- [ ]"));
+	assert.ok(criterionLines.length >= 2, "the template shows a criterion line and the unchanged-behaviour line");
+
+	for (const line of criterionLines) {
+		assert.match(line, /— judged by </, `the line says how it is judged: ${line}`);
+	}
+});
+
+void test("the to-beads skill's template shows the unchanged-behaviour form only for a Bead that asks for unchanged behaviour (fac-as77.47.3)", () => {
+	const flat = toBeadsCreateStep().replaceAll(/\s+/g, " ");
+	assert.match(flat, /- \[ \] <behaviour> for <named real input> still gives <published result> — judged by <check>, which compares it with <reference>/, "the template shows the unchanged-behaviour form: a named real input, its published result, the check that compares it and the reference");
+	assert.match(flat, /The unchanged-behaviour criterion line is only for a Bead that asks for unchanged behaviour; omit it on every other Bead/, "the template makes plain which Beads carry the line");
+});
+
+void test("the to-beads skill holds acceptance criteria to what the work node can do and check in its Run, on every Bead (fac-as77.47.3)", () => {
+	assert.match(toBeadsDraftStep(), /Acceptance criteria hold only what the work node can do and check inside its Run, on every Bead/);
+});
+
+void test("the to-beads skill puts a step after the landing in the description under its own heading (fac-as77.47.3)", () => {
+	assert.match(toBeadsDraftStep(), /A step the Epic Manager takes after the landing is not an acceptance criterion: it goes in the description under its own heading, `## After landing`/, "the steps say where it goes");
+	const template = requiredSection(flatSkill("to-beads"), "<bead-template>", "</bead-template>");
+	assert.match(template, /## After landing/, "the template shows the heading");
+	assert.match(template, /step the Epic Manager takes after the Run lands/, "the heading is for the Epic Manager's steps after the landing");
+	assert.match(template, /Omit this section on every other Bead/, "the template omits the heading on every other Bead");
+});
+
 void test("no engineering skill names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
 	const forbidden = /issue[- ]tracker|setup-matt-pocock-skills|\btickets?\b|\busers? to confirm|confirm (?:it|them|the seam|each seam) with (?:a|the) user/i;
 

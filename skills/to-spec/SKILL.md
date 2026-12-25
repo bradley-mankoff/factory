@@ -12,7 +12,7 @@ The Human is the person who owns the project. An Idea is a few plain sentences f
 
 1. Explore the repo to learn its current state, if you have not already. Use the project's glossary words throughout the Spec, and respect any ADRs in the area the Idea touches.
 
-2. Sketch the seams at which the work will be tested. Prefer existing seams to new ones, and the highest seam possible. If a new seam is needed, propose it at the highest point you can. The fewer seams across the codebase, the better; the ideal number is one. Choose the seams yourself; do not ask the Human about them. Use the `tdd` and `codebase-design` skills for where seams go and what to test at them.
+2. Sketch the seams at which the work will be tested. Prefer existing seams to new ones, and the highest seam possible. If a new seam is needed, propose it at the highest point you can. The fewer seams across the codebase, the better; the ideal number is one. Choose the seams yourself; do not ask the Human about them. Use the `tdd` and `codebase-design` skills for where seams go and what to test at them. Every criterion and tested behaviour in the Spec says how it is judged — the test, fixture, command or observation that shows it met. An unchanged-behaviour requirement names the behaviour, one named real input, the published result for it, the reference it is compared with (the old code, a fixture or stored output) and the code check, run by the project's check, that compares them. Behaviour the Spec does not name is out of scope, and nothing checks it.
 
 3. Write the Spec into the Epic's description with the template below, passing the text on standard input. That is the Epic grilling ran on, whether grilling opened it under the project's root Bead or the caller handed it over (an Epic Owner's own Epic), so this writes into it rather than making another:
 
@@ -69,11 +69,12 @@ Leave out file paths and code snippets; they go stale quickly. The exception is 
 
 - What makes a good test here: it tests external behaviour, not implementation details.
 - The seams chosen in step 2, and the modules tested at them.
+- How each criterion or tested behaviour is judged: the test, fixture, command or observation that shows it met. Unchanged behaviour names the behaviour, a named real input, its published result, the reference it is compared with and the check that compares them; for example, "`<behaviour>` for `<named real input>` still gives `<published result>`, compared with `<fixture>` by `<check>`."
 - Prior art: similar tests already in the codebase.
 
 ## Out of Scope
 
-What this Spec does not cover.
+What this Spec does not cover. Behaviour the Spec does not name is out of scope, and nothing checks it.
 
 ## Further Notes
 

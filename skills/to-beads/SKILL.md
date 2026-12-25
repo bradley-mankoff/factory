@@ -32,14 +32,17 @@ The Human is the person who owns the project. An Epic is a parent Bead holding o
 
    Each Bead a person judges by looking at it — a screen, a page, or a message or text a person reads — carries the `demo` label, so the person sees that piece before it lands and the Epic Manager starts the gated build for exactly those Beads. The label is never for data, numbers, schemas or internal tools: the checks and reviews judge those, and a video of them gives the person nothing to decide.
 
+   Each acceptance criterion names the test, fixture, command or observation that shows it met. Each Bead states its own requirement in its description and criteria, complete on its own, rather than leaving it to be gathered from the Spec. Never write "existing behaviour", "input variants" or "every input the old code accepted" without a named real input, its published result, the reference it is compared with and the check that compares them. Behaviour the Spec does not name is out of scope, and nothing checks it. Acceptance criteria hold only what the work node can do and check inside its Run, on every Bead. A step the Epic Manager takes after the landing is not an acceptance criterion: it goes in the description under its own heading, `## After landing`.
+
    **Wide refactors are the exception to vertical slicing.** A wide refactor is one mechanical change, such as renaming a column or retyping a shared symbol, that fans out across the whole codebase, so one edit breaks every call site at once and no vertical slice can pass its tests. Sequence it as expand and contract. First expand: add the new form beside the old, so nothing breaks. Then move the call sites over in batches sized by how far the change spreads (per package, per directory), each batch its own Bead blocked by the expand, with the tests passing after every batch because the old form still exists. Finally contract: delete the old form once no caller remains, in a Bead blocked by every batch. When even the batches cannot pass alone, keep the sequence but let them share an integration branch, and have them all block a final Bead that integrates and checks; only that Bead promises passing tests. The minimum above does not apply to these Beads; each one is still worth building on its own because it moves part of the codebase.
 
 4. Create the Beads without asking the Human to approve the breakdown; the size limits above stand in for that review. Create them in dependency order, blockers first, so each blocking edge points at a Bead that already exists. Each Bead is a child of the Epic, its acceptance criteria go in `--acceptance`, and its description, passed on standard input, follows the template below:
 
    ```bash
+   # The unchanged-behaviour criterion line is only for a Bead that asks for unchanged behaviour; omit it on every other Bead.
    IFS= read -r -d '' acceptance <<'AC' || true
-   - [ ] <criterion 1>
-   - [ ] <criterion 2>
+   - [ ] <criterion 1> — judged by <the test, fixture, command or observation that shows it met>
+   - [ ] <behaviour> for <named real input> still gives <published result> — judged by <check>, which compares it with <reference>
    AC
    bd create --silent --parent=<epic id> --no-inherit-labels --title="<Bead title>" --acceptance="$acceptance" --stdin <<'BEAD'
    <the description>
@@ -61,6 +64,10 @@ The Human is the person who owns the project. An Epic is a parent Bead holding o
 ## What to build
 
 The behaviour this Bead makes work, from the point of view of the project's users, not a list of changes layer by layer.
+
+## After landing
+
+<On a Bead with a step the Epic Manager takes after the Run lands only: that step, under this heading. It is not an acceptance criterion. Omit this section on every other Bead.>
 
 </bead-template>
 
