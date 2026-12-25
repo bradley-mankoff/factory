@@ -155,8 +155,8 @@ const takeNoticeFile = (): string | undefined => takeFileNamedByEnv(noticeFileKe
 /** What a record beside the Notice file can say became of a Notice: `delivered` once the
  * Notice is in a turn, `acted on` once a run whose conversation held it has settled cleanly.
  * The third status
- * the glossary names, pending, is an id with no record, so nothing needs to write it
- * (GLOSSARY.md, `Notice`). */
+ * the design document names, pending, is an id with no record, so nothing needs to write it
+ * (2026-10-16-factory-stack.md, Notices). */
 type RecordedStatus = "delivered" | "acted on";
 
 /** A Notice's id, the event's name in the list: the hash of its line, so the same line written
