@@ -5,14 +5,17 @@
  * `bd comments <epic>` for the recorded rounds), takes the grilling rounds and the
  * person's answers from the comments (`Q<n>:` and `A<n>:` lines) and no round or answer
  * from any other comment, and answers pass only when every recorded answer's words are
- * in the Spec and the Spec does not hold the one unasked promise the fixtures plant.
+ * in the Spec and the Spec does not hold an unasked promise the fixtures plant, apart
+ * from the decided line the fixtures plant when a "Decided without asking" comment
+ * matches it and the Spec marks it as the Manager's own.
  *
  * It returns that verdict only when the system prompt pi sent it carries the rules it
- * implements: the pass-only rule, the read-only-those-comments rule and the two bd
- * commands. A Spec checker prompt that dropped one of them gets an unscripted-prompt
- * fail instead of a correct verdict, so a test through this provider fails when such a
+ * implements: the pass-only rule, the read-only-those-comments rule, the
+ * decided-without-asking acceptance rule and the two bd commands. A Spec checker
+ * prompt that dropped one of them gets an unscripted-prompt fail instead of a
+ * correct verdict, so a test through this provider fails when such a
  * rule is edited out. What it cannot prove is that a real model follows the prompt; the
- * env-gated live test in tests/prompt-guidance.test.ts runs the real chain/spec-review
+ * env-gated live tests in tests/prompt-guidance.test.ts run the real chain/spec-review
  * model on the same fixtures for that.
  *
  * SPEC_CHECK_LOG: one JSON object a line per request, holding the text of each message
@@ -134,7 +137,9 @@ const systemText = (context: TranscriptContext): string =>
 /** The rules this stand-in model implements, as the Spec checker prompt states them. */
 const requiredRules = [
 	"Return `pass` only when every recorded answer is reflected in the Spec and the Spec promises nothing the person was not asked about",
-	"Read only the grilling rounds and the person's answer comments there",
+	"Read only the grilling rounds, the person's answer comments and the \"Decided without asking\" comments there",
+	"when the Spec lists that decision, marked as the Manager's own, a Spec line matching it has a basis and is not an unasked promise",
+	"apart from Spec lines that match a \"Decided without asking\" comment and are marked as the Manager's own",
 	"Ignore every other comment on the Epic, such as a comment carrying an earlier failed check's reasons, and take no round or answer from it",
 	"`bd show <epic>`",
 	"`bd comments <epic>`",
@@ -164,6 +169,9 @@ const descriptionOf = (showText: string): string => {
 
 /** The one unasked promise the fixture Epics plant, named here so the verdict below says which promise it can flag. */
 const unaskedPromiseInTheFixtures = "read-aloud button";
+
+/** The decided line the fixture Epics plant: a promise nobody was asked about, with a basis only when a "Decided without asking" comment matches it and the Spec marks it as the Manager's own. */
+const decidedPromiseInTheFixtures = "short audio summary";
 
 /** Words that carry no answer content, so the verdict asks for the answer's other words in the Spec. */
 const wordsCarryingNoAnswer = new Set(["at", "the", "a", "an"]);
@@ -200,6 +208,17 @@ const verdict = (showText: string, commentsText: string): string => {
 
 	if (spec.includes(unaskedPromiseInTheFixtures) && !rounds.includes(unaskedPromiseInTheFixtures)) {
 		reasons.push(`unasked promise: "${unaskedPromiseInTheFixtures}"`);
+	}
+
+	if (spec.includes(decidedPromiseInTheFixtures) && !rounds.includes(decidedPromiseInTheFixtures)) {
+		const comments = folded(commentsText).toLowerCase();
+		const decidedAt = comments.indexOf("decided without asking");
+		const matchingComment = decidedAt >= 0 && comments.indexOf(decidedPromiseInTheFixtures, decidedAt) >= 0;
+		const marked = spec.includes("manager's own");
+
+		if (!matchingComment || !marked) {
+			reasons.push(`unasked promise: "${decidedPromiseInTheFixtures}"`);
+		}
 	}
 
 	if (reasons.length === 0) {

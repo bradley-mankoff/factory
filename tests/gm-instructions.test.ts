@@ -541,6 +541,7 @@ void test("when a spec-review Ask arrives and Spec approval is granted, the GM s
   assert.match(mayDo, /the `subagent` tool with the `spec-checker` agent/, "the fresh sub-agent is the spec-checker agent, sent with pi's subagent tool");
   assert.match(mayDo, /give it the project folder and the Epic/s, "the GM gives the checker the project folder and the Epic");
   assert.match(mayDo, /it reads the Epic's Spec and the grilling rounds and the person's answers recorded on the Epic/, "the checker reads the Spec and the recorded grilling rounds and answers on the Epic");
+  assert.match(mayDo, /and the "Decided without asking" comments there/, "the checker also reads the Decided without asking comments recorded on the Epic");
   assert.match(mayDo, /long reading stays out of your own conversation/, "the long reading stays out of the GM's own conversation");
   assert.match(mayDo, /returns `pass`, or `fail` naming each recorded answer missing from the Spec and each promise the person was not asked about/, "the checker returns pass, or fail naming each missing answer and each unasked promise");
   assert.match(mayDo, /it decides nothing/, "the checker decides nothing: the GM decides from its verdict");

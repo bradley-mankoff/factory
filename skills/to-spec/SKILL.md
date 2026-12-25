@@ -60,6 +60,7 @@ The decisions made, which can include:
 
 - the modules that will be built or changed, and the interfaces of those that change;
 - technical clarifications from the Human;
+- the decisions grilling made without asking the Human, each marked as the Manager's own with its reason, so the Human can read or overturn it;
 - architectural decisions, schema changes and API contracts;
 - specific interactions.
 
