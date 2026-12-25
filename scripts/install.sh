@@ -1316,8 +1316,9 @@ WRAPPER
 	# model-roles block that warns at a Manager's start and refuses its prompts while
 	# a Factory role has no model (fac-as77.29.3), the Ask reminder that sends a
 	# Manager back to put a question-only ending in as an Ask (fac-mre8.36), and the
-	# generic tool-result cap that stores a text tool result over 4KB whole and shows
-	# a preview inside 4KB (fac-as77.130.1, fac-as77.130.2), and the placeholder tool
+	# generic tool-result cap that lets a file or diff an agent opens pass whole to
+	# pi's own 50KB limit, stores any other text tool result over 16KB whole and shows
+	# a preview inside 16KB (fac-as77.130.1, fac-as77.130.2, fac-as77.154.1), and the placeholder tool
 	# declaration a tool-less muse-sdk Ember request carries, direct or routed through
 	# a Chain to Ember, so the Muse host serves it under contributor mode
 	# (fac-as77.132.4, fac-as77.132.6), and the resume report that tells herdr which
@@ -1483,11 +1484,12 @@ WRAPPER
 	# every run; it lives beside activity.ts in this repo because install's Run folder is
 	# the only place it loads -- a Manager's session never runs Flow checks.
 	cp "$src/project-manager/flow-check-heartbeat.ts" "$pi_dir/extensions/flow-check-heartbeat.ts"
-	# The generic tool-result cap (fac-as77.130.1, fac-as77.130.2): a text tool result
-	# over 4KB is stored whole in scratch space and shown as a preview inside 4KB, in
-	# every Run node as in a Manager's session. A real file like the recorder above,
-	# linked into the Managers' folder and copied here, so install replaces it on
-	# every run and no Profile key names it.
+	# The generic tool-result cap (fac-as77.130.1, fac-as77.130.2, fac-as77.154.1): a file
+	# or diff an agent opens passes whole to pi's own 50KB limit, and any other text
+	# tool result over 16KB is stored whole in scratch space and shown as a preview
+	# inside 16KB, in every Run node as in a Manager's session. A real file like the
+	# recorder above, linked into the Managers' folder and copied here, so install
+	# replaces it on every run and no Profile key names it.
 	cp "$src/project-manager/tool-result-cap.ts" "$pi_dir/extensions/tool-result-cap.ts"
 	# The placeholder tool declaration for a tool-less muse-sdk Ember request, direct
 	# or routed through a Chain to Ember (fac-as77.132.4, fac-as77.132.6): a real file

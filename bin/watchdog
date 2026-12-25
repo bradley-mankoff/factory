@@ -391,6 +391,11 @@ RUN_TRANSCRIPT_STALE_SECONDS = 60 * 60
 RUN_ENDED_NOTICE_WAIT_SECONDS = 10 * 60
 RUN_ENDED_LOOKBACK_SECONDS = 24 * 60 * 60
 RUN_IN_FLIGHT_STATUSES = {"running", "paused", "pending"}
+# How long one pass's single lookup of open Asks may run: longer than `factory asks`'
+# own whole-command limit over every project, so the command's limit ends a slow
+# lookup first and this one only stops a command that never answers at all
+# (fac-as77.141). FACTORY_WATCHDOG_ASKS_TIMEOUT_SECONDS names other seconds for tests.
+ASK_LOOKUP_TIMEOUT_SECONDS = 330
 USAGE = "usage: watchdog"
 FAULT_LOG = os.path.join(STAMP_DIR, "faults.jsonl")
 # Every fault kind the watchdog records, as (its sentence, whether it needs a change to
@@ -751,15 +756,43 @@ _OPEN_ASKS_UNREAD = object()
 _open_asks_cache = _OPEN_ASKS_UNREAD
 
 
+def _ask_lookup_timeout_seconds():
+    """The seconds one Asks lookup may run, as an environment-named override or the stated limit."""
+    try:
+        value = float(os.environ.get("FACTORY_WATCHDOG_ASKS_TIMEOUT_SECONDS", ""))
+    except ValueError:
+        return ASK_LOOKUP_TIMEOUT_SECONDS
+    return value if 0 < value < float("inf") else ASK_LOOKUP_TIMEOUT_SECONDS
+
+
 def open_asks():
-    """Every open Ask on the Mac as factory asks --open --json lists it, read once a pass, or None when that command cannot answer. A failed read is cached too, so a pass that cannot read Asks does not ask again for every pane."""
+    """Every open Ask on the Mac as factory asks --open --json lists it, read once a pass, or None when that command cannot answer. A failed read is cached too, so a pass that cannot read Asks does not ask again for every pane. A read that exits nonzero — its list incomplete, however much of it printed — or that runs past its limit is None, never the partial list: every rule that reads it then leaves its pane or Run alone, logged (fac-as77.141)."""
     global _open_asks_cache
     if _open_asks_cache is _OPEN_ASKS_UNREAD:
         try:
-            done = subprocess.run(
-                [os.path.join(BIN, "factory"), "asks", "--open", "--json"], capture_output=True, text=True
+            command = subprocess.Popen(
+                [os.path.join(BIN, "factory"), "asks", "--open", "--json"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
-            listed = json.loads(done.stdout) if done.returncode == 0 else None
+            try:
+                stdout, _stderr = command.communicate(timeout=_ask_lookup_timeout_seconds())
+                listed = json.loads(stdout) if command.returncode == 0 else None
+            except subprocess.TimeoutExpired:
+                # Stopped at the limit: SIGTERM first, so the command's own handler
+                # ends the bd read it has running and leaves none queued behind it;
+                # SIGKILL only after 3 seconds more, for a command that will not stop
+                # (fac-as77.141). subprocess.run's timeout would SIGKILL at once, which
+                # no handler can catch, orphaning that read.
+                listed = None
+                command.terminate()
+                try:
+                    command.communicate(timeout=3)
+                except subprocess.TimeoutExpired:
+                    command.kill()
+                    try:
+                        command.communicate(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        pass
         except (OSError, ValueError):
             listed = None
         _open_asks_cache = listed if isinstance(listed, list) else None

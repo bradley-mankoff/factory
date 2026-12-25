@@ -90,7 +90,9 @@ void test("questions reach the Human directly from the Owner, EM and PM that ask
 	assert.match(diagram, /EM\s*-->\|"Epic ready to land, Epic wrong or a question or clash, or Run ended without landing"\| EO/, "the diagram shows an EM telling its Epic Owner when its Epic is ready to land, when its Epic is wrong or leaves a question or clash, or when a Run ended without landing");
 	assert.doesNotMatch(diagram, /questions up/, "the diagram draws no questions travelling up a tier");
 	assert.match(readme, /live page shows every open question/, "the prose says the live page shows every open question");
-	assert.match(readme, /GM hears of each new question as a one-line event/, "the prose says the GM hears of a new question as an event");
+	assert.match(readme, /GM is not woken for each new question/, "the prose says the GM is not woken for each new question by default (fac-as77.125.6)");
+	assert.match(readme, /waits quietly in its kept store for the one catch-up report/, "the prose says a new question's line waits in the kept store for the catch-up report");
+	assert.doesNotMatch(readme, /GM hears of each new question as a one-line event/, "the prose no longer wakes the GM for each new question");
 	assert.doesNotMatch(readme, /keeps only conversation/, "the prose no longer keeps the GM to conversation only");
 	assert.doesNotMatch(readme, /GM gathers every open question/i, "the prose no longer says the GM gathers every open question");
 	assert.doesNotMatch(readme, /Talk to the GM to see everything that waits on you/i, "the opening no longer sends the person to the GM for everything that waits");
