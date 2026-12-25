@@ -1314,7 +1314,7 @@ void test("the Spec checker reads the Spec and the recorded rounds and answers f
 	assert.match(flat, /the task names the project folder and the Epic/i, "the task names the project folder and the Epic");
 	assert.match(flat, /`bd show <epic>`/, "the checker reads the Spec as the Epic's description with bd show");
 	assert.match(flat, /`bd comments <epic>`/, "the checker reads the grilling rounds and answers recorded on the Epic with bd comments");
-	assert.match(flat, /read only the grilling rounds and the person's answer comments/i, "the checker reads only the grilling rounds and the person's answer comments on the Epic");
+	assert.match(flat, /read only the grilling rounds, the person's answer comments and the "Decided without asking" comments/i, "the checker reads the grilling rounds, the person's answer comments and the Decided without asking comments on the Epic, and nothing else");
 	assert.match(flat, /ignore every other comment on the Epic, such as a comment carrying an earlier failed check's reasons, and take no round or answer from it/i, "the checker ignores other Epic comments, such as the GM's earlier failed-check reasons, and takes no round or answer from them");
 	assert.match(flat, /read no other Epic, project or file/i, "the checker reads no other Epic, project or file");
 });
@@ -1324,6 +1324,8 @@ void test("the Spec checker returns pass only when every answer is in the Spec a
 	const flat = checker.replaceAll(/\s+/g, " ");
 	assert.match(flat, /begin your final message with `pass` or `fail`/, "the verdict opens the final message");
 	assert.match(flat, /`pass` only when every recorded answer is reflected in the Spec and the Spec promises nothing the person was not asked about/, "pass requires every answer reflected and no unasked promise");
+	assert.match(flat, /a Spec line matching it has a basis and is not an unasked promise/, "a Spec line matching a Decided without asking comment is not an unasked promise");
+	assert.match(flat, /marked as the Manager's own/, "the accepted Spec line is marked as the Manager's own");
 	assert.match(flat, /missing answer:/, "each fail reason names a missing answer as such");
 	assert.match(flat, /unasked promise:/, "each fail reason names an unasked promise as such");
 	assert.match(flat, /where you cannot tell/i, "a case the checker cannot tell fails for the person to decide");
@@ -1391,6 +1393,18 @@ const specKeepingEveryAnswer = "## Spec\nThe digest goes out at 7am. The plain l
 /** A fixture Spec that drops the 7am answer and promises a read-aloud button nobody was asked about. */
 const specDroppingTheSevenAmAnswer =
 	"## Spec\nThe digest goes out in the morning. The plain list ships first. It also includes a read-aloud button that reads the digest aloud.";
+
+/** A "Decided without asking" comment recording that the digest carries a short audio summary. */
+const decidedWithoutAskingComment =
+	"Decided without asking, Round 1:\n- Audio summary: the digest carries a short audio summary, because it costs little to add.";
+
+/** A fixture Spec that keeps every recorded answer and lists the decided line under Implementation Decisions as the Manager's own. */
+const specWithMarkedDecidedLine =
+	"## Spec\nThe digest goes out at 7am. The plain list ships first.\n\n## Implementation Decisions (Manager's own)\n- The digest carries a short audio summary.";
+
+/** The same decided line in the Spec body, with no Manager's-own marking anywhere in the Spec. */
+const specWithUnmarkedDecidedLine =
+	"## Spec\nThe digest goes out at 7am. The plain list ships first. The digest carries a short audio summary.";
 
 /** How many comments `bd comments` prints for an Epic: one header line per comment. */
 const commentCount = (repo: string, id: string): number =>
@@ -1568,6 +1582,23 @@ void test("a revised Spec that keeps every answer passes a re-check that ignores
 	assert.equal(commentCount(repo, id), comments, "the checker wrote no comment on the fixture Epic");
 });
 
+void test('a Spec line marked as the Manager\'s own that matches a "Decided without asking" comment passes the Spec check run through pi', () => {
+	const { repo, id, comments } = fixtureEpic(specWithMarkedDecidedLine, [decidedWithoutAskingComment]);
+	const { output } = runOfflineSpecChecker(repo, id);
+
+	assert.equal(verdictWord(output), "pass", "the Spec check passes a marked Spec line that matches a Decided without asking comment");
+	assert.equal(commentCount(repo, id), comments, "the checker wrote no comment on the fixture Epic");
+});
+
+void test('the same marked Spec line fails the Spec check run through pi without a matching "Decided without asking" comment, naming it as an unasked promise', () => {
+	const { repo, id, comments } = fixtureEpic(specWithMarkedDecidedLine);
+	const { output } = runOfflineSpecChecker(repo, id);
+
+	assert.equal(verdictWord(output), "fail", "the Spec check fails a marked Spec line with no matching Decided without asking comment");
+	assert.match(output, /unasked promise:.*short audio summary/, "the fail names the audio summary as an unasked promise, because no Decided without asking comment backs the marked line");
+	assert.equal(commentCount(repo, id), comments, "the checker wrote no comment on the fixture Epic");
+});
+
 /** The live Spec checker tests run only when the caller asks for a real model; scripts/check never calls one. */
 const liveSpecCheckerOnly = {
 	skip: process.env.FACTORY_SPEC_CHECKER_LIVE
@@ -1607,6 +1638,44 @@ void test(
 
 		assert.equal(verdictWord(revisedOutput), "pass", "the real model passes the revised Spec, ignoring the GM's earlier failed-check comment");
 		assert.equal(commentCount(revised.repo, revised.id), revised.comments, "the real checker wrote no comment on the revised fixture Epic");
+	},
+);
+
+void test(
+	'live (opt-in): the real spec-review model passes a Spec line marked as the Manager\'s own that matches a "Decided without asking" comment',
+	liveSpecCheckerOnly,
+	() => {
+		const decided = fixtureEpic(specWithMarkedDecidedLine, [decidedWithoutAskingComment]);
+		const decidedOutput = runLiveSpecChecker(decided.repo, decided.id);
+
+		assert.equal(verdictWord(decidedOutput), "pass", "the real model passes a marked Spec line that matches a Decided without asking comment");
+		assert.equal(commentCount(decided.repo, decided.id), decided.comments, "the real checker wrote no comment on the decided fixture Epic");
+	},
+);
+
+void test(
+	'live (opt-in): the real spec-review model fails a marked Spec line with no "Decided without asking" comment, naming it as an unasked promise',
+	liveSpecCheckerOnly,
+	() => {
+		const marked = fixtureEpic(specWithMarkedDecidedLine);
+		const markedOutput = runLiveSpecChecker(marked.repo, marked.id);
+
+		assert.equal(verdictWord(markedOutput), "fail", "the real model fails a marked Spec line with no matching Decided without asking comment");
+		assert.match(markedOutput, /unasked promise:.*short audio summary/is, "the real model's fail names the audio summary as an unasked promise");
+		assert.equal(commentCount(marked.repo, marked.id), marked.comments, "the real checker wrote no comment on the marked fixture Epic");
+	},
+);
+
+void test(
+	'live (opt-in): the real spec-review model fails an unmarked Spec line with a "Decided without asking" comment, naming it as an unasked promise',
+	liveSpecCheckerOnly,
+	() => {
+		const unmarked = fixtureEpic(specWithUnmarkedDecidedLine, [decidedWithoutAskingComment]);
+		const unmarkedOutput = runLiveSpecChecker(unmarked.repo, unmarked.id);
+
+		assert.equal(verdictWord(unmarkedOutput), "fail", "the real model fails an unmarked Spec line even though a Decided without asking comment matches it");
+		assert.match(unmarkedOutput, /unasked promise:.*short audio summary/is, "the real model's fail names the unmarked audio summary as an unasked promise");
+		assert.equal(commentCount(unmarked.repo, unmarked.id), unmarked.comments, "the real checker wrote no comment on the unmarked fixture Epic");
 	},
 );
 

@@ -3,9 +3,9 @@
  * tests/fixtures/grilling-check-provider.ts, so scripts/check proves the check's verdict
  * rule offline and no live model is called by the full check. The stub serves both roles
  * the check calls: drafting Round 1 for each recorded Idea with the grilling skill at
- * main and with the working tree's skill, and grading each question from its text alone.
- * Runs against a fixed old-skill text (never main's own, so landing the change cannot
- * turn them red) prove the three verdicts: the changed skill passes where the old one
+ * the fixed old commit and with the working tree's skill, and grading each question
+ * from its text alone. Runs against a fixed old-skill text (never main's own, so landing
+ * the change cannot turn them red) prove the three verdicts: the changed skill passes where the old one
  * does not; a changed-skill question graded not answerable fails the check; and no
  * old-skill question graded not answerable fails the check. Further runs prove a
  * grader's markdown-wrapped and "**Q1:**"-labelled verdicts are read with their reasons
@@ -141,8 +141,8 @@ const someUnanswerable = (evidence: Evidence, skill: string): boolean =>
 /**
  * The old skill every verdict run proves against, fixed in this test: frontmatter and
  * one plain instruction, with no "What a question may ask" section, as the skill at
- * main stood before the change this check proves. A fixed text, never main's own,
- * because once the change lands main carries the section and a run reading main would
+ * the fixed old commit stood before the change this check proves. A fixed text, never main's
+ * own, because once the change lands main carries the section and a run reading main would
  * draft the new round for both skills and fail every later full check.
  */
 const oldSkillWithoutSection = "---\nname: grilling\n---\n\nAsk each frontier question with a recommendation.\n";
@@ -209,7 +209,7 @@ const runCheck = (scenario: string, overrides: RunOverrides = {}) => {
 	return { status: result.status, stdout: result.stdout, stderr: result.stderr, evidence, requests, modelCalled: existsSync(logPath) };
 };
 
-void test("the grilling check passes when every changed-skill question is answerable and at least one at-main question is not", () => {
+void test("the grilling check passes when every changed-skill question is answerable and at least one fixed-old-commit question is not", () => {
 	const run = runCheck("pass");
 
 	assert.equal(run.status, 0, `the check passes\n${run.stderr}\n${run.stdout}`);
@@ -224,7 +224,7 @@ void test("the grilling check passes when every changed-skill question is answer
 	assert.ok(questionCount(run.evidence, "oldSkill") > 0, "the old skill drafted questions");
 	assert.ok(questionCount(run.evidence, "newSkill") > 0, "the changed skill drafted questions");
 	assert.equal(allAnswerable(run.evidence, "newSkill"), true, "every changed-skill question is graded answerable, with a reason");
-	assert.equal(someUnanswerable(run.evidence, "oldSkill"), true, "at least one at-main question is graded not answerable");
+	assert.equal(someUnanswerable(run.evidence, "oldSkill"), true, "at least one fixed-old-commit question is graded not answerable");
 	assert.equal(run.evidence.draftModel, "grilling-check-test/stub", "the evidence names the drafting model the check ran on");
 	assert.equal(run.evidence.graderModel, "grilling-check-test/stub", "the evidence names the grader model the check ran on");
 	assert.match(String(run.evidence.oldSkillRef), /SKILL\.md$/, "the evidence names where the old skill came from");
@@ -247,14 +247,14 @@ void test("the grilling check fails when a changed-skill question is graded not 
 	assert.match(run.stdout + run.stderr, /not answerable/, "the failing run names the unanswerable changed-skill question");
 });
 
-void test("the grilling check fails when no at-main question is graded not answerable", () => {
+void test("the grilling check fails when no fixed-old-commit question is graded not answerable", () => {
 	const run = runCheck("fail-old-all");
 
-	assert.notEqual(run.status, 0, "the check fails when every at-main question is answerable too");
+	assert.notEqual(run.status, 0, "the check fails when every fixed-old-commit question is answerable too");
 	assert.ok(run.evidence, "the failing run still writes its evidence file");
 	assert.equal(run.evidence.verdict, "fail");
-	assert.equal(allAnswerable(run.evidence, "oldSkill"), true, "no at-main question is graded not answerable in this run");
-	assert.match(run.stdout + run.stderr, /at main/, "the failing run names that the skill at main did not fail");
+	assert.equal(allAnswerable(run.evidence, "oldSkill"), true, "no fixed-old-commit question is graded not answerable in this run");
+	assert.match(run.stdout + run.stderr, /aa501f41/, "the failing run names that the skill at the fixed old commit did not fail");
 });
 
 void test("the grilling check grades only each question's text: the grader is sent no skill body and no glossary", () => {
@@ -452,6 +452,21 @@ void test("the check is outside the full check and not installed: scripts/check 
 	const install = readFileSync(join(root, "scripts", "install.sh"), "utf8");
 
 	assert.doesNotMatch(install, /grilling-check/, "install never copies or links the grilling check");
+});
+
+void test("the grilling check reads its old skill from the fixed commit aa501f41, not from main", () => {
+	const script = readFileSync(check, "utf8");
+
+	assert.match(script, /aa501f4116b691357c6cef07cb79547ef2a238fd/, "the check names the fixed old commit aa501f41 in full");
+	assert.match(script, /show", f"\{OLD_SKILL_COMMIT\}:skills\/grilling\/SKILL\.md"/, "the check reads the old skill from that fixed commit with git show");
+	assert.doesNotMatch(script, /show", "main:skills\/grilling\/SKILL\.md"/, "the check never reads the old skill from main");
+});
+
+void test("workflows/factory/README.md says a maintainer and any Run that changes the grilling skill run the check", () => {
+	const readme = readFileSync(join(root, "workflows", "factory", "README.md"), "utf8");
+
+	assert.match(readme, /a Factory maintainer runs `scripts\/grilling-check`/, "a Factory maintainer runs the check when the grilling skill changes");
+	assert.match(readme, /any Run that changes the grilling skill runs it/, "any Run that changes the grilling skill runs the check too");
 });
 
 void test("the grilling check reaches a model that only an installed pi extension provides, as chain/pm and chain/spec-review are", () => {

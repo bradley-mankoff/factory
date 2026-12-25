@@ -89,7 +89,7 @@ changed-files failure and the reviews run on the work as committed (fac-as77.103
 
 ## Maintainer checks
 
-When `skills/grilling/SKILL.md` changes, a Factory maintainer runs `scripts/grilling-check` from the Factory repo (it is not installed) before landing the change. It calls real models, so the full check never runs it; the script's opening comment says what it proves (fac-as77.94.2).
+When `skills/grilling/SKILL.md` changes, a Factory maintainer runs `scripts/grilling-check` from the Factory repo (it is not installed) before landing the change, and any Run that changes the grilling skill runs it too. It calls real models, so the full check never runs it; the script's opening comment says what it proves (fac-as77.94.2).
 
 ## Checks
 

@@ -193,6 +193,34 @@ void test("the grilling skill asks only what changes something the Human would n
 	assert.match(section, /keep your recommendation/, "the recommendation stays on every question");
 });
 
+void test("the grilling skill explains a Factory term by what it does for the Human or leaves it out, Bead ids and Notice included", () => {
+	const section = grillingQuestionSection();
+	assert.ok(section, "the grilling skill has a section on what a question may ask");
+	assert.match(section, /A Factory term in a question the Human sees is explained by what it does for the Human, in the same sentence, or left out/, "a Factory term is explained by what it does for the Human or left out");
+	assert.match(section, /Bead ids, which never appear bare: leave the id out altogether/, "a Bead id is left out altogether, never carried bare");
+	assert.match(section, /say what that piece of work does for the Human instead/, "other work is named by what it does for the Human instead of by its id");
+	assert.match(section, /words such as Notice, Epic, Run and landing/, "words such as Notice are covered by the term rule");
+});
+
+void test("the grilling skill gives every choice, waiting included, its own delay, cost or risk", () => {
+	const section = grillingQuestionSection();
+	assert.ok(section, "the grilling skill has a section on what a question may ask");
+	assert.match(section, /Every choice carries its own delay, cost or risk, waiting and doing nothing included/, "every choice, waiting included, gives its own delay, cost or risk");
+	assert.match(section, /what the Human gets under it, and its own delay, cost or risk/, "each choice states what the Human gets and its own delay, cost or risk");
+});
+
+void test("the grilling skill asks one decision in each question", () => {
+	const section = grillingQuestionSection();
+	assert.ok(section, "the grilling skill has a section on what a question may ask");
+	assert.match(section, /Ask one decision in each question/, "one question asks one decision");
+});
+
+void test("the grilling skill does not offer a choice named only by its mechanism or internal gain", () => {
+	const section = grillingQuestionSection();
+	assert.ok(section, "the grilling skill has a section on what a question may ask");
+	assert.match(section, /A choice named only by its mechanism or its internal gain gives the Human nothing to weigh/, "a choice named only by mechanism or internal gain is not put to the Human as it stands");
+});
+
 void test("the grilling skill carries the guarded-push question as the Manager's to decide, not ask", () => {
 	const section = grillingQuestionSection();
 	assert.ok(section, "the grilling skill has a section on what a question may ask");

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Proves with real models that the changed grilling skill writes questions a person who
-does not know the code can answer, where the skill at main does not (fac-as77.94.2).
+does not know the code can answer, where the skill at the fixed old commit aa501f41
+does not (fac-as77.94.2).
 
 Run it whenever the grilling skill changes. It is a maintainer's check, not part of the
 full check (scripts/check calls no live model), and install never copies it, so it counts
@@ -10,25 +11,28 @@ It drafts Round 1 for each of the three recorded Ideas whose original rounds the
 could not answer (fac-as77.23, fac-as77.48, fac-as77.92; each fixture in
 tests/fixtures/grilling-check/ holds the Idea's first recorded text, from the first
 entry in its Bead's history, and the facts its original Round 1 had), once
-with the grilling skill at main and once with the working tree's skill,
+with the grilling skill at the fixed old commit aa501f41 and once with the working
+tree's skill,
 each on the pm Chain's model (chain/pm). A separate grader on the spec-review Chain's
 model (chain/spec-review) then gets only each question's text, told the reader does not
 know the code, and marks it answerable from consequences alone or not, with a reason.
 The check passes only when every question from the working tree's skill is answerable
-and at least one from the skill at main is not. Both rounds and every grade go to one
+and at least one from the skill at the fixed old commit aa501f41 is not. Both rounds and
+every grade go to one
 evidence file (JSON by default at .grilling-check/evidence.json; --evidence <path>).
 
 Models are named by environment so a test can stand in a stub provider at the same seam
 without editing this script: GRILLING_CHECK_DRAFT_MODEL and GRILLING_CHECK_GRADER_MODEL
 (the real Chains by default), GRILLING_CHECK_EXTENSION (an extra pi extension to load,
-unset live), GRILLING_CHECK_OLD_SKILL (a file holding the old skill instead of main's,
+unset live), GRILLING_CHECK_OLD_SKILL (a file holding the old skill instead of the fixed old commit's,
 for a test), and GRILLING_CHECK_PI (the pi to run). Pi runs with its extensions
 loaded, so the pi-chains extension behind chain/pm and chain/spec-review is
 present; before drafting, the check lists each named model through pi and fails
 before asking anything when a model resolves to nothing. A run needs pi on PATH (or
 GRILLING_CHECK_PI) and, live, a Mac whose Chains name both roles; a missing pi, an
 evidence path that cannot be written (checked before anything is drafted), an
-unreadable skill at main or in the working tree, an unresolvable model, or a model
+unreadable skill at the fixed old commit or in the working tree, an unresolvable model,
+or a model
 that answers no question fails the check with one plain sentence and still writes
 what evidence it has, each round saved as soon as it is drafted, before it is graded
 or its questions are tested.
@@ -48,6 +52,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_DIR = ROOT / "tests" / "fixtures" / "grilling-check"
 IDEA_IDS = ("fac-as77.23", "fac-as77.48", "fac-as77.92")
+# The old skill is fixed at this commit (main before fac-as77.94 changed it), never main's
+# own: once a changed skill lands, comparing against main would fail later good edits.
+OLD_SKILL_COMMIT = "aa501f4116b691357c6cef07cb79547ef2a238fd"
 DRAFT_MODEL = os.environ.get("GRILLING_CHECK_DRAFT_MODEL") or "chain/pm"
 GRADER_MODEL = os.environ.get("GRILLING_CHECK_GRADER_MODEL") or "chain/spec-review"
 
@@ -72,7 +79,7 @@ def load_ideas():
 
 
 def old_skill_text():
-    """The grilling skill at main, or from GRILLING_CHECK_OLD_SKILL when a test names one."""
+    """The grilling skill at the fixed old commit, or from GRILLING_CHECK_OLD_SKILL when a test names one."""
     named = os.environ.get("GRILLING_CHECK_OLD_SKILL")
     if named:
         try:
@@ -80,12 +87,12 @@ def old_skill_text():
         except OSError as error:
             raise SystemExit(fail(f"the old grilling skill named by GRILLING_CHECK_OLD_SKILL ({named}) cannot be read ({error}); nothing was drafted")) from error
     result = subprocess.run(
-        ["git", "-C", str(ROOT), "show", "main:skills/grilling/SKILL.md"],
+        ["git", "-C", str(ROOT), "show", f"{OLD_SKILL_COMMIT}:skills/grilling/SKILL.md"],
         capture_output=True, text=True,
     )
     if result.returncode != 0:
-        raise SystemExit(fail("the grilling skill at main cannot be read with git show main:skills/grilling/SKILL.md; nothing was drafted"))
-    return result.stdout, "main"
+        raise SystemExit(fail(f"the grilling skill at the fixed old commit aa501f41 cannot be read with git show {OLD_SKILL_COMMIT}:skills/grilling/SKILL.md; nothing was drafted"))
+    return result.stdout, OLD_SKILL_COMMIT
 
 
 def new_skill_text():
@@ -297,7 +304,7 @@ def main(argv):
         "verdict": "fail",
         "draftModel": DRAFT_MODEL,
         "graderModel": GRADER_MODEL,
-        "oldSkillRef": os.environ.get("GRILLING_CHECK_OLD_SKILL") or "main",
+        "oldSkillRef": os.environ.get("GRILLING_CHECK_OLD_SKILL") or OLD_SKILL_COMMIT,
         "ideas": [],
     }
 
@@ -367,7 +374,7 @@ def main(argv):
         )
     if not unanswerable_old:
         return fail(
-            "no question from the grilling skill at main is unanswerable, so the check "
+            "no question from the grilling skill at the fixed old commit aa501f41 is unanswerable, so the check "
             f"cannot show the change helps; evidence at {evidence_path}"
         )
 
@@ -378,7 +385,7 @@ def main(argv):
         return fail(f"the evidence file at {evidence_path} cannot be written ({error})")
     print(
         f"grilling-check: pass — every question from the working tree's grilling skill "
-        f"is answerable and {len(unanswerable_old)} from the skill at main is not; "
+        f"is answerable and {len(unanswerable_old)} from the skill at the fixed old commit aa501f41 is not; "
         f"evidence at {evidence_path}"
     )
     return 0
