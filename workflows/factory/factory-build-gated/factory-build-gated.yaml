@@ -1,7 +1,8 @@
 name: factory-build-gated
 description: >-
   factory-build with a Human gate: one pass of work, checks, a spec review that only
-  reads, a standards review that fixes what it finds, the checks again, and the landing
+  reads, a standards review that fixes what it finds and corrects the spec review's
+  document findings, the checks again, and the landing
   held before the base branch moves; then a demo video, and the Run waits for the
   Human's taste-and-fit answer before it lands. A withheld review ends the Run with its
   findings on the Bead. Start it with "<pane> · <bead id>". Needs FACTORY_CHECK and
@@ -150,13 +151,35 @@ nodes:
       properties:
         approved: {type: boolean}
         feedback: {type: string}
-      required: [approved, feedback]
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, document, note]}
+              needs_manager: {type: boolean}
+              text: {type: string}
+            required: [class, needs_manager, text]
+      required: [approved, feedback, findings]
+
+  # The spec review's document findings, turned into readable lines by bin/review-findings
+  # for the standards review's prompt below: that review corrects every one, even in a file
+  # the diff does not touch (fac-as77.47.1). Archon shell-quotes a node's output into a bash
+  # node, so assigning it directly holds the findings themselves, backticks and dollar signs
+  # included, as the feedback below is assigned the same way.
+  - id: document-findings
+    depends_on: [spec]
+    when: "$spec.output.approved == true"
+    bash: |
+      findings=$spec.output.findings
+      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
 
   # The standards review fixes what it finds inside the diff and commits it, so a small
-  # issue never costs another Run (the Human, 2026-11-06). It withholds only for a defect
-  # it cannot fix there.
+  # issue never costs another Run (the Human, 2026-11-06), and corrects every document
+  # finding the spec review handed it, even in a file the diff does not touch. It withholds
+  # only for a defect it cannot fix there, or a document finding it cannot correct.
   - id: standards
-    depends_on: [spec, code-map]
+    depends_on: [spec, code-map, document-findings]
     when: "$spec.output.approved == true"
     context: fresh
     model: ["@standards-review", large]
@@ -171,6 +194,12 @@ nodes:
       so instead; judge from the diff alone then.
 
       $code-map.output
+
+      The spec review's document findings are below, each with its file and line; when
+      there are none, the lines below that heading are empty. Correct every one, even in a
+      file the diff does not touch, and withhold approval if you cannot correct one:
+
+      $document-findings.output
 
       $bead.output
 
@@ -205,17 +234,20 @@ nodes:
   # note `withheld` names the review for bin/finish, which reports a review's stop as a
   # withheld review rather than a node that failed (fac-8yb). The note is written only after
   # the comment lands, since the Notice points at those findings on the Bead.
-  # The feedback is quoted into a heredoc so its backticks and dollar signs stay text.
+  # Archon shell-quotes a node's output into a bash node, so assigning the feedback and the
+  # findings directly holds them themselves, backticks, dollar signs and quotes included;
+  # bin/review-findings turns the findings JSON into readable lines, so the comment holds
+  # the verdict and every finding with its class and needs_manager value.
   - id: spec-withheld
     depends_on: [spec]
     when: "$spec.output.approved == false"
     bash: |
-      feedback=$(cat <<'FEEDBACK'
-      $spec.output.feedback
-      FEEDBACK
-      )
+      feedback=$spec.output.feedback
+      findings=$spec.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
       bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
       $feedback
+      $lines
       The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
@@ -223,10 +255,7 @@ nodes:
     depends_on: [standards]
     when: "$standards.output.approved == false"
     bash: |
-      feedback=$(cat <<'FEEDBACK'
-      $standards.output.feedback
-      FEEDBACK
-      )
+      feedback=$standards.output.feedback
       bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Standards review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
       $feedback
       The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?

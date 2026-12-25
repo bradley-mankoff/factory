@@ -74,7 +74,9 @@ pi's; Flows `flows/task`: `closing-account`.
 ### The spec review agent (`spec`)
 
 Reads the diff and judges only whether it does what the Bead and its Epic's Spec asked, no less and
-no more, and whether anything ends in an error. It changes nothing. Prompt `review_spec`
+no more, and whether anything ends in an error. It withholds only for an unmet criterion, a crash or
+error a person can reach inside the Bead's scope, or a test that does not test what it claims, and
+classes every finding. It changes nothing. Prompt `review_spec`
 (`prompts/review_spec.md`); role `@spec-review`, whose Chain is its own because this review matters
 most; tools: read and bash; no Flows file. Its `output_format` is the review verdict the nodes after
 it read. Every AI node after the first says `context: fresh`: Archon otherwise continues the
@@ -95,19 +97,50 @@ previous AI node's session, and a review inside the work agent's session is not 
       $bead.output
 
       $checks.output
-    output_format: {type: object, properties: {approved: {type: boolean}, feedback: {type: string}}, required: [approved, feedback]}
+    output_format:
+      type: object
+      properties:
+        approved: {type: boolean}
+        feedback: {type: string}
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, document, note]}
+              needs_manager: {type: boolean}
+              text: {type: string}
+            required: [class, needs_manager, text]
+      required: [approved, feedback, findings]
+```
+
+### The document findings (`document-findings`)
+
+Turns the spec review's findings into readable lines through `bin/review-findings`, keeping only the
+`document` findings: a false or incomplete sentence in a document or a comment, each with its file and
+line. The standards review's prompt splices its output in as `$document-findings.output`, and corrects
+every line, even in a file the diff does not touch (`fac-as77.47.1`).
+
+```yaml
+  - id: document-findings
+    depends_on: [spec]
+    when: "$spec.output.approved == true"
+    bash: |
+      findings=$spec.output.findings
+      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
 ```
 
 ### The standards review agent (`standards`)
 
 Judges whether the change follows the repo's coding standards and avoids a baseline of code smells,
-fixing inside the diff what it finds and committing; it withholds only for a defect it cannot fix
-there. Prompt `review_standards` (`prompts/review_standards.md`); role `@standards-review` (its own
+fixing inside the diff what it finds and committing, and correcting every document finding the spec
+review handed it, even in a file the diff does not touch; it withholds only for a defect it cannot fix
+there or a document finding it cannot correct. Prompt `review_standards` (`prompts/review_standards.md`); role `@standards-review` (its own
 Chain, `chain/standards-review`); tools: all of pi's; no Flows file; the same verdict.
 
 ```yaml
   - id: standards
-    depends_on: [spec]
+    depends_on: [spec, document-findings]
     when: "$spec.output.approved == true"
     context: fresh
     model: ["@standards-review", large]
@@ -116,6 +149,12 @@ Chain, `chain/standards-review`); tools: all of pi's; no Flows file; the same ve
       $prompts.output.review_standards
 
       The diff is `git diff $BASE_BRANCH...HEAD`; the commits are `git log --oneline $BASE_BRANCH..HEAD`.
+
+      The spec review's document findings are below, each with its file and line; when
+      there are none, the lines below that heading are empty. Correct every one, even in a
+      file the diff does not touch, and withhold approval if you cannot correct one:
+
+      $document-findings.output
 
       $bead.output
     output_format: {type: object, properties: {approved: {type: boolean}, feedback: {type: string}}, required: [approved, feedback]}
@@ -432,7 +471,8 @@ reaches the review, which then judges from the diff alone (`bin/code-map`).
 ### The withheld review (`spec-withheld`, `standards-withheld`)
 
 A withheld review's findings go on the Bead as a comment, so its Epic Owner can decide (its Project Manager when the Epic has no Owner), and the
-landing does not run. Once the comment lands, the node writes a `withheld` note naming the review, and
+landing does not run. A spec review's findings are turned into readable lines by `bin/review-findings`, so the comment holds the verdict and
+every finding with its class and its `needs_manager` value. Once the comment lands, the node writes a `withheld` note naming the review, and
 `bin/finish` turns it into a Notice about a review stop rather than a node that failed.
 
 ```yaml
@@ -440,12 +480,12 @@ landing does not run. Once the comment lands, the node writes a `withheld` note 
     depends_on: [spec]
     when: "$spec.output.approved == false"
     bash: |
-      feedback=$(cat <<'FEEDBACK'
-      $spec.output.feedback
-      FEEDBACK
-      )
+      feedback=$spec.output.feedback
+      findings=$spec.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
       bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
       $feedback
+      $lines
       The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
@@ -453,11 +493,10 @@ landing does not run. Once the comment lands, the node writes a `withheld` note 
     depends_on: [standards]
     when: "$standards.output.approved == false"
     bash: |
-      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "$(cat <<'FEEDBACK'
-      Standards review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
-      $standards.output.feedback
-      FEEDBACK
-      )" || exit $?
+      feedback=$standards.output.feedback
+      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Standards review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
+      $feedback
+      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the standards review" >"$ARTIFACTS_DIR/withheld"
 ```
 
@@ -813,7 +852,7 @@ note, run only when the answer is reject. Without it the notes a rejected Run le
 `bin/land --hold` wrote before the gate, and `bin/finish` would report a landing the gate never
 made. The gated Workflow's notice node adds `rejected` to its `depends_on`, so the note is written
 before `bin/finish` composes the Notice. It splices the gate's text through a quoted heredoc, so the
-Human's backticks and dollar signs stay text, as the withheld reviews do with their feedback.
+Human's backticks and dollar signs stay text.
 
 ```yaml
   - id: rejected

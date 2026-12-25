@@ -5,7 +5,8 @@ git-config: "git-config-guard: no guarded shared git config key changed."
 checks: "CHECKS PASSED"
 work-finished: "work-finished: the work node left no failed checks."
 code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
-spec: {approved: true, feedback: "Does what the Bead asks."}
+spec: {approved: true, feedback: "Does what the Bead asks.", findings: []}
+document-findings: ""
 standards: {approved: true, feedback: "Follows the repo's standards."}
 recheck: "check passed"
 land-hold: "the pull request https://github.com/example/calc/pull/7 into main"

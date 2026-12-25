@@ -496,10 +496,88 @@ void test("the spec review falls back to the Bead's acceptance criteria when the
 	assert.match(line, /not a reason to withhold/);
 });
 
-void test("the spec review judges a seam the change moved or added that the Spec did not decide", () => {
-	const line = lineMatching(buildPrompts.review_spec, /moved or added a seam/);
-	assert.match(line, /the seam the Bead or its Spec names/);
+void test("the spec review treats behaviour nobody asked for and a seam the change moved or added that the Spec did not decide as notes, unless they leave a criterion unmet", () => {
+	const line = lineMatching(buildPrompts.review_spec, /moved or added/);
 	assert.match(line, /Implementation Decisions/);
+	assert.match(line, /note/);
+	assert.match(line, /unless either leaves a criterion unmet/);
+});
+
+void test("the spec review withholds only for an unmet criterion, a reachable crash or error, or a false test, and classes every finding", () => {
+	const flat = buildPrompts.review_spec.replaceAll(/\s+/g, " ");
+	assert.match(flat, /only for these three reasons/, "the prompt names the three withholding reasons as the only ones");
+	assert.match(flat, /a criterion in the Bead or the Spec is unmet/, "the first reason is an unmet criterion");
+	assert.match(flat, /reach a crash, an error page or an unhandled exception/, "the second reason is a crash or error a person can reach");
+	assert.match(flat, /a test does not test what it claims/, "the third reason is a false test");
+
+	for (const klass of ["unmet_criterion", "reachable_error", "false_test", "document", "note"]) {
+		assert.match(flat, new RegExp(`\`${klass}\``), `every finding carries one of the five classes, among them ${klass}`);
+	}
+
+	assert.match(flat, /`approved` false exactly when/, "approved is false exactly when a withholding class is present");
+	assert.doesNotMatch(flat, /Approve only when nothing is missing or wrong/, "the old approve-only-when-nothing-is-wrong sentence is gone");
+	assert.doesNotMatch(flat, /too small for a person to notice/, "unasked behaviour no longer decides by its size");
+});
+
+void test("the spec review withholds on an invented input only when a person or the project's real source can produce it, and says where it would come from", () => {
+	const flat = buildPrompts.review_spec.replaceAll(/\s+/g, " ");
+	assert.match(flat, /can produce that input/, "a made-up input withholds only when someone real can produce it");
+	assert.match(flat, /says where it would come from/, "the finding names the source of the input");
+	assert.match(flat, /When you cannot tell/, "when the review cannot tell, it does not guess");
+	assert.match(flat, /class the finding `note`/, "an input that may not exist is a note for the Epic Owner");
+	assert.match(flat, /bounds .* `reachable_error`/, "the bound applies to crashes and errors too");
+});
+
+void test("for unchanged behaviour the spec review confirms the named check exists, runs in the project's check and would fail if the behaviour changed, and looks for no new inputs", () => {
+	const flat = buildPrompts.review_spec.replaceAll(/\s+/g, " ");
+	assert.match(flat, /For a criterion that asks for unchanged behaviour/, "the rule is stated for unchanged-behaviour criteria");
+	assert.match(flat, /the named check exists, runs in the project's check, and would fail if the behaviour changed/, "the check the criterion names is the confirmation");
+	assert.match(flat, /Look for no new inputs/, "the review invents no new inputs for it");
+});
+
+void test("a wrong descriptive sentence never withholds in the spec review: it is a document finding, while words that are the work are judged as behaviour", () => {
+	const flat = buildPrompts.review_spec.replaceAll(/\s+/g, " ");
+	assert.match(flat, /never withholds by itself, even when a criterion asked for that sentence/, "a wrong sentence withholds by itself never, even when a criterion asked for it");
+	assert.match(flat, /class it `document`/, "the wrong sentence is a document finding for the standards review");
+	assert.match(flat, /Words that are the work/, "the prompt draws the line at words that are the work");
+	assert.match(flat, /are judged as behaviour/, "a prompt, a skill or printed text that is wrong is judged as behaviour");
+});
+
+void test("each spec review finding carries needs_manager and a text holding the whole finding, and feedback is only the verdict", () => {
+	const flat = buildPrompts.review_spec.replaceAll(/\s+/g, " ");
+	assert.match(flat, /`needs_manager` is true when no change to the code can settle the finding/, "needs_manager says when the Bead or the Spec must change first");
+	assert.match(flat, /`text` holds the whole finding/, "the text holds the whole finding");
+	assert.match(flat, /the file and line, and the evidence/, "the text names the file and line and the evidence");
+	assert.match(flat, /`feedback` is the verdict in one or two sentences/, "feedback is the verdict, so nothing is written twice");
+});
+
+void test("both build Workflows require findings in the spec review's result, each finding with a class from the five classes, needs_manager and text", () => {
+	for (const name of buildWorkflows) {
+		const spec = workflowNode(name, "spec");
+		assert.ok(spec, `${name} has a spec node`);
+		assert.match(spec, /findings:\s+type: array/, `${name}'s spec review returns a findings list`);
+		assert.match(spec, /enum: \[unmet_criterion, reachable_error, false_test, document, note\]/, `${name}'s finding class is one of the five classes`);
+		assert.match(spec, /needs_manager: \{type: boolean\}/, `${name}'s findings carry needs_manager`);
+		assert.match(spec, /required: \[class, needs_manager, text\]/, `${name} requires every field of a finding`);
+		assert.match(spec, /required: \[approved, feedback, findings\]/, `${name} requires findings beside approved and feedback`);
+	}
+});
+
+void test("the standards review corrects every document finding even in a file the diff does not touch, the only exception to its file rule, and withholds if it cannot correct one", () => {
+	const flat = buildPrompts.review_standards.replaceAll(/\s+/g, " ");
+	assert.match(flat, /correct every one/, "it corrects each document finding itself");
+	assert.match(flat, /even in a file the diff does not touch/, "a document finding outside the diff is corrected there");
+	assert.match(flat, /only exception/, "document corrections are the only exception to changing only files in the diff");
+	assert.match(flat, /a document finding you cannot correct/, "it withholds when it cannot correct a document finding");
+});
+
+void test("both build Workflows give the standards review node the spec review's document findings in its assembled prompt", () => {
+	for (const name of buildWorkflows) {
+		const standards = workflowNode(name, "standards");
+		assert.ok(standards, `${name} has a standards node`);
+		assert.ok(standards.includes("$document-findings.output"), `${name}'s standards prompt receives the document findings`);
+		assert.match(standards, /depends_on: \[[^\]]*\bdocument-findings\b[^\]]*\]/, `${name}'s standards node waits for the document findings`);
+	}
 });
 
 void test("the spec review owns the seam and the interface the Spec named", () => {

@@ -6,13 +6,26 @@ Never run the project's whole check (`FACTORY_CHECK` or `scripts/check`): read t
 
 The Bead is below. Read its Epic too (`bd show <parent id>`): the Epic's description is the Spec the Bead was cut from. When the Epic's description holds no Spec, or the Bead has no parent, review against the Bead's own acceptance criteria and say in your feedback that the Spec was missing; that is not a reason to withhold. Read the diff and the commits the prompt names, and the files they touch.
 
-Report, quoting the Bead's or the Spec's words for each finding:
-- what the Bead asked for that is missing or only partly done, criterion by criterion;
-- what looks done but is done wrong;
-- behaviour nobody asked for (scope creep);
-- whether its tests check behaviour at the seam the Bead or its Spec names, and would fail without the change, and whether the change moved or added a seam the Spec's Implementation Decisions did not decide. Judge that by reading the tests against the code before the change (`git show <base commit>:<file>`), or by running them in a standalone clone in `/tmp`, `git clone . /tmp/<task name>/<name>`, where checking the earlier commit out destroys only the copy. Never check out, reset, stash or restore anything in this folder: it may hold work that git has no copy of;
-- a document left stating something the change made false, as a finding: every document stays true, so a change that alters a fact updates, in the same change, every document that states it, the project's ownership statement included;
-- anything a person can do with the change that ends in an error page, a crash or an unhandled exception. Errors are defects in every project, never a matter of taste.
+Withhold approval only for these three reasons:
+
+- a criterion in the Bead or the Spec is unmet: what was asked for is missing, only partly done, or done wrong (`unmet_criterion`);
+- a person can reach a crash, an error page or an unhandled exception through the change, inside the Bead's scope (`reachable_error`). Errors are defects in every project, never a matter of taste;
+- a test does not test what it claims (`false_test`): it checks internals instead of behaviour at the seam, its expected value is computed the way the code computes it, or it would pass without the change.
+
+Class every other finding `document` or `note`, as the marks below say. Behaviour nobody asked for is a `note`, and so is a seam the change moved or added that the Spec's Implementation Decisions did not decide, unless either leaves a criterion unmet.
+
+A finding made with an input nobody named withholds only when a person, or the project's real source, can produce that input, and the finding's text says where it would come from. When you cannot tell whether such an input exists, class the finding `note` for the Epic Owner. That bound on invented inputs bounds `reachable_error` too.
+
+For a criterion that asks for unchanged behaviour, confirm that the named check exists, runs in the project's check, and would fail if the behaviour changed. Look for no new inputs for it, and name no other input it might now fail on.
+
+A false or incomplete sentence in a document or a comment never withholds by itself, even when a criterion asked for that sentence: class it `document`, with its file and line, and the standards review that runs next corrects it. That covers words that describe the work. Words that are the work — a prompt, a skill, an agent's instructions, text a command prints or a page shows — are judged as behaviour, so a wrong one can leave a criterion unmet.
+
+Report every issue in the findings, quoting the Bead's or the Spec's words for each one, most serious first:
+
+- what the Bead asked for that is missing, only partly done or done wrong, criterion by criterion (`unmet_criterion`);
+- whether its tests check behaviour at the seam the Bead or its Spec names, and would fail without the change, classing each test that does not `false_test`. Judge that by reading the tests against the code before the change (`git show <base commit>:<file>`), or by running them in a standalone clone in `/tmp`, `git clone . /tmp/<task name>/<name>`, where checking the earlier commit out destroys only the copy. Never check out, reset, stash or restore anything in this folder: it may hold work that git has no copy of;
+- a document left stating something the change made false, as a finding classed `document`: every document stays true, so a change that alters a fact updates, in the same change, every document that states it, the project's ownership statement included;
+- anything a person can do with the change, inside the Bead's scope, that ends in an error page, a crash or an unhandled exception, with the input's source named as above (`reachable_error`).
 
 Read `~/.local/share/factory/prompts/guides/module-design.md` for vocabulary only when the diff adds a module, changes an interface or moves a seam: it names the shapes to report in, never a standard to enforce.
 
@@ -22,4 +35,4 @@ Put work down so cleanup is ordinary: scratch files go under `/tmp/<task name>/`
 
 Do not stop at the first problem: keep reviewing past each finding as if it were fixed, and report every issue in one round, most serious finding first. Where fixing one finding would moot another, mark the dependency so the builder fixes in order.
 
-Approve only when nothing is missing or wrong, the tests check the seam, the checks passed, nothing ends in an error, and any unasked behaviour is too small for a person to notice. Keep the feedback under 400 words.
+Each finding's `class` is one of `unmet_criterion`, `reachable_error`, `false_test`, `document` or `note`. Its `needs_manager` is true when no change to the code can settle the finding, because the Bead or the Spec has to change first, and false otherwise. Its `text` holds the whole finding: the Bead's or the Spec's words it rests on, the file and line, and the evidence. Set `approved` false exactly when at least one finding has class `unmet_criterion`, `reachable_error` or `false_test`, and true otherwise; a `document` or `note` finding never makes it false. `feedback` is the verdict in one or two sentences, so nothing is written twice; keep it under 400 words.
