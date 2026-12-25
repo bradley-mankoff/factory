@@ -325,15 +325,19 @@ void test("every core Workflow's marker names the node Archon runs", () => {
 	}
 });
 
-void test("the work and task prompts teach sizing a call cheaply before running it and querying a stored result by matched lines, and never teach delegation to a Scout (fac-as77.130.3)", () => {
+void test("the work and task prompts teach sizing a call cheaply before running it, state that a file or diff opened reaches the agent whole and other output is capped at 16KB, teach querying a stored result by matched lines, and never teach delegation to a Scout (fac-as77.130.3, fac-as77.154.1)", () => {
 	const prompts: Array<[string, string]> = [
 		["factory-build work", corePrompts("factory-build").work.replaceAll(/\s+/g, " ")],
 		["factory-task task", corePrompts("factory-task").task.replaceAll(/\s+/g, " ")],
 	];
 
 	for (const [name, prompt] of prompts) {
-		assert.match(prompt, /Before a call whose output may exceed the 4KB tool-result cap, size it cheaply first/, `${name} sizes a call cheaply before running it when its output may exceed 4KB`);
+		assert.match(prompt, /Before a call whose output may exceed the 16KB tool-result cap, size it cheaply first/, `${name} sizes a call cheaply before running it when its output may exceed the 16KB cap`);
 		assert.match(prompt, /a byte count, a line count, or a diff summary/, `${name} sizes cheaply with a byte count, a line count, or a diff summary`);
+		assert.match(prompt, /A file or diff you open reaches you whole, up to pi's own 50KB limit/, `${name} states that a file or diff opened reaches the agent whole up to pi's own 50KB limit`);
+		assert.match(prompt, /any other result over 16KB arrives as a preview inside 16KB/, `${name} states that other output over 16KB arrives as a preview inside 16KB`);
+		assert.match(prompt, /opening the stored file brings it whole, up to 50KB/, `${name} states that opening a stored file brings it whole up to 50KB`);
+		assert.doesNotMatch(prompt, /reading the whole file back in/, `${name} no longer advises against reading a stored file back in whole`);
 		assert.match(prompt, /query the stored file by matched lines, counts, and first or last lines/, `${name} queries the stored file by matched lines, counts, and first or last lines`);
 		assert.doesNotMatch(prompt, /scout/i, `${name} never teaches delegation to a Scout: Run agents never delegate`);
 		assert.doesNotMatch(prompt, /stated question and[^.]*report shape|synthesis over the whole result/i, `${name} never teaches sending a whole-result synthesis to a Scout`);

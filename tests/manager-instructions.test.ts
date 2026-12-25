@@ -772,10 +772,15 @@ void test("every Manager file that starts or resumes a Run says what a queued st
 	}
 });
 
-void test("the shared file teaches a Manager to size a call before absorbing it, query a stored result by matched lines, and send judgement over a whole oversized result to a Scout (fac-as77.130.3)", () => {
+void test("the shared file teaches a Manager to size a call before absorbing it, states that a file or diff opened reaches it whole and other output is capped at 16KB, queries a stored result by matched lines, and sends judgement over a whole oversized result to a Scout (fac-as77.130.3, fac-as77.154.1)", () => {
 	const text = flat(shared());
-	assert.match(text, /Before a call whose output may exceed the 4KB tool-result cap, size it cheaply first/, "a Manager sizes a call cheaply before running it when its output may exceed 4KB");
+	assert.match(text, /Before a call whose output may exceed the 16KB tool-result cap, size it cheaply first/, "a Manager sizes a call cheaply before running it when its output may exceed the 16KB cap");
 	assert.match(text, /a byte count, a line count, or a diff summary/, "sizing cheaply means a byte count, a line count, or a diff summary");
+	assert.match(text, /A file or diff you open reaches you whole, up to pi's own 50KB limit/, "a file or diff a Manager opens reaches it whole up to pi's own 50KB limit");
+	assert.match(text, /Any other tool result over 16KB is stored whole/, "any other result over 16KB is stored whole");
+	assert.match(text, /preview inside 16KB/, "other output over the cap arrives as a preview inside 16KB");
+	assert.match(text, /Opening the stored file brings it whole, up to 50KB/, "opening a stored file brings it whole up to 50KB");
+	assert.doesNotMatch(text, /reading the whole file back in/, "the shared file no longer advises against reading a stored file back in whole");
 	assert.match(text, /query the stored file by matched lines, counts, and first or last lines/, "specific lines are queried from the stored file by matched lines, counts, and first or last lines");
 	assert.match(text, /When judgement over a whole oversized result is needed/, "judgement over a whole oversized result is named as its own case");
 	assert.match(text, /delegate that reading to a Scout with a stated question and the report shape you need/, "that reading is delegated to a Scout given a stated question and report shape");

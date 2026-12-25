@@ -64,7 +64,7 @@ Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayf
    the base first; scoping the Run lets the work and reviews proceed, but it does not make a
    red base landable. This works
    for every Workflow that runs the check: `factory-task` keeps its one check, and in
-   `factory-epic-review` the scoped command still stands in at its checks and its landing.
+   `factory-epic-review` the scoped command still stands in at its checks, at its recheck on any version its standards review fixed, and at its landing.
    Scope the command by the paths the Bead's change can reach, including the shared code it
    leans on, rather than by excluding the failing tests, and keep the full
    check as the judge wherever it can: a full check that passes is the better gate, and in a
