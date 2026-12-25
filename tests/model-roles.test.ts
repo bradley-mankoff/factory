@@ -283,9 +283,10 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 		Object.assign(env, launch.env);
 
 		// A launcher whose Factory folder holds no commands/pi falls back to the pi on PATH:
-		// put the folder holding the pi this test resolved first, so the fallback finds that
-		// pi even when the check's own PATH holds none.
-		env.PATH = `${path.dirname(requirePiCommand())}:${env.PATH ?? ""}`;
+		// add the folder holding the pi this test resolved, so the fallback finds a pi even
+		// when the check's own PATH holds none. It goes last: put first, a folder such as
+		// Homebrew's would shadow the stand-in herdr with the real one.
+		env.PATH = `${env.PATH ?? ""}:${path.dirname(requirePiCommand())}`;
 	}
 
 	// The real Chains extension loads before the block, the order in which a placeholder the

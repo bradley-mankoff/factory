@@ -705,7 +705,7 @@ void test("map/paths.txt describes the Epic Manager file and this test with the 
 	}
 });
 
-void test("the Epic Owner, Project Manager, GM, Spec and glossary carry the same known-machine-failure exception, so no document still sends every ending without landing to its Epic Owner or Project Manager unqualified (fac-as77.104.6)", () => {
+void test("the Epic Owner, Epic Manager, Project Manager, GM, Spec and glossary carry the same known-machine-failure exception, so no document still sends every ending without landing to its Epic Owner or Project Manager unqualified (fac-as77.104.6)", () => {
 	const epicOwner = flat(eo());
 	assert.match(epicOwner, /apart from a first failure for a known machine reason \(a work node that timed out after committing, a check that died waiting for a full-check slot, a provider timeout\), which it adopts or resumes at once without asking you, once per Run/, "the Epic Owner hears nothing of a first known machine failure, which its Epic Manager adopts or resumes at once");
 	assert.match(epicOwner, /A second failure of that Run comes to you the same way/, "a second failure of that Run goes to its Epic Owner");
@@ -782,8 +782,9 @@ void test("the GM file states the shipped defaults for the four kinds of news, s
 
 void test("the glossary's opening line says each entry is two or three sentences and detail goes in the design document (fac-as77.154.2)", () => {
 	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
-	const opening = glossary.split("\n").find((line) => line.includes("two or three sentences"));
-	assert.ok(opening, "the glossary has an opening line naming two or three sentences");
+	const opening = glossary.split("\n").find((line) => line !== "" && !line.startsWith("#"));
+	assert.ok(opening, "the glossary has an opening line");
+	assert.match(opening, /two or three sentences/, "the opening line says each entry is two or three sentences");
 	assert.match(opening, /design document/, "the opening line names the design document as the place for detail");
 });
 
