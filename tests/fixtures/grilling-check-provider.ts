@@ -129,7 +129,7 @@ const oldRound = [
 	"",
 	"❓ **Q1** - **Guard every squash push**",
 	"",
-	"Should every squash landing push guarded, naming the commit the branch must still be on?",
+	"Should every squash landing push be guarded, naming the commit the branch must still be on?",
 	"",
 	"➡️ Yes.",
 	"",
@@ -261,13 +261,13 @@ const punctuationVerdict: Verdict = (unanswerable, index) => {
 /** What one scenario changes: the changed skill's round, the old skill's round, the words that mark a question not answerable, and how the grader words a verdict. */
 type Scenario = { newRound: string; oldRound: string; unanswerable: Array<string>; verdict: Verdict; wholeReply?: string };
 
-const passing: Scenario = { newRound, oldRound, unanswerable: ["squash push", "push guarded"], verdict: plainVerdict };
+const passing: Scenario = { newRound, oldRound, unanswerable: ["squash push", "push be guarded"], verdict: plainVerdict };
 
 const scenarios = new Map(Object.entries({
 	pass: passing,
 	"fail-new": { ...passing, unanswerable: ["stop and review again"] },
 	"fail-old-all": { ...passing, unanswerable: [] },
-	"markdown-verdicts": { ...passing, unanswerable: ["squash push", "push guarded", "Waiting about 25 minutes"], verdict: markdownVerdict },
+	"markdown-verdicts": { ...passing, unanswerable: ["squash push", "push be guarded", "Waiting about 25 minutes"], verdict: markdownVerdict },
 	"colon-verdicts": { ...passing, verdict: colonVerdict },
 	"punctuation-verdicts": { ...passing, verdict: punctuationVerdict },
 	"question-without-mark": { ...passing, newRound: newRoundNoMark, unanswerable: ["Pick one"] },

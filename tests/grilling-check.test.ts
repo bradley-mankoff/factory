@@ -14,7 +14,8 @@
  * round survives a grading failure and a round whose heading goes unrecognised in the
  * evidence, a folder passed as --evidence and a missing old-skill file each fail in one
  * plain sentence before any model call, and a model
- * that resolves to nothing stops the check before drafting. Each run also reads the
+ * that resolves to nothing stops the check before drafting. One run names no old-skill file,
+ * so the check reads the fixed commit itself. Each run also reads the
  * one evidence file back, so both rounds and every grade are the check's kept record.
  *
  * The seam is the check's own interface: scripts/grilling-check run as a program, with
@@ -93,50 +94,34 @@ const readEvidence = (path: string): Evidence => {
 	};
 };
 
-/** Every question count the evidence records for one skill, across its three Ideas. */
-const questionCount = (evidence: Evidence, skill: string): number =>
-	evidence.ideas.reduce((total, idea) => {
-		const round = idea[skill];
+/** The questions the evidence records for one Idea's round with one skill. */
+const roundQuestions = (idea: JsonRecord, skill: string): Array<JsonRecord> => {
+	const round = idea[skill];
 
-		return total + (isRecord(round) && Array.isArray(round.questions) ? round.questions.length : 0);
-	}, 0);
+	return isRecord(round) && isArrayOfRecords(round.questions) ? round.questions : [];
+};
 
-/** Whether every grade the evidence records for one skill is answerable. */
+/** Every question the evidence records for one skill, across its three Ideas. */
+const questionsOf = (evidence: Evidence, skill: string): Array<JsonRecord> => evidence.ideas.flatMap((idea) => roundQuestions(idea, skill));
+
+/** Whether every Idea's round for one skill holds questions, each graded answerable with a reason. */
 const allAnswerable = (evidence: Evidence, skill: string): boolean =>
 	evidence.ideas.every((idea) => {
-		const round = idea[skill];
+		const questions = roundQuestions(idea, skill);
 
-		return (
-			isRecord(round) &&
-			Array.isArray(round.questions) &&
-			round.questions.length > 0 &&
-			round.questions.every((question) => isRecord(question) && question.answerable === true && isString(question.reason) && question.reason !== "")
-		);
+		return questions.length > 0 && questions.every((question) => question.answerable === true && isString(question.reason) && question.reason !== "");
 	});
 
 /** Every reason the evidence records, across both skills and its three Ideas. */
 const recordedReasons = (evidence: Evidence): Array<string> =>
-	evidence.ideas.flatMap((idea) =>
-		["oldSkill", "newSkill"].flatMap((skill) => {
-			const round = idea[skill];
-
-			return isRecord(round) && Array.isArray(round.questions)
-				? round.questions.flatMap((question) => isRecord(question) && isString(question.reason) ? [question.reason] : [])
-				: [];
-		}),
-	);
+	["oldSkill", "newSkill"].flatMap((skill) => questionsOf(evidence, skill).flatMap((question) => isString(question.reason) ? [question.reason] : []));
 
 /** The stub grader's two whole reasons, as literals: a stored reason corrupted by a leftover markdown wrap disagrees with them. */
 const unanswerableReason = "the person must weigh a mechanism whose effect they cannot see";
 const answerableReason = "the choices are stated as what the person would notice";
 
 /** Whether at least one grade the evidence records for one skill is not answerable. */
-const someUnanswerable = (evidence: Evidence, skill: string): boolean =>
-	evidence.ideas.some((idea) => {
-		const round = idea[skill];
-
-		return isRecord(round) && Array.isArray(round.questions) && round.questions.some((question) => isRecord(question) && question.answerable === false);
-	});
+const someUnanswerable = (evidence: Evidence, skill: string): boolean => questionsOf(evidence, skill).some((question) => question.answerable === false);
 
 /**
  * The old skill every verdict run proves against, fixed in this test: frontmatter and
@@ -221,8 +206,8 @@ void test("the grilling check passes when every changed-skill question is answer
 		fixtures().map((fixture) => fixture.id),
 		"the evidence names the three recorded Ideas in fixture order",
 	);
-	assert.ok(questionCount(run.evidence, "oldSkill") > 0, "the old skill drafted questions");
-	assert.ok(questionCount(run.evidence, "newSkill") > 0, "the changed skill drafted questions");
+	assert.ok(questionsOf(run.evidence, "oldSkill").length > 0, "the old skill drafted questions");
+	assert.ok(questionsOf(run.evidence, "newSkill").length > 0, "the changed skill drafted questions");
 	assert.equal(allAnswerable(run.evidence, "newSkill"), true, "every changed-skill question is graded answerable, with a reason");
 	assert.equal(someUnanswerable(run.evidence, "oldSkill"), true, "at least one fixed-old-commit question is graded not answerable");
 	assert.equal(run.evidence.draftModel, "grilling-check-test/stub", "the evidence names the drafting model the check ran on");
@@ -306,13 +291,9 @@ void test("the grilling check grades every question block, even one with no ques
 	assert.notEqual(run.status, 0, "the check fails when a changed-skill question with no question mark is graded not answerable");
 	assert.ok(run.evidence, "the run writes its evidence file");
 
-	const rounds = run.evidence.ideas.flatMap((idea) => {
-		const round = idea.newSkill;
+	const rounds = questionsOf(run.evidence, "newSkill");
 
-		return isRecord(round) && Array.isArray(round.questions) ? round.questions : [];
-	});
-
-	assert.ok(rounds.some((question) => isRecord(question) && isString(question.question) && question.question.includes("Pick one") && question.answerable === false), "the no-question-mark block is graded, not dropped");
+	assert.ok(rounds.some((question) => isString(question.question) && question.question.includes("Pick one") && question.answerable === false), "the no-question-mark block is graded, not dropped");
 });
 
 void test("the grilling check grades a question headed ❓ **Q2 - …** and one headed ❓ Q3 - …, neither dropped after a normal Q1", () => {
@@ -320,16 +301,12 @@ void test("the grilling check grades a question headed ❓ **Q2 - …** and one 
 
 	assert.notEqual(run.status, 0, "the check fails when the changed round's ❓ **Q2 - …** question is graded not answerable");
 	assert.ok(run.evidence, "the run writes its evidence file");
-	assert.equal(questionCount(run.evidence, "newSkill"), 9, "all three questions of every changed round are graded: Q1, the bold-headed Q2 and the unbolded Q3");
+	assert.equal(questionsOf(run.evidence, "newSkill").length, 9, "all three questions of every changed round are graded: Q1, the bold-headed Q2 and the unbolded Q3");
 
-	const rounds = run.evidence.ideas.flatMap((idea) => {
-		const round = idea.newSkill;
+	const rounds = questionsOf(run.evidence, "newSkill");
 
-		return isRecord(round) && Array.isArray(round.questions) ? round.questions : [];
-	});
-
-	assert.ok(rounds.some((question) => isRecord(question) && isString(question.question) && question.question.includes("guard every push with a lease") && question.answerable === false), "the ❓ **Q2 - …** block is graded not answerable, not dropped");
-	assert.ok(rounds.some((question) => isRecord(question) && isString(question.question) && question.question.includes("Waiting about 25 minutes") && question.answerable === true), "the ❓ Q3 - … block is graded answerable, not dropped");
+	assert.ok(rounds.some((question) => isString(question.question) && question.question.includes("guard every push with a lease") && question.answerable === false), "the ❓ **Q2 - …** block is graded not answerable, not dropped");
+	assert.ok(rounds.some((question) => isString(question.question) && question.question.includes("Waiting about 25 minutes") && question.answerable === true), "the ❓ Q3 - … block is graded answerable, not dropped");
 });
 
 void test("the grilling check keeps the drafted round in its evidence when grading fails", () => {
@@ -454,12 +431,11 @@ void test("the check is outside the full check and not installed: scripts/check 
 	assert.doesNotMatch(install, /grilling-check/, "install never copies or links the grilling check");
 });
 
-void test("the grilling check reads its old skill from the fixed commit aa501f41, not from main", () => {
-	const script = readFileSync(check, "utf8");
+void test("the grilling check reads its old skill from the fixed commit aa501f41 when no old-skill file is named", () => {
+	const run = runCheck("pass", { env: { GRILLING_CHECK_OLD_SKILL: "" } });
 
-	assert.match(script, /aa501f4116b691357c6cef07cb79547ef2a238fd/, "the check names the fixed old commit aa501f41 in full");
-	assert.match(script, /show", f"\{OLD_SKILL_COMMIT\}:skills\/grilling\/SKILL\.md"/, "the check reads the old skill from that fixed commit with git show");
-	assert.doesNotMatch(script, /show", "main:skills\/grilling\/SKILL\.md"/, "the check never reads the old skill from main");
+	assert.equal(run.status, 0, `the skill read from the fixed commit drafts the old round, so the check passes\n${run.stderr}\n${run.stdout}`);
+	assert.equal(run.evidence?.oldSkillRef, "aa501f4116b691357c6cef07cb79547ef2a238fd", "the evidence names the fixed old commit in full");
 });
 
 void test("workflows/factory/README.md says a maintainer and any Run that changes the grilling skill run the check", () => {

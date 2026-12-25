@@ -57,6 +57,7 @@ IDEA_IDS = ("fac-as77.23", "fac-as77.48", "fac-as77.92")
 OLD_SKILL_COMMIT = "aa501f4116b691357c6cef07cb79547ef2a238fd"
 DRAFT_MODEL = os.environ.get("GRILLING_CHECK_DRAFT_MODEL") or "chain/pm"
 GRADER_MODEL = os.environ.get("GRILLING_CHECK_GRADER_MODEL") or "chain/spec-review"
+OLD_SKILL_FILE = os.environ.get("GRILLING_CHECK_OLD_SKILL")
 
 
 def fail(reason):
@@ -80,19 +81,18 @@ def load_ideas():
 
 def old_skill_text():
     """The grilling skill at the fixed old commit, or from GRILLING_CHECK_OLD_SKILL when a test names one."""
-    named = os.environ.get("GRILLING_CHECK_OLD_SKILL")
-    if named:
+    if OLD_SKILL_FILE:
         try:
-            return Path(named).read_text(encoding="utf-8"), named
+            return Path(OLD_SKILL_FILE).read_text(encoding="utf-8")
         except OSError as error:
-            raise SystemExit(fail(f"the old grilling skill named by GRILLING_CHECK_OLD_SKILL ({named}) cannot be read ({error}); nothing was drafted")) from error
+            raise SystemExit(fail(f"the old grilling skill named by GRILLING_CHECK_OLD_SKILL ({OLD_SKILL_FILE}) cannot be read ({error}); nothing was drafted")) from error
     result = subprocess.run(
         ["git", "-C", str(ROOT), "show", f"{OLD_SKILL_COMMIT}:skills/grilling/SKILL.md"],
         capture_output=True, text=True,
     )
     if result.returncode != 0:
         raise SystemExit(fail(f"the grilling skill at the fixed old commit aa501f41 cannot be read with git show {OLD_SKILL_COMMIT}:skills/grilling/SKILL.md; nothing was drafted"))
-    return result.stdout, OLD_SKILL_COMMIT
+    return result.stdout
 
 
 def new_skill_text():
@@ -304,7 +304,7 @@ def main(argv):
         "verdict": "fail",
         "draftModel": DRAFT_MODEL,
         "graderModel": GRADER_MODEL,
-        "oldSkillRef": os.environ.get("GRILLING_CHECK_OLD_SKILL") or OLD_SKILL_COMMIT,
+        "oldSkillRef": OLD_SKILL_FILE or OLD_SKILL_COMMIT,
         "ideas": [],
     }
 
@@ -329,9 +329,8 @@ def main(argv):
         return fail(f"the evidence file at {evidence_path} cannot be written ({error}); nothing was drafted")
 
     ideas = load_ideas()
-    old_text, old_ref = old_skill_text()
+    old_text = old_skill_text()
     new_text = new_skill_text()
-    evidence["oldSkillRef"] = old_ref
 
     try:
         with tempfile.TemporaryDirectory(prefix="grilling-check-") as tmp:
