@@ -238,7 +238,10 @@ a live Run breaks it. It never touches what is the person's own: the Profile, th
 file, the person's Workflow groups in the library or their projects. When an update
 lands it then restarts every stale Manager on this Mac — one whose pi started before
 the update began, read from its launcher pid record or its pi process start time —
-on its own conversation under the watchdog's restart rules, through
+and every Manager pane running plain pi, one herdr brought back on its own
+conversation with no launcher pid record for any pi process in its foreground and
+the session herdr names in the Managers' sessions folder, whatever its start time,
+each on its own conversation under the watchdog's restart rules, through
 bin/restart-stale-managers, and says which Managers it restarted and which it left
 alone and why; the person's own pi panes never restart. On a Mac installed from a
 clone it says so and changes nothing.
@@ -252,7 +255,7 @@ It refreshes the one folder every Manager starts
 from, then the Runs' folder when no Run is in flight anywhere, saying plainly that it
 left the Runs' extensions alone because one is, while both folders' model catalogs
 refresh either way because that rewrite interrupts no session. Pinned versions move only through a Factory change.
-Then it restarts stale Managers the same way a release update does, and says which
+Then it restarts stale or plain-pi Managers the same way a release update does, and says which
 it restarted and which it left alone and why, instead of telling the person to
 restart each pane by hand. With no arguments `factory update` still brings the Mac
 to the newest release and nothing else.
@@ -4023,13 +4026,14 @@ def refresh_extensions_folder(pi, folder):
 
 
 def restart_stale_managers(cutoff):
-    """Restarts the Managers stale at cutoff through bin/restart-stale-managers, naming each outcome.
+    """Restarts the Managers stale at cutoff and any Manager pane running plain pi through bin/restart-stale-managers, naming each outcome.
 
     The helper is the one implementation of the watchdog's restart rules, called
     here after a release update installs and after an extensions refresh, with the
     moment this update began as its cutoff: a Manager whose pi started before it
     restarts on its own conversation so no Manager keeps running code from before
-    the update (fac-as77.127.1). Its outcome lines become plain sentences here —
+    the update, and a Manager pane running plain pi restarts on that signature
+    whatever its start time (fac-as77.127.1, fac-as77.143.2). Its outcome lines become plain sentences here —
     which Managers restarted, which were left alone and why, and which could not
     restart — and none of them fails the update: with herdr unreadable it prints
     one line saying no Manager was restarted because herdr could not be read, the
@@ -4071,7 +4075,8 @@ def update_extensions(started_at):
     Both folders' model catalogs then refresh through bin/refresh-models either way,
     even while a Run is in flight, because that rewrite only rewrites each folder's
     models-store.json and interrupts no running session (fac-as77.52). Then it
-    restarts the Managers stale at the moment the update began, through
+    restarts the Managers stale at the moment the update began and any Manager
+    pane running plain pi, whatever its start time, through
     bin/restart-stale-managers, naming each restart and each pane left alone, so
     no Manager keeps running the extensions it loaded at its start and nobody
     restarts panes by hand (fac-as77.127.1). The alternative, keeping the refresh in the Project Manager's
@@ -4130,8 +4135,9 @@ def update(argv):
     from a clone it says so and changes nothing. With `--extensions` it refreshes the
     extensions instead and installs no release (fac-as77.1.8). Either way, once the
     update itself has succeeded it restarts the Managers stale at the moment the
-    update began through bin/restart-stale-managers and names each outcome; a
-    Manager restart problem never fails the update (fac-as77.127.1).
+    update began and any Manager pane running plain pi, whatever its start time,
+    through bin/restart-stale-managers and names each outcome; a Manager restart
+    problem never fails the update (fac-as77.127.1, fac-as77.143.2).
     """
     # The stale cutoff is the moment this update began, before any check or
     # refresh: a Manager starting after it already runs the new code.

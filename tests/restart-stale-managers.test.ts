@@ -173,11 +173,17 @@ function makeMachine() {
 		writeFileSync(join(readsDir, `${paneId.replace(":", "_")}.txt`), text);
 	};
 
-	const foreground: Record<string, { argv0: string; pid: number } | string> = {};
+	const foreground: Record<string, { argv0: string; pid: number } | string | Array<{ argv0: string; pid: number }>> = {};
 
 	/** The foreground process herdr names for a pane. */
 	const setForeground = (paneId: string, argv0: string, pid: number): void => {
 		foreground[paneId] = { argv0, pid };
+		writeFileSync(foregroundFile, JSON.stringify(foreground));
+	};
+
+	/** Every foreground process herdr names for a pane, in the order it lists them: a Manager's own Scout child pi processes can stand beside the Manager's pi in one foreground group, listed before it. */
+	const setForegroundProcesses = (paneId: string, processes: Array<{ argv0: string; pid: number }>): void => {
+		foreground[paneId] = processes;
 		writeFileSync(foregroundFile, JSON.stringify(foreground));
 	};
 
@@ -237,7 +243,7 @@ function makeMachine() {
 
 	return {
 		root, home, cutoff, project: realProject, projectsDir: realProjectsDir, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree,
-		setPanes, setRead, setForeground, addSession, addPidRecord, setProcessStart, run, herdrCalls, paneRuns,
+		setPanes, setRead, setForeground, setForegroundProcesses, addSession, addPidRecord, setProcessStart, run, herdrCalls, paneRuns,
 		failPaneList: (): void => { writeFileSync(listFailFile, "fail\n"); },
 		failPaneRun: (paneId: string): void => { writeFileSync(failRunFile, `${paneId}\n`); },
 	};
@@ -540,6 +546,75 @@ void test("without a pid record the pi process start time decides: before the cu
 	assert.match(result.stdout, /restarted\tpm-repo\tpm/, "the pane whose pi started before the cutoff by ps restarted");
 	assert.ok(!result.stdout.includes("em-repo-fac-99"), "the pane whose pi started after the cutoff by ps is unnamed");
 	assert.equal(m.paneRuns().filter((call) => call.includes("pane run w1:p2 ")).length, 0, "the fresh pane got no call");
+});
+
+void test("a Manager pane running plain pi restarts even though its pi started after the cutoff: no launcher pid record stands for it and herdr names its session in the Managers' folder", () => {
+	const m = makeMachine();
+	const session = m.addSession(m.project, "2026-12-20T01-00-00-000Z_pm-session.jsonl", "work on the project", m.cutoff - 7200);
+	// A readable pid-records folder holding another Manager's record: this pane's pi wrote none, and ps names its start after the cutoff.
+	m.addPidRecord(7101, m.cutoff - 7200);
+	m.setProcessStart(7102, m.cutoff + 3600);
+	m.setPanes([managerPane({ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, agent_session: { value: session } })]);
+	m.setForeground("w1:p1", "pi", 7102);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout, /restarted\tpm-repo\tpm/, `the plain pi pane restarted as the update's own restart command runs it: ${result.stdout}`);
+	const start = m.paneRuns().find((call) => call.includes("pane run w1:p1 ") && !call.endsWith("/quit"));
+	assert.ok(start?.includes("project-manager/pm"), `the start runs through the Project Manager's launcher: ${start}`);
+	assert.ok(start?.includes(`--session ${session}`), `the restart resumes its own conversation by the full session path: ${start}`);
+});
+
+void test("a fresh Manager whose unrecorded Scout child pi is listed before it among the foreground pi processes is not restarted", () => {
+	const m = makeMachine();
+	const session = m.addSession(m.project, "2026-12-20T01-00-00-000Z_pm-session.jsonl", "work on the project", m.cutoff - 7200);
+	// The Manager's own pi pid 7102 has a launcher pid record written after the cutoff: fresh. Its Scout child pi 7101, listed first and holding no record, started before the cutoff: a child pi is not the Manager, so its missing record makes the pane no plain pi.
+	m.addPidRecord(7102, m.cutoff + 3600);
+	m.setProcessStart(7101, m.cutoff - 7200);
+	m.setPanes([managerPane({ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, agent_session: { value: session } })]);
+	m.setForegroundProcesses("w1:p1", [{ argv0: "pi", pid: 7101 }, { argv0: "pi", pid: 7102 }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, "", `the fresh Manager pane is neither restarted nor named: ${result.stdout}`);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches a fresh Manager because its Scout child pi has no record");
+});
+
+void test("a Manager-labelled pane whose pi session lies outside the Managers' folder is not restarted, though its pi has no launcher pid record and started before the cutoff", () => {
+	const m = makeMachine();
+	const personDir = join(m.root, "person-sessions");
+	mkdirSync(personDir, { recursive: true });
+	const personSession = join(personDir, "2026-12-20T01-00-00-000Z_person-session.jsonl");
+	writeFileSync(personSession, "{\"type\":\"session\"}\n");
+	m.addPidRecord(7101, m.cutoff - 7200);
+	// The person's own pi started before the cutoff: stale by its start time alone, so only the session outside the Managers' folder keeps it from the stale reading.
+	m.setProcessStart(7102, m.cutoff - 7200);
+	m.setPanes([managerPane({ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, agent_session: { value: personSession } })]);
+	m.setForeground("w1:p1", "pi", 7102);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, "", `the pane is neither restarted nor named: ${result.stdout}`);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches the person's own plain pi pane");
+});
+
+void test("a Manager-labelled pane whose pi herdr names a session outside the Managers' folder that pi has not written yet is not restarted, though its pi has no launcher pid record and started before the cutoff", () => {
+	const m = makeMachine();
+	const personSession = join(m.root, "person-sessions", "2026-12-20T01-00-00-000Z_person-session.jsonl");
+	m.addPidRecord(7101, m.cutoff - 7200);
+	// pi writes its session file only once the session has a conversation, so no file stands at the path herdr names in the person's own folder. The person's own pi started before the cutoff: stale by its start time alone, so only where that named path lies keeps it from the stale reading.
+	m.setProcessStart(7102, m.cutoff - 7200);
+	m.setPanes([managerPane({ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, agent_session: { value: personSession } })]);
+	m.setForeground("w1:p1", "pi", 7102);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, "", `the pane is neither restarted nor named: ${result.stdout}`);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches the person's own plain pi pane, though herdr names no session file for it yet");
 });
 
 void test("one pane whose restart herdr refuses is named first, fails no other pane, and the command still ends well", () => {

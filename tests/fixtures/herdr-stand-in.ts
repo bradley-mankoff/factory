@@ -40,7 +40,8 @@ elif args[:2] == ["pane", "process-info"]:
         sys.exit(1)
     if isinstance(entry, str):
         entry = {"argv0": entry, "pid": 4242}
-    print(json.dumps({"result": {"process_info": {"foreground_processes": [entry]}}}))
+    entries = entry if isinstance(entry, list) else [entry]
+    print(json.dumps({"result": {"process_info": {"foreground_processes": entries}}}))
 elif args[:2] == ["pane", "run"]:
     pane_id = args[2] if len(args) > 2 else ""
     command = args[3] if len(args) > 3 else ""

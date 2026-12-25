@@ -4,7 +4,7 @@ Manager and sets it going again, and, for a fault no rule below names, starts on
 short-lived triage agent that sends one Notice to whoever owns it (fac-as77.104.1,
 fac-as77.104.2, fac-as77.104.4, fac-as77.104.3, fac-as77.104.5, fac-as77.104.7 and
 fac-as77.104.8, slices of Epic fac-as77.104; the stale-launcher backstop is
-fac-as77.127.2). A pass makes no model call except
+fac-as77.127.2, the plain-pi rule fac-as77.143.2). A pass makes no model call except
 that triage handoff.
 
 It takes no argument: any argument it is given, `--help` included, prints one usage line
@@ -27,9 +27,9 @@ and hands no pane or Run to triage, writing one log line per pane or Run it woul
 otherwise have acted on naming why. The floor and the root Bead's state are read
 through bin/factory's priority_floor and project_roadmap, the reading the roadmap
 and bin/report-pm make; a Mac with no floor holds no project for the floor's sake,
-and a project with no root Bead, or whose Beads cannot be read, is not held. The stale-launcher rule alone never holds the GM by the Factory project's floor, paused or retired state, because the GM leads no project; its restart is still commented on the Factory project's root Bead and it is left alone only when that root Bead cannot be read.
+and a project with no root Bead, or whose Beads cannot be read, is not held. The stale-launcher and plain-pi rules alone never hold the GM by the Factory project's floor, paused or retired state, because the GM leads no project; its restart is still commented on the Factory project's root Bead and it is left alone only when that root Bead cannot be read.
 
-It handles six definite signals: a Manager pane (a Project Manager, Epic Owner or
+It handles seven definite signals: a Manager pane (a Project Manager, Epic Owner or
 Epic Manager) whose pi has exited, leaving a shell prompt, while its Epic or project
 still has open work; a Manager sitting idle (herdr names its agent idle or done) while
 a Notice has waited for it in its Notice file for longer than one pass — its status
@@ -47,9 +47,10 @@ which it restarts in its pane on its own conversation, quitting its pi first,
 under the same restart rules as an exited pi — a failing Manager with neither open
 work nor a Notice that has waited is left alone and logged, because a restart
 would give it nothing to carry on — unless its pi started before the launcher
-last changed, in which case the stale-launcher rule below is weighed first
-and restarts it as stale-launcher, so only a fresh failing Manager keeps
-that left-alone line. The failed-turns restart comes first where
+last changed, or herdr brought its pi back as plain pi, in which case the
+stale-launcher and plain-pi rules below are weighed first and restart it as
+stale-launcher or manager-running-plain-pi, so only a fresh failing Manager
+keeps that left-alone line. The failed-turns restart comes first where
 both stand, because a restarted session redelivers its waiting Notices as it
 starts, and a failing Manager is never nudged, because a nudge starts another
 turn on the model its session cannot reach; a Manager whose pane shows a pi dialog waiting for input that no Ask shows
@@ -91,7 +92,27 @@ Notice that its pi started before the Factory's pi launcher last changed so it
 was restarted and to carry on from its last instructions, recorded as the fault
 kind stale-launcher (fac-as77.127.2); a Manager in a project below the
 priority floor, paused or retired is left alone for this rule too, but the
-GM is never held by the Factory project's state in this rule only. A Manager herdr names working inside
+GM is never held by the Factory project's state in this rule only. A Manager
+pane — the GM included — whose pi herdr brought back as plain pi when its
+server restarted is restarted in its pane on its own conversation under the
+same rules: pi in its foreground, no launcher pid record for any pi process
+in its foreground in a readable pid records folder (every Manager the
+Factory's launcher starts writes one just before exec), and the session herdr
+names for the pane standing in the Managers' sessions folder; where the pid records folder
+cannot be read, herdr names no session or no absolute path for one, or a
+session it names inside the Managers' sessions folder has no file standing
+there, this reading does not act and the stale reading stands. A named
+absolute path outside that folder is a plain pi the person started, left
+alone before the stale reading though pi has not written its session file
+there yet, as it writes it only once the session has a conversation. It
+needs no open work and no waited Notice, it is held by a project below the
+priority floor, paused or retired as the stale-launcher rule is, the GM
+alone excepted there as here, and it is weighed before the nudge for a
+waiting Notice, because a nudge is itself a Notice the pane cannot receive.
+It is told by Notice that its pi is running as plain pi instead of the
+Factory's Manager, so it was restarted and to carry on from its last
+instructions, and recorded as the
+fault kind manager-running-plain-pi (fac-as77.143.2). A Manager herdr names working inside
 that bound, however long its command runs, an idle Manager with nothing waiting
 and no failed turns, a Notice that has just arrived, a dialog first seen on
 this pass, one whose session moved between the passes that saw it, and a
@@ -133,17 +154,18 @@ Manager, close the dead pane and move the person's focus — nor unless the pane
 foreground process, read with herdr pane process-info as the hand restart read it, is a
 shell at its prompt for an exited pi, or pi itself for a live one being quit first: any
 other program in the foreground, or an answer that cannot be read, leaves the pane
-alone. These restart rules bind the four restarts only — an exited pi's, a failing
-turns', a standing-still session's and a stale launcher's, the last with pi itself
-in the foreground as the live restarts have —; the nudge and the prompt
+alone. These restart rules bind the five restarts only — an exited pi's, a failing
+turns', a standing-still session's, a stale launcher's and a plain pi's, the
+last two with pi itself in the foreground as the live restarts have —; the nudge and the prompt
 cancellation carry their own rules above. The restart rules weigh only once a fault stands, so a healthy idle pane is
 left alone silently rather than logged on every pass. The pane readings and
 restart primitives those rules rest on — herdr calls, dialog and typed-text
 readings, foreground processes, session picking and start commands — live in
 bin/restart-stale-managers, which this command loads as a module (fac-as77.127.1):
 that command is the one implementation `factory update` calls to restart stale
-Managers after an update, and the one this watchdog's stale-launcher backstop
-calls to restart each stale pane, so the two paths cannot disagree about which
+or plain-pi Managers after an update, and the one this watchdog's stale-launcher backstop
+and plain-pi rule call to restart each stale or plain pi pane, so the two
+paths cannot disagree about which
 panes are safe or how one is quit and started again. The backstop's cutoff is
 that launcher script's own last write, kept in bin/restart-stale-managers'
 launcher_changed_at: install rewrites the script on every install, so a Manager
@@ -204,11 +226,12 @@ last session, and tells it to carry on once that session has taken its Notices, 
 exited pi's restart does.
 
 FACTORY_WATCHDOG_PM_AGENT_DIR names the Managers' pi folder whose sessions/ the restart
-resumes from, and exists only for tests; the installed default is the folder beside this
+resumes from and whose pids/ folder its pid records are read in, and exists only for tests; the installed default is the folder beside this
 command's folder, pm-agent/. FACTORY_WATCHDOG_PI_LAUNCHER names the pi launcher script
 whose last change is the stale-launcher cutoff, and exists only for tests; the installed
 default is commands/pi at the Factory root beside this command's folder, and where it
-cannot be read the stale rule stands silent rather than guessing a cutoff.
+cannot be read the stale rule stands silent rather than guessing a cutoff, while
+the plain-pi rule, which reads no start time, stands on its signature alone.
 
 One fault the script cannot classify goes to a triage agent (fac-as77.104.5). A live
 Manager pane herdr names in a state no rule above names — `blocked`, where no
@@ -357,6 +380,7 @@ FAULT_KINDS = {
     "input-prompt-still-showing": ("Manager waiting on an input prompt that still showed after Escape", True),
     "triage-sent-nothing": ("Triage agent sent no Notice for a fault no rule names", False),
     "stale-launcher": ("Manager whose pi started before the Factory's pi launcher last changed", False),
+    "manager-running-plain-pi": ("Manager running plain pi instead of the Factory's Manager", False),
 }
 
 
@@ -407,7 +431,7 @@ def _load_restart_helper():
     That command holds the one implementation of the pane readings and restart
     primitives this watchdog uses (pane lists and texts, dialog and typed-text
     readings, foreground processes, session picking, start commands), the one
-    stale guard sequence and the one quit-wait-start routine `factory update`
+    restart guard sequence and the one quit-wait-start routine `factory update`
     shares, so the watchdog and the stale-Manager restart it backs cannot drift
     apart; the watchdog loads the sibling the way it loads bin/factory, writing
     no bytecode beside it. Unlike bin/factory, whose absence a pass can answer
@@ -449,8 +473,8 @@ pm_agent_dir = _restart.pm_agent_dir
 find_session = _restart.find_session
 live_session = _restart.live_session
 start_command = _restart.start_command
-restart_stale_pane = _restart.restart_stale_pane
-stale_guard = _restart.stale_guard
+restart_manager_pane = _restart.restart_manager_pane
+restart_guard = _restart.restart_guard
 quit_wait_start = _restart.quit_wait_start
 
 def pane_get(pane_id):
@@ -722,7 +746,7 @@ def restart_rule_blocker(pane, label, pane_id, check_typed_text=True):
 
     The rules weighed before a restart's own other checks, in their order for the
     watchdog's other restarts (the stale-launcher restart weighs the same rules
-    through bin/restart-stale-managers' stale_guard instead): a focused pane (or
+    through bin/restart-stale-managers' restart_guard instead): a focused pane (or
     one whose focus herdr does not name), a pane
     restarted within ten minutes, and a pane holding typed text (or one that
     cannot be read). The running-elsewhere and foreground checks stand in their
@@ -1058,7 +1082,7 @@ def resolve_target(factory, beads_by_project, pane, kind, label):
 
 
 def resolve_gm_target(factory, beads_by_project, label):
-    """(project, target, reason) for the GM pane's stale-launcher restart.
+    """(project, target, reason) for the GM pane's stale-or-plain-pi restart.
 
     The GM leads no project and no Epic, so its restart is commented on the
     Factory project's root Bead — the listed project named factory, the one
@@ -1472,12 +1496,12 @@ def restart_pane(pane_restart):
     return restart_outcome(label, kind, project, target, reason_you, reason_it, waited)
 
 
-def stale_guard_line(label, reason):
-    """A stale_guard reason clause worded as this watchdog's log line for the pane: the
+def restart_guard_line(label, reason):
+    """A restart_guard reason clause worded as this watchdog's log line for the pane: the
     helper's clauses name no label ("it is focused ...", "its pane could not be
     read", "a Manager labelled ... runs in another pane"), so the label stands
     where the clause's pronoun stood and a clause naming a Manager labelled
-    stands as it is. The guard itself is the helper's one stale_guard; only
+    stands as it is. The guard itself is the helper's one restart_guard; only
     this wording is the watchdog's."""
     if reason.startswith("its "):
         return f"{label}'s {reason[len('its '):]}"
@@ -1487,8 +1511,8 @@ def stale_guard_line(label, reason):
 
 
 @dataclass
-class StaleLauncherInfo:
-    """One Manager pane the stale-launcher rule weighs, resolved before the rule is weighed."""
+class StaleOrPlainPiInfo:
+    """One Manager pane the stale-or-plain-pi restart weighs, resolved before either rule is weighed."""
 
     pane: dict
     kind: str
@@ -1501,87 +1525,106 @@ class StaleLauncherInfo:
     reason: object
 
 
-def restart_stale_launcher(stale_launcher):
-    """Restarts one stale Manager pane under the stale-launcher rule, or names why it was left alone.
+# How this watchdog words each reason the shared restart guard gives for
+# restarting a pane: the fault kind it records, the reason clauses its Notice,
+# comment and log line carry, what a held project says was not done, and how a
+# refused restart is named. The guard in bin/restart-stale-managers answers
+# "stale-launcher" or "plain-pi" for this; the fault kind for the second is
+# this watchdog's own name for a Manager running plain pi.
+RESTART_REASON_WORDING = {
+    "stale-launcher": {
+        "fault_kind": "stale-launcher",
+        "you": "your pi started before the Factory's pi launcher last changed",
+        "it": "its pi started before the Factory's pi launcher last changed",
+        "held": "its stale pi was not restarted",
+        "failed": "is stale but could not be restarted",
+    },
+    "plain-pi": {
+        "fault_kind": "manager-running-plain-pi",
+        "you": "your pi is running as plain pi, not as the Factory's Manager",
+        "it": "its pi is running as plain pi, not as the Factory's Manager",
+        "held": "its plain pi was not restarted",
+        "failed": "is running plain pi but could not be restarted",
+    },
+}
 
-    stale_launcher is the StaleLauncherInfo that holds the pane, its kind, the
+
+def restart_stale_or_plain_pi(stale_or_plain):
+    """Restarts one stale or plain-pi Manager pane, or names why it was left alone.
+
+    stale_or_plain is the StaleOrPlainPiInfo that holds the pane, its kind, the
     project and target resolve_target or resolve_gm_target answered for it
     (project, target, epic_bead), why they could not answer where they could
     not (reason), why its project is held where it is (held_reason; never set
-    for the GM, whose caller passes none in this rule), and the folder and
+    for the GM, whose caller passes none in these rules), and the folder and
     session its restart resumes from (cwd, session). One named type, rather than
     the nine values spelled out at every call site, because they are one
     caller's view of one pane, resolved once and weighed here.
 
-    Returns ("silent", None, None) when no stale-launcher fault stands that a
-    log line would name, which is bin/restart-stale-managers' stale_guard
+    Returns ("silent", None, None, None) when neither rule stands that a
+    log line would name, which is bin/restart-stale-managers' restart_guard
     answering "silent" or "not-idle" at the pi launcher's last change as its
-    cutoff: the pane is not provably stale (the launcher's last change, pi in
-    its foreground, or its pi start cannot be read, or its pi started at or
-    after that change — a Manager restarted by a Factory update is fresh by
-    this same cutoff, so whichever path restarted it first, the other finds
-    it fresh and leaves it alone silently, as on a pass that finds nothing),
-    or it is provably stale but herdr does not name it idle or done, which
-    this watchdog leaves silent because it weighs this rule only for a pane
-    already idle or done (and for the GM, which no other rule judges). Once
-    the pane is provably stale, every other outcome is named:
-    ("left-alone", line, None) for the reason resolve_target or
-    resolve_gm_target could not answer, then for stale_guard's own guard
-    reason worded by stale_guard_line (a focused pane, a restart within ten
-    minutes, a Manager with its label running elsewhere, an unreadable pane,
-    a showing pi dialog, typed text), then for a project below the priority
-    floor or paused or retired, each under the restart rules the other
-    restarts obey and the floor rule this backstop keeps even though the
-    update path does not; and ("restarted", line, fix) once the pane was quit
-    and started on its own conversation and told by Notice why, through
-    bin/restart-stale-managers' one stale restart, the same implementation
-    factory update calls, so the two paths cannot disagree about the guards,
-    the quit, the wait or the start. The Notice is left only after the
-    restarted session has taken its pane's Notices, as for every restart, so
-    the new session never records it as already acted on. The caller logs the
-    line and records the fault instance of kind stale-launcher with the fix
-    this returns.
+    cutoff: the pane is not provably stale or plain pi (the launcher's last
+    change, pi in its foreground, or its pi start cannot be read, or its pi
+    started at or after that change under a launcher pid record — a Manager
+    restarted by a Factory update is fresh by this same cutoff, so whichever
+    path restarted it first, the other finds it fresh and leaves it alone
+    silently, as on a pass that finds nothing), or it qualifies but herdr
+    does not name it idle or done, which this watchdog leaves silent because
+    it weighs these rules only for a pane already idle or done (and for the
+    GM, which no other rule judges). Once the pane qualifies under either
+    rule, every other outcome is named: ("left-alone", line, None, None) for
+    the reason resolve_target or resolve_gm_target could not answer, then
+    for restart_guard's own guard reason worded by restart_guard_line (a
+    focused pane, a restart within ten minutes, a Manager with its label
+    running elsewhere, an unreadable pane, a showing pi dialog, typed text),
+    then for a project below the priority floor or paused or retired, each
+    under the restart rules the other restarts obey and the floor rule these
+    rules keep even though the update path does not; and ("restarted", line,
+    fix, fault_kind) once the pane was quit and started on its own
+    conversation and told by Notice why, through bin/restart-stale-managers'
+    one restart, the same implementation factory update calls, so the two
+    paths cannot disagree about the guards, the quit, the wait or the start.
+    The Notice is left only after the restarted session has taken its pane's
+    Notices, as for every restart, so the new session never records it as
+    already acted on. The caller logs the line and records the fault instance
+    of the returned kind with the fix.
     """
-    pane = stale_launcher.pane
-    kind = stale_launcher.kind
-    project = stale_launcher.project
-    target = stale_launcher.target
-    epic_bead = stale_launcher.epic_bead
-    cwd = stale_launcher.cwd
-    session = stale_launcher.session
-    held_reason = stale_launcher.held_reason
-    reason = stale_launcher.reason
+    pane = stale_or_plain.pane
+    kind = stale_or_plain.kind
+    project = stale_or_plain.project
+    target = stale_or_plain.target
+    epic_bead = stale_or_plain.epic_bead
+    cwd = stale_or_plain.cwd
+    session = stale_or_plain.session
+    held_reason = stale_or_plain.held_reason
+    reason = stale_or_plain.reason
     label = str(pane.get("label") or "")
-    # The one guard sequence in bin/restart-stale-managers, at this rule's cutoff
-    # (the pi launcher's last change) and under this watchdog's ten-minute
-    # cooldown: the same sequence factory update's walk weighs, with the
-    # watchdog's silent answers for a pane it is not provably stale or not idle.
-    outcome, guard_reason = stale_guard(pane, launcher_changed_at(), cooldown_seconds=RESTART_COOLDOWN)
+    # The one guard sequence in bin/restart-stale-managers, at the stale
+    # rule's cutoff (the pi launcher's last change) and under this watchdog's
+    # ten-minute cooldown, reading plain pi on its signature beside the
+    # cutoff: the same sequence factory update's walk weighs, with the
+    # watchdog's silent answers for a pane qualifying under neither rule or
+    # not idle.
+    outcome, guard_reason, restart_reason = restart_guard(pane, launcher_changed_at(), cooldown_seconds=RESTART_COOLDOWN)
     if outcome in ("silent", "not-idle"):
-        return "silent", None, None
+        return "silent", None, None, None
     if reason is not None:
-        return "left-alone", reason, None
+        return "left-alone", reason, None, None
     if outcome == "left-alone":
-        return "left-alone", stale_guard_line(label, guard_reason), None
+        return "left-alone", restart_guard_line(label, guard_reason), None, None
+    wording = RESTART_REASON_WORDING[restart_reason]
     if held_reason is not None:
-        return "left-alone", held_line(label, held_reason, "its stale pi was not restarted"), None
+        return "left-alone", held_line(label, held_reason, wording["held"]), None, None
     opened_at = time.time()
-    restarted, failure = restart_stale_pane(
+    restarted, failure = restart_manager_pane(
         pane, kind, str(cwd) if cwd else None, target if kind in ("em", "eo") else None, epic_bead, session
     )
     if not restarted:
-        return "left-alone", f"{label} is stale but could not be restarted: {failure}", None
+        return "left-alone", f"{label} {wording['failed']}: {failure}", None, None
     waited = wait_for_session(label, opened_at)
-    line, fix = restart_outcome(
-        label,
-        kind,
-        project,
-        target,
-        "your pi started before the Factory's pi launcher last changed",
-        "its pi started before the Factory's pi launcher last changed",
-        waited,
-    )
-    return "restarted", line, fix
+    line, fix = restart_outcome(label, kind, project, target, wording["you"], wording["it"], waited)
+    return "restarted", line, fix, wording["fault_kind"]
 
 
 def escape_dialog(pane_id, label):
@@ -2461,13 +2504,13 @@ def main(argv=None):
         if line:
             chronic_lines.append(line)
 
-    def handle_stale_launcher(stale_launcher):
-        """Weighs the stale-launcher rule for the one pane its StaleLauncherInfo names (see restart_stale_launcher) and records its outcome: True when the pane was restarted or left alone for a named reason (its log line and, on a restart, its stale-launcher fault instance written here), False when the rule is silent for this pane and the caller goes on as it would have."""
-        outcome, line, fix = restart_stale_launcher(stale_launcher)
+    def handle_stale_or_plain_pi(stale_or_plain):
+        """Weighs the stale-launcher and plain-pi rules for the one pane its StaleOrPlainPiInfo names (see restart_stale_or_plain_pi) and records its outcome: True when the pane was restarted or left alone for a named reason (its log line and, on a restart, its fault instance of the kind the restart earned written here), False when neither rule stands for this pane and the caller goes on as it would have."""
+        outcome, line, fix, fault_kind = restart_stale_or_plain_pi(stale_or_plain)
         if outcome == "restarted":
             restarted.append(line)
             log_line(line)
-            note_fault("stale-launcher", str(stale_launcher.pane.get("label") or ""), fix)
+            note_fault(fault_kind, str(stale_or_plain.pane.get("label") or ""), fix)
             return True
         if outcome == "left-alone":
             skipped.append(line)
@@ -2482,12 +2525,13 @@ def main(argv=None):
         if kind == "gm":
             # The GM is no other rule's pane — no exited, failing, stood-still,
             # nudge, dialog or triage rule judges it — but the stale-launcher
-            # backstop does: a GM whose pi started before the launcher last
-            # changed restarts once idle and clear, commented on the Factory
+            # backstop and the plain-pi rule do: a GM whose pi started before
+            # the launcher last changed, or that herdr brought back as plain
+            # pi, restarts once idle and clear, commented on the Factory
             # project's root Bead, and a busy, focused, fresh or unreadable GM
             # is silent here exactly as the update path leaves a fresh one. No
             # held reason is passed for it: the Factory project's floor, paused
-            # or retired state never holds the GM in this rule.
+            # or retired state never holds the GM in these rules.
             gm_cwd = None
             if factory is not None:
                 try:
@@ -2495,8 +2539,8 @@ def main(argv=None):
                 except Exception:
                     gm_cwd = None
             gm_project, gm_target, gm_reason = resolve_gm_target(factory, beads_by_project, label)
-            handle_stale_launcher(
-                StaleLauncherInfo(
+            handle_stale_or_plain_pi(
+                StaleOrPlainPiInfo(
                     pane=pane,
                     kind="gm",
                     project=gm_project,
@@ -2782,7 +2826,7 @@ def main(argv=None):
                 except Exception:
                     cwd = None
             session = live_session(pane, cwd, kind, target)
-            stale_launcher = StaleLauncherInfo(
+            stale_or_plain = StaleOrPlainPiInfo(
                 pane=pane,
                 kind=kind,
                 project=project,
@@ -2796,28 +2840,30 @@ def main(argv=None):
             failed = bool(session and last_turns_failed(session))
             nudge_needed, notice_waited = waiting_notices(label)
             if not failed and not nudge_needed:
-                # A healthy idle pane can still be stale: its pi started before
-                # the launcher last changed, so the backstop restarts it here
-                # though no turn failed and no Notice waited. Silent when it is
-                # fresh by that cutoff, as a pane the update restarted is.
-                handle_stale_launcher(stale_launcher)
+                # A healthy idle pane can still be stale, or running plain pi
+                # herdr brought back: the backstop and the plain-pi rule
+                # restart it here though no turn failed and no Notice waited.
+                # Silent when it is fresh by that cutoff under a pid record,
+                # as a pane the update restarted is.
+                handle_stale_or_plain_pi(stale_or_plain)
                 continue
             if reason is not None:
                 skipped.append(reason)
                 continue
             if failed and not (open_work or notice_waited):
-                # The stale-launcher rule needs no open work and no waited
-                # Notice, so it is weighed before this branch can leave the
-                # pane alone: a stale failing Manager restarts as
-                # stale-launcher, and only a fresh one — silent under that
-                # rule — falls through to the line below. Neither open work
+                # The stale-launcher and plain-pi rules need no open work and
+                # no waited Notice, so they are weighed before this branch can
+                # leave the pane alone: a stale or plain-pi failing Manager
+                # restarts as stale-launcher or manager-running-plain-pi, and
+                # only a fresh one — silent under those rules — falls through
+                # to the line below. Neither open work
                 # nor a Notice that has waited: a restart would give this
                 # Manager nothing to carry on, and a nudge would only start
                 # another turn on the model its session cannot reach, so a
                 # failing Manager is never nudged. This stands before the held
                 # check below, so a held project's failing Manager with nothing
                 # to carry on logs this reason, not the held project's.
-                if handle_stale_launcher(stale_launcher):
+                if handle_stale_or_plain_pi(stale_or_plain):
                     continue
                 skipped.append(f"{label}'s last turns all ended in a provider error but {target} has no open work and no Notice has waited for it to carry on")
                 continue
@@ -2854,11 +2900,11 @@ def main(argv=None):
                 log_line(line)
                 note_fault("manager-turns-failed", label, fix)
                 continue
-            # The stale-launcher restart comes before the nudge, as the
-            # failing-turns restart does: a restarted session redelivers its
+            # The stale-launcher and plain-pi restarts come before the nudge,
+            # as the failing-turns restart does: a restarted session redelivers its
             # waiting Notices as it starts, so no nudge stands beside the
             # carry-on Notice where both would have gone.
-            if handle_stale_launcher(stale_launcher):
+            if handle_stale_or_plain_pi(stale_or_plain):
                 continue
             if nudge_needed:
                 # The nudge's own rules, not the restart rules: never a focused pane

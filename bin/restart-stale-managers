@@ -11,7 +11,26 @@ change for the watchdog backstop. Its start time is read from the launcher
 pid record install trusts (the record in the Managers' folder's pids/
 folder, named by the pi process's pid, written just before exec) where that
 record stands, and from the pi process's own start time (`ps -o lstart=`)
-otherwise.
+otherwise. The pane is judged by every pi process in its foreground
+together, never by whichever pi herdr lists first: a Manager's own Scout
+child pi processes run in the same foreground group and hold no record of
+their own, so where a launcher pid record stands for any of them that pi
+is the recorded Manager and the stale reading dates it. A Manager pane
+whose pi herdr brought back as plain pi when its server restarted is
+restarted too, whatever its start time (fac-as77.143.2): the Factory's
+launcher writes a pid record for every Manager it starts, so in such a
+pane no record stands for any foreground pi in the Managers' folder's
+pids/ folder, while the session herdr names for its pane lies in the
+Managers' sessions folder — the sign of a Manager conversation resumed by
+plain pi. Where no record stands for any foreground pi and that session
+lies outside the Managers' sessions folder, the pane is a plain pi the
+person started and is left alone before the stale reading, whatever its
+start time — decided from the absolute path herdr names, whether or not
+pi has written its session file there yet, as it does only once the
+session has a conversation. Where the pid records folder cannot be read,
+herdr names no session or no absolute path for one, or a session it names
+inside the Managers' sessions folder has no file standing there, that
+reading does not act and the stale reading stands as it did before it.
 
 Only Manager panes restart: a pane labelled for the GM, a Project Manager,
 an Epic Manager or an Epic Owner, with pi in the foreground. The person's
@@ -35,13 +54,14 @@ be read it prints one line, `herdr-unreadable`, and exits 0, so a caller
 such as `factory update` names that plainly and still succeeds. With no
 `--cutoff` (or any other argument) it prints the usage line and exits 2.
 The restart primitives below (pane reads, dialog and typed-text readings,
-session picking, start commands), the one stale guard sequence
-(stale_guard) and the one quit-wait-start routine (quit_wait_start) are the
+session picking, start commands), the one restart guard sequence
+(restart_guard) and the one quit-wait-start routine (quit_wait_start) are the
 watchdog's own, moved here so bin/watchdog and this command cannot drift
 apart: bin/watchdog loads this file as a module, binds those functions once
-and calls them for its stale-launcher backstop and its other restarts, and
-`factory update` runs this command for its own stale restart, so both paths
-weigh the same guards and type the same quit, wait, start and stamp.
+and calls them for its stale-launcher backstop, its plain-pi restart and its
+other restarts, and `factory update` runs this command for its own stale
+or plain-pi restart, so both paths weigh the same guards and type the same
+quit, wait, start and stamp.
 
 FACTORY_WATCHDOG_PM_AGENT_DIR names the Managers' pi folder whose
 sessions/ and pids/ the restart reads, and exists only for tests; the
@@ -404,16 +424,25 @@ def branch_for(cwd, epic_bead):
     return None
 
 
+def named_session(pane):
+    """The session file path herdr names for a pane (its agent_session), or None
+    when herdr names none this reading can use."""
+    named = pane.get("agent_session") if isinstance(pane, dict) else None
+    if isinstance(named, dict):
+        value = named.get("value")
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
 def live_session(pane, cwd, kind, target):
     """The live conversation a Manager restarts on: the session herdr names
     for its pane (agent_session, the file the hand restart read) when that file
     stands, else its own last session from its folder, picked as an exited pi's
     restart picks it."""
-    named = pane.get("agent_session") if isinstance(pane, dict) else None
-    if isinstance(named, dict):
-        value = named.get("value")
-        if isinstance(value, str) and value and os.path.exists(value):
-            return value
+    named = named_session(pane)
+    if named is not None and os.path.exists(named):
+        return named
     if not cwd:
         return None
     return find_session(str(cwd), kind, target if kind in ("em", "eo") else None)
@@ -493,6 +522,74 @@ def manager_started_at(pid):
         return process_started_at(pid)
 
 
+def pi_pane_reading(pane, pids):
+    """How a pane's foreground pi processes stand against the launcher pid
+    records, judged by every pi process in the foreground together, as
+    (reading, recorded_pid): the pane is read as a whole, never by whichever
+    pi herdr lists first, because a Manager's own Scout child pi processes
+    run in the same foreground group, hold no record of their own and can
+    stand listed before the Manager's pi.
+
+    - "plain-pi": herdr brought the pane's pi back as plain pi when its
+      server restarted (fac-as77.143.2). Every sign stands: a pi pid is
+      known, the Managers' folder's pids/ folder can be read and holds no
+      launcher pid record for any of the pi pids (every Manager the
+      Factory's launcher starts writes one just before exec), and the
+      session herdr names for the pane stands in the Managers' sessions
+      folder.
+    - "person": no record stands for any pi pid and the session herdr names
+      lies outside the Managers' sessions folder, as a plain pi the
+      person started in a pane still carrying a Manager's label writes in
+      the person's own folder. Where the path lies is decided from the
+      absolute path herdr names, before asking whether a file stands
+      there: pi writes its session file only once the session has a
+      conversation, so a plain pi the person just opened names such a
+      path with no file yet and is still the person's own. The pane is
+      the person's own pi, whatever its start time, file or no file.
+    - "recorded": a launcher pid record stands for one of the pi pids, the
+      first such pid in the order herdr lists them, returned as
+      recorded_pid: the Factory started that pi, so the pane is a Manager
+      and never plain pi, and the stale reading dates that recorded
+      process, not whichever pi is listed first.
+    - "unknown": no reading can tell: no pi pid is known, the pid records
+      folder cannot be read, herdr names no session for the pane, the
+      value it names is not an absolute path (herdr can hold a bare
+      session id), or a session it names inside the Managers' sessions
+      folder has no file standing there. A named absolute path outside
+      that folder is "person" whether or not its file stands, so a
+      missing file there is not unknown. recorded_pid is None.
+
+    recorded_pid is None unless the reading is "recorded". A caller weighs
+    the stale reading beside this one, so "unknown" there never stops it
+    and "person" is answered before that reading is weighed."""
+    if not pids:
+        return "unknown", None
+    try:
+        records = os.listdir(os.path.join(pm_agent_dir(), "pids"))
+    except OSError:
+        return "unknown", None
+    for pid in pids:
+        if str(pid) in records:
+            return "recorded", pid
+    named = named_session(pane)
+    if named is None or not os.path.isabs(named):
+        return "unknown", None
+    # Where the named path lies decides before whether a file stands there:
+    # pi writes its session file only once the session has a conversation, so
+    # a plain pi the person just opened names a path in the person's own folder
+    # with no file yet, and that path alone marks the pane as the person's own.
+    sessions_dir = os.path.realpath(os.path.join(pm_agent_dir(), "sessions"))
+    try:
+        inside = os.path.commonpath([sessions_dir, os.path.realpath(named)]) == sessions_dir
+    except ValueError:
+        return "unknown", None
+    if not inside:
+        return "person", None
+    if not os.path.isfile(named):
+        return "unknown", None
+    return "plain-pi", None
+
+
 def pane_folder(pane, factory):
     """The folder herdr names for a pane, through bin/factory where it could be
     loaded, else its working folder or its foreground program's folder."""
@@ -555,90 +652,122 @@ def quit_wait_start(pane, command, quit_first=True):
     return True, None
 
 
-def stale_guard(pane, cutoff, cooldown_seconds=0):
-    """The one guard sequence a stale restart weighs, for both the update
-    path (this command's own walk) and the watchdog's stale-launcher
-    backstop, so the two paths cannot disagree about which panes are safe
-    to restart. Returns (outcome, reason):
+def restart_guard(pane, cutoff, cooldown_seconds=0):
+    """The one guard sequence a stale or plain-pi restart weighs, for both
+    the update path (this command's own walk) and the watchdog's
+    stale-launcher backstop and plain-pi rule, so the two paths cannot
+    disagree about which panes are safe to restart. Returns (outcome,
+    reason, restart_reason), where restart_reason names why a pane that
+    qualifies at all qualifies: "stale-launcher" where its pi started
+    before the cutoff, "plain-pi" where pi_pane_reading reads every pi
+    process in the foreground together as plain pi herdr brought back
+    (fac-as77.143.2), and None where it qualifies under neither. Plain pi
+    takes precedence where both readings stand: the signature says the
+    Factory did not start this pi at all, which is the whole of the fault,
+    where its start time is only a consequence of when herdr resumed it.
+    A pane any of whose foreground pi processes holds a launcher pid
+    record is a Manager the Factory started and is never plain pi: its
+    stale reading dates that recorded process. Where no foreground pi
+    holds a record and the session herdr names lies outside the
+    Managers' sessions folder, the pane is a plain pi the person started
+    and is silent before the stale reading is weighed, whatever its start
+    time, whether or not pi has written its session file there yet;
+    where that reading is "unknown" (the records folder cannot be read,
+    herdr names no session or no absolute path, or an inside session has
+    no file standing there), the stale reading stands as it did before
+    the plain-pi rule.
 
-    - "silent": the pane is not provably stale — no cutoff stands, its pane
-      id, foreground process or pi start time cannot be read, its foreground
-      is not pi, or its pi started at or after the cutoff and already runs
-      the new code. The reason names the unreadable reading where one
-      stands, and is None when the pane is simply fresh (or no cutoff
-      stands): a caller that must name every pane it considered, as an
-      update does, names a silent pane carrying a reason and leaves a
-      reasonless one unnamed; a caller weighing this rule beside others, as
-      the watchdog does, falls through silently either way.
-    - "not-idle": the pane is provably stale but herdr does not name it idle
-      or done. An update names it left alone; the watchdog, which weighs
-      this rule only for a pane already idle or done (and for the GM, which
-      no other rule judges), stays silent and goes on.
-    - "left-alone": the pane is provably stale and idle, but a later guard
+    - "silent": the pane is neither provably stale nor provably plain pi —
+      no cutoff stands for the stale reading, its pane id, foreground
+      process or pi start time cannot be read, its foreground is not pi,
+      it is the person's own pi by the reading above, or its pi started
+      at or after the cutoff and already runs the new code. The reason
+      names the unreadable reading where one stands, and is None when the pane is simply fresh (or no cutoff stands): a caller
+      that must name every pane it considered, as an update does, names a
+      silent pane carrying a reason and leaves a reasonless one unnamed; a
+      caller weighing this rule beside others, as the watchdog does, falls
+      through silently either way.
+    - "not-idle": the pane qualifies but herdr does not name it idle or
+      done. An update names it left alone; the watchdog, which weighs
+      these rules only for a pane already idle or done (and for the GM,
+      which no other rule judges), stays silent and goes on.
+    - "left-alone": the pane qualifies and is idle, but a later guard
       stops the restart — it is focused (or its focus cannot be read), it
       was restarted within cooldown_seconds where the caller weighs a
       cooldown rule (the watchdog passes its RESTART_COOLDOWN; the update
       path passes none, as it did before this sequence was shared), a
       Manager with its label runs in another pane (or that cannot be read),
       its pane cannot be read, it shows a pi dialog, or it holds typed text.
-    - "clear": provably stale, idle, and every guard passes.
+    - "clear": the pane qualifies, is idle, and every guard passes.
 
     Reasons are clauses about the pane ("it is focused ...", "its pane
     could not be read", "a Manager labelled ... runs in another pane") with
     no label of their own, so each caller words its own line from the same
     reason: this command prints the clause after the label, and the
-    watchdog prefixes the label to the clause it logs. Staleness is dated
+    watchdog prefixes the label to the clause it logs. Eligibility is read
     before any status or focus reason is named: a Manager started at or
-    after the cutoff already runs the new code, so it is fresh and silent
-    in every status — focused, working or blocked alike."""
+    after the cutoff under a launcher pid record already runs the new code,
+    so it is fresh and silent in every status — focused, working or blocked
+    alike — while a plain pi pane qualifies on its signature whatever its
+    start time."""
     label = str(pane.get("label") or "")
     pane_id = str(pane.get("pane_id") or "")
-    if cutoff is None:
-        return "silent", None
     if not pane_id:
-        return "silent", "its pane id could not be read"
+        return "silent", "its pane id could not be read", None
     processes = foreground_processes(pane_id)
     if processes is None:
-        return "silent", "its foreground process could not be read"
+        return "silent", "its foreground process could not be read", None
     if "pi" not in [process["name"] for process in processes]:
-        return "silent", "its foreground process is not pi"
-    pid = next((process["pid"] for process in processes if process["name"] == "pi" and process["pid"]), None)
-    started = manager_started_at(pid)
-    if started is None:
-        return "silent", "its start time could not be read"
-    if started >= cutoff:
-        return "silent", None
+        return "silent", "its foreground process is not pi", None
+    pids = [process["pid"] for process in processes if process["name"] == "pi" and process["pid"]]
+    reading, recorded_pid = pi_pane_reading(pane, pids)
+    if reading == "plain-pi":
+        restart_reason = "plain-pi"
+    elif reading == "person":
+        return "silent", None, None
+    elif cutoff is None:
+        return "silent", None, None
+    else:
+        # The stale reading dates the recorded pi where one stands, else the
+        # first pi herdr lists, as it did before the plain-pi rule: a pane
+        # whose reading is "unknown" keeps that reading.
+        started = manager_started_at(recorded_pid if recorded_pid is not None else (pids[0] if pids else None))
+        if started is None:
+            return "silent", "its start time could not be read", None
+        if started >= cutoff:
+            return "silent", None, None
+        restart_reason = "stale-launcher"
     status = pane.get("agent_status")
     if status not in ("idle", "done"):
         if isinstance(status, str) and status:
-            return "not-idle", f"herdr names it {status}, not idle or done"
-        return "not-idle", "its agent status could not be read"
+            return "not-idle", f"herdr names it {status}, not idle or done", restart_reason
+        return "not-idle", "its agent status could not be read", restart_reason
     if pane.get("focused") is not False:
-        return "left-alone", "it is focused or its focus could not be read"
+        return "left-alone", "it is focused or its focus could not be read", restart_reason
     if cooldown_seconds and recently_stamped(stamp_path(label), cooldown_seconds):
         minutes = max(1, round(cooldown_seconds / 60))
-        return "left-alone", f"it was restarted by the watchdog within {minutes} minutes"
+        return "left-alone", f"it was restarted by the watchdog within {minutes} minutes", restart_reason
     running = running_elsewhere(label, pane_id)
     if running is True:
-        return "left-alone", f"a Manager labelled {label} runs in another pane"
+        return "left-alone", f"a Manager labelled {label} runs in another pane", restart_reason
     if running is None:
-        return "left-alone", f"whether a Manager labelled {label} runs elsewhere could not be read"
+        return "left-alone", f"whether a Manager labelled {label} runs elsewhere could not be read", restart_reason
     shown = pane_text(pane_id)
     if shown is None:
-        return "left-alone", "its pane could not be read"
+        return "left-alone", "its pane could not be read", restart_reason
     if dialog_signature(shown) is not None:
-        return "left-alone", "it is showing a pi dialog"
+        return "left-alone", "it is showing a pi dialog", restart_reason
     # The typed-text verdict reads the same screen moment as the dialog check above,
     # so the two reasons never describe two different readings of one pane.
     if holds_typed_text(shown):
-        return "left-alone", "it has typed text in its editor"
-    return "clear", None
+        return "left-alone", "it has typed text in its editor", restart_reason
+    return "clear", None, restart_reason
 
 
-def restart_stale_pane(pane, kind, cwd, epic, epic_bead, session):
-    """Quits and restarts one stale Manager pane on its conversation (or fresh
-    when session is None) through quit_wait_start, the one quit-wait-start
-    routine: (True, None) once its start command was typed, else (False, the
+def restart_manager_pane(pane, kind, cwd, epic, epic_bead, session):
+    """Quits and restarts one stale or plain-pi Manager pane on its conversation
+    (or fresh when session is None) through quit_wait_start, the one
+    quit-wait-start routine: (True, None) once its start command was typed, else (False, the
     reason) so the caller names the pane and goes on to the next."""
     command = start_command(kind, epic, epic_bead, cwd, session)
     if not command:
@@ -647,13 +776,14 @@ def restart_stale_pane(pane, kind, cwd, epic, epic_bead, session):
 
 
 def restart_stale_managers(cutoff, factory=None):
-    """Restarts every stale Manager pane, under the restart rules in the module
+    """Restarts every stale or plain-pi Manager pane, under the restart rules in the module
     docstring. Returns (outcomes, herdr_unreadable): each outcome is a dict with
     the pane's label and kind and an outcome of restarted, left-alone or failed
     (failed and left-alone carrying the reason); herdr_unreadable is True, with
     no outcomes, when herdr's pane list could not be read. A Manager whose pi
-    started at or after the cutoff is fresh and is left alone silently, as is
-    every pane carrying no Manager label."""
+    started at or after the cutoff under a launcher pid record is fresh and
+    is left alone silently, as is every pane carrying no Manager label; a
+    plain-pi pane restarts on its signature whatever its start time."""
     panes = pane_list()
     if panes is None:
         return [], True
@@ -670,7 +800,7 @@ def restart_stale_managers(cutoff, factory=None):
         def left_alone(reason):
             outcomes.append({"label": label, "kind": kind, "outcome": "left-alone", "reason": reason})
 
-        outcome, reason = stale_guard(pane, cutoff)
+        outcome, reason, _restart_reason = restart_guard(pane, cutoff)
         if outcome == "silent":
             # A fresh Manager is left alone silently. One whose staleness itself
             # cannot be known stays named, because then the update cannot say
@@ -684,7 +814,7 @@ def restart_stale_managers(cutoff, factory=None):
         cwd = pane_folder(pane, factory)
         epic, epic_bead = epic_for_pane(pane, kind, cwd, factory)
         session = live_session(pane, str(cwd) if cwd else None, kind, epic)
-        restarted, reason = restart_stale_pane(pane, kind, str(cwd) if cwd else None, epic, epic_bead, session)
+        restarted, reason = restart_manager_pane(pane, kind, str(cwd) if cwd else None, epic, epic_bead, session)
         if restarted:
             outcomes.append({"label": label, "kind": kind, "outcome": "restarted", "reason": None})
         else:
