@@ -130,6 +130,36 @@ every line, even in a file the diff does not touch (`fac-as77.47.1`).
       printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
 ```
 
+### The spec review's notes (`spec-notes`)
+
+On an approved spec review, turns only its `note` findings into readable lines through
+`bin/review-findings` and leaves them on the Bead as one comment, so its Epic Owner can decide
+whether each note becomes a new Bead with its own requirement (its Project Manager when the Epic
+has no Owner) (fac-as77.47.2). It runs before the standards review, which depends on it, so the
+comment is on the Bead even when that review then withholds. Only after the comment lands does
+it write how many notes there are to the `spec-notes` note, which `bin/finish` names, with the
+Bead, in the landed Notice; with no notes there is no comment and no count, and the landed
+Notice reads as it did before this node existed. The count is taken from the findings JSON
+itself, not from the printed lines, so a note whose text spans lines or quotes a line that
+starts a note still counts once.
+
+```yaml
+  - id: spec-notes
+    depends_on: [spec]
+    when: "$spec.output.approved == true"
+    bash: |
+      findings=$spec.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" note) || exit $?
+      if [ -z "$lines" ]; then
+        rm -f "$ARTIFACTS_DIR/spec-notes"
+        exit 0
+      fi
+      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review notes in Run $WORKFLOW_ID; the spec review approved the Run, and these notes do not withhold approval:
+      $lines" || exit $?
+      count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count note) || exit $?
+      printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
+```
+
 ### The standards review agent (`standards`)
 
 Judges whether the change follows the repo's coding standards and avoids a baseline of code smells,
@@ -140,7 +170,7 @@ Chain, `chain/standards-review`); tools: all of pi's; no Flows file; the same ve
 
 ```yaml
   - id: standards
-    depends_on: [spec, document-findings]
+    depends_on: [spec, document-findings, spec-notes]
     when: "$spec.output.approved == true"
     context: fresh
     model: ["@standards-review", large]

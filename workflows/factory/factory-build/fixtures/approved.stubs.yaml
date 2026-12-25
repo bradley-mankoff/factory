@@ -7,6 +7,7 @@ work-finished: "work-finished: the work node left no failed checks."
 code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
 spec: {approved: true, feedback: "Does what the Bead asks; the test checks subtract at the module's interface.", findings: []}
 document-findings: ""
+spec-notes: ""
 standards: {approved: true, feedback: "Renamed one variable and committed the fix."}
 recheck: "check passed"
 land: "merged pull request https://github.com/example/calc/pull/7 into main"

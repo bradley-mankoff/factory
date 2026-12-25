@@ -4,7 +4,10 @@
 Reads a list of findings as JSON on standard input and prints each finding as
 `- <class> (needs_manager=true|false): <text>`, in the order given. Given a class as its
 one argument, it prints only the findings of that class; with no argument it prints them
-all. Empty input prints nothing.
+all. Empty input prints nothing. Given `count <class>`, it prints how many findings of
+that class the input holds instead of their lines, counting the JSON entries themselves,
+so a finding whose text quotes a printed line is still one finding; empty input then
+prints 0.
 
 An input that is not findings JSON, or a finding without a class from the five classes,
 a boolean needs_manager or a text, fails with a message on standard error rather than
@@ -13,6 +16,7 @@ output directly into a shell variable, which Archon already shell-quotes for a b
 so this helper always receives the JSON itself.
 
     review-findings [unmet_criterion|reachable_error|false_test|document|note] < findings.json
+    review-findings count <class> < findings.json
 """
 
 import json
@@ -22,13 +26,19 @@ CLASSES = ("unmet_criterion", "reachable_error", "false_test", "document", "note
 
 
 def main() -> None:
-    if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1] not in CLASSES):
-        print(f"usage: review-findings [{'|'.join(CLASSES)}]", file=sys.stderr)
+    args = sys.argv[1:]
+    counting = args[:1] == ["count"]
+    if counting:
+        args = args[1:]
+    if len(args) > 1 or (args and args[0] not in CLASSES) or (counting and not args):
+        print(f"usage: review-findings [{'|'.join(CLASSES)}] | review-findings count <class>", file=sys.stderr)
         sys.exit(2)
-    wanted = sys.argv[1] if len(sys.argv) == 2 else None
+    wanted = args[0] if args else None
 
     raw = sys.stdin.read()
     if not raw.strip():
+        if counting:
+            print(0)
         return
 
     try:
@@ -38,6 +48,7 @@ def main() -> None:
     if not isinstance(findings, list):
         sys.exit("review-findings: the input holds no findings list")
 
+    total = 0
     for finding in findings:
         if not isinstance(finding, dict):
             sys.exit(f"review-findings: a finding is not an object: {finding!r}")
@@ -50,7 +61,13 @@ def main() -> None:
             sys.exit(f"review-findings: a finding needs a boolean needs_manager and a text: {finding!r}")
         if wanted is not None and finding_class != wanted:
             continue
-        print(f"- {finding_class} (needs_manager={'true' if needs_manager else 'false'}): {text}")
+        if counting:
+            total += 1
+        else:
+            print(f"- {finding_class} (needs_manager={'true' if needs_manager else 'false'}): {text}")
+
+    if counting:
+        print(total)
 
 
 if __name__ == "__main__":

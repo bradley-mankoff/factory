@@ -163,6 +163,48 @@ void test("the Epic Owner file holds only its planning work for one Epic (fac-as
 	assert.doesNotMatch(text, /Building the Beads/, "the Epic Owner file carries no building steps: the Epic Manager below it builds");
 });
 
+void test("the Epic Manager passes a landed Run's spec review notes Notice on to its Epic Owner, or its Project Manager when the Epic has no Owner, without waiting (fac-as77.47.2)", () => {
+	const emText = flat(em());
+
+	assert.match(emText, /You send your Epic Owner a Notice in exactly four cases, and in no others — your Project Manager instead when this Epic has no Owner:/, "the Epic Manager's Notices are the three cases it had and this fourth one");
+	assert.match(emText, /when a Bead's Run landed but its ending Notice says the spec review left notes on the Bead, naming the Run id, the Bead and how many notes there are and that they are on the Bead, for your Epic Owner to decide whether each note becomes a new Bead with its own requirement — your Project Manager instead when this Epic has no Owner/, "a landed Run with spec review notes is passed on, with its count and its Bead, to the Epic Owner or the Project Manager when there is no Owner");
+	const step9 = emText.slice(emText.indexOf("9. **Close it or plan a follow-up.**"), emText.indexOf("10. **Clean up the Run.**"));
+	assert.match(step9, /When a landed Run's ending Notice says the spec review left notes on its Bead, first pass that Notice on to your Epic Owner — to your Project Manager when this Epic has no Owner — naming the Run id, the Bead and how many notes there are, and then carry on without waiting for an answer, whether the Run closed the Bead or its `after-landing` label kept it open/, "step 9 passes a landed-with-notes Notice on first, by a closed Bead and by an after-landing one alike, without waiting");
+	assert.doesNotMatch(step9, /A Bead whose Run landed and closed it needs nothing from you:/, "step 9 no longer says a landed and closed Bead always needs nothing: the notes case is passed on first");
+
+	const noticesFromRuns = emText.slice(emText.indexOf("## Notices from Runs"), emText.indexOf("## Human gates"));
+	assert.match(noticesFromRuns, /When a landed Run's ending Notice says the spec review left notes on its Bead, first pass that Notice on to your Epic Owner — to your Project Manager when this Epic has no Owner — naming the Run id, the Bead and how many notes there are, and then carry on without waiting for an answer, whether the Run closed the Bead or its `after-landing` label kept it open/, "Notices from Runs passes a landed-with-notes Notice on first, by a closed Bead and by an after-landing one alike, without waiting");
+	assert.doesNotMatch(noticesFromRuns, /when the Run also closed the Bead, what is left is removing its worktree/, "Notices from Runs no longer says a closed Bead always leaves only the worktree: the notes case is passed on first");
+	assert.match(noticesFromRuns, /For a second failure, and for every other ending without landing, you record the Run on its Bead first/, "ending the turn to wait for an answer is scoped to endings without landing: a landed Run's notes are passed on without waiting");
+	assert.doesNotMatch(noticesFromRuns, /For a second failure, and for every other ending, you record the Run on its Bead first/, "Notices from Runs no longer sends every other ending, landed ones included, into waiting for an answer");
+});
+
+void test("the Epic Owner decides whether each spec review note becomes a new Bead, and has a note about private data counted in the source first (fac-as77.47.2)", () => {
+	const eoText = flat(eo());
+
+	assert.match(eoText, /It also sends one when a landed Run's Notice says the spec review left notes on its Bead, naming how many notes there are and the Bead they are on\./, "the Epic Owner is told the Epic Manager sends it a landed Run's notes Notice");
+	assert.match(eoText, /decide whether each note becomes a new Bead with its own requirement/, "the Epic Owner decides whether each note becomes a new Bead with its own requirement");
+	assert.match(eoText, /have a note about private data counted in the source first, before you decide it/, "a note about private data is counted in the source first");
+});
+
+void test("the Epic Owner reads the person's words widely and a review's finding narrowly, stated once (fac-as77.47.2)", () => {
+	const eoText = flat(eo());
+
+	assert.match(eoText, /what the Human's own words require, read as widely as they carry, and what a review's finding requires, read as narrowly as its evidence carries it/, "deciding the rework reads the Human's own words widely and a review's finding narrowly, as its evidence carries it");
+	assert.doesNotMatch(eoText, /what the findings or the Human's own words require, in as wide a reading as those words carry/, "a finding is no longer read in as wide a reading as a person's words");
+	assert.doesNotMatch(eoText, /Read the person's own words as widely as they carry, and a review's finding as narrowly as its evidence\./, "the reading rule is stated once, in deciding the rework, not again on the notes");
+	assert.equal(eoText.match(/narrowly/g)?.length ?? 0, 1, "a review's finding is read narrowly, said once");
+});
+
+void test("the Project Manager hears a landed Run's spec review notes for an Epic with no Owner and decides each note (fac-as77.47.2)", () => {
+	const pmText = flat(pm());
+
+	assert.match(pmText, /apart from the two Notices for an Epic with no Owner, a Run that ended without landing and a landed Run whose ending Notice says the spec review left notes on the Bead/, "the Project Manager file names both Notices that reach it for an Epic with no Owner");
+	assert.doesNotMatch(pmText, /apart from that third Notice for an Epic with no Owner/, "the Project Manager file no longer ends that passage on the third Notice alone");
+	assert.match(pmText, /When the Notice is a landed Run's spec review notes, decide whether each note becomes a new Bead with its own requirement, and have a note about private data counted in the source first, before you decide it/, "for an Epic with no Owner the Project Manager decides each note as the Epic Owner does, private data counted first");
+	assert.match(pmText, /For a Run that ended without landing, the Epic Manager does what your answer names, and nothing on that Bead until it arrives/, "waiting for the answer is scoped to a Run that ended without landing: a landed Run's notes are passed on without waiting");
+});
+
 void test("the Epic Owner's instructions say it starts the final review on its Epic with its landing target, reads a withheld review's Notice, and leaves the Notice of a landed Epic to its Project Manager (fac-as77.81.6, fac-as77.81.8)", () => {
 	const text = flat(eo());
 
@@ -727,6 +769,10 @@ void test("map/paths.txt describes the Epic Manager file and this test with the 
 		assert.match(entryText, /fac-as77\.104\.6/, `${heading} map entry names fac-as77.104.6`);
 		assert.doesNotMatch(entryText, /ending without landing to its Epic Owner, its Project Manager when the Epic has no Owner(, then waits)?[;)]/, `${heading} map entry no longer sends every ending without landing on unqualified`);
 	}
+
+	const emEntry = pathsEntryFor(lines, "em.md  —");
+	assert.match(emEntry, /the four Notices it sends/, "the Epic Manager map entry counts the four Notices it sends");
+	assert.doesNotMatch(emEntry, /the three Notices it sends/, "the Epic Manager map entry no longer counts three Notices");
 });
 
 void test("the Epic Owner, Project Manager, GM, Spec and glossary carry the same known-machine-failure exception, so no document still sends every ending without landing to its Epic Owner or Project Manager unqualified (fac-as77.104.6)", () => {
@@ -736,7 +782,7 @@ void test("the Epic Owner, Project Manager, GM, Spec and glossary carry the same
 
 	const projectManager = flat(pm());
 	assert.match(projectManager, /apart from a first failure for a known machine reason, which it adopts or resumes at once, once per Run, without asking its Epic Owner or you/, "the Project Manager file carries the exception for an Epic with no Owner");
-	assert.match(projectManager, /or when a Bead's Run ended without landing apart from a first known machine failure its Epic Manager adopts or resumes at once, once per Run — a second failure of that Run is this case/, "the Project Manager still hears of a second failure, and of every other ending, for an Epic with no Owner");
+	assert.match(projectManager, /when a Bead's Run ended without landing apart from a first known machine failure its Epic Manager adopts or resumes at once, once per Run — a second failure of that Run is this case — or when a Bead's Run landed but its ending Notice says the spec review left notes on the Bead/, "the Project Manager still hears of a second failure, and of every other ending, for an Epic with no Owner");
 
 	assert.match(flat(gm()), /apart from a first known machine failure it adopts or resumes at once, once per Run, without asking its Owner — a second failure of that Run reports back to its Owner the same way/, "the GM file carries the same exception");
 
@@ -746,6 +792,14 @@ void test("the Epic Owner, Project Manager, GM, Spec and glossary carry the same
 	assert.doesNotMatch(spec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Epic Owner one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state — its Project Manager instead when its Epic has no Owner — and ends its turn, then waits\./, "the Spec no longer sends every ending without landing to its Epic Owner unqualified");
 
 	assert.match(flat(readFileSync(join(root, "GLOSSARY.md"), "utf8")), /apart from a first failure for a known machine reason, which it adopts or resumes at once, once per Run, without asking either/, "the glossary's Epic Manager entry carries the same exception");
+});
+
+void test("the Spec excepts a landed Run with spec review notes from needing nothing and from leaving only cleanup, as em.md step 9 does (fac-as77.47.2)", () => {
+	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	assert.match(spec, /a Notice for a Run whose ending its Bead already records needs nothing \(`fac-c94`\) — except a landed Run whose Notice says the spec review left notes on its Bead, which the Epic Manager passes on to its Epic Owner first, to its Project Manager when the Epic has no Owner/, "the Spec excepts a landed Run with notes from a Notice needing nothing, and has the Epic Manager pass it on first");
+	assert.match(spec, /except that when the landed Run's ending Notice says the spec review left notes on its Bead, the Epic Manager first passes that Notice on to its Epic Owner — to its Project Manager when the Epic has no Owner — and then carries on without waiting for an answer, whether the Run closed the Bead or its `after-landing` label kept it open/, "the Spec's landed Run sentence excepts a landing with notes, in step 9's words");
+	assert.doesNotMatch(spec, /ending its Bead already records needs nothing \(`fac-c94`\)\./, "the Spec no longer says such a Notice needs nothing without the notes exception");
+	assert.doesNotMatch(spec, /with only the Run's worktree to remove and the next ready Bead to take\./, "the Spec no longer says a landed Run leaves only cleanup and the next ready Bead without the notes exception");
 });
 
 void test("every Manager file that starts or resumes a Run says what a queued start does at the Mac's building cap (fac-as77.105.1)", () => {

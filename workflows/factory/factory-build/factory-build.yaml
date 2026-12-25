@@ -5,7 +5,8 @@ description: >-
   document findings even outside it, and commits it, the checks
   again, and a landing the Mac's Profile chooses: a pull request and its squash merge, or
   the commits squashed onto the base branch, checked again and pushed. A withheld review
-  ends the Run with its findings on the Bead, for its Epic Owner to decide (its Project Manager when the Epic has no Owner). Start it
+  ends the Run with its findings on the Bead, for its Epic Owner to decide (its Project Manager when the Epic has no Owner); an approved spec review's
+  notes go on the Bead in one comment before the standards review, and the landed Notice names how many there are and the Bead holding them. Start it
   with "<pane> · <bead id>". Needs FACTORY_CHECK in the project's .archon/.env.
 provider: pi
 # A Bead whose honest check is narrower than the project's (one test file, say) passes it
@@ -174,12 +175,38 @@ nodes:
       findings=$spec.output.findings
       printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
 
+  # An approved spec review's notes go on the Bead as one comment, so its Epic Owner can
+  # decide whether each note becomes a new Bead (its Project Manager when this Epic has no
+  # Owner) (fac-as77.47.2). This node runs before the standards review, which depends on it,
+  # so the comment is on the Bead even when that review then withholds. The count is written
+  # to the `spec-notes` note only after the comment lands, since the landed Notice names that
+  # count (bin/finish); with no notes there is no comment, and any count an earlier pass left
+  # is removed, so the Notice reads as it did before this node existed. As above, Archon
+  # shell-quotes the findings into this bash node, and bin/review-findings turns only the
+  # `note` findings into readable lines. The count is taken from the findings JSON itself
+  # (bin/review-findings count note), not from those lines, so a note whose text spans
+  # lines or quotes a line starting a note still counts once.
+  - id: spec-notes
+    depends_on: [spec]
+    when: "$spec.output.approved == true"
+    bash: |
+      findings=$spec.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" note) || exit $?
+      if [ -z "$lines" ]; then
+        rm -f "$ARTIFACTS_DIR/spec-notes"
+        exit 0
+      fi
+      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review notes in Run $WORKFLOW_ID; the spec review approved the Run, and these notes do not withhold approval:
+      $lines" || exit $?
+      count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count note) || exit $?
+      printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
+
   # The standards review fixes what it finds inside the diff and commits it, so a small
   # issue never costs another Run (the Human, 2026-11-06), and corrects every document
   # finding the spec review handed it, even in a file the diff does not touch. It withholds
   # only for a defect it cannot fix there, or a document finding it cannot correct.
   - id: standards
-    depends_on: [spec, code-map, document-findings]
+    depends_on: [spec, code-map, document-findings, spec-notes]
     when: "$spec.output.approved == true"
     context: fresh
     model: ["@standards-review", large]

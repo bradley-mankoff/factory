@@ -2,7 +2,8 @@
  * bin/finish is how a Run's last node reports how the Run ended (GLOSSARY.md, `Notice`).
  * It reads the notes the Run leaves in its artifacts folder — bin/land's `landing` and
  * `held`, the gated Workflow's `rejected` with the Human's reason, a withheld review's
- * `withheld` naming the review, pi-flows' `flows-failed.txt`, a task's `no-commits` and
+ * `withheld` naming the review, an approved spec review's `spec-notes` count, pi-flows'
+ * `flows-failed.txt`, a task's `no-commits` and
  * research's `findings.md` — composes the one Notice line and leaves it with bin/tell-pm.
  * The seam is the command:
  * a temporary home that receives the Notice file, a temporary artifacts folder holding the
@@ -263,6 +264,34 @@ void test("a landed build Run's Notice names the Run, the Workflow, the Bead and
 		"Run run-123 (factory-build) for Bead fac-1 merged pull request https://github.com/example/factory/pull/7 into main.",
 	);
 	assert.match(result.stdout, /merged pull request https:\/\/github\.com\/example\/factory\/pull\/7 into main/);
+});
+
+void test("a landed build Run whose approved spec review left notes says in its whole Notice how many notes there are and names the Bead holding them (fac-as77.47.2)", () => {
+	const h = makeHarness();
+	h.note("landing", "squashed onto main and pushed it\n");
+	h.note("spec-notes", "2\n");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 squashed onto main and pushed it; the spec review left 2 notes on Bead fac-1.",
+	);
+});
+
+void test("a landed build Run whose approved spec review left one note says so in its whole Notice with the singular (fac-as77.47.2)", () => {
+	const h = makeHarness();
+	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("spec-notes", "1\n");
+
+	const result = h.run("factory-build-gated");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build-gated) for Bead fac-1 merged pull request https://github.com/example/factory/pull/7 into main; the spec review left 1 note on Bead fac-1.",
+	);
 });
 
 void test("a held landing in the gated Workflow's Notice names what the gate decides", () => {

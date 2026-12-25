@@ -863,9 +863,10 @@ void test("the EM preamble sends a question a Bead's Run that ended without land
 	assert.doesNotMatch(flat, /reaches the Human through your Project Manager's answer, not from you/, "no question reaches the Human through the Project Manager's answer unqualified");
 });
 
-void test("the EM preamble sends its Epic Owner a Notice in three cases, its Project Manager instead only when the Epic has no Owner, and otherwise decides nothing (fac-as77.81.7)", () => {
+void test("the EM preamble sends its Epic Owner a Notice in four cases, its Project Manager instead only when the Epic has no Owner, and otherwise decides nothing (fac-as77.81.7, fac-as77.47.2)", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /You send your Epic Owner a Notice in exactly three cases, and in no others — your Project Manager instead when this Epic has no Owner/);
+	assert.match(flat, /You send your Epic Owner a Notice in exactly four cases, and in no others — your Project Manager instead when this Epic has no Owner/);
+	assert.doesNotMatch(flat, /exactly three cases/, "the old exactly-three-cases wording is gone, now that a landed Run with spec review notes is a fourth case (fac-as77.47.2)");
 	assert.doesNotMatch(flat, /exactly two cases/, "the old exactly-two-cases wording is gone");
 	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target \(its landing branch: the branch its FACTORY_LANDING_BRANCH names where it names one, else develop where it has one, else main\), so your Epic Owner can start the epic review on it — your Project Manager starts it instead when this Epic has no Owner/);
 	assert.match(flat, /whole Epic reviewed as one change and landed on the two reviews' approvals, through `factory land`, with no landing question to the Human/);
@@ -1030,9 +1031,10 @@ void test("the Project Manager's instructions say the EM decides nothing and sen
 	assert.doesNotMatch(flat, /decides what comes next inside its Epic/, "the old line that the EM decides what comes next inside its Epic is gone");
 });
 
-void test("the Opening an Epic Manager section says the PM hears from an EM directly for an Epic with no Owner, in three cases, and a Notice about an Epic with an Owner reaches it only when the Owner's pane was not running (fac-as77.81.7)", () => {
+void test("the Opening an Epic Manager section says the PM hears from an EM directly for an Epic with no Owner, in four cases, and a Notice about an Epic with an Owner reaches it only when the Owner's pane was not running (fac-as77.81.7, fac-as77.47.2)", () => {
 	const flat = part("## Opening an Epic Manager").replaceAll(/\s+/g, " ");
-	assert.match(flat, /You hear from an Epic Manager directly when its Epic has no Owner, in the three cases its Epic Manager file names/);
+	assert.match(flat, /You hear from an Epic Manager directly when its Epic has no Owner, in the four cases its Epic Manager file names/);
+	assert.match(flat, /when a Bead's Run landed but its ending Notice says the spec review left notes on the Bead/, "the fourth case the Project Manager hears directly, for an Epic with no Owner, is a landed Run's spec review notes (fac-as77.47.2)");
 	assert.match(flat, /For an Epic with an Owner those Notices reach its Owner instead, and you hear of that Owner's Epic only that it landed, from the epic review's own Notice: `bin\/finish` leaves a landed review's Notice in your pane whether or not the landing closed the Owner's tab, and you finish the steps its landing line names/);
 	assert.match(flat, /when a Bead's Run ended without landing/);
 	assert.match(flat, /A Notice about an Epic that has an Owner reaches you only when that Owner's pane was not running/, "the fallback is named in the Project Manager's file");
@@ -1099,9 +1101,9 @@ void test("the Factory spec says the em role runs DeepSeek v4.1 Flash at high on
 	assert.doesNotMatch(factorySpec, /Muse Spark and DeepSeek always run at maximum/, "the old always-at-maximum line that put em on maximum is gone");
 });
 
-void test("the GM's instructions say an EM reports back in three cases", () => {
+void test("the GM's instructions say an EM reports back in four cases (fac-as77.47.2)", () => {
 	const gm = readFileSync(join(root, "project-manager", "gm.md"), "utf8").replaceAll(/\s+/g, " ");
-	assert.match(gm, /reports back only to its Owner when the Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing apart from a first known machine failure it adopts or resumes at once, once per Run, without asking its Owner — a second failure of that Run reports back to its Owner the same way — and to its Project Manager instead for an Epic opened before Owners existed/);
+	assert.match(gm, /reports back only to its Owner when the Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing apart from a first known machine failure it adopts or resumes at once, once per Run, without asking its Owner — a second failure of that Run reports back to its Owner the same way — or when a landed Run's Notice says the spec review left notes on its Bead, and to its Project Manager instead for an Epic opened before Owners existed/);
 	assert.match(gm, /while its Owner's pane is down reaches its Project Manager instead, who brings the Owner back in its Epic Manager's tab and sends it on and decides nothing on it/, "the GM file carries the same fallback as the Project Manager file (fac-as77.81.7)");
 });
 

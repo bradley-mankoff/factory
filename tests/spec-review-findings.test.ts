@@ -1,12 +1,15 @@
 /**
  * A withheld spec review's findings reach the Bead, and the standards review receives the
- * spec review's document findings (fac-as77.47.1). The seam is the Workflow's own shell
+ * spec review's document findings (fac-as77.47.1); an approved spec review's notes reach
+ * the Bead as one comment and leave the count bin/finish names in the landed Notice
+ * (fac-as77.47.2). The seam is the Workflow's own shell
  * nodes as Archon runs them: the test reads each node's `bash:` out of the real YAML,
  * splices the spec review's structured result shell-quoted, the way Archon's shell surface
  * quotes a node's output into a bash node: canonical JSON for the findings and raw text for
  * the feedback, each single-quoted with embedded single quotes escaped,
  * and runs the node with a stand-in `bd` at the edge. What a person then reads is the
- * comment on the Bead and the lines the standards review is given.
+ * comment on the Bead, the lines the standards review is given, and the note count
+ * bin/finish reads.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -189,6 +192,89 @@ void test("the document-findings node gives the standards review every document 
 
 		assert.equal(result.status, 0, `${workflow}'s document-findings node: ${result.stderr}`);
 		assert.equal(result.stdout.trim(), "- document (needs_manager=false): README.md:4 says the old flag still works.", `${workflow}'s standards review receives only the document findings, in order`);
+	}
+});
+
+void test("an approved spec review's notes leave one comment on the Bead holding every note and no other finding, and leave bin/finish the note count (fac-as77.47.2)", () => {
+	const secondNote: Finding = { class: "note", needs_manager: true, text: "A second note nobody asked for, with `code` and $HOME." };
+	const withNotes = [...findings, secondNote];
+
+	for (const workflow of buildWorkflows) {
+		const run = makeRun();
+		const script = spliceSpecReview(nodeBash(workflow, "spec-notes"), feedback, withNotes);
+
+		const result = run.node(script);
+
+		assert.equal(result.status, 0, `${workflow}'s spec-notes node: ${result.stderr}`);
+		assert.equal(result.stdout.trim(), "", `${workflow}'s spec-notes node prints nothing for a later prompt`);
+		assert.equal(run.comments().length, 1, `${workflow}'s approved spec review leaves one comment on the Bead for its notes`);
+		const comment = run.comments()[0];
+		assert.ok(comment.includes("Spec review notes in Run run-123"), `${workflow}'s notes comment names the Run`);
+		assert.ok(!comment.includes(String.raw`'\''`), `${workflow}'s notes comment holds no shell-quote escape from the findings`);
+
+		for (const finding of withNotes) {
+			if (finding.class === "note") {
+				assert.ok(comment.includes(findingLine(finding)), `${workflow}'s notes comment holds the note with its class and needs_manager value: ${findingLine(finding)}`);
+			} else {
+				assert.ok(!comment.includes(findingLine(finding)), `${workflow}'s notes comment holds no ${finding.class} finding: ${findingLine(finding)}`);
+			}
+		}
+
+		assert.equal(readFileSync(join(run.artifacts, "spec-notes"), "utf8"), "2\n", `${workflow}'s spec-notes node leaves bin/finish how many notes the comment holds`);
+	}
+});
+
+void test("a note that quotes a line starting '- note (needs_manager=' counts once, counted from the findings JSON and not the printed lines (fac-as77.47.2)", () => {
+	const quotingNote: Finding = {
+		class: "note",
+		needs_manager: false,
+		text: "The helper printed this line:\n- note (needs_manager=true): quoted from the helper's own output",
+	};
+
+	for (const workflow of buildWorkflows) {
+		const run = makeRun();
+		const script = spliceSpecReview(nodeBash(workflow, "spec-notes"), feedback, [quotingNote]);
+
+		const result = run.node(script);
+
+		assert.equal(result.status, 0, `${workflow}'s spec-notes node: ${result.stderr}`);
+		assert.equal(run.comments().length, 1, `${workflow}'s approved spec review leaves one comment on the Bead for its one note`);
+		assert.ok(run.comments()[0].includes(findingLine(quotingNote)), `${workflow}'s notes comment holds the quoting note whole`);
+		assert.equal(readFileSync(join(run.artifacts, "spec-notes"), "utf8"), "1\n", `${workflow}'s spec-notes node counts the one quoting note once`);
+	}
+});
+
+void test("an approved spec review with no notes leaves no comment on the Bead and no note count for bin/finish (fac-as77.47.2)", () => {
+	for (const workflow of buildWorkflows) {
+		const run = makeRun();
+		const script = spliceSpecReview(nodeBash(workflow, "spec-notes"), feedback, findings.filter((finding) => finding.class !== "note"));
+
+		const result = run.node(script);
+
+		assert.equal(result.status, 0, `${workflow}'s spec-notes node: ${result.stderr}`);
+		assert.equal(run.comments().length, 0, `${workflow}'s approved spec review with no notes leaves no comment on the Bead`);
+		assert.equal(existsSync(join(run.artifacts, "spec-notes")), false, `${workflow}'s spec-notes node with no notes leaves bin/finish no count to name`);
+	}
+});
+
+void test("an approved spec review's notes stay on the Bead when the standards review then withholds (fac-as77.47.2)", () => {
+	for (const workflow of buildWorkflows) {
+		const run = makeRun();
+		const notesScript = spliceSpecReview(nodeBash(workflow, "spec-notes"), feedback, findings);
+		const notesResult = run.node(notesScript);
+
+		assert.equal(notesResult.status, 0, `${workflow}'s spec-notes node: ${notesResult.stderr}`);
+		assert.equal(run.comments().length, 1, `${workflow}'s notes comment is on the Bead before the standards review runs`);
+
+		const withheldScript = nodeBash(workflow, "standards-withheld").replaceAll("$standards.output.feedback", shellQuote(feedback));
+		const withheldResult = run.node(withheldScript);
+
+		assert.equal(withheldResult.status, 0, `${workflow}'s standards-withheld node: ${withheldResult.stderr}`);
+		assert.equal(run.comments().length, 2, `${workflow}'s standards review withholding adds its own comment without removing the notes`);
+		assert.ok(run.comments()[0].includes("Spec review notes in Run run-123"), `${workflow}'s first comment is still the notes comment`);
+		assert.ok(run.comments()[0].includes(findingLine(findings[3])), `${workflow}'s notes comment still holds the note`);
+		assert.ok(run.comments()[1].includes("Standards review withheld approval in Run run-123"), `${workflow}'s second comment is the standards review's withheld findings`);
+		assert.equal(readFileSync(join(run.artifacts, "spec-notes"), "utf8"), "1\n", `${workflow}'s spec-notes node left bin/finish the one note's count`);
 	}
 });
 

@@ -18,6 +18,13 @@
 #   withheld         a build's spec-withheld or standards-withheld node: the review that
 #                    withheld approval, such as "the spec review". The node writes it only
 #                    after its findings are commented on the Bead.
+#   spec-notes       a build's spec-notes node: how many notes an approved spec review
+#                    left, as a count. The node writes it only after its one comment
+#                    holding every note is on the Bead, and removes it when there are
+#                    none, so a landed Notice names the count and the Bead only then
+#                    (fac-as77.47.2). It describes the Run, not this pass's ending, so
+#                    it is read without the resume cutoff, as epic-target is below:
+#                    a resume from the standards review does not run that node again.
 #   review-only      factory-epic-review's land-epic node: why an approved review landed
 #                    nothing because the base it judged is one PROTECTED_TARGETS in
 #                    the Profile protects, so the Run completed as a recorded verdict.
@@ -232,8 +239,9 @@ note() {
 }
 
 # note_any_pass <file>: what the Run left in the file, whatever pass left it, or nothing
-# when it left none. Only the epic-target identifiers read this way: they describe the
-# Run, not a pass's ending, and the resume cutoff above must never drop them.
+# when it left none. Only the epic-target identifiers and the spec-notes count read
+# this way: they describe the Run, not a pass's ending, and the resume cutoff above
+# must never drop them.
 note_any_pass() {
 	if [ -s "$artifacts/$1" ]; then cat "$artifacts/$1"; fi
 }
@@ -254,6 +262,9 @@ withheld=$(note withheld)
 review_only=$(note review-only)
 demo_failed=$(note demo-failed)
 bead_state=$(note bead-state)
+# The spec review's notes describe the Run, not this pass's ending, so they read
+# without the resume cutoff, as the epic-target identifiers do below (fac-as77.47.2).
+spec_notes=$(note_any_pass spec-notes)
 failures=$(note flows-failed.txt)
 landed=
 nothing_unlanded=
@@ -356,6 +367,16 @@ else
 			# A landed build's Run closes its own Bead, or leaves it open for the steps the
 			# Epic Manager has after the landing (fac-enj).
 			[ -z "$bead_state" ] || how="$how, and $bead_state"
+			# A landed build whose approved spec review left notes names how many
+			# there are and the Bead holding them, so the Epic Manager can pass
+			# that on to its Epic Owner (its Project Manager when the Epic has no
+			# Owner) (fac-as77.47.2). With no `spec-notes` count there is nothing
+			# to name, and the landed Notice reads as it did before that node.
+			if [ "$spec_notes" = 1 ]; then
+				how="$how; the spec review left 1 note on Bead $bead"
+			elif [ -n "$spec_notes" ]; then
+				how="$how; the spec review left $spec_notes notes on Bead $bead"
+			fi
 			;;
 		esac
 		# A refusal or a hold landed nothing, so on a resumed pass its Notice says
