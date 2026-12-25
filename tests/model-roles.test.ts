@@ -59,6 +59,38 @@ const requireChainsExtensionFile = (): string => {
 	return file;
 };
 
+/** Every place a pi executable is looked for on this Mac, wherever the person's PATH, the Factory's own install or a package manager put it: a Run's check can run with a PATH holding none of them, and these tests start a real pi session either way. */
+const piCommandCandidates = (): Array<string> => {
+	const home = process.env.HOME ?? "";
+
+	return [
+		...(process.env.PATH ?? "").split(path.delimiter).filter((dir) => dir.length > 0).map((dir) => path.join(dir, "pi")),
+		path.join(home, ".local", "share", "factory", "commands", "pi"),
+		"/opt/homebrew/bin/pi",
+		path.join(home, ".local", "bin", "pi"),
+		"/usr/local/bin/pi",
+	];
+};
+
+/** The pi executable a session here starts, failing the test naming every candidate while none is there, so a Mac with no pi at all does not pass with these sessions unrun. */
+const requirePiCommand = (): string => {
+	const candidates = piCommandCandidates();
+
+	const file = candidates.find((candidate) => {
+		try {
+			fs.accessSync(candidate, fs.constants.X_OK);
+
+			return true;
+		} catch {
+			return false;
+		}
+	});
+
+	assert.ok(file, `no pi executable to start a session with; looked for pi at ${candidates.join(", ")}`);
+
+	return file;
+};
+
 /** The pi-chains package folder holding the extension file given, its `lib/` beside `extensions/`. */
 const chainsPackageOf = (extensionFile: string): string => path.dirname(path.dirname(extensionFile));
 
@@ -249,6 +281,12 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 		env.ARCHON_HOME = path.join(machine.home, ".local", "share", "factory", "archon");
 
 		Object.assign(env, launch.env);
+
+		// A launcher whose Factory folder holds no commands/pi falls back to the pi on PATH:
+		// add the folder holding the pi this test resolved, so the fallback finds a pi even
+		// when the check's own PATH holds none. It goes last: put first, a folder such as
+		// Homebrew's would shadow the stand-in herdr with the real one.
+		env.PATH = `${env.PATH ?? ""}:${path.dirname(requirePiCommand())}`;
 	}
 
 	// The real Chains extension loads before the block, the order in which a placeholder the
@@ -262,7 +300,7 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	const child: ChildProcess = launch
 		? spawn(launch.file, args, { cwd: launch.cwd, stdio: ["pipe", "pipe", "pipe"], env })
 		: spawn(
-			"pi",
+			requirePiCommand(),
 			args,
 			{ cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env },
 		);

@@ -7,7 +7,7 @@
  * 351 GB of official files already on the T7, with no `factory ask` behind it: no Ask
  * existed, the pane showed done, and the phone was never alerted. The Manager's
  * instructions already require every question that waits on the person to go in with
- * `factory ask` and be shown in full (GLOSSARY.md, `Ask`); this extension is the
+ * `factory ask` and be shown in full (project-manager/shared.md); this extension is the
  * mechanical backstop for the turn that forgets.
  *
  * The check runs when a run settles (`agent_settled`), the point pi has finished the
@@ -46,7 +46,7 @@
  * a Run's agent inherits the Manager's name but carries `WORKFLOW_ID`, and a plain pi
  * session has no Manager name at all (`FACTORY_PM_AGENT`, which the launchers export).
  * The GM exports `FACTORY_PM_AGENT=gm` and shares the Managers' pi folder, but per
- * GLOSSARY.md it sits over the Managers and is not one of them; `factory ask` is
+ * GLOSSARY.md the GM is the agent over all of a Mac's Project Managers; `factory ask` is
  * machinery for Managers, not a command the GM uses, so its session is left alone.
  * A question the run was in the middle of asking its tools, or one buried before the
  * last paragraph, is not the ending this backstop reads: the mechanical shape is a

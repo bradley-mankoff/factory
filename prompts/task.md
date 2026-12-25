@@ -8,7 +8,7 @@ When a change needs a Node project's dependencies and the project has a root loc
 
 Leave the Bead's status alone: the Run or its Epic Manager closes it.
 
-**Size a call before absorbing it.** Before a call whose output may exceed the 4KB tool-result cap, size it cheaply first — a byte count, a line count, or a diff summary — and then run the narrowed call. When a result arrives stored whole with a preview, query the stored file by matched lines, counts, and first or last lines for the lines you need, rather than reading the whole file back in.
+**Size a call before absorbing it.** Before a call whose output may exceed the 16KB tool-result cap, size it cheaply first — a byte count, a line count, or a diff summary — and then run the narrowed call. A file or diff you open reaches you whole, up to pi's own 50KB limit; any other result over 16KB arrives as a preview inside 16KB, stored whole in scratch space, and opening the stored file brings it whole, up to 50KB. When a result arrives stored whole with a preview, query the stored file by matched lines, counts, and first or last lines for the lines you need.
 
 When this Mac's pi loads pi-soft-delete, before a shell command that would throw work away it keeps a copy of what the command will destroy, and then it lets the command run. Nothing is refused and nothing waits on the Human. Its archives are in `~/.local/share/soft-delete/`, one folder per command, named for its date, time and rule, holding what was copied and a `note.md` naming the command, the folder it ran in, the session file and the restore steps; archives older than a week are purged. When the Human asks for something back, find the folder whose note names it, read that `note.md` and follow its restore steps, never guess at a restore.
 
