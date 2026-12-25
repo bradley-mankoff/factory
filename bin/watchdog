@@ -4,7 +4,8 @@ Manager and sets it going again, and, for a fault no rule below names, starts on
 short-lived triage agent that sends one Notice to whoever owns it (fac-as77.104.1,
 fac-as77.104.2, fac-as77.104.4, fac-as77.104.3, fac-as77.104.5, fac-as77.104.7 and
 fac-as77.104.8, slices of Epic fac-as77.104; the stale-launcher backstop is
-fac-as77.127.2, the plain-pi rule fac-as77.143.2). A pass makes no model call except
+fac-as77.127.2, the plain-pi rule fac-as77.143.2, the undelivered-nudge rule
+fac-as77.143.4). A pass makes no model call except
 that triage handoff.
 
 It takes no argument: any argument it is given, `--help` included, prints one usage line
@@ -29,7 +30,7 @@ through bin/factory's priority_floor and project_roadmap, the reading the roadma
 and bin/report-pm make; a Mac with no floor holds no project for the floor's sake,
 and a project with no root Bead, or whose Beads cannot be read, is not held. The stale-launcher and plain-pi rules alone never hold the GM by the Factory project's floor, paused or retired state, because the GM leads no project; its restart is still commented on the Factory project's root Bead and it is left alone only when that root Bead cannot be read.
 
-It handles seven definite signals: a Manager pane (a Project Manager, Epic Owner or
+It handles eight definite signals: a Manager pane (a Project Manager, Epic Owner or
 Epic Manager) whose pi has exited, leaving a shell prompt, while its Epic or project
 still has open work; a Manager sitting idle (herdr names its agent idle or done) while
 a Notice has waited for it in its Notice file for longer than one pass — its status
@@ -112,7 +113,23 @@ waiting Notice, because a nudge is itself a Notice the pane cannot receive.
 It is told by Notice that its pi is running as plain pi instead of the
 Factory's Manager, so it was restarted and to carry on from its last
 instructions, and recorded as the
-fault kind manager-running-plain-pi (fac-as77.143.2). A Manager herdr names working inside
+fault kind manager-running-plain-pi (fac-as77.143.2). An idle Manager whose own
+watchdog nudge has stayed undelivered for more than one pass -- still waiting in
+its Notice file with no delivery record at all, delivered or acted on, and more
+than two minutes old by the time on its line -- is restarted in its pane on its
+own conversation under the same restart rules, told by Notice that its watchdog
+nudge was never delivered so it was restarted and to carry on from its last
+instructions, and recorded as the fault kind manager-nudge-undelivered
+(fac-as77.143.4): the nudge travelled as a Notice, so its staying undelivered is
+the sign Notice delivery to that Manager has stopped, whatever the cause, and a
+restarted session delivers its waiting Notices as it starts. One nudge leads to
+at most one restart, stamped by the nudge's id, on later passes and after the
+ten-minute cooldown alike. While a Factory role has no model -- read through
+bin/missing-model-roles on the Chains file that pane's Manager routes on, its
+own chains/<pane>.json in the Managers' folder when that file exists and
+otherwise that folder's chains.json -- delivery is held on purpose, so this
+rule does not act and logs why. A pane running plain pi is
+handled and named by its own rule first, as at the nudge. A Manager herdr names working inside
 that bound, however long its command runs, an idle Manager with nothing waiting
 and no failed turns, a Notice that has just arrived, a dialog first seen on
 this pass, one whose session moved between the passes that saw it, and a
@@ -154,11 +171,22 @@ Manager, close the dead pane and move the person's focus — nor unless the pane
 foreground process, read with herdr pane process-info as the hand restart read it, is a
 shell at its prompt for an exited pi, or pi itself for a live one being quit first: any
 other program in the foreground, or an answer that cannot be read, leaves the pane
-alone. These restart rules bind the five restarts only — an exited pi's, a failing
-turns', a standing-still session's, a stale launcher's and a plain pi's, the
-last two with pi itself in the foreground as the live restarts have —; the nudge and the prompt
-cancellation carry their own rules above. The restart rules weigh only once a fault stands, so a healthy idle pane is
-left alone silently rather than logged on every pass. The pane readings and
+alone. These restart rules bind the six restarts only — an exited pi's, a failing
+turns', a standing-still session's, a stale launcher's, a plain pi's and an
+undelivered nudge's, the last three with pi itself in the foreground as the live
+restarts have —; the nudge and the prompt cancellation carry their own rules
+above. The restart rules weigh only once a fault stands, so a healthy idle pane is
+left alone silently rather than logged on every pass. Before any rule here types
+a key into a Manager pane, restarts it, cancels its dialog or leaves it a nudge,
+the one reading in bin/restart-stale-managers (pi_pane_reading) is asked first:
+a pane it reads as "person" -- no launcher pid record for any pi in its
+foreground and the session herdr names outside the Managers' sessions folder,
+the person's own plain pi in a pane still carrying a Manager's label -- is left
+alone, with one log line naming whose pi it holds where the rule would otherwise
+have acted, and no nudge left there, because nothing in that pane takes Factory
+Notices. The stale-launcher and plain-pi guard already leaves such a pane alone
+silently (fac-as77.143.2), and an "unknown" reading changes nothing in how these
+rules behave. The pane readings and
 restart primitives those rules rest on — herdr calls, dialog and typed-text
 readings, foreground processes, session picking and start commands — live in
 bin/restart-stale-managers, which this command loads as a module (fac-as77.127.1):
@@ -381,6 +409,7 @@ FAULT_KINDS = {
     "triage-sent-nothing": ("Triage agent sent no Notice for a fault no rule names", False),
     "stale-launcher": ("Manager whose pi started before the Factory's pi launcher last changed", False),
     "manager-running-plain-pi": ("Manager running plain pi instead of the Factory's Manager", False),
+    "manager-nudge-undelivered": ("Manager whose watchdog nudge stayed undelivered", False),
 }
 
 
@@ -463,7 +492,9 @@ pane_text = _restart.pane_text
 dialog_signature = _restart.dialog_signature
 typed_text_or_unreadable = _restart.typed_text_or_unreadable
 foreground_names = _restart.foreground_names
+foreground_processes = _restart.foreground_processes
 foreground_state = _restart.foreground_state
+pi_pane_reading = _restart.pi_pane_reading
 running_elsewhere = _restart.running_elsewhere
 stamp_path = _restart.stamp_path
 recently_stamped = _restart.recently_stamped
@@ -513,6 +544,11 @@ def wait_for_dialog_close(pane_id):
 def cancel_stamp_path(label):
     """The file naming when the watchdog last cancelled a prompt in this label's pane."""
     return os.path.join(STAMP_DIR, f"{label}.cancelled")
+
+
+def nudge_restarted_path(label):
+    """The file naming the undelivered watchdog nudge this pane was last restarted for."""
+    return os.path.join(STAMP_DIR, f"{label}.nudge-restarted")
 
 
 def prompt_seen_path(label):
@@ -730,6 +766,30 @@ def open_asks():
     return _open_asks_cache
 
 
+_roles_without_model_cache = {}
+
+
+def roles_without_model(label):
+    """The Factory roles with no model just now in the Chains file this pane's Manager routes on, read once a pass per file through bin/missing-model-roles: a list naming each missing role while any role has none, an empty list when every role has one, or None when that check could not run. The script exits 1 exactly while a role is missing, printing each one, and 0 printing nothing when every role has a model, so an exit that disagrees with its lines is a check that did not run, not an answer -- the reading project-manager/model-roles.ts makes of it. The file is chains/<label>.json in the Managers' folder pm_agent_dir() names when that file exists, else that folder's chains.json -- the file project-manager/em reads for the same hold. The folder's chains.json is normally install's link to the Chains file the Profile names, but install keeps a real file there as a scoped edit and delivery follows it, so the Profile is not read here. Answers are cached by file path, a failed read too, so a pass does not ask again for a file two panes route on."""
+    pane_chains = os.path.join(pm_agent_dir(), "chains", f"{label}.json")
+    chains_path = pane_chains if os.path.isfile(pane_chains) else os.path.join(pm_agent_dir(), "chains.json")
+    if chains_path not in _roles_without_model_cache:
+        try:
+            done = subprocess.run(
+                [os.path.join(BIN, "missing-model-roles"), chains_path], capture_output=True, text=True, timeout=5
+            )
+            lines = [line for line in done.stdout.splitlines() if line.strip()]
+            if done.returncode == 0 and not lines:
+                _roles_without_model_cache[chains_path] = []
+            elif done.returncode == 1 and lines:
+                _roles_without_model_cache[chains_path] = lines
+            else:
+                _roles_without_model_cache[chains_path] = None
+        except Exception:
+            _roles_without_model_cache[chains_path] = None
+    return _roles_without_model_cache[chains_path]
+
+
 def pane_has_open_ask(label, asks):
     """Whether an open Ask names this pane: its asking pane is this pane's label, or names none, so it cannot be proved another pane's."""
     for ask in asks:
@@ -777,6 +837,25 @@ def pi_foreground_blocker(label, pane_id):
     if "pi" not in names:
         return f"{label}'s foreground process is not pi"
     return None
+
+
+def persons_own_pi_line(pane, label):
+    """The log reason this pane holds the person's own pi rather than a Manager, or None.
+
+    The one reading is bin/restart-stale-managers' pi_pane_reading, judged by every pi process in the pane's foreground together: it says "person" when no launcher pid record stands for any of them and the session herdr names for the pane lies outside the Managers' sessions folder, as a plain pi the person started in a pane still carrying a Manager's label writes in the person's own folder. That pi never takes Factory Notices, so no key and no nudge may reach it. Every other reading -- "recorded", "plain-pi" and "unknown" alike -- changes nothing here, so a pane whose pi started before the launcher last changed is still weighed by the stale and plain-pi rules through restart_guard, which answers "person" silently itself."""
+    pane_id = str(pane.get("pane_id") or "")
+    if not pane_id:
+        return None
+    processes = foreground_processes(pane_id)
+    if processes is None:
+        return None
+    pids = [process["pid"] for process in processes if process["name"] == "pi" and process["pid"]]
+    if not pids:
+        return None
+    reading, _recorded_pid = pi_pane_reading(pane, pids)
+    if reading != "person":
+        return None
+    return f"{label} holds the person's own pi"
 
 
 def live_restart_blocker(label, pane_id):
@@ -859,7 +938,7 @@ def notice_line_time(line):
 
 
 def waiting_notices(label):
-    """What the waiting Notices need: (needs a nudge, a Notice has waited).
+    """What the waiting Notices need: (needs a nudge, a Notice has waited, an undelivered nudge's id or None).
 
     A Notice waits while its status is not yet acted on — delivered, or pending with
     no record — read from the Notice file's lines and the status file's last record
@@ -922,7 +1001,16 @@ def waiting_notices(label):
         waited_long_enough(notice_id_) and not is_nudge(lines_by_id.get(notice_id_, ""))
         for notice_id_ in waiting
     )
-    return (notice_waited and not nudge_waits, notice_waited)
+    # An undelivered nudge: a watchdog nudge still waiting with no delivery record at all -- no delivered or acted-on record names it -- and older than one pass by the time on its line, the first such nudge in the file. A delivered nudge, however old, is delivery standing, and a young pending one may yet be read on its reader's next timer, so neither is this.
+    undelivered_nudge = next(
+        (
+            notice_id_
+            for notice_id_, line in lines_by_id.items()
+            if notice_id_ not in records and is_nudge(line) and waited_long_enough(notice_id_)
+        ),
+        None,
+    )
+    return (notice_waited and not nudge_waits, notice_waited, undelivered_nudge)
 
 
 def last_turns_failed(session):
@@ -2517,6 +2605,28 @@ def main(argv=None):
             return True
         return False
 
+    def restart_live_manager(info, fault_kind, held_reason, not_done=None):
+        """Weighs the restart rules for the live Manager its RestartPaneInfo names, then its held project, and restarts it: True when it was restarted (its log line and fault instance of fault_kind written here), False when it was left alone or refused, the reason kept for the log. not_done words what a held project did not get, as held_line takes it."""
+        label = str(info.pane.get("label") or "")
+        pane_id = str(info.pane.get("pane_id") or "")
+        blocker = restart_rule_blocker(info.pane, label, pane_id) or live_restart_blocker(label, pane_id)
+        if blocker is not None:
+            skipped.append(blocker)
+            return False
+        if held_reason is not None:
+            # Held project (fac-as77.104.8): logged only where the restart would
+            # otherwise have happened.
+            skipped.append(held_line(label, held_reason, not_done))
+            return False
+        line, fix = restart_pane(info)
+        if line is None:
+            skipped.append(f"{label} could not be restarted (no session file or its restart command was refused)")
+            return False
+        restarted.append(line)
+        log_line(line)
+        note_fault(fault_kind, label, fix)
+        return True
+
     for pane in panes:
         if not isinstance(pane, dict):
             continue
@@ -2609,9 +2719,16 @@ def main(argv=None):
                     if reason is not None:
                         skipped.append(reason)
                         continue
-                    _, notice_waited = waiting_notices(label)
+                    _, notice_waited, _undelivered_nudge = waiting_notices(label)
                     if not open_work and not notice_waited:
                         skipped.append(f"{label}'s session stood still for 35 minutes while it was marked working but {target} has no open work and no Notice has waited for it to carry on")
+                        continue
+                    # The person's own pi first, before any key: this restart
+                    # may send Escape into a dialog before /quit, and neither
+                    # may reach a plain pi the person started in this pane.
+                    person_line = persons_own_pi_line(pane, label)
+                    if person_line is not None:
+                        skipped.append(person_line)
                         continue
                     blocker = restart_rule_blocker(pane, label, pane_id, check_typed_text=False)
                     if blocker is not None:
@@ -2718,10 +2835,16 @@ def main(argv=None):
                         skipped.append(reason)
                     else:
                         asks = open_asks()
+                        has_open_ask = asks is not None and pane_has_open_ask(label, asks)
+                        # The person's own pi first, before Escape: a dialog in
+                        # a plain pi the person started is theirs to answer.
+                        person_line = persons_own_pi_line(pane, label) if asks is not None and not has_open_ask else None
                         if asks is None:
                             skipped.append(f"{label}'s open Asks could not be read, so its dialog was left alone")
-                        elif pane_has_open_ask(label, asks):
+                        elif has_open_ask:
                             pass  # The person can see this wait as an Ask: no fault.
+                        elif person_line is not None:
+                            skipped.append(person_line)
                         elif pane.get("focused") is not False:
                             skipped.append(f"{label} is focused or its focus could not be read")
                         elif recently_stamped(cancel_stamp_path(label), CANCEL_COOLDOWN):
@@ -2838,14 +2961,63 @@ def main(argv=None):
                 reason=reason,
             )
             failed = bool(session and last_turns_failed(session))
-            nudge_needed, notice_waited = waiting_notices(label)
+            nudge_needed, notice_waited, undelivered_nudge = waiting_notices(label)
             if not failed and not nudge_needed:
                 # A healthy idle pane can still be stale, or running plain pi
                 # herdr brought back: the backstop and the plain-pi rule
                 # restart it here though no turn failed and no Notice waited.
                 # Silent when it is fresh by that cutoff under a pid record,
-                # as a pane the update restarted is.
-                handle_stale_or_plain_pi(stale_or_plain)
+                # as a pane the update restarted is. A pane running plain pi
+                # is handled and named by its own rule first, here as at the
+                # nudge below.
+                if handle_stale_or_plain_pi(stale_or_plain):
+                    continue
+                # An undelivered watchdog nudge (fac-as77.143.4): the nudge
+                # travelled as a Notice, so one that itself stayed
+                # undelivered for more than one pass is the sign Notice
+                # delivery to this idle Manager has stopped, whatever the
+                # cause, and no second nudge will ever be left while it
+                # waits. Restarting the Manager on its own conversation
+                # delivers its waiting Notices as the new session starts.
+                # One nudge leads to at most one restart, stamped by its id.
+                # While a Factory role has no model in the Chains file this
+                # Manager routes on, delivery is held on purpose, so this
+                # rule does not act and logs why. Otherwise
+                # it follows the existing restart rules and the held-project
+                # rule, as the failing-turns restart below does.
+                if undelivered_nudge is not None and not signature_stamp_is_recent(nudge_restarted_path(label), undelivered_nudge, float("inf")):
+                    if reason is not None:
+                        skipped.append(reason)
+                        continue
+                    person_line = persons_own_pi_line(pane, label)
+                    if person_line is not None:
+                        skipped.append(person_line)
+                        continue
+                    missing_roles = roles_without_model(label)
+                    if missing_roles:
+                        skipped.append(f"{label} was left alone because a Factory role has no model ({', '.join(missing_roles)}), so its undelivered watchdog nudge did not restart it")
+                        continue
+                    if missing_roles is None:
+                        skipped.append(f"{label} was left alone because whether a Factory role has no model could not be read, so its undelivered watchdog nudge did not restart it")
+                        continue
+                    info = RestartPaneInfo(
+                        pane=pane,
+                        kind=kind,
+                        project=project,
+                        target=target,
+                        epic_bead=epic_bead,
+                        cwd=str(cwd),
+                        quit_first=True,
+                        session=session,
+                        reason_you="your watchdog nudge was never delivered",
+                        reason_it="its watchdog nudge was never delivered",
+                    )
+                    if restart_live_manager(info, "manager-nudge-undelivered", held_reason, "its undelivered watchdog nudge did not restart it"):
+                        try:
+                            write_signature_stamp(nudge_restarted_path(label), undelivered_nudge)
+                        except OSError:
+                            pass
+                    continue
                 continue
             if reason is not None:
                 skipped.append(reason)
@@ -2868,37 +3040,23 @@ def main(argv=None):
                 skipped.append(f"{label}'s last turns all ended in a provider error but {target} has no open work and no Notice has waited for it to carry on")
                 continue
             if failed:
-                blocker = restart_rule_blocker(pane, label, pane_id)
-                if blocker is not None:
-                    skipped.append(blocker)
+                # The person's own pi first, before any key: its failed turns
+                # are the person's conversation failing, never a Manager's.
+                person_line = persons_own_pi_line(pane, label)
+                if person_line is not None:
+                    skipped.append(person_line)
                     continue
-                blocker = live_restart_blocker(label, pane_id)
-                if blocker is not None:
-                    skipped.append(blocker)
-                    continue
-                if held_reason is not None:
-                    # Held project (fac-as77.104.8): no restart for failed turns,
-                    # logged only where the restart would otherwise have happened.
-                    skipped.append(held_line(label, held_reason))
-                    continue
-                line, fix = restart_pane(
-                    RestartPaneInfo(
-                        pane=pane,
-                        kind=kind,
-                        project=project,
-                        target=target,
-                        epic_bead=epic_bead,
-                        cwd=str(cwd),
-                        quit_first=True,
-                        session=session,
-                    )
+                info = RestartPaneInfo(
+                    pane=pane,
+                    kind=kind,
+                    project=project,
+                    target=target,
+                    epic_bead=epic_bead,
+                    cwd=str(cwd),
+                    quit_first=True,
+                    session=session,
                 )
-                if line is None:
-                    skipped.append(f"{label} could not be restarted (no session file or its restart command was refused)")
-                    continue
-                restarted.append(line)
-                log_line(line)
-                note_fault("manager-turns-failed", label, fix)
+                restart_live_manager(info, "manager-turns-failed", held_reason)
                 continue
             # The stale-launcher and plain-pi restarts come before the nudge,
             # as the failing-turns restart does: a restarted session redelivers its
@@ -2907,6 +3065,12 @@ def main(argv=None):
             if handle_stale_or_plain_pi(stale_or_plain):
                 continue
             if nudge_needed:
+                # The person's own pi first: it never takes Factory Notices,
+                # so no nudge is left where nothing can read it.
+                person_line = persons_own_pi_line(pane, label)
+                if person_line is not None:
+                    skipped.append(person_line)
+                    continue
                 # The nudge's own rules, not the restart rules: never a focused pane
                 # (the person there may have stopped the Notice's turn on purpose),
                 # and the pane is read again right before acting, because the list
@@ -2974,6 +3138,13 @@ def main(argv=None):
             # Held project (fac-as77.104.8): logged only where the restart would
             # otherwise have happened — open work, and every restart rule passed.
             skipped.append(held_line(label, held_reason, "its exited pi was not restarted"))
+            continue
+        # The person's own pi, asked before the start command is typed: an
+        # exited pi names no pi pid, so this reading is unknown here and
+        # changes nothing, as it must.
+        person_line = persons_own_pi_line(pane, label)
+        if person_line is not None:
+            skipped.append(person_line)
             continue
         line, fix = restart_pane(
             RestartPaneInfo(

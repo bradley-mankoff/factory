@@ -617,6 +617,41 @@ void test("a Manager-labelled pane whose pi herdr names a session outside the Ma
 	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches the person's own plain pi pane, though herdr names no session file for it yet");
 });
 
+void test("a gm-labelled pane whose pi session lies outside the Managers' folder is not restarted by the shared restart command, though its pi has no launcher pid record and started before the cutoff, its session file written", () => {
+	const m = makeMachine();
+	const personDir = join(m.root, "person-sessions");
+	mkdirSync(personDir, { recursive: true });
+	const personSession = join(personDir, "2026-12-20T01-00-00-000Z_person-session.jsonl");
+	writeFileSync(personSession, "{\"type\":\"session\"}\n");
+	m.addPidRecord(7101, m.cutoff - 7200);
+	// The person's own pi started before the cutoff: stale by its start time alone, so only the session outside the Managers' folder keeps it from the stale reading, gm label or no.
+	m.setProcessStart(7102, m.cutoff - 7200);
+	m.setPanes([managerPane({ pane_id: "w1:p1", label: "gm", cwd: m.projectsDir, agent_session: { value: personSession } })]);
+	m.setForeground("w1:p1", "pi", 7102);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, "", `the pane is neither restarted nor named: ${result.stdout}`);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches the person's own plain pi pane labelled gm");
+});
+
+void test("a gm-labelled pane whose pi herdr names a session outside the Managers' folder that pi has not written yet is not restarted by the shared restart command, though its pi has no launcher pid record and started before the cutoff", () => {
+	const m = makeMachine();
+	const personSession = join(m.root, "person-sessions", "2026-12-20T01-00-00-000Z_person-session.jsonl");
+	m.addPidRecord(7101, m.cutoff - 7200);
+	// pi writes its session file only once the session has a conversation, so no file stands at the path herdr names in the person's own folder. The person's own pi started before the cutoff: stale by its start time alone, so only where that named path lies keeps it from the stale reading, gm label or no.
+	m.setProcessStart(7102, m.cutoff - 7200);
+	m.setPanes([managerPane({ pane_id: "w1:p1", label: "gm", cwd: m.projectsDir, agent_session: { value: personSession } })]);
+	m.setForeground("w1:p1", "pi", 7102);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, "", `the pane is neither restarted nor named: ${result.stdout}`);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches the person's own plain pi pane labelled gm, though herdr names no session file for it yet");
+});
+
 void test("one pane whose restart herdr refuses is named first, fails no other pane, and the command still ends well", () => {
 	const m = makeMachine();
 	const stale = m.cutoff - 7200;
