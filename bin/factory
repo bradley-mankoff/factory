@@ -1002,8 +1002,10 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
     deadline is given; `limits` (`factory asks`'s AskReadLimits), when given, decides
     alone: the read runs under the smaller of its one-read and whole-command shares, and a cut-off read
     marks the limits, as a spent whole-command limit does without starting a read.
-    A read cut off at its timeout is killed and waited for, so no bd is left running
-    behind it. While it runs it is registered, unless track=False, where
+    A read cut off at its timeout is killed and waited for itself, and its output pipes are
+    closed without waiting for anyone else, so no bd is left running behind it and a child
+    the killed read left behind holding those pipes does not hold the read past its limit
+    (fac-as77.141.8). While it runs it is registered, unless track=False, where
     `stop_reads_when_signalled` can end it: only reads register, never a bd write
     (fac-as77.141). An OSError propagates: the caller words its own refusal for the
     command it ran.
@@ -1025,10 +1027,20 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
         if limits is not None:
             limits.note_cutoff()
         process.kill()
+        # Wait for the killed process itself, then close its pipes: waiting on the
+        # pipes (a second communicate) would wait until every holder of them closes
+        # them, including a child the killed read left behind still sleeping.
         try:
-            process.communicate()
+            process.wait()
         except Exception:
             pass
+        for pipe in (process.stdout, process.stderr):
+            if pipe is None:
+                continue
+            try:
+                pipe.close()
+            except Exception:
+                pass
         return None
     finally:
         if track:
