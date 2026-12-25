@@ -8,9 +8,11 @@
 # to the session activity store (fac-0r6.5), the check that ends each turn by
 # telling the GM when this project runs out of work (fac-as77.31.6), and the
 # model-roles block that warns at start and refuses prompts while any Factory role
-# has no model (fac-as77.29.3), and the generic tool-result cap that stores a text
-# tool result over 4KB whole in scratch space and shows a preview inside 4KB in its
-# place, so a failed result keeps its ending visible (fac-as77.130.1, fac-as77.130.2).
+# has no model (fac-as77.29.3), and the generic tool-result cap that lets a file
+# or diff an agent opens pass whole to pi's own 50KB limit, stores any other text
+# tool result over 16KB whole in scratch space and shows a preview inside 16KB in
+# its place, so a failed result keeps its ending visible (fac-as77.130.1,
+# fac-as77.130.2, fac-as77.154.1).
 #
 #   project-manager/start [--status-check] [pi arguments...]
 #
