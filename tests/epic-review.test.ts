@@ -2486,10 +2486,11 @@ void test("in the final review only, the spec prompt approves findings correctin
 	}
 });
 
+const flatText = (file: string): string => readFileSync(file, "utf8").replaceAll(/\s+/g, " ");
+
 void test("every document that describes the final review says its standards review fixes and commits, and none says it changes nothing", () => {
 	const documents: Array<[string, string]> = [
 		["the spec", join(root, "2026-10-16-factory-stack.md")],
-		["GLOSSARY.md", join(root, "GLOSSARY.md")],
 		["the Workflow README", join(root, "workflows", "factory", "README.md")],
 		["NODES.md", join(root, "workflows", "factory", "NODES.md")],
 		["the Project Manager's instructions", join(root, "project-manager", "instructions.md")],
@@ -2500,8 +2501,14 @@ void test("every document that describes the final review says its standards rev
 	];
 
 	for (const [name, file] of documents) {
-		const text = readFileSync(file, "utf8").replaceAll(/\s+/g, " ");
-		assert.match(text, /standards review[^.]{0,300}fix/, `${name} says the final review's standards review fixes`);
+		assert.match(flatText(file), /standards review[^.]{0,300}fix/, `${name} says the final review's standards review fixes`);
+	}
+
+	// GLOSSARY.md does not describe the final review, but may not contradict it.
+	const mustNotContradict: Array<[string, string]> = [...documents, ["GLOSSARY.md", join(root, "GLOSSARY.md")]];
+
+	for (const [name, file] of mustNotContradict) {
+		const text = flatText(file);
 		assert.doesNotMatch(text, /standards (node|review)\s+(changing|changes)\s+nothing/, `${name} carries no sentence saying the final review's standards review changes nothing`);
 		assert.doesNotMatch(text, /fix\s+nothing and commit\s+nothing/, `${name} carries no sentence refusing standards fixes`);
 	}
