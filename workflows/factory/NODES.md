@@ -133,13 +133,15 @@ every line, even in a file the diff does not touch (`fac-as77.47.1`).
 ### The spec review's notes (`spec-notes`)
 
 On an approved spec review, turns only its `note` findings into readable lines through
-`bin/review-findings` and leaves them on the Bead as one comment, so its Epic Owner can decide
+`bin/review-findings` and leaves them on the Bead as one comment — on the Epic, in
+`factory-epic-review`, which uses these same two nodes — so its Epic Owner can decide
 whether each note becomes a new Bead with its own requirement (its Project Manager when the Epic
-has no Owner) (fac-as77.47.2). It runs before the standards review, which depends on it, so the
+has no Owner) (fac-as77.47.2, fac-as77.47.4). It runs before the standards review, which depends on it, so the
 comment is on the Bead even when that review then withholds. Only after the comment lands does
 it write how many notes there are to the `spec-notes` note, which `bin/finish` names, with the
-Bead, in the landed Notice; with no notes there is no comment and no count, and the landed
-Notice reads as it did before this node existed. The count is taken from the findings JSON
+Bead or Epic, in the landed Notice (in a review-only approved final review, in its ending
+Notice too); with no notes there is no comment and no count, and the Notice reads as it did
+before this node existed. The count is taken from the findings JSON
 itself, not from the printed lines, so a note whose text spans lines or quotes a line that
 starts a note still counts once.
 
@@ -926,12 +928,13 @@ Run ended without a landing. No landing Ask is put to the Human for an Epic (fac
       recheck_result=$("$artifact" recheck-result)
       fix_commit=$("$artifact" fix-commit)
       refused=$("$artifact" refused)
-      # The one place every non-approval ending below names a kept fix commit: whenever a
-      # fix commit exists and is not already on origin's Epic branch (or, with no origin,
-      # on the local Epic branch), its sentence and the command that brings it onto the
-      # Epic branch are appended to whichever conclusion this ending takes — refused,
-      # moved, failed or stopped recheck and the rest alike — never per ending.
-      # fix_on_branch records that same reckoning for the pushed-fix ending below.
+      # Every non-approval ending below names a kept fix commit through bin/epic-review-fix-note,
+      # the one place that sentence is stated: whenever a fix commit exists and is not already
+      # on origin's Epic branch (or, with no origin, on the local Epic branch), its sentence
+      # and the command that brings it onto the Epic branch are appended to whichever
+      # conclusion this ending takes — refused, moved, failed or stopped recheck and the rest
+      # alike — never per ending. fix_on_branch records that same reckoning for the
+      # pushed-fix ending below.
       kept_fix=
       if [ -n "$fix_commit" ] && [ "$fix_commit" != "$reviewed_head" ]; then kept_fix=$fix_commit; fi
       fix_note=
@@ -947,7 +950,7 @@ Run ended without a landing. No landing Ask is put to the Human for an Epic (fac
         if [ -n "$branch_head" ] && git merge-base --is-ancestor "$fix_commit" "$branch_head" 2>/dev/null; then
           fix_on_branch=1
         else
-          fix_note=" The fix commit $fix_commit stays in this repo's shared git store; bring it onto Epic branch $epic_branch by running 'git merge --ff-only $fix_commit' in the Epic Manager's worktree."
+          fix_note=" $("$HOME/.local/share/factory/bin/epic-review-fix-note" "$fix_commit" "$epic_branch")"
         fi
       fi
       if [ ! -s "$ARTIFACTS_DIR/standards-finished" ] && [ -z "$fix_note" ]; then exit 0; fi

@@ -2,7 +2,8 @@
  * A withheld spec review's findings reach the Bead, and the standards review receives the
  * spec review's document findings (fac-as77.47.1); an approved spec review's notes reach
  * the Bead as one comment and leave the count bin/finish names in the landed Notice
- * (fac-as77.47.2). The seam is the Workflow's own shell
+ * (fac-as77.47.2). The final review's nodes do the same on the Epic, its withheld comments
+ * holding each verdict intact and every finding with its class (fac-as77.47.4). The seam is the Workflow's own shell
  * nodes as Archon runs them: the test reads each node's `bash:` out of the real YAML,
  * splices the spec review's structured result shell-quoted, the way Archon's shell surface
  * quotes a node's output into a bash node: canonical JSON for the findings and raw text for
@@ -276,6 +277,91 @@ void test("an approved spec review's notes stay on the Bead when the standards r
 		assert.ok(run.comments()[1].includes("Standards review withheld approval in Run run-123"), `${workflow}'s second comment is the standards review's withheld findings`);
 		assert.equal(readFileSync(join(run.artifacts, "spec-notes"), "utf8"), "1\n", `${workflow}'s spec-notes node left bin/finish the one note's count`);
 	}
+});
+
+void test("a withheld spec review's comment on the Epic holds the verdict and every finding with its class, backticks, dollar signs, quotes and line breaks intact, and no shell quoting", () => {
+	const run = makeRun();
+	const script = spliceSpecReview(nodeBash("factory-epic-review", "spec-withheld"), feedback, findings);
+
+	const result = run.node(script);
+
+	assert.equal(result.status, 0, `factory-epic-review's spec-withheld node: ${result.stderr}`);
+	assert.equal(run.comments().length, 1, "the withheld final spec review leaves one comment on the Epic");
+	const comment = run.comments()[0];
+	assert.ok(comment.includes("Spec review withheld approval in Run run-123; the Epic branch stays unlanded:"), "the comment names the withheld final spec review");
+	assert.ok(comment.includes(feedback.trim()), "the comment holds the verdict text exact, with no shell quoting around its apostrophe or double quotes");
+	assert.ok(!comment.includes(String.raw`'\''`), "the comment holds no shell-quote escape from the verdict");
+
+	for (const finding of findings) {
+		assert.ok(comment.includes(findingLine(finding)), `the comment holds the ${finding.class} finding with its class and needs_manager value: ${findingLine(finding)}`);
+	}
+
+	assert.ok(comment.includes(`saved at ${join(run.artifacts, "checks-output")}`), "the comment points to the saved whole checks output");
+	assert.equal(readFileSync(join(run.artifacts, "withheld"), "utf8"), "the spec review\n", "the withheld node leaves bin/finish the spec review's name");
+});
+
+void test("a withheld standards review's comment on the Epic holds its verdict intact in the same way and names the kept fix commit from the one helper sentence", () => {
+	const run = makeRun();
+	const fix = "0123456789abcdef0123456789abcdef01234567";
+	writeFileSync(join(run.artifacts, "fix-commit"), `${fix}\n`);
+	writeFileSync(join(run.artifacts, "epic-branch"), "fac-9-epic-work\n");
+	const script = nodeBash("factory-epic-review", "standards-withheld").replaceAll("$standards.output.feedback", shellQuote(feedback));
+
+	const result = run.node(script);
+
+	assert.equal(result.status, 0, `factory-epic-review's standards-withheld node: ${result.stderr}`);
+	assert.equal(run.comments().length, 1, "the withheld final standards review leaves one comment on the Epic");
+	const comment = run.comments()[0];
+	assert.ok(comment.includes("Standards review withheld approval in Run run-123; the Epic branch stays unlanded:"), "the comment names the withheld final standards review");
+	assert.ok(comment.includes(feedback.trim()), "the comment holds the verdict text exact, with no shell quoting around its apostrophe or double quotes");
+	assert.ok(!comment.includes(String.raw`'\''`), "the comment holds no shell-quote escape from the verdict");
+	assert.ok(comment.includes(`The fix commit ${fix} stays in this repo's shared git store; bring it onto Epic branch fac-9-epic-work by running 'git merge --ff-only ${fix}' in the Epic Manager's worktree.`), "the comment names the kept fix commit and the command that brings it onto the Epic branch");
+	assert.equal(readFileSync(join(run.artifacts, "withheld"), "utf8"), "the standards review\n", "the withheld node leaves bin/finish the standards review's name");
+});
+
+void test("the final review's document-findings node gives its standards review every document finding and no other finding", () => {
+	const run = makeRun();
+	const script = spliceSpecReview(nodeBash("factory-epic-review", "document-findings"), feedback, findings);
+
+	const result = run.node(script);
+
+	assert.equal(result.status, 0, `factory-epic-review's document-findings node: ${result.stderr}`);
+	assert.equal(result.stdout.trim(), "- document (needs_manager=false): README.md:4 says the old flag still works.", "the final standards review receives only the document findings, in order");
+});
+
+void test("an approved final spec review's notes leave one comment on the Epic holding every note and no other finding, and leave bin/finish the note count", () => {
+	const run = makeRun();
+	const script = spliceSpecReview(nodeBash("factory-epic-review", "spec-notes"), feedback, findings);
+
+	const result = run.node(script);
+
+	assert.equal(result.status, 0, `factory-epic-review's spec-notes node: ${result.stderr}`);
+	assert.equal(result.stdout.trim(), "", "the spec-notes node prints nothing for a later prompt");
+	assert.equal(run.comments().length, 1, "the approved final spec review leaves one comment on the Epic for its notes");
+	const comment = run.comments()[0];
+	assert.ok(comment.includes("Spec review notes in Run run-123"), "the notes comment names the Run");
+	assert.ok(!comment.includes(String.raw`'\''`), "the notes comment holds no shell-quote escape from the findings");
+
+	for (const finding of findings) {
+		if (finding.class === "note") {
+			assert.ok(comment.includes(findingLine(finding)), `the notes comment holds the note with its class and needs_manager value: ${findingLine(finding)}`);
+		} else {
+			assert.ok(!comment.includes(findingLine(finding)), `the notes comment holds no ${finding.class} finding: ${findingLine(finding)}`);
+		}
+	}
+
+	assert.equal(readFileSync(join(run.artifacts, "spec-notes"), "utf8"), "1\n", "the spec-notes node leaves bin/finish how many notes the comment holds");
+});
+
+void test("an approved final spec review with no notes leaves no comment on the Epic and no note count for bin/finish", () => {
+	const run = makeRun();
+	const script = spliceSpecReview(nodeBash("factory-epic-review", "spec-notes"), feedback, findings.filter((finding) => finding.class !== "note"));
+
+	const result = run.node(script);
+
+	assert.equal(result.status, 0, `factory-epic-review's spec-notes node: ${result.stderr}`);
+	assert.equal(run.comments().length, 0, "the approved final spec review with no notes leaves no comment on the Epic");
+	assert.equal(existsSync(join(run.artifacts, "spec-notes")), false, "the spec-notes node with no notes leaves bin/finish no count to name");
 });
 
 void test("the document-findings node gives the standards review nothing when the spec review found no document finding", () => {

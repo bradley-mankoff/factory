@@ -551,8 +551,8 @@ void test("each spec review finding carries needs_manager and a text holding the
 	assert.match(flat, /`feedback` is the verdict in one or two sentences/, "feedback is the verdict, so nothing is written twice");
 });
 
-void test("both build Workflows require findings in the spec review's result, each finding with a class from the five classes, needs_manager and text", () => {
-	for (const name of buildWorkflows) {
+void test("both build Workflows and the final review require findings in the spec review's result, each finding with a class from the five classes, needs_manager and text", () => {
+	for (const name of [...buildWorkflows, "factory-epic-review"]) {
 		const spec = workflowNode(name, "spec");
 		assert.ok(spec, `${name} has a spec node`);
 		assert.match(spec, /findings:\s+type: array/, `${name}'s spec review returns a findings list`);
@@ -571,13 +571,36 @@ void test("the standards review corrects every document finding even in a file t
 	assert.match(flat, /a document finding you cannot correct/, "it withholds when it cannot correct a document finding");
 });
 
-void test("both build Workflows give the standards review node the spec review's document findings in its assembled prompt", () => {
-	for (const name of buildWorkflows) {
+void test("both build Workflows and the final review give the standards review node the spec review's document findings in its assembled prompt", () => {
+	for (const name of [...buildWorkflows, "factory-epic-review"]) {
 		const standards = workflowNode(name, "standards");
 		assert.ok(standards, `${name} has a standards node`);
 		assert.ok(standards.includes("$document-findings.output"), `${name}'s standards prompt receives the document findings`);
 		assert.match(standards, /depends_on: \[[^\]]*\bdocument-findings\b[^\]]*\]/, `${name}'s standards node waits for the document findings`);
 	}
+});
+
+void test("the final review's assembled spec prompt carries the shared document rule and no paragraph of its own about document corrections", () => {
+	const prompts = workflowPrompts("factory-epic-review");
+	const specNode = workflowNode("factory-epic-review", "spec");
+	assert.ok(specNode, "factory-epic-review has a spec node");
+	const assembled = specNode.replace("$prompts.output.review_spec", prompts.review_spec);
+	const flat = assembled.replaceAll(/\s+/g, " ");
+	assert.match(flat, /never withholds by itself, even when a criterion asked for that sentence/, "the shared prompt's document rule stands in the final review's spec prompt");
+	assert.match(flat, /class it `document`/, "the shared prompt classes a wrong sentence as a document finding");
+	assert.doesNotMatch(flat, /final review only|approve and list each finding that correcting words/, "no paragraph of the final review's own tells its spec review to approve document corrections separately");
+});
+
+void test("the final review's assembled standards prompt corrects every document finding it is handed, even in a file the diff does not touch, or withholds", () => {
+	const prompts = workflowPrompts("factory-epic-review");
+	const standardsNode = workflowNode("factory-epic-review", "standards");
+	assert.ok(standardsNode, "factory-epic-review has a standards node");
+	const assembled = standardsNode.replace("$prompts.output.review_standards", prompts.review_standards);
+	const flat = assembled.replaceAll(/\s+/g, " ");
+	assert.match(flat, /correct every one/, "the assembled prompt has it correct each document finding");
+	assert.match(flat, /even in a file the diff does not touch/, "a document finding outside the diff is corrected there");
+	assert.match(flat, /withhold approval if you cannot correct one/, "it withholds when it cannot correct a document finding");
+	assert.ok(assembled.includes("$document-findings.output"), "the assembled prompt hands it the document findings");
 });
 
 void test("the spec review owns the seam and the interface the Spec named", () => {

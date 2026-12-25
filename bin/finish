@@ -18,11 +18,12 @@
 #   withheld         a build's spec-withheld or standards-withheld node: the review that
 #                    withheld approval, such as "the spec review". The node writes it only
 #                    after its findings are commented on the Bead.
-#   spec-notes       a build's spec-notes node: how many notes an approved spec review
-#                    left, as a count. The node writes it only after its one comment
-#                    holding every note is on the Bead, and removes it when there are
-#                    none, so a landed Notice names the count and the Bead only then
-#                    (fac-as77.47.2). It describes the Run, not this pass's ending, so
+#   spec-notes       a build's or factory-epic-review's spec-notes node: how many notes
+#                    an approved spec review left, as a count. The node writes it only
+#                    after its one comment holding every note is on the Bead or the Epic,
+#                    and removes it when there are none, so a landed or review-only
+#                    Notice names the count and the Bead or Epic only then (fac-as77.47.2,
+#                    fac-as77.47.4). It describes the Run, not this pass's ending, so
 #                    it is read without the resume cutoff, as epic-target is below:
 #                    a resume from the standards review does not run that node again.
 #   review-only      factory-epic-review's land-epic node: why an approved review landed
@@ -336,6 +337,15 @@ else
 		else
 			how="ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed ($review_only)"
 		fi
+		# An approved final review's notes are named here as a landed one's are below, so
+		# whoever receives this Notice — the Epic's Owner, or its Project Manager — hears
+		# how many notes the comment on the Epic holds (fac-as77.47.4). With no
+		# `spec-notes` count there is nothing to name, and the Notice reads as it did.
+		if [ "$spec_notes" = 1 ]; then
+			how="$how; the spec review left 1 note on Bead $bead"
+		elif [ -n "$spec_notes" ]; then
+			how="$how; the spec review left $spec_notes notes on Bead $bead"
+		fi
 	elif [ -n "$demo_failed" ]; then
 		# A demo with no video ends the Run before the gate, so `landing` and `held` are the
 		# notes bin/land wrote before it and would report a landing no gate decided. The
@@ -367,15 +377,19 @@ else
 			# A landed build's Run closes its own Bead, or leaves it open for the steps the
 			# Epic Manager has after the landing (fac-enj).
 			[ -z "$bead_state" ] || how="$how, and $bead_state"
-			# A landed build whose approved spec review left notes names how many
-			# there are and the Bead holding them, so the Epic Manager can pass
-			# that on to its Epic Owner (its Project Manager when the Epic has no
-			# Owner) (fac-as77.47.2). With no `spec-notes` count there is nothing
-			# to name, and the landed Notice reads as it did before that node.
+			# A landed build or final review whose approved spec review left notes names
+			# how many there are and the Bead or Epic holding them, so the Epic Manager can
+			# pass that on to its Epic Owner (its Project Manager when the Epic has no
+			# Owner), and, after a landed epic review closes the Owner's tab, so the
+			# Project Manager the Notice reaches decides it (fac-as77.47.2, fac-as77.47.4).
+			# The landing line a final review keeps ends in a full stop where a build's
+			# does not, so that stop comes off before the fragment attaches. With no
+			# `spec-notes` count there is nothing to name, and the landed Notice reads as
+			# it did before that node.
 			if [ "$spec_notes" = 1 ]; then
-				how="$how; the spec review left 1 note on Bead $bead"
+				how="${how%.}; the spec review left 1 note on Bead $bead"
 			elif [ -n "$spec_notes" ]; then
-				how="$how; the spec review left $spec_notes notes on Bead $bead"
+				how="${how%.}; the spec review left $spec_notes notes on Bead $bead"
 			fi
 			;;
 		esac

@@ -205,6 +205,12 @@ void test("the Project Manager hears a landed Run's spec review notes for an Epi
 	assert.match(pmText, /For a Run that ended without landing, the Epic Manager does what your answer names, and nothing on that Bead until it arrives/, "waiting for the answer is scoped to a Run that ended without landing: a landed Run's notes are passed on without waiting");
 });
 
+void test("the Project Manager decides whether a landed final review's notes on the Epic become new Beads, the landing having closed the Epic Owner's tab (fac-as77.47.4)", () => {
+	const pmText = flat(pm());
+
+	assert.match(pmText, /when a landed epic review's ending Notice says the final spec review left notes on the Epic, you decide whether each note becomes a new Bead with its own requirement/, "a landed final review's notes reach the Project Manager's decision, its Owner's tab being closed");
+});
+
 void test("the Epic Owner's instructions say it starts the final review on its Epic with its landing target, reads a withheld review's Notice, and leaves the Notice of a landed Epic to its Project Manager (fac-as77.81.6, fac-as77.81.8)", () => {
 	const text = flat(eo());
 

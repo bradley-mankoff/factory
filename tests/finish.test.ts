@@ -785,6 +785,26 @@ void test("an epic review's landed Notice carries the steps factory land left, f
 	);
 });
 
+void test("a landed epic review whose approved spec review left notes says in its whole Notice how many notes there are and names the Epic holding them (fac-as77.47.4)", () => {
+	const h = makeHarness();
+	h.branch("factory-epic-review-1795000000061");
+	h.note(
+		"landing",
+		"landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree at /somewhere/epics/repo/fac-1.\n",
+	);
+	h.note("spec-notes", "2\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree at /somewhere/epics/repo/fac-1; the spec review left 2 notes on Bead fac-1. " +
+			"When you no longer need it, remove its worktree: archon complete --force factory-epic-review-1795000000061. " +
+			"The landing above proves its content is in its destination.",
+	);
+});
+
 void test("a landed epic review started from an Epic Owner pane that no longer runs leaves its Notice for the Project Manager", () => {
 	// factory land closes the Owner's tab, and with it the eo- pane the review started
 	// from, before the review's last node runs, so no session would read a Notice left
@@ -1207,6 +1227,21 @@ void test("a clean approved review-only epic review says its worktree goes with 
 		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1). Its worktree goes with the Run, so no removal is needed.",
 	);
 	assert.doesNotMatch(line, /archon complete/);
+});
+
+void test("a review-only approved epic review whose spec review left one note says so in its whole Notice with the singular, and names the Epic (fac-as77.47.4)", () => {
+	const h = makeHarness();
+	h.note("review-only", "the Profile protects repo's review-base in PROTECTED_TARGETS\n");
+	h.note("spec-notes", "1\n");
+	epicIdentifiers(h);
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the spec review left 1 note on Bead fac-1.",
+	);
 });
 
 // The transcript lines bin/finish reads, shaped as Archon writes them: a node's start
