@@ -229,14 +229,15 @@ void test("the Epic Manager file leaves a stale main checkout alone but settles 
 	assert.doesNotMatch(text, /so you never `git pull` after a landing yourself/, "no sentence forbids the pull its own worktree needs");
 });
 
-void test("the GM file holds only Mac-wide work and reads no Run's work or pieces beyond the status reads", () => {
+void test("the GM file holds only Mac-wide work and reads no Run's work or pieces beyond the motion read", () => {
 	const text = flat(gm());
 	assert.match(text, /What the person must see is what waits on them/, "the GM's own list of what the person must see, which the shared file does not give");
 	assert.match(text, /roadmap/, "the roadmap");
 	assert.match(text, /route an idea/i, "routing Ideas");
 	assert.match(text, /gm-council/, "councils");
 	assert.match(text, /each time you are prompted/, "a fresh read of the board on each prompt");
-	assert.match(text, /`archon workflow runs --status running` and `archon workflow runs --status paused` run in that project's folder/, "the GM file names the two filtered status reads, archon workflow runs --status running and --status paused in a project's folder");
+	assert.match(text, /`factory motion`, run fresh before each dispatch sweep/, "the GM file names factory motion, run fresh before each dispatch sweep, as its one status read");
+	assert.doesNotMatch(text, /archon workflow runs --status/, "the GM file no longer works motion out by hand from filtered Run reads in each folder");
 	assert.doesNotMatch(text, /archon workflow get/, "the GM reads no Run's work");
 	assert.doesNotMatch(text, /Writing Workflows/, "the GM file carries no building guide");
 });
@@ -556,7 +557,8 @@ void test("GLOSSARY.md's GM entry describes the quiet GM: the kept store, the on
 	assert.match(gmEntry, /that report is the status check/, "the GM entry makes the catch-up report the status check");
 	assert.match(gmEntry, /dispatch.*core duty|core duty.*dispatch/, "the GM entry makes dispatch a core duty");
 	assert.match(gmEntry, /at or above the priority floor/, "the GM entry dispatches projects at or above the priority floor");
-	assert.match(gmEntry, /not already in motion/, "the GM entry dispatches only projects not already in motion");
+	assert.match(gmEntry, /does not already hold a place/, "the GM entry dispatches only projects that do not already hold a place");
+	assert.match(gmEntry, /project limit \(below\)/, "the GM entry dispatches at most the free places under the project limit");
 	assert.match(gmEntry, /without asking each time/, "the GM entry's dispatch asks nothing each time");
 	assert.match(gmEntry, /Q7.*deferred|deferred.*Q7/, "the GM entry records Q7 deferred where the on route is described");
 	assert.match(gmEntry, /not promised/, "the GM entry promises no exactly-as-today behaviour for an on value");

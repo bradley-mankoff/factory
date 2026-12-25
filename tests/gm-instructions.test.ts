@@ -4,8 +4,9 @@
  * motion, the GM stops collecting questions in its pane and keeps only conversation —
  * answering questions about how the Factory works and what state it is in, catching the
  * person up in one report from a fresh board read plus the gm-catchup take, priority
- * changes in words, dispatch as a core duty with no setting for active projects at or
- * above the priority floor and not in motion, under the Run cap's queue, project admin
+ * changes in words, dispatch as a core duty with no setting of its own for active projects
+ * at or above the priority floor, within the project limit `factory motion` counts, and
+ * under the Run cap's queue, project admin
  * including tidying spaces, routing an idea that names no project, and talking a new idea
  * through in broad strokes before setting the project up and handing the idea to its new
  * Project Manager. The seam is the guidance text itself, as the GM reads it:
@@ -171,21 +172,23 @@ void test("the instructions say how the GM reads the board each time it is promp
   assert.match(board, /each time.*prompted|every time.*prompted/i, "the read happens on each prompt, never from a saved picture");
   assert.match(board, /factory roadmap/, "it reads the roadmap with factory roadmap");
   assert.match(board, /factory asks/, "it reads the open questions with factory asks");
-  assert.match(board, /`archon workflow runs --status running` and `archon workflow runs --status paused`, run in a project's folder/i, "the board read includes the two filtered archon workflow runs reads, running and paused, run in a project's folder");
-  assert.match(board, /not a registered project — showing all runs/i, "the board read names the not-a-registered-project line the filtered reads print for an unregistered folder");
-  assert.match(board, /Runs listed are other projects' Runs and do not put this project in motion/i, "an unregistered folder's listed Runs are other projects' and do not put this project in motion");
-  assert.match(board, /an Epic Manager pane up for it still counts as in motion/i, "an Epic Manager pane up still counts as in motion for an unregistered project");
-  assert.match(board, /only to tell whether one of its Runs is running or paused for dispatch/i, "that one read is only to tell a running or paused Run for dispatch");
+  assert.match(board, /`factory motion`/, "it reads the places held with factory motion");
+  assert.match(board, /holding a place under the Mac's project limit and why, how many that is, the limit and how many places are free/i, "factory motion names each holder and why, the count, the limit and the free places");
+  assert.match(board, /read fresh before each dispatch sweep/i, "factory motion is read fresh before each dispatch sweep");
+  assert.match(board, /live page's rule — an Epic Manager up, or a Run running or paused, whoever started it/i, "in motion by the live page's rule, whoever started each project");
+  assert.match(board, /kept from counting for the wrong project/i, "Runs listed for an unregistered folder are kept from counting for the wrong project");
+  assert.doesNotMatch(board, /`archon workflow runs --status running`/i, "motion by hand from filtered Run reads in each folder is gone: factory motion reads it");
   assert.doesNotMatch(board, /archon workflow get/i, "the board read never reads a Run's work with archon workflow get");
   assert.doesNotMatch(board, /bd ready/, "it reads no project's ready pieces");
   assert.match(board, /pm-/, "it reads which Managers are up from the herdr panes named pm-<folder>");
   assert.match(board, /factory spaces/, "it reads the herdr spaces with factory spaces");
 });
 
-void test("the Task boundary allows the archon status reads for dispatch and excepts the dispatch sweep from asking", () => {
+void test("the Task boundary allows the factory motion read for dispatch and excepts the dispatch sweep from asking", () => {
   const boundary = taskBoundaryText();
-  assert.match(boundary, /`archon workflow runs --status running` and `archon workflow runs --status paused` run in that project's folder/i, "the Task boundary allows the two filtered archon workflow runs reads run in that project's folder");
-  assert.match(boundary, /only to tell whether one of its Runs is running or paused when you would dispatch/i, "that one read is only to tell a running or paused Run for dispatch");
+  assert.match(boundary, /`factory motion`, run fresh before each dispatch sweep/i, "the Task boundary allows factory motion, run fresh before each dispatch sweep");
+  assert.match(boundary, /only to tell which projects already hold a place under the project limit/i, "that one read is only to tell the places held, the count, the limit and the free places");
+  assert.doesNotMatch(boundary, /archon workflow runs --status/i, "working motion out by hand from filtered Run reads is no longer allowed: factory motion reads it");
   assert.doesNotMatch(boundary, /never a Run or a project's pieces/i, "the old absolute never-a-Run rule is gone");
   assert.match(boundary, /except under a grant below or in the dispatch sweep, which you run without asking each time/i, "the dispatch sweep is excepted from laying out what waits for the person's decision");
   assert.match(boundary, /otherwise you lay out what waits and what you propose, and the person decides/i, "outside the sweep and the grants, the person still decides");
@@ -385,21 +388,20 @@ void test("catch-up is core GM work with no switch in words or by hand", () => {
   assert.doesNotMatch(words, /(?:ask|tell)\s+(?:the GM|it)\s+to\s+(?:turn|switch|set)[^.]*catch[- ]up/i, "no sentence tells the GM to change a catch-up setting");
 });
 
-void test("dispatch is a core duty with no setting, bounded by the floor, in-motion and the Run cap's queue", () => {
+void test("dispatch is a core duty with no setting of its own, bounded by the floor, the project limit in motion and the Run cap's queue", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /dispatch is a core duty with no setting/i, "dispatch is a core duty with no setting");
   assert.match(mayDo, /whenever you are awake/i, "dispatch happens whenever the GM is awake");
-  assert.match(mayDo, /Notice that a project is out of work wakes you[^.]*dispatch in roadmap order/is, "an out-of-work wake dispatches in roadmap order");
+  assert.match(mayDo, /Notice that a project is out of work wakes you[^.]*run the dispatch sweep/is, "an out-of-work wake runs the dispatch sweep");
   assert.match(mayDo, /at or above the priority floor/i, "the floor bounds dispatch");
-  assert.match(mayDo, /dispatch in roadmap order each active project at or above the priority floor that is not already in motion/i, "dispatch takes only active projects at or above the floor and not in motion");
+  assert.match(mayDo, /at most the free places, to eligible projects in roadmap order that do not already hold a place/i, "dispatch sets going at most the free places, in roadmap order, to projects holding no place");
   assert.match(mayDo, /marks each project at or above it, paused and retired projects included/i, "the roadmap floor mark is said to include paused and retired projects, so it alone does not settle dispatch");
   assert.match(mayDo, /pass paused and retired projects over untouched/i, "the sweep passes paused and retired projects over untouched");
-  assert.match(mayDo, /one of its Epic Managers is up or one of its Runs is running or paused/i, "it says what being in motion means");
-  assert.match(mayDo, /`archon workflow runs --status running` and `archon workflow runs --status paused` run in that project's folder/i, "the sweep tells a running or paused Run from the two filtered archon workflow runs reads run in that project's folder");
-  assert.doesNotMatch(mayDo, /`archon workflow runs` run in that project's folder/i, "the sweep no longer uses the unfiltered read, which shows only the newest 20 Runs and can miss a paused Run behind them");
-  assert.match(mayDo, /not a registered project — showing all runs/i, "the sweep names the not-a-registered-project line");
-  assert.match(mayDo, /Runs listed are other projects' Runs and do not put this project in motion/i, "when the line appears, the Runs listed are other projects' and do not put this project in motion");
-  assert.match(mayDo, /Epic Manager up still does/i, "an Epic Manager up still puts an unregistered project in motion");
+  assert.match(mayDo, /one of its Epic Managers is up, or one of its Runs is running or paused/i, "it says what being in motion means");
+  assert.match(mayDo, /Before each sweep, for whatever reason it runs, run `factory motion` fresh/i, "the sweep runs factory motion fresh before each dispatch");
+  assert.match(mayDo, /whoever started each project/i, "in motion counts whoever started each project, including a Run paused at a Human gate");
+  assert.match(mayDo, /Project Manager or an Epic Owner is working holds a place besides/i, "a working Project Manager or Epic Owner holds a place though nothing is in motion yet");
+  assert.doesNotMatch(mayDo, /`archon workflow runs --status running`/i, "the sweep no longer works motion out by hand from panes and Run lists in each folder");
   assert.match(mayDo, /whose Manager is not already going on that work/i, "dispatch skips a Manager already going on that work");
   assert.match(mayDo, /without asking each time/i, "dispatch asks the person no permission each time");
   assert.match(mayDo, /Run cap through the Run queue/i, "dispatch honours the Run cap through its queue");
@@ -407,6 +409,31 @@ void test("dispatch is a core duty with no setting, bounded by the floor, in-mot
   assert.match(mayDo, /never overruns the cap/i, "the sweep never overruns the Run cap");
   assert.match(mayDo, /stops for the rest of the conversation when the person says to stop dispatching/i, "a spoken stop halts the sweep for the conversation");
   assert.match(mayDo, /spoken instruction, not a setting/i, "the spoken stop is an instruction, not a setting");
+});
+
+void test("the GM runs factory motion before every sweep and sends get to work to at most the free places", () => {
+  const mayDo = mayDoText();
+  const words = text();
+  assert.match(mayDo, /run `factory motion` fresh — never from a picture an earlier turn saved/i, "each sweep reads factory motion fresh, with no stored picture");
+  assert.match(mayDo, /at most the free places/i, "dispatch sends get to work to at most the free places");
+  assert.match(mayDo, /highest on the roadmap first/i, "the free places go to the highest projects on the roadmap first");
+  assert.match(mayDo, /no free place, or when `factory motion` fails, send none and wait quietly/i, "with no free place, or a failed factory motion, the GM sends none");
+  assert.match(mayDo, /no Ask, no Notice and no report/i, "a full limit raises no Ask, Notice or report");
+  assert.match(mayDo, /directly asks you, in words, to set one named project going, do so whatever the count/i, "a project the person names in words is set going whatever the count");
+  assert.match(mayDo, /three bounds stay independent/i, "the floor, the project limit and the Run cap stay independent bounds");
+  assert.match(mayDo, /Lowering the limit stops nothing already going/i, "lowering the limit stops nothing");
+  assert.match(mayDo, /raised limit counts at your next reading/i, "a raised limit counts at the next sweep");
+  assert.match(mayDo, /never change the limit yourself/i, "the GM never changes the project limit: it is the person's Profile line");
+  assert.match(words, /never dispatch a new project when `factory motion` names no free place or cannot be read/i, "the never list holds the GM at a full or unreadable limit");
+});
+
+void test("the toy cases carry the project limit: at the limit the GM dispatches nothing and waits quietly", () => {
+  const case13 = caseText(13);
+  assert.match(case13, /four projects already hold a place/i, "Case 13 starts with the limit full");
+  assert.match(case13, /no place is free/i, "factory motion names no free place");
+  assert.match(case13, /sends health-chat's Manager no get to work message/i, "the GM dispatches no new project at the limit");
+  assert.match(case13, /raises no Ask, Notice or report/i, "waiting at the limit raises nothing");
+  assert.match(case13, /set health-chat going.*whatever the count/i, "a project the person names in words goes over the limit");
 });
 
 void test("the old dispatch gates are gone: no person's yes and no keep them going", () => {
@@ -479,23 +506,21 @@ void test("Case 4 passes over a paused project at the floor, though the floor ma
   assert.match(words, /even though the roadmap's floor mark counts it at or above the floor/i, "the floor mark alone would have included the paused project");
 });
 
-void test("Case 4 dispatches an unregistered project at the floor, though the listing shows another project's running Run", () => {
+void test("Case 4 dispatches an unregistered project at the floor, though factory motion is shown every project's Runs for its folder", () => {
   const words = caseText(4);
   assert.match(words, /errands \(P2\)/i, "Case 4 has an unregistered project, errands, at the P2 floor");
   assert.match(words, /Archon has not registered errands/i, "errands is not registered with Archon");
-  assert.match(words, /not a registered project — showing all runs/i, "errands' filtered read carries the not-a-registered-project line");
-  assert.match(words, /lists news's running Run/i, "errands' running read lists another project's running Run");
-  assert.match(words, /Runs listed are other projects' Runs, so they do not put errands in motion/i, "the listed Runs do not put errands in motion");
-  assert.match(words, /Errands has no Epic Manager up/i, "no Epic Manager is up for errands, so only the listed Runs could have put it in motion");
+  assert.match(words, /`factory motion` keeps those from counting for the wrong project/i, "factory motion keeps news's Run, listed for errands' unregistered folder, from counting for errands");
+  assert.match(words, /errands holds no place/i, "the other project's Runs do not put errands in motion or hold it a place");
+  assert.match(words, /an Epic Manager up for errands would still hold one/i, "an Epic Manager up would still put errands in motion");
+  assert.match(words, /Two places are free under the limit of four/i, "the two dispatched projects take the free places");
   assert.match(words, /dispatches money and errands/i, "Case 4 dispatches errands as well as money");
 });
 
 void test("the toy cases read only the board the GM reads, so the answer key matches the instructions", () => {
   const words = cases();
-  assert.match(caseText(4), /`archon workflow runs --status running` and `archon workflow runs --status paused` run in each project's folder/i, "Case 4 uses the two filtered status reads the Task boundary allows");
-
-  const outsideCase4 = words.split(/\n(?=## )/).filter((section) => !section.startsWith("## Case 4:")).join("\n");
-  assert.doesNotMatch(outsideCase4, /archon workflow runs/, "no other case reads Runs: only Case 4 uses the status reads");
+  assert.match(caseText(4), /`factory motion` fresh before the sweep/i, "Case 4 runs factory motion fresh before the sweep, the read the Task boundary allows");
+  assert.doesNotMatch(words, /archon workflow runs --status/, "no case has the GM work motion out by hand from filtered Run reads: factory motion reads it");
 
   assert.doesNotMatch(words, /bd ready|bd list/, "no case has the GM read a project's pieces, which gm.md forbids");
   assert.doesNotMatch(words, /what it would build/, "no case has the GM propose by what a project would build");

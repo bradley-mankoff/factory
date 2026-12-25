@@ -114,6 +114,11 @@ function isNumber(value: unknown): value is number {
 	return typeof value === "number";
 }
 
+/** A guard that checks a boolean value parsed as JSON before the test reads it. */
+function isBoolean(value: unknown): value is boolean {
+	return typeof value === "boolean";
+}
+
 /** A guard that checks a text-or-nothing value parsed as JSON before the test reads it. */
 function isTextOrNothing(value: unknown): value is string | null {
 	return typeof value === "string" || value === null;
@@ -244,6 +249,52 @@ const answerOf = (body: string): string => {
 	return parsed.answer;
 };
 
+/** One project holding a place in `factory motion --json`, as the agreement test reads it. */
+type MotionHolder = {
+	project: string;
+	in_motion: boolean;
+	epic_managers_up: number;
+	runs_in_motion: number;
+};
+
+/** `factory motion --json` as the agreement test reads it: the holders and the count in motion. */
+type MotionJson = {
+	projects: Array<MotionHolder>;
+	in_motion_count: number;
+};
+
+/** A guard that checks one holder in `factory motion --json` before the test reads it. */
+function isMotionHolder(value: unknown): value is MotionHolder {
+	return (
+		isRecord(value) &&
+		isText(value.project) &&
+		isBoolean(value.in_motion) &&
+		isNumber(value.epic_managers_up) &&
+		isNumber(value.runs_in_motion)
+	);
+}
+
+/** A guard that checks `factory motion --json` before the test reads it. */
+function isMotionJson(value: unknown): value is MotionJson {
+	return (
+		isRecord(value) &&
+		Array.isArray(value.projects) &&
+		value.projects.every(isMotionHolder) &&
+		isNumber(value.in_motion_count)
+	);
+}
+
+/** `factory motion --json`, parsed once at the boundary the command answers on. */
+const motionJsonOf = (body: string): MotionJson => {
+	const parsed: unknown = JSON.parse(body);
+
+	if (!isMotionJson(parsed)) {
+		throw new Error("factory motion did not answer with the holders and the count in motion");
+	}
+
+	return parsed;
+};
+
 /** A guard that checks the priorities the cache race fixture prints before the test reads them. */
 function isPriorityReadings(value: unknown): value is { first: { priority: number }; after_change: { priority: number }; later: { priority: number } } {
 	return (
@@ -289,6 +340,14 @@ const gateQuestion18 = "Does the eighteenth gated demo look right? Reply yes to 
 const gateQuestion19 = "Does the nineteenth gated demo look right? Reply yes to approve, or no with what to change.";
 const gateQuestion20 = "Does the twentieth gated demo look right? Reply yes to approve, or no with what to change.";
 const gateVideo = (run: string): string => `https://hub-test.example/demos/${run}.mp4`;
+
+/** One zeta Run as the stand-in Archon lists it, told apart by its id and status. */
+const zetaRun = (id: string, status: string) => ({
+	id,
+	status,
+	codebase_id: "codebase-zeta",
+	codebase_name: "bradley-mankoff/zeta",
+});
 
 /** The address a browser reads back for a source set on the page: a relative address such as the hub server's own demos/<file> resolves against the page's address, exactly as HTMLMediaElement.src and an anchor's href read back absolute in a real browser. */
 const pageAddress = (address: string): string => new URL(address, "http://hub.test/").href;
@@ -678,12 +737,12 @@ const addToProjects = (machine: Mac, repo: string): (() => void) => {
 const reposByName = (machine: Mac): Map<string, string> =>
 	new Map(readFileSync(join(machine.home, ".config", "factory", "projects"), "utf8").split("\n").filter(Boolean).map((repo) => [basename(repo), repo]));
 
-/** One pane row in the stand-in herdr's answer, as the pane stand-in writes it. */
-type PaneRow = { label: string; agent?: string; pane_id: string; cwd: string };
+/** One pane row in the stand-in herdr's answer, as the pane stand-in writes it: a pane may name no folder at all. */
+type PaneRow = { label: string; agent?: string; pane_id: string; cwd?: string };
 
 /** A guard that checks one pane row before the test reads it. */
 function isPaneRow(value: unknown): value is PaneRow {
-	return isRecord(value) && isText(value.label) && (value.agent === undefined || isText(value.agent)) && isText(value.pane_id) && isText(value.cwd);
+	return isRecord(value) && isText(value.label) && (value.agent === undefined || isText(value.agent)) && isText(value.pane_id) && (value.cwd === undefined || isText(value.cwd));
 }
 
 /** A guard that checks the pane stand-in's whole answer before the test reads its panes. */
@@ -1011,7 +1070,10 @@ const buildScratchMac = async (): Promise<Mac> => {
 	// agent, so it counts for nothing), alpha's and beta's PM panes are no EMs at all,
 	// and beta's PM is up with an agent in it, so a "go" for beta finds it running. Each
 	// EM pane stands in its Epic Manager folder, epics/<project>/<epic id> under
-	// the scratch home, the way bin/factory starts it.
+	// the scratch home, the way bin/factory starts it. Two more EM panes name no
+	// Epic folder anyone can read — beta's with no folder at all, gamma's standing
+	// in gamma's own project folder — so they count at the top beside no project
+	// and put no project in motion, on the page or in `factory motion` alike.
 	const panes = join(root, "panes.json");
 	writeFileSync(panes, `${JSON.stringify({ result: { panes: [
 		{ label: "em-alpha-fac-99", agent: "pi", pane_id: "w1:p9", cwd: emCwd("alpha", alphaEpic) },
@@ -1019,6 +1081,8 @@ const buildScratchMac = async (): Promise<Mac> => {
 		{ label: plainVoiceEm, agent: "pi", pane_id: "w1:p6", cwd: emCwd("pi-plain-voice", "pi-plain-voice-9na") },
 		{ label: autocorrectEm, agent: "pi", pane_id: "w1:p5", cwd: emCwd("pi-prompt-autocorrect", "pi-prompt-autocorrect-9na") },
 		{ label: "em-beta-fac-88", pane_id: "w1:p8", cwd: emCwd("beta", "fac-88") },
+		{ label: "em-beta-fac-991", agent: "pi", pane_id: "w1:p10" },
+		{ label: "em-gamma-fac-992", agent: "pi", pane_id: "w1:p11", cwd: gamma.repo },
 		{ label: "pm-alpha", agent: "pi", pane_id: "w1:p1", cwd: alpha.repo },
 		{ label: "pm-beta", agent: "pi", pane_id: "w1:p2", cwd: beta.repo },
 		{ label: "pm-gamma", agent: "pi", pane_id: "w1:p3", cwd: gamma.repo },
@@ -1085,7 +1149,8 @@ const buildScratchMac = async (): Promise<Mac> => {
 	}) })}\n`);
 
 	// The stand-in Archon, at the edge: each project's Runs from its own fixture, keyed
-	// by the folder it was asked in — all Runs for a folder it has not registered, as
+	// by the folder it was asked in and kept to the status and limit asked for, as
+	// real Archon keeps them — all Runs for a folder it has not registered, as
 	// real Archon answers there; the registered projects (`project list`); one Run's
 	// nodes (`workflow get`) from its fixture, keyed by Run id; and an empty attention
 	// queue (no Human gates in this Mac).
@@ -1175,7 +1240,34 @@ const buildScratchMac = async (): Promise<Mac> => {
 		`#!/bin/sh
 case "$1 $2" in
 \t"project list") cat "$HUB_PROJECTS" ;;
-\t"workflow runs") cat "$HUB_RUNS/$(basename "$PWD").json" 2>/dev/null || printf '{"runs":[]}\\n' ;;
+\t"workflow runs") python3 -c '
+import json, sys
+path_arg, args = sys.argv[1], sys.argv[2:]
+try:
+    data = json.load(open(path_arg))
+except Exception:
+    print(json.dumps({"runs": []}))
+    raise SystemExit
+runs = data.get("runs", []) if isinstance(data, dict) else []
+status = None
+limit = None
+j = 0
+while j < len(args):
+    if args[j] == "--status" and j + 1 < len(args):
+        status = args[j + 1]
+        j += 2
+        continue
+    if args[j] == "--limit" and j + 1 < len(args):
+        limit = int(args[j + 1])
+        j += 2
+        continue
+    j += 1
+if status is not None:
+    runs = [r for r in runs if isinstance(r, dict) and r.get("status") == status]
+if limit is not None:
+    runs = runs[:limit]
+print(json.dumps({"runs": runs}))
+' "$HUB_RUNS/$(basename "$PWD").json" "$@" ;;
 \t"workflow get") cat "$HUB_GET/$3.json" 2>/dev/null || printf '{}\\n' ;;
 \t"workflow attention") case "\${3-}" in -*) cat "$HUB_ATTENTION/$(basename "$PWD").json" 2>/dev/null || printf '{"ok":true,"items":[]}\\n' ;; "") cat "$HUB_ATTENTION/$(basename "$PWD").json" 2>/dev/null || printf '{"ok":true,"items":[]}\\n' ;; *) cat "$HUB_ATTENTION/run-$3.json" 2>/dev/null || printf '{"ok":true,"item":null}\\n' ;; esac ;;
 \t"workflow approve") printf '%s %s\\n' "$PWD" "$*" >> "$HUB_ARCHON_CALLS"; python3 -c 'import json,sys; p,r=sys.argv[1],sys.argv[2]; d=json.load(open(p)); d["items"]=[i for i in d.get("items",[]) if not (isinstance(i.get("run"),dict) and i["run"].get("id")==r)]; open(p,"w").write(json.dumps(d)+"\\n")' "$HUB_ATTENTION/$(basename "$PWD").json" "$3" 2>/dev/null || true ;;
@@ -1545,8 +1637,9 @@ void describe("the page data", { concurrency: 1 }, () => {
 		// pi-prompt-autocorrect are in motion: alpha's EM is up with two Runs running or
 		// paused, epsilon has one Run running, and the other three projects' EMs are up
 		// under the truncated pane names bin/pm-pane gives them. The completed Run, the
-		// stopped EM pane and the PM pane count for nothing.
-		assert.deepEqual(data.counts, { projects: 5, ems: 4, runs: 3 });
+		// stopped EM pane and the PM pane count for nothing; the two EM panes naming no
+		// Epic folder count at the top and beside no project, so six EMs are up in all.
+		assert.deepEqual(data.counts, { projects: 5, ems: 6, runs: 3 });
 		assert.equal(data.priority_floor, null, "the scratch Profile names no priority floor, so the data carries none and every project may be set going");
 		// One section per project with an open Epic, an EM up, a Run in motion or an open Ask —
 		// beta (open Epic), epsilon (Run in motion only), gamma (open Ask),
@@ -1766,14 +1859,14 @@ void describe("the page data", { concurrency: 1 }, () => {
 		t.after(() => writeFileSync(machine.panes, upPanes));
 
 		const first = hubDataOf((await hub.ask("/data.json")).body);
-		assert.equal(first.counts.ems, 4, "alpha's, socratic-dialogue-facilitator's and both pi-* projects' Epic Managers are up");
+		assert.equal(first.counts.ems, 6, "alpha's, socratic-dialogue-facilitator's and both pi-* projects' Epic Managers are up, beside the two EM panes naming no Epic folder");
 
 		// Their panes stop. The page asks again straight away and gets the answer just
 		// built, not a second rebuild: on a Mac with many projects one build reads
 		// every project's Beads, Runs and Asks, and the page asks every few seconds.
 		writeFileSync(machine.panes, stoppedPanes);
 		const again = hubDataOf((await hub.ask("/data.json")).body);
-		assert.equal(again.counts.ems, 4, "the answer just built is served again, not rebuilt");
+		assert.equal(again.counts.ems, 6, "the answer just built is served again, not rebuilt");
 
 		// Once the cache's second is out, the next ask rebuilds and the stopped panes show.
 		const deadline = Date.now() + 90_000;
@@ -1786,6 +1879,23 @@ void describe("the page data", { concurrency: 1 }, () => {
 
 		// Alpha's two Runs are still in motion beside epsilon's one; only the Epic Managers stopped.
 		assert.deepEqual(settled.counts, { projects: 2, ems: 0, runs: 3 }, "after the cache expires the stopped Epic Managers no longer count");
+	});
+
+	void test("a paused Run behind 100 newer finished Runs puts its project in motion on the page", async (t) => {
+		const machine = await macReady();
+		const runsDir = machine.env.HUB_RUNS;
+		assert.ok(runsDir, "the scratch Mac names where its stand-in Archon keeps each project's Runs");
+		const zetaRunsFile = join(runsDir, "zeta.json");
+		const asBuilt = readFileSync(zetaRunsFile, "utf8");
+		t.after(() => writeFileSync(zetaRunsFile, asBuilt));
+		const finished = Array.from({ length: 100 }, (_unused, index) => zetaRun(`run-zeta-done-${index + 1}`, "completed"));
+		writeFileSync(zetaRunsFile, `${JSON.stringify({ runs: [...finished, zetaRun("run-zeta-paused-old", "paused")] })}\n`);
+
+		const data = await freshData();
+		const zeta = data.projects.find((each) => each.project === "zeta");
+		assert.ok(zeta, "zeta has a section for its Run in motion");
+		assert.equal(zeta.run_count, 1, "zeta's one Run in motion is the long-paused one behind the 100 finished Runs");
+		assert.deepEqual(data.counts, { projects: 6, ems: 6, runs: 4 }, "zeta joins the five projects in motion, with its paused Run the fourth Run in motion");
 	});
 });
 
@@ -1867,8 +1977,8 @@ void describe("the page over HTTP", { concurrency: 6 }, () => {
 			return counts.textContent;
 		};
 
-		assert.equal(await countsWhenOpenedAt("/hub/"), "5 projects \u00b7 4 Epic Managers \u00b7 3 Runs in motion", "opened at /hub/, the page loads its data through the stripped /hub prefix");
-		assert.equal(await countsWhenOpenedAt("/hub"), "5 projects \u00b7 4 Epic Managers \u00b7 3 Runs in motion", "opened at a bare /hub, the page still loads its data through the /hub prefix");
+		assert.equal(await countsWhenOpenedAt("/hub/"), "5 projects \u00b7 6 Epic Managers \u00b7 3 Runs in motion", "opened at /hub/, the page loads its data through the stripped /hub prefix");
+		assert.equal(await countsWhenOpenedAt("/hub"), "5 projects \u00b7 6 Epic Managers \u00b7 3 Runs in motion", "opened at a bare /hub, the page still loads its data through the /hub prefix");
 	});
 
 	void test("a write to the hub server is refused", async () => {
@@ -2287,6 +2397,31 @@ const assertBelowFloorGoRefused = async (machine: Mac, hub: Hub, project: string
 /** Every element under a root, the root included, in document order. */
 const walkPage = (root: PageElement): Array<PageElement> =>
 	[root, ...Array.from(root.children).flatMap((child) => walkPage(child))];
+
+void test("factory motion and the page agree on which projects are in motion, from one shared rule", async () => {
+	const machine = await macReady();
+	const data = await sharedDataParsed();
+
+	const pageInMotion = data.projects
+		.filter((project) => project.em_count > 0 || project.run_count > 0)
+		.map((project) => project.project)
+		.sort();
+
+	const result = spawnSync(factoryCommand, ["motion", "--json"], { cwd: machine.home, encoding: "utf8", env: machine.env });
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const motion = motionJsonOf(result.stdout);
+
+	const commandInMotion = motion.projects.filter((entry) => entry.in_motion).map((entry) => entry.project).sort();
+	assert.deepEqual(commandInMotion, pageInMotion, "given the same stand-in panes and Runs, the command and the page name the same projects in motion");
+	assert.equal(motion.in_motion_count, data.counts.projects, "the command's in-motion count is the page's top count");
+
+	for (const entry of motion.projects.filter((each) => each.in_motion)) {
+		const page = data.projects.find((each) => each.project === entry.project);
+		assert.ok(page, `${entry.project} has a section on the page`);
+		assert.equal(entry.epic_managers_up, page.em_count, `${entry.project}'s Epic Managers up agree`);
+		assert.equal(entry.runs_in_motion, page.run_count, `${entry.project}'s Runs in motion agree`);
+	}
+});
 
 void describe("Asks and demo videos in the page data", { concurrency: 4 }, () => {
 	void test("every open Ask shows in full in the data, at the project or Epic Manager it belongs to", async () => {

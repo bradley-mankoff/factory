@@ -221,6 +221,20 @@ FULL_CHECKS=2
 # Hand-edited; no setup step writes it.
 MAX_RUNS=4
 
+# How many projects may be going at the same moment through the GM's own dispatching.
+# Default: 4, the value below. `factory motion` counts the projects holding a place —
+# each project in motion (an Epic Manager up, or a Run running or paused) and each whose
+# Project Manager or an Epic Owner is working — and names the count, this limit and how
+# many places are free. Before each dispatch sweep the GM runs it fresh and sends its get
+# to work message to at most the free places, in roadmap order, waiting quietly when none
+# is free; with no limit (none, or the empty value) it dispatches as it did before. The
+# person's own taps and hand starts are never held back by it, though those projects
+# still hold their places. Lowering the number stops nothing already going, and raising
+# it counts at the GM's next sweep. This bounds projects, not Runs: MAX_RUNS above keeps
+# its own meaning.
+# Hand-edited; no setup step writes it.
+MAX_PROJECTS=4
+
 # The priority floor: the lowest project priority this Mac wakes and sets to work.
 # Default: none, the empty value below, so every project is woken, as on a new install.
 # Set it to P0 to P4 and the GM sets going only projects whose root Bead is at that

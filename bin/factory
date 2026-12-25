@@ -22,6 +22,7 @@ reads it from there instead of from a label.
     factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
     factory floor [<priority>|none]                                show, set or remove this Mac's priority floor
+    factory motion [--json]                                        which projects hold a place under the project limit, and how many places are free
     factory spaces [--close]                                       list herdr spaces as CLOSE or KEEP, closing the CLOSE ones with --close
     factory new <name>                                             make a project, on GitHub or on this Mac
     factory publish [<name>]                                       move a local project to GitHub
@@ -310,6 +311,19 @@ other Profile line byte for byte as it was, adding the line at the end of a Prof
 written before the key existed. A value that is not a priority or none is refused
 and changes nothing. Missing or empty means no floor, so every project is woken, as
 on a new install.
+
+`factory motion` prints which projects hold a place under this Mac's project limit, why
+each holds one, how many that is, the limit and how many places are free, so the GM sets
+going only as many projects as there are free places (fac-as77.135.1). The limit is the
+Profile's `MAX_PROJECTS` line: a positive whole number is the limit, the word none or an
+empty value means no limit, and a Profile naming no such line — or no Profile — means 4;
+any other value counts as 4 and is named, with what a value may be. A project holds a place
+when it is in motion by the live page's rule — one of its Epic Managers is up, or one of
+its Runs is running or paused — or while its Project Manager or one of its Epic Owners is
+working. `--json` prints the same facts for a program. When the herdr panes or Archon's
+Runs cannot be read, it names what could not be read, exits nonzero and gives no number
+of free places, so the GM dispatches nothing rather than take an unreadable Mac for an
+idle one.
 
 `factory spaces` prints each herdr space as CLOSE or KEEP with a plain reason, so
 the GM can tidy the person's spaces (fac-mre8.32). A space is CLOSE only when it is not
@@ -682,6 +696,7 @@ USAGE = (
     "| factory out-of-work --project <repo> | factory stuck <words> "
     "| factory roadmap [--json] "
     "| factory floor [<priority>|none] "
+    "| factory motion [--json] "
     "| factory spaces [--close] "
     "| factory land <epic id> [--onto <branch>] | factory land --promote "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
@@ -2836,6 +2851,341 @@ def floor(argv):
         sys.exit(f"factory: '{argv[0]}' is not a priority (P0 to P4) or none, so the priority floor was not changed")
     write_priority_floor(value)
     print(f"factory: priority floor changed from {floor_name(old)} to {floor_name(new)}")
+
+
+# The Run states that put a project in motion, the live page's rule (fac-as77.135.1):
+# bin/hub-serve reads this one tuple, so the page and `factory motion` cannot disagree
+# about what in motion means.
+IN_MOTION_STATUSES = ("running", "paused")
+# How many Runs of one in-motion status the shared read asks Archon for: well above
+# what a project can hold running or paused at once, so no running or paused Run is
+# crowded out by newer finished Runs (fac-as77.135.1).
+IN_MOTION_RUN_LIMIT = 1000
+
+
+# The project limit a Profile naming no MAX_PROJECTS line, or a wrong value, gets.
+DEFAULT_PROJECT_LIMIT = 4
+
+
+def project_limit():
+    """This Mac's project limit from its Profile: (limit, invalid value).
+
+    The MAX_PROJECTS line names it: a positive whole number is the limit, the word none
+    or an explicitly empty value is no limit (limit None), and a Profile naming no such
+    line — or no Profile — means 4. Any other value counts as 4, handed back as the
+    invalid value for the caller to name with what a value may be. Read fresh at each
+    use, through file_value, the one Profile reading every command shares
+    (fac-as77.135.1).
+    """
+    raw = file_value(PROFILE, "MAX_PROJECTS")
+    if raw is None:
+        return DEFAULT_PROJECT_LIMIT, None
+    value = raw.strip()
+    if value == "" or value.lower() == "none":
+        return None, None
+    if re.fullmatch(r"[0-9]+", value) and int(value) > 0:
+        return int(value), None
+    return DEFAULT_PROJECT_LIMIT, value
+
+
+def text_or_none(value):
+    """The value when it is a piece of text, or None when it is not or is empty."""
+    return value if isinstance(value, str) and value else None
+
+
+def run_belongs_to(run, repo, registration=None):
+    """Whether a Run belongs to the project at `repo`, told from the Run itself.
+
+    The one rule `factory motion` and the live page (bin/hub-serve) share
+    (fac-as77.135.1, from fac-ook.9): in a folder Archon has not registered,
+    `archon workflow runs` lists every project's Runs, so the folder a list was asked
+    from never decides a Run's project. A Run's codebase id (or name) against this
+    project's registration decides it when both sides record one. Otherwise the paths
+    the Run records decide it: its codebase name, the workspace folder it ran in
+    (`output_root`, and the project segment of its `working_path` under a `workspaces`
+    folder), or a `working_path` inside this project's own folder. A Run recording
+    none of these belongs to no project here. `registration` is that project's
+    {codebase_id, codebase_name} from archon_registrations, or None.
+    """
+    codebase_id = text_or_none(run.get("codebase_id"))
+    codebase_name = text_or_none(run.get("codebase_name"))
+    if registration:
+        if codebase_id is not None and registration.get("codebase_id") is not None:
+            return codebase_id == registration["codebase_id"]
+        if codebase_name is not None and registration.get("codebase_name") is not None:
+            return codebase_name == registration["codebase_name"]
+    name = project_name(repo)
+    recorded_names = []
+    if codebase_name is not None:
+        recorded_names.append(codebase_name.rsplit("/", 1)[-1])
+    output_root = text_or_none(run.get("output_root"))
+    if output_root is not None:
+        recorded_names.append(os.path.basename(output_root.rstrip("/")))
+    working_path = text_or_none(run.get("working_path"))
+    if working_path is not None:
+        recorded = os.path.realpath(working_path)
+        folder = os.path.realpath(repo)
+        if recorded == folder or recorded.startswith(folder + os.sep):
+            return True
+        segments = recorded.split(os.sep)
+        if "workspaces" in segments:
+            workspaces_at = segments.index("workspaces")
+            if len(segments) > workspaces_at + 2:
+                recorded_names.append(segments[workspaces_at + 2])
+    return name in recorded_names
+
+
+def em_from_cwd(cwd, project_names):
+    """The project and Epic an Epic Manager pane leads, named by its working folder.
+
+    The one rule `factory motion` and the live page share (fac-as77.135.1): the folder
+    is ~/.local/share/factory/epics/<project>/<epic id>, so its second segment names
+    the Epic whole and exact, where the pane's truncated label cannot. An Epic Owner
+    stands in the same folder, so it names its project the same way.
+    """
+    if not isinstance(cwd, str) or not cwd:
+        return None, None
+    epics_root = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "epics")
+    relative = os.path.relpath(cwd, epics_root)
+    if relative == "." or relative.startswith(".." + os.sep) or relative == "..":
+        return None, None
+    segments = relative.split(os.sep)
+    project = segments[0]
+    if project not in project_names:
+        return None, None
+    epic = segments[1] if len(segments) > 1 else None
+    return project, epic
+
+
+def em_pane_project(pane, project_names):
+    """The project an Epic Manager pane belongs to, or None when it belongs to none here.
+
+    The one function that says so, called by `factory motion` and by the live page
+    (bin/hub-serve) alike (fac-as77.135.1): the pane's own working folder (`cwd`,
+    never the folder its foreground program stands in) is an Epic folder of that
+    project, read through em_from_cwd. A pane naming no such folder — no folder at
+    all, or one standing in the project's own folder — belongs to no project here,
+    whatever its label or foreground folder says.
+    """
+    if not isinstance(pane, dict):
+        return None
+    project, _epic = em_from_cwd(pane.get("cwd"), project_names)
+    return project
+
+
+def archon_registrations():
+    """Archon's registered projects by their folder: {folder: {codebase_id, codebase_name}}.
+
+    `archon project list --json` names each registration's folder as `default_cwd`. A
+    project with no entry is one Archon has not registered. When the list cannot be
+    read the answer is empty, and a Run's project is then told from the paths the Run
+    itself records, as the live page reads it.
+    """
+    listed = archon_list(None, "projects", "project", "list", "--json")
+    registrations = {}
+    for project in listed or []:
+        if not isinstance(project, dict):
+            continue
+        folder = text_or_none(project.get("default_cwd"))
+        if folder is None:
+            continue
+        registrations[os.path.realpath(folder)] = {
+            "codebase_id": text_or_none(project.get("id")),
+            "codebase_name": text_or_none(project.get("name")) or text_or_none(project.get("key")),
+        }
+    return registrations
+
+
+def unseen_runs(runs, seen_ids):
+    """The Runs whose ids `seen_ids` does not hold yet, recording each in it.
+
+    The one rule for counting a Run once when more than one list holds it: the first
+    list keeps it. A Run with no id cannot be told apart and is kept.
+    """
+    kept = []
+    for run in runs:
+        run_id = run.get("id")
+        if isinstance(run_id, str) and run_id:
+            if run_id in seen_ids:
+                continue
+            seen_ids.add(run_id)
+        kept.append(run)
+    return kept
+
+
+def in_motion_runs(repo, registration=None):
+    """A project's Runs running or paused, however many newer Runs have finished.
+
+    The one shared read `factory motion` and the live page's in-motion count use
+    (fac-as77.135.1): Archon is asked by status — running, then paused, each with
+    IN_MOTION_RUN_LIMIT — so a long-paused Run keeps its place behind however many
+    finished Runs came after it, instead of falling out of a newest-hundred window.
+    Only this project's own Runs are kept, through run_belongs_to, because Archon
+    answers a folder it has not registered with every project's Runs. Either status
+    list unreadable is None, never an empty list a caller mistakes for no Runs in
+    motion. `registration` is this project's {codebase_id, codebase_name} from
+    archon_registrations, or None.
+    """
+    own = []
+    for status in IN_MOTION_STATUSES:
+        listed = archon_list(
+            repo, "runs", "workflow", "runs", "--status", status, "--limit", str(IN_MOTION_RUN_LIMIT), "--json"
+        )
+        if listed is None:
+            return None
+        for run in listed:
+            if not isinstance(run, dict) or run.get("status") not in IN_MOTION_STATUSES:
+                continue
+            if run_belongs_to(run, repo, registration):
+                own.append(run)
+    return unseen_runs(own, set())
+
+
+def herdr_panes():
+    """Every pane herdr has up, or None when herdr cannot be read.
+
+    The one pane read `factory motion` and the live page share, through find_herdr and
+    herdr_list: a failed read is None, never an empty list a caller mistakes for no
+    panes standing.
+    """
+    herdr = find_herdr()
+    if not herdr:
+        return None
+    return herdr_list(herdr, "panes", "pane", "list")
+
+
+def pane_motion_project(pane, kind, names):
+    """Which of the listed projects `names` a Manager pane belongs to, or None.
+
+    `kind` is what manager_kind names the pane: pm, em or eo.
+
+    An Epic Manager is named by em_pane_project alone — the live page's rule, with
+    no fallback — so this command and the page cannot disagree about which projects
+    are in motion. An Epic Owner is named by its working folder under the epics
+    root first. It and a Project Manager, which the live page never counts, are
+    otherwise named by pane_project, the reading `factory spaces` uses.
+    """
+    if kind == "em":
+        return em_pane_project(pane, names)
+    if kind == "eo":
+        project, _epic = em_from_cwd(pane_folder(pane), names)
+        if project is not None:
+            return project
+    found = pane_project(pane)
+    if found and project_name(found) in names:
+        return project_name(found)
+    return None
+
+
+def motion(argv):
+    """Prints the projects holding a place under the project limit, and the free places.
+
+    A project holds a place when it is in motion — an Epic Manager up, or a Run running
+    or paused, the live page's rule through in_motion_runs and em_pane_project above — or
+    while its Project Manager or an Epic Owner is working. Prints each holder with its
+    reasons, the count, the limit and the free places; --json prints the same facts.
+    When the panes or the Runs cannot be read it names what could not be read and exits
+    nonzero giving no number of free places (fac-as77.135.1).
+    """
+    if argv not in ([], ["--json"]):
+        sys.exit(f"factory: motion does not take '{argv[0]}'\n{USAGE}")
+    panes = herdr_panes()
+    if panes is None:
+        sys.exit("factory: could not read the herdr panes, so no count of free places was given")
+    repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
+    names = {project_name(repo) for repo in repos}
+    registrations = archon_registrations()
+    runs_by_project = {}
+    seen_run_ids = set()
+    for repo in repos:
+        runs = in_motion_runs(repo, registrations.get(os.path.realpath(repo)))
+        if runs is None:
+            sys.exit(
+                f"factory: could not read Archon's Runs for {project_name(repo)},"
+                " so no count of free places was given"
+            )
+        # A backstop beside run_belongs_to, as the live page holds it: a Run Archon
+        # lists for more than one folder counts once, under the first project in the
+        # list it belongs to.
+        runs_by_project[repo] = unseen_runs(runs, seen_run_ids)
+    ems_up = {}
+    pm_working = set()
+    eo_working = set()
+    for pane in panes:
+        if not isinstance(pane, dict):
+            continue
+        kind = manager_kind(str(pane.get("label") or ""))
+        if kind not in ("pm", "em", "eo"):
+            continue
+        name = pane_motion_project(pane, kind, names)
+        if name is None:
+            continue
+        if kind == "em" and pane.get("agent"):
+            ems_up[name] = ems_up.get(name, 0) + 1
+        elif kind == "pm" and pane.get("agent_status") == "working":
+            pm_working.add(name)
+        elif kind == "eo" and pane.get("agent_status") == "working":
+            eo_working.add(name)
+    holders = []
+    for repo in repos:
+        name = project_name(repo)
+        runs = runs_by_project[repo]
+        ems = ems_up.get(name, 0)
+        reasons = []
+        if ems:
+            reasons.append("an Epic Manager is up")
+        statuses = {run.get("status") for run in runs}
+        if "running" in statuses:
+            reasons.append("a Run is running")
+        if "paused" in statuses:
+            reasons.append("a Run is paused")
+        if name in pm_working:
+            reasons.append("the Project Manager is working")
+        if name in eo_working:
+            reasons.append("an Epic Owner is working")
+        if not reasons:
+            continue
+        holders.append(
+            {
+                "project": name,
+                "reasons": reasons,
+                "in_motion": bool(ems or runs),
+                "epic_managers_up": ems,
+                "runs_in_motion": len(runs),
+            }
+        )
+    limit, invalid = project_limit()
+    count = len(holders)
+    free = None if limit is None else max(0, limit - count)
+    if argv == ["--json"]:
+        print(
+            json.dumps(
+                {
+                    "projects": holders,
+                    "count": count,
+                    "in_motion_count": sum(1 for holder in holders if holder["in_motion"]),
+                    "limit": limit,
+                    "free": free,
+                    "invalid_value": invalid,
+                }
+            )
+        )
+        return
+    for holder in holders:
+        print(f"{holder['project']} — {', '.join(holder['reasons'])}")
+    print(f"{count} project{'' if count == 1 else 's'} hold{'s' if count == 1 else ''} a place")
+    if invalid is not None:
+        print(f"MAX_PROJECTS is '{invalid}', which is not a positive whole number or none, so the limit is {DEFAULT_PROJECT_LIMIT}")
+    if limit is None:
+        print("there is no limit")
+    else:
+        print(f"the limit is {limit}")
+        if free == 0:
+            print("no places are free")
+        elif free == 1:
+            print("1 place is free")
+        else:
+            print(f"{free} places are free")
 
 
 def roadmap(argv):
@@ -6331,6 +6681,8 @@ def main(argv):
         roadmap(rest)
     elif verb == "floor":
         floor(rest)
+    elif verb == "motion":
+        motion(rest)
     elif verb == "spaces":
         spaces(rest)
     elif verb == "new":
