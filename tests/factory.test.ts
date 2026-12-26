@@ -911,16 +911,6 @@ void test("factory ask grilling refuses a round given as plain words, with the s
 	}
 });
 
-void test("factory ask grilling --round refuses plain words on standard input", () => {
-	const mac = makeMac();
-
-	try {
-		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], "Which feeds?");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
 void test("factory ask grilling --round refuses input that is not valid JSON", () => {
 	const mac = makeMac();
 

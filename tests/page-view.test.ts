@@ -191,10 +191,7 @@ void test("a landing question shows the closed work and its change: an address a
 	];
 
 	for (const [change, change_branch, shown] of cases) {
-		const landing = ask({ kind: "landing", question: "Land it?", change_branch, closed_beads: [{ id: "alpha-1.1", title: "The list" }] });
-
-		if (change !== undefined) {landing.change = change;}
-
+		const landing = ask({ kind: "landing", question: "Land it?", change, change_branch, closed_beads: [{ id: "alpha-1.1", title: "The list" }] });
 		const screen = await open(facts([project("alpha", { asks: [landing] })]));
 		const context = withClass(screen.body, "landing-context")[0];
 		assert.deepEqual(seen(context), ["The list · alpha-1.1", ...(shown ? ["Change:", shown] : [])], `change ${change ?? "none"} on branch ${change_branch}`);
@@ -211,7 +208,7 @@ void test("a question of another kind shows no Spec and no closed work, whatever
 	assert.doesNotMatch(words(screen.body), /A Spec|Closed|Change/);
 });
 
-const round = [
+const roundText = [
 	"**Round 2**", "",
 	"❓ **Q1** - **Which feed ships first?**", "", "The archive has `fast` set.", "", "➡️ **Ship** the archive first", "", "---", "",
 	"❓ **Q2** - **What is it called?**", "", "There is room for one name.", "", "➡️ Keep the plain name", "", "---", "",
@@ -229,7 +226,7 @@ const roundParts = {
 };
 
 const grilling = async () => {
-	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "grilling", question: round, round: roundParts })] })]));
+	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "grilling", question: roundText, round: roundParts })] })]));
 	const block = withClass(screen.body, "ask")[0];
 
 	return { screen, block, cards: withClass(block, "grilling-question") };
@@ -237,7 +234,7 @@ const grilling = async () => {
 
 const cardWords = (cards: Array<PageElement>): Array<Array<string>> => cards.map((card) => all(card).filter((each) => each.innerHTML).map((each) => each.innerHTML));
 
-void test("a round of questions shows one card each with its recommendation, and nothing that is only for information", async () => {
+void test("a round of questions shows one card each with its recommendation, and none of its readable text", async () => {
 	const { block, cards } = await grilling();
 	assert.deepEqual(cardWords(cards), [
 		["<p><strong>Q1</strong> - <strong>Which feed ships first?</strong></p>", "<p>The archive has <code>fast</code> set.</p>", "<p>➡️ <strong>Ship</strong> the archive first</p>"],
@@ -292,16 +289,16 @@ void test("a half-answered round survives a refresh and a change of the round's 
 	box(cards[1]).focus();
 	await screen.refresh();
 	assert.deepEqual([withClass(block, "grilling-question"), box(cards[1]).value, screen.document.activeElement === box(cards[1]), button(cards[0], "Yes").className], [cards, "half", true, "grilling-yes selected"]);
-	await screen.show(facts([project("alpha", { asks: [ask({ kind: "grilling", question: round.replace("Round 2", "Round 2, again"), round: roundParts })] })]));
+	await screen.show(facts([project("alpha", { asks: [ask({ kind: "grilling", question: roundText.replace("Round 2", "Round 2, again"), round: roundParts })] })]));
 	const again = withClass(block, "grilling-question");
 	assert.deepEqual([box(again[1]).value, button(again[0], "Yes").className], ["half", "grilling-yes selected"], "and a change of the round's words");
 });
 
 void test("an Ask in the old shape, a round written as text included, shows its text with one answer box and can be answered", async () => {
-	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "grilling", question: round })] })]));
+	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "grilling", question: roundText })] })]));
 	const block = withClass(screen.body, "ask")[0];
 	assert.equal(withClass(block, "grilling-question").length, 0, "no cards are read out of its text");
-	assert.ok(seen(block).includes(round.trim()), "its text shows whole");
+	assert.ok(seen(block).includes(roundText.trim()), "its text shows whole");
 	box(block).value = "Ship the archive first";
 	await tap(button(block, "Answer"));
 	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, answer: "Ship the archive first", decision: "" }]);

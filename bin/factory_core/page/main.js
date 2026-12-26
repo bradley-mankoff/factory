@@ -193,11 +193,10 @@ async function postAction(entry, path, body, unsent, refused) {
 // question leaves it. What is said is `{ answer, decision }`, the person's words
 // exactly as typed or 'yes' from its one-tap button, or a round's `{ answers }`
 // by number; the server records either through factory answer as a pane answer
-// would. A refusal shows the
-// server's own message on the Ask block itself, where the person is looking,
-// and leaves the typed words in their box: the block is kept across
-// refreshes (askBlock below), so neither the words nor the message is wiped
-// by the next poll.
+// would. A refusal shows the server's own message on the Ask block itself,
+// where the person is looking, and leaves the typed words in their box: the
+// block is kept across refreshes (askBlock below), so neither the words nor
+// the message is wiped by the next poll.
 async function sendAnswer(entry, said) {
   await postAction(entry, 'answer',
     { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, ...said },
@@ -368,9 +367,6 @@ function projectControls(projectName, header, current) {
   return entry;
 }
 
-// A round is read only from the parts its Ask carries (`ask.round`, which the
-// server has checked), never out of its wording.
-//
 // The answers a round's cards hold, by number, as `factory answer --answers`
 // reads them: a card's typed words where it has any — his words as he typed
 // them, with no guess put in front — over its chosen Yes, and each chosen Yes
@@ -409,8 +405,9 @@ function markdownPart(markdown) {
   return part;
 }
 
-// One round as cards under its Ask block: one card per question in its parts,
-// with its own Yes button and answer box, and one Yes to all and one submit
+// One round as cards under its Ask block, read only from the parts the Ask
+// carries (`ask.round`, which the server has checked), never out of its
+// wording: one card per question, with its own Yes button and answer box, and one Yes to all and one submit
 // for the round. Choosing Yes on a card only marks that question accepted;
 // nothing is sent until the round is submitted, and then its answers go by
 // number (roundAnswers above), a card with neither left open. A card kept

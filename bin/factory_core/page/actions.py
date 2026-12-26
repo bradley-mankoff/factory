@@ -152,8 +152,7 @@ def answer_ask(payload):
     number, each with `yes` true or with typed `words`, which go to
     `factory answer --answers` on standard input so the words are recorded by
     number exactly as the command records a pane answer. The Ask is looked
-    up among the project's open Asks as
-    factory asks reads them now, so an Ask that is no longer open — already
+    up among the project's open Asks as factory asks reads them now, so an Ask that is no longer open — already
     answered in a pane, or never there — is refused and nothing is written;
     when this Ask's own read could not finish, the lookup runs over only
     what it freshly read, and a miss there says the questions could not be
@@ -224,6 +223,7 @@ def answer_ask(payload):
             # and never turns this refusal into that one.
             return 502, "the project's questions could not be read completely, so nothing was answered"
         return 404, "that Ask is no longer open, so nothing was answered"
+    given = None
     if match["kind"] == "gate":
         # A tap says which it is. Words alone never decide a gate: whether "looks good, ship it"
         # approves is a reading, and nothing here reads.
@@ -233,13 +233,15 @@ def answer_ask(payload):
             arguments = [match["run"], "reject", words]
         else:
             return 400, "tap Yes to approve it, or Send back with what to change"
+    elif answers is not None:
+        arguments, given = [match["bead"], "--answers"], json.dumps(answers)
     else:
-        arguments = [match["bead"], "--answers"] if answers is not None else [*([f"--{decision}"] if decision else []), match["bead"], words]
+        arguments = [*([f"--{decision}"] if decision else []), match["bead"], words]
     env = _as_the_person()
     try:
         result = subprocess.run(
             [os.path.join(BIN, "factory"), "answer", *arguments],
-            cwd=repo, env=env, input=json.dumps(answers) if answers is not None else None, capture_output=True, text=True,
+            cwd=repo, env=env, input=given, capture_output=True, text=True,
         )
     except OSError as error:
         return 502, f"factory answer could not be run: {error}"

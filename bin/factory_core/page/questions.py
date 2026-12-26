@@ -7,7 +7,7 @@ import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from factory_core.asks import LABEL, comment_text, normalize_round, parse_ask
+from factory_core.asks import LABEL, beside_question, comment_text, normalize_round, parse_ask
 from factory_core.epics import epic_branch_of
 from factory_core.page.reading import (
     PARALLEL_LIMIT, beads_by_id, beads_folder, closed_beads_under, project_beads, run_json, run_json_partial,
@@ -375,7 +375,7 @@ def bead_asks(repo, beads):
             "asking_pane": text_or_none(fields.get("asking_pane")) or manager_pane,
             "asked": text_or_none(fields.get("asked")),
         }
-        entry.update({name: fields[name] for name in ("round", "change") if fields.get(name)})
+        entry.update(beside_question(fields))
         entry["video"], entry["video_gone"] = ask_video_address(entry)
         with _LAST_BEAD_ASK_LOCK:
             # A fresh comments entry carries no judging context —

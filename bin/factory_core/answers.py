@@ -148,7 +148,22 @@ def _answer_gate(run, decision, words):
         epic = epic_of_bead(repo, bead)
         owner = managers.owner_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
         label = owner.label if owner else starter
+    _tell_answered(bead, said, label, repo)
+
+
+def _tell_answered(bead, said, label, repo):
+    """Tells the Manager named what the Human answered."""
     _tell(bead, f"The Human answered Ask {bead} in {project_name(repo)}: {said}", f"recorded the Human's answer on {bead}", label, repo)
+
+
+def _open_ask_fields(repo, ask):
+    """The latest Ask's fields on a Bead that carries an open one; otherwise ends with nothing recorded."""
+    labels = bd_json("label", "list", ask, "--json")
+    if not isinstance(labels, list):
+        sys.exit(f"factory: could not read the labels on {ask}, so nothing was recorded")
+    if LABEL not in labels:
+        sys.exit(f"factory: {ask} carries no open Ask, so nothing was recorded")
+    return latest_ask_fields(repo, ask) or {}
 
 
 def _answer_by_number(ask):
@@ -166,25 +181,17 @@ def _answer_by_number(ask):
     if not isinstance(entries, list) or not entries:
         sys.exit(ANSWERS_REFUSAL)
     by_number = {}
-    answered = False
     for entry in entries:
         if not isinstance(entry, dict):
             sys.exit(ANSWERS_REFUSAL)
         number, yes, words = entry.get("number"), entry.get("yes", False), entry.get("words", "")
         if type(number) is not int or number in by_number or not isinstance(yes, bool) or not isinstance(words, str):
             sys.exit(ANSWERS_REFUSAL)
-        words = words.strip()
-        answered = answered or bool(words or yes)
-        by_number[number] = (yes, words)
-    if not answered:
+        by_number[number] = (yes, words.strip())
+    if not any(yes or words for yes, words in by_number.values()):
         sys.exit(ANSWERS_REFUSAL)
     repo = os.getcwd()
-    labels = bd_json("label", "list", ask, "--json")
-    if not isinstance(labels, list):
-        sys.exit(f"factory: could not read the labels on {ask}, so nothing was recorded")
-    if LABEL not in labels:
-        sys.exit(f"factory: {ask} carries no open Ask, so nothing was recorded")
-    fields = latest_ask_fields(repo, ask) or {}
+    fields = _open_ask_fields(repo, ask)
     round_parts = fields.get("round")
     if round_parts is None:
         sys.exit(f"factory: {ask} carries no grilling round, so nothing was recorded")
@@ -200,7 +207,7 @@ def _answer_by_number(ask):
         segments.append(segment if segment.endswith((".", "?", "!")) else segment + ".")
     said = " ".join(segments)
     record_answer(ask, said)
-    _tell(ask, f"The Human answered Ask {ask} in {project_name(repo)}: {said}", f"recorded the Human's answer on {ask}", fields.get("asking_pane") or "", repo)
+    _tell_answered(ask, said, fields.get("asking_pane") or "", repo)
 
 
 def answer(argv):
@@ -244,12 +251,7 @@ def answer(argv):
     if not mark and words.strip(" .!").lower() in ("yes", "no"):
         mark = words.strip(" .!").lower()
     repo = os.getcwd()
-    labels = bd_json("label", "list", ask, "--json")
-    if not isinstance(labels, list):
-        sys.exit(f"factory: could not read the labels on {ask}, so nothing was recorded")
-    if LABEL not in labels:
-        sys.exit(f"factory: {ask} carries no open Ask, so nothing was recorded")
-    fields = latest_ask_fields(repo, ask) or {}
+    fields = _open_ask_fields(repo, ask)
     grant = None
     if gm:
         kind = fields.get("kind")
@@ -258,11 +260,11 @@ def answer(argv):
             sys.exit(f"factory: the GM has no standing grant for {grant or f'a question of the kind {kind}'}, so nothing was recorded for {ask}")
     record_answer(ask, words, grant, mark)
     said = f'{mark}: {words}' if mark and words.strip(" .!").lower() != mark else words
+    label = fields.get("asking_pane") or ""
     if grant:
         record_gm_decision(ask, fields.get("kind"), words, grant, why)
         notice = f"The GM answered Ask {ask} in {project_name(repo)} {on_the_standing_grant(grant)}: {said}"
         recorded = f"recorded the GM's answer on {ask} {on_the_standing_grant(grant)}"
+        _tell(ask, notice, recorded, label, repo)
     else:
-        notice = f"The Human answered Ask {ask} in {project_name(repo)}: {said}"
-        recorded = f"recorded the Human's answer on {ask}"
-    _tell(ask, notice, recorded, fields.get("asking_pane") or "", repo)
+        _tell_answered(ask, said, label, repo)

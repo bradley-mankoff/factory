@@ -146,13 +146,16 @@ GATE = "gate"
 LANDING = "landing"
 
 
+GRILLING = "grilling"
+
+
 APPROVE = "approve"
 
 
 REJECT = "reject"
 
 
-KINDS = ("decision", "grilling", "spec-review", LANDING, GATE)
+KINDS = ("decision", GRILLING, "spec-review", LANDING, GATE)
 
 
 LABEL = "waiting-on-human"
@@ -290,8 +293,8 @@ def normalize_round(data):
     return {"heading": heading, "questions": carried}
 
 
-def round_from_parts(text):
-    """The round a `Parts:` line carries, or None when it carries none that parses."""
+def round_from_json(text):
+    """The round a JSON text carries, on a `Parts:` line or standard input, or None."""
     try:
         return normalize_round(json.loads(text))
     except (TypeError, ValueError):
@@ -309,6 +312,12 @@ def round_text(round_parts):
         blocks.append("\n".join(lines))
     body = "\n\n---\n\n".join(blocks)
     return f"{round_parts['heading']}\n\n{body}" if round_parts["heading"] else body
+
+
+def beside_question(fields):
+    """A round's parts and a landing's change, as `round` and `change` ride beside the
+    readable question in every list of Asks: only those this Ask has."""
+    return {name: fields[name] for name in ("round", "change") if fields.get(name)}
 
 
 def ask_record(bead, kind, question, round_parts=None, change=None):
@@ -359,12 +368,12 @@ def ask(argv):
     if kind not in KINDS:
         sys.exit(f"factory: unknown kind '{kind}'; the kinds are {', '.join(KINDS)}")
     round_parts, change = None, None
-    if kind == "grilling":
+    if kind == GRILLING:
         # A round is asked with its parts, never as plain words: a Manager still
         # wording it the old way would lose its cards without knowing.
         if words != ["--round"]:
             sys.exit(ROUND_REFUSAL)
-        round_parts = round_from_parts(sys.stdin.read())
+        round_parts = round_from_json(sys.stdin.read())
         if round_parts is None:
             sys.exit(ROUND_REFUSAL)
         question = round_text(round_parts)
@@ -424,7 +433,7 @@ def parse_ask(text):
     if not all(field in fields for field in REQUIRED_FIELDS):
         return None
     fields["kind"] = lines[0][len("Ask: ") :].strip()
-    round_parts = round_from_parts(fields.pop("parts", ""))
+    round_parts = round_from_json(fields.pop("parts", ""))
     if round_parts is not None:
         fields["round"] = round_parts
     return fields
@@ -484,9 +493,7 @@ def project_asks(repo, open_only=False, limits=None):
                     "asked": fields["asked"],
                     "asking_pane": fields.get("asking_pane") or manager_pane,
                 }
-                # A round's parts and a landing's change ride beside the readable
-                # question, as `round` and `change`, for every reader of the list.
-                entry.update({name: fields[name] for name in ("round", "change") if fields.get(name)})
+                entry.update(beside_question(fields))
                 # A GM-marked answer after the Ask shows the Ask as the GM's, on its standing
                 # grant, in both forms of the list; the person's own answer carries neither
                 # field (fac-as77.31.7). An open-only list shows no answered Ask, so it checks
