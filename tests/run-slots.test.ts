@@ -24,7 +24,8 @@ elif args[:2] == ["workflow", "run"]:
     open(os.path.join(started, run), "w").close()
     print(f"Transcript: /runs/{run}.jsonl")
 elif args[:2] == ["workflow", "wait"]:
-    while not os.path.exists(os.path.join(folder, "ended-" + args[2][:8])):
+    # A test that is over takes its folder away, and a Run nobody ended must not wait on after it.
+    while os.path.isdir(folder) and not os.path.exists(os.path.join(folder, "ended-" + args[2][:8])):
         time.sleep(0.05)
 elif args[:2] == ["workflow", "get"]:
     print(json.dumps({"status": "completed" if os.path.exists(os.path.join(folder, "ended-" + args[2][:8])) else "running"}))
