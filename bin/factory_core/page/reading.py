@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 from factory_core import settings
-from factory_core.projects import is_root_bead, listed_repos, project_name
+from factory_core.projects import is_root_bead, listed_repos, main_checkout, project_name
 from factory_core.reads import bd_folder, text_or_none
 
 
@@ -102,23 +102,11 @@ def beads_folder(repo):
     """The .beads folder holding this repo's Beads store.
 
     A linked worktree's own .beads holds no store — bd reads and writes
-    the main checkout's — so a worktree resolves through its .git file
-    (which names its gitdir under the main checkout's .git/worktrees) to
-    the main checkout's folder, by file reading alone. Anything else is
-    the repo's own folder.
+    the main checkout's — so a folder whose .git is a file resolves to its
+    main checkout's. Anything else is the repo's own folder.
     """
-    dotgit = os.path.join(repo, ".git")
-    if os.path.isfile(dotgit):
-        try:
-            with open(dotgit, encoding="utf-8") as handle:
-                for line in handle:
-                    if line.startswith("gitdir:"):
-                        worktree_gitdir = line[len("gitdir:") :].strip()
-                        main = os.path.dirname(os.path.dirname(os.path.dirname(worktree_gitdir)))
-                        return os.path.join(main, ".beads")
-        except OSError:
-            pass
-    return os.path.join(repo, ".beads")
+    main = main_checkout(repo) if os.path.isfile(os.path.join(repo, ".git")) else repo
+    return os.path.join(main, ".beads")
 
 
 def beads_signature(folder):

@@ -284,6 +284,10 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 
 	for (const key of Object.keys(env)) {if (key.startsWith("HERDR_")) {delete env[key];}}
 
+	// The Run and the Manager this check may run under: with either, who.ts takes the session
+	// for a helper one of them sent, and a helper marks no pane.
+	for (const key of ["WORKFLOW_ID", "FACTORY_RUN_PID", "FACTORY_MANAGER_PID"]) {delete env[key];}
+
 	const child: NodeJS.ProcessEnv = {
 		...env,
 		HOME: machine.home,

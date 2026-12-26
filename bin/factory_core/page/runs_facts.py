@@ -27,12 +27,13 @@ def _on(step):
     return "/".join(part for part in (step.get("login"), step.get("model"), step.get("thinking_level")) if part)
 
 
-def runs_going():
-    """Every Run going, the ones that wait on the person first, or None when Archon cannot say."""
+def runs_going(everyone):
+    """Every Run going, the ones that wait on the person first, or None when Archon cannot say.
+    `everyone` is the list of Managers, read once by whoever answers with it."""
     going = runs.going()
     if going is None:
         return None
-    known, epics = _steps_known(going), {manager.label: manager.epic for manager in managers.every()}
+    known, epics = _steps_known(going), {manager.label: manager.epic for manager in everyone}
     found = []
     for run in going:
         steps = known.get(run.id, {})
@@ -60,7 +61,7 @@ def runs_going():
 def run_lines_by_project():
     """The main page's Run lines, by the project that started each. None show while Archon cannot say."""
     lines = {}
-    for run in runs_going() or []:
+    for run in runs_going(managers.every()) or []:
         lines.setdefault(run["project"], []).append({name: run[name] for name in ("id", "pane", "waiting", "title", "detail")})
     return lines
 
@@ -71,10 +72,10 @@ def filter_in(query):
     return {name: named[name][0] for name in FILTERS if named.get(name)} or None
 
 
-def starts_waiting(kept):
+def starts_waiting(kept, everyone):
     """The section naming the builds that wait for their turn, in order, and why none may start now
     where something holds them back; none when nothing waits."""
-    projects = {manager.label: manager.project for manager in managers.every()}
+    projects = {manager.label: manager.project for manager in everyone}
     items = [
         {"id": f"waiting-{place}", "title": " · ".join(part for part in (start["workflow"], start["bead"]) if part) or start["what"], "detail": start["pane"]}
         for place, start in enumerate(runs.waiting(), start=1)
@@ -86,7 +87,8 @@ def starts_waiting(kept):
 def runs_page(kept, questions):
     """The Runs page as the one renderer draws it, or None when Archon cannot say. `kept` is its filter,
     and `questions` gives the Runs an open question on the main page waits for, each of which links to it."""
-    going = runs_going()
+    everyone = managers.every()
+    going = runs_going(everyone)
     if going is None:
         return None
     going = [run for run in going if all(run[name] == value for name, value in (kept or {}).items())]
@@ -104,5 +106,5 @@ def runs_page(kept, questions):
         "sections": [
             {"kind": "groups", "id": f"runs-{place}", "title": project or "Unknown project", "subtitle": pane, "items": groups[project, pane]}
             for place, (project, pane) in enumerate(sorted(groups, key=lambda group: (name_order(group[0]), name_order(group[1]))))
-        ] + starts_waiting(kept),
+        ] + starts_waiting(kept, everyone),
     }

@@ -258,7 +258,9 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 
 	// The session is a Manager's, never a Run node inheriting a Run's folder, and its
 	// Chains file is the scratch folder's: whatever this test process inherited goes.
+	// Its launcher's process number goes too, or who.ts takes the session for a Manager's helper.
 	delete env.WORKFLOW_ID;
+	delete env.FACTORY_MANAGER_PID;
 	delete env.ARTIFACTS_DIR;
 	delete env.PI_CHAINS_FILE;
 	delete env.NODE_OPTIONS;

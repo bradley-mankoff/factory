@@ -13,6 +13,7 @@ import { all, button, keyIn, openScreen, seen, tap, the, withClass } from "./fix
 import type { PageElement } from "./fixtures/page-browser.ts";
 import { servePage } from "./fixtures/page-server.ts";
 import type { PageServer } from "./fixtures/page-server.ts";
+import { programsStarted } from "./fixtures/programs-started.ts";
 
 type Snapshot = { title: string; label?: { text: string }; sections: Array<{ kind: string; title?: string; subtitle?: string; items?: Array<Item> }> };
 
@@ -167,6 +168,22 @@ void test("the Runs page names the builds that wait for their turn, and what hol
 	mac.run("factory", ["pause", "the Mac is needed"]);
 	assert.deepEqual(await waits("/runs/?project=alpha"), [["Waiting to start", "the Factory is paused: the Mac is needed", [["factory-build · alpha-1.1", "em-alpha-alpha-1"]]]]);
 	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 2 {2}resume Run\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
+});
+
+void test("the Runs page looks up which Managers run once for one answer", async () => {
+	const mac = factoryHome();
+	const started = programsStarted();
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder: mac.project("alpha"), state: "idle" });
+	mac.runs([{ id: "run-1", status: "running", workflow_name: "factory-build", codebase_name: "someone/alpha", user_message: "em-alpha-alpha-1 · alpha-1.1", started_at: "2026-12-25T10:00:00Z" }]);
+	const queue = join(mac.factory, "run-queue");
+	mkdirSync(queue);
+	writeFileSync(join(queue, `00000001-${process.pid}`), JSON.stringify({ state: "waiting", pid: process.pid, order: 1, pane: "em-alpha-alpha-1", bead: "alpha-1.2", workflow: "factory-build" }));
+
+	const page = await servePage(mac, started.env);
+	started.take();
+	const { snapshot } = await barData(page, "/runs/?project=alpha");
+	assert.deepEqual(snapshot?.sections.map((each) => each.items?.map((item) => item.title)), [["factory-build · alpha-1 · alpha-1.1"], ["factory-build · alpha-1.2"]]);
+	assert.deepEqual(started.take().filter((name) => name === "ps"), ["ps"], "each reading of the list asks ps once which Managers still run");
 });
 
 void test("the filter a Runs page was opened with is shown, and one tap takes it away", async () => {

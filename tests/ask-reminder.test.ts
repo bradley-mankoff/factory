@@ -289,6 +289,10 @@ function startPi(machine: Machine) {
 	if (machine.workflowId !== null) {env.WORKFLOW_ID = machine.workflowId;}
 	else {delete env.WORKFLOW_ID;}
 
+	// The numbers of the Manager and the Run this check may run under: with either, who.ts takes
+	// the session for a helper one of them sent.
+	delete env.FACTORY_MANAGER_PID;
+	delete env.FACTORY_RUN_PID;
 	delete env.NODE_OPTIONS;
 
 	const child: ChildProcess = spawn(
