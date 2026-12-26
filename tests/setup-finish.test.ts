@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, repoRoot, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, preparedMac, profileValue, repoRoot, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The Chains a test writes, with models and levels that are not any Mac's shipped example's. */
@@ -67,13 +67,12 @@ const setupWithYes = (mac: Mac, step: string, ...rest: Array<string>): string =>
 	return result.stdout;
 };
 
-/** A fresh Mac after the Factory's core is installed, as the guided run leaves it before its choices. */
-const installFactory = (mac: Mac): void => {
-	setupWithYes(mac, "factory");
-};
-
 /** The Profile's value for a key, read the way the scripts read it. */
 const profile = (mac: Mac, key: string): string => profileValue(mac.home, mac.profile, key);
+
+/** A Mac after the guided run's factory step, as setup leaves it before the person's choices:
+ * a copy of the one template this file built with that step. */
+const setupMac = (): Mac => preparedMac("factory-step", (template) => {setupWithYes(template, "factory");}, { bare: true });
 
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
 const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
@@ -473,15 +472,13 @@ void test("the models step says Claude is used only on a Mac installed with --cl
 });
 
 void test("a fresh setup's install ships no models, so the Chains file it leaves is blank", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "the Chains file a fresh Mac gets has no roles");
 	});
 });
 
 void test("a sign-in made after the Factory installed reaches its Managers and Runs", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		signIn(mac);
 		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
 		runModelsAsking(mac, standin, Array(factoryRoles.length).fill("1 high").join("\n") + "\n");
@@ -497,8 +494,7 @@ void test("a sign-in made after the Factory installed reaches its Managers and R
 });
 
 void test("a sign-in made inside the Factory's own pi reaches its Runs", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const factory = join(mac.home, ".local", "share", "factory");
 		const pmAuth = join(factory, "pm-agent", "auth.json");
 		mkdirSync(dirname(pmAuth), { recursive: true });
@@ -610,8 +606,7 @@ void test("the add-ons step records the ticks and unticks the person asks for", 
 });
 
 void test("a fresh setup's install ships a Profile with no phone, so none is inherited from the example", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile the install shipped says no phone");
 		assert.ok(
 			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("OUTER_LAYER=")),
@@ -625,8 +620,7 @@ void test("a fresh setup's install ships a Profile with no phone, so none is inh
 });
 
 void test("the phone step after a fresh setup leaves the phone off by default and names the command for later", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const printed = setupWithYes(mac, "phone");
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile says no phone");
 		assert.ok(
@@ -639,8 +633,7 @@ void test("the phone step after a fresh setup leaves the phone off by default an
 });
 
 void test("the phone step without a yes offers Heeler with its reason and changes nothing", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const result = setup(mac, "phone");
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
 		assert.match(result.stdout, /Heeler shows each Project Manager on your phone/, "Heeler is offered with its reason");
@@ -701,8 +694,7 @@ void test("the phone step prints the Heeler guide for Heeler", () => {
 });
 
 void test("the phone step refuses --telegram with the usage line", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const result = setup(mac, "phone", "--yes", "--telegram");
 		assert.notEqual(result.status, 0, "Telegram is gone, so the step refuses it");
 		assert.match(result.stderr, /scripts\/setup phone --yes \[--heeler\|--none\]/, "the usage line names the remaining choices");
@@ -710,8 +702,7 @@ void test("the phone step refuses --telegram with the usage line", () => {
 });
 
 void test("the phone step refuses --both with the usage line", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const result = setup(mac, "phone", "--yes", "--both");
 		assert.notEqual(result.status, 0, "Telegram is gone, so the step refuses both too");
 		assert.match(result.stderr, /scripts\/setup phone --yes \[--heeler\|--none\]/, "the usage line names the remaining choices");

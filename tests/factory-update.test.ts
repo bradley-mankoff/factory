@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { makeMac, pinnedValue, projectRepo, stub, unpackedCopy } from "./fixtures/install-mac.ts";
+import { makeMac, pinnedValue, preparedMac, projectRepo, stub, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -63,8 +63,23 @@ const installRelease = (mac: Mac, version: string, source: string): void => {
 	}
 };
 
-/** A folder of local releases, holding one unpacked tree per version, named for it. */
-const releasesRoot = (): string => scratchDir("factory-releases-");
+/**
+ * A Mac a release install left at the version named, its local release source beside its
+ * home holding no releases yet: a copy of the template home this file built once with
+ * `installRelease`, so a test that updates from it does not install afresh
+ * (fac-as77.158.1). The source stands inside the template, so a copy's version record
+ * names the copy's own source folder, retargeted with the rest of the home.
+ */
+const installedReleaseMac = (version = "1.0", withProject = true) => {
+	const mac = preparedMac(`release-${version}-${withProject ? "project" : "bare"}`, (template) => {
+		if (withProject) {projectRepo(template);}
+
+		mkdirSync(join(dirname(template.home), "releases"), { recursive: true });
+		installRelease(template, version, join(dirname(template.home), "releases"));
+	});
+
+	return { mac, releases: join(dirname(mac.home), "releases") };
+};
 
 /** Adds a version to the local source as a full unpacked tree carrying one marker file. */
 const releaseTree = (releases: string, version: string, marker: string): void => {
@@ -211,12 +226,9 @@ const cleanUp = (mac: Mac, releases?: string): void => {
 };
 
 void test("against a local source holding a newer release, factory update installs it and the version changes", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		releaseTree(releases, "1.1", "release 1.1\n");
 		writeFileSync(join(releaseDir(mac), "STALE"), "stale\n");
 
@@ -236,12 +248,9 @@ void test("against a local source holding a newer release, factory update instal
 });
 
 void test("against a local source holding a newer release as an archive, factory update installs it and leaves no unpacked tree behind", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		// The 1.1 release as one archive, as a local source also holds them: the tree with
 		// its marker, tarred whole, to be unpacked under $TMPDIR by the update itself.
 		const copy = unpackedCopy();
@@ -260,11 +269,12 @@ void test("against a local source holding a newer release as an archive, factory
 });
 
 void test("against a GitHub source whose release archive cannot be unpacked, factory update ends and leaves no downloaded archive folder behind", () => {
-	const mac = makeMac({});
+	const mac = preparedMac("release-github-project", (template) => {
+		projectRepo(template);
+		installRelease(template, "1.0", "https://github.com/example/repo");
+	});
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", "https://github.com/example/repo");
 		// The GitHub channel at the edge stand-ins own: gh names the newest tag and curl
 		// serves bytes that are no archive, so the unpack itself is what refuses.
 		const bin = join(dirname(mac.home), "bin");
@@ -285,12 +295,10 @@ void test("against a GitHub source whose release archive cannot be unpacked, fac
 });
 
 void test("an update leaves the Profile, the Chains file, the person's Workflow groups and the registered projects unchanged", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
+	const repo = join(mac.home, "repo");
 
 	try {
-		const repo = projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		releaseTree(releases, "1.1", "release 1.1\n");
 
 		// The person's own choices on top of what install left.
@@ -347,14 +355,15 @@ const upkeep = (mac: Mac): string => spawnSync(factoryCommand(mac), ["upkeep"], 
 const queueIsHeld = (mac: Mac): boolean => existsSync(join(factoryRoot(mac), "run-queue.held"));
 
 void test("with Runs going an update takes its turn: it holds new builds back while one builds, waits for the person where one is paused, and then installs", async () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		releaseTree(releases, "1.1", "release 1.1\n");
 		const before = versionRecord(mac);
+		// The stamp covers files that hold the Mac's own paths, so the one the template's
+		// install wrote is already stale on a copy. Written anew here, it moves again only
+		// for what the release changed.
+		assert.equal(spawnSync(factoryCommand(mac), ["managers", "--stamp"], { encoding: "utf8", env: mac.env }).status, 0);
 		const stampBefore = readFileSync(join(factoryRoot(mac), "managers-stamp"), "utf8");
 		writeFileSync(join(releases, "1.1", "project-manager", "em.md"), "# Another way to work\n");
 
@@ -380,8 +389,11 @@ void test("with Runs going an update takes its turn: it holds new builds back wh
 });
 
 void test("an install that changes nothing a Manager loads tells no Manager to restart", () => {
+	// Not a template copy: the stamp hashes what a Manager loads at the Mac's own paths, so
+	// a copy standing at a new path changes it once, and only installs on one Mac settling
+	// it can say a second install leaves it alone.
 	const mac = makeMac({});
-	const releases = releasesRoot();
+	const releases = scratchDir("factory-releases-");
 
 	try {
 		projectRepo(mac);
@@ -395,13 +407,9 @@ void test("an install that changes nothing a Manager loads tells no Manager to r
 });
 
 void test("the Runs' extensions wait while something builds or Archon cannot say, and the Managers' and both catalogs do not", async () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-
 		const refreshed = [
 			{ folder: managersFolder(mac), args: "update --extensions" },
 			{ folder: managersFolder(mac), args: "update --models" },
@@ -429,12 +437,9 @@ void test("the Runs' extensions wait while something builds or Archon cannot say
 });
 
 void test("with the newest release already installed, factory update says so and changes nothing", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac("1.1");
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.1", releases);
 		emptyRelease(releases, "1.1");
 		const before = versionRecord(mac);
 
@@ -448,14 +453,12 @@ void test("with the newest release already installed, factory update says so and
 });
 
 void test("on a Mac with no registered project, factory update rules out Runs in flight and proceeds", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac("1.1", false);
 
 	try {
 		// No project is registered, as on a newcomer's Mac before their first project:
 		// the projects file install left is emptied, and the update runs from the
 		// home folder, which is inside no git repository.
-		installRelease(mac, "1.1", releases);
 		emptyRelease(releases, "1.1");
 		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
 		const before = versionRecord(mac);
@@ -471,12 +474,13 @@ void test("on a Mac with no registered project, factory update rules out Runs in
 });
 
 void test("on a Mac installed from a clone, factory update says so and changes nothing", () => {
-	const mac = makeMac({});
+	const mac = preparedMac("clone-with-project", (template) => {
+		projectRepo(template);
+		const installed = template.install();
+		assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+	});
 
 	try {
-		projectRepo(mac);
-		const installed = mac.install();
-		assert.equal(installed.status, 0, installed.stderr || installed.stdout);
 		const before = versionRecord(mac);
 		assert.match(before, /clone at commit/, "the test Mac installs from a clone");
 
@@ -490,12 +494,9 @@ void test("on a Mac installed from a clone, factory update says so and changes n
 });
 
 void test("factory update --extensions refreshes the Managers' folder and, with no Run in flight, the Runs' folder", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		const before = versionRecord(mac);
 
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
@@ -522,12 +523,9 @@ void test("factory update --extensions refreshes the Managers' folder and, with 
 });
 
 void test("with no Factory pi installed, factory update --extensions refuses naming scripts/install.sh, runs no pi and prints no traceback", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		// No Factory pi stands behind this install: its link is taken away, so the
 		// refresh has no Factory pi to run and must not fall back to the pi on PATH.
 		rmSync(join(factoryRoot(mac), "commands", "pi"), { force: true });
@@ -545,12 +543,9 @@ void test("with no Factory pi installed, factory update --extensions refuses nam
 });
 
 void test("factory update --extensions works from any folder", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		const outside = join(dirname(mac.home), "outside");
 		mkdirSync(outside, { recursive: true });
 
@@ -572,12 +567,9 @@ void test("factory update --extensions works from any folder", () => {
 });
 
 void test("factory update --extensions reports a local checkout the Profile chose and leaves it as it is", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		const settings = join(managersFolder(mac), "settings.json");
 		const parsed: unknown = JSON.parse(readFileSync(settings, "utf8"));
 		assert.ok(isPackageList(parsed), "install left a package list");
@@ -602,13 +594,9 @@ void test("factory update --extensions reports a local checkout the Profile chos
 });
 
 void test("factory update --extensions with extra arguments is refused before anything is refreshed", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions", "--all"]);
 		assert.notEqual(result.status, 0, "extra arguments refuse");
 		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory spelling");
@@ -619,14 +607,12 @@ void test("factory update --extensions with extra arguments is refused before an
 });
 
 void test("on a Mac with no registered project, factory update --extensions still reads Archon's Runs and refreshes the Runs' folder", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac("1.0", false);
 
 	try {
 		// No project is registered, as on a newcomer's Mac before their first project:
 		// the projects file install left is emptied, and the command runs from a
 		// folder inside no git repository.
-		installRelease(mac, "1.0", releases);
 		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
 		const outside = join(dirname(mac.home), "outside");
 		mkdirSync(outside, { recursive: true });
@@ -651,13 +637,9 @@ void test("on a Mac with no registered project, factory update --extensions stil
 });
 
 void test("factory update --extensions refreshes the Factory's folders whatever PI_CODING_AGENT_DIR the calling shell holds", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"], undefined, {
 			// In a Manager's pane this variable names the Managers' folder; the
 			// refresh must ignore it and refresh the Factory's own folders.
@@ -682,12 +664,9 @@ void test("factory update --extensions refreshes the Factory's folders whatever 
 });
 
 void test("factory update --extensions keeps the pinned packages at their versions", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		const pinned = `npm:${pinnedValue("web_search")}`;
 
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
@@ -713,13 +692,9 @@ void test("factory update --extensions keeps the pinned packages at their versio
 });
 
 void test("a wrong argument to factory update prints usage: factory update [--extensions] and refreshes nothing", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--bogus"]);
 		assert.notEqual(result.status, 0, "a wrong argument refuses");
 		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory command's own usage line");
@@ -730,12 +705,9 @@ void test("a wrong argument to factory update prints usage: factory update [--ex
 });
 
 void test("factory update names a role the new release adds with no model as its last output, and still succeeds", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		releaseTree(releases, "1.1", "release 1.1\n");
 
 		// The new release adds a role only its own helper knows: every role this
@@ -761,12 +733,9 @@ void test("factory update names a role the new release adds with no model as its
 });
 
 void test("factory update --extensions names each role with no model as its last output, and still succeeds", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		writeMacChains(mac, ["demo", "scout"]);
 
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
@@ -782,12 +751,9 @@ void test("factory update --extensions names each role with no model as its last
 });
 
 void test("factory update --extensions with every role set prints nothing about roles", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		writeMacChains(mac, []);
 
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
@@ -801,12 +767,9 @@ void test("factory update --extensions with every role set prints nothing about 
 });
 
 void test("when the missing-roles check cannot run, factory update still succeeds and says so in one line", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
+	const { mac, releases } = installedReleaseMac();
 
 	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
 		releaseTree(releases, "1.1", "release 1.1\n");
 		// The new release installs no copy of the check, so the check cannot run
 		// against the release the update just installed.

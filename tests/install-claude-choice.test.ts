@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, profileValue, releaseArchive, repoRoot } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, pinnedValue, profileValue, releaseArchive, repoRoot } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 const bridge = pinnedValue("bridge");
@@ -116,11 +116,9 @@ const seedBridge = (home: string, agent: "pi-agent" | "pm-agent"): void => {
 };
 
 void test("a plain install on a blank Mac leaves no Claude bridge in either Factory pi folder and writes a blank Chains file naming no Claude model", () => {
-	const mac = makeMac({ bare: true });
+	const mac = installedMac({ bare: true });
 
 	try {
-		installOk(mac);
-
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.ok(
 				!packagesOf(mac.home, agent).some((source) => source.includes("pi-claude-bridge")),
@@ -141,11 +139,9 @@ void test("a plain install on a blank Mac leaves no Claude bridge in either Fact
 });
 
 void test("install with --claude records the choice in the Profile, installs the bridge in both folders and writes a blank Chains file", () => {
-	const mac = makeMac({ bare: true });
+	const mac = installedMac({ bare: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
-
 		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "--claude writes CLAUDE=yes into the Mac's Profile");
 
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
@@ -160,10 +156,9 @@ void test("install with --claude records the choice in the Profile, installs the
 });
 
 void test("a plain install then --claude adds the bridge without claiming a blank model list already exists", () => {
-	const mac = makeMac({ bare: true });
+	const mac = installedMac({ bare: true });
 
 	try {
-		installOk(mac);
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "a plain install writes a blank Chains file");
 		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "", "a plain install records no Claude choice");
 
@@ -184,10 +179,9 @@ void test("a plain install then --claude adds the bridge without claiming a blan
 });
 
 void test("a later install without --claude keeps the bridge on a Mac that chose Claude", () => {
-	const mac = makeMac({ bare: true });
+	const mac = installedMac({ bare: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
 		installOk(mac);
 
 		for (const agent of ["pi-agent", "pm-agent"] as const) {

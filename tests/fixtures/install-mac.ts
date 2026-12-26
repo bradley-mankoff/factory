@@ -5,11 +5,19 @@
  * bdui). A test reads back the files install leaves on that Mac and the log each stand-in
  * wrote; nothing looks inside install.sh. `bare` gives a Mac before the Factory's core is
  * on it, which setup must bring up.
+ *
+ * `installedMac` and `preparedMac` give a Mac with the Factory already installed, copied
+ * from a template home installed once (fac-as77.158.1): running the whole of install.sh
+ * for every test that only needs an installed Factory cost more than every other test
+ * together, and one install costs 2 to 2.5 seconds of processor time. Under scripts/check
+ * every test file of the check shares an `installedMac` template; a `preparedMac` template,
+ * and any template of a test file run by itself, belongs to that one file.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { cleanStart, scratchDir, trackScratch } from "./scratch.ts";
 
 export const repoRoot = join(import.meta.dirname, "..", "..");
@@ -95,6 +103,7 @@ export type Mac = {
 		providerAddStdin: string;
 		swift: string;
 		codesign: string;
+		tailscale: string;
 	};
 	install: (argsOrInput?: Array<string> | string) => { status: number | null; stdout: string; stderr: string };
 };
@@ -231,7 +240,8 @@ if (args[0] === "install") {
 	}
 }`;
 
-export const makeMac = (options: {
+/** The starting state `makeMac` builds, one field per fact about the Mac before install. */
+export type MakeMacOptions = {
 	profile?: string;
 	profileExtra?: string;
 	// Starts the Mac with no Workflow library, so a test sees what install does when the
@@ -297,36 +307,58 @@ export const makeMac = (options: {
 	// in place, so a test sees what install does when Claude Code is still missing
 	// after the installer ran (fac-as77.19.3).
 	claudeInstallerFails?: boolean;
-} = {}): Mac => {
+};
+
+/** Where the stand-ins of the Mac in `dir` write their logs. */
+const logsIn = (dir: string): Mac["logs"] => ({
+	openclaw: join(dir, "openclaw.log"),
+	archon: join(dir, "archon.log"),
+	curl: join(dir, "curl.log"),
+	launchctl: join(dir, "launchctl.log"),
+	bdui: join(dir, "bdui.log"),
+	// The workspaces the board knows, as beads-ui keeps them: one per path.
+	registered: join(dir, "board.registered"),
+	// Each `pi` call, as its agent folder and its arguments.
+	pi: join(dir, "pi.log"),
+	npm: join(dir, "npm.log"),
+	brew: join(dir, "brew.log"),
+	gh: join(dir, "gh.log"),
+	// Swift and codesign, which the Factory installs no app with; a test reads these to
+	// prove install builds and signs nothing.
+	swift: join(dir, "swift.log"),
+	codesign: join(dir, "codesign.log"),
+	// Each `tailscale serve` install runs, so a test sees whether install published
+	// the demo folder to the tailnet.
+	tailscale: join(dir, "tailscale.log"),
+	uv: join(dir, "uv.log"),
+	providerAdd: join(dir, "provider-add.log"),
+	providerAddStarted: join(dir, "provider-add.started"),
+	providerAddStdin: join(dir, "provider-add.stdin"),
+});
+
+/** The Mac standing in `dir`, whose commands run with `env`. */
+const macIn = (dir: string, env: NodeJS.ProcessEnv): Mac => {
+	const home = join(dir, "home");
+
+	const install = (argsOrInput: Array<string> | string = []) => {
+		const args = Array.isArray(argsOrInput) ? argsOrInput : [];
+
+		if (Array.isArray(argsOrInput)) {
+			return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env });
+		}
+
+		return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env, input: argsOrInput });
+	};
+
+	return { home, profile: join(home, ".config", "factory", "profile"), env, logs: logsIn(dir), install };
+};
+
+export const makeMac = (options: MakeMacOptions = {}): Mac => {
 	const dir = scratchDir("factory-install-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 
-	const logs = {
-		openclaw: join(dir, "openclaw.log"),
-		archon: join(dir, "archon.log"),
-		curl: join(dir, "curl.log"),
-		launchctl: join(dir, "launchctl.log"),
-		bdui: join(dir, "bdui.log"),
-		// The workspaces the board knows, as beads-ui keeps them: one per path.
-		registered: join(dir, "board.registered"),
-		// Each `pi` call, as its agent folder and its arguments.
-		pi: join(dir, "pi.log"),
-		npm: join(dir, "npm.log"),
-		brew: join(dir, "brew.log"),
-		gh: join(dir, "gh.log"),
-		// Swift and codesign, which the Factory installs no app with; a test reads these to
-		// prove install builds and signs nothing.
-		swift: join(dir, "swift.log"),
-		codesign: join(dir, "codesign.log"),
-		// Each `tailscale serve` install runs, so a test sees whether install published
-		// the demo folder to the tailnet.
-		tailscale: join(dir, "tailscale.log"),
-		uv: join(dir, "uv.log"),
-		providerAdd: join(dir, "provider-add.log"),
-		providerAddStarted: join(dir, "provider-add.started"),
-		providerAddStdin: join(dir, "provider-add.stdin"),
-	};
+	const logs = logsIn(dir);
 
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	const profile = join(home, ".config", "factory", "profile");
@@ -1024,17 +1056,253 @@ exit 0`;
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	for (const profileKey of profileKeys) {delete env[profileKey];}
 
-	const install = (argsOrInput: Array<string> | string = []) => {
-		const args = Array.isArray(argsOrInput) ? argsOrInput : [];
+	return macIn(dir, env);
+};
 
-		if (Array.isArray(argsOrInput)) {
-			return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env });
+/** A Mac no test is handed: the folder it stands in and the environment its commands run
+ * with. Tests get copies of it. */
+type Template = { dir: string; env: NodeJS.ProcessEnv };
+
+/** The templates this test file's process has built or read, by the key that names each. */
+const templates = new Map<string, Template>();
+
+/**
+ * Point a fresh copy of a template at its own folder: an installed home holds its own
+ * path in some files (the launchd jobs, the pi folders' trust lists, the Archon and
+ * pi stand-ins), and in symlinks (the command links, the extension links), so a copy
+ * that still named the template would write into the template or run another Mac's
+ * commands. Every file and link naming the template's folder is rewritten to name the
+ * copy's, the cached Python bytecode is dropped rather than rewritten (it names the
+ * template's source folders, and Python rebuilds it where the copy stands), and the
+ * stand-ins' attempt counters are dropped: they count attempts a coming install must
+ * make afresh, where the logs beside them stay, holding the calls the template's
+ * install made as the copy's own history. The installed release tree is not read: it
+ * is a copy of this repo's files, made before the template's folder existed, so no
+ * file in it names that folder; its links are still retargeted.
+ */
+const retargetCopy = (dir: string, templateDir: string): void => {
+	const needle = Buffer.from(templateDir);
+	const replacement = Buffer.from(dir);
+
+	const releaseDir = join(dir, "home", ".local", "share", "factory", "release");
+
+	const walk = (folder: string, skipReads: boolean): void => {
+		for (const name of readdirSync(folder)) {
+			const path = join(folder, name);
+			const stat = lstatSync(path);
+
+			if (stat.isSymbolicLink()) {
+				const target = readlinkSync(path);
+
+				if (target === templateDir || target.startsWith(`${templateDir}/`)) {
+					rmSync(path, { force: true });
+					symlinkSync(dir + target.slice(templateDir.length), path);
+				}
+			} else if (stat.isDirectory()) {
+				if (name === "__pycache__") {
+					rmSync(path, { recursive: true, force: true });
+					continue;
+				}
+
+				walk(path, skipReads || path === releaseDir);
+			} else if (!skipReads && stat.isFile() && stat.size <= 16 * 1024 * 1024) {
+				const bytes = readFileSync(path);
+
+				if (!bytes.includes(needle)) {continue;}
+
+				const parts: Array<Buffer> = [];
+				let last = 0;
+				let at = bytes.indexOf(needle);
+
+				while (at >= 0) {
+					parts.push(bytes.subarray(last, at), replacement);
+					last = at + needle.length;
+					at = bytes.indexOf(needle, last);
+				}
+
+				parts.push(bytes.subarray(last));
+				writeFileSync(path, Buffer.concat(parts));
+			}
 		}
-
-		return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env, input: argsOrInput });
 	};
 
-	return { home, profile, env, logs, install };
+	walk(dir, false);
+};
+
+/** Copy a template to `dir`, which does not exist yet, answering to its own paths there. */
+const copyTemplate = (template: Template, dir: string): Template => {
+	// `cp -c` clones on this disk (APFS copy-on-write), so a copy costs no data copied;
+	// a disk that cannot clone gets the plain copy.
+	try {
+		execFileSync("cp", ["-c", "-R", "-P", template.dir, dir], { stdio: "pipe" });
+	} catch {
+		rmSync(dir, { recursive: true, force: true });
+		execFileSync("cp", ["-R", "-P", template.dir, dir], { stdio: "pipe" });
+	}
+
+	retargetCopy(dir, template.dir);
+
+	const env: NodeJS.ProcessEnv = {};
+
+	for (const [name, value] of Object.entries(template.env)) {env[name] = value?.replaceAll(template.dir, dir);}
+
+	// These count the attempts a coming install must make afresh.
+	for (const counter of [env.PROVIDER_ADD_COUNT, env.ARCHON_DOWNLOAD_COUNT]) {
+		if (counter) {rmSync(counter, { force: true });}
+	}
+
+	return { dir, env };
+};
+
+/**
+ * The folder every test file in one check shares, or none. `scripts/check` gives the
+ * whole run one parent folder in $TMPDIR and runs every test file under it, so a
+ * template published there is built once for the check instead of once per file; a
+ * bare `node --test` run gives each file its own parent, named for its own process,
+ * and shares nothing. Importing scratch.ts has already settled which of the two
+ * $TMPDIR names.
+ */
+const sharedTemplateRoot = (): string | undefined => {
+	const owner = /^factory-check-(\d+)-/.exec(basename(tmpdir()));
+
+	return owner && Number(owner[1]) !== process.pid ? tmpdir() : undefined;
+};
+
+/** Block this process for `ms`, so a test file waiting on a shared template does not spin. */
+const sleepSync = (ms: number): void => {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+/** A guard that checks a text value before the caller reads it as one. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks a parsed environment, whose values are all strings. */
+function isEnvironment(value: unknown): value is Record<string, string> {
+	return typeof value === "object" && value !== null && !Array.isArray(value) && Object.values(value).every(isString);
+}
+
+/**
+ * The template `key` names in the check's shared folder `root`: the one a test file in
+ * this check published, or `build`'s, published here under a claim folder one process at
+ * a time holds. The template's environment is written beside its folder last and in one
+ * step, so where that file stands the template is finished. A claim standing untouched
+ * past two minutes (longer than any install here) is taken over, as its builder is gone.
+ * The check removes its scratch when it ends, so templates never outlive the tree they
+ * were built from.
+ */
+const sharedTemplate = (root: string, key: string, build: () => Template): Template => {
+	const dir = join(root, `factory-installed-template-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`);
+	const envFile = `${dir}.env.json`;
+	const claim = `${dir}.claim`;
+	const deadline = Date.now() + 180_000;
+
+	const read = (): Template => {
+		const env: unknown = JSON.parse(readFileSync(envFile, "utf8"));
+
+		if (!isEnvironment(env)) {throw new Error(`${envFile} holds no readable environment`);}
+
+		return { dir, env };
+	};
+
+	while (true) {
+		if (existsSync(envFile)) {return read();}
+
+		try {
+			mkdirSync(claim);
+		} catch {
+			try {
+				if (Date.now() - statSync(claim).mtimeMs > 120_000) {
+					rmSync(claim, { recursive: true, force: true });
+					continue;
+				}
+			} catch {
+				continue;
+			}
+
+			if (Date.now() > deadline) {throw new Error(`timed out waiting for the shared template at ${dir}`);}
+
+			sleepSync(100);
+			continue;
+		}
+
+		try {
+			if (existsSync(envFile)) {return read();}
+
+			const built = build();
+
+			// What a builder that died halfway left.
+			rmSync(dir, { recursive: true, force: true });
+			const published = copyTemplate(built, dir);
+
+			writeFileSync(`${envFile}.part`, JSON.stringify(published.env));
+			renameSync(`${envFile}.part`, envFile);
+
+			return published;
+		} finally {
+			rmSync(claim, { recursive: true, force: true });
+		}
+	}
+};
+
+/** A template made by running `build` on a new Mac. */
+const buildTemplate = (build: (mac: Mac) => void, options: MakeMacOptions): Template => {
+	const mac = makeMac(options);
+
+	build(mac);
+
+	return { dir: dirname(mac.home), env: mac.env };
+};
+
+/** A Mac copied for one test from the template `key` names, which `make` gives this process once. */
+const macFromTemplate = (key: string, make: () => Template): Mac => {
+	const template = templates.get(key) ?? make();
+
+	templates.set(key, template);
+	const copy = copyTemplate(template, join(scratchDir("factory-install-"), "mac"));
+
+	return macIn(copy.dir, copy.env);
+};
+
+/**
+ * A Mac with the Factory installed by `build` on a template, copied afresh for this
+ * test (fac-as77.158.1). The first test in a file that names a `key` builds the template:
+ * it makes a Mac from `options`, seeds it and installs on it in `build`, and hands it to
+ * no test; every test naming the same key gets a copy (`cp -c`, retargeted to
+ * where it stands) whose stand-in logs hold the template install's calls. The key must
+ * name everything `build` and `options` do differently, or a test would be handed
+ * another test's Mac. A test about a first install, or one whose install must fail,
+ * retry or download, keeps its own `makeMac` and `install`; this is for a test that
+ * asks what an installed Factory does, or what a second install, a changed choice or
+ * an update does on one. An install on a copy is a second install, which skips what the
+ * template's did: files a first install must meet are put there before it, on a
+ * `makeMac` or in `build`.
+ */
+export const preparedMac = (key: string, build: (mac: Mac) => void, options: MakeMacOptions = {}): Mac =>
+	macFromTemplate(key, () => buildTemplate(build, options));
+
+/**
+ * A Mac with the Factory installed from `options`, copied from a template one install
+ * built for those options — with `installArgs` passed to that one install, as
+ * `--claude` is. The template's install must succeed; a test whose install fails,
+ * retries or downloads keeps its own `makeMac` and `install`, because it asks
+ * about the install run itself.
+ */
+export const installedMac = (options: MakeMacOptions & { installArgs?: Array<string> } = {}): Mac => {
+	const { installArgs, ...macOptions } = options;
+	const key = `installed:${JSON.stringify(Object.fromEntries(Object.entries(options).sort(([a], [b]) => (a < b ? -1 : 1))))}`;
+
+	const build = (mac: Mac): void => {
+		const result = mac.install(installArgs ?? []);
+
+		if (result.status !== 0) {throw new Error(`installing the template Mac failed (${result.status}):\n${result.stdout}\n${result.stderr}`);}
+	};
+
+	const make = (): Template => buildTemplate(build, macOptions);
+	const root = sharedTemplateRoot();
+
+	return macFromTemplate(key, root ? () => sharedTemplate(root, key, make) : make);
 };
 
 /**

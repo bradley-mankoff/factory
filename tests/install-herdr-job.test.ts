@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
@@ -85,12 +85,9 @@ const which = (command: string, path: string): string =>
 	}).trim();
 
 void test("the herdr login job runs the default server, naming no session", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		// A named server is one the Human's own terminals never attach to, so a lookup for
 		// a Project Manager there would miss one he opened (fac-6l8).
 		assert.deepEqual(jobAt(mac).ProgramArguments.slice(1), ["server"]);
@@ -216,12 +213,9 @@ const seedLoaded = (mac: Mac, label: string): void => {
 };
 
 void test("the herdr login job names ProcessType Interactive, so panes run ahead of clamped builds", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(jobAt(mac).ProcessType, "Interactive", "herdr starts Interactive, so its panes are not capped at the kernel priority a clamped build runs at");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -248,12 +242,9 @@ void test("installing over an older herdr job while it is loaded writes the new 
 });
 
 void test("install loads the herdr job when it was not loaded", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(jobAt(mac).ProcessType, "Interactive", "the job file on disk is the new one");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap [^\n]*factory\.herdr\.plist/, "launchctl was asked to load the herdr job that was not loaded");
 	} finally {

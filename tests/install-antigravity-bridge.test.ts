@@ -22,7 +22,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { isRecord, isString, recordOf } from "./fixtures/antigravity-mac.ts";
 import type { JsonRecord } from "./fixtures/antigravity-mac.ts";
-import { logOf, makeMac, piCalls, pinnedValue } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, piCalls, pinnedValue } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The bridge source install pins for the Managers' pi folder. */
 const bridgeSource = "npm:@estebanforge/pi-antigravity-bridge@1.23.12";
@@ -73,14 +74,14 @@ const numberField = (record: JsonRecord, name: string): number => {
 
 /** Puts an agy on the stand-in Mac that appends its arguments to `log`, so a test can
  * show install never runs the person's agy. */
-const agyThatLogs = (mac: ReturnType<typeof makeMac>, log: string): void => {
+const agyThatLogs = (mac: Mac, log: string): void => {
 	const agy = join(dirname(mac.home), "bin", "agy");
 	writeFileSync(agy, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
 	chmodSync(agy, 0o755);
 };
 
 /** Runs install on the stand-in Mac and fails the test when install itself fails. */
-const installOk = (mac: ReturnType<typeof makeMac>): void => {
+const installOk = (mac: Mac): void => {
 	const result = mac.install();
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 };
@@ -113,7 +114,7 @@ const isFolder = (path: string): boolean => {
 };
 
 /** Removes the stand-in Mac's scratch folder. */
-const removeMac = (mac: ReturnType<typeof makeMac>): void => {
+const removeMac = (mac: Mac): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
 };
 
@@ -122,10 +123,9 @@ void test("install pins the Gemini bridge at exactly 1.23.12", () => {
 });
 
 void test("on a Mac with agy, install takes the Gemini bridge into the Managers' pi folder and no other", () => {
-	const mac = makeMac({ agy: true });
+	const mac = installedMac({ agy: true });
 
 	try {
-		installOk(mac);
 		const calls = piCalls(logOf(mac.logs.pi));
 
 		assert.ok(
@@ -162,10 +162,9 @@ void test("on a Mac with agy, install takes the Gemini bridge into the Managers'
 });
 
 void test("on a Mac without agy, install adds no bridge, writes no bridge settings and changes nothing else", () => {
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		installOk(mac);
 		const calls = piCalls(logOf(mac.logs.pi));
 
 		assert.deepEqual(
@@ -201,11 +200,9 @@ void test("on a Mac without agy, install adds no bridge, writes no bridge settin
 });
 
 void test("the Managers' folder gets the pinned Gemini bridge settings", () => {
-	const mac = makeMac({ agy: true });
+	const mac = installedMac({ agy: true });
 
 	try {
-		installOk(mac);
-
 		const settings = bridgeSettings(mac.home, "pm-agent");
 		assert.equal(settings.engine, "acp", "the Managers' folder runs the ACP engine");
 		assert.equal(recordField(settings, "acp").leanAgentOptIn, false, "the Managers' folder leaves lean-agent mode off");
@@ -265,10 +262,9 @@ void test("an unreadable Gemini settings file fails the install and is left as i
 });
 
 void test("a second install asks pi for the Gemini bridge in no folder again", () => {
-	const mac = makeMac({ agy: true });
+	const mac = installedMac({ agy: true });
 
 	try {
-		installOk(mac);
 		const afterFirst = logOf(mac.logs.pi).split("\n").length;
 		installOk(mac);
 		const secondRunCalls = piCalls(logOf(mac.logs.pi).split("\n").slice(afterFirst).join("\n"));
@@ -298,11 +294,9 @@ void test("install configures the Gemini bridge without running agy, so a Mac ca
 });
 
 void test("install writes nothing into the person's own pi folder", () => {
-	const mac = makeMac({ agy: true });
+	const mac = installedMac({ agy: true });
 
 	try {
-		installOk(mac);
-
 		assert.equal(
 			existsSync(join(mac.home, ".pi", "agent", "antigravity-bridge")),
 			false,

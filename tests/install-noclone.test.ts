@@ -14,8 +14,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, projectRepo, repoRoot, squashProfile, stub, unpackedCopy } from "./fixtures/install-mac.ts";
-import type { Mac } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, preparedMac, profileValue, projectRepo, repoRoot, squashProfile, stub, unpackedCopy } from "./fixtures/install-mac.ts";
+import type { Mac, MakeMacOptions } from "./fixtures/install-mac.ts";
 
 /** The release install.sh records when the installer passes a version and a source. */
 const releaseVersion = "9.9.9-test";
@@ -70,6 +70,15 @@ const installFromUnpacked = (
 	}
 };
 
+/**
+ * A Mac a release install left, its unpacked copy deleted with the install: a copy of the
+ * template home this file built once with `installFromUnpacked` under `key`, so a test
+ * that runs the installed commands after the copy is gone does not install afresh
+ * (fac-as77.158.1).
+ */
+const unpackedMac = (key: string, options: MakeMacOptions = {}): Mac =>
+	preparedMac(key, (template) => {installFromUnpacked(template);}, options);
+
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
 const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 	try {
@@ -118,9 +127,7 @@ const factoryNew = (mac: Mac, ...args: Array<string>) => {
 };
 
 void test("install from an unpacked copy with no .git lays the release tree in the Factory's own folder", () => {
-	onMac(makeMac({}), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("plain"), (mac) => {
 		for (const path of [
 			"scripts/install.sh",
 			"scripts/setup",
@@ -138,18 +145,14 @@ void test("install from an unpacked copy with no .git lays the release tree in t
 });
 
 void test("the release install records the release's version and where it was installed from", () => {
-	onMac(makeMac({}), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("plain"), (mac) => {
 		const record: unknown = JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8"));
 		assert.deepEqual(record, { version: releaseVersion, source: releaseSource });
 	});
 });
 
 void test("factory version prints the release's version and where it was installed from", () => {
-	onMac(makeMac({}), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("plain"), (mac) => {
 		const result = spawnSync(factoryCommand(mac), ["version"], { cwd: mac.home, encoding: "utf8", env: mac.env });
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.ok(result.stdout.includes(releaseVersion), "the version command prints the release's version");
@@ -190,8 +193,7 @@ void test("a release install inside a home folder kept in git still records the 
 });
 
 void test("factory version with a version file that holds no record names the install again, never a traceback", () => {
-	onMac(makeMac({}), (mac) => {
-		installFromUnpacked(mac);
+	onMac(unpackedMac("plain"), (mac) => {
 		writeFileSync(join(factoryRoot(mac), "version.json"), "[]\n");
 
 		const result = spawnSync(factoryCommand(mac), ["version"], { cwd: mac.home, encoding: "utf8", env: mac.env });
@@ -224,9 +226,7 @@ void test("factory version after an install from a clone says it came from a clo
 });
 
 void test("factory new still sets up a project after the unpacked copy is gone", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true }), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("new-project", { profile: squashProfile, profileExtra: identity, ghSignedIn: true }), (mac) => {
 		const name = "demo-project";
 		const result = factoryNew(mac, name);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -251,9 +251,7 @@ void test("factory new still sets up a project after the unpacked copy is gone",
 });
 
 void test("the factory step reinstalls the Factory from its own folder after the copy is gone", () => {
-	onMac(makeMac({}), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("plain"), (mac) => {
 		const result = installedSetup(mac, "factory", "--yes");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the Factory's commands are still installed");
@@ -270,9 +268,7 @@ void test("the factory step reinstalls the Factory from its own folder after the
 });
 
 void test("the github step connects from the installed copy after the unpacked one is gone", () => {
-	onMac(makeMac({}), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("plain"), (mac) => {
 		const printed = setupWithYes(mac, "github");
 		assert.equal(
 			profileValue(mac.home, mac.profile, "GIT_EMAIL"),
@@ -284,9 +280,7 @@ void test("the github step connects from the installed copy after the unpacked o
 });
 
 void test("the models, projects, addons and phone steps run from the installed copy after the copy is gone", () => {
-	onMac(makeMac({}), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("plain"), (mac) => {
 		assert.match(setupWithYes(mac, "models"), /\/login/, "with no sign-in the person is sent to pi's own /login");
 		setupWithYes(mac, "projects");
 		assert.ok(existsSync(join(mac.home, "Projects")), "the projects step makes the suggested folder");
@@ -299,9 +293,7 @@ void test("the models, projects, addons and phone steps run from the installed c
 });
 
 void test("the core tool steps run from the installed copy after the unpacked one is gone", () => {
-	onMac(makeMac({}), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("plain"), (mac) => {
 		for (const step of ["archon", "beads", "gh", "herdr"]) {
 			const result = installedSetup(mac, step, "--yes");
 			assert.equal(result.status, 0, `${step} still runs from the installed copy: ${result.stderr || result.stdout}`);
@@ -310,9 +302,7 @@ void test("the core tool steps run from the installed copy after the unpacked on
 });
 
 void test("a new project without a commit identity names the installed setup command, never the repo", () => {
-	onMac(makeMac({ profile: squashProfile, ghSignedIn: true }), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("no-identity", { profile: squashProfile, ghSignedIn: true }), (mac) => {
 		const result = factoryNew(mac, "demo-project");
 		assert.notEqual(result.status, 0, "the command stops with no commit identity");
 		assert.ok(
@@ -324,8 +314,7 @@ void test("a new project without a commit identity names the installed setup com
 });
 
 void test("publishing with no GitHub connection names the installed setup command, never the repo", () => {
-	onMac(makeMac({}), (mac) => {
-		installFromUnpacked(mac);
+	onMac(unpackedMac("plain"), (mac) => {
 		const repo = projectRepo(mac);
 
 		const result = spawnSync(factoryCommand(mac), ["publish"], { cwd: repo, encoding: "utf8", env: mac.env });
@@ -339,9 +328,7 @@ void test("publishing with no GitHub connection names the installed setup comman
 });
 
 void test("a local project's welcome names the installed setup command for connecting later", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		installFromUnpacked(mac);
-
+	onMac(unpackedMac("welcome", { profile: squashProfile, profileExtra: identity }), (mac) => {
 		const result = factoryNew(mac, "demo-project");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.ok(

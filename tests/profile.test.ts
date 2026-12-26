@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, profileValue, repoRoot as root, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, pinnedValue, preparedMac, profileValue, repoRoot as root, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /**
@@ -69,11 +69,9 @@ const envValue = (repo: string, key: string): string | undefined =>
 		?.slice(key.length + 1);
 
 void test("install copies the one example Profile when none exists and never overwrites it", () => {
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
 		// This stand-in Mac starts with the bridge in its Run pi folder, as a Mac an earlier
 		// install reached does, so it counts as having chosen Claude: install ships the example
 		// Profile and records CLAUDE=yes in it, changing no other line (fac-as77.19.1).
@@ -95,12 +93,9 @@ void test("install copies the one example Profile when none exists and never ove
 });
 
 void test("install still runs when the Profile returns ARCHON_HOME, LIBRARY and CHAINS to their defaults", () => {
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
-
 		for (const key of ["ARCHON_HOME", "LIBRARY", "CHAINS"]) {
 			const reset = spawnSync(join(root, "bin", "factory"), ["settings", key, "--default"], { encoding: "utf8", env: mac.env });
 
@@ -122,11 +117,9 @@ void test("install ships no models: a fresh Mac gets a blank Chains file at the 
 	// The Profile names a Chains file outside the default folder, so the blank file
 	// landing there proves install writes it where the Profile's CHAINS names, not
 	// at a path of its own.
-	const mac = makeMac({ profile: squashProfile.replace("CHAINS=$HOME/.config/factory/chains.json", "CHAINS=$HOME/my-chains/chains.json") });
+	const mac = installedMac({ profile: squashProfile.replace("CHAINS=$HOME/.config/factory/chains.json", "CHAINS=$HOME/my-chains/chains.json") });
 
 	try {
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
 		const chains = join(mac.home, "my-chains", "chains.json");
 		assert.deepEqual(JSON.parse(readFileSync(chains, "utf8")), {}, "a fresh Mac's Chains file is blank, with no roles");
 
@@ -227,12 +220,10 @@ void test("a Profile that still names the retired outer layer installs cleanly a
 
 void test("a Mac whose Profile chooses the squash landing installs no OpenClaw file and puts Archon's home and library where the Profile says", () => {
 	const extra = "LIBRARY=$HOME/factory-local/library\n";
-	const mac = makeMac({ profile: squashProfile, profileExtra: extra });
+	const mac = installedMac({ profile: squashProfile, profileExtra: extra });
 
 	try {
-		assert.equal(readFileSync(mac.profile, "utf8"), squashProfile + extra, "install leaves the Mac's own Profile as it is");
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(readFileSync(mac.profile, "utf8"), squashProfile + extra + "CLAUDE=yes\n", "install leaves the Mac's own Profile as it is, adding only the Claude choice this Mac already held");
 
 		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "no OpenClaw files exist");
 		assert.equal(logOf(mac.logs.openclaw), "", "OpenClaw is never called");
@@ -274,12 +265,9 @@ void test("a Mac whose Profile chooses the squash landing installs no OpenClaw f
 const demosPort = pinnedValue("demos_port");
 
 void test("a Profile with DEMOS_SERVE=tailscale starts a login job that runs the demo server over the demo folder at the pinned port", () => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: "DEMOS_SERVE=tailscale\n" });
+	const mac = installedMac({ profile: squashProfile, profileExtra: "DEMOS_SERVE=tailscale\n" });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		const job = JSON.parse(
 			execFileSync("plutil", ["-convert", "json", "-o", "-", join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")], {
 				encoding: "utf8",
@@ -299,12 +287,9 @@ void test("a Profile with DEMOS_SERVE=tailscale starts a login job that runs the
 });
 
 void test("a Profile with DEMOS_SERVE=tailscale publishes the demo folder at /demos, forwarded to the local server", () => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: "DEMOS_SERVE=tailscale\n" });
+	const mac = installedMac({ profile: squashProfile, profileExtra: "DEMOS_SERVE=tailscale\n" });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		// The Mac App Store edition of Tailscale cannot serve a folder from disk, and it can
 		// forward a path to a server, which is what the login job above runs (fac-3mz.10).
 		assert.equal(logOf(mac.logs.tailscale).trim(), `serve --bg --set-path /demos http://127.0.0.1:${demosPort}`);
@@ -314,10 +299,9 @@ void test("a Profile with DEMOS_SERVE=tailscale publishes the demo folder at /de
 });
 
 void test("a second install leaves one demo job and one tailnet entry", () => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: "DEMOS_SERVE=tailscale\n" });
+	const mac = installedMac({ profile: squashProfile, profileExtra: "DEMOS_SERVE=tailscale\n" });
 
 	try {
-		assert.equal(mac.install().status, 0);
 		const afterFirst = logOf(mac.logs.launchctl);
 		assert.equal(mac.install().status, 0);
 
@@ -332,12 +316,9 @@ void test("a second install leaves one demo job and one tailnet entry", () => {
 });
 
 void test("without DEMOS_SERVE install starts no demo job and publishes nothing", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(existsSync(join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")), false, "no demo job is written");
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.demos/, "no demo job is loaded");
 		assert.equal(logOf(mac.logs.tailscale), "", "tailscale is never called");
@@ -347,14 +328,18 @@ void test("without DEMOS_SERVE install starts no demo job and publishes nothing"
 });
 
 void test("on a Mac whose Profile chooses the squash landing, setting up a project needs no Telegram chat and keeps demo videos in the Factory's root", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = preparedMac(
+		"squash-project",
+		(template) => {
+			projectRepo(template);
+			assert.equal(template.install().status, 0);
+		},
+		{ profile: squashProfile },
+	);
+
+	const repo = join(mac.home, "repo");
 
 	try {
-		const repo = projectRepo(mac);
-
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(logOf(mac.logs.openclaw), "", "OpenClaw is never called, so no chat setup is needed");
 		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "no OpenClaw file is written");
 		const env = readFileSync(join(repo, ".archon", ".env"), "utf8");
@@ -449,12 +434,9 @@ void test("a Profile that names no commit identity leaves the project's repo as 
 
 void test("install links the factory command that puts and lists Asks into ~/.local/bin", () => {
 	// The link goes in only where the Profile names the commands add-on (fac-amz.5).
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		const link = join(mac.home, ".local", "bin", "factory");
 		assert.ok(lstatSync(link).isSymbolicLink(), "~/.local/bin/factory is a link");
 		assert.equal(

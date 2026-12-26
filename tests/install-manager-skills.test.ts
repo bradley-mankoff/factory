@@ -14,7 +14,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, preparedMac, squashProfile } from "./fixtures/install-mac.ts";
 import { cleanStart, scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -117,11 +117,9 @@ void test("the installed archon-cli still parses with pi's own frontmatter reade
 	// installed SKILL.md through pi's own parseFrontmatter, the same reader pi loads
 	// skills with. This catches a stamp that breaks loading; it misses what the skill
 	// teaches at Run time, which live Runs prove.
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const text = readFileSync(installedSkill(mac.home), "utf8");
 		const parseFrontmatter = await piParseFrontmatter();
 		const { frontmatter } = parseFrontmatter(text);
@@ -132,11 +130,9 @@ void test("the installed archon-cli still parses with pi's own frontmatter reade
 });
 
 void test("the installed archon-cli carries the Factory gate stamp after the frontmatter", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const text = readFileSync(installedSkill(mac.home), "utf8");
 		const stampStart = text.indexOf("> <!-- FACTORY-START");
 		const stampEnd = text.indexOf("FACTORY-END -->");
@@ -158,10 +154,9 @@ void test("the installed archon-cli carries the Factory gate stamp after the fro
 });
 
 void test("an Archon upgrade cannot drop the gate stamp", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		assert.equal(mac.install().status, 0);
 		// An Archon upgrade replaces the skill with its own unmarked copy.
 		writeFileSync(installedSkill(mac.home), "---\nname: archon-cli\n---\n\n# Archon CLI\n");
 		assert.equal(mac.install().status, 0);
@@ -191,16 +186,23 @@ void test("with no Archon installed, the archon-cli step stops naming Archon", (
 });
 
 void test("a Mac's own skills from the Profile's folder load in Managers and nowhere else", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = preparedMac(
+		"own-skills-outside",
+		(template) => {
+			const ownSkills = join(dirname(template.home), "own-skills");
+			const ownSkill = join(ownSkills, "my-skill", "SKILL.md");
+			mkdirSync(dirname(ownSkill), { recursive: true });
+			writeFileSync(ownSkill, "---\nname: my-skill\n---\n\n# My skill\n");
+			writeFileSync(template.profile, `${squashProfile}PM_SKILLS_DIR=${ownSkills}\n`);
+			assert.equal(template.install().status, 0);
+		},
+		{ profile: squashProfile },
+	);
+
 	const ownSkills = join(dirname(mac.home), "own-skills");
 	const ownSkill = join(ownSkills, "my-skill", "SKILL.md");
-	mkdirSync(dirname(ownSkill), { recursive: true });
-	writeFileSync(ownSkill, "---\nname: my-skill\n---\n\n# My skill\n");
-	writeFileSync(mac.profile, `${squashProfile}PM_SKILLS_DIR=${ownSkills}\n`);
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const link = join(managerPiFolder(mac.home), "skills", "my-skill");
 		assert.ok(lstatSync(link).isSymbolicLink(), "the Mac's own skill is linked into the Managers' pi folder");
 		assert.equal(readlinkSync(link), ownSkill.replace(/\/SKILL\.md$/, ""), "the link points at the Mac's own folder");
@@ -230,16 +232,23 @@ void test("a Profile folder this Mac does not have links nothing and still insta
 });
 
 void test("dropping a Mac's own skill removes its link at the next install", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = preparedMac(
+		"own-skills-inside",
+		(template) => {
+			const ownSkills = join(template.home, "own-skills");
+			mkdirSync(join(ownSkills, "my-skill"), { recursive: true });
+			writeFileSync(join(ownSkills, "my-skill", "SKILL.md"), "---\nname: my-skill\n---\n");
+			mkdirSync(join(ownSkills, "kept-skill"), { recursive: true });
+			writeFileSync(join(ownSkills, "kept-skill", "SKILL.md"), "---\nname: kept-skill\n---\n");
+			writeFileSync(template.profile, `${squashProfile}PM_SKILLS_DIR="${ownSkills}"\n`);
+			assert.equal(template.install().status, 0);
+		},
+		{ profile: squashProfile },
+	);
+
 	const ownSkills = join(mac.home, "own-skills");
-	mkdirSync(join(ownSkills, "my-skill"), { recursive: true });
-	writeFileSync(join(ownSkills, "my-skill", "SKILL.md"), "---\nname: my-skill\n---\n");
-	mkdirSync(join(ownSkills, "kept-skill"), { recursive: true });
-	writeFileSync(join(ownSkills, "kept-skill", "SKILL.md"), "---\nname: kept-skill\n---\n");
-	writeFileSync(mac.profile, `${squashProfile}PM_SKILLS_DIR="${ownSkills}"\n`);
 
 	try {
-		assert.equal(mac.install().status, 0);
 		const skills = join(managerPiFolder(mac.home), "skills");
 		assert.ok(lstatSync(join(skills, "my-skill")).isSymbolicLink(), "the skill is linked first");
 		rmSync(join(ownSkills, "my-skill"), { recursive: true, force: true });
@@ -574,11 +583,9 @@ void test("install loads the tool-result cap in the Managers' pi folder", () => 
 	// The cap is generic and loads in a Manager's session like the activity recorder
 	// (fac-as77.130.2): a link into the Managers' folder's extensions/, which pi
 	// discovers at start, pointing at the installed copy this repo ships.
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const link = join(managerPiFolder(mac.home), "extensions", "tool-result-cap.ts");
 		assert.ok(lstatSync(link).isSymbolicLink(), "the cap is linked into the Managers' pi folder");
 		assert.equal(
@@ -592,11 +599,9 @@ void test("install loads the tool-result cap in the Managers' pi folder", () => 
 });
 
 void test("install takes archon-cli from the pinned Archon into the Managers' pi folder", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(logOf(mac.logs.archon), /skill add .*pm-agent/, "install runs archon skill add into the Managers' folder");
 		assert.ok(existsSync(installedSkill(mac.home)), "a Manager loads archon-cli from its own pi folder");
 		assert.equal(

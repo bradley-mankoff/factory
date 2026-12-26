@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, makeMac, preparedMac, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** A pi extension file on the Mac, outside the Factory, as a Mac's own extension is. */
@@ -57,11 +57,9 @@ void test("install loads the tool-result cap in the Runs' pi folder", () => {
 	// The cap is generic and loads in every Run node like the activity recorder
 	// (fac-as77.130.2): linked into the Runs' folder's extensions/,
 	// which pi discovers at start, needing no Profile key.
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const installed = join(extensionsFolder(mac), "tool-result-cap.ts");
 		assert.equal(
 			readFileSync(installed, "utf8"),
@@ -79,11 +77,9 @@ void test("install loads the tool-less Ember placeholder in the Runs' pi folder"
 	// file install copies into the Runs' folder's
 	// extensions/, which pi discovers at start, replaced on every install and
 	// needing no Profile key, as a Manager's session loads its linked copy.
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const installed = join(extensionsFolder(mac), "tool-less-ember.ts");
 		assert.equal(
 			readFileSync(installed, "utf8"),
@@ -115,16 +111,20 @@ void test("a Profile that names an extra pi extension links it into the Factory'
 });
 
 void test("a link in the Factory's pi folder to a path dropped from RUN_EXTENSIONS is removed", () => {
-	const mac = makeMac({
-		profile: squashProfile,
-		profileExtra: 'RUN_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts $HOME/work/extensions/old-seats.ts"\n',
-	});
+	const mac = preparedMac(
+		"run-extensions-both",
+		(template) => {
+			extensionFile(template, "chatgpt-seats.ts");
+			extensionFile(template, "old-seats.ts");
+			assert.equal(template.install().status, 0);
+		},
+		{ profile: squashProfile, profileExtra: 'RUN_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts $HOME/work/extensions/old-seats.ts"\n' },
+	);
+
+	const kept = join(mac.home, "work", "extensions", "chatgpt-seats.ts");
+	const dropped = join(mac.home, "work", "extensions", "old-seats.ts");
 
 	try {
-		const kept = extensionFile(mac, "chatgpt-seats.ts");
-		const dropped = extensionFile(mac, "old-seats.ts");
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
 		assert.equal(readlinkSync(join(extensionsFolder(mac), "old-seats.ts")), dropped, "both listed extensions are linked first");
 
 		// The Mac's Profile stops naming one of them.

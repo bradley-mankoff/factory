@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, makeMac, squashProfile } from "./fixtures/install-mac.ts";
 
 /** squashProfile names both outside add-ons; this names only the ones the test lists. */
 const addonsProfile = (addons: string): string => squashProfile.replace(/^FACTORY_ADDONS=.*$/m, `FACTORY_ADDONS="${addons}"`);
@@ -31,15 +31,12 @@ void test("on a Mac with no LaunchAgents folder install writes its login jobs an
 });
 
 void test("with commands ticked and ~/.local/bin off PATH install adds one marked line to ~/.zprofile", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const mac = installedMac({ profile: addonsProfile("commands") });
 
 	try {
 		// The stand-in Mac's PATH holds its own bin and Homebrew's, never the person's
 		// ~/.local/bin, the way a blank Mac's terminal PATH reads.
 		assert.equal((mac.env.PATH ?? "").split(":").includes(join(mac.home, ".local", "bin")), false);
-
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const zprofile = join(mac.home, ".zprofile");
 		assert.ok(existsSync(zprofile), "~/.zprofile is written");
@@ -52,12 +49,9 @@ void test("with commands ticked and ~/.local/bin off PATH install adds one marke
 });
 
 void test("a second install adds no second marked line", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const mac = installedMac({ profile: addonsProfile("commands") });
 
 	try {
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
-
 		const zprofile = join(mac.home, ".zprofile");
 		const once = readFileSync(zprofile, "utf8");
 

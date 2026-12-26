@@ -49,7 +49,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 const bridge = pinnedValue("bridge");
@@ -213,11 +213,9 @@ const removeMac = (mac: Mac): void => {
 const pathClaude = (mac: Mac): string => join(mac.env.PATH!.split(":")[0], "claude");
 
 void test("install with --claude turns Claude Code's preset prompt off in both Factory pi folders, so a Claude model sees pi's own prompt", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true });
+	const mac = installedMac({ bare: true, claudeOnPath: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
-
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.equal(
 				bridgeSettingsIn(mac.home, agent).provider.systemPromptPreset,
@@ -337,11 +335,9 @@ for (const agent of ["pi-agent", "pm-agent"] as const) {
 }
 
 void test("install with --claude on a Mac whose PATH has claude installs the bridge with no bundled copy and names that claude in both folders", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true });
+	const mac = installedMac({ bare: true, claudeOnPath: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
-
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			const folder = piFolder(mac.home, agent);
 			assert.deepEqual(
@@ -440,11 +436,9 @@ void test("a folder's own npmCommand survives the bridge install that borrows it
 });
 
 void test("install finds the claude on PATH before the one in Anthropic installer's folder", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true, claudeInLocalBin: true });
+	const mac = installedMac({ bare: true, claudeOnPath: true, claudeInLocalBin: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
-
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.equal(
 				claudePathIn(mac.home, agent),

@@ -15,7 +15,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, profileValue, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The commit identity the Profile names, as setup github writes it: GitHub's private address. */
@@ -30,14 +30,12 @@ const factoryRoot = (mac: Mac): string => join(mac.home, ".local", "share", "fac
 /** The folder a new project gets when the Profile names no projects folder: ~/Projects. */
 const folderOf = (mac: Mac, project: string): string => join(mac.home, "Projects", project);
 
-/** A connected Mac with the Factory installed: the GitHub sign-in and the identity a setup github leaves. */
-const connectedMac = (): Mac => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true });
-	const installed = mac.install();
-	assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+/** A connected Mac with the Factory installed: the GitHub sign-in and the identity a setup github leaves.
+ * A copy of the one template home install built for that Profile, not a fresh install per test. */
+const connectedMac = (): Mac => installedMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true });
 
-	return mac;
-};
+/** A Mac with the Factory installed that knows the person's identity and has no GitHub sign-in. */
+const localMac = (): Mac => installedMac({ profile: squashProfile, profileExtra: identity });
 
 /** herdr, as far as `factory new` can tell: it logs each call, answers a workspace create with a pane, and
  * on `pane run` touches HERDR_STATUS_FILE, as a started Manager's session taking its Notices would, or
@@ -217,14 +215,11 @@ void test("every commit the project starts with carries the Profile's identity, 
 });
 
 void test("factory new commits under a saved name holding an apostrophe exactly as the Profile saves it", () => {
-	const mac = makeMac({
+	const mac = installedMac({
 		profile: squashProfile,
 		profileExtra: "GIT_NAME='O'\\''Brien'\nGIT_EMAIL=4242+test-newcomer@users.noreply.github.com\n",
 		ghSignedIn: true,
 	});
-
-	const installed = mac.install();
-	assert.equal(installed.status, 0, installed.stderr || installed.stdout);
 
 	onMac(mac, (made) => {
 		assert.equal(newProject(made, [name]).status, 0);
@@ -359,8 +354,7 @@ void test("a name already taken is refused, and nothing is made or sent to GitHu
 });
 
 void test("without GitHub the project starts on a local remote with squash landing and no GitHub call", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		const result = newProject(mac, [name]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const folder = folderOf(mac, name);
@@ -401,8 +395,7 @@ void test("a local project factory new makes can land on develop: its Profile en
 	// squash landing onto a repo its Profile does not name. A local project lands
 	// by squash onto develop, so factory new's entry must name the repo (so the
 	// landing reaches it) while protecting no branch (so develop itself may move).
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const folder = folderOf(mac, name);
 		const landing = spawnSync(join(factoryRoot(mac), "bin", "landing-branch"), [folder], { encoding: "utf8", env: mac.env });
@@ -426,8 +419,7 @@ void test("bin/landing-branch names develop after factory develop, so em and fac
 });
 
 void test("factory develop refuses a develop branch the Profile protects, in one sentence, making nothing", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		const { folder, remote } = existingProject(mac, "myrepo");
 		const result = developProject(mac, ["myrepo"]);
 		assert.notEqual(result.status, 0, "a protected develop is refused");
@@ -563,8 +555,7 @@ void test("factory develop says plainly when local and origin develop have diver
 });
 
 void test("publishing a local project moves it to a private GitHub repo and switches it to pull requests", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		// The person connects GitHub later, after starting local.
 		connectGitHub(mac);
@@ -592,8 +583,7 @@ void test("publishing a local project moves it to a private GitHub repo and swit
 });
 
 void test("publishing sends origin's promoted main and develop tips to GitHub, not the local branches behind them, and keeps the local remote folder, naming where it stands", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const folder = folderOf(mac, name);
 		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
@@ -623,8 +613,7 @@ void test("publishing sends origin's promoted main and develop tips to GitHub, n
 });
 
 void test("publishing keeps the local remote folder and names an Epic branch standing only there, which GitHub lacks", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const folder = folderOf(mac, name);
 		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
@@ -653,8 +642,7 @@ void test("publishing keeps the local remote folder and names an Epic branch sta
 });
 
 void test("publishing says GitHub's branches could not be read when listing them fails, and keeps the local remote folder", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const folder = folderOf(mac, name);
 		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
@@ -684,8 +672,7 @@ exec ${realGit} "$@"`,
 });
 
 void test("publishing refuses when local and origin main have diverged, keeping the local remote folder and sending nothing", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const folder = folderOf(mac, name);
 		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
@@ -711,8 +698,7 @@ void test("publishing refuses when local and origin main have diverged, keeping 
 });
 
 void test("a project with no main is published on the landing branch it names, and otherwise refused with both ways forward", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		connectGitHub(mac);
 		const standin = githubStandin(mac);
@@ -736,8 +722,7 @@ void test("a project with no main is published on the landing branch it names, a
 });
 
 void test("publishing without GitHub connected is refused before anything moves", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const folder = folderOf(mac, name);
 		const result = publishProject(mac, [name]);
@@ -762,8 +747,7 @@ void test("publishing a project already on GitHub is refused with nothing sent",
 });
 
 void test("a local remote already taken is refused, and nothing is made or sent to GitHub", () => {
-	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
-		assert.equal(mac.install().status, 0);
+	onMac(localMac(), (mac) => {
 		mkdirSync(join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`), { recursive: true });
 		const herdr = herdrStub(mac);
 		const result = newProject(mac, [name], herdr);
@@ -794,9 +778,7 @@ void test("a herdr failure leaves the project made and says how to open its Mana
 });
 
 void test("a local start with no identity anywhere removes the half-made project instead of leaving it", () => {
-	onMac(makeMac({ profile: squashProfile }), (mac) => {
-		assert.equal(mac.install().status, 0);
-
+	onMac(installedMac({ profile: squashProfile }), (mac) => {
 		// No identity anywhere: the Profile names none, the test Mac carries none of the
 		// shell's, and git's hostname auto-detection is switched off, so the first commit
 		// has no identity to carry however the Mac's hostname resolves (fac-amz.5).
