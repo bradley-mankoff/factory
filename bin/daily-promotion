@@ -22,15 +22,18 @@ develop carries that main does not, by the titles factory_core.epics.epics_carri
 and names no commit and no branch but develop and main. On the Human's yes the project's
 Project Manager runs `factory land --promote`, as its instructions say.
 
-One project is asked at most once a day, and a question already waiting is never doubled:
-nothing is put where the root Bead's latest landing Ask was asked today, is still open, or
-was answered and its Manager has not marked the answer acted on. Which answer belongs to
-that Ask is factory_core.asks.ask_and_its_answer's rule. A no is respected until something
-new has landed on develop: the program keeps, in ~/.local/share/factory/daily-promotion.json,
-develop's own tree as it stood when it last asked each project, and a landing answer that
-is not a yes holds that tree. It is develop's tree and not the joined one, so a commit on
-main alone lifts no no, and not a commit id, so the same files under new commits are not
-asked about again.
+One project is asked at most once a day. While any question waits on its root Bead, read
+through factory_core.asks.open_ask_beads -- the waiting label `factory asks` lists by --
+nothing is put there, so a landing question never covers another question. A landing question
+that a later one covered before the Human answered it no longer waits, so it may be put again
+on a later morning. Nothing is put either where the root Bead's latest landing Ask was
+answered and its Manager has not marked the answer acted on. Which answer belongs to that Ask
+is factory_core.asks.ask_and_its_answer's rule. A no is respected until something new has
+landed on develop: the program keeps, in ~/.local/share/factory/daily-promotion.json,
+develop's own tree as it stood when it last asked each project, and a landing answer that is
+not a yes holds that tree. It is develop's tree and not the joined one, so a commit on main
+alone lifts no no, and not a commit id, so the same files under new commits are not asked
+about again.
 
 The pane recorded as asking is the project's Project Manager's, from its .archon/.env or
 the name bin/pm-pane gives it, so the answer's Notice goes to that Manager.
@@ -48,7 +51,7 @@ import subprocess
 import sys
 from datetime import datetime
 
-from factory_core.asks import LANDING, ask, ask_and_its_answer, unacted_answers
+from factory_core.asks import LANDING, ask, ask_and_its_answer, open_ask_beads, unacted_answers
 from factory_core.epics import epics_carried
 from factory_core.managers import label_for
 from factory_core.place import BIN, FACTORY_ROOT, file_value
@@ -126,20 +129,33 @@ def try_join(repo, main_tip, develop_tip):
     return lines[0].strip(), None, None
 
 
-def held_back(comments, today, asked_tree, develop_tree):
-    """Whether the root Bead's latest landing Ask already covers this morning's question.
+def a_question_waits(main, root_id):
+    """Whether any question waits on the root Bead, or None when bd could not say.
 
-    It does when it was asked today, when it is still open, when its answer is not yet
-    marked acted on, and when its answer was not a yes and develop holds the same tree as
-    when it was asked.
+    An entry naming no Bead is a read that could not answer too, so the caller leaves the
+    project alone rather than guess that nothing waits there.
     """
+    listed = open_ask_beads(main)
+    if listed is None:
+        return None
+    ids = [bead.get("id") if isinstance(bead, dict) else None for bead in listed]
+    if not all(isinstance(bead_id, str) and bead_id for bead_id in ids):
+        return None
+    return root_id in ids
+
+
+def held_back(comments, today, asked_tree, develop_tree, waiting):
+    """Whether this morning's landing question is held back, by the rules at the top."""
+    if waiting:
+        return True
     fields, answer = ask_and_its_answer(comments, LANDING)
     if fields is None:
         return False
     if (fields.get("asked") or "")[:10] == today:
         return True
     if answer is None:
-        return True
+        # Nothing waits, so a later question covered this one before the Human answered it.
+        return False
     pending = {date for date, _words in unacted_answers(comments)[0]}
     if answer.date in pending:
         return True
@@ -290,8 +306,12 @@ def one_project(main, floor, stamp, held):
     if not isinstance(comments, list):
         skipped(project, "bd could not read the root Bead's comments")
         return
+    waiting = a_question_waits(main, root_id)
+    if waiting is None:
+        skipped(project, "bd could not read which questions wait on its root Bead")
+        return
     record = held.setdefault(os.path.realpath(main), {})
-    if held_back(comments, stamp[:10], record.get("tree"), develop_tree):
+    if held_back(comments, stamp[:10], record.get("tree"), develop_tree, waiting):
         return
     titles = [title for _id, title in epics_carried(main)]
     put_question(main, root_id, question(titles), manager_pane(main), stamp)

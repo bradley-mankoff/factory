@@ -72,20 +72,29 @@ const answerLanding = (mac: Home, name: string, mark: "yes" | "no", words: strin
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 };
 
-/** Puts a decision Ask on the root Bead and answers it yes, as a question of another kind there is answered. */
-const answerDecisionYes = (mac: Home, name: string): void => {
+/** Puts a decision Ask on the root Bead, as a Manager there does, and leaves it waiting. */
+const askDecision = (mac: Home, name: string): void => {
 	const asked = mac.run("factory", ["ask", rootId(name), "decision", "Which heading should the page carry?"], {
 		cwd: folderOf(mac, name),
 		env: { FACTORY_PM_AGENT: `pm-${name}` },
 	});
 
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+};
 
+/** Answers the root Bead's decision Ask yes, as a question of another kind there is answered. */
+const answerDecisionYes = (mac: Home, name: string): void => {
 	const answered = mac.run("factory", ["answer", "--yes", rootId(name), "yes, the short heading"], {
 		cwd: folderOf(mac, name),
 	});
 
 	assert.equal(answered.status, 0, answered.stderr || answered.stdout);
+};
+
+/** Puts a decision Ask on the root Bead and answers it yes, as a question of another kind there is answered. */
+const askAndAnswerDecisionYes = (mac: Home, name: string): void => {
+	askDecision(mac, name);
+	answerDecisionYes(mac, name);
 };
 
 /** Marks the root Bead's answer acted on, as its Project Manager does once it has acted. */
@@ -382,7 +391,7 @@ void test("a yes to a later decision Ask on the root Bead does not lift a no to 
 	assert.equal(runDaily(mac, DAY_ONE).status, 0);
 	answerLanding(mac, "crossedno", "no", "no");
 	actOnLanding(mac, "crossedno");
-	answerDecisionYes(mac, "crossedno");
+	askAndAnswerDecisionYes(mac, "crossedno");
 	actOnLanding(mac, "crossedno");
 
 	const result = runDaily(mac, DAY_TWO);
@@ -391,19 +400,68 @@ void test("a yes to a later decision Ask on the root Bead does not lift a no to 
 	assert.equal(landingQuestions(mac, "crossedno").length, 1, "the decision's yes says nothing about develop and main, so the no still holds");
 });
 
-void test("a yes to a later decision Ask on the root Bead does not answer a landing question still open", () => {
+void test("while a decision question waits on the root Bead, no landing question is put there and factory asks still lists the decision; the morning after it is answered, the landing question is put", () => {
 	const mac = factoryHome();
 
-	projectWithDevelopAhead(mac, "crossedopen", [carriedEpic("crossedopen-epic-a", "Build the Epic work")]);
-	recordProjectManager(mac, "crossedopen");
+	projectWithDevelopAhead(mac, "waitingdecision", [carriedEpic("waitingdecision-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "waitingdecision");
+	askDecision(mac, "waitingdecision");
+
+	const blocked = runDaily(mac, DAY_ONE);
+
+	assert.equal(blocked.status, 0, blocked.stderr || blocked.stdout);
+	assert.deepEqual(landingQuestions(mac, "waitingdecision"), [], "no landing question is put while another question waits on the root Bead");
+
+	const listed = mac.run("factory", ["asks", "--project", folderOf(mac, "waitingdecision")]);
+
+	assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+	assert.match(listed.stdout, /Which heading should the page carry\?/, "factory asks still lists the waiting decision");
+	assert.doesNotMatch(listed.stdout, /Move develop onto main/, "factory asks lists no landing question over it");
+
+	answerDecisionYes(mac, "waitingdecision");
+	actOnLanding(mac, "waitingdecision");
+
+	const asked = runDaily(mac, DAY_TWO);
+
+	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+	assert.equal(landingQuestions(mac, "waitingdecision").length, 1, "the morning after the decision was answered, the landing question is put");
+});
+
+void test("a landing question covered by a later decision question before it was answered is put again on a later morning once nothing waits, and not twice on that later day", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "coveredlanding", [carriedEpic("coveredlanding-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "coveredlanding");
 	assert.equal(runDaily(mac, DAY_ONE).status, 0);
-	answerDecisionYes(mac, "crossedopen");
-	actOnLanding(mac, "crossedopen");
+	assert.equal(landingQuestions(mac, "coveredlanding").length, 1);
+	askAndAnswerDecisionYes(mac, "coveredlanding");
+	actOnLanding(mac, "coveredlanding");
 
-	const result = runDaily(mac, DAY_TWO);
+	const askedAgain = runDaily(mac, DAY_TWO);
 
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-	assert.equal(landingQuestions(mac, "crossedopen").length, 1, "the landing question is still open, so it is not asked again");
+	assert.equal(askedAgain.status, 0, askedAgain.stderr || askedAgain.stdout);
+	assert.equal(landingQuestions(mac, "coveredlanding").length, 2, "the covered landing question is put again once nothing waits on the root Bead");
+
+	const sameDay = runDaily(mac, DAY_TWO);
+
+	assert.equal(sameDay.status, 0, sameDay.stderr || sameDay.stdout);
+	assert.equal(landingQuestions(mac, "coveredlanding").length, 2, "it is not put twice on one day");
+});
+
+void test("a landing question covered by a later decision question is not put again on the same day it was first asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "coveredsameday", [carriedEpic("coveredsameday-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "coveredsameday");
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	assert.equal(landingQuestions(mac, "coveredsameday").length, 1);
+	askAndAnswerDecisionYes(mac, "coveredsameday");
+	actOnLanding(mac, "coveredsameday");
+
+	const sameDay = runDaily(mac, DAY_ONE);
+
+	assert.equal(sameDay.status, 0, sameDay.stderr || sameDay.stdout);
+	assert.equal(landingQuestions(mac, "coveredsameday").length, 1, "a covered landing question is not put again the day it was first asked");
 });
 
 void test("where develop and main clash, no question is put and the project's Manager gets one Notice naming the files", () => {

@@ -1083,13 +1083,14 @@ void test("a yes to a later decision Ask on the root Bead does not approve a pro
 	}
 });
 
-void test("a yes to a later decision Ask on the root Bead does not answer a landing Ask still open for a promotion", () => {
+void test("a landing Ask covered by a later decision Ask, answered and acted on, still gives a promotion no yes", () => {
 	const mac = makeMac();
 
 	try {
 		askLanding(mac, rootBead);
 		assert.equal(mac.run(["ask", rootBead, "decision", "Which heading should the page carry?"]).status, 0);
 		assert.equal(mac.run(["answer", "--yes", rootBead, "yes, the short heading"], { pmAgent: null }).status, 0);
+		assert.equal(mac.run(["acted", rootBead]).status, 0);
 		const before = ref(mac, "main");
 
 		const result = mac.run(["land", "--promote"]);

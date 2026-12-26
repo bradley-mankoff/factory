@@ -1017,7 +1017,7 @@ def ask_and_its_answer(comments, kind):
     only an answer written after this Ask and before the next Ask of any kind is its answer,
     so a yes to a later question of another kind neither answers this Ask nor is read as its
     answer. Both are None where the Bead carries no Ask of the kind, and the answer is None
-    where this Ask is still open.
+    where this Ask is still open or where a later question covered it before it was answered.
     """
     fields = None
     place = None
