@@ -71,11 +71,14 @@ FACTORY_ADDONS=
 # takes a space-separated list of words, or none.
 VETTED_EXTENSIONS=
 
-# Add-ons this Mac adds. pi packages and extension files beyond what the Factory ships. A source is
-# as pi install takes it, or the path of a package folder or an extension file. install installs and
-# links each into the pi folders it names at the next install, and writes nothing into the person's
-# own pi; a line naming a shipped add-on adds its pis to the shipped ones. It takes one add-on on
-# each line: its source, then its pis (managers, runs, person), or none.
+# Add-ons each pi loads. pi packages and extension files beyond what the Factory ships, shown here
+# as one list with the shipped add-ons: each add-on with a mark for the Managers, the Runs and the
+# person's own pi, and a line for each thing his pi loads that this list does not mark for it or
+# lacks that it does. A source is as pi install takes it, or the path of a package folder or an
+# extension file. install installs and links each of this Mac's own lines into the pi folders it
+# names at the next install, and writes nothing into the person's own pi; a line naming a shipped
+# add-on adds its pis to the shipped ones. It takes one add-on on each line: its source, then its
+# pis (managers, runs, person), or none.
 ADDONS=
 
 # --- Phone and peer ---

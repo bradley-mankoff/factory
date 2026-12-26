@@ -13,10 +13,11 @@
  * named that this Mac has. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, piCalls, pinnedValue, profileValue, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, piCalls, pinnedValue, profileValue, repoRoot, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The Runs' pi folder, which every Run node reads. */
@@ -72,6 +73,10 @@ const outsideLinksOf = (mac: Mac, folder: string) => {
 
 	return links;
 };
+
+/** What `factory settings ADDONS` prints on a scratch Mac. */
+const shownAddons = (mac: Mac) =>
+	spawnSync(join(repoRoot, "bin", "factory"), ["settings", "ADDONS"], { encoding: "utf8", env: mac.env });
 
 /** The Needed group a Manager loads on this stand-in Mac (the bridge seeded in the Runs'
  * folder counts as choosing Claude), in the order pi records it. */
@@ -606,10 +611,13 @@ void test("the carry-over marks person on only the same-named extension file his
 	writeFileSync(accountsB, "// the Runs' accounts extension\n");
 	mkdirSync(join(mac.home, ".pi", "agent", "extensions"), { recursive: true });
 	symlinkSync(accountsB, join(mac.home, ".pi", "agent", "extensions", "accounts.ts"));
+	const footer = join(mac.home, "work", "a", "pi-footer.json");
+	writeFileSync(footer, "{}\n");
+	symlinkSync(footer, join(mac.home, ".pi", "agent", "extensions", "pi-footer.json"));
 	writeFileSync(
 		mac.profile,
 		squashProfile +
-			`PM_EXTENSIONS="$HOME/work/a/accounts.ts"\n` +
+			`PM_EXTENSIONS="$HOME/work/a/accounts.ts $HOME/work/a/pi-footer.json"\n` +
 			`RUN_EXTENSIONS="$HOME/work/b/accounts.ts"\n`,
 	);
 
@@ -619,9 +627,104 @@ void test("the carry-over marks person on only the same-named extension file his
 
 		assert.deepEqual(
 			profileValue(mac.home, mac.profile, "ADDONS").split("\n"),
-			[`${accountsA} managers`, `${accountsB} runs person`],
-			"only the file his extensions folder links to is marked person, not the other accounts.ts",
+			[`${accountsA} managers`, `${footer} managers`, `${accountsB} runs person`],
+			"only the file his extensions folder links to is marked person, not the other accounts.ts, nor a .json file there, which pi does not load",
 		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("the carry-over marks person on a package folder his extensions folder links to", () => {
+	const mac = makeMac({ profile: squashProfile });
+	const folder = join(mac.home, "work", "subagent");
+	mkdirSync(folder, { recursive: true });
+	writeFileSync(join(folder, "index.ts"), "// an extension folder\n");
+	mkdirSync(join(mac.home, ".pi", "agent", "extensions"), { recursive: true });
+	writeFileSync(join(mac.home, ".pi", "agent", "settings.json"), '{"packages": []}\n');
+	symlinkSync(folder, join(mac.home, ".pi", "agent", "extensions", "subagent"));
+	writeFileSync(mac.profile, squashProfile + 'PM_PACKAGES="$HOME/work/subagent"\n');
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(
+			profileValue(mac.home, mac.profile, "ADDONS").split("\n"),
+			[`${folder} managers person`],
+			"the folder his extensions folder links to is marked person by the same comparison the settings list uses",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("the carry-over marks person on each shipped add-on his pi loads, one from a checkout, as a line naming the package without a version, the list then shows no difference for either, and a second install changes nothing", () => {
+	const mac = makeMac({ profile: squashProfile });
+	const checkout = join(mac.home, "work", "checkout");
+	mkdirSync(checkout, { recursive: true });
+	writeFileSync(join(checkout, "package.json"), '{"name": "pi-chains"}\n');
+	const personDir = join(mac.home, ".pi", "agent");
+	mkdirSync(join(personDir, "extensions"), { recursive: true });
+	writeFileSync(
+		join(personDir, "settings.json"),
+		`${JSON.stringify({ packages: [relative(personDir, checkout), "npm:pi-web-access@9.9.9", "npm:pi-extra@1.0.0"] }, null, 2)}\n`,
+	);
+	writeFileSync(mac.profile, squashProfile + 'PM_PACKAGES="git:github.com/example/pi-mine"\n');
+
+	try {
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.deepEqual(
+			profileValue(mac.home, mac.profile, "ADDONS").split("\n"),
+			[
+				"git:github.com/example/pi-mine managers",
+				"git:github.com/bradley-mankoff/pi-chains person",
+				"npm:pi-web-access person",
+			],
+			"each shipped add-on his pi loads gets a person line naming the package without a version, and what only his pi has is not carried over",
+		);
+		const profileAfterFirst = readFileSync(mac.profile, "utf8");
+		const managerPackages = packagesOf(managerPiFolder(mac.home));
+		const runPackages = packagesOf(runPiFolder(mac.home));
+
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.equal(readFileSync(mac.profile, "utf8"), profileAfterFirst, "a second install leaves the Profile byte for byte");
+		assert.deepEqual(packagesOf(managerPiFolder(mac.home)), managerPackages, "and the Managers' package list as it was");
+		assert.deepEqual(packagesOf(runPiFolder(mac.home)), runPackages, "and the Runs' package list as it was");
+
+		const shown = shownAddons(mac);
+
+		assert.equal(shown.status, 0, shown.stderr || shown.stdout);
+		assert.match(shown.stdout, /git:github\.com\/bradley-mankoff\/pi-chains \(managers, runs, person\) \(shipped\)/, "the shipped add-on his pi loads from a checkout stands marked for him");
+		assert.match(shown.stdout, /npm:pi-web-access@0\.48\.0 \(managers, runs, person\) \(shipped\)/, "and so does the shipped add-on his pi loads from npm at another version");
+		assert.doesNotMatch(shown.stdout, /The person's own pi (does not load|loads) (git:github\.com\/bradley-mankoff\/pi-chains|npm:pi-web-access)/, "the list says no difference for either shipped add-on");
+		assert.match(shown.stdout, /The person's own pi loads npm:pi-extra@1\.0\.0, which this list does not mark for it\./, "what only his pi has still stands as one difference line");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a shipped add-on his pi loads only through a checkout linked into his extensions folder shows no difference after the carry-over", () => {
+	const mac = makeMac({ profile: squashProfile });
+	const checkout = join(mac.home, "work", "checkout");
+	mkdirSync(checkout, { recursive: true });
+	writeFileSync(join(checkout, "package.json"), '{"name": "pi-chains", "pi": {"extensions": ["./main.ts"]}}\n');
+	writeFileSync(join(checkout, "main.ts"), "// the entry\n");
+	const extensions = join(mac.home, ".pi", "agent", "extensions");
+	mkdirSync(extensions, { recursive: true });
+	symlinkSync(checkout, join(extensions, "chains"));
+	writeFileSync(mac.profile, squashProfile + 'PM_PACKAGES="git:github.com/example/pi-mine"\n');
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const shown = shownAddons(mac);
+
+		assert.equal(shown.status, 0, shown.stderr || shown.stdout);
+		assert.match(shown.stdout, /git:github\.com\/bradley-mankoff\/pi-chains \(managers, runs, person\) \(shipped\)/, "the carry-over marked the shipped add-on for him");
+		assert.doesNotMatch(shown.stdout, /The person's own pi (does not load|loads) /, "and the list says no difference");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

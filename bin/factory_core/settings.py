@@ -168,8 +168,8 @@ SETTINGS = [
         none_means="no vetted extension is ticked",
     ),
     _entry(
-        "ADDONS", "Add-ons this Mac adds",
-        "pi packages and extension files beyond what the Factory ships. A source is as pi install takes it, or the path of a package folder or an extension file. install installs and links each into the pi folders it names at the next install, and writes nothing into the person's own pi; a line naming a shipped add-on adds its pis to the shipped ones.",
+        "ADDONS", "Add-ons each pi loads",
+        "pi packages and extension files beyond what the Factory ships, shown here as one list with the shipped add-ons: each add-on with a mark for the Managers, the Runs and the person's own pi, and a line for each thing his pi loads that this list does not mark for it or lacks that it does. A source is as pi install takes it, or the path of a package folder or an extension file. install installs and links each of this Mac's own lines into the pi folders it names at the next install, and writes nothing into the person's own pi; a line naming a shipped add-on adds its pis to the shipped ones.",
         "add-ons", "", "Add-ons and packages", "after Apply",
         allows_none=True,
         none_means="each pi loads only what the Factory ships",
@@ -722,10 +722,12 @@ def _read_settings():
 def list_settings():
     """Every setting with its state: its entry's words, the value now in use,
     and its warning — what the file holds, what is allowed and the value in
-    use — or no warning where the file's value is allowed or absent."""
+    use — or no warning where the file's value is allowed or absent. The
+    ADDONS entry also carries what `shown_addons` in factory_core/addons.py returns."""
     listed = []
+    person_dir = os.path.join(os.path.expanduser("~"), ".pi", "agent")
     for setting, value, warning in _read_settings():
-        listed.append({
+        shown = {
             "key": setting["key"],
             "name": setting["name"],
             "description": setting["description"],
@@ -743,7 +745,10 @@ def list_settings():
             "effect": setting["effect"],
             "confirmation": setting["confirmation"],
             "project_key": setting["project_key"],
-        })
+        }
+        if setting["key"] == "ADDONS":
+            shown.update(addons_module.shown_addons(value, person_dir))
+        listed.append(shown)
     return listed
 
 

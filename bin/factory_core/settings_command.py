@@ -3,7 +3,9 @@
 `factory settings` shows every setting of this Mac from the one settings list
 (bin/factory-settings, fac-as77.145.1): each setting's plain name and Profile key,
 what it does, the value in use, its allowed values, its default and when a change
-takes effect. `--json` prints the same list as data, for other programs.
+takes effect. `--json` prints the same list as data, for other programs. The ADDONS
+entry also shows every add-on and where the person's own pi differs, as `shown_addons`
+in factory_core/addons.py finds them.
 `factory settings <KEY> <value>` sets one setting and prints the old and new
 value; `factory settings <KEY> --default` returns one to its default, removing
 its line. `factory settings <KEY> --here`, run in a project's folder, prints the one word in
@@ -74,6 +76,20 @@ def _setting_block(setting):
     ]
     if setting.get("warning"):
         lines.append(f"  Warning: {setting['warning']}")
+    if "addons" in setting:
+        lines.append("  Add-ons:")
+        for addon in setting["addons"]:
+            marks = ", ".join(pi for pi in ("managers", "runs", "person") if addon[pi])
+            lines.append(f"    {addon['source']} ({marks or 'no pi'})" + (" (shipped)" if addon["shipped"] else ""))
+        if setting["person_settings_unreadable"]:
+            lines.append("    The person's own pi settings file cannot be read as JSON, so no differences are named.")
+        elif setting["differences"]:
+            lines.append("  Differences in the person's own pi:")
+            for difference in setting["differences"]:
+                if difference["kind"] == "missing":
+                    lines.append(f"    The person's own pi does not load {difference['source']}.")
+                else:
+                    lines.append(f"    The person's own pi loads {difference['source']}, which this list does not mark for it.")
     lines += [
         f"  Allowed: {setting['allowed']}",
         f"  Default: {_shown_setting_value(setting, setting['default'])}",

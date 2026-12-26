@@ -12,8 +12,13 @@ scopes matching where both names have one. Two ADDONS lines become one only when
 source is the same, version included, so two versions, two scopes and two extension
 files of one file name stay separate lines, each with its own pis. scripts/install.sh
 asks this module what to install into the Managers' and the Runs' folders and holds no
-list of packages itself; for the person's own pi this module
-only reads, to mark a carried add-on `person` where his pi loads it today.
+list of packages itself.
+
+The person's own pi is only read, never written. `_person_loads` lists what it loads, from
+its settings and its extensions folder alike, and `_same_addon` alone says whether an
+add-on here is one of those things. The carry-over asks it which add-ons to mark `person`,
+the shipped ones included, so the first listing does not call the Factory's own add-ons a
+difference; `shown_addons` asks it where his pi and the list differ, for `factory settings`.
 
 The two bridges are conditional on this Mac having their programs: the Claude bridge loads
 only where Claude is chosen and a Claude Code is found, the Gemini bridge only where
@@ -132,6 +137,11 @@ class _Entry:
         self.kind = kind
         self.condition = condition
         self.shipped = shipped
+
+    @property
+    def full_name(self):
+        """The name whole, its scope included where it has one: @example/tools, or tools."""
+        return f"{self.scope}/{self.name}" if self.scope else self.name
 
     def loads_in(self, pi, conditions):
         return pi in self.pis and (self.condition is None or conditions.get(self.condition, False))
@@ -328,10 +338,12 @@ def _identity(reading, base_dir=None):
     return os.path.basename(path.rstrip("/")), None
 
 
-def _names_match(last_a, scope_a, last_b, scope_b):
-    """Whether two package names are the same package's name: the same last part, and
-    the same scope where both names have one."""
-    return last_a == last_b and not (scope_a and scope_b and scope_a != scope_b)
+def _same_package(one, other):
+    """Whether two entries are packages of one name: the same last part, and the same
+    scope where both names have one. An extension file has no package name."""
+    return one.kind == other.kind == "package" and one.name == other.name and (
+        not one.scope or not other.scope or one.scope == other.scope
+    )
 
 
 def _pis_of(tokens, line):
@@ -419,14 +431,7 @@ def merged_entries(parsed, conditions):
         shipped.append(_Entry(last, source, pis, "package", scope, condition, shipped=True))
     own = []
     for line in parsed:
-        named = next(
-            (
-                entry
-                for entry in shipped
-                if line.kind == "package" and _names_match(line.name, line.scope, entry.name, entry.scope)
-            ),
-            None,
-        )
+        named = next((entry for entry in shipped if _same_package(line, entry)), None)
         if named is not None:
             named.pis |= line.pis
         else:
@@ -465,36 +470,78 @@ def shipped_source(name):
     raise BadAddons(f"no shipped add-on named '{name}'")
 
 
-def _person_loads(person_dir):
-    """What the person's own pi loads today: the package names and sources its settings
-    name (a plain source or an object with a source) and the resolved paths of the
-    entries in its extensions folder — a link there resolves to the file it points at,
-    a file there to itself. A local package path pi recorded relative to his own
-    folder is read against that folder, as pi records it. Read only; his pi is never
-    written here."""
-    identities = []
-    sources = set()
-    settings_path = os.path.join(person_dir, "settings.json")
+def _has_extension_entry(folder):
+    """Whether pi finds an extension to load in a folder: an index.ts, an index.js, or a
+    path that is there among its package.json's pi.extensions."""
     try:
-        with open(settings_path, encoding="utf-8") as handle:
-            packages = json.load(handle).get("packages", [])
-    except (OSError, ValueError, AttributeError):
-        packages = []
-    if isinstance(packages, list):
-        for item in packages:
-            source = item if isinstance(item, str) else item.get("source") if isinstance(item, dict) else None
-            if isinstance(source, str) and source:
-                reading = read_source(source)
-                sources.add(_resolve_local(source, person_dir) if reading.kind == "local" else source.strip())
-                identities.append(_identity(reading, person_dir))
-    extensions_dir = os.path.join(person_dir, "extensions")
+        with open(os.path.join(folder, "package.json"), encoding="utf-8") as handle:
+            named = json.load(handle)["pi"]["extensions"]
+    except (OSError, ValueError, LookupError, TypeError):
+        named = None
+    paths = [path for path in named if isinstance(path, str)] if isinstance(named, list) else []
+    return any(os.path.exists(os.path.join(folder, path)) for path in ["index.ts", "index.js", *paths])
+
+
+def _person_extensions(person_dir):
+    """The files and folders pi would load from the person's extensions folder, by name
+    order, a link as what it points at: pi's collectAutoExtensionEntries, which passes over
+    hidden names, node_modules, dead links, files not named .ts or .js and folders with
+    no entry. Left out are its ignore files and its reading of an extensions folder that
+    is itself one add-on."""
+    folder = os.path.join(person_dir, "extensions")
     try:
-        extensions = {
-            os.path.realpath(os.path.join(extensions_dir, name)) for name in os.listdir(extensions_dir)
-        }
+        names = sorted(os.listdir(folder))
     except OSError:
-        extensions = set()
-    return identities, sources, extensions
+        return []
+    paths = []
+    for name in names:
+        if name.startswith(".") or name == "node_modules":
+            continue
+        path = os.path.realpath(os.path.join(folder, name))
+        is_script = os.path.isfile(path) and name.endswith((".ts", ".js"))
+        if is_script or (os.path.isdir(path) and _has_extension_entry(path)):
+            paths.append(path)
+    return paths
+
+
+def _person_loads(person_dir):
+    """What the person's own pi loads today, each thing once as an entry, and whether his
+    settings file could not be read as JSON holding a package list. The things his settings
+    name come first (each a plain source or an object with a source, a local path read
+    against his folder, as pi records it), then those in his extensions folder. A path
+    that is not on this Mac is none, because pi passes over it."""
+    named, unreadable = [], False
+    try:
+        with open(os.path.join(person_dir, "settings.json"), encoding="utf-8") as handle:
+            named = json.load(handle).get("packages", [])
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError):
+        unreadable = True
+    if not isinstance(named, list):
+        named, unreadable = [], True
+    sources = [item.get("source") if isinstance(item, dict) else item for item in named]
+    things = {}
+    for source in [source for source in sources if isinstance(source, str)] + _person_extensions(person_dir):
+        reading = read_source(source)
+        shown = _resolve_local(reading.name, person_dir) if reading.kind == "local" else source.strip()
+        kind = _kind_on_disk(shown) if reading.kind == "local" else "package"
+        if kind:
+            last, scope = _identity(reading, person_dir)
+            things.setdefault(os.path.realpath(shown), _Entry(last, shown, (), kind, scope))
+    return list(things.values()), unreadable
+
+
+def _same_addon(one, other):
+    """Whether two entries are the same add-on: the same source, the same file or folder (a
+    link counts as what it points at), or the same package name."""
+    return os.path.realpath(one.source) == os.path.realpath(other.source) or _same_package(one, other)
+
+
+def _without_version(entry):
+    """A shipped entry's source naming its package without a version or ref."""
+    reading = read_source(entry.source)
+    return f"npm:{reading.name}" if reading.kind == "npm" else _without_ref(entry.source)
 
 
 def carry_over(profile, person_dir):
@@ -504,11 +551,11 @@ def carry_over(profile, person_dir):
     bad line in it refuses the carry before anything is written. A carried source joins
     the ADDONS line of the same source, version included, when there is one, or takes a
     new line in the order the old lines named it, with `person` added where the
-    person's own pi loads it today: the same source, the same package name (scopes
-    matching where both have one), or, for an extension file, the file itself in his
-    extensions folder or linked from there. A carried path this Mac does not have is left
-    out with a note, because it loaded nothing before; the notes are returned for the
-    caller to print."""
+    person's own pi loads it today. Each shipped add-on his pi loads today gets a `person`
+    line too, naming the package without a version, whether or not an old line named it;
+    what only his pi has is not carried over. A carried path this Mac does not have is
+    left out with a note, because it loaded nothing before; the notes are returned for
+    the caller to print."""
     _addons_in(settings_module.profile_values(profile, ["ADDONS"]))
     notes = []
 
@@ -538,23 +585,57 @@ def carry_over(profile, person_dir):
             for (key, pi), from_packages in old_lines
             for word in values.get(key, "").split()
         )))
-        _mark_person(carried, person_dir)
-        return "\n".join(_line(entry) for entry in _one_per_source(_addons_in(values) + carried))
+        loaded, _unreadable = _person_loads(person_dir)
+        for entry in carried:
+            if any(_same_addon(entry, thing) for thing in loaded):
+                entry.pis.add("person")
+        shipped = [
+            _Entry(entry.name, _without_version(entry), {"person"}, "package", entry.scope)
+            for entry in merged_entries([], {})
+            if any(_same_addon(entry, thing) for thing in loaded)
+        ]
+        return "\n".join(_line(entry) for entry in _one_per_source(_addons_in(values) + carried + shipped))
 
     settings_module.replace_old_keys(profile, _OLD_KEYS, "ADDONS", addons_value)
     return notes
 
 
-def _mark_person(entries, person_dir):
-    """Adds `person` to each carried entry the person's own pi loads today."""
-    identities, sources, extensions = _person_loads(person_dir)
-    for entry in entries:
-        if (
-            entry.source in sources
-            or (entry.kind == "package" and any(_names_match(entry.name, entry.scope, last, scope) for last, scope in identities))
-            or (entry.kind == "extension" and os.path.realpath(entry.source) in extensions)
-        ):
-            entry.pis.add("person")
+def shown_addons(value, person_dir):
+    """The add-ons as `factory settings` shows them, and where the person's own pi differs.
+
+    `value` is the ADDONS value in use, read the way saving a value reads it, without
+    asking whether its paths are on this Mac yet. The result holds `addons`, the one list
+    (the shipped entries in their order, then this Mac's own) with each add-on's name,
+    source, whether it is shipped and its marks for the Managers, the Runs and the
+    person's own pi — the pis the list names for it, the conditional bridges' programs
+    gating only what install loads, as `merged_entries` says — and `differences`: an add-on
+    the list marks for the person's pi that his pi does not load (`missing`, in list
+    order), then something his pi loads that no add-on marked for it is (`extra`). A Mac
+    with no pi folder at `person_dir` has no differences, and neither has one where his
+    settings file cannot be read as JSON, which `person_settings_unreadable` says."""
+    entries = merged_entries(parse_addons(value, check_exists=False), {})
+    addons = [
+        {
+            "name": entry.full_name,
+            "source": entry.source,
+            "shipped": entry.shipped,
+            "managers": "managers" in entry.pis,
+            "runs": "runs" in entry.pis,
+            "person": "person" in entry.pis,
+        }
+        for entry in entries
+    ]
+    loaded, unreadable = _person_loads(person_dir)
+    differences = []
+    if os.path.isdir(person_dir) and not unreadable:
+        marked = [entry for entry in entries if "person" in entry.pis]
+        differences = [
+            {"kind": kind, "name": entry.full_name, "source": entry.source}
+            for kind, these, those in (("missing", marked, loaded), ("extra", loaded, marked))
+            for entry in these
+            if not any(_same_addon(entry, other) for other in those)
+        ]
+    return {"addons": addons, "differences": differences, "person_settings_unreadable": unreadable}
 
 
 def write_packages(settings_path, sources):

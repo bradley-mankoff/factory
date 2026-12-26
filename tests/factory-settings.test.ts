@@ -10,8 +10,8 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -497,6 +497,31 @@ const listedValue = (harness: Harness, key: string): string | undefined => {
 
 	return isText(value) ? value : undefined;
 };
+
+/** The person's own pi folder on a scratch Mac: `~/.pi/agent` under its HOME. */
+const personPiDir = (harness: Harness): string => join(harness.home, ".pi", "agent");
+
+/** A scratch person's own pi holding the packages its settings name, and an extensions folder. */
+const makePersonPi = (harness: Harness, packages: Array<unknown>): string => {
+	const dir = personPiDir(harness);
+
+	mkdirSync(join(dir, "extensions"), { recursive: true });
+	writeFileSync(join(dir, "settings.json"), `${JSON.stringify({ packages }, null, 2)}\n`);
+
+	return dir;
+};
+
+/** Every path under a scratch person's pi, which holds no links, with each file's text. */
+const personPiSnapshot = (dir: string): Array<[string, string]> =>
+	readdirSync(dir, { recursive: true, encoding: "utf8" }).sort().map((name) => {
+		const path = join(dir, name);
+
+		return [name, lstatSync(path).isFile() ? readFileSync(path, "utf8") : "not a file"];
+	});
+
+/** The lines of a settings block that name a difference in the person's own pi. */
+const differenceLines = (block: string): Array<string> =>
+	block.split("\n").filter((line) => line.startsWith("    The person's own pi "));
 
 /** One setting's whole listed entry, warning included, as other programs read it. */
 const listedEntry = (harness: Harness, key: string): Record<string, JsonValue> => {
@@ -1081,6 +1106,291 @@ void test("factory settings ADDONS takes several lines, one add-on on each, and 
 		refused(harness, ["settings", "ADDONS", "git:github.com/example/pi-a robots"], /one add-on on each line/, "an unknown pi refuses the whole value");
 		refused(harness, ["settings", "ADDONS", "work/a.ts managers"], /one add-on on each line/, "a relative path refuses the whole value");
 		assert.equal(listedValue(harness, "ADDONS"), "git:github.com/example/pi-a managers runs\nnpm:@example/pi-b@1.0.0 person", "the refusal changed nothing");
+	});
+});
+
+void test("the ADDONS entry shows the shipped and this Mac's own add-ons with their marks, says in one line each where the person's own pi lacks one the list marks for it and has one more, and writes nothing into his pi", () => {
+	onMac((harness) => {
+		harness.setProfile('ADDONS="git:github.com/example/pi-missing managers person\ngit:github.com/example/pi-kept managers runs person"\n');
+		const personDir = makePersonPi(harness, ["git:github.com/example/pi-kept", "npm:pi-extra@1.0.0"]);
+		const before = personPiSnapshot(personDir);
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const block = blockFor(result.stdout, "ADDONS");
+
+		assert.match(block, /git:github\.com\/bradley-mankoff\/pi-chains \(managers, runs\)/, "a shipped add-on stands in the list with its marks");
+		assert.match(block, /git:github\.com\/example\/pi-missing \(managers, person\)/, "this Mac's own add-on stands in the same list with its marks");
+		assert.match(block, /git:github\.com\/example\/pi-kept \(managers, runs, person\)/, "and so does the one his pi loads");
+		assert.deepEqual(
+			differenceLines(block),
+			[
+				"    The person's own pi does not load git:github.com/example/pi-missing.",
+				"    The person's own pi loads npm:pi-extra@1.0.0, which this list does not mark for it.",
+			],
+			"both differences are said, one line each",
+		);
+		assert.deepEqual(personPiSnapshot(personDir), before, "his pi's files are byte for byte untouched");
+	});
+});
+
+void test("the ADDONS entry shows no difference where the person's own pi loads a package from a local folder and another as an object with a source, the list naming both by git source, either of two lines for one package matching", () => {
+	onMac((harness) => {
+		const pkgFolder = join(harness.home, "work", "pi-local-checkout");
+
+		mkdirSync(pkgFolder, { recursive: true });
+		writeFileSync(join(pkgFolder, "package.json"), '{"name": "pi-localpkg"}\n');
+		makePersonPi(harness, [
+			relative(personPiDir(harness), pkgFolder),
+			{ source: "git:github.com/example/pi-object@v2" },
+		]);
+		harness.setProfile('ADDONS="git:github.com/example/pi-localpkg managers person\ngit:github.com/example/pi-object managers person\ngit:github.com/example/pi-object@v1 runs"\n');
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const block = blockFor(result.stdout, "ADDONS");
+
+		assert.match(block, /git:github\.com\/example\/pi-object \(managers, person\)/, "one line for the package stands for the Managers and the person");
+		assert.match(block, /git:github\.com\/example\/pi-object@v1 \(runs\)/, "the same package on a second line stands for the Runs");
+		assert.deepEqual(differenceLines(block), [], "neither package differs, by name, however his pi fetched it");
+	});
+});
+
+void test("factory settings --json carries the add-ons, their marks and the differences for ADDONS as data", () => {
+	onMac((harness) => {
+		harness.setProfile('ADDONS="git:github.com/example/pi-missing managers person\ngit:github.com/example/pi-kept managers runs person"\n');
+		makePersonPi(harness, ["git:github.com/example/pi-kept", "npm:pi-extra@1.0.0"]);
+
+		const entry = listedEntry(harness, "ADDONS");
+		const addons = entry["addons"];
+
+		assert.ok(isRecordList(addons), "the add-ons are data, one record each");
+		const chains = addons.find((addon) => addon["source"] === "git:github.com/bradley-mankoff/pi-chains");
+		assert.ok(chains, "a shipped add-on is carried as data");
+		assert.equal(chains["name"], "pi-chains", "with its name");
+		assert.equal(chains["shipped"], true, "marked as shipped");
+		assert.equal(chains["managers"], true, "with its Managers mark");
+		assert.equal(chains["runs"], true, "with its Runs mark");
+		assert.equal(chains["person"], false, "and no mark for the person's own pi");
+
+		const missing = addons.find((addon) => addon["source"] === "git:github.com/example/pi-missing");
+		assert.ok(missing, "this Mac's own add-on is carried as data beside the shipped ones");
+		assert.equal(missing["shipped"], false, "marked as this Mac's own");
+		assert.equal(missing["managers"], true, "with its Managers mark");
+		assert.equal(missing["runs"], false, "and no Runs mark");
+		assert.equal(missing["person"], true, "and a mark for the person's own pi");
+		assert.equal(addons.some((addon) => addon["source"] === "npm:pi-extra@1.0.0"), false, "the extra is no add-on in the list");
+
+		const differences = entry["differences"];
+
+		assert.ok(isRecordList(differences), "the differences are data, one record each");
+		assert.deepEqual(
+			differences,
+			[
+				{ kind: "missing", name: "pi-missing", source: "git:github.com/example/pi-missing" },
+				{ kind: "extra", name: "pi-extra", source: "npm:pi-extra@1.0.0" },
+			],
+			"the lack and the extra are carried as data for the Settings page to draw",
+		);
+	});
+});
+
+void test("on a Mac where the person has no pi folder the ADDONS entry shows the list and no differences", () => {
+	onMac((harness) => {
+		harness.setProfile('ADDONS="git:github.com/example/pi-missing managers person"\n');
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const block = blockFor(result.stdout, "ADDONS");
+
+		assert.match(block, /git:github\.com\/bradley-mankoff\/pi-chains \(managers, runs\)/, "the shipped add-ons are shown");
+		assert.match(block, /git:github\.com\/example\/pi-missing \(managers, person\)/, "and this Mac's own, marks and all");
+		assert.deepEqual(differenceLines(block), [], "and no difference is said for a pi that is not there");
+
+		const entry = listedEntry(harness, "ADDONS");
+		const addons = entry["addons"];
+
+		assert.ok(isRecordList(addons), "the add-ons are carried as data");
+		assert.ok(addons.length > 0, "the list is not empty");
+		assert.deepEqual(entry["differences"], [], "and the data carries no differences");
+	});
+});
+
+void test("the ADDONS entry counts an extension file as the person's own only where his extensions folder holds that file or a link to it", () => {
+	onMac((harness) => {
+		const extensionFile = (name: string): string => {
+			const path = join(harness.home, "work", name);
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(path, "// an extension\n");
+
+			return path;
+		};
+
+		const kept = extensionFile("kept.ts");
+		const listed = extensionFile("listed.ts");
+		const extra = extensionFile("extra.ts");
+		const personDir = makePersonPi(harness, []);
+		symlinkSync(kept, join(personDir, "extensions", "kept.ts"));
+		symlinkSync(extra, join(personDir, "extensions", "extra.ts"));
+		harness.setProfile(`ADDONS="${kept} managers person\n${listed} managers person"\n`);
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const block = blockFor(result.stdout, "ADDONS");
+
+		assert.deepEqual(
+			differenceLines(block),
+			[
+				`    The person's own pi does not load ${listed}.`,
+				`    The person's own pi loads ${realpathSync(extra)}, which this list does not mark for it.`,
+			],
+			"the linked kept file differs in nothing, the unlinked listed file and the linked extra each say one line",
+		);
+	});
+});
+
+void test("the ADDONS entry does not count two scoped packages of one last name as the same add-on for the person's own pi", () => {
+	onMac((harness) => {
+		harness.setProfile('ADDONS="npm:@example/pi-scoped@1.0.0 managers person"\n');
+		makePersonPi(harness, ["npm:@other/pi-scoped@2.0.0"]);
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const block = blockFor(result.stdout, "ADDONS");
+
+		assert.deepEqual(
+			differenceLines(block),
+			[
+				"    The person's own pi does not load npm:@example/pi-scoped@1.0.0.",
+				"    The person's own pi loads npm:@other/pi-scoped@2.0.0, which this list does not mark for it.",
+			],
+			"matching last names in two scopes are two add-ons, so both differences stand",
+		);
+	});
+});
+
+void test("the ADDONS entry counts a folder in the person's extensions folder as loaded where a line marks that folder for him, and as an extra where no line does", () => {
+	onMac((harness) => {
+		const folder = join(harness.home, "work", "subagent");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, "index.ts"), "// an extension folder\n");
+		const personDir = makePersonPi(harness, []);
+		symlinkSync(folder, join(personDir, "extensions", "subagent"));
+
+		harness.setProfile(`ADDONS="${folder} managers person"\n`);
+		const marked = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(marked.status, 0, marked.stderr || marked.stdout);
+		const markedBlock = blockFor(marked.stdout, "ADDONS");
+		assert.deepEqual(differenceLines(markedBlock), [], "a folder his extensions folder links to is his where the list marks that folder for him");
+		assert.match(markedBlock, /git:github\.com\/bradley-mankoff\/pi-chains \(managers, runs\) \(shipped\)/, "the text form says which add-ons are shipped");
+		assert.ok(markedBlock.split("\n").includes(`    ${folder} (managers, person)`), "and this Mac's own add-on is not said to be shipped");
+
+		harness.setProfile(`ADDONS="${folder} managers"\n`);
+		const unmarked = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(unmarked.status, 0, unmarked.stderr || unmarked.stdout);
+		assert.deepEqual(
+			differenceLines(blockFor(unmarked.stdout, "ADDONS")),
+			[`    The person's own pi loads ${realpathSync(folder)}, which this list does not mark for it.`],
+			"without a line marking the folder for him, the folder his pi loads is said in one line",
+		);
+	});
+});
+
+void test("hidden names and dead links in the person's extensions folder are not loaded, and a dead link the list marks for him is said as not loaded", () => {
+	onMac((harness) => {
+		const gone = join(harness.home, "work", "gone.ts");
+		const personDir = makePersonPi(harness, []);
+		writeFileSync(join(personDir, "extensions", ".DS_Store"), "not an extension");
+		writeFileSync(join(personDir, "extensions", ".hidden.ts"), "// hidden\n");
+		symlinkSync(gone, join(personDir, "extensions", "gone.ts"));
+		harness.setProfile(`ADDONS="${gone} managers person"\n`);
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(
+			differenceLines(blockFor(result.stdout, "ADDONS")),
+			[`    The person's own pi does not load ${gone}.`],
+			"hidden names give no loads line, and the dead link does not count as loading the file the list marks for him",
+		);
+	});
+});
+
+void test("only what pi would load from the person's extensions folder gives a line: not a .json file, a README.md or a folder with no entry file, but a folder whose package.json names an existing entry", () => {
+	onMac((harness) => {
+		const extensions = join(makePersonPi(harness, []), "extensions");
+
+		const folder = (name: string, files: Record<string, string>): string => {
+			mkdirSync(join(extensions, name));
+
+			for (const [file, content] of Object.entries(files)) {
+				writeFileSync(join(extensions, name, file), content);
+			}
+
+			return realpathSync(join(extensions, name));
+		};
+
+		writeFileSync(join(extensions, "pi-footer.json"), "{}\n");
+		writeFileSync(join(extensions, "README.md"), "# Notes\n");
+		folder("lib", { "helper.ts": "// no entry file\n" });
+		folder("moved", { "package.json": '{"name": "moved", "pi": {"extensions": ["./gone.ts"]}}\n' });
+		const named = folder("named", { "package.json": '{"name": "named", "pi": {"extensions": ["./main.ts"]}}\n', "main.ts": "// the entry\n" });
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(
+			differenceLines(blockFor(result.stdout, "ADDONS")),
+			[`    The person's own pi loads ${named}, which this list does not mark for it.`],
+			"the one folder with an entry pi finds is said, and nothing else there",
+		);
+	});
+});
+
+void test("a folder the person's pi settings name that is no longer there does not count as loaded", () => {
+	onMac((harness) => {
+		const gone = join(harness.home, "work", "pi-gone");
+		makePersonPi(harness, [gone]);
+		harness.setProfile('ADDONS="git:github.com/example/pi-gone managers person"\n');
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(
+			differenceLines(blockFor(result.stdout, "ADDONS")),
+			["    The person's own pi does not load git:github.com/example/pi-gone."],
+			"pi skips a path that is not there, so the lack is said and no extra is",
+		);
+	});
+});
+
+void test("a settings file in the person's pi that is not JSON is said in one line and names no differences", () => {
+	onMac((harness) => {
+		harness.setProfile('ADDONS="npm:pi-a managers person"\n');
+		const personDir = makePersonPi(harness, ["npm:pi-a"]);
+		writeFileSync(join(personDir, "settings.json"), '{"packages": ["npm:pi-a",]}\n');
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const block = blockFor(result.stdout, "ADDONS");
+		assert.deepEqual(
+			differenceLines(block),
+			["    The person's own pi settings file cannot be read as JSON, so no differences are named."],
+			"one line says the file cannot be read, and no lack or extra is named from it",
+		);
+		assert.match(block, /npm:pi-a \(managers, person\)/, "the list itself still stands");
+
+		const entry = listedEntry(harness, "ADDONS");
+		assert.deepEqual(entry["differences"], [], "the JSON form names no differences");
+		assert.equal(entry["person_settings_unreadable"], true, "and the JSON form says his settings file could not be read");
 	});
 });
 
