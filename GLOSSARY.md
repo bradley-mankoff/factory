@@ -51,6 +51,8 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, and what it cost. Each agent writes its own part.
 - **News**: what happened across the projects, kept until somebody asks. Each reader has a bookmark.
 - **Status page**: the web page that shows what is going and what waits on the Human, and takes his answers.
+- **Assistant**: an AI service of the Human's own, outside the Factory, such as Muse. What it tells the GM counts as the Human's word.
+- **Assistant door**: the public address through which an Assistant reads the Factory and the Human's files and sends messages to the GM. One setting opens and closes it.
 - **Watchdog**: the script that looks every two minutes for a Manager or a Run that stopped with work left.
 - **Peer Mac**: the other Mac named by `GM_PEER`: this one's GM can send its GM a line, and `factory live` reads its Factory version record.
 - **Factory core**: what every Mac installs from this repo.
