@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""Asks once a day whether develop should move onto main, with no model call.
+
+    daily-promotion
+
+The login job factory.daily-promotion runs this at 09:00 this Mac's time, and launchd runs
+a calendar job a sleeping Mac missed when it wakes, so the question is still asked that day.
+It reads every project on this Mac's list once, in one run, so all of a day's questions come
+together. A project that has no develop branch, or whose root Bead is paused or retired, or
+whose priority is below this Mac's priority floor, is left alone without a word.
+
+What is new is judged by files, never by commits. The program fetches origin, then writes
+the tree moving develop onto main would leave with `git merge-tree --write-tree` on the two
+origin branches, the same join a promotion makes. Only when that tree differs from main's
+tree would main's files change, so branches that went apart long ago ask nothing while
+their files already match. Where the branches clash a yes could not be carried out, so
+the person is not asked either: the project's Manager gets one Notice naming the files
+that clash and saying that joining the two is work for an Epic, and no second one until
+develop or main has changed. Otherwise it puts one landing Ask on the project's root Bead,
+through factory_core.asks.ask, the one place a question is written. The question names what
+develop carries that main does not, by the titles factory_core.epics.epics_carried reads,
+and names no commit and no branch but develop and main. On the Human's yes the project's
+Project Manager runs `factory land --promote`, as its instructions say.
+
+One project is asked at most once a day, and a question already waiting is never doubled:
+nothing is put where the root Bead's latest landing Ask was asked today, is still open, or
+was answered and its Manager has not marked the answer acted on. Which answer belongs to
+that Ask is factory_core.asks.ask_and_its_answer's rule. A no is respected until something
+new has landed on develop: the program keeps, in ~/.local/share/factory/daily-promotion.json,
+develop's own tree as it stood when it last asked each project, and a landing answer that
+is not a yes holds that tree. It is develop's tree and not the joined one, so a commit on
+main alone lifts no no, and not a commit id, so the same files under new commits are not
+asked about again.
+
+The pane recorded as asking is the project's Project Manager's, from its .archon/.env or
+the name bin/pm-pane gives it, so the answer's Notice goes to that Manager.
+
+A project whose Beads or git cannot be read is named in this program's output as skipped
+and stops no other project. Fetching origin runs under a time limit
+(FACTORY_PROMOTION_FETCH_TIMEOUT_SECONDS, 120 seconds where no test set one), so an origin
+that does not answer within it names its project as skipped and holds up no project after
+it. FACTORY_PROMOTION_DATE (YYYY-MM-DD HH:MM) sets the morning a run stands under and
+exists only for tests; without it the run stands under the real local time.
+"""
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+
+from factory_core.asks import LANDING, ask, ask_and_its_answer, unacted_answers
+from factory_core.epics import epics_carried
+from factory_core.managers import label_for
+from factory_core.place import BIN, FACTORY_ROOT, file_value
+from factory_core.projects import (
+    listed_repos, main_checkout, priority_floor, project_name, project_roadmap, repo_groups,
+)
+from factory_core.reads import _deadline_seconds_from_env, bd_json, git_at
+
+# What this program keeps for each project, keyed by its main checkout: "tree", develop's
+# tree when it last asked, and "clash", the main and develop tips it last left a Notice for.
+STATE = os.path.join(FACTORY_ROOT, "daily-promotion.json")
+
+
+def morning():
+    """The moment this run stands under: FACTORY_PROMOTION_DATE where a test set one, else now."""
+    raw = os.environ.get("FACTORY_PROMOTION_DATE", "").strip()
+    return datetime.strptime(raw, "%Y-%m-%d %H:%M") if raw else datetime.now()
+
+
+def kept():
+    """The state file's records, or an empty map when it cannot be read."""
+    try:
+        with open(STATE, encoding="utf8") as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return held if isinstance(held, dict) else {}
+
+
+def keep(held):
+    """Writes the state file whole, so a run stopped midway loses no project's record."""
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE + ".new", "w", encoding="utf8") as handle:
+        json.dump(held, handle, indent=1)
+        handle.write("\n")
+    os.replace(STATE + ".new", STATE)
+
+
+def skipped(project, reason):
+    """Names one project this run could not ask about, so the output says which and why."""
+    print(f"daily-promotion: skipped {project}: {reason}", file=sys.stderr)
+
+
+def object_id(repo, revision):
+    """The object a revision names in a repo, or '' where git could not answer."""
+    status, out = git_at(repo, "rev-parse", "--verify", "-q", revision)
+    return out if status == 0 else ""
+
+
+def try_join(repo, main_tip, develop_tip):
+    """(tree, clashing files, problem) for moving develop onto main, moving nothing.
+
+    The tree is what the move would leave main holding. Where the join clashes it is None
+    and the clashing files are the ones git names (merge-tree's --name-only lines after the
+    tree). Where git could not answer, the problem says so.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", repo, "merge-tree", "--write-tree", "--name-only", main_tip, develop_tip],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return None, None, "git could not be read"
+    lines = done.stdout.splitlines()
+    if done.returncode == 1 and lines:
+        files = []
+        for line in lines[1:]:
+            if not line.strip():
+                break
+            if line.strip() not in files:
+                files.append(line.strip())
+        return None, files, None
+    if done.returncode != 0 or not lines:
+        return None, None, "git could not be read while comparing develop with main"
+    return lines[0].strip(), None, None
+
+
+def held_back(comments, today, asked_tree, develop_tree):
+    """Whether the root Bead's latest landing Ask already covers this morning's question.
+
+    It does when it was asked today, when it is still open, when its answer is not yet
+    marked acted on, and when its answer was not a yes and develop holds the same tree as
+    when it was asked.
+    """
+    fields, answer = ask_and_its_answer(comments, LANDING)
+    if fields is None:
+        return False
+    if (fields.get("asked") or "")[:10] == today:
+        return True
+    if answer is None:
+        return True
+    pending = {date for date, _words in unacted_answers(comments)[0]}
+    if answer.date in pending:
+        return True
+    return answer.mark != "yes" and bool(asked_tree) and asked_tree == develop_tree
+
+
+def question(titles):
+    """The landing question in plain words: what develop carries, by the Epics' titles."""
+    carried = [" ".join(title.split()) for title in titles if title.split()]
+    if not carried:
+        return "Move develop onto main? Develop holds work that main does not."
+    named = carried[0] if len(carried) == 1 else ", ".join(carried[:-1]) + f" and {carried[-1]}"
+    return f"Move develop onto main? Develop carries {named} that main does not."
+
+
+def put_question(main, root_id, words, pane, stamp):
+    """Puts the landing Ask through asks.ask, standing in the project's main checkout as
+    `factory ask` runs there, with the Project Manager recorded as the pane that asked."""
+    here = os.getcwd()
+    try:
+        os.chdir(main)
+        ask([root_id, LANDING, words], asked=stamp, pane=pane)
+    finally:
+        os.chdir(here)
+
+
+def manager_pane(main):
+    """The project's Project Manager pane, from its .archon/.env or the name bin/pm-pane
+    gives it, or None where neither names one."""
+    return file_value(os.path.join(main, ".archon", ".env"), "FACTORY_PM_AGENT") or label_for(main) or None
+
+
+def tell_manager(pane, line):
+    """Leaves one Notice line for a Manager through bin/tell-pm, or says why it could not.
+
+    tell-pm --known is the way answers.py and bin/watchdog leave a Notice for a named pane:
+    the line is dated and kept where that Manager's session takes it up. The Manager is not
+    started for it: a clash Notice waits for the Manager's next session, as a watchdog line
+    does, rather than waking a Manager for each clashing project.
+    """
+    if not pane:
+        return "no Manager pane could be worked out for it"
+    try:
+        told = subprocess.run(
+            [os.path.join(BIN, "tell-pm"), "--known", pane, line],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as failure:
+        return str(failure)
+    if told.returncode != 0:
+        return (told.stderr or told.stdout).strip() or "bin/tell-pm could not leave the Notice"
+    return ""
+
+
+def clash_notice(main, project, held, main_tip, develop_tip, files):
+    """Tells a clashing project's Manager once, until develop or main changes.
+
+    A Notice that could not be left is not kept, so the next morning tries again rather
+    than the clash standing silent for good.
+    """
+    record = held.setdefault(os.path.realpath(main), {})
+    tips = [main_tip, develop_tip]
+    if record.get("clash") == tips:
+        return
+    named = ", ".join(files) if files else "files git could not name"
+    line = (
+        f"Moving develop onto main in {project} would clash in {named}, so no question was put "
+        "to the Human: a yes could not be carried out. Joining develop and main is work for an Epic."
+    )
+    failure = tell_manager(manager_pane(main), line)
+    if failure:
+        print(
+            f"daily-promotion: clash in {project} ({named}), so no question was put, and its "
+            f"Manager's Notice could not be left ({failure})",
+            file=sys.stderr,
+        )
+        return
+    record["clash"] = tips
+    try:
+        keep(held)
+    except OSError as failure:
+        print(
+            f"daily-promotion: clash in {project} ({named}), so no question was put and its "
+            f"Manager was told, but the tips it was told for could not be kept ({failure}), "
+            "so the Notice may be left again",
+            file=sys.stderr,
+        )
+        return
+    print(f"daily-promotion: clash in {project} ({named}), so no question was put; its Manager was told")
+
+
+def one_project(main, floor, stamp, held):
+    """Asks one project about moving develop onto main, or leaves it alone with its reason
+    said only where it could not be read."""
+    project = project_name(main)
+    if not os.path.isdir(main):
+        skipped(project, "its folder cannot be read")
+        return
+    entry = project_roadmap(main)
+    if entry.get("state") == "unreadable":
+        skipped(project, entry.get("note") or "its Beads could not be read")
+        return
+    if entry.get("state") == "no-root":
+        skipped(project, "it has no root Bead to put a question on")
+        return
+    if entry.get("state") != "active":
+        return
+    priority = entry.get("priority")
+    if floor is not None and isinstance(priority, int) and priority > floor:
+        return
+    root_id = str(entry["bead"])
+    seconds = _deadline_seconds_from_env("FACTORY_PROMOTION_FETCH_TIMEOUT_SECONDS", 120)
+    status, _out = git_at(main, "fetch", "-q", "origin", timeout=seconds)
+    if status is None:
+        skipped(
+            project,
+            f"origin did not answer within {seconds:g} seconds, so its branches could not be compared",
+        )
+        return
+    if status != 0:
+        skipped(project, "git could not be read, so its branches could not be compared")
+        return
+    main_tip = object_id(main, "refs/remotes/origin/main")
+    if not main_tip:
+        skipped(project, "git could not be read: origin has no main branch")
+        return
+    develop_tip = object_id(main, "refs/remotes/origin/develop")
+    if not develop_tip:
+        return
+    tree, clashing, problem = try_join(main, main_tip, develop_tip)
+    if problem:
+        skipped(project, problem)
+        return
+    if clashing is not None:
+        clash_notice(main, project, held, main_tip, develop_tip, clashing)
+        return
+    main_tree = object_id(main, f"{main_tip}^{{tree}}")
+    if not main_tree:
+        skipped(project, "git could not be read while comparing develop with main")
+        return
+    if tree == main_tree:
+        return
+    develop_tree = object_id(main, f"{develop_tip}^{{tree}}")
+    if not develop_tree:
+        skipped(project, "git could not be read while comparing develop with main")
+        return
+    comments = bd_json("-C", main, "comments", root_id, "--json")
+    if not isinstance(comments, list):
+        skipped(project, "bd could not read the root Bead's comments")
+        return
+    record = held.setdefault(os.path.realpath(main), {})
+    if held_back(comments, stamp[:10], record.get("tree"), develop_tree):
+        return
+    titles = [title for _id, title in epics_carried(main)]
+    put_question(main, root_id, question(titles), manager_pane(main), stamp)
+    record["tree"] = develop_tree
+    try:
+        keep(held)
+    except OSError as failure:
+        print(
+            f"daily-promotion: asked {project}, but the tree it was asked about could not be "
+            f"kept ({failure}), so a no may be asked about again",
+            file=sys.stderr,
+        )
+    print(f"daily-promotion: asked {project} ({root_id}) about moving develop onto main")
+
+
+def main(argv):
+    if argv:
+        sys.exit("usage: daily-promotion")
+    stamp = morning().strftime("%Y-%m-%d %H:%M")
+    floor = priority_floor()
+    held = kept()
+    for reader, _group in repo_groups(listed_repos()):
+        checkout = main_checkout(reader)
+        try:
+            one_project(checkout, floor, stamp, held)
+        except (Exception, SystemExit) as failure:
+            # asks.ask ends the command where bd refuses a write; that ends this project,
+            # never the day's other questions.
+            skipped(project_name(checkout), str(failure) or type(failure).__name__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

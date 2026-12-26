@@ -512,11 +512,21 @@ def run_or_stop(folder, what, args):
     return out
 
 
-def git_at(repo, *args):
-    """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable."""
+def git_at(repo, *args, timeout=None):
+    """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable.
+
+    A timeout is for a read that can hang, such as a fetch: git is cut off at it and counts
+    as unreadable. Only reads take one, since run_bounded lets a signal end what it runs.
+    """
+    command = ["git", "-C", repo, *args]
     try:
-        done = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+        if timeout is None:
+            done = subprocess.run(command, capture_output=True, text=True)
+        else:
+            done = run_bounded(command, default_timeout=timeout)
     except OSError:
+        return None, ""
+    if done is None:
         return None, ""
     return done.returncode, done.stdout.strip()
 

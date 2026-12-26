@@ -9,8 +9,8 @@
  * writes the hub page's login job and, where the Profile names Tailscale serving,
  * forwards a path of the Mac's Tailscale address to it (fac-ook.2). A neutral Profile
  * names none of them, so its install writes nothing outside the Factory's folders but
- * the GM's login job and the /tmp sweep's, which every Mac gets with no setting naming
- * them (fac-as77.31.4, fac-as77.76.1). The seam is installation:
+ * the GM's login job, the /tmp sweep's and the daily promotion job at 09:00, which every
+ * Mac gets with no setting naming them (fac-as77.31.4, fac-as77.76.1, fac-as77.92.6). The seam is installation:
  * scripts/install.sh runs on a temporary Mac with stand-ins at the system's edges, and the
  * test reads back what it left outside those folders. Nothing here looks inside install.sh.
  */
@@ -38,7 +38,8 @@ const commandLinks = (mac: Mac): Array<[string, string]> => {
 
 type Job = {
 	Label: string;
-	RunAtLoad: boolean;
+	RunAtLoad?: boolean;
+	StartCalendarInterval?: Record<string, number>;
 	ProgramArguments: Array<string>;
 	EnvironmentVariables: Record<string, string>;
 };
@@ -54,11 +55,11 @@ function isJob(value: unknown): value is Job {
 		return false;
 	}
 
-	if (!("Label" in value) || !("RunAtLoad" in value) || !("ProgramArguments" in value) || !("EnvironmentVariables" in value)) {
+	if (!("Label" in value) || !("ProgramArguments" in value) || !("EnvironmentVariables" in value)) {
 		return false;
 	}
 
-	if (typeof value.Label !== "string" || typeof value.RunAtLoad !== "boolean") {
+	if (typeof value.Label !== "string" || ("RunAtLoad" in value && typeof value.RunAtLoad !== "boolean")) {
 		return false;
 	}
 
@@ -100,7 +101,7 @@ const hubPort = pinnedValue("hub_port");
 const loginJobs = (mac: Mac): Array<string> =>
 	["factory.herdr.plist", "factory.bdui.plist", "factory.models.plist", "factory.watchdog.plist"].map((job) => join(mac.home, "Library", "LaunchAgents", job));
 
-void test("a neutral Profile writes nothing outside the Factory's folders but the GM's and the /tmp sweep's login jobs", () => {
+void test("a neutral Profile writes nothing outside the Factory's folders but the GM's, the /tmp sweep's and the daily promotion login jobs", () => {
 	const mac = makeMac();
 
 	try {
@@ -127,14 +128,43 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.tmp-sweep.plist")),
 			"the /tmp sweep's login job is written with no setting naming it",
 		);
+		assert.ok(
+			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.daily-promotion.plist")),
+			"the daily promotion login job is written with no setting naming it",
+		);
 		assert.deepEqual(readdirSync(join(mac.home, ".agents", "skills")), ["code-review"], "the shared skills folder keeps only what it held");
 		assert.ok(lstatSync(stale).isSymbolicLink(), "the stale link is left alone while the add-on is off");
 		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "install writes no OpenClaw file");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "the GM's login job is loaded");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.tmp-sweep\.plist/, "the /tmp sweep's login job is loaded");
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.daily-promotion\.plist/, "the daily promotion login job is loaded");
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.(herdr|bdui|demos)\.plist/, "no other login job is loaded");
 		assert.equal(logOf(mac.logs.tailscale), "", "the demo folder is published nowhere");
 		assert.equal(logOf(mac.logs.openclaw), "", "no OpenClaw command is called");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install writes the daily promotion job at 09:00, running the daily promotion program and no other", () => {
+	const mac = makeMac();
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const path = join(mac.home, "Library", "LaunchAgents", "factory.daily-promotion.plist");
+		const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", path], { encoding: "utf8" }));
+
+		if (!isJob(parsed)) {
+			throw new Error("plutil did not print the daily promotion job");
+		}
+
+		assert.equal(parsed.Label, "factory.daily-promotion");
+		assert.deepEqual(parsed.ProgramArguments, [join(mac.home, ".local", "share", "factory", "bin", "daily-promotion")]);
+		assert.deepEqual(parsed.StartCalendarInterval, { Hour: 9, Minute: 0 }, "the job runs at 09:00 this Mac's time");
+		assert.equal(parsed.RunAtLoad, undefined, "the job does not run at every login: launchd runs the missed 09:00 job when a sleeping Mac wakes");
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "bin", "daily-promotion")), "install puts the program the job runs in place");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -162,7 +192,7 @@ void test("naming only commands links the Factory's commands and drops its retir
 			assert.equal(existsSync(job), false, `no login-jobs job is written at ${job}`);
 		}
 
-		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "only the GM's and the /tmp sweep's login jobs are loaded");
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "only the GM's, the /tmp sweep's and the daily promotion login jobs are loaded");
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.(herdr|bdui)\.plist/, "no login-jobs job is loaded");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

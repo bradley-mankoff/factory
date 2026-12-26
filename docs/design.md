@@ -52,6 +52,7 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 - **Upkeep** (`factory upkeep`): an update, or a change to what Runs use, waits for its turn in the Run queue and is made while nothing builds.
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
 - **The watchdog** (`bin/watchdog`) looks every two minutes for a Manager or Run that stopped with work left. It is a plain script, because it must work when every model is out of reach.
+- **Daily promotion** (`bin/daily-promotion`) asks the Human at 09:00 whether develop should move onto main. It is a plain script, so no model is called to ask.
 
 ## The rules the parts follow
 

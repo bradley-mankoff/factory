@@ -23,7 +23,7 @@ The final review's Notice names any step the landing could not finish, such as a
 
 ## Moving develop onto main
 
-In a project with a develop branch, main moves only on the Human's word. When develop holds something main lacks, put a `landing` Ask on the root Bead that says in plain words what it carries, at most once a day. On his yes, `factory land --promote`. One yes moves main once.
+In a project with a develop branch, main moves only on the Human's word. `bin/daily-promotion` puts the `landing` Ask on the root Bead, so you put none. On his yes, `factory land --promote`. One yes moves main once.
 
 ## The root Bead
 

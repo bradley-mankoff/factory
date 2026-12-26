@@ -233,22 +233,24 @@ PREFIXES = {
 REQUIRED_FIELDS = tuple(field for field in PREFIXES if field != "asking_pane")
 
 
-def ask_record(bead, kind, question):
+def ask_record(bead, kind, question, asked=None, pane=None):
     """An Ask as it is written: its fields, its project and folder.
 
     A gate records no how to answer: a gate is answered with its Run's id, which only
     Archon's queue names, so its comment is a record rather than a listable Ask.
+    `asked` and `pane` are for bin/daily-promotion, which runs in no Manager's pane: the
+    morning it runs under, and the Project Manager the answer's Notice goes to.
     """
     repo = os.getcwd()
     return {
         "project": project_name(repo),
         "repo": repo,
-        "asking_pane": os.environ.get("FACTORY_PM_AGENT") or None,
+        "asking_pane": pane or os.environ.get("FACTORY_PM_AGENT") or None,
         "bead": bead,
         "kind": kind,
         "question": question,
         "how_to_answer": None if kind == GATE else f'factory answer {bead} "<your answer>"',
-        "asked": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "asked": asked or datetime.now().strftime("%Y-%m-%d %H:%M"),
     }
 
 
@@ -267,7 +269,7 @@ def ask_comment(record):
     return "\n".join(lines)
 
 
-def ask(argv):
+def ask(argv, asked=None, pane=None):
     if len(argv) < 3:
         sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
     bead, kind, *words = argv
@@ -275,7 +277,7 @@ def ask(argv):
         sys.exit(f"factory: unknown kind '{kind}'; the kinds are {', '.join(KINDS)}")
     # The rest is one question: a shell that does not quote it still asks the whole thing.
     question = " ".join(words)
-    record = ask_record(bead, kind, question)
+    record = ask_record(bead, kind, question, asked, pane)
     # The comment first, so the label never advertises an Ask with no fields to read.
     bd_write(bead, "comments", "add", bead, ask_comment(record))
     if kind != GATE:
@@ -1006,6 +1008,33 @@ def read_answer(text):
     None when it is no answer."""
     found = ANSWER_PATTERN.match(text)
     return Answer(found.group("date"), found.group("mark") or "", found.group("words").strip()) if found else None
+
+
+def ask_and_its_answer(comments, kind):
+    """The latest Ask of one kind on a Bead and the answer that belongs to it, as (fields, answer).
+
+    An answer belongs to the question it follows, up to the next question on the same Bead:
+    only an answer written after this Ask and before the next Ask of any kind is its answer,
+    so a yes to a later question of another kind neither answers this Ask nor is read as its
+    answer. Both are None where the Bead carries no Ask of the kind, and the answer is None
+    where this Ask is still open.
+    """
+    fields = None
+    place = None
+    for index, comment in enumerate(comments):
+        found = parse_ask(comment_text(comment))
+        if found and found.get("kind") == kind:
+            fields, place = found, index
+    if fields is None:
+        return None, None
+    for comment in comments[place + 1:]:
+        text = comment_text(comment)
+        if parse_ask(text):
+            break
+        answer = read_answer(text)
+        if answer:
+            return fields, answer
+    return fields, None
 
 
 def parse_answer(text):

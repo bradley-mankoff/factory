@@ -25,10 +25,12 @@
 # `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
-# writes nothing outside the Factory's folders but two jobs and a file: factory.gm
+# writes nothing outside the Factory's folders but three jobs and a file: factory.gm
 # (fac-as77.31.4), which starts the GM's pane at login on every Mac with no setting naming
 # it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
-# deletes scratch left in /tmp for two days at login and every six hours; and the GM grants file
+# deletes scratch left in /tmp for two days at login and every six hours;
+# factory.daily-promotion (fac-as77.92.6), which runs bin/daily-promotion at 09:00, because
+# every Mac's projects have a develop branch to move onto main; and the GM grants file
 # (`~/.local/state/factory/gm/grants`), which every install touches with no setting
 # naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
@@ -1246,6 +1248,9 @@ WRAPPER
 	# setting naming it: a full disk breaks every Mac alike, so like the GM's job it is no
 	# add-on's to tick (fac-as77.76.1).
 	tmp_sweep_job
+	# Every Mac's projects have a develop branch, so like the GM's and the sweep's jobs the
+	# daily promotion job is no add-on's to tick (fac-as77.92.6).
+	daily_promotion_job
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written after every other step, so a failed install never claims its
 	# version (fac-y6zb.1).
@@ -1498,6 +1503,32 @@ tmp_sweep_job() {
 PLIST
 )
 	login_job factory.tmp-sweep "$new"
+}
+
+# The 09:00 job that runs bin/daily-promotion, which says what it does (fac-as77.92.6). It
+# carries no RunAtLoad key, which would run it at every login: launchd runs a calendar job
+# a sleeping Mac missed when it wakes.
+daily_promotion_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.daily-promotion</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/daily-promotion</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key><integer>9</integer>
+		<key>Minute</key><integer>0</integer>
+	</dict>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.daily-promotion "$new"
 }
 
 # Archon's web page, the page `archon serve` gives, as its own launchd job started at

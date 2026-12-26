@@ -1064,6 +1064,44 @@ void test("a rejected promotion landing reaches the PM who asked it, not the EM"
 	}
 });
 
+void test("a yes to a later decision Ask on the root Bead does not approve a promotion whose landing Ask was answered no", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, rootBead, "no", "no");
+		assert.equal(mac.run(["ask", rootBead, "decision", "Which heading should the page carry?"]).status, 0);
+		assert.equal(mac.run(["answer", "--yes", rootBead, "yes, the short heading"], { pmAgent: null }).status, 0);
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the promotion is refused");
+		assert.match(result.stderr, /rejected/, "the refusal reads the landing Ask's own no, not the decision's yes");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a yes to a later decision Ask on the root Bead does not answer a landing Ask still open for a promotion", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, rootBead);
+		assert.equal(mac.run(["ask", rootBead, "decision", "Which heading should the page carry?"]).status, 0);
+		assert.equal(mac.run(["answer", "--yes", rootBead, "yes, the short heading"], { pmAgent: null }).status, 0);
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the promotion is refused");
+		assert.match(result.stderr, /still open/, "the refusal reads the landing Ask as still open, not the decision's yes");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 /** What the person said about a promotion, the mark it was passed on with, and what follows. */
 const promotionAnswers = [
 	{ words: "yes", then: "moves" },

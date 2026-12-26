@@ -1,0 +1,479 @@
+/**
+ * The daily promotion question (fac-as77.92.6): once a day at 09:00 and with no model call,
+ * `bin/daily-promotion` looks at every listed project that has a develop branch and, where
+ * moving develop onto main would change main's files, puts one landing Ask on the project's
+ * root Bead naming what develop carries by the titles of its Epics. The seam is the program
+ * as launchd runs it, on scratch projects: real git with a bare origin, the stand-in `bd`
+ * at the Beads edge, and the date a run stands under set by FACTORY_PROMOTION_DATE. Answers
+ * are put in with the real `factory answer` and marked acted on with the real
+ * `factory acted`, so a test reads the suppression back through the same state those
+ * commands wrote. Nothing here looks inside the program.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import type { Bead, Home } from "./fixtures/factory-home.ts";
+
+/** The day and hour a daily run stands under: a test sets the date the program runs on. */
+const DAY_ONE = "2026-12-26 09:00";
+const DAY_TWO = "2026-12-27 09:00";
+
+/** The root Bead of the project named, as the fixture makes it. */
+const rootId = (name: string): string => `${name}-root`;
+
+/** The landing Asks on a project's root Bead, as whole comment texts. */
+const landingQuestions = (mac: Home, name: string): Array<string> => {
+	const root = mac.beads(name).find((bead) => bead.id === rootId(name));
+
+	return (root?.comments ?? []).map((comment) => comment.text).filter((text) => text.startsWith("Ask: landing"));
+};
+
+/** One daily run standing under the date named, as the 09:00 login job runs it. */
+const runDaily = (
+	mac: Home,
+	date: string,
+	extraEnv: Record<string, string> = {},
+): { status: number | null; stdout: string; stderr: string } =>
+	mac.run("daily-promotion", [], { env: { FACTORY_PROMOTION_DATE: date, ...extraEnv } });
+
+/** An Epic develop carries onto main, as `factory land` left it labelled when it landed there. */
+const carriedEpic = (id: string, title: string): Bead => ({
+	id,
+	title,
+	issue_type: "epic",
+	status: "closed",
+	labels: ["carried-on-develop"],
+});
+
+/** The folder of a scratch project, as the fixture makes it. */
+const folderOf = (mac: Home, name: string): string => join(mac.home, "projects", name);
+
+/** Adds one Bead to a scratch project where it stands, as a landing there would leave it. */
+const addBead = (mac: Home, name: string, bead: Bead): void => {
+	const path = join(folderOf(mac, name), ".beads", "stand-in.json");
+	const beads = promised<Array<Bead>>(readFileSync(path, "utf8"));
+
+	beads.push(bead);
+	writeFileSync(path, JSON.stringify(beads));
+};
+
+/** Records the project's Project Manager as running, so an answer's Notice has its Manager. */
+const recordProjectManager = (mac: Home, name: string): void => {
+	mac.manager(`pm-${name}`, { role: "pm", folder: folderOf(mac, name) });
+};
+
+/** Puts the Human's marked answer to the root Bead's landing question in with `factory answer`. */
+const answerLanding = (mac: Home, name: string, mark: "yes" | "no", words: string): void => {
+	const result = mac.run("factory", ["answer", `--${mark}`, rootId(name), words], { cwd: folderOf(mac, name) });
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+};
+
+/** Puts a decision Ask on the root Bead and answers it yes, as a question of another kind there is answered. */
+const answerDecisionYes = (mac: Home, name: string): void => {
+	const asked = mac.run("factory", ["ask", rootId(name), "decision", "Which heading should the page carry?"], {
+		cwd: folderOf(mac, name),
+		env: { FACTORY_PM_AGENT: `pm-${name}` },
+	});
+
+	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+
+	const answered = mac.run("factory", ["answer", "--yes", rootId(name), "yes, the short heading"], {
+		cwd: folderOf(mac, name),
+	});
+
+	assert.equal(answered.status, 0, answered.stderr || answered.stdout);
+};
+
+/** Marks the root Bead's answer acted on, as its Project Manager does once it has acted. */
+const actOnLanding = (mac: Home, name: string): void => {
+	const result = mac.run("factory", ["acted", rootId(name)], { cwd: folderOf(mac, name) });
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+};
+
+/** Commits one file on a branch of a scratch project, pushes it and stands on main again. */
+const pushFile = (mac: Home, folder: string, branch: string, file: string, words: string): void => {
+	mac.git(folder, "checkout", "-q", branch);
+	writeFileSync(join(folder, file), words);
+	mac.git(folder, "add", file);
+	mac.git(folder, "commit", "-qm", `${branch} changes ${file}`);
+	mac.git(folder, "push", "-q", "-u", "origin", branch);
+	mac.git(folder, "checkout", "-q", "main");
+};
+
+/** A scratch project whose develop and main changed the same file differently, with its Manager recorded. */
+const clashingProject = (mac: Home) => {
+	const folder = mac.project("clashing", { beads: [carriedEpic("clashing-epic-a", "Build the Epic work")] });
+
+	mac.origin("clashing", ["main"]);
+	pushFile(mac, folder, "main", "clash.txt", "base words\n");
+	mac.git(folder, "branch", "develop");
+	pushFile(mac, folder, "develop", "clash.txt", "develop words\n");
+	pushFile(mac, folder, "main", "clash.txt", "main words\n");
+	recordProjectManager(mac, "clashing");
+
+	const noticePath = join(mac.home, ".local", "share", "factory", "notices", "pm-clashing.md");
+
+	const notices = (): Array<string> => (existsSync(noticePath) ? readFileSync(noticePath, "utf8").split("\n").filter(Boolean) : []);
+
+	return { folder, notices };
+};
+
+/** A scratch project whose develop holds one file main lacks, on a bare origin. */
+const projectWithDevelopAhead = (mac: Home, name: string, epics: Array<Bead>): string => {
+	const folder = mac.project(name, { beads: epics });
+
+	mac.origin(name, ["main", "develop"]);
+
+	return folder;
+};
+
+void test("a question is put where the branches went apart and moving develop onto main would still change main's files", () => {
+	const mac = factoryHome();
+
+	const folder = projectWithDevelopAhead(mac, "diverged", [carriedEpic("diverged-epic-a", "Build the Epic work")]);
+	pushFile(mac, folder, "main", "main-only.txt", "from main only\n");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const questions = landingQuestions(mac, "diverged");
+
+	assert.equal(questions.length, 1, "one landing question is put");
+	assert.ok(questions[0]?.includes("Build the Epic work"), `the question names the carried Epic: ${questions[0]}`);
+});
+
+void test("a question is put where develop would change main's files though no Epic is carried", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "uncarried", []);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const questions = landingQuestions(mac, "uncarried");
+
+	assert.equal(questions.length, 1, "one landing question is put");
+	assert.ok(questions[0]?.includes("Develop holds work that main does not"), `the question says so in plain words: ${questions[0]}`);
+});
+
+void test("no question is put where moving develop onto main would change none of main's files, though the branches name different commits holding the same files", () => {
+	const mac = factoryHome();
+
+	const folder = mac.project("samefiles", { beads: [carriedEpic("samefiles-epic-a", "Build the Epic work")] });
+
+	mac.origin("samefiles", ["main"]);
+	// Both branches gain the same file with the same words, in different commits, as a
+	// promotion made the old squashing way leaves them: the commits differ, the files do not.
+	mac.git(folder, "branch", "develop");
+	pushFile(mac, folder, "develop", "shared.txt", "the same words\n");
+	pushFile(mac, folder, "main", "shared.txt", "the same words\n");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "samefiles"), [], "no landing question is put");
+});
+
+void test("no question is put in a project below the priority floor", () => {
+	const mac = factoryHome();
+
+	mac.profile("PRIORITY_FLOOR=P1\n");
+	mac.project("belowfloor", { priority: 3, beads: [carriedEpic("belowfloor-epic-a", "Build the Epic work")] });
+	mac.origin("belowfloor", ["main", "develop"]);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "belowfloor"), [], "no landing question is put below the floor");
+});
+
+void test("no question is put in a paused project", () => {
+	const mac = factoryHome();
+
+	mac.project("pausedproj", { state: "paused", beads: [carriedEpic("pausedproj-epic-a", "Build the Epic work")] });
+	mac.origin("pausedproj", ["main", "develop"]);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "pausedproj"), [], "no landing question is put while paused");
+});
+
+void test("no question is put in a project with no develop branch", () => {
+	const mac = factoryHome();
+
+	mac.project("nodevelop", { beads: [carriedEpic("nodevelop-epic-a", "Build the Epic work")] });
+	mac.origin("nodevelop", ["main"]);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "nodevelop"), [], "no landing question is put without a develop branch");
+});
+
+void test("a project whose develop would change main's files gets one landing question naming the Epics by title, and every project's questions come in one run", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "alpha", [
+		carriedEpic("alpha-epic-a", "Build the Epic work"),
+		carriedEpic("alpha-epic-b", "Teach the page to sing"),
+	]);
+	projectWithDevelopAhead(mac, "beta", [carriedEpic("beta-epic-a", "Ship the release notes")]);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	for (const [name, titles] of [
+		["alpha", ["Build the Epic work", "Teach the page to sing"]],
+		["beta", ["Ship the release notes"]],
+	] as const) {
+		const questions = landingQuestions(mac, name);
+
+		assert.equal(questions.length, 1, `${name} got exactly one landing question: ${questions.join("\n")}`);
+
+		for (const title of titles) {
+			assert.ok(questions[0]?.includes(title), `${name}'s question names "${title}": ${questions[0]}`);
+		}
+
+	}
+});
+
+void test("the question is dated the morning it runs under and holds no commit id, no Bead id and no branch name but develop and main", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "worded", [carriedEpic("worded-epic-a", "Build the Epic work")]);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const [asked = ""] = landingQuestions(mac, "worded");
+	const words = asked.split("Question: ")[1] ?? "";
+
+	assert.equal(asked.match(/^Asked: (.*)$/m)?.[1], DAY_ONE);
+	assert.doesNotMatch(words, /\b[0-9a-f]{7,40}\b|refs\/|\borigin\b|worded-/);
+	assert.match(words, /\bdevelop\b.*\bmain\b/);
+});
+
+void test("after a no acted on, the same work is not asked about the next day and is asked about again once new work has landed on develop", () => {
+	const mac = factoryHome();
+
+	const folder = projectWithDevelopAhead(mac, "refused", [carriedEpic("refused-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "refused");
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	answerLanding(mac, "refused", "no", "no");
+	actOnLanding(mac, "refused");
+
+	const sameWork = runDaily(mac, DAY_TWO);
+
+	assert.equal(sameWork.status, 0, sameWork.stderr || sameWork.stdout);
+	assert.equal(landingQuestions(mac, "refused").length, 1, "the same work is not asked about the next day");
+
+	// A new Epic lands on develop: a new file pushed there and its carried label left behind.
+	pushFile(mac, folder, "develop", "new-work.txt", "new work\n");
+	addBead(mac, "refused", carriedEpic("refused-epic-b", "Teach the page to sing"));
+
+	const newWork = runDaily(mac, DAY_TWO);
+
+	assert.equal(newWork.status, 0, newWork.stderr || newWork.stdout);
+	const questions = landingQuestions(mac, "refused");
+	assert.equal(questions.length, 2, "the new work is asked about");
+	assert.ok(questions[1]?.includes("Teach the page to sing"), `the second question names the new Epic: ${questions[1]}`);
+});
+
+void test("the answer's Notice goes to that project's Project Manager", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "noticed", [carriedEpic("noticed-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "noticed");
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	answerLanding(mac, "noticed", "no", "no, not this week");
+
+	const noticePath = join(mac.home, ".local", "share", "factory", "notices", "pm-noticed.md");
+
+	assert.ok(existsSync(noticePath), "a Notice file stands for the project's Manager");
+	assert.match(readFileSync(noticePath, "utf8"), /no, not this week/, "the Notice carries the Human's answer to that Manager");
+});
+
+void test("a project whose Beads cannot be read is named in the output and does not stop another project being asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "brokenbeads", [carriedEpic("brokenbeads-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "stillasked", [carriedEpic("stillasked-epic-a", "Ship the release notes")]);
+	writeFileSync(join(folderOf(mac, "brokenbeads"), ".beads", "broken"), "");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /brokenbeads/, "the unreadable project is named in the program's output");
+	assert.equal(landingQuestions(mac, "stillasked").length, 1, "the other project is still asked");
+});
+
+void test("a project whose git cannot be read is named in the output and does not stop another project being asked", () => {
+	const mac = factoryHome();
+
+	const broken = projectWithDevelopAhead(mac, "brokengit", [carriedEpic("brokengit-epic-a", "Build the Epic work")]);
+
+	projectWithDevelopAhead(mac, "stillaskedtwo", [carriedEpic("stillaskedtwo-epic-a", "Ship the release notes")]);
+	rmSync(join(broken, ".git"), { recursive: true, force: true });
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /brokengit/, "the unreadable project is named in the program's output");
+	assert.equal(landingQuestions(mac, "stillaskedtwo").length, 1, "the other project is still asked");
+});
+
+void test("no second question is put while a landing question is still open the next day", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "openproj", [carriedEpic("openproj-epic-a", "Build the Epic work")]);
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	assert.equal(landingQuestions(mac, "openproj").length, 1);
+
+	const result = runDaily(mac, DAY_TWO);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(landingQuestions(mac, "openproj").length, 1, "the open question is not asked again");
+});
+
+void test("no second question is put while a landing answer waits to be acted on", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "unacted", [carriedEpic("unacted-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "unacted");
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	answerLanding(mac, "unacted", "no", "no");
+
+	const result = runDaily(mac, DAY_TWO);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(landingQuestions(mac, "unacted").length, 1, "the answered question is not asked again before it is acted on");
+});
+
+void test("after a no acted on, a commit on main alone does not lift it, and the same work is not asked about the next day", () => {
+	const mac = factoryHome();
+
+	const folder = projectWithDevelopAhead(mac, "mainmoved", [carriedEpic("mainmoved-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "mainmoved");
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	answerLanding(mac, "mainmoved", "no", "no");
+	actOnLanding(mac, "mainmoved");
+
+	// Something lands on main alone, as a hotfix pushed straight there does: develop has not moved.
+	pushFile(mac, folder, "main", "hotfix.txt", "a hotfix on main only\n");
+
+	const result = runDaily(mac, DAY_TWO);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(landingQuestions(mac, "mainmoved").length, 1, "a commit on main alone is nothing new on develop, so the no still holds");
+});
+
+void test("a yes to a later decision Ask on the root Bead does not lift a no to the landing question", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "crossedno", [carriedEpic("crossedno-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "crossedno");
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	answerLanding(mac, "crossedno", "no", "no");
+	actOnLanding(mac, "crossedno");
+	answerDecisionYes(mac, "crossedno");
+	actOnLanding(mac, "crossedno");
+
+	const result = runDaily(mac, DAY_TWO);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(landingQuestions(mac, "crossedno").length, 1, "the decision's yes says nothing about develop and main, so the no still holds");
+});
+
+void test("a yes to a later decision Ask on the root Bead does not answer a landing question still open", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "crossedopen", [carriedEpic("crossedopen-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "crossedopen");
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	answerDecisionYes(mac, "crossedopen");
+	actOnLanding(mac, "crossedopen");
+
+	const result = runDaily(mac, DAY_TWO);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(landingQuestions(mac, "crossedopen").length, 1, "the landing question is still open, so it is not asked again");
+});
+
+void test("where develop and main clash, no question is put and the project's Manager gets one Notice naming the files", () => {
+	const mac = factoryHome();
+	const { notices } = clashingProject(mac);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "clashing"), [], "no question is put where a yes could not be carried out");
+	assert.equal(notices().length, 1, "the project's Manager gets one Notice");
+	assert.match(notices()[0] ?? "", /clash\.txt/, "the Notice names the file that clashes");
+	assert.match(notices()[0] ?? "", /Epic/, "the Notice says joining the two is work for an Epic");
+});
+
+void test("a clash gets no second Notice the next day while develop and main stand still", () => {
+	const mac = factoryHome();
+	const { notices } = clashingProject(mac);
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+
+	const result = runDaily(mac, DAY_TWO);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(notices().length, 1);
+});
+
+void test("a clash earns a second Notice once develop has changed", () => {
+	const mac = factoryHome();
+	const { folder, notices } = clashingProject(mac);
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	pushFile(mac, folder, "develop", "develop-moved.txt", "develop moved\n");
+
+	const result = runDaily(mac, DAY_TWO);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(notices().length, 2);
+});
+
+void test("a project whose origin does not answer within the set time is named as skipped and the projects after it are still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "hangproj", [carriedEpic("hangproj-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "afterhang", [carriedEpic("afterhang-epic-a", "Ship the release notes")]);
+	// A stand-in git at the edge that hangs on fetching the one project's origin, as a
+	// dead origin hanging instead of failing would, and delegates every other call.
+	const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+	const gitStandIn = join(mac.home, "..", "bin", "git");
+
+	writeFileSync(gitStandIn, `#!/bin/sh\ncase "$*" in\n\t*hangproj*fetch*) exec sleep 30 ;;\nesac\nexec ${realGit} "$@"\n`);
+	chmodSync(gitStandIn, 0o755);
+
+	const result = runDaily(mac, DAY_ONE, { FACTORY_PROMOTION_FETCH_TIMEOUT_SECONDS: "1" });
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /skipped hangproj/, "the hanging project is named as skipped");
+	assert.deepEqual(landingQuestions(mac, "hangproj"), [], "the hanging project is not asked");
+	assert.equal(landingQuestions(mac, "afterhang").length, 1, "the project after it is still asked");
+});
+
+void test("no second question is put on the same day, though the first was answered yes and acted on", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "same-day", [carriedEpic("same-day-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "same-day");
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	answerLanding(mac, "same-day", "yes", "yes");
+	actOnLanding(mac, "same-day");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(landingQuestions(mac, "same-day").length, 1, "at most once a day, even after a yes acted on");
+});
