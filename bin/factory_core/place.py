@@ -48,6 +48,7 @@ USAGE = (
     "| factory settings [--json] [<key> [<value>|--default]] "
     "| factory spaces [--close] "
     "| factory land <epic id> [--onto <branch>] | factory land --promote "
+    "| factory live [--json] [<bead or epic id>] "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory develop [<name>] | factory publish [<name>]"
     " | factory gm-send \"<line>\" [files...] | factory version | factory update [--extensions]"
 )

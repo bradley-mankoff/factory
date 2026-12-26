@@ -41,6 +41,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | This Mac's choices | the Profile | `factory settings` |
 | Which models a role runs on | the Chains file | `/chains`, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
+| How far landed work has travelled on this Mac | landing commits, tags and `version.json` | `factory live` |
 
 The questions are answered in `bin/factory_core/`, one module for each. The `factory` command, the status page, the watchdog and the launchers import them. Every verb with `--json` is a promise to programs outside this repo, the menu bar app among them.
 
