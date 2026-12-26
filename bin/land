@@ -55,9 +55,18 @@
 #                 in between: open the pull request, or build and check the squash.
 #   --base        the branch to land on; by default the branch an adopting Run's chain chose,
 #                 from bin/base, and otherwise $BASE_BRANCH, which Archon sets.
-#   --keep-branch land without deleting the source branch on origin afterwards: a
-#                 promotion lands develop on main and keeps develop standing, while an
-#                 ordinary pull-request landing deletes the branch it merged.
+#   --promote     move develop onto main the way docs/adr/005 says, for
+#                 `factory land --promote` with --base main from a worktree on develop,
+#                 whatever the project's own landing is, and never through a pull
+#                 request: where develop contains main, main moves to develop's own
+#                 commit; where the two went apart, main is merged into develop in a
+#                 detached worktree, the full check runs on that tree, and both
+#                 branches are pushed to the merge together, each naming the tip this
+#                 promotion read as its expected old value. A conflict, a failing
+#                 check or a branch that moved meanwhile moves neither. Where moving
+#                 would change no file on main, nothing moves, no check runs and the
+#                 approval stays unused. It holds the queues of both branches it may
+#                 move (below) from that read to its push: develop's first, then main's.
 #   --title       title the pull request and the squash commit after this text,
 #                 instead of the first commit's message: `factory land` passes
 #                 the Epic's own title for an Epic's landing, so main's history
@@ -111,13 +120,13 @@ profile=$HOME/.config/factory/profile
 . "$profile"
 hold=
 base=
-keep_branch=
 factory_land=
 landing_title=
+promote=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--hold) hold=1 ;;
-	--keep-branch) keep_branch=1 ;;
+	--promote) promote=1 ;;
 	--factory-land) factory_land=1 ;;
 	--title) landing_title=${2:?land: --title needs a title} && shift ;;
 	--base) base=${2:?land: --base needs a branch} && shift ;;
@@ -153,6 +162,11 @@ if [ -z "$base" ]; then
 	fi
 fi
 [ -n "$base" ] || refuse "--base needs a branch"
+# A promotion moves develop onto main and nowhere else: its source and destination are
+# the two branches it names, so another base would move the wrong pair.
+if [ -n "$promote" ] && [ "$base" != main ]; then
+	refuse "--promote moves develop onto main, not $base, so nothing was moved"
+fi
 
 # origin_repo: the repo behind origin as owner/name, so a gh call can say which repo it means.
 # gh resolves a repo from its own default, which in a fork with an upstream remote can be
@@ -275,6 +289,78 @@ git_failure_reason() {
 	[ -n "$git_reason" ] || git_reason=$(printf '%s\n' "$1" | awk 'NF{line=$0} END{print line}')
 	printf '%s' "$git_reason" | sed 's/[[:space:]]*$//; s/\.$//'
 }
+# check_tree <label> <folder> <base branch> <base commit> <what> <consequence>: runs the
+# project's full check in <folder> through bin/full-check, so it holds one of the Mac's
+# full-check slots while it runs, as every other run of a project's full check does
+# (fac-as77.44.2). The caller names the node this landing runs in through
+# FULL_CHECK_NODE (`land`, `land-hold` or, through `factory land`, `land-epic`), which
+# this call inherits, so the check's full-check-events lines record that node
+# (fac-as77.73.1). The check sees FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT naming
+# <base branch> and <base commit>, the destination branch and tip the tree being checked
+# was built on (fac-as77.58) — the detached tree has no local target ref to look the base
+# up by, and a base that moved after the Run started must be judged against the tip
+# actually built on, not the Run's merge base. A check that exits 127 never ran: its
+# command is not on this shell's PATH, so the refusal says the check could not run and
+# names the command, rather than reading as the tree failing a check it never faced
+# (fac-mre8.40). The command is read out of the shell's own `command not found` line;
+# when no line names one, the refusal says a command the check needs, which is still
+# that the check could not run. The <label> names the file holding the check's whole
+# output, made from it by bin/full-check the way a landing's `squash check` already does.
+# A failure refuses in one sentence: the check failed on <what>, so <consequence>. The
+# check runs in a command substitution of this shell: a signal that ends the Run reaches
+# this shell and the helper together, so around this call only, this shell ignores the
+# termination signals and only the helper, which forwards the signal to the check, ends
+# the check. The landing then refuses in stopped words rather than dying with no refusal
+# at all (fac-9d33). A trap in the substitution itself would not survive into the helper,
+# so it stands here, where bin/land's own shell receives the signal, and is reset right
+# after, so the steps before and after this call keep the signals a person's Ctrl-C gives
+# them. A stopped helper is read from its own last line, not a range of exit codes, which
+# a check killed by a signal would also fall in.
+check_tree() {
+	check_label=$1
+	check_folder=$2
+	trap '' TERM INT HUP
+	out=$(cd "$check_folder" && FACTORY_BASE_BRANCH="$3" FACTORY_BASE_COMMIT="$4" "$here/full-check" "$check_label" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
+	trap - TERM INT HUP
+	if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then
+		fail "$out" "the check was stopped before it finished on $5, so $6"
+	fi
+	if [ "$check_status" -ne 0 ]; then
+		if [ "$check_status" -eq 127 ]; then
+			# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a
+			# one-line check, `sh: line 2: npm:` for a multi-line one, so the pattern allows any
+			# prefix ending in a colon and reads the name just before `command not found`.
+			missing=$(printf '%s\n' "$out" | sed -n -e 's/^.*: \([A-Za-z0-9._][A-Za-z0-9._+-]*\): \(command \)\{0,1\}not found.*/\1/p' | tail -n 1)
+			[ -n "$missing" ] || missing="a command the check needs"
+			fail "$out" "the check could not run because $missing is not on PATH, so $6"
+		fi
+		fail "$out" "the check failed on $5, so $6"
+	fi
+}
+# promote_push_refused: refuses a promotion whose push origin refused, in one sentence
+# and moving neither branch. Which branch moved is read back from origin first: the
+# branch now naming a different tip than the one this promotion read is named, and no
+# other. Where neither moved, the refusal carries git's own reason from
+# git_failure_reason, so a branch that never moved is never blamed (fac-as77.118).
+promote_push_refused() {
+	promote_moved=
+	if git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/develop:refs/remotes/origin/develop" 2>/dev/null; then
+		promote_now_main=$(git rev-parse --verify -q "refs/remotes/origin/main" || true)
+		promote_now_develop=$(git rev-parse --verify -q "refs/remotes/origin/develop" || true)
+		if [ "$promote_now_main" != "$main_tip" ]; then promote_moved=main; fi
+		if [ "$promote_now_develop" != "$develop_tip" ]; then
+			if [ -n "$promote_moved" ]; then promote_moved="$promote_moved and develop"; else promote_moved=develop; fi
+		fi
+	fi
+	if [ -n "$promote_moved" ]; then
+		refuse "$promote_moved moved on origin after it was read, so neither branch moved"
+	fi
+	promote_reason=$(git_failure_reason "$push_out")
+	if [ -n "$promote_reason" ]; then
+		refuse "origin refused the promotion ($promote_reason), so neither branch moved"
+	fi
+	refuse "the promotion was not pushed to origin, so neither branch moved"
+}
 
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || refuse "$PWD is not in a git repo"
 repo=$(basename "$(dirname "$common")")
@@ -296,13 +382,21 @@ esac
 # Profile rule; a landing asks it before any branch moves. It answers 0 for yes and 1
 # for no, so any other exit is an answer that never arrived and refuses the landing
 # too, rather than reading as no.
-protected_status=0
-"$here/protected-target" "$repo" "$base" || protected_status=$?
-if [ "$protected_status" -eq 0 ]; then
-	refuse "the Profile protects $repo's $base ($profile: PROTECTED_TARGETS), and a landing never moves it"
-elif [ "$protected_status" -ne 1 ]; then
-	refuse "bin/protected-target could not check whether $profile protects $repo's $base, so nothing was landed"
-fi
+# refuse_protected <branch> <what never moves it> <outcome>: refuses where the Profile
+# protects <branch>, or where whether it does could not be checked.
+refuse_protected() {
+	protected_status=0
+	"$here/protected-target" "$repo" "$1" || protected_status=$?
+	if [ "$protected_status" -eq 0 ]; then
+		refuse "the Profile protects $repo's $1 ($profile: PROTECTED_TARGETS), and $2 never moves it"
+	elif [ "$protected_status" -ne 1 ]; then
+		refuse "bin/protected-target could not check whether $profile protects $repo's $1, so nothing was $3"
+	fi
+}
+refuse_protected "$base" "a landing" landed
+# A promotion may move develop as well as main (the merge below), so a protected
+# develop refuses it even where main could have moved alone.
+[ -z "$promote" ] || refuse_protected develop "a promotion" moved
 named_in_profile=
 named_status=0
 "$here/protected-target" --named "$repo" || named_status=$?
@@ -393,6 +487,9 @@ checkout_left_alone() {
 # after the landing already succeeded. A project that names none runs nothing, and
 # a landing that updated only another worktree runs no AFTER_LAND.
 update_landed_worktree() {
+	# The branch just landed on, named by the caller: a promotion that moved both its
+	# branches asks for each in turn, so the branch is this call's, not $base alone.
+	update_branch=$1
 	main_checkout=$(dirname "$common")
 	landed_worktree=
 	landed_worktree_list_file=$(mktemp "${TMPDIR:-/tmp}/land-worktrees.XXXXXX")
@@ -403,7 +500,7 @@ update_landed_worktree() {
 			*) continue ;;
 			esac
 			landed_candidate_branch=$(git -C "$landed_candidate" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-			if [ "$landed_candidate_branch" = "$base" ]; then
+			if [ "$landed_candidate_branch" = "$update_branch" ]; then
 				landed_worktree=$landed_candidate
 				break
 			fi
@@ -413,9 +510,9 @@ update_landed_worktree() {
 	if [ -z "$landed_worktree" ]; then
 		main_checkout_branch=$(git -C "$main_checkout" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 		if [ -z "$main_checkout_branch" ] || [ "$main_checkout_branch" = HEAD ]; then
-			checkout_left_alone "main checkout" "$main_checkout" "it is not on $base"
+			checkout_left_alone "main checkout" "$main_checkout" "it is not on $update_branch"
 		else
-			checkout_left_alone "main checkout" "$main_checkout" "it is on $main_checkout_branch, not $base"
+			checkout_left_alone "main checkout" "$main_checkout" "it is on $main_checkout_branch, not $update_branch"
 		fi
 		return 0
 	fi
@@ -438,15 +535,15 @@ update_landed_worktree() {
 	# Fetch from origin's push address, as the push that landed went there: a test's
 	# origin names a GitHub address it cannot reach while its push address is the bare
 	# remote beside the repo, and a real fork's push address is its origin either way.
-	if ! git -C "$landed_worktree" fetch -q "$origin_push_address" "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null; then
+	if ! git -C "$landed_worktree" fetch -q "$origin_push_address" "+refs/heads/$update_branch:refs/remotes/origin/$update_branch" 2>/dev/null; then
 		checkout_left_alone "$landed_checkout_kind" "$landed_worktree" "origin could not be fetched"
 		return 0
 	fi
-	if ! git -C "$landed_worktree" merge --ff-only -q "refs/remotes/origin/$base" >/dev/null 2>&1; then
-		checkout_left_alone "$landed_checkout_kind" "$landed_worktree" "it could not be fast-forwarded to origin's $base"
+	if ! git -C "$landed_worktree" merge --ff-only -q "refs/remotes/origin/$update_branch" >/dev/null 2>&1; then
+		checkout_left_alone "$landed_checkout_kind" "$landed_worktree" "it could not be fast-forwarded to origin's $update_branch"
 		return 0
 	fi
-	printf "Updated the %s at %s to origin's %s.\n" "$landed_checkout_kind" "$landed_worktree" "$base"
+	printf "Updated the %s at %s to origin's %s.\n" "$landed_checkout_kind" "$landed_worktree" "$update_branch"
 	if [ -z "$landed_is_main_checkout" ]; then return 0; fi
 	# Only the checkout's own `.archon/.env` names a command: the shell's AFTER_LAND,
 	# if it carries one, belongs to another project or a Run's settings and is never
@@ -462,6 +559,10 @@ update_landed_worktree() {
 	fi
 	return 0
 }
+
+# Set only here, so the protected and named checks above still judge a promotion by
+# the project's own landing.
+if [ -n "$promote" ]; then landing=promote; fi
 
 case $landing in
 pull-request)
@@ -607,17 +708,15 @@ pull-request)
 	# own reason, taken by git_failure_reason above, so a network loss and a
 	# branch-protection refusal do not read alike — and never turns a
 	# landing that happened into a failed one; the checkout update still runs (fac-as77.77).
-	if [ -z "$keep_branch" ]; then
-		if ! delete_out=$(git push -q origin --delete "$branch" 2>&1); then
-			delete_reason=$(git_failure_reason "$delete_out")
-			if [ -n "$delete_reason" ]; then
-				printf 'The merged branch %s was left on origin because deleting it failed: %s.\n' "$branch" "$delete_reason"
-			else
-				printf 'The merged branch %s was left on origin because deleting it failed.\n' "$branch"
-			fi
+	if ! delete_out=$(git push -q origin --delete "$branch" 2>&1); then
+		delete_reason=$(git_failure_reason "$delete_out")
+		if [ -n "$delete_reason" ]; then
+			printf 'The merged branch %s was left on origin because deleting it failed: %s.\n' "$branch" "$delete_reason"
+		else
+			printf 'The merged branch %s was left on origin because deleting it failed.\n' "$branch"
 		fi
 	fi
-	update_landed_worktree
+	update_landed_worktree "$base"
 	;;
 squash)
 	# One queue per repo and destination branch on the Mac, held around the whole landing:
@@ -651,7 +750,6 @@ squash)
 		# landing this one resolved: the same flags and the branch already settled.
 		set --
 		[ -z "$hold" ] || set -- "$@" --hold
-		[ -z "$keep_branch" ] || set -- "$@" --keep-branch
 		[ -z "$factory_land" ] || set -- "$@" --factory-land
 		[ -z "$landing_title" ] || set -- "$@" --title "$landing_title"
 		set -- "$@" --base "$base"
@@ -728,48 +826,7 @@ squash)
 		skipped_words=", skipping the full check because this tree and check command already passed in this Run"
 	fi
 	if [ -z "$skipped_check" ]; then
-		# A check that exits 127 never ran: its command is not on this shell's PATH, so the
-		# landing note says the check could not run and names the command, rather than reading
-		# as the change failing a check it never faced (fac-mre8.40). The command is read out of
-		# the shell's own `command not found` line; when no line names one, the note says a
-		# command the check needs, which is still that the check could not run. The check runs
-		# through bin/full-check, so the squash check holds one of the Mac's full-check slots
-		# while it runs, as every other run of a project's full check does (fac-as77.44.2).
-		# The caller names the node this landing runs in through FULL_CHECK_NODE (`land`,
-		# `land-hold` or, through `factory land`, `land-epic`), which this call inherits, so
-		# the squash check's full-check-events lines record that node (fac-as77.73.1).
-		# The squash check runs through bin/full-check in a command substitution of this
-		# shell: a signal that ends the Run reaches this shell and the helper together, so
-		# around this call only, this shell ignores the termination signals and only the
-		# helper, which forwards the signal to the check, ends the check. The landing then
-		# refuses in stopped words rather than dying with no refusal at all (fac-9d33). A
-		# trap in the substitution itself would not survive into the helper, so it stands
-		# here, where bin/land's own shell receives the signal, and is reset right after,
-		# so the steps before and after this call keep the signals a person's Ctrl-C gives
-		# them. A stopped helper is read from its own last line, not a range of exit codes,
-		# which a check killed by a signal would also fall in. The check also sees
-		# FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT naming the destination branch and
-		# $base_tip, the tip the squash was built on as fetched above (fac-as77.58) —
-		# this detached tree has no local target ref to look the base up by, and a base
-		# that moved after the Run started must be judged against the tip actually
-		# squashed onto, not the Run's merge base.
-		trap '' TERM INT HUP
-		out=$(cd "$tmp/tree" && FACTORY_BASE_BRANCH="$base" FACTORY_BASE_COMMIT="$base_tip" "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
-		trap - TERM INT HUP
-		if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then
-			fail "$out" "the check was stopped before it finished on the squashed tree, so $base is not pushed"
-		fi
-		if [ "$check_status" -ne 0 ]; then
-			if [ "$check_status" -eq 127 ]; then
-				# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a
-				# one-line check, `sh: line 2: npm:` for a multi-line one, so the pattern allows any
-				# prefix ending in a colon and reads the name just before `command not found`.
-				missing=$(printf '%s\n' "$out" | sed -n -e 's/^.*: \([A-Za-z0-9._][A-Za-z0-9._+-]*\): \(command \)\{0,1\}not found.*/\1/p' | tail -n 1)
-				[ -n "$missing" ] || missing="a command the check needs"
-				fail "$out" "the check could not run because $missing is not on PATH, so $base is not pushed"
-			fi
-			fail "$out" "the check failed on the squashed tree, so $base is not pushed"
-		fi
+		check_tree "squash check" "$tmp/tree" "$base" "$base_tip" "the squashed tree" "$base is not pushed"
 	fi
 	if [ -n "$hold" ]; then
 		held="the squash onto $base, held for the gate"
@@ -834,6 +891,93 @@ squash)
 	note landing "squashed onto $base and pushed it$skipped_words"
 	note landed yes
 	printf 'squashed onto %s and pushed it%s\n' "$base" "$skipped_words"
-	update_landed_worktree
+	update_landed_worktree "$base"
+	;;
+promote)
+	# develop's queue is taken first and main's inside it, so two promotions never wait
+	# on each other. As in the squash landing's queue above, the marker alone proves
+	# nothing: only the two lockf wrappers around this process do, so a shell that
+	# happens to carry it still waits its turn.
+	[ "$branch" = develop ] || refuse "--promote runs from a worktree on develop, not $branch, so nothing was moved"
+	if [ -n "$hold" ]; then
+		refuse "--promote has no hold for a gate, so nothing was moved"
+	fi
+	queue_dir=$HOME/.local/share/factory/land-queues/$repo
+	mkdir -p "$queue_dir"
+	develop_queue_file=$queue_dir/develop.lock
+	main_queue_file=$queue_dir/main.lock
+	queued_marker=${FACTORY_LAND_QUEUED:-}
+	unset FACTORY_LAND_QUEUED
+	queued=
+	if [ -n "$queued_marker" ]; then
+		outer=$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ' || true)
+		case $(ps -o command= -p "$PPID" 2>/dev/null || true) in
+		*lockf*"$main_queue_file"*)
+			case $(ps -o command= -p "$outer" 2>/dev/null || true) in
+			*lockf*"$develop_queue_file"*) queued=1 ;;
+			esac
+			;;
+		esac
+	fi
+	if [ -z "$queued" ]; then
+		command -v lockf >/dev/null 2>&1 || refuse "the landing queue needs lockf, which is not on PATH"
+		promote_status=0
+		FACTORY_LAND_QUEUED=1 lockf -k "$develop_queue_file" lockf -k "$main_queue_file" "$0" --promote --base main || promote_status=$?
+		exit "$promote_status"
+	fi
+	# Both tips are read from origin, never from a local branch a checkout nobody
+	# pulled may have left behind.
+	git remote get-url origin >/dev/null 2>&1 || refuse "this repo has no origin, so there are no main and develop tips to promote between and nothing was moved"
+	git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/develop:refs/remotes/origin/develop" || refuse "could not fetch main and develop from origin, so nothing was moved"
+	git rev-parse --verify -q "refs/remotes/origin/main" >/dev/null || refuse "origin has no main branch to promote onto, so nothing was moved"
+	git rev-parse --verify -q "refs/remotes/origin/develop" >/dev/null || refuse "origin has no develop branch, so there is nothing to promote onto main"
+	main_tip=$(git rev-parse "refs/remotes/origin/main")
+	develop_tip=$(git rev-parse "refs/remotes/origin/develop")
+	# The tree to push is built in a worktree of its own, so the worktree this
+	# promotion runs in is left as it is.
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"; git worktree prune 2>/dev/null' EXIT
+	git worktree add -q --detach "$tmp/tree" "$develop_tip" || refuse "develop could not be checked out to promote it, so neither branch moved"
+	promote_merged=
+	promoted="moved main to develop's own commit and pushed it"
+	if git merge-base --is-ancestor "$main_tip" "$develop_tip"; then
+		target_commit=$develop_tip
+	else
+		if ! merge_out=$(git -C "$tmp/tree" merge -q --no-edit -m "Merge main into develop" "$main_tip" 2>&1); then
+			conflicted_files=$(git -C "$tmp/tree" diff --name-only --diff-filter=U | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+			if [ -n "$conflicted_files" ]; then
+				refuse "merging main into develop conflicted in $conflicted_files, so neither branch moved"
+			fi
+			merge_reason=$(git_failure_reason "$merge_out")
+			if [ -n "$merge_reason" ]; then
+				refuse "merging main into develop failed ($merge_reason), so neither branch moved"
+			fi
+			refuse "merging main into develop failed, so neither branch moved"
+		fi
+		promote_merged=1
+		promoted="merged main into develop and pushed both branches to the merge"
+		target_commit=$(git -C "$tmp/tree" rev-parse HEAD)
+	fi
+	# Files decide, never commits: an old squash promotion left the same files on both
+	# branches in different commits. This also covers a main that is develop or ahead
+	# of it, where the merge above ends at main's own tip.
+	if [ "$(git rev-parse "$target_commit^{tree}")" = "$(git rev-parse "$main_tip^{tree}")" ]; then
+		refuse "main already holds everything develop has, so there is nothing to move and the approval is unused"
+	fi
+	# Only a merge is checked, because nothing has checked it yet.
+	if [ -n "$promote_merged" ]; then
+		check_tree "promotion check" "$tmp/tree" main "$main_tip" "the tree this promotion would push" "neither branch moved"
+	fi
+	# develop is named in the push even where it stays where it is, so that its lease
+	# refuses the whole push when it moved after the read.
+	push_out=
+	if ! push_out=$(git -C "$tmp/tree" push -q --atomic origin --force-with-lease="refs/heads/main:$main_tip" --force-with-lease="refs/heads/develop:$develop_tip" "$target_commit:refs/heads/main" "$target_commit:refs/heads/develop" 2>&1); then
+		promote_push_refused
+	fi
+	note landing "$promoted"
+	note landed yes
+	printf '%s\n' "$promoted"
+	update_landed_worktree main
+	if [ -n "$promote_merged" ]; then update_landed_worktree develop; fi
 	;;
 esac

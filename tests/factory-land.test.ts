@@ -130,6 +130,19 @@ const lastLandingLine = (stdout: string): string => {
 const subjectAt = (mac: Mac, branch: string): string =>
 	execFileSync("git", ["-C", mac.remote, "log", "-1", "--format=%s", branch], { encoding: "utf8" }).trim();
 
+/** A full-check stand-in that records each run, so a test can count the checks a move ran. */
+const countingCheck = (mac: Mac) => {
+	const count = join(mac.dir, "check-count.txt");
+	const check = join(mac.dir, "counting-check.sh");
+	writeFileSync(check, `#!/bin/sh\nprintf 'ran\\n' >> "$CHECK_COUNT"\n`, { mode: 0o755 });
+
+	return { check, count };
+};
+
+/** How many times a counting check ran, or 0 while its file was never written. */
+const checkRuns = (count: string): number =>
+	(existsSync(count) ? readFileSync(count, "utf8").trim().split("\n").filter(Boolean) : []).length;
+
 /** A clone beside the bare remote that a check can push a commit from, standing in for another writer. */
 const concurrentWriter = (mac: Mac, branch: string): string => {
 	const writer = join(mac.dir, `writer-${branch.replaceAll("/", "-")}`);
@@ -2302,7 +2315,7 @@ void test("factory land --promote ends with one last line naming the promotion's
 		assert.notEqual(ref(mac, "main"), before, "main moved: develop promoted onto it");
 		const lastLine = lastLandingLine(result.stdout);
 		assert.match(lastLine, /promoted develop onto main for repo/, "the last line names the outcome");
-		assert.match(lastLine, /squashed onto main and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /moved main to develop's own commit and pushed it/, "the last line names the landing's reason");
 		assert.match(lastLine, /carrying fac-9/, "the last line names the Epic the promotion carried");
 		assert.match(lastLine, /marking fac-0's promotion approval used failed/, "the last line names the approval's used mark as left");
 		assert.match(lastLine, /left for the Manager that started the review/, "the last line names the step as left for the Manager that started the review");
@@ -2344,6 +2357,414 @@ void test("factory land --promote moves develop onto main after its approved lan
 		assert.notEqual(ref(mac, "main"), before, "main moved");
 		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work reached main");
 		assert.equal(fileAt(mac, "main", "dev.txt"), "from develop\n", "develop's own work reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** Writes a script at `path` that, the first time it runs, pushes a commit to `branch` from another writer's clone, which it returns. */
+const writeRivalPush = (mac: Mac, branch: string, path: string): string => {
+	const writer = concurrentWriter(mac, branch);
+	const moved = join(mac.dir, "rival-pushed");
+	writeFileSync(
+		path,
+		`#!/bin/sh\n[ -e "${moved}" ] && exit 0\n: > "${moved}"\nunset $(git rev-parse --local-env-vars)\necho moved > "${writer}/mover.txt"\ngit -C "${writer}" add mover.txt\ngit -C "${writer}" commit -q -m "Another push moved ${branch}"\ngit -C "${writer}" push -q origin ${branch}\n`,
+		{ mode: 0o755 },
+	);
+
+	return writer;
+};
+
+/** A Mac where main holds one commit develop lacks, as a direct push to main leaves it: the Epic landed on develop, then main gained its own commit. */
+const macWithMainAheadOfDevelop = (options: { pullRequest?: boolean } = {}): Mac => {
+	const mac = makeMac(options);
+
+	mac.approveEpicReview();
+	assert.equal(mac.run(["land", epic]).status, 0);
+	git(mac.repo, "checkout", "-q", "main");
+	writeFileSync(join(mac.repo, "main-only.txt"), "from main only\n");
+	git(mac.repo, "add", "main-only.txt");
+	git(mac.repo, "commit", "-qm", "main only work");
+	git(mac.repo, "push", "-q", "origin", "main");
+	git(mac.repo, "checkout", "-q", "develop");
+	git(mac.repo, "pull", "-q", "origin", "develop");
+
+	return mac;
+};
+
+void test("factory land --promote twice: the second move succeeds after changing a line the first changed, and main and develop name the same commit after each", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const first = mac.run(["land", "--promote"]);
+
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "after the first move main and develop name the same commit");
+
+		// Develop changes a line the first move carried to main.
+		git(mac.repo, "checkout", "-q", "develop");
+		git(mac.repo, "pull", "-q", "origin", "develop");
+		writeFileSync(join(mac.repo, "epic.txt"), "the Epic's work, changed after the first move\n");
+		git(mac.repo, "add", "epic.txt");
+		git(mac.repo, "commit", "-qm", "change a line the first move carried");
+		git(mac.repo, "push", "-q", "origin", "develop");
+		git(mac.repo, "checkout", "-q", "main");
+		git(mac.repo, "pull", "-q", "origin", "main");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const second = mac.run(["land", "--promote"]);
+
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "after the second move main and develop name the same commit");
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work, changed after the first move\n", "the changed line reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main holds a commit develop lacks merges main into develop, runs the full check on the merge, and moves both branches to it", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		const checkedHead = join(mac.dir, "checked-head.txt");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(check, `#!/bin/sh\ngit rev-parse HEAD > "$CHECKED_HEAD"\n`, { mode: 0o755 });
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECKED_HEAD: checkedHead } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "main and develop name the merge together");
+		const parents = git(mac.remote, "rev-list", "--parents", "-n", "1", ref(mac, "main")).split(" ").slice(1).sort();
+		assert.deepEqual(parents, [beforeDevelop, beforeMain].sort(), "the merge joins the two tips it read");
+		assert.equal(readFileSync(checkedHead, "utf8").trim(), ref(mac, "main"), "the full check ran on the merge");
+		assert.ok(mac.bead(rootBead).labels.includes("landing-used"), "the yes is spent on the move that happened");
+		assert.equal(fileAt(mac, "main", "main-only.txt"), "from main only\n", "main's own work is in the merge");
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work is in the merge");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote holds the landing queues of both main and develop while it runs", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		const queues = join(mac.dir, "queues.txt");
+		const check = join(mac.dir, "check.sh");
+		// The check tries each branch's landing queue without waiting.
+		writeFileSync(check, `#!/bin/sh\nif lockf -kt 0 "$HOME/.local/share/factory/land-queues/repo/main.lock" true 2>/dev/null; then echo main-free >> "$QUEUES"; else echo main-held >> "$QUEUES"; fi\nif lockf -kt 0 "$HOME/.local/share/factory/land-queues/repo/develop.lock" true 2>/dev/null; then echo develop-free >> "$QUEUES"; else echo develop-held >> "$QUEUES"; fi\n`, { mode: 0o755 });
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, QUEUES: queues } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(readFileSync(queues, "utf8").trim().split("\n"), ["main-held", "develop-held"]);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where the full check fails on the merge moves neither branch and leaves the yes unused", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	// The folder factory-land keeps standing outside this test's own folder, when the
+	// refusal names a saved check output in it: the finally below removes it.
+	let keptFolder = "";
+
+	try {
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: "false" } });
+
+		assert.notEqual(result.status, 0, "the promotion is refused when the check fails on the merge");
+		assert.match(result.stdout + result.stderr, /check failed on the tree this promotion would push/, "the refusal names the checked tree");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+
+		keptFolder = dirname(namedSavedOutput(result.stdout + result.stderr));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+
+		if (keptFolder) {rmSync(keptFolder, { recursive: true, force: true });}
+	}
+});
+
+void test("factory land --promote where merging main into develop conflicts moves neither branch, leaves the yes unused, and one sentence names the files", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		git(mac.repo, "checkout", "-q", "main");
+		writeFileSync(join(mac.repo, "README.md"), "from main\n");
+		git(mac.repo, "add", "README.md");
+		git(mac.repo, "commit", "-qm", "main changes the first line");
+		git(mac.repo, "push", "-q", "origin", "main");
+		git(mac.repo, "checkout", "-q", "develop");
+		git(mac.repo, "pull", "-q", "origin", "develop");
+		writeFileSync(join(mac.repo, "README.md"), "from develop\n");
+		git(mac.repo, "add", "README.md");
+		git(mac.repo, "commit", "-qm", "develop changes the first line");
+		git(mac.repo, "push", "-q", "origin", "develop");
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the promotion is refused when the merge conflicts");
+		const shown = result.stdout + result.stderr;
+		assert.match(shown, /conflicted in README\.md/, "one sentence names the file the merge conflicted in");
+		const conflictLines = shown.split("\n").filter((line) => line.includes("conflicted in"));
+		assert.equal(conflictLines.length, 1, "the files are named in one sentence");
+		assert.doesNotMatch(conflictLines[0], /\w\.\s+\w/, "that line is one sentence");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main moves on origin between the read and the push overwrites nothing and moves neither branch", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		const beforeDevelop = ref(mac, "develop");
+		const check = join(mac.dir, "check.sh");
+		const writer = writeRivalPush(mac, "main", check);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check } });
+
+		assert.notEqual(result.status, 0, "the promotion is refused when main moved meanwhile");
+		assert.match(result.stdout + result.stderr, /main moved on origin/, "the refusal names the branch that moved");
+		assert.equal(ref(mac, "main"), git(writer, "rev-parse", "HEAD"), "main stays where the other writer put it");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move either");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where develop moves on origin between the read and the push overwrites nothing and moves neither branch", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		const beforeMain = ref(mac, "main");
+		const check = join(mac.dir, "check.sh");
+		const writer = writeRivalPush(mac, "develop", check);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check } });
+
+		assert.notEqual(result.status, 0, "the promotion is refused when develop moved meanwhile");
+		assert.match(result.stdout + result.stderr, /develop moved on origin/, "the refusal names the branch that moved");
+		assert.equal(ref(mac, "develop"), git(writer, "rev-parse", "HEAD"), "develop stays where the other writer put it");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move either");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main already holds everything develop has says there is nothing to move and leaves the yes unused", () => {
+	const mac = makeMac();
+
+	try {
+		git(mac.repo, "push", "-q", "origin", "develop:main");
+		const before = ref(mac, "main");
+		assert.equal(before, ref(mac, "develop"), "both branches name the one commit");
+		const { check, count } = countingCheck(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECK_COUNT: count } });
+
+		assert.notEqual(result.status, 0, "there is nothing to move");
+		assert.match(result.stdout + result.stderr, /nothing to move/, "the promotion says there is nothing to move");
+		assert.equal(checkRuns(count), 0, "no check runs where the move would change no file");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main is ahead of develop says there is nothing to move, runs no check, and leaves the yes unused", () => {
+	const mac = makeMac();
+
+	try {
+		git(mac.repo, "push", "-q", "origin", "develop:main");
+		git(mac.repo, "checkout", "-q", "main");
+		git(mac.repo, "pull", "-q", "origin", "main");
+		writeFileSync(join(mac.repo, "main-only.txt"), "from main only\n");
+		git(mac.repo, "add", "main-only.txt");
+		git(mac.repo, "commit", "-qm", "main only work");
+		git(mac.repo, "push", "-q", "origin", "main");
+		git(mac.remote, "merge-base", "--is-ancestor", "develop", "main");
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		const { check, count } = countingCheck(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECK_COUNT: count } });
+
+		assert.notEqual(result.status, 0, "there is nothing to move");
+		assert.match(result.stdout + result.stderr, /nothing to move/, "the promotion says there is nothing to move");
+		assert.equal(checkRuns(count), 0, "no check runs where the move would change no file on main");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main holds develop's files in a squashed commit of its own says there is nothing to move, runs no check, and leaves the yes unused", () => {
+	const mac = makeMac();
+
+	try {
+		// The state an old squash promotion leaves: develop squashed onto main, so the
+		// files are the same on both branches but no commit is shared.
+		git(mac.repo, "checkout", "-q", "main");
+		git(mac.repo, "merge", "-q", "--squash", "develop");
+		git(mac.repo, "commit", "-qm", "promoted by the old squash");
+		git(mac.repo, "push", "-q", "origin", "main");
+		assert.notEqual(ref(mac, "main"), ref(mac, "develop"), "the branches name different commits");
+		assert.equal(git(mac.remote, "rev-parse", "main^{tree}"), git(mac.remote, "rev-parse", "develop^{tree}"), "the branches hold the same files");
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		const { check, count } = countingCheck(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECK_COUNT: count } });
+
+		assert.notEqual(result.status, 0, "there is nothing to move");
+		assert.match(result.stdout + result.stderr, /nothing to move/, "the promotion says there is nothing to move");
+		assert.equal(checkRuns(count), 0, "no check runs where the move would change no file on main");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+		assert.doesNotMatch(mac.news(), /Work reached main/, "no news says work reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main simply moves to develop's own commit runs no check", () => {
+	const mac = makeMac();
+
+	try {
+		const beforeDevelop = ref(mac, "develop");
+		assert.notEqual(ref(mac, "main"), beforeDevelop, "main lacks what develop holds");
+		const { check, count } = countingCheck(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECK_COUNT: count } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(checkRuns(count), 0, "no check runs where main gets the very files develop already has");
+		assert.equal(ref(mac, "main"), beforeDevelop, "main moves to develop's own commit");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(mac.bead(rootBead).labels.includes("landing-used"), "the yes is spent on the move that happened");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main moves on origin between the read and the simple move to develop's commit overwrites nothing and moves neither branch", () => {
+	const mac = makeMac();
+
+	try {
+		const beforeDevelop = ref(mac, "develop");
+		// No check runs on this move, so the other writer pushes from git's pre-push hook.
+		const writer = writeRivalPush(mac, "main", join(mac.repo, ".git", "hooks", "pre-push"));
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the promotion is refused when main moved meanwhile");
+		assert.match(result.stdout + result.stderr, /main moved on origin/, "the refusal names the branch that moved");
+		assert.equal(ref(mac, "main"), git(writer, "rev-parse", "HEAD"), "main stays where the other writer put it");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move either");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote refuses where the Profile protects develop, and leaves the yes unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		mac.addProfileLine('PROTECTED_TARGETS="repo:develop"');
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the protected branch refuses the promotion");
+		assert.match(result.stdout + result.stderr, /protects repo's develop/, "the refusal names the protected branch");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote in a project that lands by pull request merges and moves both branches the same way, and opens no pull request", () => {
+	const mac = macWithMainAheadOfDevelop({ pullRequest: true });
+
+	try {
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		const ghBefore = mac.ghCalls();
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(mac.ghCalls(), ghBefore, "the promotion opens no pull request");
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "main and develop name the merge together");
+		const parents = git(mac.remote, "rev-list", "--parents", "-n", "1", ref(mac, "main")).split(" ").slice(1).sort();
+		assert.deepEqual(parents, [beforeDevelop, beforeMain].sort(), "the merge joins the two tips it read");
+		assert.equal(fileAt(mac, "main", "main-only.txt"), "from main only\n", "main's own work is in the merge");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote fast-forwards a clean checkout standing on develop to the merge both branches moved to", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		// The main checkout stands clean on develop: the project's `.archon/.env` is
+		// kept out of git the way install keeps it, so it does not dirty the checkout.
+		writeFileSync(join(mac.repo, ".git", "info", "exclude"), ".archon/\n", { flag: "a" });
+		assert.equal(git(mac.repo, "status", "--porcelain"), "", "the checkout standing on develop is clean");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "both branches moved to the merge");
+		assert.equal(git(mac.repo, "rev-parse", "HEAD"), ref(mac, "develop"), "the clean checkout on develop followed develop to the merge");
+		assert.equal(readFileSync(join(mac.repo, "main-only.txt"), "utf8"), "from main only\n", "main's own work is in the checkout");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

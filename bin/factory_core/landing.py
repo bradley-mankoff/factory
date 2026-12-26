@@ -28,8 +28,10 @@ final review's Notice carries that line to the Manager who finishes them. A land
 the news. An Epic on develop carries `carried-on-develop` until it reaches main.
 
 `--promote` moves develop onto main, on the Human's marked yes to a landing question on the project's
-root Bead, and names the Epics it carries. That yes, too, is good for once.
+root Bead, and names the Epics it carries. That yes, too, is good for once, and a refusal leaves it
+unused. How the two branches move is told at the top of bin/land, under --promote.
 """
+import glob
 import json
 import os
 import shutil
@@ -247,8 +249,9 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     still named in it. A caller naming no folder that stands, as a hand run does,
     gets a folder of this command's own for the note, removed once the landing
     ends — except that a refused landing which
-    left a squash check's whole output there keeps that folder standing, at the
-    path the refusal names, for the caller to read the failure from. This returns
+    left a check's whole output there (`squash-check-output` or
+    `promotion-check-output`) keeps that folder standing, at the path the refusal
+    names, for the caller to read the failure from (fac-as77.67.2). This returns
     (True, that line, left_steps, False) — the merged pull request or the squash, and the
     steps bin/land itself left after the landing (the merged branch left on origin
     when deleting it was refused, in bin/land's own sentence with git's reason) —
@@ -347,13 +350,10 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
         except OSError:
             return True, "", left_steps, False
     finally:
-        # A folder of this command's own goes away with the landing, unless the
-        # landing was refused and a squash check's whole output stands in it: the
-        # refusal named that file, so the folder stands at the named path until
-        # its reader has read the failure (fac-as77.67.2).
-        if own_folder and not (
-            refused and os.path.isfile(os.path.join(landing_artifacts_dir, "squash-check-output"))
-        ):
+        # The refusal named the file holding a check's whole output, so a folder
+        # holding one must outlast it.
+        kept_for_check_output = refused and glob.glob(os.path.join(landing_artifacts_dir, "*-check-output"))
+        if own_folder and not kept_for_check_output:
             shutil.rmtree(landing_artifacts_dir, ignore_errors=True)
 
 
@@ -747,10 +747,12 @@ def land_promote():
     """Moves develop onto main after the root Bead's landing Ask is approved.
 
     The Epics develop carries are named first, so the Human's approval and this
-    command's record say what main gains. The promotion lands through bin/land from a
-    worktree on develop and keeps the develop branch itself standing
-    (fac-as77.1.5). Its last line names the landing's reason, the outcome and every step
-    left, as land_epic's last line does (fac-as77.77).
+    command's record say what main gains. The promotion lands through bin/land's
+    --promote from a worktree on develop, and develop itself stays standing
+    (fac-as77.1.5). Its last line names the landing's reason, the outcome and every
+    step left, as land_epic's last line does (fac-as77.77). bin/land has already
+    said why it refused, so this command adds no sentence of its own, and the
+    approval is marked used only after a move that happened.
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -771,17 +773,16 @@ def land_promote():
         print("factory: develop carries no landed Epic onto main.")
     worktree, made_here = branch_worktree(main, "develop")
     try:
-        # The root Bead names the landing in its pull request or commit, as an Epic does.
         pm_pane = label_for(main)
         landed, landing_note, land_left_steps, _land_clashed = run_bin_land(
-            worktree, "main", run_message(pm_pane, root_id), main, ("--keep-branch",)
+            worktree, "main", run_message(pm_pane, root_id), main, ("--promote",)
         )
     finally:
         if made_here:
             remove_worktree(main, worktree)
             shutil.rmtree(os.path.dirname(worktree), ignore_errors=True)
     if not landed:
-        sys.exit("factory: bin/land refused to land develop on main, so main did not move")
+        sys.exit(1)
     # The promotion happened, so its approval is spent, and the Epics it carried are
     # main's now: take their carried-on-develop labels off (fac-as77.1.5). As after an
     # Epic's landing, each of these steps runs even when an earlier one fails, and a
