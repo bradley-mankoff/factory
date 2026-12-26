@@ -57,6 +57,19 @@ ask <bead id> gate <question>` records a gate's question on its Bead, with no ho
 and no label: the gate waits in Archon's queue already and is answered there with its Run's
 id, and a label would make `factory asks` read a second, stale copy of it.
 
+A grilling Ask is asked with its parts: `factory ask <bead id> grilling --round` reads one
+JSON object on standard input (a heading and each question's text may be left out; each
+question's number, title and recommended answer may not), writes the readable question
+from those parts, and refuses a round given any other way in one sentence showing the
+shape it wants, with nothing written. A landing Ask may name its change before its
+question, `factory ask <bead id> landing --change "<address or branch>" "<the question>"`;
+left out, the page shows the branch it already reads for that Bead. In the comment, a
+round's parts or a landing's change stands one line ahead of the `Question:` line, as
+`Parts: <the JSON on one line>` or `Change: <address or branch>`, and everything from
+`Question:` on is the question and is never read as a field, so a question holding lines
+that start `Asked: ` or `Parts: ` is read back whole. `factory asks --json` gives the
+parts as `round` and the change as `change`, beside the readable `question`.
+
 Once the Ask is written, `factory ask` prints one line saying the question must be shown
 in full in the pane: the pane is the only way the Human sees it in full. The question also goes
 into the news (factory_core/news.py), which wakes nobody. The Ask's comment also records the pane that asked it, from the caller's
@@ -223,21 +236,87 @@ PREFIXES = {
     "asked": "Asked: ",
     "asking_pane": "Asked by: ",
     "how_to_answer": "How to answer: ",
+    "parts": "Parts: ",
+    "change": "Change: ",
     "question": "Question: ",
 }
 
 
-# The fields every Ask's comment carries. The asking pane is the one field a comment may
-# lack, recorded only when the caller named a pane, so it is left out here rather than
-# listed a second time where parse_ask checks the fields.
-REQUIRED_FIELDS = tuple(field for field in PREFIXES if field != "asking_pane")
+# The fields every Ask's comment carries. The asking pane, a round's parts and a
+# landing's change are the fields a comment may lack — the pane recorded only when
+# the caller named one, the parts and change only on the Asks that carry them — so
+# they are left out here rather than listed a second time where parse_ask checks.
+REQUIRED_FIELDS = ("asked", "how_to_answer", "question")
 
 
-def ask_record(bead, kind, question):
+# The one sentence a round given without its parts is refused with, showing the
+# shape `factory ask <bead id> grilling --round` wants on standard input.
+ROUND_REFUSAL = (
+    'factory: a round asked with --round is JSON on standard input like '
+    '{"heading": "Round 2", "questions": [{"number": 4, "title": "title", "text": "text", "recommended": "recommended"}]}.'
+)
+
+
+def normalize_round(data):
+    """A round as its parts, or None when `data` is not one a grilling Ask can carry.
+
+    The parts are its heading (empty when left out) and its questions in order, each
+    with its number, title, text (empty when left out) and recommended answer. A
+    round with no questions, a repeated number, or a question lacking its title or
+    its recommended answer is no round here, so a Manager still wording a round as
+    plain text is refused rather than losing its cards without knowing.
+    """
+    if not isinstance(data, dict):
+        return None
+    heading = data.get("heading", "")
+    questions = data.get("questions")
+    if not isinstance(heading, str) or not isinstance(questions, list) or not questions:
+        return None
+    numbers = set()
+    carried = []
+    for question in questions:
+        if not isinstance(question, dict):
+            return None
+        number, title = question.get("number"), question.get("title")
+        text, recommended = question.get("text", ""), question.get("recommended")
+        if type(number) is not int or number in numbers:
+            return None
+        if not isinstance(title, str) or not title.strip():
+            return None
+        if not isinstance(text, str) or not isinstance(recommended, str) or not recommended.strip():
+            return None
+        numbers.add(number)
+        carried.append({"number": number, "title": title, "text": text, "recommended": recommended})
+    return {"heading": heading, "questions": carried}
+
+
+def round_from_parts(text):
+    """The round a `Parts:` line carries, or None when it carries none that parses."""
+    try:
+        return normalize_round(json.loads(text))
+    except (TypeError, ValueError):
+        return None
+
+
+def round_text(round_parts):
+    """The readable question a round's parts are written as, so the round is written once."""
+    blocks = []
+    for question in round_parts["questions"]:
+        lines = [f"❓ **Q{question['number']}** - **{question['title']}**"]
+        if question["text"]:
+            lines += ["", question["text"]]
+        lines += ["", f"➡️ {question['recommended']}"]
+        blocks.append("\n".join(lines))
+    body = "\n\n---\n\n".join(blocks)
+    return f"{round_parts['heading']}\n\n{body}" if round_parts["heading"] else body
+
+
+def ask_record(bead, kind, question, round_parts=None, change=None):
     """An Ask as it is written: its fields, its project and folder.
 
     A gate records no how to answer: a gate is answered with its Run's id, which only
-    Archon's queue names, so its comment is a record rather than a listable Ask.
+    Archon's queue names, so its comment is a record rather than a listable Ask. A
+    grilling round's parts and a landing's change ride beside the readable question.
     """
     repo = os.getcwd()
     return {
@@ -247,6 +326,8 @@ def ask_record(bead, kind, question):
         "bead": bead,
         "kind": kind,
         "question": question,
+        "round": round_parts,
+        "change": change,
         "how_to_answer": None if kind == GATE else f'factory answer {bead} "<your answer>"',
         "asked": datetime.now().strftime("%Y-%m-%d %H:%M"),
     }
@@ -263,19 +344,40 @@ def ask_comment(record):
         lines.append(PREFIXES["asking_pane"] + record["asking_pane"])
     if record["how_to_answer"]:
         lines.append(PREFIXES["how_to_answer"] + record["how_to_answer"])
+    if record.get("round"):
+        lines.append(PREFIXES["parts"] + json.dumps(record["round"], ensure_ascii=False, separators=(",", ":")))
+    if record.get("change"):
+        lines.append(PREFIXES["change"] + record["change"])
     lines.append(PREFIXES["question"] + record["question"])
     return "\n".join(lines)
 
 
 def ask(argv):
-    if len(argv) < 3:
+    if len(argv) < 2:
         sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
     bead, kind, *words = argv
     if kind not in KINDS:
         sys.exit(f"factory: unknown kind '{kind}'; the kinds are {', '.join(KINDS)}")
-    # The rest is one question: a shell that does not quote it still asks the whole thing.
-    question = " ".join(words)
-    record = ask_record(bead, kind, question)
+    round_parts, change = None, None
+    if kind == "grilling":
+        # A round is asked with its parts, never as plain words: a Manager still
+        # wording it the old way would lose its cards without knowing.
+        if words != ["--round"]:
+            sys.exit(ROUND_REFUSAL)
+        round_parts = round_from_parts(sys.stdin.read())
+        if round_parts is None:
+            sys.exit(ROUND_REFUSAL)
+        question = round_text(round_parts)
+    else:
+        if kind == LANDING and words[:1] == ["--change"]:
+            change, words = "".join(words[1:2]).strip(), words[2:]
+            if not change or "\n" in change or "\r" in change:
+                sys.exit(f"factory: --change needs the address or branch after it\n{USAGE}")
+        # The rest is one question: a shell that does not quote it still asks the whole thing.
+        question = " ".join(words)
+        if not question:
+            sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
+    record = ask_record(bead, kind, question, round_parts, change)
     # The comment first, so the label never advertises an Ask with no fields to read.
     bd_write(bead, "comments", "add", bead, ask_comment(record))
     if kind != GATE:
@@ -296,26 +398,35 @@ def ask(argv):
 
 
 def parse_ask(text):
-    """An Ask's fields from its comment, or None when the comment is not an Ask's."""
+    """An Ask's fields from its comment, or None when the comment is not an Ask's.
+
+    Everything from the `Question:` line on is the question and is never read as a
+    field, so a question holding lines that start with a field's prefix is read
+    back whole and the Ask's own fields stand as they were written. A round's
+    `Parts:` line is read here into `round`, so no caller parses it again.
+    """
     lines = text.split("\n")
     if not lines[0].startswith("Ask: "):
         return None
     fields = {}
     for line in lines[1:]:
+        if "question" in fields:
+            fields["question"] += "\n" + line
+            continue
         for field, prefix in PREFIXES.items():
             if line.startswith(prefix):
                 fields[field] = line[len(prefix) :]
                 break
-        else:
-            # A question runs over its lines; every other field is one line.
-            if "question" in fields:
-                fields["question"] += "\n" + line
-    # The asking pane is recorded only when the caller named one, so it is the one field an
-    # Ask may lack: an Ask made before panes were recorded has none, and reads as the
-    # project's Project Manager's instead.
+    # The asking pane, a round's parts and a landing's change may each be missing: the
+    # pane is recorded only when the caller named one — an Ask made before panes were
+    # recorded has none, and reads as the project's Project Manager's instead — and the
+    # parts and the change ride only on the Asks that carry them.
     if not all(field in fields for field in REQUIRED_FIELDS):
         return None
     fields["kind"] = lines[0][len("Ask: ") :].strip()
+    round_parts = round_from_parts(fields.pop("parts", ""))
+    if round_parts is not None:
+        fields["round"] = round_parts
     return fields
 
 
@@ -373,6 +484,9 @@ def project_asks(repo, open_only=False, limits=None):
                     "asked": fields["asked"],
                     "asking_pane": fields.get("asking_pane") or manager_pane,
                 }
+                # A round's parts and a landing's change ride beside the readable
+                # question, as `round` and `change`, for every reader of the list.
+                entry.update({name: fields[name] for name in ("round", "change") if fields.get(name)})
                 # A GM-marked answer after the Ask shows the Ask as the GM's, on its standing
                 # grant, in both forms of the list; the person's own answer carries neither
                 # field (fac-as77.31.7). An open-only list shows no answered Ask, so it checks

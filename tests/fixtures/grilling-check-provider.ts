@@ -142,27 +142,30 @@ const oldRound = [
 	"➡️ Yes.",
 ].join("\n");
 
-/** The round the changed skill drafts: each choice stated as what the person would notice. */
-const newRound = [
-	"**Round 1**",
-	"",
-	"❓ **Q1** - **When main changes during a review**",
-	"",
-	"An Epic's final review takes about 25 minutes. If other work lands meanwhile, stop and review again (nothing lands unread; it lands about 25 minutes later), or land anyway once the tests pass (no delay, but a clash can reach main unread). Which?",
-	"",
-	"➡️ Stop and review again, because a guarded push would name the commit main must still be on.",
-	"Waiting is the price of never landing unread.",
-	"",
-	"--------",
-	"",
-	"❓ **Q2** - **What you wait for**",
-	"",
-	"Waiting about 25 minutes more for a second review, or landing now with a small chance of an unread clash. Which would you notice and prefer?",
-	"",
-	"➡️ Wait for the second review.",
-].join("\n");
+/** The round the changed skill drafts: its parts as JSON, each choice stated as what the person would notice. */
+const newRound = JSON.stringify(
+	{
+		heading: "Round 1",
+		questions: [
+			{
+				number: 1,
+				title: "When main changes during a review",
+				text: "An Epic's final review takes about 25 minutes. If other work lands meanwhile, stop and review again (nothing lands unread; it lands about 25 minutes later), or land anyway once the tests pass (no delay, but a clash can reach main unread). Which?",
+				recommended: "Stop and review again, because a guarded push would name the commit main must still be on. Waiting is the price of never landing unread.",
+			},
+			{
+				number: 2,
+				title: "What you wait for",
+				text: "Waiting about 25 minutes more for a second review, or landing now with a small chance of an unread clash. Which would you notice and prefer?",
+				recommended: "Wait for the second review.",
+			},
+		],
+	},
+	null,
+	2,
+);
 
-/** The round the changed skill drafts in the question-without-mark scenario: its second question asks for a pick with no question mark, so a check that only grades blocks holding a "?" would never grade it. */
+/** A drafted round in the question-without-mark scenario: its second question asks for a pick with no question mark, so a check that only grades blocks holding a "?" would never grade it. */
 const newRoundNoMark = [
 	"**Round 1**",
 	"",
@@ -181,7 +184,7 @@ const newRoundNoMark = [
 	"➡️ Guard every push.",
 ].join("\n");
 
-/** The round the changed skill drafts in the bold-headings scenario: Q1 is headed in the skill's own form, Q2 has its whole heading inside the bold, and Q3 has no bold at all, so a splitter that only recognises the skill's own form drops Q2 and Q3 ungraded. */
+/** A drafted round in the bold-headings scenario: Q1 is headed in the skill's own form, Q2 has its whole heading inside the bold, and Q3 has no bold at all, so a splitter that only recognises the skill's own form drops Q2 and Q3 ungraded. */
 const newRoundBoldHeadings = [
 	"**Round 1**",
 	"",
