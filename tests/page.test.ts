@@ -40,6 +40,22 @@ const ask = (mac: Home, folder: string, id: string, kind: string, question: stri
 	assert.equal(asked.status, 0, asked.stderr);
 };
 
+/** The round the page tests ask with its parts: Q4 to Q6, its last question's text left out. */
+const pageRound = {
+	heading: "Round 2",
+	questions: [
+		{ number: 4, title: "Which feed ships first?", text: "The archive has fast set.", recommended: "Ship the archive first" },
+		{ number: 5, title: "What is it called?", text: "There is room for one name.", recommended: "Keep the plain name" },
+		{ number: 6, title: "When does it arrive?", recommended: "From the first day" },
+	],
+};
+
+/** Puts a grilling round Ask with its parts, as a Manager does. */
+const askRound = (mac: Home, folder: string, id: string, pane = ""): void => {
+	const asked = mac.run("factory", ["ask", id, "grilling", "--round"], { cwd: folder, env: pane ? { FACTORY_PM_AGENT: pane } : {}, input: JSON.stringify(pageRound) });
+	assert.equal(asked.status, 0, asked.stderr);
+};
+
 const run = (id: string, project: string, more: Partial<ArchonRun> = {}): ArchonRun => ({
 	id, status: "running", workflow_name: "factory-build", codebase_name: `someone/${project}`, started_at: "2026-12-25T10:00:00Z", ...more,
 });
@@ -293,6 +309,73 @@ void test("an answer reaches the Bead word for word, with the yes or no that was
 	assert.match(bead(mac, "alpha", "alpha-2").comments?.at(-1)?.text ?? "", /yes/i);
 	assert.match(notices(mac, "em-alpha-alpha-1"), /The second one\./);
 	assert.equal(asksOf(await page.data(), "alpha").length, 0, "the next poll shows neither");
+});
+
+void test("a round and a landing's change ride through the page's facts as round and change, beside the readable question", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	askRound(mac, folder, "alpha-1");
+	const landed = mac.run("factory", ["ask", "alpha-2", "landing", "--change", "https://example.test/pull/42", "Land it?"], { cwd: folder });
+	assert.equal(landed.status, 0, landed.stderr);
+
+	const data = await (await servePage(mac)).data();
+	assert.deepEqual(askOn(data, "alpha", "alpha-1")?.round, {
+		heading: "Round 2",
+		questions: [
+			{ number: 4, title: "Which feed ships first?", text: "The archive has fast set.", recommended: "Ship the archive first" },
+			{ number: 5, title: "What is it called?", text: "There is room for one name.", recommended: "Keep the plain name" },
+			{ number: 6, title: "When does it arrive?", text: "", recommended: "From the first day" },
+		],
+	}, "the round rides through as its parts");
+	assert.match(askOn(data, "alpha", "alpha-1")?.question ?? "", /Which feed ships first\?/, "beside its readable question");
+	assert.deepEqual([askOn(data, "alpha", "alpha-2")?.change, askOn(data, "alpha", "alpha-2")?.question], ["https://example.test/pull/42", "Land it?"], "the landing's change rides through beside its question");
+});
+
+void test("a second landing Ask on the same Bead that names no change does not carry the first Ask's change", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	const first = mac.run("factory", ["ask", "alpha-1", "landing", "--change", "https://example.test/pull/42", "Land one?"], { cwd: folder });
+	assert.equal(first.status, 0, first.stderr);
+	const page = await servePage(mac);
+	assert.equal(askOn(await page.data(), "alpha", "alpha-1")?.change, "https://example.test/pull/42");
+	const second = mac.run("factory", ["ask", "alpha-1", "landing", "Move develop onto main?"], { cwd: folder });
+	assert.equal(second.status, 0, second.stderr);
+
+	const shown = await page.until("the second landing question", (data) => {
+		const now = askOn(data, "alpha", "alpha-1");
+
+		return now?.question === "Move develop onto main?" ? now : false;
+	});
+
+	assert.equal(shown.change, undefined, "no change was given for this Ask, so none of an earlier Ask's may ride along");
+});
+
+void test("answers posted to the page's server reach the Bead and the asking Manager by number, his words unchanged and Q5 left open", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	askRound(mac, folder, "alpha-1", "em-alpha-alpha-1");
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	const page = await servePage(mac);
+
+	const posted = await page.act("/answer", { project: "alpha", bead: "alpha-1", run: null, answers: [{ number: 4, yes: true }, { number: 6, words: "Call it Archive" }] });
+	assert.equal(posted.status, 200, posted.message);
+	const answered = bead(mac, "alpha", "alpha-1");
+	assert.match(answered.comments?.at(-1)?.text ?? "", /Q4: yes\. Q5: left open\. Q6: Call it Archive\./, "the Bead's comment says each answer by number");
+	assert.doesNotMatch(answered.comments?.at(-1)?.text ?? "", /no, Call it Archive/, "his words stand as he typed them");
+	assert.match(notices(mac, "em-alpha-alpha-1"), /Q4: yes\. Q5: left open\. Q6: Call it Archive\./, "the asking Manager's Notice says the same");
+	assert.equal(asksOf(await page.data(), "alpha").length, 0, "the next poll shows it answered");
+});
+
+void test("answers posted for a number the round does not hold are refused with nothing written", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	askRound(mac, folder, "alpha-1");
+	const page = await servePage(mac);
+
+	const refused = await page.act("/answer", { project: "alpha", bead: "alpha-1", run: null, answers: [{ number: 9, yes: true }] });
+
+	assert.deepEqual([refused.status, /Q9/.test(refused.message)], [409, true], refused.message);
+	assert.deepEqual([bead(mac, "alpha", "alpha-1").labels, bead(mac, "alpha", "alpha-1").comments?.length], [["waiting-on-human"], 1]);
 });
 
 void test("a gate takes a tap: yes approves it, no sends it back with the words, and words alone are refused", async () => {

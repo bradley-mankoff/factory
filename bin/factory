@@ -10,8 +10,8 @@ import sys
 
 # Each verb: the module of factory_core/ that answers it, the function there, and how it is used.
 VERBS = {
-    "ask": ("asks", "ask", "<bead id> <kind> <question>", "put an Ask on a Bead"),
-    "answer": ("answers", "answer", "[--yes|--no] [--gm --reason <why>] <ask> <words>", "record the Human's answer"),
+    "ask": ("asks", "ask", "<bead id> <kind> <question> | <bead id> grilling --round | <bead id> landing [--change <address or branch>] <question>", "put an Ask on a Bead"),
+    "answer": ("answers", "answer", "[--yes|--no] [--gm --reason <why>] <ask> <words> | <bead id> --answers", "record the Human's answer"),
     "acted": ("asks", "acted", '[--all] <bead id> [--close "<reason>"]', "mark an answer acted on"),
     "asks": ("asks", "asks", "[--json] [--open] [--gates] [--project <repo>]", "every open Ask on this Mac"),
     "quiet": ("quiet", "quiet", "--project <repo>", "whether a turn's end may stay quiet"),

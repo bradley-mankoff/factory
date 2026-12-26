@@ -7,7 +7,7 @@ import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from factory_core.asks import LABEL, comment_text, parse_ask
+from factory_core.asks import LABEL, comment_text, normalize_round, parse_ask
 from factory_core.epics import epic_branch_of
 from factory_core.page.reading import (
     PARALLEL_LIMIT, beads_by_id, beads_folder, closed_beads_under, project_beads, run_json, run_json_partial,
@@ -23,8 +23,9 @@ def shaped_asks(asks):
 
     Each Ask rides along as factory asks gives it: its Bead, its Run when it is a
     gate, its kind, its question word for word, its demo video link when it has
-    one, when it was asked and the pane that asked it. An Ask list that cannot be
-    read is no Asks here, never a guess at one.
+    one, when it was asked and the pane that asked it, and — a grilling round's
+    parts as `round`, a landing's change as `change` — beside its readable
+    question. An Ask list that cannot be read is no Asks here, never a guess at one.
     """
     if not isinstance(asks, list):
         return []
@@ -44,6 +45,12 @@ def shaped_asks(asks):
             "asking_pane": text_or_none(ask.get("asking_pane")),
             "asked": text_or_none(ask.get("asked")),
         }
+        round_parts = normalize_round(ask.get("round"))
+        if round_parts is not None:
+            entry["round"] = round_parts
+        change = text_or_none(ask.get("change"))
+        if change:
+            entry["change"] = change
         entry["video"], entry["video_gone"] = ask_video_address(entry)
         found.append(entry)
     return found
@@ -146,7 +153,10 @@ def last_shown_asks(repo):
         return copy.deepcopy(_LAST_SHOWN_ASKS.get(beads_folder(repo), []))
 
 
-# What a spec-review or landing Ask carries for the person to judge by.
+# What a spec-review or landing Ask carries for the person to judge by, recomputed
+# from the project's Beads on each read. A round's parts and a landing's change are
+# not here: they belong to one Ask's own comment, so a missing one means none was
+# given, never that an earlier Ask's is carried over.
 JUDGING_CONTEXT_FIELDS = ("spec", "closed_beads", "change_branch", "landing_context_unread")
 
 
@@ -365,6 +375,7 @@ def bead_asks(repo, beads):
             "asking_pane": text_or_none(fields.get("asking_pane")) or manager_pane,
             "asked": text_or_none(fields.get("asked")),
         }
+        entry.update({name: fields[name] for name in ("round", "change") if fields.get(name)})
         entry["video"], entry["video_gone"] = ask_video_address(entry)
         with _LAST_BEAD_ASK_LOCK:
             # A fresh comments entry carries no judging context —
@@ -512,15 +523,14 @@ def ask_context(asks, beads, repo):
     Epic it sits on, where the Spec lives — and a landing Ask carries that
     Epic's closed Beads and the branch its Epic lands from, the branch its
     epic-branch label names, so the person judges each from what is on the
-    page rather than from the question alone. The branch rides along
-    whether or not the question names an address for the change: a landing
-    by squash opens no pull request, so its question names the branch in
-    plain words and no link, and the page shows that branch as plain text
-    where the question gives it word for word. A promotion's landing Ask
-    sits on the project root, which no epic-branch label gives a branch;
-    the branch it promotes is develop — the branch factory land --promote
-    moves onto main — and the page shows it where the question names
-    develop word for word. Every other kind
+    page rather than from the question alone. The page shows the change the
+    Ask names (`change`, an address or a branch), or else this branch,
+    whatever the question says: a landing by squash opens no pull request,
+    so its change is a branch and the page shows it as plain text. A
+    promotion's landing Ask sits on the project root, which no
+    epic-branch label gives a branch; the branch it promotes is develop —
+    the branch factory land --promote moves onto main — and that is the
+    branch the page shows when the Ask names no change. Every other kind
     carries neither: its question, video and answer controls stay exactly
     as they were. The Beads are the ones this build already read for the
     project, so the context costs no extra read beyond a spec-review Ask's

@@ -181,23 +181,25 @@ void test("a spec-review question shows its Spec under it, the first part open a
 	assert.match(words(askOn(short, "Approve?")), /could not be read/);
 });
 
-void test("a landing question shows the closed work and the change it names, by its address or its branch", async () => {
-	const cases: Array<[string, string, string]> = [
-		["Land it? See https://example.test/pull/42. The demo is https://example.test/a.mp4", "alpha-1-page", "https://example.test/pull/42"],
-		["Land it? The change is on branch alpha-1-page.", "alpha-1-page", "alpha-1-page"],
-		["Move develop onto main?", "develop", "develop"],
-		["Land it? The change is on branch alpha-9-other. Land?", "", "alpha-9-other"],
-		["Land the alpha-9-other branch?", "", "alpha-9-other"],
-		["Land the development work?", "develop", ""],
-		["Land it? A demo video of the branch is at /x/run.mp4", "", ""],
+void test("a landing question shows the closed work and its change: an address as a link, a branch as text, and none given the branch read for its Bead", async () => {
+	const cases: Array<[string | undefined, string, string]> = [
+		["https://example.test/pull/42", "alpha-1-page", "https://example.test/pull/42"],
+		["alpha-1-page", "alpha-1-page", "alpha-1-page"],
+		["alpha-9-other", "alpha-1-page", "alpha-9-other"],
+		[undefined, "develop", "develop"],
+		[undefined, "", ""],
 	];
 
-	for (const [question, change_branch, change] of cases) {
-		const screen = await open(facts([project("alpha", { asks: [ask({ kind: "landing", question, change_branch, closed_beads: [{ id: "alpha-1.1", title: "The list" }] })] })]));
+	for (const [change, change_branch, shown] of cases) {
+		const landing = ask({ kind: "landing", question: "Land it?", change_branch, closed_beads: [{ id: "alpha-1.1", title: "The list" }] });
+
+		if (change !== undefined) {landing.change = change;}
+
+		const screen = await open(facts([project("alpha", { asks: [landing] })]));
 		const context = withClass(screen.body, "landing-context")[0];
-		assert.deepEqual(seen(context), ["The list · alpha-1.1", ...(change ? ["Change:", change] : [])], question);
+		assert.deepEqual(seen(context), ["The list · alpha-1.1", ...(shown ? ["Change:", shown] : [])], `change ${change ?? "none"} on branch ${change_branch}`);
 		const link = all(context).find((each) => each.tagName === "A");
-		assert.equal(link?.href, change.startsWith("https") ? change : undefined, question);
+		assert.equal(link?.href, shown.startsWith("https") ? shown : undefined, `change ${change ?? "none"}`);
 	}
 
 	const unread = await open(facts([project("alpha", { asks: [ask({ kind: "landing", question: "Land?", landing_context_unread: true, closed_beads: [] })] })]));
@@ -217,16 +219,27 @@ const round = [
 	"**For your information**: The key arrives on Tuesday.",
 ].join("\n");
 
-const grilling = async (question = round) => {
-	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "grilling", question })] })]));
+const roundParts = {
+	heading: "Round 2",
+	questions: [
+		{ number: 1, title: "Which feed ships first?", text: "The archive has `fast` set.", recommended: "**Ship** the archive first" },
+		{ number: 2, title: "What is it called?", text: "There is room for one name.", recommended: "Keep the plain name" },
+		{ number: 3, title: "When do phones get it?", recommended: "From the first day" },
+	],
+};
+
+const grilling = async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "grilling", question: round, round: roundParts })] })]));
 	const block = withClass(screen.body, "ask")[0];
 
 	return { screen, block, cards: withClass(block, "grilling-question") };
 };
 
+const cardWords = (cards: Array<PageElement>): Array<Array<string>> => cards.map((card) => all(card).filter((each) => each.innerHTML).map((each) => each.innerHTML));
+
 void test("a round of questions shows one card each with its recommendation, and nothing that is only for information", async () => {
 	const { block, cards } = await grilling();
-	assert.deepEqual(cards.map((card) => all(card).filter((each) => each.innerHTML).map((each) => each.innerHTML)), [
+	assert.deepEqual(cardWords(cards), [
 		["<p><strong>Q1</strong> - <strong>Which feed ships first?</strong></p>", "<p>The archive has <code>fast</code> set.</p>", "<p>➡️ <strong>Ship</strong> the archive first</p>"],
 		["<p><strong>Q2</strong> - <strong>What is it called?</strong></p>", "<p>There is room for one name.</p>", "<p>➡️ Keep the plain name</p>"],
 		["<p><strong>Q3</strong> - <strong>When do phones get it?</strong></p>", "<p>➡️ From the first day</p>"],
@@ -235,22 +248,34 @@ void test("a round of questions shows one card each with its recommendation, and
 	assert.doesNotMatch(block.textContent, /For your information|Tuesday/);
 });
 
-void test("a round's answers go as one, a skipped question left open", async () => {
-	const cases: Array<[string, Array<string>, unknown]> = [
-		["the first accepted, the second in words, the third skipped", ["yes", "use the live name", ""], "Q1: yes. Q2: no, use the live name."],
-		["every recommendation taken", ["yes", "yes", "yes"], "yes"],
-		["words that open with yes or no stand as typed", ["Yes, both", "No way, use X.", "no"], "Q1: Yes, both. Q2: No way, use X. Q3: no."],
+void test("a round asked with its parts shows the same cards whatever its wording", async () => {
+	const { screen, block, cards } = await grilling();
+	const shown = cardWords(cards);
+	await screen.show(facts([project("alpha", { asks: [ask({ kind: "grilling", question: "Any words at all, laid out any way\nQ1 is not a heading here", round: roundParts })] })]));
+	assert.deepEqual(cardWords(withClass(block, "grilling-question")), shown, "the cards come from the parts, not the wording");
+});
+
+void test("a round's answers go by number, a skipped question left open", async () => {
+	/** What the person does on one card: taps Yes, types words, both or neither. */
+	type Given = { yes?: true; words?: string };
+
+	const cases: Array<[string, Array<Given>, unknown]> = [
+		["the first accepted, the second in words, the third skipped", [{ yes: true }, { words: "use the live name" }, {}], [{ number: 1, yes: true }, { number: 2, words: "use the live name" }]],
+		["every recommendation taken card by card", [{ yes: true }, { yes: true }, { yes: true }], [{ number: 1, yes: true }, { number: 2, yes: true }, { number: 3, yes: true }]],
+		["words stand as typed, over a tapped yes on the same card", [{ yes: true, words: "Yes, both" }, { words: "No way, use X." }, { words: "no" }], [{ number: 1, words: "Yes, both" }, { number: 2, words: "No way, use X." }, { number: 3, words: "no" }]],
 	];
 
 	for (const [what, given, expected] of cases) {
 		const { screen, block, cards } = await grilling();
 
-		for (const [place, answer] of given.entries()) {
-			if (answer === "yes") {await tap(button(cards[place], "Yes"));} else {box(cards[place]).value = answer;}
+		for (const [place, { yes, words: typed }] of given.entries()) {
+			if (yes) {await tap(button(cards[place], "Yes"));}
+
+			box(cards[place]).value = typed ?? "";
 		}
 
 		await tap(button(block, "Submit answers"));
-		assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, answer: expected }], what);
+		assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, answers: expected }], what);
 	}
 
 	const whole = await grilling();
@@ -260,23 +285,26 @@ void test("a round's answers go as one, a skipped question left open", async () 
 	assert.deepEqual(whole.screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, answer: "yes", decision: "yes" }]);
 });
 
-void test("a half-answered round survives a refresh, and one that cannot be split shows as it was written", async () => {
+void test("a half-answered round survives a refresh and a change of the round's words", async () => {
 	const { screen, block, cards } = await grilling();
 	await tap(button(cards[0], "Yes"));
 	box(cards[1]).value = "half";
 	box(cards[1]).focus();
 	await screen.refresh();
 	assert.deepEqual([withClass(block, "grilling-question"), box(cards[1]).value, screen.document.activeElement === box(cards[1]), button(cards[0], "Yes").className], [cards, "half", true, "grilling-yes selected"]);
-	await screen.show(facts([project("alpha", { asks: [ask({ kind: "grilling", question: round.replace("Round 2", "Round 2, again") })] })]));
+	await screen.show(facts([project("alpha", { asks: [ask({ kind: "grilling", question: round.replace("Round 2", "Round 2, again"), round: roundParts })] })]));
 	const again = withClass(block, "grilling-question");
 	assert.deepEqual([box(again[1]).value, button(again[0], "Yes").className], ["half", "grilling-yes selected"], "and a change of the round's words");
+});
 
-	for (const broken of [round.replace("➡️ Keep the plain name", ""), round.replace("**Q3**", "**Q1**"), "Which feed ships first?"]) {
-		const shown = await grilling(broken);
-		assert.equal(shown.cards.length, 0);
-		assert.ok(seen(shown.block).includes(broken.trim()));
-		button(shown.block, "Answer");
-	}
+void test("an Ask in the old shape, a round written as text included, shows its text with one answer box and can be answered", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "grilling", question: round })] })]));
+	const block = withClass(screen.body, "ask")[0];
+	assert.equal(withClass(block, "grilling-question").length, 0, "no cards are read out of its text");
+	assert.ok(seen(block).includes(round.trim()), "its text shows whole");
+	box(block).value = "Ship the archive first";
+	await tap(button(block, "Answer"));
+	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, answer: "Ship the archive first", decision: "" }]);
 });
 
 void test("the page loads one time at a time, and an act taken meanwhile loads again after it", async () => {

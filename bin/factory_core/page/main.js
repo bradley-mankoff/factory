@@ -189,17 +189,18 @@ async function postAction(entry, path, body, unsent, refused) {
   await reloadAfterAction();
 }
 
-// One answer sent to the server in the person's words, then the page reloads
-// its data so the answered question leaves it. The words are the person's,
-// exactly as typed, or 'yes' from its one-tap button; the server records
-// them through factory answer as a pane answer would. A refusal shows the
+// One answer sent to the server, then the page reloads its data so the answered
+// question leaves it. What is said is `{ answer, decision }`, the person's words
+// exactly as typed or 'yes' from its one-tap button, or a round's `{ answers }`
+// by number; the server records either through factory answer as a pane answer
+// would. A refusal shows the
 // server's own message on the Ask block itself, where the person is looking,
 // and leaves the typed words in their box: the block is kept across
 // refreshes (askBlock below), so neither the words nor the message is wiped
 // by the next poll.
-async function sendAnswer(entry, answer, decision) {
+async function sendAnswer(entry, said) {
   await postAction(entry, 'answer',
-    { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, answer, decision },
+    { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, ...said },
     'The answer could not be sent. Try again.', 'The answer was refused.');
 }
 
@@ -367,136 +368,24 @@ function projectControls(projectName, header, current) {
   return entry;
 }
 
-// A grilling round split into its questions, or null when it cannot be split.
+// A round is read only from the parts its Ask carries (`ask.round`, which the
+// server has checked), never out of its wording.
 //
-// The grilling skill writes a round as a bold heading, each question opening
-// with an emoji, Qn and a bold title, its context and question under it and a
-// recommended answer on the arrow line, the questions separated by --- and
-// For your information last, with no question after it: that part is parsed
-// only so its lines are never mistaken for a question, and the page never
-// shows it. A round is split only when every such header is whole, no
-// question number repeats and each question carries a recommended answer:
-// anything else returns null and the Ask shows as it always has, never as
-// an error.
-function parseGrillingRound(text) {
-  if (typeof text !== 'string' || !text) { return null; }
-
-  const questions = [];
-  const numbers = new Set();
-  const headingLines = [];
-  let pastInformationPart = false;
-  let current = null;
-  let inRecommended = false;
-
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim();
-
-    if (pastInformationPart) { continue; }
-
-    const informationHeading = /^\*\*For your information\*\*:?/.test(trimmed);
-
-    if (informationHeading) {
-      if (!questions.length) { return null; }
-
-      pastInformationPart = true;
-      current = null;
-      continue;
-    }
-
-    const header = /^\u2753\s*\*\*Q(\d+)\*\*\s*-\s*\*\*(.+?)\*\*\s*$/.exec(trimmed);
-
-    if (header) {
-      const number = header[1];
-
-      if (numbers.has(number)) { return null; }
-
-      numbers.add(number);
-      current = { number, title: header[2], body: [], recommended: [] };
-      questions.push(current);
-      inRecommended = false;
-      continue;
-    }
-
-    if (trimmed.startsWith('\u2753')) { return null; }
-
-    const recommended = /^\u27a1\uFE0F?\s*(.*)$/.exec(trimmed);
-
-    if (recommended) {
-      if (!current) { return null; }
-
-      inRecommended = true;
-
-      if (recommended[1]) { current.recommended.push(recommended[1]); }
-
-      continue;
-    }
-
-    if (/^---\s*$/.test(trimmed)) { current = null; inRecommended = false; continue; }
-
-    if (!trimmed) {
-      if (current && !inRecommended) { current.body.push(line); }
-
-      continue;
-    }
-
-    if (inRecommended && current) { current.recommended.push(trimmed); continue; }
-
-    if (current) { current.body.push(line); continue; }
-
-    if (questions.length) { return null; }
-
-    headingLines.push(trimmed);
-  }
-
-  if (!questions.length) { return null; }
-
-  for (const question of questions) {
-    if (!question.recommended.join(' ').trim()) { return null; }
-  }
-
-  return {
-    heading: headingLines.join('\n'),
-    questions: questions.map((question) => ({
-      number: question.number,
-      title: question.title,
-      body: question.body.join('\n').trim(),
-      recommended: question.recommended.join(' '),
-    })),
-  };
-}
-
-// One composed answer for a round, as the grilling skill reads it.
-//
-// Each question with typed words answers with those words: as typed when
-// they already open with yes or no ("Qn: yes.", "Qn: No way, use X."), and
-// with a "no, " in front otherwise ("Qn: no, <words>."), and each one whose
-// Yes was chosen answers "Qn: yes."; a question with neither is left out, so
-// it stays open for the next round. When every question took its
-// recommendation the whole answer is the one word "yes", as Yes to all sends.
-// Typed words win over a chosen Yes on the same card, so a correction typed
-// after tapping Yes is the answer that is recorded.
-function composeGrillingAnswer(round, cards) {
-  const entries = [];
-  let everyRecommendation = round.questions.length > 0;
+// The answers a round's cards hold, by number, as `factory answer --answers`
+// reads them: a card's typed words where it has any — his words as he typed
+// them, with no guess put in front — over its chosen Yes, and each chosen Yes
+// as yes. A card with neither holds no answer here, so it stays open.
+function roundAnswers(cards) {
+  const answers = [];
 
   for (const card of cards) {
     const words = card.typed.value.trim();
 
-    if (words) {
-      entries.push('Q' + card.number + ': ' + (/^(yes|no)\b/i.test(words) ? words : 'no, ' + words));
-      everyRecommendation = false;
-    } else if (card.accepted) {
-      entries.push('Q' + card.number + ': yes.');
-    } else {
-      everyRecommendation = false;
-    }
+    if (words) { answers.push({ number: card.number, words }); }
+    else if (card.accepted) { answers.push({ number: card.number, yes: true }); }
   }
 
-  if (!entries.length) { return ''; }
-
-  if (everyRecommendation) { return 'yes'; }
-
-  return entries.map((entry) => /[.?!]$/.test(entry) ? entry : entry + '.').join(' ');
+  return answers;
 }
 
 // One box for a typed answer, on a plain Ask and on each grilling card alike:
@@ -512,7 +401,7 @@ function typedAnswerBox(placeholder) {
 }
 
 // One part of a round as rendered Markdown: the heading, each question's
-// title, body and recommended answer are all shown the same way.
+// title, text and recommended answer are all shown the same way.
 function markdownPart(markdown) {
   const part = document.createElement('div');
   part.innerHTML = markdownHtml(markdown);
@@ -520,14 +409,14 @@ function markdownPart(markdown) {
   return part;
 }
 
-// One parsed round as cards under its Ask block: one card per question with its
-// own Yes button and answer box, and one Yes to all and one submit for the
-// round. The round's For your information part is not shown at all. Choosing
-// Yes on a card only marks that question accepted; nothing is sent until the
-// round is submitted, so the Ask records the one composed answer. A card kept
+// One round as cards under its Ask block: one card per question in its parts,
+// with its own Yes button and answer box, and one Yes to all and one submit
+// for the round. Choosing Yes on a card only marks that question accepted;
+// nothing is sent until the round is submitted, and then its answers go by
+// number (roundAnswers above), a card with neither left open. A card kept
 // from an earlier build of the same block keeps its typed words and its
 // chosen Yes by question number, so a refresh rebuilding the cards never
-// takes the person's half-typed answer away. The heading, each title, body
+// takes the person's half-typed answer away. The heading, each title, text
 // and recommended answer go through markdownHtml, the page's one Markdown
 // renderer, so the round reads as written instead of showing its asterisks
 // and backticks literally.
@@ -554,7 +443,7 @@ function grillingRoundView(entry, round) {
     cardElement.className = 'grilling-question';
     cardElement.append(markdownPart('**Q' + question.number + '** - **' + question.title + '**'));
 
-    if (question.body) { cardElement.append(markdownPart(question.body)); }
+    if (question.text) { cardElement.append(markdownPart(question.text)); }
 
     cardElement.append(markdownPart('\u27a1\uFE0F ' + question.recommended));
     const kept = previous.get(question.number);
@@ -585,20 +474,20 @@ function grillingRoundView(entry, round) {
   const roundControls = document.createElement('div');
   const yesToAll = document.createElement('button');
   yesToAll.textContent = 'Yes to all';
-  yesToAll.onclick = async () => { await sendAnswer(entry, 'yes', 'yes'); };
+  yesToAll.onclick = async () => { await sendAnswer(entry, { answer: 'yes', decision: 'yes' }); };
 
   const submit = document.createElement('button');
   submit.textContent = 'Submit answers';
   submit.onclick = async () => {
-    const composed = composeGrillingAnswer(round, cards);
+    const answers = roundAnswers(cards);
 
-    if (!composed) {
+    if (!answers.length) {
       entry.message.textContent = 'Answer at least one question, or choose Yes to all.';
 
       return;
     }
 
-    await sendAnswer(entry, composed);
+    await sendAnswer(entry, { answers });
   };
 
   roundControls.append(yesToAll);
@@ -681,105 +570,25 @@ function specReviewView(ask) {
   return container;
 }
 
-// The address of the change a landing question names, or null when it names
-// none by address: the first address in the question that is not the demo
-// video's, spelled exactly as the question gives it, any sentence punctuation
-// trailing it left off.
-function changeAddressIn(question) {
-  const matches = String(question || '').match(/https?:\/\/[^\s"'<>]+/g) || [];
-
-  for (const match of matches) {
-    const address = match.replace(/[.,;:!?)]+$/, '');
-
-    if (address && !address.endsWith('.mp4')) { return address; }
-  }
-
-  return null;
-}
-
-// A word without the sentence's punctuation after it.
-function withoutPunctuation(token) {
-  return (token || '').replace(/[.,;:!?/_-]+$/, '');
-}
-
-function looksLikeABranch(token) {
-  const lower = token.toLowerCase();
-
-  return lower === 'develop' || lower === 'main' || token.includes('-') || token.includes('/');
-}
-
-// The branch a landing question names in plain words, or null when it names
-// none that way: the branch-like word after "branch" ("on branch fac-…",
-// "branch: develop", "the branch is fac-…") or before it ("the develop
-// branch", "the fac-… branch"), spelled exactly as the question gives it
-// with any sentence punctuation trailing it left off. Branch-like is
-// develop or main, or a word carrying a hyphen or a slash — the shapes a
-// branch name takes here — so a word that is no branch name is passed over
-// for the next "branch" in the question, and "a demo video of the branch
-// at /…/run.mp4" names no branch by itself. A branch named only in plain
-// words, with no label behind it, is still taken exactly as given.
-function branchIn(question) {
-  const text = String(question || '');
-
-  for (const match of text.matchAll(/\bbranch\b/gi)) {
-    const after = text.slice(match.index + match[0].length);
-    const prefix = (after.match(/^\s*(?:[:=([]\s*)?(?:(?:is|was|named|called)\s+)?["'`]?/) || [])[0] || '';
-    const token = withoutPunctuation((after.slice(prefix.length).match(/^([A-Za-z0-9][A-Za-z0-9._/-]*)/) || [])[1]);
-
-    if (token && looksLikeABranch(token) && !token.endsWith('.mp4')) { return token; }
-  }
-
-  for (const match of text.matchAll(/["'`]?([A-Za-z0-9][A-Za-z0-9._/-]*)["'`]?\s+branch\b/gi)) {
-    const token = withoutPunctuation(match[1]);
-
-    if (token && looksLikeABranch(token) && !token.endsWith('.mp4')) { return token; }
-  }
-
-  return null;
-}
-
-const inName = (character) => character !== undefined && /[A-Za-z0-9._/-]/.test(character);
-
-// Whether a question gives a branch word for word: the branch stands in it
-// as its own word, not as a piece of a longer word or name — "develop" in
-// "development" is not the develop branch named. A plain scan checking the
-// characters either side, so no pattern is built from the branch itself.
-function namesBranch(question, branch) {
-  if (!branch) { return false; }
-
-  const text = String(question || '');
-
-  for (let index = text.indexOf(branch); index !== -1; index = text.indexOf(branch, index + 1)) {
-    if (!inName(text[index - 1]) && !inName(text[index + branch.length])) { return true; }
-  }
-
-  return false;
-}
-
-// The change a landing Ask shows: the pull request address its question
-// names, as a link, or otherwise the branch its question names, as plain
-// text — there being no address for a branch to link to. A branch the
-// question gives word for word is the Epic's own branch, the one its
-// epic-branch label names and the Ask carries (develop, for a promotion on
-// the project root), checked against the question itself so the line never
-// shows a branch the question does not give; a branch named only in plain
-// words, with no label behind it, is taken as those words give it.
+// The change a landing Ask shows: the change the Ask itself names — its
+// pull request address as a link, or otherwise its branch as plain text —
+// and where it names none, the branch read for its Bead, which a promotion
+// puts at develop. The change is never searched for in the question's words:
+// what the Ask carries is what the page shows, alike on every screen.
 function changeIn(ask) {
-  const address = changeAddressIn(ask.question);
+  const change = ask.change || ask.change_branch;
 
-  if (address) { return { text: address, href: address }; }
+  if (!change) { return null; }
 
-  const branch = namesBranch(ask.question, ask.change_branch) ? ask.change_branch : branchIn(ask.question);
-
-  return branch ? { text: branch, href: null } : null;
+  return { text: change, href: /^https?:\/\//.test(change) ? change : null };
 }
 
 // What a landing Ask shows under its question besides the demo video the page
 // already plays there (fac-ook.12): the Epic's closed Beads, one line each by
-// title with its id, and the change as the question gives it — its pull
-// request address as its own link, or otherwise its branch as plain text,
-// where a squash landing names no pull request and a promotion names the
-// branch it promotes. The video and the answer controls follow it in the
+// title with its id, and the Ask's change — its pull request address as its
+// own link, or otherwise its branch as plain text, where a squash landing
+// names no pull request and a promotion names the branch it promotes. The
+// video and the answer controls follow it in the
 // block, so the person reads what would land, where it is, and watches it,
 // in that order. Nothing here for a landing with no closed Beads and no
 // change — unless its closed Beads and branch were never read for it, where
@@ -854,13 +663,13 @@ function askContextView(ask) {
 // kind carries, the one set a refresh compares against before touching the
 // block, so a kept block (and the typed words and focus in its boxes) is left
 // exactly as it is while the same Ask is merely shown again. A changed Ask has
-// its old body taken out and the new one — cards for a round it now parses as,
-// the plain question otherwise — put before its message, keeping each card's
+// its old body taken out and the new one — cards for a round it carries as
+// its parts, the plain question otherwise — put before its message, keeping each card's
 // typed words and chosen Yes and, for a plain Ask, the words already typed
 // into its box, as they were kept before a changed question rebuilt the box
 // at all.
 function askBodySignature(ask) {
-  return (ask.kind || '') + '\0' + ask.question + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change_branch || '') + '\0' + (ask.landing_context_unread ? 'unread' : '');
+  return (ask.kind || '') + '\0' + ask.question + '\0' + JSON.stringify(ask.round || null) + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change || '') + '\0' + (ask.change_branch || '') + '\0' + (ask.landing_context_unread ? 'unread' : '');
 }
 
 function showAskBody(entry, ask) {
@@ -873,7 +682,7 @@ function showAskBody(entry, ask) {
   entry.question = null;
   entry.controls = null;
   entry.context = null;
-  const round = ask.kind === 'grilling' ? parseGrillingRound(ask.question) : null;
+  const round = ask.kind === 'grilling' ? ask.round : null;
 
   if (round) {
     const view = grillingRoundView(entry, round);
@@ -889,7 +698,7 @@ function showAskBody(entry, ask) {
     const controls = document.createElement('div');
     const yes = document.createElement('button');
     yes.textContent = 'Yes';
-    yes.onclick = async () => { await sendAnswer(entry, 'yes', 'yes'); };
+    yes.onclick = async () => { await sendAnswer(entry, { answer: 'yes', decision: 'yes' }); };
 
     // A gate takes Yes, or what to change: words typed beside it always send it back.
     const isGate = ask.kind === 'gate';
@@ -900,7 +709,7 @@ function showAskBody(entry, ask) {
     send.onclick = async () => {
       const words = typed.value.trim();
 
-      if (words) { await sendAnswer(entry, words, isGate ? 'no' : ''); }
+      if (words) { await sendAnswer(entry, { answer: words, decision: isGate ? 'no' : '' }); }
     };
 
     controls.append(yes);

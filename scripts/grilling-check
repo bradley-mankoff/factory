@@ -50,6 +50,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "bin"))
+from factory_core.asks import normalize_round  # noqa: E402 (found through the line above)
+
 FIXTURE_DIR = ROOT / "tests" / "fixtures" / "grilling-check"
 IDEA_IDS = ("fac-as77.23", "fac-as77.48", "fac-as77.92")
 # The old skill is fixed at this commit (main before fac-as77.94 changed it), never main's
@@ -178,10 +181,33 @@ def draft_task(idea):
     )
 
 
+def json_round_questions(round_text):
+    """Each question in a drafted round given as its parts, or None when it is not one.
+
+    The changed skill puts a round in as one JSON object, so a draft following it
+    is that object, fences or a command around it aside, read as `factory ask`
+    reads it: each question is its heading with its text, its recommended answer
+    left out as the arrow line is left out below, so the grader judges the
+    question, not the Manager's answer.
+    """
+    start = round_text.find("{")
+    if start < 0:
+        return None
+    try:
+        data, _end = json.JSONDecoder().raw_decode(round_text[start:])
+    except json.JSONDecodeError:
+        return None
+    round_parts = normalize_round(data)
+    if round_parts is None:
+        return None
+    return [f"Q{q['number']} - {q['title']}\n\n{q['text']}".strip() for q in round_parts["questions"]]
+
+
 def split_questions(round_text):
     """Each question in a drafted round, as the text a grader can judge on its own.
 
-    A question block opens at its ❓ Q<n> line and runs to the next separator or
+    A round drafted as its parts (above) is read from them. Otherwise a question
+    block opens at its ❓ Q<n> line and runs to the next separator or
     question. A drafter may head a question ❓ **Q1** - **Title**, ❓ **Q2 - Title**
     with the whole heading inside the bold, or ❓ Q3 - Title with no bold at all, so
     every one of those forms opens a block; a heading form that opens no block would
@@ -195,6 +221,9 @@ def split_questions(round_text):
     it. Every block is graded, question mark or not: a block that asks for a pick
     without one is still a question the person must answer.
     """
+    from_parts = json_round_questions(round_text)
+    if from_parts is not None:
+        return from_parts
     question_heading = re.compile(
         r"\s*(?:#{1,6}\s*)?(?:"
         r"(?:❓\s*(?:\*\*|__)?|\*\*|__)Q\d+(?:[:.)—-]\s*)?(?:\*\*|__)?(?:\s*[-—–:.]|\s|$)"
