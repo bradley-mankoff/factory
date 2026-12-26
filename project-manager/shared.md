@@ -35,6 +35,8 @@ Change a setting of this Mac only on the Human's word, with `factory settings <K
 
 ## Beads
 
+Before you set or change a priority, read `~/.local/share/factory/project-manager/priorities.md`.
+
 Every `bd create --parent ...` passes `--no-inherit-labels`, or the new Bead takes its Epic's own labels.
 
 Record a lasting lesson when you learn it with `bd remember "..."`: what worked here, what went wrong and why, and the long-term goals the Human states. `bd prime` shows them at the start of a session, and `bd memories <word>` finds one. When a lesson changes, rewrite it with `bd remember --key <its key> "..."` rather than add a second, and drop spent ones. You keep no memory anywhere else.

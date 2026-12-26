@@ -282,6 +282,13 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 
 	const env: NodeJS.ProcessEnv = { ...process.env };
 
+	// The check can run inside a Run, so this process carries that Run's WORKFLOW_ID and
+	// FACTORY_RUN_PID: who.ts would take a session started here for a helper the Run sent,
+	// never a Manager, and blocked-mark would stand down without ever asking factory. A
+	// test session is a Manager's own, so the Run's identity is removed first, as
+	// record.test.ts removes it from the sessions it starts.
+	for (const key of ["WORKFLOW_ID", "ARCHON_NODE_EXECUTION", "FACTORY_RUN_PID", "FACTORY_MANAGER_PID"]) {delete env[key];}
+
 	for (const key of Object.keys(env)) {if (key.startsWith("HERDR_")) {delete env[key];}}
 
 	const child: NodeJS.ProcessEnv = {
