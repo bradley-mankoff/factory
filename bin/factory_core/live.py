@@ -142,6 +142,12 @@ def peer_cache_file():
     return os.path.join(FACTORY_ROOT, "live-peer.json")
 
 
+def version_in(record):
+    """The version a parsed version record holds, or "" where it holds none."""
+    version = record.get("version") if isinstance(record, dict) else None
+    return version.strip() if isinstance(version, str) else ""
+
+
 def last_known_peer(peer):
     """The last version read from this peer and when, or None where none is known for it.
 
@@ -155,10 +161,10 @@ def last_known_peer(peer):
         return None
     if not isinstance(record, dict) or record.get("peer") != peer:
         return None
-    version, read_at = record.get("version"), record.get("read_at")
-    if not isinstance(version, str) or not version.strip() or not isinstance(read_at, str) or not read_at:
+    version, read_at = version_in(record), record.get("read_at")
+    if not version or not isinstance(read_at, str) or not read_at:
         return None
-    return version.strip(), read_at
+    return version, read_at
 
 
 def remember_peer(peer, version, read_at):
@@ -213,12 +219,10 @@ def read_peer(peer):
         done = None
     if done is not None and done.returncode == 0:
         try:
-            record = json.loads(done.stdout)
+            version = version_in(json.loads(done.stdout)) or None
         except ValueError:
-            record = None
-        candidate = record.get("version") if isinstance(record, dict) else None
-        if isinstance(candidate, str) and candidate.strip():
-            version, answered = candidate.strip(), True
+            pass
+        answered = version is not None
     if answered:
         read_at = iso_moment(int(time.time()))
         remember_peer(peer, version, read_at)
@@ -346,11 +350,6 @@ class RepoView:
         """The earliest tag in release order that holds the landing, or None."""
         return next((name for name in self._release_order if landing_sha in self.held_by(self.tags[name])), None)
 
-    def installed(self, landing_sha):
-        """Whether what is installed holds a landing, as holds_record answers, and the record."""
-        record = self._installed_record
-        return self.holds_record(landing_sha, record), record
-
     def holds_record(self, landing_sha, record):
         """Whether a Mac's version record holds a landing: True, False or "unknown"."""
         commit = self.record_commit(str(record or ""))
@@ -375,7 +374,7 @@ class RepoView:
         return self._record_commits[record]
 
     @cached_property
-    def _installed_record(self):
+    def installed_record(self):
         """version.json's record, or None where this Mac has none."""
         try:
             version, _source = read_version_record()
@@ -393,14 +392,14 @@ def answering(view, asked):
     if record is None:
         kind = next((kind for kind in ("bead", "epic") if (kind, asked) in view.landings), None)
         return asked, kind, asked, None
-    bead_id = str(record.get("id") or asked)
+    full_id = str(record.get("id") or asked)
     if record.get("issue_type") == "epic":
-        return bead_id, "epic", bead_id, epic_branch_of(record)
-    if ("bead", bead_id) not in view.landings:
-        epic = epic_of_bead(view.repo, bead_id)
+        return full_id, "epic", full_id, epic_branch_of(record)
+    if ("bead", full_id) not in view.landings:
+        epic = epic_of_bead(view.repo, full_id)
         if epic and epic.get("id"):
-            return bead_id, "epic", str(epic["id"]), epic_branch_of(epic)
-    return bead_id, "bead", bead_id, None
+            return full_id, "epic", str(epic["id"]), epic_branch_of(epic)
+    return full_id, "bead", full_id, None
 
 
 def iso_moment(moment):
@@ -410,16 +409,11 @@ def iso_moment(moment):
 
 def waited_text(seconds):
     """How long a landing has waited, in the largest whole unit it fills."""
-    if seconds < 60:
-        return "under a minute"
-    if seconds < 3_600:
-        minutes = int(seconds // 60)
-        return f"{minutes} minute" + ("" if minutes == 1 else "s")
-    if seconds < 86_400:
-        hours = int(seconds // 3_600)
-        return f"{hours} hour" + ("" if hours == 1 else "s")
-    days = int(seconds // 86_400)
-    return f"{days} day" + ("" if days == 1 else "s")
+    for size, unit in ((86_400, "day"), (3_600, "hour"), (60, "minute")):
+        if seconds >= size:
+            count = int(seconds // size)
+            return f"{count} {unit}" + ("" if count == 1 else "s")
+    return "under a minute"
 
 
 def core_sentence(facts, *, for_list=False):
@@ -459,20 +453,20 @@ def core_sentence(facts, *, for_list=False):
             clause = "; it is not on the other Mac"
         else:
             clause = "; whether it is on the other Mac is unknown"
-        if facts.get("peer_answered") is False and facts.get("peer_version"):
-            if peer_installed in (True, False):
-                clause += f" (judged by its last known version {facts['peer_version']}, read {facts['peer_read_at']})"
-            else:
-                clause += f" (last known version {facts['peer_version']}, read {facts['peer_read_at']})"
-        elif peer_installed == "unknown" and facts.get("peer_version"):
-            clause += f" (version {facts['peer_version']}, read {facts['peer_read_at']})"
+        if facts["peer_version"]:
+            reading = f"version {facts['peer_version']}, read {facts['peer_read_at']}"
+            if not facts["peer_answered"]:
+                judged = "" if peer_installed == "unknown" else "judged by its "
+                clause += f" ({judged}last known {reading})"
+            elif peer_installed == "unknown":
+                clause += f" ({reading})"
         core += clause
     if asked != answered:
         return f"{asked} travels with its Epic {answered}; {core}"
     return core[:1].upper() + core[1:] if stage == "no-landing-found" else core
 
 
-def facts_of(view, bead_id, kind, work_id, epic_branch=None, *, origin_read, peer=None, for_list=False):
+def facts_of(view, asked_id, kind, work_id, epic_branch=None, *, origin_read, peer=None, for_list=False):
     """The facts of an id, answered by the work `answering` names, and the sentence that carries them.
 
     `peer` is `read_peer`'s answer, or None where no other Mac is asked. A last known version
@@ -490,13 +484,14 @@ def facts_of(view, bead_id, kind, work_id, epic_branch=None, *, origin_read, pee
     else:
         stage = "main" if on_main else "landing-branch"
         if view.project == FACTORY_PROJECT:
-            installed, installed_version = view.installed(sha)
+            installed_version = view.installed_record
+            installed = view.holds_record(sha, installed_version)
             if peer is not None:
                 peer_version, peer_read_at, peer_answered = peer["version"], peer["read_at"], peer["answered"]
                 judged = "unknown" if peer_version is None else view.holds_record(sha, peer_version)
                 peer_installed = judged if (peer_answered or for_list) else "unknown"
     facts = {
-        "id": bead_id,
+        "id": asked_id,
         "epic": work_id if kind == "epic" else None,
         "kind": kind,
         "project": view.project,
@@ -526,14 +521,14 @@ def facts_of(view, bead_id, kind, work_id, epic_branch=None, *, origin_read, pee
 def waiting_items(view, origin_read, now, peer=None):
     """What landed in this project in the last month and is not yet where it goes."""
     newest = {}
-    for (kind, bead_id), (_sha, moment) in sorted(view.landings.items(), key=lambda item: item[1][1]):
-        newest[bead_id] = (kind, moment)
+    for (kind, landed_id), (_sha, moment) in sorted(view.landings.items(), key=lambda item: item[1][1]):
+        newest[landed_id] = (kind, moment)
     items = []
-    for bead_id, (kind, moment) in newest.items():
+    for landed_id, (kind, moment) in newest.items():
         waited = now - moment
         if not 0 <= waited <= MONTH_SECONDS:
             continue
-        facts = facts_of(view, bead_id, kind, bead_id, origin_read=origin_read, peer=peer, for_list=True)
+        facts = facts_of(view, landed_id, kind, landed_id, origin_read=origin_read, peer=peer, for_list=True)
         if view.project == FACTORY_PROJECT:
             waits = facts["installed"] is not True or facts["peer_installed"] is False
         else:

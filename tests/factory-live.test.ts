@@ -53,7 +53,7 @@ const bd = (repo: string, ...args: Array<string>): string => {
 };
 
 /** One commit on a branch of a scratch repo, pushed to its origin, as a landing would be. */
-const commit = (repoFolder: string, branch: string, message: string, options: { date?: string; tag?: string } = {}): string => {
+const commit = (repoFolder: string, branch: string, message: string, options: { date?: string } = {}): string => {
 	const exists = spawnSync("git", ["-C", repoFolder, "rev-parse", "-q", "--verify", `refs/heads/${branch}`], { encoding: "utf8" });
 	git(repoFolder, "checkout", "-q", ...(exists.status === 0 ? [branch] : ["-b", branch]));
 	const env = options.date ? { GIT_AUTHOR_DATE: options.date, GIT_COMMITTER_DATE: options.date } : {};
@@ -67,12 +67,13 @@ const commit = (repoFolder: string, branch: string, message: string, options: { 
 	const sha = git(repoFolder, "rev-parse", "HEAD");
 	git(repoFolder, "push", "-q", "origin", branch);
 
-	if (options.tag) {
-		git(repoFolder, "tag", options.tag, sha);
-		git(repoFolder, "push", "-q", "origin", `refs/tags/${options.tag}`);
-	}
-
 	return sha;
+};
+
+/** Tags a commit and pushes the tag, as a release would. */
+const release = (repoFolder: string, version: string, sha: string): void => {
+	git(repoFolder, "tag", version, sha);
+	git(repoFolder, "push", "-q", "origin", `refs/tags/${version}`);
 };
 
 type Harness = {
@@ -233,8 +234,7 @@ const factoryWithGitEpic = (harness: Harness, epic = "fac-live1") => {
 
 /** Tags a repo's first commit 0.1.0, the release installed before any landing below. */
 const tagFirstRelease = (folder: string): void => {
-	git(folder, "tag", "0.1.0", git(folder, "rev-list", "--max-parents=0", "main"));
-	git(folder, "push", "-q", "origin", "refs/tags/0.1.0");
+	release(folder, "0.1.0", git(folder, "rev-list", "--max-parents=0", "main"));
 };
 
 /** Moves develop onto main in a repo, the way a promotion joins the two. */
@@ -306,8 +306,7 @@ void test("an Epic in a release newer than the one installed is named with its r
 	const { folder, epic } = factoryWithGitEpic(harness);
 	const landing = commit(folder, "develop", `Epic ${epic}: Live epic, landed by factory land`);
 	promote(folder);
-	git(folder, "tag", "0.2.0", landing);
-	git(folder, "push", "-q", "origin", "refs/tags/0.2.0");
+	release(folder, "0.2.0", landing);
 	tagFirstRelease(folder);
 	harness.setVersion("0.1.0");
 
@@ -325,8 +324,7 @@ void test("an Epic held by the installed release is installed", () => {
 	const { folder, epic } = factoryWithGitEpic(harness);
 	const landing = commit(folder, "develop", `Epic ${epic}: Live epic, landed by factory land`);
 	promote(folder);
-	git(folder, "tag", "0.2.0", landing);
-	git(folder, "push", "-q", "origin", "refs/tags/0.2.0");
+	release(folder, "0.2.0", landing);
 	harness.setVersion("0.2.0");
 
 	const result = harness.run(folder, ["live", epic]);
@@ -443,8 +441,7 @@ void test("an Epic landed twice with a release between them is judged by the sec
 	const harness = makeHarness();
 	const { folder, epic } = factoryWithGitEpic(harness);
 	const first = commit(folder, "develop", `Epic ${epic}: Live epic, landed by factory land`, { date: daysAgo(10) });
-	git(folder, "tag", "0.1.0", first);
-	git(folder, "push", "-q", "origin", "refs/tags/0.1.0");
+	release(folder, "0.1.0", first);
 	const second = commit(folder, "develop", `Epic ${epic}: Live epic again, landed by factory land`, { date: daysAgo(2) });
 	harness.setVersion("0.1.0");
 
@@ -593,8 +590,7 @@ void test("with no id the list holds what waits, oldest first, and leaves out wh
 		date: daysAgo(15),
 	});
 
-	git(factory, "tag", "0.2.0", installedLanding);
-	git(factory, "push", "-q", "origin", "refs/tags/0.2.0");
+	release(factory, "0.2.0", installedLanding);
 	harness.setVersion("0.2.0");
 
 	// The Factory Epics that wait: landed on develop ten and seven days ago, past the
@@ -770,8 +766,7 @@ const factoryReleasedEpic = (harness: Harness, epic = "fac-peer1") => {
 	tagFirstRelease(folder);
 	const landing = commit(folder, "develop", `Epic ${epic}: Live epic, landed by factory land`);
 	promote(folder);
-	git(folder, "tag", "0.2.0", landing);
-	git(folder, "push", "-q", "origin", "refs/tags/0.2.0");
+	release(folder, "0.2.0", landing);
 
 	return { folder, epic, landing };
 };
@@ -1002,8 +997,7 @@ void test("with no id an Epic installed here and not on the other Mac is listed 
 	harness.setProjects([factory]);
 	tagFirstRelease(factory);
 	const installedLanding = commit(factory, "develop", "Epic fac-inst1: Installed epic, landed by factory land", { date: daysAgo(3) });
-	git(factory, "tag", "0.2.0", installedLanding);
-	git(factory, "push", "-q", "origin", "refs/tags/0.2.0");
+	release(factory, "0.2.0", installedLanding);
 	harness.setVersion("0.2.0");
 	commit(factory, "develop", "Epic fac-wait1: Waiting epic, landed by factory land", { date: daysAgo(2) });
 	commit(factory, "develop", "Epic fac-wait2: Second waiting epic, landed by factory land", { date: daysAgo(1) });
@@ -1040,8 +1034,7 @@ void test("with no id and the other Mac never yet reached the list says so once"
 	addBranch(factory, "develop");
 	harness.setProjects([factory]);
 	const installedLanding = commit(factory, "develop", "Epic fac-inst1: Installed epic, landed by factory land", { date: daysAgo(2) });
-	git(factory, "tag", "0.2.0", installedLanding);
-	git(factory, "push", "-q", "origin", "refs/tags/0.2.0");
+	release(factory, "0.2.0", installedLanding);
 	harness.setVersion("0.2.0");
 	commit(factory, "develop", "Epic fac-wait1: Waiting epic, landed by factory land", { date: daysAgo(1) });
 	harness.setPeer("peer-mac");
@@ -1070,11 +1063,9 @@ void test("with no id a Mac that cannot be asked is judged by its last known ver
 	addBranch(factory, "develop");
 	harness.setProjects([factory]);
 	const firstLanding = commit(factory, "develop", "Epic fac-cached1: First epic, landed by factory land", { date: daysAgo(3) });
-	git(factory, "tag", "0.1.0", firstLanding);
-	git(factory, "push", "-q", "origin", "refs/tags/0.1.0");
+	release(factory, "0.1.0", firstLanding);
 	const secondLanding = commit(factory, "develop", "Epic fac-cached2: Second epic, landed by factory land", { date: daysAgo(2) });
-	git(factory, "tag", "0.2.0", secondLanding);
-	git(factory, "push", "-q", "origin", "refs/tags/0.2.0");
+	release(factory, "0.2.0", secondLanding);
 	harness.setVersion("0.2.0");
 	harness.setPeer("peer-mac");
 	harness.setPeerVersion("0.1.0");
