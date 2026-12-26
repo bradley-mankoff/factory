@@ -7,15 +7,21 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { nodeBody, spliceVerdict } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
 
 /** The prompt key of a node, which spells the node's dashes as underscores. */
 const markerKey = (node: string) => `marker_${node.replaceAll("-", "_")}`;
+
+/** A guard that checks a text value before the test reads it. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
 
 /** A guard that checks parsed prompts before the test reads their markers. */
 function isStringRecord(value: unknown): value is Record<string, string> {
@@ -272,6 +278,90 @@ void test("only the work agent of a Run that adopts another is told that an earl
 	const second = buildPrompts("/tmp/an-adopted-runs-artifacts");
 	assert.equal(second.work, `${promptFile("work")}\n\n${promptFile("second-pass")}\n\n${promptFile("every-agent")}\n`);
 	assert.deepEqual({ ...second, work: "" }, { ...first, work: "" });
+});
+
+const buildYaml = join(root, "workflows", "factory", "factory-build", "factory-build.yaml");
+
+type Briefs = { rework_brief: string; earlier_findings: string };
+
+/** factory-build's work and spec prompts as a round gets them: what the prompts step prints, and the briefs of the round before. */
+const roundPrompts = (briefs: Briefs) => {
+	const printed: unknown = JSON.parse(spawnSync(join(root, "bin", "node-prompts"), [join(root, "workflows", "factory", "factory-build")], {
+		encoding: "utf8",
+		env: { ...process.env, FACTORY_BASE_BRANCH: undefined, FACTORY_BASE_COMMIT: undefined, ADOPTED_RUN_DIR: "", FACTORY_CHECK: "project-check" },
+	}).stdout);
+
+	assert.ok(isStringRecord(printed), "node-prompts prints a prompt map");
+
+	const render = (id: string): string => nodeBody(buildYaml, id, "prompt")
+		.replaceAll("$prompts.output.marker_work", printed.marker_work ?? "")
+		.replaceAll("$prompts.output.work", printed.work ?? "")
+		.replaceAll("$prompts.output.review_spec", printed.review_spec ?? "")
+		.replaceAll("$LOOP_PREV.verdict.output.rework_brief", briefs.rework_brief)
+		.replaceAll("$LOOP_PREV.verdict.output.earlier_findings", briefs.earlier_findings);
+
+	return { work: render("work"), spec: render("spec") };
+};
+
+void test("in the first round neither the work prompt nor the review prompt says anything of an earlier review (fac-as77.45.1)", () => {
+	// Archon gives $LOOP_PREV nothing in the first round.
+	const prompts = roundPrompts({ rework_brief: "", earlier_findings: "" });
+
+	assert.doesNotMatch(prompts.work, /withheld approval of your last round/);
+	assert.doesNotMatch(prompts.spec, /This is a later round|Carry forward/);
+});
+
+void test("in a second round the work prompt holds the findings and the narrow check's command, and the review prompt the earlier findings with the later-round rule (fac-as77.45.1)", () => {
+	const dir = scratchDir("factory-node-prompts-rounds-");
+
+	try {
+		const home = join(dir, "home");
+		const stubBin = join(dir, "bin");
+		const artifacts = join(dir, "artifacts");
+		mkdirSync(join(home, ".local", "share", "factory"), { recursive: true });
+		mkdirSync(stubBin, { recursive: true });
+		mkdirSync(artifacts, { recursive: true });
+		symlinkSync(join(root, "bin"), join(home, ".local", "share", "factory", "bin"), "dir");
+		// The real bd prints this on stdout for `comments add`; a step that declares an output_format must not let it reach stdout.
+		writeFileSync(join(stubBin, "bd"), "#!/bin/sh\nif [ \"$1\" = comments ] && [ \"$2\" = add ]; then printf 'Comment added to %s\\n' \"$3\"; fi\n", { mode: 0o755 });
+
+		// The verdict step a refusal round ends with, run as Archon runs it: its output's
+		// briefs are what the next round's prompts hold.
+		const findingText = "No test at the module's interface, which the Bead asks for.";
+		const findings = [{ class: "unmet_criterion", needs_manager: false, text: findingText }];
+
+		const verdictScript = spliceVerdict(nodeBody(buildYaml, "verdict", "bash"), false, "No test at the module's interface.", findings);
+
+		const verdictResult = spawnSync("bash", ["-c", verdictScript], {
+			encoding: "utf8",
+			env: {
+				...process.env,
+				HOME: home,
+				PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+				ARTIFACTS_DIR: artifacts,
+				WORKFLOW_ID: "run-123",
+				ARGUMENTS: "pm-calc · fac-1",
+				INPUTS_CHECK_COMMAND: "npm run narrow-check",
+			},
+		});
+
+		assert.equal(verdictResult.status, 0, verdictResult.stderr);
+		const verdict: unknown = JSON.parse(verdictResult.stdout);
+		assert.ok(isStringRecord(verdict) && isString(verdict.rework_brief) && isString(verdict.earlier_findings), "the verdict step prints its briefs");
+
+		const prompts = roundPrompts({ rework_brief: verdict.rework_brief, earlier_findings: verdict.earlier_findings });
+		const findingLine = `- unmet_criterion (needs_manager=false): ${findingText}`;
+
+		assert.match(prompts.work, /withheld approval of your last round/, "the second round's work prompt names the refusal it reworks");
+		assert.ok(prompts.work.includes(findingLine), "the second round's work prompt holds the finding as a readable line");
+		assert.ok(prompts.work.includes("npm run narrow-check"), "the second round's work prompt holds the narrow check's command");
+		assert.match(prompts.spec, /This is a later round/, "the second round's review prompt names the later round");
+		assert.ok(prompts.spec.includes(findingLine), "the second round's review prompt holds the earlier finding");
+		assert.ok(prompts.spec.includes("Refuse for a new finding only when it is a reachable_error"), "the second round's review prompt holds the later-round rule");
+		assert.ok(prompts.spec.includes("Carry forward"), "the second round's review prompt carries the still-standing findings forward");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 void test("every core Workflow's marker names the node Archon runs", () => {

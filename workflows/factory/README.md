@@ -4,13 +4,13 @@ Pick the one that fits the Bead. Each file says at its steps why they are so. To
 
 | Workflow | For | How to start it |
 |---|---|---|
-| `factory-build` | Code that will be built on. One pass: work, checks, a spec review, a standards review that fixes what it finds, the full check, the landing. A Bead labelled `demo` also records a video and waits for the Human's yes before it lands. | `archon workflow run factory-build --detach "<pane> · <bead id>"` |
+| `factory-build` | Code that will be built on. Up to three rounds of work, checks and a spec review, so a refusal inside the Bead is reworked in the same Run. Then a standards review fixes what it finds, the full check runs and the work lands. A Bead labelled `demo` also records a video and waits for the Human's yes before it lands. | `archon workflow run factory-build --detach "<pane> · <bead id>"` |
 | `factory-task` | One step with no review: a question answered, or a change the Bead spells out exactly. | the same way |
 | `factory-research` | A question that needs reading: two Scouts look, a third combines what they found. Changes nothing. | the message ends in the question |
 | `factory-epic-review` | A whole Epic, judged as one change before it lands, and then landed. | `--from <epic branch> --base <landing branch>`, the message ends in the Epic's id |
 | `factory-resolver` | An Epic that no longer fits onto newer work. `factory land` starts it. | not by hand |
 | `factory-register` | Registers a repo with Archon. Install starts it. | not by hand |
 
-**What a build gives back.** The Notice says how it ended and gives the command that removes its worktree. A withheld review leaves its findings on the Bead, each with its class: an unmet criterion, an error a person can reach, or a test that does not test what it claims withholds approval; a wrong sentence is corrected in the same Run; a note goes to the Epic Owner. To go on from a withheld Run, start the same Workflow with `--adopt <run id>` and the same message and check.
+**What a build gives back.** The Notice says how it ended and gives the command that removes its worktree. Each round's refusal leaves its findings on the Bead, each with its class: an unmet criterion, an error a person can reach, or a test that does not test what it claims withholds approval, and the next round reworks what is inside the Bead; a wrong sentence is corrected in the same Run; a note goes to the Epic Owner. To go on from a withheld Run, start the same Workflow with `--adopt <run id>` and the same message and check.
 
 **A narrower check** for the work and the reviews: `--input check_command='<command>'`. The project's full check still runs before anything lands. A check sees the branch and commit it is judged against as `FACTORY_BASE_BRANCH` and `FACTORY_BASE_COMMIT`.

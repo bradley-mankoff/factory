@@ -1,10 +1,11 @@
 bead: "fac-1 · Add subtraction [P2 · OPEN]"
 prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}"}'
-work: "Added subtract() without a test."
-git-config: "git-config-guard: no guarded shared git config key changed."
-checks: "CHECKS PASSED"
-work-finished: "work-finished: the work node left no failed checks."
-code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
-spec: {approved: false, feedback: "No test at the module's interface, which the Bead asks for.", findings: [{class: unmet_criterion, needs_manager: false, text: "No test at the module's interface, which the Bead asks for."}]}
-spec-withheld: ""
+fixture:
+  iteration-stubs:
+    work: ["Added subtract() without a test."]
+    git-config: ["git-config-guard: no guarded shared git config key changed."]
+    checks: ["CHECKS PASSED"]
+    work-finished: ["work-finished: the work node left no failed checks."]
+    spec: [{approved: false, feedback: "No test at the module's interface, which the Bead asks for.", findings: [{class: unmet_criterion, needs_manager: true, text: "No test at the module's interface, which the Bead asks for."}]}]
+    verdict: [{next: withheld, approved: false, feedback: "No test at the module's interface, which the Bead asks for.", findings: [{class: unmet_criterion, needs_manager: true, text: "No test at the module's interface, which the Bead asks for."}], rework_brief: "", earlier_findings: ""}]
 tell-project-manager: ""

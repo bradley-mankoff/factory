@@ -289,6 +289,11 @@ function startPi(machine: Machine) {
 	if (machine.workflowId !== null) {env.WORKFLOW_ID = machine.workflowId;}
 	else {delete env.WORKFLOW_ID;}
 
+	// A check run inside a Manager's or a Run's shell inherits that launcher's pids, and
+	// whoAmI would take the spawned session for a helper of theirs instead of the Manager
+	// or Run node this test starts.
+	delete env.FACTORY_MANAGER_PID;
+	delete env.FACTORY_RUN_PID;
 	delete env.NODE_OPTIONS;
 
 	const child: ChildProcess = spawn(

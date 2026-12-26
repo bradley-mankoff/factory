@@ -13,6 +13,7 @@ import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const workFinished = join(import.meta.dirname, "..", "bin", "work-finished");
+const gitConfigGuard = join(import.meta.dirname, "..", "bin", "git-config-guard");
 
 type Workspace = { dir: string; artifacts: string; log: string };
 
@@ -74,8 +75,19 @@ const ran = (nodeId: string, checkoutStart?: string): RunNode => {
 
 const pending = (nodeId: string): RunNode => ({ nodeId, state: "pending" });
 
-/** A node Archon records as failed: it ran and did not finish. */
-const failedNode = (nodeId: string): RunNode => ({ nodeId, state: "failed" });
+/** A node Archon records as failed: it ran and did not finish, starting on `checkoutStart` when given. */
+const failedNode = (nodeId: string, checkoutStart?: string): RunNode => {
+	const node: RunNode = { nodeId, state: "failed" };
+
+	if (checkoutStart !== undefined) {
+		node.checkoutStart = checkoutStart;
+	}
+
+	return node;
+};
+
+/** A node Archon records as skipped: a round that stopped before it, so it never ran in that round. */
+const skipped = (nodeId: string): RunNode => ({ nodeId, state: "skipped" });
 
 /** A node as Archon records it in --verbose: the starting commit rides on its invocation. */
 type RecordedNode = { nodeId: string; state: string; execution?: { invocation: { checkoutStart: { commit: string } } } };
@@ -115,9 +127,11 @@ esac
 
 /**
  * One Run in a chain, as the stand-in Archon records it: the Run it adopted, its nodes, and
- * the base the first Run of the chain dispatched with.
+ * the base the first Run of the chain dispatched with. `loopRounds` is the record's
+ * loop_rounds: every round of a loop Run, its nodes by node_id and state, which the record
+ * keeps even when the last round stopped before its spec review.
  */
-type ChainRun = { id: string; adoptedFrom: string | null; nodes: Array<RunNode> };
+type ChainRun = { id: string; adoptedFrom: string | null; nodes: Array<RunNode>; loopRounds?: Array<Array<RunNode>> };
 
 /**
  * The adopting Run's environment, and the stand-in Archon behind it, for a chain of Runs
@@ -132,12 +146,16 @@ const adopting = (workspace: Workspace, chain: Array<ChainRun>) => {
 	const records: Record<string, string> = {};
 
 	for (const link of chain) {
-		records[link.id] = JSON.stringify({
+		const base = {
 			id: link.id,
 			adopted_from_run_id: link.adoptedFrom,
 			nodes: link.nodes.map(recorded),
 			metadata: { dispatch: { base_branch: "main" } },
-		});
+		};
+
+		const record = link.loopRounds ? { ...base, loop_rounds: link.loopRounds.map((round) => ({ nodes: round.map((node) => ({ node_id: node.nodeId, state: node.state })) })) } : base;
+
+		records[link.id] = JSON.stringify(record);
 	}
 
 	writeArchon(workspace, records);
@@ -243,6 +261,51 @@ void test("a restored git config change joins the failed-checks comment and the 
 			"fac-as77.3",
 			`Work finished with failed checks in Run run-123; the reviews did not run, and the commits stay on its branch:\n${failures}\n\nDuring Run run-123, these shared git config keys changed and were restored:\n${changed}`,
 		]);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a shared git setting restored in round one is not reported again after round two, judged with the real git-config-guard (fac-as77.45.1)", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		makeRepo(workspace, false);
+		const worktree = join(workspace.dir, "run-worktree");
+		execFileSync("git", ["-C", workspace.dir, "worktree", "add", "-q", worktree, "-b", "run-branch"]);
+
+		const guard = (mode: string) => {
+			return spawnSync(gitConfigGuard, [mode], {
+				cwd: worktree,
+				encoding: "utf8",
+				env: { ...process.env, ARTIFACTS_DIR: workspace.artifacts },
+			});
+		};
+
+		assert.equal(guard("record").status, 0);
+
+		// Round one: the work node changes a guarded key in the shared config, and the restore puts it back.
+		execFileSync("git", ["-C", worktree, "config", "user.name", "bradley-mankoff"]);
+		assert.equal(guard("restore").status, 0);
+
+		const first = run(workspace, "fac-as77.45.1");
+		assert.equal(first.status, 0, first.stderr);
+		assert.deepEqual(beadCall(workspace), [
+			"comments",
+			"add",
+			"fac-as77.45.1",
+			'During Run run-123, these shared git config keys changed and were restored:\nuser.name "bradley-mankoff" -> "Factory Test"',
+		]);
+		rmSync(workspace.log, { force: true });
+
+		// Round two: the restore runs again and finds nothing changed, so this round has nothing of its own to report.
+		const secondRestore = guard("restore");
+		assert.equal(secondRestore.status, 0, secondRestore.stderr);
+		assert.match(secondRestore.stdout, /no guarded shared git config key changed/);
+
+		const second = run(workspace, "fac-as77.45.1");
+		assert.equal(second.status, 0, second.stderr);
+		assert.deepEqual(beadCall(workspace), [], "round two restored nothing, so round one's restored key is not reported again");
 	} finally {
 		rmSync(workspace.dir, { recursive: true, force: true });
 	}
@@ -364,6 +427,164 @@ void test("a second failed check beside changed-files still ends the Run at work
 			"fac-as77.103",
 			`Work finished with failed checks in Run run-123; the reviews did not run, and the commits stay on its branch:\n${failures}`,
 		]);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a rework that changes no file says the review of the round before refused the work, not that no review ran (fac-as77.45.1)", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		const failures = "work: changed-files: the work changed no files from the tree the node started on.";
+		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), `${failures}\n`);
+		// The verdict step left spec-reviewed when it closed the round before: that round's review ran and refused.
+		writeFileSync(join(workspace.artifacts, "spec-reviewed"), "");
+
+		const result = run(workspace, "fac-as77.45.1");
+		assert.equal(result.status, 1, result.stderr);
+		assert.deepEqual(beadCall(workspace), [
+			"comments",
+			"add",
+			"fac-as77.45.1",
+			`Work finished with failed checks in Run run-123; the review of the round before refused the work, so no review ran in this round, and the commits stay on its branch:\n${failures}`,
+		]);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an adopting pass of a loop Run refused in round one, whose rework then failed, still ends at work-finished (fac-as77.45.1)", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		makeRepo(workspace, true);
+		const failures = "work: changed-files: the work changed no files from the tree the node started on.";
+		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), `${failures}\n`);
+
+		// Round one's spec review refused the very commit standing on the branch, and round
+		// two's rework changed no file and failed at its work node, so the record's last
+		// round shows rounds.spec skipped: no review among its nodes. loop_rounds keeps
+		// round one's spec, and round two's work started on HEAD, the commit it judged.
+		const head = commitOf(workspace);
+
+		const env = adopting(workspace, [
+			{
+				id: "run-loop-refused",
+				adoptedFrom: null,
+				nodes: [failedNode("rounds.work", head), skipped("rounds.spec"), pending("standards")],
+				loopRounds: [
+					[ran("rounds.work"), ran("rounds.spec"), ran("rounds.verdict")],
+					[failedNode("rounds.work"), skipped("rounds.spec"), skipped("rounds.verdict")],
+				],
+			},
+		]);
+
+		const result = run(workspace, "fac-as77.45.1", env);
+		assert.equal(result.status, 1, result.stderr);
+		assert.deepEqual(beadCall(workspace), [
+			"comments",
+			"add",
+			"fac-as77.45.1",
+			`Work finished with failed checks in Run run-123; the reviews did not run, and the commits stay on its branch:\n${failures}`,
+		]);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an adopting pass of a loop Run that timed out in its first round's work still reaches its reviews, the work never having been reviewed (fac-as77.45.1)", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		makeRepo(workspace, true);
+		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), "work: changed-files: the work changed no files from the tree the node started on.\n");
+
+		const env = adopting(workspace, [
+			{
+				id: "run-loop-timed-out",
+				adoptedFrom: null,
+				nodes: [failedNode("rounds.work"), pending("rounds.spec"), pending("standards")],
+				loopRounds: [[failedNode("rounds.work"), pending("rounds.spec")]],
+			},
+		]);
+
+		const result = run(workspace, "fac-as77.45.1", env);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /changed-files/);
+		assert.deepEqual(beadCall(workspace), []);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a rework round in an adopting Run whose first round was excused and reviewed ends at work-finished when it changes no file (fac-as77.45.1)", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		makeRepo(workspace, true);
+		const failures = "work: changed-files: the work changed no files from the tree the node started on.";
+		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), `${failures}\n`);
+		// This Run's first round was excused, its spec review ran and refused, and its verdict
+		// left spec-reviewed: the rework changed nothing, so the excuse is spent.
+		writeFileSync(join(workspace.artifacts, "spec-reviewed"), "");
+
+		const env = adopting(workspace, [
+			{
+				id: "run-loop-timed-out",
+				adoptedFrom: null,
+				nodes: [failedNode("rounds.work"), pending("rounds.spec"), pending("standards")],
+				loopRounds: [[failedNode("rounds.work"), pending("rounds.spec")]],
+			},
+		]);
+
+		const result = run(workspace, "fac-as77.45.1", env);
+		assert.equal(result.status, 1, result.stderr);
+		assert.deepEqual(beadCall(workspace), [
+			"comments",
+			"add",
+			"fac-as77.45.1",
+			`Work finished with failed checks in Run run-123; the review of the round before refused the work, so no review ran in this round, and the commits stay on its branch:\n${failures}`,
+		]);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an adopting pass reaching a loop Run whose round-one refusal judged an earlier commit, then a Run committed past it and timed out, still reaches its reviews (fac-as77.45.1)", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		makeRepo(workspace, true);
+		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), "work: changed-files: the work changed no files from the tree the node started on.\n");
+		// The loop Run's round-one spec judged the base commit; its rework failed having
+		// changed nothing, and a later Run added the commits on the branch today and timed
+		// out in its work. HEAD has moved past the judged commit — read from where the
+		// judged round's next round started — so the work standing was never reviewed.
+		const judgedBefore = commitOf(workspace, "main");
+
+		const env = adopting(workspace, [
+			{
+				id: "run-timed-out",
+				adoptedFrom: "run-loop-refused",
+				nodes: [failedNode("rounds.work"), pending("rounds.spec")],
+				loopRounds: [[failedNode("rounds.work"), pending("rounds.spec")]],
+			},
+			{
+				id: "run-loop-refused",
+				adoptedFrom: null,
+				nodes: [failedNode("rounds.work", judgedBefore), skipped("rounds.spec"), pending("standards")],
+				loopRounds: [
+					[ran("rounds.work"), ran("rounds.spec"), ran("rounds.verdict")],
+					[failedNode("rounds.work"), skipped("rounds.spec"), skipped("rounds.verdict")],
+				],
+			},
+		]);
+
+		const result = run(workspace, "fac-as77.45.1", env);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /changed-files/);
+		assert.deepEqual(beadCall(workspace), []);
 	} finally {
 		rmSync(workspace.dir, { recursive: true, force: true });
 	}

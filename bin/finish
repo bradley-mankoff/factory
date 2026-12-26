@@ -24,7 +24,7 @@
 #   bead-state             bin/close-bead: closed, or left open for its steps after the landing.
 #   findings.md            a research Run's answer.
 #   flows-failed.txt       the checks a node finished with still failing.
-#   git-config-changed.txt the shared git settings that changed during the Run and were put back.
+#   git-config-changed.txt the shared git settings the last restore put back.
 #
 # The Notice ends with how to remove the Run's worktree, with as much force as is safe:
 #

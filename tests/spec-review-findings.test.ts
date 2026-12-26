@@ -3,7 +3,11 @@
  * spec review's document findings (fac-as77.47.1); an approved spec review's notes reach
  * the Bead as one comment and leave the count bin/finish names in the landed Notice
  * (fac-as77.47.2). The final review's nodes do the same on the Epic, its withheld comments
- * holding each verdict intact and every finding with its class (fac-as77.47.4). The seam is the Workflow's own shell
+ * holding each verdict intact and every finding with its class (fac-as77.47.4). In a build,
+ * the verdict step inside the rounds loop records each round's refusal the same way, sets
+ * whether another round follows from the findings' classes alone, removes the round's
+ * start tree when one does, and leaves bin/finish its withheld note only when none does
+ * (fac-as77.45.1). The seam is the Workflow's own shell
  * nodes as Archon runs them: the test reads each node's `bash:` out of the real YAML,
  * splices the spec review's structured result shell-quoted, the way Archon's shell surface
  * quotes a node's output into a bash node: canonical JSON for the findings and raw text for
@@ -18,6 +22,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { nodeBody, shellQuote, spliceVerdict } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
 const buildWorkflows = ["factory-build"];
@@ -37,40 +42,44 @@ function isBdState(value: unknown): value is { comments: Array<string> } {
 		&& value.comments.every(isString);
 }
 
-/** The shell Archon runs for one node of a core Workflow, dedented from its YAML. */
-const nodeBash = (workflow: string, id: string): string => {
-	const lines = readFileSync(join(root, "workflows", "factory", workflow, `${workflow}.yaml`), "utf8").split("\n");
-	const nodeAt = lines.indexOf(`  - id: ${id}`);
-	assert.ok(nodeAt >= 0, `${workflow} has a ${id} node`);
-	const bashAt = lines.findIndex((line, at) => at > nodeAt && line.startsWith("    bash:"));
-	assert.ok(bashAt >= 0, `${workflow}'s ${id} node carries a bash block`);
-	assert.equal(lines[bashAt].trim(), "bash: |", `${workflow}'s ${id} node is a bash block this test can read`);
-
-	const body: Array<string> = [];
-
-	for (const line of lines.slice(bashAt + 1)) {
-		if (line.trim() !== "" && !line.startsWith("      ")) {break;}
-
-		body.push(line.slice(6));
-	}
-
-	return body.join("\n");
-};
-
-/** A value the way Archon's shell surface quotes it into a bash script. */
-const shellQuote = (value: string): string => `'${value.replaceAll("'", String.raw`'\''`)}'`;
+/** The shell Archon runs for one node of a core Workflow. */
+const nodeBash = (workflow: string, id: string): string => nodeBody(join(root, "workflows", "factory", workflow, `${workflow}.yaml`), id, "bash");
 
 /** The spec review's verdict and findings spliced into a node's shell as Archon's shell
  * surface quotes a node's output into a bash node: both values single-quoted, so an
  * apostrophe in either arrives as `'\''` at the splice and as a plain apostrophe in the
- * shell variable the node assigns. */
+ * shell variable the node assigns. A build's steps after the loop read the same result as
+ * $rounds.output, so both spellings are spliced. */
 const spliceSpecReview = (script: string, feedback: string, findings: Array<Finding>): string => script
 	.replaceAll("$spec.output.feedback", shellQuote(feedback))
-	.replaceAll("$spec.output.findings", shellQuote(JSON.stringify(findings)));
+	.replaceAll("$spec.output.findings", shellQuote(JSON.stringify(findings)))
+	.replaceAll("$rounds.output.feedback", shellQuote(feedback))
+	.replaceAll("$rounds.output.findings", shellQuote(JSON.stringify(findings)));
+
+/** The verdict step's own output, as JSON, with its next and briefs read back. */
+type VerdictOutput = { next: string; approved: boolean; feedback: string; findings: Array<Finding>; rework_brief: string; earlier_findings: string };
+
+/** A guard that checks parsed verdict output before the test reads its fields. */
+function isVerdictOutput(value: unknown): value is VerdictOutput {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		&& "next" in value && "approved" in value && "feedback" in value && "findings" in value
+		&& "rework_brief" in value && "earlier_findings" in value
+		&& typeof value.next === "string" && typeof value.approved === "boolean" && typeof value.feedback === "string"
+		&& Array.isArray(value.findings) && typeof value.rework_brief === "string" && typeof value.earlier_findings === "string";
+}
+
+/** The verdict a verdict step printed: its whole stdout, as Archon requires of a step with an output_format. */
+const verdictOf = (stdout: string): VerdictOutput => {
+	const verdict: unknown = JSON.parse(stdout);
+	assert.ok(isVerdictOutput(verdict), "the verdict step prints its verdict as JSON");
+
+	return verdict;
+};
 
 /** A temporary home whose Factory bin is this repo's, a stand-in bd recording its
- * comments, and the environment a Run gives its shell nodes. */
-const makeRun = () => {
+ * comments, and the environment a Run gives its shell nodes. No narrow check is given
+ * unless the test names one, so the Run that started the tests cannot lend it theirs. */
+const makeRun = (extraEnv: Record<string, string> = {}) => {
 	const dir = scratchDir("factory-spec-findings-");
 	const home = join(dir, "home");
 	const factoryBin = join(home, ".local", "share", "factory", "bin");
@@ -89,7 +98,8 @@ const makeRun = () => {
 		'const fs = require("node:fs");',
 		"const state = JSON.parse(fs.readFileSync(process.env.BD_STATE, \"utf8\"));",
 		"const args = process.argv.slice(2);",
-		'if (args[0] === "comments" && args[1] === "add") { state.comments.push(args[3]); }',
+		// The real bd prints this on stdout; a step that declares an output_format must not let it reach stdout.
+		String.raw`if (args[0] === "comments" && args[1] === "add") { if (process.env.BD_FAIL_COMMENTS) { process.stderr.write("bd stand-in: comments add failed\n"); process.exit(1); } state.comments.push(args[3]); process.stdout.write("Comment added to " + args[2] + "\n"); }`,
 		String.raw`else { process.stderr.write("bd stand-in: unhandled " + args.join(" ") + "\n"); process.exit(1); }`,
 		String.raw`fs.writeFileSync(process.env.BD_STATE, JSON.stringify(state) + "\n");`,
 		"",
@@ -105,6 +115,8 @@ const makeRun = () => {
 		WORKFLOW_ID: "run-123",
 		ARGUMENTS: "pm-calc · fac-1",
 		BD_STATE: stateFile,
+		INPUTS_CHECK_COMMAND: undefined,
+		...extraEnv,
 	};
 
 	return {
@@ -147,11 +159,11 @@ const findingLine = (finding: Finding): string => `- ${finding.class} (needs_man
 void test("a withheld spec review's comment on the Bead holds the verdict and every finding with its class and needs_manager value, backticks, dollar signs, quotes and line breaks intact", () => {
 	for (const workflow of buildWorkflows) {
 		const run = makeRun();
-		const script = spliceSpecReview(nodeBash(workflow, "spec-withheld"), feedback, findings);
+		const script = spliceVerdict(nodeBash(workflow, "verdict"), false, feedback, findings);
 
 		const result = run.node(script);
 
-		assert.equal(result.status, 0, `${workflow}'s spec-withheld node: ${result.stderr}`);
+		assert.equal(result.status, 0, `${workflow}'s verdict node: ${result.stderr}`);
 		assert.equal(run.comments().length, 1, `${workflow}'s withheld spec review leaves one comment on the Bead`);
 		const comment = run.comments()[0];
 		assert.ok(comment.includes(`Spec review withheld approval in Run run-123`), `${workflow}'s comment names the verdict`);
@@ -163,7 +175,104 @@ void test("a withheld spec review's comment on the Bead holds the verdict and ev
 		}
 
 		assert.ok(comment.includes(`saved at ${join(run.artifacts, "checks-output")}`), `${workflow}'s comment points to the saved whole checks output`);
-		assert.equal(readFileSync(join(run.artifacts, "withheld"), "utf8"), "the spec review\n", `${workflow}'s withheld node leaves bin/finish the spec review's name`);
+	}
+});
+
+void test("a withholding finding that needs the Epic Owner ends the rounds with the withheld note (fac-as77.45.1)", () => {
+	for (const workflow of buildWorkflows) {
+		const run = makeRun();
+		writeFileSync(join(run.artifacts, "flows-start-tree"), "tree-abc\n");
+		// The findings carry a reachable_error with needs_manager true.
+		const result = run.node(spliceVerdict(nodeBash(workflow, "verdict"), false, feedback, findings));
+
+		assert.equal(result.status, 0, `${workflow}'s verdict node: ${result.stderr}`);
+		assert.equal(verdictOf(result.stdout).next, "withheld", `${workflow}'s verdict reads the withheld ending from the findings' classes`);
+		assert.equal(readFileSync(join(run.artifacts, "withheld"), "utf8"), "the spec review\n", `${workflow}'s verdict node leaves bin/finish the spec review's name`);
+		assert.equal(readFileSync(join(run.artifacts, "flows-start-tree"), "utf8"), "tree-abc\n", `${workflow}'s verdict leaves the start tree standing when no round follows`);
+	}
+});
+
+void test("the verdict step passes the review's approval, feedback and findings on untouched (fac-as77.45.1)", () => {
+	for (const workflow of buildWorkflows) {
+		const run = makeRun();
+
+		const result = run.node(spliceVerdict(nodeBash(workflow, "verdict"), false, feedback, findings));
+
+		assert.equal(result.status, 0, `${workflow}'s verdict node: ${result.stderr}`);
+		const verdict = verdictOf(result.stdout);
+		assert.equal(verdict.approved, false, `${workflow}'s verdict passes the approval on untouched`);
+		assert.equal(verdict.feedback, feedback, `${workflow}'s verdict passes the feedback on untouched, apostrophe and double quotes intact`);
+		assert.deepEqual(verdict.findings, findings, `${workflow}'s verdict passes the findings on untouched`);
+	}
+});
+
+/** The findings a rework can settle: none of them needs the Epic Owner. */
+const insideBead = findings.filter((finding) => !finding.needs_manager);
+
+void test("a refusal another round follows leaves its comment, removes the start tree and leaves no withheld note (fac-as77.45.1)", () => {
+	for (const workflow of buildWorkflows) {
+		const run = makeRun();
+		writeFileSync(join(run.artifacts, "flows-start-tree"), "tree-abc\n");
+		const script = spliceVerdict(nodeBash(workflow, "verdict"), false, feedback, insideBead);
+
+		const followed = run.node(script);
+
+		assert.equal(followed.status, 0, `${workflow}'s verdict node: ${followed.stderr}`);
+		assert.equal(verdictOf(followed.stdout).next, "rework", `${workflow}'s verdict reworks a refusal inside the Bead`);
+		assert.equal(run.comments().length, 1, `${workflow}'s refusal leaves its comment on the Bead when it happens`);
+		assert.ok(run.comments()[0].includes("Spec review withheld approval in Run run-123"), `${workflow}'s comment opens as a refusal's comment always has`);
+		assert.equal(existsSync(join(run.artifacts, "flows-start-tree")), false, `${workflow}'s verdict removes the start tree when another round follows`);
+		assert.equal(existsSync(join(run.artifacts, "withheld")), false, `${workflow}'s verdict leaves no withheld note while a round follows`);
+	}
+});
+
+void test("the third refusal leaves its comment and the withheld note (fac-as77.45.1)", () => {
+	for (const workflow of buildWorkflows) {
+		const script = spliceVerdict(nodeBash(workflow, "verdict"), false, feedback, insideBead);
+		// The same Run was refused twice already, so this third refusal spends the last round.
+		const lastRun = makeRun();
+		writeFileSync(join(lastRun.artifacts, "flows-start-tree"), "tree-def\n");
+		writeFileSync(join(lastRun.artifacts, "spec-refusal-count"), "2\n");
+		const last = lastRun.node(script);
+
+		assert.equal(last.status, 0, `${workflow}'s verdict node: ${last.stderr}`);
+		assert.equal(verdictOf(last.stdout).next, "rework", `${workflow}'s verdict still reads rework from the classes one round before the cap`);
+		assert.equal(lastRun.comments().length, 1, `${workflow}'s last refusal leaves its comment on the Bead`);
+		assert.equal(readFileSync(join(lastRun.artifacts, "withheld"), "utf8"), "the spec review\n", `${workflow}'s last refusal leaves bin/finish the spec review's name`);
+		assert.equal(readFileSync(join(lastRun.artifacts, "flows-start-tree"), "utf8"), "tree-def\n", `${workflow}'s last refusal leaves the start tree standing`);
+	}
+});
+
+void test("an approved spec review leaves no comment, no withheld note and no start-tree removal at the verdict step (fac-as77.45.1)", () => {
+	for (const workflow of buildWorkflows) {
+		const run = makeRun();
+		writeFileSync(join(run.artifacts, "flows-start-tree"), "tree-abc\n");
+		const approvedFeedback = "Does what the Bead asks.";
+		const script = spliceVerdict(nodeBash(workflow, "verdict"), true, approvedFeedback, []);
+
+		const result = run.node(script);
+
+		assert.equal(result.status, 0, `${workflow}'s verdict node: ${result.stderr}`);
+		const verdict = verdictOf(result.stdout);
+		assert.equal(verdict.next, "done", `${workflow}'s verdict ends the rounds on approval`);
+		assert.equal(verdict.rework_brief, "", `${workflow}'s approved verdict briefs no rework`);
+		assert.equal(verdict.earlier_findings, "", `${workflow}'s approved verdict briefs no later round`);
+		assert.deepEqual(run.comments(), [], `${workflow}'s approved verdict leaves no comment on the Bead`);
+		assert.equal(existsSync(join(run.artifacts, "withheld")), false, `${workflow}'s approved verdict leaves no withheld note`);
+		assert.equal(readFileSync(join(run.artifacts, "flows-start-tree"), "utf8"), "tree-abc\n", `${workflow}'s approved verdict leaves the start tree standing`);
+		assert.equal(existsSync(join(run.artifacts, "spec-reviewed")), true, `${workflow}'s verdict marks the Run as reviewed, so a later round is never excused for an adopted Run's sake`);
+	}
+});
+
+void test("a verdict whose comment on the Bead fails leaves no spec-reviewed, so a resume does not take the round for one already refused (fac-as77.45.1)", () => {
+	for (const workflow of buildWorkflows) {
+		const run = makeRun({ BD_FAIL_COMMENTS: "1" });
+		const script = spliceVerdict(nodeBash(workflow, "verdict"), false, feedback, insideBead);
+
+		const result = run.node(script);
+
+		assert.notEqual(result.status, 0, `${workflow}'s verdict node fails when its comment on the Bead fails`);
+		assert.equal(existsSync(join(run.artifacts, "spec-reviewed")), false, `${workflow}'s verdict leaves no spec-reviewed when its comment fails`);
 	}
 });
 

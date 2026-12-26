@@ -18,6 +18,7 @@ import { test } from "node:test";
 import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { recordManager } from "./fixtures/factory-home.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
+import { commitHome, nodeBlock } from "./fixtures/workflow.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 const finish = join(repoRoot, "bin", "finish");
@@ -231,9 +232,7 @@ function noticeText(h: Harness, pane = "pm-factory"): string {
  * note the node writes holds the review's name and nothing else.
  */
 function withheldNote(workflow: string, id: string): string {
-	const yaml = readFileSync(join(repoRoot, "workflows", "factory", workflow, `${workflow}.yaml`), "utf8");
-	const node = yaml.split(/\n(?= {2}- id: )/).find((block) => block.startsWith(`  - id: ${id}\n`));
-	assert.ok(node, `${workflow} has a ${id} node`);
+	const node = nodeBlock(join(repoRoot, "workflows", "factory", workflow, `${workflow}.yaml`), id);
 	const written = node.match(/"([^"]+)" >"\$ARTIFACTS_DIR\/withheld"/);
 	assert.ok(written, `${workflow}'s ${id} leaves the withheld note bin/finish reads`);
 
@@ -522,19 +521,11 @@ void test("a standards review's withholding in the gated build names that review
 // The note is the interface: bin/finish can report a review stop only when the node that
 // ended the Run leaves `withheld`, and the Notice names whichever review the note names.
 // A node that stops writing it reports the stop as a broken Run (fac-8yb).
-void test("factory-build's spec-withheld node leaves bin/finish the spec review's name", () => {
-	assert.equal(withheldNote("factory-build", "spec-withheld"), "the spec review");
+void test("factory-build's verdict node, which records a spec refusal inside the loop, leaves bin/finish the spec review's name", () => {
+	assert.equal(withheldNote("factory-build", "verdict"), "the spec review");
 });
 
 void test("factory-build's standards-withheld node leaves bin/finish the standards review's name", () => {
-	assert.equal(withheldNote("factory-build", "standards-withheld"), "the standards review");
-});
-
-void test("the gated build's spec-withheld node leaves bin/finish the spec review's name", () => {
-	assert.equal(withheldNote("factory-build", "spec-withheld"), "the spec review");
-});
-
-void test("the gated build's standards-withheld node leaves bin/finish the standards review's name", () => {
 	assert.equal(withheldNote("factory-build", "standards-withheld"), "the standards review");
 });
 
@@ -1612,6 +1603,7 @@ void test("Archon parses every core Workflow that sends a Notice and simulates i
 
 	try {
 		cpSync(join(repoRoot, "workflows", "factory"), join(home, "workflows", "factory"), { recursive: true });
+		commitHome(home);
 
 		const result = spawnSync(archon, ["workflow", "test"], { cwd: home, encoding: "utf8", timeout: 120_000, env: archonHomeEnv(home, false) });
 

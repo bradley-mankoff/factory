@@ -1,0 +1,23 @@
+exec-code: true
+bead: "fac-1 · Add subtraction [P2 · OPEN]"
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}"}'
+fixture:
+  reached: [rounds, tell-project-manager]
+  resolved-text-contains:
+    spec: "fix2-marker"
+  iteration-stubs:
+    work: ["Added subtract() without a test.", "Still no test.", "Tried again, still no test."]
+    git-config: ["git-config-guard: no guarded shared git config key changed.", "git-config-guard: no guarded shared git config key changed.", "git-config-guard: no guarded shared git config key changed."]
+    checks: ["CHECKS PASSED", "CHECKS PASSED", "CHECKS PASSED"]
+    work-finished: ["work-finished: the work node left no failed checks.", "work-finished: the work node left no failed checks.", "work-finished: the work node left no failed checks."]
+    spec:
+      - {approved: false, feedback: "No test.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix1-marker: no test"}]}
+      - {approved: false, feedback: "Still no test.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix2-marker: still no test"}]}
+      - {approved: false, feedback: "Still no test at all.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix3-marker: still no test at all"}]}
+    verdict:
+      - {next: rework, approved: false, feedback: "No test.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix1-marker: no test"}], rework_brief: "The spec review withheld approval of your last round: No test.\n\n- unmet_criterion (needs_manager=false): fix1-marker: no test", earlier_findings: "This is a later round. The spec review said: No test.\n\n- unmet_criterion (needs_manager=false): fix1-marker: no test"}
+      - {next: rework, approved: false, feedback: "Still no test.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix2-marker: still no test"}], rework_brief: "The spec review withheld approval of your last round: Still no test.\n\n- unmet_criterion (needs_manager=false): fix2-marker: still no test", earlier_findings: "This is a later round. The spec review said: Still no test.\n\n- unmet_criterion (needs_manager=false): fix2-marker: still no test"}
+      - {next: rework, approved: false, feedback: "Still no test at all.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix3-marker: still no test at all"}], rework_brief: "The spec review withheld approval of your last round: Still no test at all.\n\n- unmet_criterion (needs_manager=false): fix3-marker: still no test at all", earlier_findings: "This is a later round. The spec review said: Still no test at all.\n\n- unmet_criterion (needs_manager=false): fix3-marker: still no test at all"}
+      # A fourth round must never run: if the loop ran one, this verdict ends it approved, and the approved path reaches steps this fixture leaves unstubbed, so the fixture fails.
+      - {next: done, approved: true, feedback: "Does what the Bead asks.", findings: [], rework_brief: "", earlier_findings: ""}
+tell-project-manager: ""
