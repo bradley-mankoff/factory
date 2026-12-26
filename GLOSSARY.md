@@ -43,9 +43,11 @@ What each word means, in two or three sentences. Every file in this repo uses th
 ## The Mac
 
 - **Setting**: one choice about this Mac's Factory, with its meaning and its default in one list (`factory settings`). The **Profile** is the file that holds the ones changed from their default. **Last good value** is the one a running program keeps using when the file cannot be read.
-- **Run slot**: one of the places a Run may build in at the same moment (`MAX_RUNS`). A Run that finds none waits in the **Run queue**, most important first. A **full-check slot** is the same for full checks (`FULL_CHECKS`).
+- **Run slot**: one of the places a Run may build in at the same moment (`MAX_RUNS`). A Run that finds none waits in the **Run queue**, in the build order. A **full-check slot** is the same for full checks (`FULL_CHECKS`).
 - **Project limit**: how many projects may be going at once (`MAX_PROJECTS`). A project is **going** while one of its Runs builds or one of its Managers works.
-- **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it.
+- **Build order**: what the Factory does next, compared one level after another: the project's priority, then the Epic's, then the Bead's, then who asked first. An Epic at P0 counts as if its project were P0, and a Bead at P0 as if its Epic were, which never raises the project.
+- **P0**: an emergency, the one priority that jumps the build order. The priority guide says what counts as one, and what every other level means.
+- **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it, or while it has an open Epic at P0.
 - **Waking**: setting a project's Manager to work. When a project runs out of work, the next in the Human's order is woken.
 - **Upkeep**: a change to what Runs or Managers run on. It waits in the Run queue for a moment when nothing builds.
 - **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, and what it cost. Each agent writes its own part.
