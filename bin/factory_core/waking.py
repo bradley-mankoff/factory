@@ -8,8 +8,10 @@ otherwise, and `none` for no limit) while an Epic Manager of it is up, a Run of 
 Owner is working, or it was woken in the last few minutes and has not started yet. A project goes
 next when all of these hold: it is active on the roadmap, its priority is at or above the floor,
 it holds no place, it was not woken in the last three hours, and it has something to do, which is
-ready work in its Beads or an answer of the person's nobody has acted on. The next ones go in
-roadmap order, as many as there are free places. Lowering the limit stops nothing that is going.
+ready work in its Beads or an answer of the person's nobody has acted on. A project with an open
+Epic at P0 counts as a P0 project, for the floor and for its place in line, however low its root
+Bead stands. The next ones go by priority, then due date, then name, as many as there are free
+places. Lowering the limit stops nothing that is going.
 
     factory motion [--json]           who holds a place and why, the limit, and the free places
     factory wake [--dry-run]          set the next projects going, as far as places are free
@@ -33,7 +35,8 @@ from factory_core import managers as managers_module
 from factory_core import news, runs as runs_module, settings
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import (
-    exported_beads, listed_repos, not_a_project, priority_floor, project_name, project_roadmap, repo_groups,
+    below_priority_floor, effective_project_level, exported_beads, listed_repos, not_a_project, priority_floor,
+    project_name, project_roadmap, repo_groups,
 )
 from factory_core.reads import bd_json, stop_reads_when_signalled
 
@@ -133,13 +136,12 @@ def going_next(held, limit):
     candidates = []
     for repo, _group in repo_groups(listed_repos()):
         entry = project_roadmap(repo)
-        priority = entry.get("priority")
-        if entry.get("state") != "active" or (floor is not None and isinstance(priority, int) and priority > floor):
+        if entry.get("state") != "active" or below_priority_floor(entry, floor):
             continue
         name = project_name(repo)
         if name in held or now - woken.get(name, 0) < NOT_AGAIN_FOR:
             continue
-        candidates.append((priority if isinstance(priority, int) else 2, entry.get("due") or "9999", name, repo))
+        candidates.append((effective_project_level(entry), entry.get("due") or "9999", name, repo))
     chosen = []
     for _priority, _due, name, repo in sorted(candidates):
         # Beads is asked only as far down the roadmap as there are places to fill.

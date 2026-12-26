@@ -81,6 +81,16 @@ void test("a Manager that died is left alone when nothing is left to do, its pan
 	}
 });
 
+void test("a Manager that died in a project below the floor is brought back while its P0 Epic is open", async () => {
+	const mac = factoryHome();
+	mac.profile("PRIORITY_FLOOR=P1\n");
+	const { stands } = epicManager(mac, "idle", { priority: 4, beads: [{ id: "app-1", issue_type: "epic", priority: 0 }, { id: "app-1.1", parent: "app-1" }] });
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1);
+});
+
 void test("a Manager that was quit is not brought back", async () => {
 	const mac = factoryHome();
 	const { session, stands } = epicManager(mac, "idle");
