@@ -1,0 +1,11 @@
+bead: "fac-9 · Build the Epic work [P2 · OPEN]"
+prompts: '{"resolve": "Settle the clash.", "review_spec": "Review the resolution."}'
+resolver-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nEpic branch head: 0123abc\nBase branch: develop\nBase commit: 0456def"
+resolve: {outcome: resolved, question: "", summary: "Resolved epic.txt keeping both sides' work."}
+checks: "CHECKS PASSED"
+code-map: "Analyzed 1 changed file(s):\n  - Overall risk score: 0.10"
+review: {approved: true, feedback: "The resolution keeps both sides' behaviour and adds nothing else."}
+git-config: "git-config-guard: no guarded shared git config key changed."
+approve-epic: "epic-review-approved:0789abc"
+land-epic: "factory: landed fac-9 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree."
+tell-project-manager: ""

@@ -55,16 +55,14 @@ const assertExtensionsAsTheyWere = (before: ExtensionsBefore): void => {
 
 void test("install loads the tool-result cap in the Runs' pi folder", () => {
 	// The cap is generic and loads in every Run node like the activity recorder
-	// (fac-as77.130.2): a real file install copies into the Runs' folder's
-	// extensions/, which pi discovers at start, replaced on every install and
-	// needing no Profile key.
+	// (fac-as77.130.2): linked into the Runs' folder's extensions/,
+	// which pi discovers at start, needing no Profile key.
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const installed = join(extensionsFolder(mac), "tool-result-cap.ts");
-		assert.equal(lstatSync(installed).isSymbolicLink(), false, "the cap is install's own file, not a Profile's link");
 		assert.equal(
 			readFileSync(installed, "utf8"),
 			readFileSync(join(import.meta.dirname, "..", "project-manager", "tool-result-cap.ts"), "utf8"),
@@ -87,7 +85,6 @@ void test("install loads the tool-less Ember placeholder in the Runs' pi folder"
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const installed = join(extensionsFolder(mac), "tool-less-ember.ts");
-		assert.equal(lstatSync(installed).isSymbolicLink(), false, "the placeholder is install's own file, not a Profile's link");
 		assert.equal(
 			readFileSync(installed, "utf8"),
 			readFileSync(join(import.meta.dirname, "..", "project-manager", "tool-less-ember.ts"), "utf8"),

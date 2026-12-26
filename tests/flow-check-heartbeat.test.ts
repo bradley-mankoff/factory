@@ -38,6 +38,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, write
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -490,7 +491,7 @@ function runProbe(machine: Machine, extraEnv: NodeJS.ProcessEnv = {}): ProbeRun 
 	};
 
 	delete env.LIBRARY;
-	delete env.FACTORY_PM_BRANCH;
+	stripManagerLaunchEnv(env);
 	delete env.DEFAULT_AI_ASSISTANT;
 
 	const result = spawnSync(machine.archon, ["workflow", "run", "probe", "pm-probe · fac-1"], {

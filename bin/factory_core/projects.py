@@ -1,0 +1,513 @@
+"""The projects on this Mac: which they are, where each one's main checkout is, its root Bead, its place on the roadmap and the priority floor.
+
+`factory roadmap` reads every project on the Mac's project list from its root Bead: the
+active ones in priority order and then by due date, with overdue ones marked OVERDUE,
+then the paused and retired ones set apart under their own headings, then any listed
+project that has no roadmap entry, with its reason. --json prints the same entries as
+data, in the same order, for the GM to read. A listed folder that is missing, a
+project whose Beads cannot be read, or one with no root Bead is named with its reason
+and does not fail the command, so one broken project never hides the rest; a listed
+folder with no Beads carries the reason that it is not a Factory project yet (it has
+no Beads), in place of bd's error (fac-as77.78). When this
+Mac's Profile names a priority floor, the text form draws a line between the last
+project at or above the floor and the first below it in each group, and the JSON form
+says for each project, as `at_or_above_floor`, whether it is at or above the floor: a
+project's priority is its root Bead's, P2 when the root Bead names none, and a project
+with no root Bead counts as at or above the floor. With no floor, or the key missing
+or empty, both forms print exactly as they did before the floor existed.
+
+`factory floor` shows this Mac's priority floor: the lowest project priority the
+Factory wakes, kept as the PRIORITY_FLOOR line of the Profile (fac-as77.22.1). With
+no argument it prints the floor the Profile names, or that there is none. With a
+priority, `factory floor P2`, it sets the floor to that priority (P0 to P4); with
+`factory floor none` it returns the floor to its default, removing its line. Each
+change prints the old and new value and goes through the settings list below,
+changing only the PRIORITY_FLOOR line and leaving every other Profile line byte for
+byte as it was, adding the line at the end of a Profile written before the key
+existed. A value that is not a priority or none is refused and changes nothing,
+as a change to a Profile holding anything besides blank lines, comments and
+plain assignments is refused the same way `factory settings` refuses it, below.
+Missing or empty means no floor, so every project is woken, as on a new install.
+"""
+from datetime import datetime, timezone
+import json
+import os
+import re
+import subprocess
+import sys
+
+from factory_core.reads import bd_json, run_bounded
+from factory_core import settings
+from factory_core.place import BIN, USAGE
+
+
+# The label naming a project's root Bead, the Epic standing for the project itself.
+ROOT_LABEL = "project-root"
+
+
+# The reason a listed folder with no Beads carries, in place of bd's error, in both
+# `factory asks` and the roadmap entry (fac-as77.78).
+NO_BEADS_NOTE = "is not a Factory project yet (it has no Beads)"
+
+
+def project_name(repo):
+    """The project a folder is, as its Asks name it: the folder's own name.
+
+    A project is named the same way whether the path comes from the projects file, with a
+    link or a trailing slash, or from the folder the command runs in.
+    """
+    return os.path.basename(os.path.realpath(repo))
+
+
+def listed_repos():
+    """Every repo on the Mac's project list, in the order the projects file names them.
+
+    The projects file may be missing, and either way the caller gets a list: asks and
+    roadmap both read it, so one helper holds the reading rather than two copies.
+    """
+    projects_file = os.path.join(os.path.expanduser("~"), ".config", "factory", "projects")
+    if not os.path.isfile(projects_file):
+        return []
+    with open(projects_file) as handle:
+        return [line.strip() for line in handle if line.strip()]
+
+
+def same_repo(one, other):
+    """True when two paths name the same folder, with ~, a relative path and a link resolved.
+
+    A session's working directory comes back as /private/var/... on a Mac where the projects
+    file names /var/..., and --project . names whatever folder the caller stands in, so the
+    two spellings must be resolved before they are compared.
+    """
+    return os.path.realpath(os.path.expanduser(one)) == os.path.realpath(os.path.expanduser(other))
+
+
+def main_checkout(folder):
+    """The main checkout of the repo a linked worktree belongs to, or the folder itself.
+
+    An EM leads its Epic's linked worktree and names that folder, while
+    ~/.config/factory/projects can list a linked checkout beside the main
+    checkout itself. So a folder handed to --project resolves to the worktree's
+    main checkout before it is matched. bin/epic-owner-pane --main-checkout is the
+    one lookup, run in the folder, as bin/tell-pm and bin/finish run it. A folder
+    that is no repo, and a lookup that cannot run, are their own main checkout, so
+    an ordinary project matches as it did.
+    """
+    folder = os.path.expanduser(folder)
+    try:
+        found = subprocess.run(
+            [os.path.join(BIN, "epic-owner-pane"), "--main-checkout"], cwd=folder, capture_output=True, text=True
+        )
+    except OSError:
+        return folder
+    return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else folder
+
+
+def repo_groups(repos):
+    """Listed repos grouped by the Beads database each one reads, in listed order.
+
+    Checkouts sharing one git common dir are one database and form one group, so a
+    caller reading Beads reads each database once rather than once per checkout
+    (fac-uf8d.1). Which checkouts those are, and which listed checkout of a group
+    its database is read through (the main checkout when listed, else the first
+    listed), is bin/beads-groups' one rule, shared with bin/board (fac-uf8d.3):
+    each group comes back as the reader and its member checkouts in listed order.
+    A helper that cannot be run groups every repo on its own, read through itself,
+    so a broken helper lists Asks twice rather than not at all.
+    """
+    try:
+        grouped = subprocess.run(
+            [os.path.join(BIN, "beads-groups"), *repos], capture_output=True, text=True
+        )
+    except OSError:
+        grouped = None
+    if grouped is None or grouped.returncode != 0:
+        return [(repo, [repo]) for repo in repos]
+    groups = {}
+    for line in grouped.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 4:
+            continue
+        checkout, key, reader, _kind = fields
+        groups.setdefault(key, (reader, []))[1].append(checkout)
+    return list(groups.values())
+
+
+def exported_beads(repo, limits=None):
+    """Every Bead in the project as the rows of one `bd export`, or None when bd could not answer.
+
+    The export's lines are JSON, one Bead per line, carrying its labels, status and comments
+    in the order the comments were written, so this one read supplies everything `factory asks`
+    lists for a project's Bead Asks, however many questions there are (fac-as77.141.4). A read
+    cut off at `limits` answers None and marks the limits, as every bounded read does. A
+    refusal, a line that is not JSON, a row naming no Bead, or labels or comments of another
+    shape likewise answers None: a project that could not be read, never a partial list to
+    read as nothing waiting. A Bead with no labels or no comments exports with neither field,
+    which reads here as an empty list of each.
+    """
+    result = run_bounded(["bd", "-C", repo, "export"], limits=limits)
+    if result is None:
+        return None
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr)
+        return None
+    beads = []
+    # Split on the newline only: splitlines also breaks at characters such as U+0085 (NEL),
+    # which bd writes raw inside JSON strings, cutting a Bead's line in two (fac-as77.141.4).
+    for line in result.stdout.split("\n"):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row.get("id"):
+            return None
+        if not isinstance(row.get("labels") or [], list) or not isinstance(row.get("comments") or [], list):
+            return None
+        beads.append(row)
+    return beads
+
+
+def has_beads_project(repo):
+    """True when the folder, or its main checkout for a linked worktree, holds a Beads folder.
+
+    A folder with no Beads project — the GM's projects folder — cannot tie the quiet check
+    to one project, so the caller holds there without reading anything.
+    """
+    if os.path.isdir(os.path.join(repo, ".beads")):
+        return True
+    main = main_checkout(repo)
+    return main != repo and os.path.isdir(os.path.join(main, ".beads"))
+
+
+def not_a_project(repo):
+    """True when the folder exists and holds no Beads project (fac-as77.78).
+
+    A folder outside every project has no Asks and no work, so the readers that name one
+    project answer for it themselves — silently for the per-turn checks, in one plain
+    sentence for the others — instead of letting bd print its no-Beads error. A linked
+    worktree resolves to its main checkout's Beads through has_beads_project, so a
+    worktree of a project is never one. A folder that is gone is not answered for here:
+    its readers keep the refusals they already give.
+    """
+    return os.path.isdir(repo) and not has_beads_project(repo)
+
+
+def due_moment(stamp):
+    """The moment a root Bead's due date names, or None when it names none or no date.
+
+    A due date bd cannot parse is not overdue: the command still lists the project,
+    with the raw value as its due date, rather than failing on one odd Bead.
+    """
+    if not stamp or not isinstance(stamp, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment
+
+
+def is_root_bead(bead):
+    """True when a Bead is a project's root Bead: the Epic labelled `project-root` with no parent.
+
+    The label alone does not name the root. A Bead made under the root by hand, without
+    `--no-inherit-labels`, inherits the root's labels, this one included (fac-mre8.31),
+    so a labelled child Epic is never taken for the root: its `parent` field, which bd
+    sets on a Bead with a parent and leaves unset on the root, is what tells them apart.
+    A Bead with no type named reads as an Epic, as bd's older answers may not name one.
+    """
+    if not isinstance(bead, dict):
+        return False
+    if ROOT_LABEL not in (bead.get("labels") or []):
+        return False
+    if bead.get("issue_type") not in (None, "epic"):
+        return False
+    return not bead.get("parent")
+
+
+def root_beads(repo):
+    """A project's root Beads, earliest first: the labelled Epics bd lists that have no parent.
+
+    None when bd could not answer, so a caller can tell an unreadable project from one
+    holding no root Bead. One project holds one root; where a project somehow holds
+    more, the earliest is the one setup made, and callers take it as they always did.
+    """
+    listed = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
+    if not isinstance(listed, list):
+        return None
+    roots = [bead for bead in listed if is_root_bead(bead)]
+    roots.sort(key=lambda root: str(root.get("created_at", "")))
+    return roots
+
+
+def project_roadmap(repo):
+    """One project's roadmap entry, read from its root Bead, or the reason it has none.
+
+    The root Bead is the Epic labelled as the project's root that has no parent (a child
+    that inherited the label is never taken for it, fac-mre8.31); the earliest one wins
+    when a project holds more than one, the way the first one kept is the one setup made.
+    Its priority orders the project, its due date breaks
+    ties, its other labels are the person's tags, and its status says whether the
+    project is active, paused (deferred) or retired (closed). A Beads bd cannot read is
+    reported on stderr and named as having no entry, so one broken project never hides
+    the rest. It only reads: setting priorities and dates stays with Beads and the GM.
+    """
+    project = project_name(repo)
+    if not_a_project(repo):
+        # One plain sentence instead of bd's error, as the note this entry carries.
+        return {
+            "project": project,
+            "state": "unreadable",
+            "note": NO_BEADS_NOTE,
+        }
+    roots = root_beads(repo)
+    if roots is None:
+        print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
+        return {"project": project, "state": "unreadable", "note": "bd could not read its Beads"}
+    if not roots:
+        return {"project": project, "state": "no-root", "note": "has no root Bead"}
+    bead = roots[0]
+    priority = bead.get("priority")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        priority = 2
+    due = bead.get("due_at")
+    if not isinstance(due, str) or not due:
+        due = None
+    tags = sorted(
+        label for label in (bead.get("labels") or []) if isinstance(label, str) and label != ROOT_LABEL
+    )
+    status = bead.get("status")
+    if status == "closed":
+        state = "retired"
+    elif status == "deferred":
+        state = "paused"
+    else:
+        state = "active"
+    moment = due_moment(due)
+    overdue = state != "retired" and moment is not None and moment < datetime.now(timezone.utc)
+    return {
+        "project": project,
+        "state": state,
+        "bead": bead.get("id"),
+        "priority": priority,
+        "due": due,
+        "tags": tags,
+        "overdue": overdue,
+    }
+
+
+def roadmap_row(entry):
+    """One roadmap entry as a text row: the project, its priority, due date and marks."""
+    parts = [entry["project"], f"P{entry['priority']}"]
+    if entry.get("due"):
+        parts.append(f"due {entry['due'][:10]}")
+    if entry.get("overdue"):
+        parts.append("OVERDUE")
+    if entry["state"] in ("paused", "retired"):
+        parts.append(entry["state"])
+    if entry.get("tags"):
+        parts.append("tags: " + ", ".join(entry["tags"]))
+    return "  ".join(parts)
+
+
+def priority_floor():
+    """This Mac's priority floor from its Profile, as a priority number, or None for no floor.
+
+    The PRIORITY_FLOOR line names it (P0 to P4); the key missing or empty means
+    no floor, so every project is woken, as on a new install (fac-as77.22.1).
+    Read through the settings list (fac-as77.145.1), as a shell sourcing the
+    Profile would leave it, so the roadmap and `factory floor` read the same
+    value `factory settings` shows. A mistyped floor, and a Profile that
+    cannot be read at all, keep the last good floor while there is one and
+    count as no floor when there is none, so showing the roadmap never breaks
+    on a Profile it cannot read (fac-as77.145.2).
+    """
+    try:
+        value = settings.get_value("PRIORITY_FLOOR")
+    except settings.Refused:
+        return None
+    return priority_number(value.strip()) if value else None
+
+
+def priority_number(text):
+    """A priority named P0 to P4, in either case, as its number, or None for any other words.
+
+    The one place that reads a priority's spelling, so the floor the roadmap draws
+    and the floor `factory floor` accepts cannot drift apart (fac-as77.22.1).
+    """
+    match = re.fullmatch(r"[Pp]([0-4])", text)
+    return int(match.group(1)) if match else None
+
+
+def floor_name(floor_value):
+    """A priority floor as the words a person reads: P2, or no floor when there is none."""
+    return f"P{floor_value}" if floor_value is not None else "no floor"
+
+
+def floor(argv):
+    """Shows, sets or removes this Mac's priority floor, printing the old and new value.
+
+    With no argument it prints the floor the Profile names, or that there is none.
+    `factory floor P2` sets it to the priority named (P0 to P4, in either case);
+    `factory floor none` returns it to its default, removing its line. The words
+    and output are this command's own; the reading and writing go through the
+    settings list (fac-as77.145.1), so a change writes only the PRIORITY_FLOOR line
+    of the Profile, leaves every other line as it was, and a Profile that cannot be
+    read or written is refused as a plain `factory:` line saying the floor was not
+    changed instead of a traceback. Any other value is refused, naming what a floor
+    may be, and changes nothing (fac-as77.22.1).
+    """
+    if len(argv) > 1:
+        sys.exit(f"factory: floor takes a priority (P0 to P4) or none, or no argument to show the floor\n{USAGE}")
+    old = priority_floor()
+    if not argv:
+        if old is None:
+            print("factory: no priority floor (every project is woken)")
+        else:
+            print(f"factory: priority floor is P{old} (only projects at or above P{old} are woken)")
+        return
+    number = priority_number(argv[0])
+    if argv[0].lower() == "none":
+        new = None
+    elif number is not None:
+        new = number
+    else:
+        try:
+            shown = argv[0]
+            shown.encode("utf-8")
+        except UnicodeEncodeError:
+            shown = "a value that is not UTF-8 text"
+        sys.exit(f"factory: '{shown}' is not a priority (P0 to P4) or none, so the priority floor was not changed")
+    try:
+        if new is None:
+            settings.reset_value("PRIORITY_FLOOR")
+        else:
+            settings.set_value("PRIORITY_FLOOR", f"P{new}")
+    except settings.Refused as error:
+        sys.exit(f"factory: {error}, so the priority floor was not changed")
+    print(f"factory: priority floor changed from {floor_name(old)} to {floor_name(new)}")
+
+
+def roadmap(argv):
+    """Prints every project on the Mac's project list from its root Bead.
+
+    Active projects come first, in priority order (P0 first) and then by due date, with
+    projects carrying no due date after the dated ones; a past due date on anything but
+    a retired project marks it OVERDUE. Paused and retired projects follow under their
+    own headings, in the same order. Listed folders with no roadmap entry, a folder that
+    is missing, Beads bd cannot read, or Beads with no root Bead, close the list with
+    their reasons, in the order the projects file names them. --json prints the same
+    entries as data, in the same order, for the GM to read. When the Profile names a
+    priority floor, the text form draws a line above the first project below it in
+    each group (between the last project at or above the floor and the first below
+    it, or above the whole group when none sits above it) and the JSON form carries
+    `at_or_above_floor` for each project; with no floor both forms print exactly as
+    they did before. It only reads Beads and
+    the projects file, never writes, and never reaches the network: the GM's first
+    look across projects stays cheap and the same every time.
+    """
+    as_json = False
+    while argv:
+        if argv[0] == "--json":
+            as_json = True
+            argv = argv[1:]
+        else:
+            sys.exit(f"factory: roadmap does not take '{argv[0]}'\n{USAGE}")
+    repos = listed_repos()
+    entries = []
+    for repo, _group in repo_groups(repos):
+        # Checkouts sharing one Beads database are read once, through the group's
+        # reader (fac-uf8d.1): a linked worktree beside its main checkout would
+        # otherwise list the same root Bead a second time, under the worktree's name.
+        if not os.path.isdir(repo):
+            entries.append(
+                {"project": project_name(repo), "state": "missing", "note": "listed folder is missing"}
+            )
+            continue
+        entries.append(project_roadmap(repo))
+
+    def order_key(entry):
+        moment = due_moment(entry.get("due"))
+        return (entry["priority"], moment is None, moment or datetime.max.replace(tzinfo=timezone.utc))
+
+    active = sorted((e for e in entries if e["state"] == "active"), key=order_key)
+    paused = sorted((e for e in entries if e["state"] == "paused"), key=order_key)
+    retired = sorted((e for e in entries if e["state"] == "retired"), key=order_key)
+    problems = [e for e in entries if e["state"] not in ("active", "paused", "retired")]
+    ordered = active + paused + retired + problems
+    floor_value = priority_floor()
+
+    def at_or_above(entry):
+        # A project's priority is its root Bead's, P2 when the root Bead names none
+        # (project_roadmap already reads it so); a project with no roadmap entry has
+        # no priority to fail the floor, so it counts as at or above it and the floor
+        # never hides a project the roadmap cannot place (fac-as77.22.1).
+        priority = entry.get("priority")
+        if floor_value is None or not isinstance(priority, int):
+            return True
+        return priority <= floor_value
+
+    if as_json:
+        if floor_value is not None:
+            for entry in ordered:
+                entry["at_or_above_floor"] = at_or_above(entry)
+        print(json.dumps(ordered, indent=2))
+        return
+    if not ordered:
+        print("factory: no projects on the Mac's project list")
+        return
+    sections = []
+    if active:
+        sections.append(("Active:", active))
+    if paused:
+        sections.append(("Paused:", paused))
+    if retired:
+        sections.append(("Retired:", retired))
+    for index, (heading, group) in enumerate(sections):
+        if index:
+            print()
+        print(heading)
+        floor_drawn = False
+        for entry in group:
+            # The line goes above the first project below the floor, even when no
+            # project in the group sits above it, so a group set entirely aside
+            # still shows the floor (fac-as77.22.1, spec review 2026-12-12).
+            if floor_value is not None and not floor_drawn and not at_or_above(entry):
+                print(f"--- priority floor P{floor_value}: projects below this line wait ---")
+                floor_drawn = True
+            print(roadmap_row(entry))
+    if problems:
+        if sections:
+            print()
+        print("No roadmap entry:")
+        for entry in problems:
+            print(f"{entry['project']}: {entry['note']}")
+
+
+def project_landing_branch(repo):
+    """The project's landing branch, answered by bin/landing-branch, the one reader.
+
+    The reader names FACTORY_LANDING_BRANCH from the project's .archon/.env where it
+    names one, else develop where the project has it, else main, and refuses by name
+    a landing branch the Profile's PROTECTED_TARGETS protects for this repo. A landing
+    refused that way ends this command with the reader's sentence, before any branch
+    moves and before the epic review's approval is spent, exactly as em refuses it
+    when it cuts a new Epic branch from that branch (fac-as77.51.4).
+    """
+    reader = os.path.join(BIN, "landing-branch")
+    try:
+        done = subprocess.run([reader, repo], capture_output=True, text=True)
+    except OSError:
+        done = None
+    if done is not None and done.returncode == 0 and done.stdout.strip():
+        return done.stdout.strip().splitlines()[0].strip()
+    refusal = done.stderr.strip() if done is not None else ""
+    if refusal:
+        sys.exit(f"factory: {refusal}")
+    sys.exit(
+        f"factory: {project_name(repo)}'s landing branch could not be read, so nothing was landed."
+    )

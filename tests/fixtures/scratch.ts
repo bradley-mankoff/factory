@@ -20,6 +20,12 @@
  * check. A direct factory-* folder carries no pid to judge that way — the folders checks
  * before one-parent-per-check left when they were killed outright — so one untouched for
  * six hours is swept as a leftover, while a fresh one, a test still writing to it, stands.
+ * Neither sweep looks inside a live check's parent (fac-as77.139.1): a folder there is
+ * that check's in-flight scratch however old its stamp looks, so importing this module
+ * looks at $TMPDIR and every folder above it and steps out beside the outermost live
+ * check's parent among them, exactly as scripts/check does — a nested check's parent
+ * sits inside the outer live check's, and an ordinary folder or a dead check's folder
+ * between two live ones does not end the walk out.
  * That six-hour sweep is not limited to test folders: it also takes the Factory's own
  * production scratch in $TMPDIR (factory-land-*, factory-promote-* holding a git worktree,
  * factory-em-merge.*, factory-runs*) once one has stood untouched for six hours. Those
@@ -33,6 +39,10 @@ import { after } from "node:test";
 /** A check parent's name and the pid of the process that owns it: scripts/check names its
  * parent for the check shell, a bare run names its own for the test file process. */
 const checkParent = /^factory-check-(\d+)-[A-Za-z0-9]+$/;
+
+// As scripts/check does: bd's writer of usage statistics outlives its command, and would write into a
+// folder a test is removing.
+process.env.DO_NOT_TRACK = "1";
 
 const made: Array<string> = [];
 
@@ -103,17 +113,37 @@ const sweepCheckParents = (folder: string): void => {
 // $TMPDIR may carry a trailing slash, which basename and dirname read past the name they
 // should see, so the folder is taken without it before either is asked.
 const tmpFolder = tmpdir().replace(/\/$/, "") || "/";
-const underCheckParent = checkParent.test(basename(tmpFolder));
 
-// The parents to sweep sit beside this process's folder: in $TMPDIR itself for a bare run, or
-// beside the check parent scripts/check exported as $TMPDIR for a run through it, whose own
-// pid is alive and so survives its children's sweep.
-sweepCheckParents(underCheckParent ? dirname(tmpFolder) : tmpFolder);
+/** The outermost live check's parent at or above `folder`, or none. The walk goes on past
+ * ordinary folders and dead checks' folders, because a live check may stand above them. */
+const outermostLiveCheckParent = (folder: string): string | undefined => {
+	let outermost: string | undefined;
+	let current = folder;
 
-/** This process's own check parent, made only when no check already made one above it: the
- * folder every helper and spawned command inherits, removed at file end after the folders
- * in it. */
-const ownParent = underCheckParent ? undefined : mkdtempSync(join(tmpFolder, `factory-check-${process.pid}-`));
+	while (true) {
+		const owner = checkParent.exec(basename(current));
+
+		if (owner && running(Number(owner[1]))) {outermost = current;}
+
+		const above = dirname(current);
+
+		if (above === current) {return outermost;}
+
+		current = above;
+	}
+};
+
+// The sweep never looks inside a live check's parent, the same rule scripts/check keeps:
+// a folder there is that check's in-flight scratch however old its stamp looks
+// (fac-as77.139.1), so the sweep steps out beside the outermost one.
+const liveParent = outermostLiveCheckParent(tmpFolder);
+
+sweepCheckParents(liveParent ? dirname(liveParent) : tmpFolder);
+
+/** This process's own check parent, made only when no live check already made one above it:
+ * the folder every helper and spawned command inherits, removed at file end after the
+ * folders in it. */
+const ownParent = liveParent ? undefined : mkdtempSync(join(tmpFolder, `factory-check-${process.pid}-`));
 
 if (ownParent) {process.env.TMPDIR = ownParent;}
 

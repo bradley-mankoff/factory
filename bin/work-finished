@@ -65,33 +65,30 @@ excuses_changed_files() {
 	while [ -n "$excuse_run" ]; do
 		excuse_record=$(archon workflow get "$excuse_run" --json --verbose 2>/dev/null) || return 1
 		[ -n "$excuse_record" ] || return 1
-		# The latest review of this Run, until one is found walking back: among its spec and
-		# standards nodes, the last one the record lists that ran — any state but pending or
-		# skipped; the record lists every node, so the id alone says nothing, the state is
-		# the fact. Its starting commit rides on its invocation, printed beside a marker
-		# saying whether this Run ran a review: no review prints the marker alone and the
-		# walk continues to the Run before it; a review that ran but records no starting
-		# commit exits nonzero, so it excuses nothing.
-		if [ -z "$excuse_reviewed_commit" ]; then
-			excuse_found=$(printf '%s' "$excuse_record" | python3 -c '
+		# Two lines from the one record: the commit the latest review of this Run began at, and the Run
+		# it adopted. A review is a spec or standards node that ran, any state but pending or skipped,
+		# since the record lists every node. No review prints "none", and the walk goes on to the Run
+		# before; a review that ran but records no starting commit exits nonzero, so it excuses nothing.
+		excuse_facts=$(printf '%s' "$excuse_record" | python3 -c '
 import json, sys
 try:
-    nodes = json.load(sys.stdin).get("nodes") or []
+    record = json.load(sys.stdin)
+    nodes = record.get("nodes") or []
 except Exception:
     sys.exit(1)
 reviews = [n for n in nodes if isinstance(n, dict) and n.get("nodeId") in ("spec", "standards") and n.get("state") not in ("pending", "skipped")]
-if not reviews:
-    print("none")
-    sys.exit(0)
-invocation = (reviews[-1].get("execution") or {}).get("invocation") or {}
-commit = ((invocation.get("checkoutStart") or {}).get("commit") or "").strip()
+commit = "none"
+if reviews:
+    invocation = (reviews[-1].get("execution") or {}).get("invocation") or {}
+    commit = ((invocation.get("checkoutStart") or {}).get("commit") or "").strip()
 if not commit:
     sys.exit(1)
 print(commit)
+print((record.get("adopted_from_run_id") or "").strip())
 ' 2>/dev/null) || return 1
-			[ "$excuse_found" = none ] || excuse_reviewed_commit=$excuse_found
-		fi
-		excuse_run=$(printf '%s' "$excuse_record" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("adopted_from_run_id") or "").strip())' 2>/dev/null) || return 1
+		excuse_found=$(printf '%s\n' "$excuse_facts" | sed -n 1p)
+		[ -n "$excuse_reviewed_commit" ] || [ "$excuse_found" = none ] || excuse_reviewed_commit=$excuse_found
+		excuse_run=$(printf '%s\n' "$excuse_facts" | sed -n 2p)
 	done
 	# No review in the chain ever ran, or HEAD has moved past the latest review's starting
 	# commit: the work standing on the branch was never reviewed. HEAD equal to it was.

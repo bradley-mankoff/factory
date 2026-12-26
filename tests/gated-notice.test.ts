@@ -1,5 +1,5 @@
 /**
- * factory-build-gated's Notice before its Human gate (GLOSSARY.md, `Notice`): the message
+ * factory-build's Notice before its Human gate (GLOSSARY.md, `Notice`): the message
  * the Project Manager reads to know a Run waits on the Human, and the one that carries the
  * demo video the Human judges from (fac-3mz.7). The seam is the Workflow's own `ask-human`
  * node: the test reads the shell Archon runs from the Workflow file and runs it for a Run,
@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
-const workflow = join(root, "workflows", "factory", "factory-build-gated", "factory-build-gated.yaml");
+const workflow = join(root, "workflows", "factory", "factory-build", "factory-build.yaml");
 
 /**
  * The shell Archon runs for one `bash: |` node of the Workflow, dedented from its YAML:
@@ -159,5 +159,32 @@ void test("a gate whose demo left no video ends the Run with a demo-failed note,
 		assert.equal(run.sentNotice(), false, "the Project Manager was not asked to take the gate to the Human");
 	} finally {
 		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
+void test("only a Bead without the demo label lands without asking, and labels that cannot be read end the Run", () => {
+	const dir = scratchDir("factory-wants-demo-");
+	const factoryBin = join(dir, "home", ".local", "share", "factory", "bin");
+	mkdirSync(factoryBin, { recursive: true });
+	mkdirSync(join(dir, "bin"));
+	symlinkSync(join(root, "bin", "bead"), join(factoryBin, "bead"));
+
+	const answers = (bd: string) => {
+		writeFileSync(join(dir, "bin", "bd"), `#!/bin/sh\n${bd}\n`, { mode: 0o755 });
+
+		const node = spawnSync("bash", ["-c", nodeBash("wants-demo")], {
+			encoding: "utf8", env: { HOME: join(dir, "home"), PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`, ARGUMENTS: "em-app-app-1 · app-1.2" },
+		});
+
+		return { status: node.status, said: node.stdout.trim() };
+	};
+
+	assert.deepEqual(answers(`echo '["demo", "after-landing"]'`), { status: 0, said: "yes" });
+	assert.deepEqual(answers("echo '[]'"), { status: 0, said: "no" });
+	assert.deepEqual(answers(`echo '["demolish"]'`), { status: 0, said: "no" });
+
+	for (const broken of ["exit 1", `echo '{"error": "no database"}'`, "true"]) {
+		const answer = answers(broken);
+		assert.deepEqual([answer.status, answer.said], [1, ""], broken);
 	}
 });

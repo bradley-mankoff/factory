@@ -25,11 +25,10 @@ const testChains = {
 	"standards-review": [{ model: "test-provider/standards-model", thinking: "medium" }],
 	demo: [{ model: "test-provider/demo-model", thinking: "low" }],
 	scout: [{ model: "test-provider/scout-model", thinking: "low" }],
-	watchdog: [{ model: "test-provider/watchdog-model", thinking: "low" }],
 };
 
 /** Every Factory role, in the order bin/archon-roles names them and setup asks them. */
-const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
+const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
 
 /** The only models the stand-in pi-chains-config offers, as a signed-in Mac's program would. */
 const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
@@ -254,7 +253,7 @@ void test("the models step without a yes explains each role with its model, name
 		assert.notEqual(result.status, 0, "without a yes the step changes nothing");
 		const printed = result.stdout;
 		assert.ok(
-			printed.includes("pm: routes new work and plans any Epic with no Owner (test-provider/pm-model at high)"),
+			printed.includes("pm: leads one project: takes each idea to an Epic and moves finished work to main (test-provider/pm-model at high)"),
 			"the Project Manager's role and model are one line",
 		);
 		assert.ok(
@@ -288,10 +287,6 @@ void test("the models step without a yes explains each role with its model, name
 		assert.ok(
 			printed.includes("scout: looks up one question and hands back a short answer (test-provider/scout-model at low)"),
 			"the Scout's role and model are one line",
-		);
-		assert.ok(
-			printed.includes("watchdog: reads a fault the watchdog cannot classify and decides whose it is (test-provider/watchdog-model at low)"),
-			"the watchdog triage agent's role and model are one line",
 		);
 		assert.ok(printed.includes(chainsFile(mac)), "the person is pointed to the Chains file");
 		assert.equal(readFileSync(path, "utf8"), before, "the Chains file is unchanged without a yes");
@@ -359,7 +354,6 @@ void test("the models step asks for each role's models, offers only the models t
 			{ schema: "bar-config/1", values: { "chain.standards-review": [{ model: "test-provider/beta-model", thinking: "high", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.demo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.scout": [{ model: "test-provider/beta-model", thinking: "xhigh", seats: [], fast: false }] } },
-			{ schema: "bar-config/1", values: { "chain.watchdog": [{ model: "test-provider/beta-model", thinking: "max", seats: [], fast: false }] } },
 		], "one set adds the roles, then one set writes each role's answer");
 		assert.equal(readFileSync(standin.refreshLog, "utf8").trim(), "refreshed", "after writing the Chains file the walk runs the model catalog refresh once, so a model an answer named reaches the Runs' catalog at once (fac-as77.52)");
 
@@ -397,7 +391,7 @@ void test("a blank answer at the models step keeps the role's whole Chain and wr
 		signIn(mac);
 		const standin = makeChainsConfigStandin(mac, currentState());
 		const printed = runModelsAsking(mac, standin, ["", "1 medium", ...Array(factoryRoles.length - 2).fill("")].join("\n") + "\n");
-		assert.ok(printed.includes("pm: routes new work and plans any Epic with no Owner (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
+		assert.ok(printed.includes("pm: leads one project: takes each idea to an Epic and moves finished work to main (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
 		assert.deepEqual(setDocuments(standin), [
 			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
 		], "only the role the person answered for is written");
@@ -421,7 +415,7 @@ void test("an answer at the models step names a role's models in order and repla
 			"the Chain the person is replacing is shown whole before they answer",
 		);
 		assert.ok(
-			printed.includes("pm: routes new work and plans any Epic with no Owner (test-provider/beta-model at medium, then test-provider/alpha-model at high)"),
+			printed.includes("pm: leads one project: takes each idea to an Epic and moves finished work to main (test-provider/beta-model at medium, then test-provider/alpha-model at high)"),
 			"the written Chain is shown in the order the person typed it",
 		);
 		assert.deepEqual(setDocuments(standin), [
@@ -592,7 +586,7 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
 		assert.match(result.stdout, /\[x\] hub — starts the hub page at login/);
-		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes \(its only model call the triage agent it hands an unnamed fault to\)/);
+		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes/);
 		assert.match(result.stdout, /\[ \] pi-herdr-ding — a sound when a pane waits for you/);
 		assert.match(result.stdout, /\[ \] pi-soft-delete — keeps what a destructive command would destroy/);
 		assert.match(result.stdout, /\[ \] herdr-click-open — control-click a link in a pane/);
@@ -732,18 +726,6 @@ void test("the factory step finishes when herdr's pi integration fails", () => {
 		assert.match(result.stderr, /herdr's pi integration did not install/, "the person is told what is missing");
 		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "bin", "factory")), "the Factory still installs");
 	});
-});
-
-void test("SETUP.md sends an unsigned-in person to pi's own /login, points at the Chains, and says install ships no models and setup asks for each role's", () => {
-	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
-	assert.ok(guide.includes("scripts/setup models --yes"), "SETUP.md runs the models step only after the yes");
-	assert.match(guide, /`\/login`/, "SETUP.md names pi's own sign-in");
-	assert.ok(guide.includes("~/.config/factory/chains.json"), "SETUP.md points at the file that sets the models");
-	assert.ok(guide.includes("scripts/setup models --yes --edit"), "SETUP.md offers to open that file");
-	assert.match(guide, /ships no models/, "SETUP.md says install ships no models");
-	assert.match(guide, /asks.*each role's models|each role's models.*asks/, "SETUP.md says setup asks for each role's models");
-	assert.match(guide, /ten Factory roles[\s\S]{0,160}the Epic Owner,/, "SETUP.md lists the Epic Owner among the ten Factory roles it asks for");
-	assert.match(guide, /links that sign-in/, "SETUP.md says a later sign-in reaches the Factory's folders");
 });
 
 void test("SETUP.md says Claude is used only on a Mac installed with --claude, through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {

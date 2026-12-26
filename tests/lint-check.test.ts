@@ -15,7 +15,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -28,6 +28,7 @@ type ScratchCheck = {
 	stubBin: string;
 	npmLog: string;
 	lintLog: string;
+	lintEnvLog: string;
 	remove: () => void;
 };
 
@@ -59,7 +60,7 @@ const lockfile = (version: string): string =>
 	`{\n  "name": "scratch-project",\n  "lockfileVersion": 3,\n  "packages": {\n    "": {\n      "dependencies": {\n        "stub-package": "${version}"\n      }\n    },\n    "node_modules/stub-package": {\n      "version": "${version}"\n    }\n  }\n}\n`;
 
 /**
- * One scratch checkout: the real scripts/check and bin/shared-deps, the real .gitignore, and
+ * One scratch checkout: the real scripts/check, bin/shared-deps and bin/full-check, the real .gitignore, and
  * a package.json/package-lock.json pair pinning stub-package at 1.0.0, with a stub npm first
  * on PATH and logs for where each install ran, what it was asked for, and what the stub
  * oxlint was asked to do. In a git repository (`inGit`, the default) the files are committed
@@ -67,24 +68,29 @@ const lockfile = (version: string): string =>
  * none; outside one the same files stand as a plain folder. The stub npm's install puts the
  * stub oxlint, exiting with `lintExit`, where npm ci would put the real one.
  */
-const makeScratch = (lintExit: number, inGit = true): ScratchCheck => {
+const makeScratch = (lintExit: number, inGit = true, repoName = "repo"): ScratchCheck => {
 	const parentFolder = realpathSync(scratchDir("factory-lint-check-"));
-	const repo = join(parentFolder, "repo");
+	const repo = join(parentFolder, repoName);
 	const stubBin = join(parentFolder, "bin");
 	const npmLog = join(parentFolder, "npm.log");
 	const lintLog = join(parentFolder, "lint.log");
+	const lintEnvLog = join(parentFolder, "lint-env.log");
 	const lintStub = join(parentFolder, "oxlint-stub");
 	mkdirSync(join(repo, "scripts"), { recursive: true });
 	mkdirSync(join(repo, "bin"), { recursive: true });
 	mkdirSync(stubBin, { recursive: true });
 	writeFileSync(join(repo, "scripts", "check"), readFileSync(join(root, "scripts", "check"), "utf8"));
+	chmodSync(join(repo, "scripts", "check"), 0o755);
 	writeFileSync(join(repo, "bin", "shared-deps"), readFileSync(join(root, "bin", "shared-deps"), "utf8"));
 	chmodSync(join(repo, "bin", "shared-deps"), 0o755);
+	writeFileSync(join(repo, "bin", "full-check"), readFileSync(join(root, "bin", "full-check"), "utf8"));
+	chmodSync(join(repo, "bin", "full-check"), 0o755);
+	cpSync(join(root, "bin", "factory_core"), join(repo, "bin", "factory_core"), { recursive: true, filter: (path) => !path.endsWith("__pycache__") });
 	writeFileSync(join(repo, ".gitignore"), readFileSync(join(root, ".gitignore"), "utf8"));
 	writeFileSync(join(repo, "package.json"), packageJson);
 	writeFileSync(join(repo, "package-lock.json"), lockfile("1.0.0"));
 
-	const lintBody = `#!/bin/sh\nprintf '%s\\n' "$*" >> '${lintLog}'\nprintf 'the linter ran\\n'\nexit ${lintExit}\n`;
+	const lintBody = `#!/bin/sh\nprintf '%s\\n' "$*" >> '${lintLog}'\nprintf 'ownpath=<%s>\\n' "\${FACTORY_FULL_CHECK_OWN_PATH-}" >> '${lintEnvLog}'\nprintf 'the linter ran\\n'\nexit ${lintExit}\n`;
 
 	writeExecutable(lintStub, lintBody);
 
@@ -105,20 +111,43 @@ const makeScratch = (lintExit: number, inGit = true): ScratchCheck => {
 		stubBin,
 		npmLog,
 		lintLog,
+		lintEnvLog,
 		remove: () => rmSync(parentFolder, { recursive: true, force: true }),
 	};
 };
 
-/** scripts/check run in a checkout of the scratch repository with the stub npm first on PATH. */
-const runCheck = (scratch: ScratchCheck, checkout: string = scratch.repo): Outcome => {
+/** The environment a check of the scratch repository starts in: the stub npm first on PATH,
+ * and none of the full-check variables the suite's own check may carry. */
+const scratchEnv = (scratch: ScratchCheck): NodeJS.ProcessEnv => {
+	const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${scratch.stubBin}:${process.env.PATH ?? ""}` };
+
+	delete env.FACTORY_FULL_CHECK_HELD;
+	delete env.FACTORY_FULL_CHECK_BY_HAND;
+	delete env.FACTORY_FULL_CHECK_OWN_PATH;
+
+	return env;
+};
+
+const runCheckIn = (checkout: string, env: NodeJS.ProcessEnv): Outcome => {
 	const result = spawnSync("sh", [join(checkout, "scripts", "check")], {
 		cwd: checkout,
 		encoding: "utf8",
-		env: { ...process.env, PATH: `${scratch.stubBin}:${process.env.PATH ?? ""}` },
+		env,
 	});
 
 	return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
+
+/** scripts/check run in a checkout of the scratch repository with the
+ * FACTORY_FULL_CHECK_HELD mark bin/full-check sets on a check it runs, so the nested
+ * check never waits for or takes one of this Mac's real full-check slots
+ * (fac-as77.139.15). */
+const runCheck = (scratch: ScratchCheck, checkout: string = scratch.repo): Outcome =>
+	runCheckIn(checkout, { ...scratchEnv(scratch), FACTORY_FULL_CHECK_HELD: "1" });
+
+/** scripts/check started by hand in the scratch repository, taking its slot under the
+ * scratch HOME `home`, as a person starting the check takes one under their own. */
+const runCheckByHand = (scratch: ScratchCheck, home: string): Outcome => runCheckIn(scratch.repo, { ...scratchEnv(scratch), HOME: home });
 
 /** What a stub recorded in its log, or an empty string when it never ran. */
 const logged = (log: string): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
@@ -257,6 +286,27 @@ void test("a lockfile change in the checkout rekeys through the helper instead o
 		assert.notEqual(secondInstall, firstInstall, "the checkout now links to the changed lockfile's shared install instead of reusing the old pins");
 		assert.ok(existsSync(join(firstInstall, ".bin", "oxlint")), "the previous shared install's contents stay intact: no installer ran over the link that pointed at it");
 		assert.ok(existsSync(join(secondInstall, ".bin", "oxlint")), "the new shared install holds the linter the check ran");
+	} finally {
+		scratch.remove();
+	}
+});
+
+void test("scripts/check started by hand from a checkout whose path holds an apostrophe and a space runs its check", () => {
+	// The hand start hands its own path to bin/full-check, which runs it through a
+	// shell: a checkout at a path the shell would misparse (`it's a checkout`) must
+	// still run, and the variable carrying the path must not reach the check's own
+	// commands — the linter, the first of them, records it empty (fac-as77.139.15).
+	const scratch = makeScratch(0, true, "it's a checkout");
+
+	try {
+		const home = join(scratch.parentFolder, "home");
+		const outcome = runCheckByHand(scratch, home);
+
+		assert.equal(outcome.status, 0, `the check runs by its apostrophe path: ${outcome.stdout}${outcome.stderr}`);
+		assert.match(outcome.stdout, /check passed/, "the check ran to its end");
+		assert.equal(logged(scratch.lintLog).trim(), ".", "the linter ran");
+		assert.equal(logged(scratch.lintEnvLog), "ownpath=<>\n", "the variable carrying the check's own path did not reach the check's commands");
+		assert.ok(existsSync(join(home, ".local", "share", "factory", "check-slots")), "the hand start took its slot through bin/full-check under the scratch HOME");
 	} finally {
 		scratch.remove();
 	}

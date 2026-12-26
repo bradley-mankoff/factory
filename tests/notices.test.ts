@@ -22,7 +22,6 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
 // The pi fixture comes first, so its file-end stop of live sessions is registered before
 // the scratch helper's file-end removal: sessions stop before their folders are removed.
 import { isRecord, isString, sleep, startPi } from "./fixtures/notices-pi.ts";
@@ -105,6 +104,51 @@ async function waitForRequestsIn(logs: Array<string>, count: number): Promise<Ar
 /** Wait until the test provider has answered `count` requests, then return them all. */
 async function waitForRequests(log: string, count: number): Promise<Array<Request>> {
 	return waitForRequestsIn([log], count);
+}
+
+/** The times, in milliseconds, at which the prepare-failure stand-in was asked to prepare a
+ * Notice's run and failed, oldest first, as that stand-in recorded them. */
+const readAttempts = (log: string): Array<number> => {
+	if (!fs.existsSync(log)) {return [];}
+
+	return fs
+		.readFileSync(log, "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map(Number)
+		.filter((at) => Number.isFinite(at));
+};
+
+/** Wait until the prepare-failure stand-in has recorded `count` failed tries, then return the
+ * times it recorded. */
+async function waitForAttempts(log: string, count: number, timeoutMs: number): Promise<Array<number>> {
+	const start = Date.now();
+
+	for (;;) {
+		const attempts = readAttempts(log);
+
+		if (attempts.length >= count) {return attempts;}
+
+		if (Date.now() - start > timeoutMs) {
+			throw new Error(`the prepare-failure stand-in recorded ${attempts.length} failed tries in ${log}, not ${count}`);
+		}
+
+		await sleep(20);
+	}
+}
+
+/** Wait until the requests in `log` hold every one of `lines`, or `timeoutMs` passes, then
+ * return what they held, for the caller to assert on. */
+async function waitForLines(log: string, lines: ReadonlyArray<string>, timeoutMs: number): Promise<string> {
+	const deadline = Date.now() + timeoutMs;
+
+	for (;;) {
+		const delivered = readRequests(log).map(conversation).join("\n");
+
+		if (lines.every((line) => delivered.includes(line)) || Date.now() > deadline) {return delivered;}
+
+		await sleep(20);
+	}
 }
 
 /** How long a test waits before saying a Notice did not arrive: the file is read once a
@@ -214,9 +258,9 @@ exit 0
 	});
 
 	assert.equal(kept.status, 0, kept.stderr);
-	assert.match(kept.stdout, /next woken/, "report-pm says the report waits until the project is next woken");
-	const herdrCalls = fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean);
-	assert.deepEqual(herdrCalls, ["pane list"], "report-pm opens no herdr space and starts no Manager");
+	assert.match(kept.stdout, /waits until that Manager next starts/);
+	const herdrCalls = fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : [];
+	assert.deepEqual(herdrCalls, [], "report-pm opens no herdr space and starts no Manager");
 	assert.deepEqual(
 		fs.readFileSync(machine.noticeFile, "utf8").split("\n").filter(Boolean),
 		[old],
@@ -265,7 +309,7 @@ void test("a Notice arrives even when the platform tells the session nothing cha
 
 	try {
 		await pi.ready();
-		const line = "2026-11-19 10:00 Run 50ae54e5 (factory-build-gated) for Bead fac-1 waits for the Human's taste-and-fit check.";
+		const line = "2026-11-19 10:00 Run 50ae54e5 (factory-build) for Bead fac-1 waits for the Human's taste-and-fit check.";
 		writeNotice(machine, line);
 
 		const [request] = await waitForRequests(machine.log, 1);
@@ -393,129 +437,6 @@ void test("a GM Notice written while the person is talking to the GM waits for t
 
 		assert.ok(!conversation(running).includes(line), "the turn already running was not sent the GM Notice");
 		assert.ok(conversation(after).includes(line), `the turn after it was sent the GM Notice: ${conversation(after)}`);
-	} finally {
-		await pi.stop();
-	}
-});
-
-/** A real GM session started through project-manager/gm, with the two accumulated lines
- * already waiting in the GM's second file (gm.accumulated, the file project-manager/gm
- * exports as FACTORY_ACCUMULATED_FILE): work reaching main and a request one Project
- * Manager sent another (fac-as77.31.5), and one line kept for the catch-up waiting in
- * gm.kept beside it, the store only the explicit catch-up take empties
- * (fac-as77.125.4). */
-function startGmWithAccumulated(t: TestContext) {
-	const machine = makeMachine();
-	machine.noticeFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.md");
-	const { factory, stubBin } = makeGmFactory(machine);
-	const accumulatedFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.accumulated");
-	const workLine = "2026-12-14 09:00 Work reached main in calc: fac-9 landed on main (squashed onto main and pushed it).";
-	const requestLine = "2026-12-14 09:05 pm-calc asked radio-silence: The board export is broken in radio-silence.";
-	const keptFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.kept");
-	const keptLine = "2026-12-14 09:02 New question waiting on the person in calc was kept for the catch-up: Should the total round up?";
-	fs.mkdirSync(path.dirname(accumulatedFile), { recursive: true });
-	fs.writeFileSync(accumulatedFile, `${workLine}\n${requestLine}\n`);
-	fs.writeFileSync(keptFile, `${keptLine}\n`);
-	const pi = startPi(machine, { gmFactory: factory, pathPrefix: stubBin }, t);
-
-	return { machine, pi, accumulatedFile, workLine, requestLine, keptFile, keptLine };
-}
-
-void test("accumulated GM events alone start no turn", async (t) => {
-	// Accumulated events are not Notices, so they wake nothing: no turn of their own
-	// starts while they wait in gm.accumulated (fac-as77.31.5). This drives a real pi
-	// GM started through project-manager/gm in a scratch Factory, so a broken link
-	// between the GM's start and the file fails here.
-	const { machine, pi } = startGmWithAccumulated(t);
-
-	try {
-		await pi.ready();
-		await sleep(QUIET_MS);
-		assert.equal(readRequests(machine.log).length, 0, "the accumulated lines alone start no turn");
-	} finally {
-		await pi.stop();
-	}
-});
-
-void test("a GM Notice turn is not handed the accumulated events, which still wait", async (t) => {
-	// A real-time Notice still wakes the GM between the person's messages, but its turn
-	// is no message from the person, so the accumulated lines stay waiting in their
-	// file, handed to no turn (fac-as77.31.5).
-	const { machine, pi, accumulatedFile, workLine, requestLine } = startGmWithAccumulated(t);
-
-	try {
-		await pi.ready();
-		const noticeLine = "2026-12-14 09:10 New question waiting on the person in calc (fac-10, decision): Should the total round up?";
-		writeNotice(machine, noticeLine);
-		const [noticeTurn] = await waitForRequests(machine.log, 1);
-		assert.ok(conversation(noticeTurn).includes(noticeLine), `the Notice turn was sent the Notice: ${conversation(noticeTurn)}`);
-		assert.ok(!conversation(noticeTurn).includes(workLine), "the Notice turn was not handed the accumulated work line");
-		assert.ok(!conversation(noticeTurn).includes(requestLine), "the Notice turn was not handed the accumulated request line");
-		assert.equal(fs.readFileSync(accumulatedFile, "utf8"), `${workLine}\n${requestLine}\n`, "the file still waits after a Notice turn");
-		await pi.idle();
-	} finally {
-		await pi.stop();
-	}
-});
-
-void test("the person's next message hands the GM the accumulated events and empties their file", async (t) => {
-	// The turn the person's next message starts is handed both accumulated lines, and
-	// the file is emptied as they are handed over, so they arrive once (fac-as77.31.5).
-	const { machine, pi, accumulatedFile, workLine, requestLine } = startGmWithAccumulated(t);
-
-	try {
-		await pi.ready();
-		await pi.request({ type: "prompt", message: "what needs me?" });
-		const [personTurn] = await waitForRequests(machine.log, 1);
-		assert.ok(conversation(personTurn).includes(workLine), `the person's turn was handed the work line: ${conversation(personTurn)}`);
-		assert.ok(conversation(personTurn).includes(requestLine), `the person's turn was handed the request line: ${conversation(personTurn)}`);
-
-		// The person's turn reaching the provider proves the handler ran, so the file it emptied while handing its lines over is already gone or empty.
-		assert.ok(!fs.existsSync(accumulatedFile) || fs.readFileSync(accumulatedFile, "utf8").trim() === "", "the accumulated file was emptied as its lines were handed over");
-	} finally {
-		await pi.stop();
-	}
-});
-
-void test("the person's next message never drains the kept-for-catch-up store", async (t) => {
-	// Kept news waits for the explicit catch-up take and for nothing else: the turn
-	// the person's ordinary message starts is handed the handed file's lines exactly
-	// as today, and the kept store beside it is neither surfaced in that turn nor
-	// emptied by it (fac-as77.125.4).
-	const { machine, pi, accumulatedFile, workLine, requestLine, keptFile, keptLine } = startGmWithAccumulated(t);
-
-	try {
-		await pi.ready();
-		await pi.request({ type: "prompt", message: "what needs me?" });
-		const [personTurn] = await waitForRequests(machine.log, 1);
-		assert.ok(conversation(personTurn).includes(workLine), `the person's turn was handed the work line: ${conversation(personTurn)}`);
-		assert.ok(conversation(personTurn).includes(requestLine), `the person's turn was handed the request line: ${conversation(personTurn)}`);
-		assert.ok(!conversation(personTurn).includes(keptLine), "the person's turn was not handed the line kept for the catch-up");
-		assert.ok(!fs.existsSync(accumulatedFile) || fs.readFileSync(accumulatedFile, "utf8").trim() === "", "the handed file was emptied as its lines were handed over");
-		assert.equal(fs.readFileSync(keptFile, "utf8"), `${keptLine}\n`, "the kept store still waits, untouched, after an ordinary message");
-	} finally {
-		await pi.stop();
-	}
-});
-
-void test("a GM Notice turn receives neither the handed file's lines nor the kept store's", async (t) => {
-	// A run a Notice starts is no message from the person, so it is handed neither
-	// file's lines: the handed file keeps waiting for the person's next message and
-	// the kept store keeps waiting for the explicit catch-up take (fac-as77.125.4).
-	const { machine, pi, accumulatedFile, workLine, requestLine, keptFile, keptLine } = startGmWithAccumulated(t);
-
-	try {
-		await pi.ready();
-		const noticeLine = "2026-12-14 09:10 New question waiting on the person in calc (fac-10, decision): Should the total round up?";
-		writeNotice(machine, noticeLine);
-		const [noticeTurn] = await waitForRequests(machine.log, 1);
-		assert.ok(conversation(noticeTurn).includes(noticeLine), `the Notice turn was sent the Notice: ${conversation(noticeTurn)}`);
-		assert.ok(!conversation(noticeTurn).includes(workLine), "the Notice turn was not handed the accumulated work line");
-		assert.ok(!conversation(noticeTurn).includes(requestLine), "the Notice turn was not handed the accumulated request line");
-		assert.ok(!conversation(noticeTurn).includes(keptLine), "the Notice turn was not handed the line kept for the catch-up");
-		assert.equal(fs.readFileSync(accumulatedFile, "utf8"), `${workLine}\n${requestLine}\n`, "the handed file still waits after a Notice turn");
-		assert.equal(fs.readFileSync(keptFile, "utf8"), `${keptLine}\n`, "the kept store still waits after a Notice turn");
-		await pi.idle();
 	} finally {
 		await pi.stop();
 	}
@@ -825,11 +746,13 @@ void test("a session restart delivers only a small bounded batch, oldest first",
 		assert.ok(delivered.includes(lines[0]), "the oldest pending Notice is in the first batch");
 		const statuses = readStatuses(statusFileOf(machine));
 
-		for (const line of lines.slice(0, 3))
-			{assert.equal(statuses.get(idOf(line)), "delivered", `the first batch is recorded delivered: ${line}`);}
+		assert.equal(statuses.get(idOf(lines[0])), "delivered", "the Notice pi pulled into the running turn is recorded delivered");
 
-		for (const line of lines.slice(3))
-			{assert.equal(statuses.has(idOf(line)), false, `the rest waits undelivered until the run settles: ${line}`);}
+		// The rest of the batch waits in pi's follow-up queue behind that turn: pi has not
+		// pulled them into the conversation, so they stay pending with no record until
+		// their turns start, and lines past the batch likewise (fac-as77.139.6).
+		for (const line of lines.slice(1))
+			{assert.equal(statuses.has(idOf(line)), false, `no record until pi pulls it into the conversation: ${line}`);}
 
 		// Once the run settles the rest arrives in a later batch: paced, not dropped.
 		fs.rmSync(machine.replyHold);
@@ -1060,6 +983,281 @@ void test("a new session in the same process does not settle the earlier session
 		assert.ok(conversation(delivered).includes(line), `the unsettled Notice still arrives in the new session: ${conversation(delivered)}`);
 	} finally {
 		fs.rmSync(machine.replyHold, { force: true });
+		await pi.stop();
+	}
+});
+
+void test("a new Notice appended after a Notice turn is aborted is delivered to the idle session, with no prompt and no restart", async (t) => {
+	// The Human ends the Notice's turn and the session goes on idle: nothing but the next
+	// Notice line in the file may wake it (fac-as77.139.6, criteria 1).
+	const machine = makeMachine();
+	const aborted = "2026-12-23 09:00 Run aaaaa001 (factory-build) for Bead fac-20 ended failed.";
+	const fresh = "2026-12-23 09:05 Run bbbbb002 (factory-build) for Bead fac-21 ended merged.";
+	// The reply is held, so the first Notice's turn is still running when it is aborted.
+	fs.writeFileSync(machine.replyHold, "");
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		writeNotice(machine, aborted);
+		await waitForRequests(machine.log, 1);
+		await pi.request({ type: "abort" });
+		await pi.idle();
+		fs.rmSync(machine.replyHold);
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 1, "the aborted turn left the session idle, holding no new turn of its own");
+
+		writeNotice(machine, fresh);
+		const [, after] = await waitForRequests(machine.log, 2);
+
+		assert.ok(conversation(after).includes(fresh), `the new Notice reaches the idle session with no prompt: ${conversation(after)}`);
+		await pi.idle();
+	} finally {
+		fs.rmSync(machine.replyHold, { force: true });
+		await pi.stop();
+	}
+});
+
+void test("a Notice queued behind a busy turn is delivered again when Escape's queue clearing drops it and the turn is aborted", async (t) => {
+	// A Notice sent while the Manager is busy waits in pi's follow-up queue. Pressing Escape
+	// in pi's interactive mode clears that queue and aborts the turn, so the queued Notice
+	// never reaches the conversation: the session must deliver it again rather than record
+	// it acted on (fac-as77.139.6, criteria 3). The RPC clear_queue command is the same
+	// clearing Escape performs.
+	const machine = makeMachine();
+	const line = "2026-12-23 10:00 Run ccccc003 (factory-build) for Bead fac-22 ended merged.";
+	// The reply is held, so the person's turn stays running while the Notice queues behind it.
+	fs.writeFileSync(machine.replyHold, "");
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		await pi.request({ type: "prompt", message: "what is running?" });
+		await waitForRequests(machine.log, 1);
+
+		writeNotice(machine, line);
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 1, "the queued Notice is not sent to the turn already running");
+
+		await pi.request({ type: "clear_queue" });
+		await pi.request({ type: "abort" });
+		await pi.idle();
+
+		// The reply hold stays in place, so the redelivery's request is recorded and held
+		// open: a run has hold of the Notice, but it has not settled cleanly yet.
+		const [, after] = await waitForRequests(machine.log, 2);
+
+		assert.ok(conversation(after).includes(line), `the dropped Notice is delivered again in the same session, with no prompt: ${conversation(after)}`);
+		assert.notEqual(
+			readStatuses(statusFileOf(machine)).get(idOf(line)),
+			"acted on",
+			"the Notice is not recorded as acted on before a run has held it cleanly",
+		);
+
+		fs.rmSync(machine.replyHold);
+		await pi.idle();
+		assert.equal(readStatuses(statusFileOf(machine)).get(idOf(line)), "acted on", "once a clean run has held it, the Notice is acted on");
+	} finally {
+		fs.rmSync(machine.replyHold, { force: true });
+		await pi.stop();
+	}
+});
+
+void test("a Notice whose send fails after the call returned does not stop later Notices, and is delivered once sending works", async (t) => {
+	// pi.sendMessage reports a failure that happens after it returns as an extension error, not
+	// to the caller: with run preparation failing, starting the Notice's run fails that way, no
+	// run starts and none settles, and the failed batch must not wedge the session against every
+	// later Notice. The prepare-failure stand-in holds pi there while its file stands and ends
+	// it when the file goes, as choosing a working model again would (fac-as77.139.6, criteria 2).
+	const machine = makeMachine();
+	const failureFile = path.join(machine.dir, "prepare-failure");
+	const failed = "2026-12-23 11:00 Run ddddd004 (factory-build) for Bead fac-23 ended merged.";
+	const later = "2026-12-23 11:05 Run eeeee005 (factory-build) for Bead fac-24 ended merged.";
+	fs.writeFileSync(failureFile, "");
+	const pi = startPi(machine, { prepareFailure: failureFile }, t);
+
+	try {
+		await pi.ready();
+		writeNotice(machine, failed);
+		await sleep(QUIET_MS);
+		writeNotice(machine, later);
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 0, "while run preparation fails, no send starts a run");
+
+		fs.rmSync(failureFile);
+
+		const delivered = await waitForLines(machine.log, [failed, later], 15_000);
+
+		assert.ok(delivered.includes(failed), `the Notice whose send failed is delivered once sending works: ${delivered}`);
+		assert.ok(delivered.includes(later), `a later Notice is not stopped by the failed send: ${delivered}`);
+		await pi.idle();
+	} finally {
+		fs.rmSync(failureFile, { force: true });
+		await pi.stop();
+	}
+});
+
+
+void test("a Notice whose send keeps failing past its retry window stays pending and is delivered once sending works", async (t) => {
+	// A Notice pi never took into the conversation has no delivered record for the retry
+	// window to reap into acted on: with a one-second window, its send failing for seconds
+	// must leave it pending, or it is lost instead of arriving once sending works again.
+	// The prepare-failure stand-in holds pi's run preparation failing while its file stands
+	// (fac-as77.139.6).
+	const machine = makeMachine();
+	const failureFile = path.join(machine.dir, "prepare-failure");
+	const line = "2026-12-23 11:10 Run fffff006 (factory-build) for Bead fac-28 ended merged.";
+	fs.writeFileSync(failureFile, "");
+	const pi = startPi(machine, { noticesTtlMs: 1000, prepareFailure: failureFile }, t);
+
+	try {
+		await pi.ready();
+		writeNotice(machine, line);
+		// Several failed tries pass, well past the one-second retry window.
+		await sleep(6000);
+		assert.equal(
+			readStatuses(statusFileOf(machine)).get(idOf(line)),
+			undefined,
+			"the Notice no run ever held stays pending, with no record",
+		);
+
+		fs.rmSync(failureFile);
+		const [delivered] = await waitForRequests(machine.log, 1);
+
+		assert.ok(conversation(delivered).includes(line), `the Notice is delivered once sending works: ${conversation(delivered)}`);
+		await pi.idle();
+	} finally {
+		fs.rmSync(failureFile, { force: true });
+		await pi.stop();
+	}
+});
+
+void test("a session resumed on its own conversation takes a carry-on Notice, settles cleanly, and then a new Notice reaches it idle", async (t) => {
+	// A Manager restarted on its own conversation is told by Notice to carry on: that Notice
+	// arrives, a clean run settles it, and a later Notice still wakes the idle resumed
+	// session with no prompt and no further restart (fac-as77.139.6, criteria 6).
+	const machine = makeMachine();
+	const firstLog = logFile(machine, "first");
+	const carryOn = "2026-12-23 12:00 Run fffff006 (factory-build) for Bead fac-25 ended failed.";
+	const fresh = "2026-12-23 12:05 Run aaaaa007 (factory-build) for Bead fac-26 ended merged.";
+	// The reply is held, so the first session is stopped inside the aborted Notice's turn:
+	// the Notice is delivered, not acted on, when the resumed session starts.
+	fs.writeFileSync(machine.replyHold, "");
+	const first = startPi(machine, { log: firstLog }, t);
+	await first.ready();
+	writeNotice(machine, carryOn);
+	await waitForRequests(firstLog, 1);
+	await first.request({ type: "abort" });
+	await first.idle();
+	fs.rmSync(machine.replyHold);
+	const stateResponse = await first.request({ type: "get_state" });
+	const stateData: unknown = stateResponse.data;
+	assert.ok(isRecord(stateData), "pi reported the first session's state");
+	const sessionPath: unknown = stateData.sessionFile;
+	assert.ok(isString(sessionPath), "pi reported the first session's file");
+	await first.stop();
+
+	const nextLog = logFile(machine, "next");
+	const resumed = startPi(machine, { log: nextLog, sessionPath }, t);
+
+	try {
+		await resumed.ready();
+		const [carried] = await waitForRequests(nextLog, 1);
+
+		assert.ok(conversation(carried).includes(carryOn), `the resumed session is sent the carry-on Notice: ${conversation(carried)}`);
+		await resumed.idle();
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(nextLog).length, 1, "the resumed session settled the carry-on Notice and went idle");
+
+		writeNotice(machine, fresh);
+		const [, after] = await waitForRequests(nextLog, 2);
+
+		assert.ok(conversation(after).includes(fresh), `a new Notice reaches the idle resumed session with no prompt: ${conversation(after)}`);
+		await resumed.idle();
+	} finally {
+		fs.rmSync(machine.replyHold, { force: true });
+		await resumed.stop();
+	}
+});
+
+void test("three Notices waiting through a failing send each reach the conversation once, in order, after sending works", async (t) => {
+	// Three Notices are already waiting when run preparation starts failing, and the failure
+	// lasts several tries: only the first Notice may be handed to pi while sending fails, or
+	// the rest pile up as copies in pi's queue and each copy takes its own turn once sending
+	// works again (fac-as77.139.6). The conversation of the last request is what the Manager
+	// last read, so each Notice's line stands in it exactly once, in file order.
+	const machine = makeMachine();
+	const failureFile = path.join(machine.dir, "prepare-failure");
+	const attemptsLog = path.join(machine.dir, "prepare-attempts.txt");
+
+	const lines = [
+		"2026-12-23 12:00 Run aaaaa010 (factory-build) for Bead fac-30 ended merged.",
+		"2026-12-23 12:01 Run bbbbb011 (factory-build) for Bead fac-31 ended merged.",
+		"2026-12-23 12:02 Run ccccc012 (factory-build) for Bead fac-32 ended merged.",
+	];
+
+	fs.writeFileSync(failureFile, "");
+	const pi = startPi(machine, { prepareFailure: failureFile, prepareFailureLog: attemptsLog }, t);
+
+	try {
+		await pi.ready();
+
+		for (const line of lines) {writeNotice(machine, line);}
+
+		// Several tries fail before sending works again, as pi's edge stand-in records them.
+		await waitForAttempts(attemptsLog, 3, 30_000);
+		assert.equal(readRequests(machine.log).length, 0, "while run preparation fails, no send starts a run");
+
+		fs.rmSync(failureFile);
+
+		await waitForLines(machine.log, lines, 30_000);
+		await pi.idle();
+		await sleep(QUIET_MS);
+
+		const requests = readRequests(machine.log);
+		const last = requests.at(-1);
+
+		assert.ok(last !== undefined, "sending works again after the failure ends");
+		const held = conversation(last);
+
+		for (const line of lines) {
+			assert.equal(held.split(line).length - 1, 1, `the Notice reaches the conversation exactly once: ${line}`);
+		}
+
+		const positions = lines.map((line) => held.indexOf(line));
+
+		assert.deepEqual(positions, positions.toSorted((a, b) => a - b), "the Notices stand in the conversation in file order");
+	} finally {
+		fs.rmSync(failureFile, { force: true });
+		await pi.stop();
+	}
+});
+
+void test("the wait between tries of a failing send stops growing at its cap, set to two seconds here instead of a minute", async (t) => {
+	// A send that keeps failing is retried after a wait that doubles from one read to at most
+	// a minute, so an hour of failure does not become hundreds of tries (fac-as77.139.6). This
+	// test sets the cap to two seconds through the same setting the other scaled limits use,
+	// and reads the tries as the prepare-failure stand-in recorded them: without the cap the
+	// fifth try would wait out a doubled wait of eight seconds on top of the release, and the
+	// gaps here would keep growing past it. The default minute is the same cap, unscaled.
+	const machine = makeMachine();
+	const failureFile = path.join(machine.dir, "prepare-failure");
+	const attemptsLog = path.join(machine.dir, "prepare-attempts.txt");
+	const line = "2026-12-23 12:10 Run ddddd013 (factory-build) for Bead fac-33 ended merged.";
+	fs.writeFileSync(failureFile, "");
+	const pi = startPi(machine, { noticesRetryCapMs: 2000, prepareFailure: failureFile, prepareFailureLog: attemptsLog }, t);
+
+	try {
+		await pi.ready();
+		writeNotice(machine, line);
+
+		const attempts = (await waitForAttempts(attemptsLog, 5, 30_000)).slice(0, 5);
+
+		const lastGap = (attempts[4] ?? 0) - (attempts[3] ?? 0);
+
+		assert.ok(lastGap <= 8000, `the wait stops growing at the cap instead of doubling past it: gaps were ${attempts.map((at, index) => (index === 0 ? 0 : at - (attempts[index - 1] ?? at))).join(", ")}`);
+	} finally {
+		fs.rmSync(failureFile, { force: true });
 		await pi.stop();
 	}
 });

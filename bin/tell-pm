@@ -1,330 +1,65 @@
-#!/bin/sh
-# Leaves a Notice where its Manager will read it: one dated line appended to
-# ~/.local/share/factory/notices/<pane>.md. It types nothing into any pane, so a
-# half-typed draft in the Manager's text box is never touched (fac-qpv.2.1).
-# project-manager/notices.ts delivers each Notice not yet acted on into the
-# Manager's conversation as a message of its own, reading this file instead of
-# watching it, because a watch can go silent with nothing to show for it (fac-8xl), and it
-# keeps each Notice's status beside this file (fac-618).
-#
-#   tell-pm "<pane>" "<line>"
-#   tell-pm "<epic id>" "<line>"        (or a Bead id under that Epic)
-#   tell-pm --known "<pane>" "<line>"   (the Factory's own helpers; see below)
-#   tell-pm --known --held "<pane>" "<line>"  (bin/report-pm below the priority floor;
-#                                   the line goes to <pane>.held, not the Notice file)
-#   tell-pm --known --accumulated "<pane>" "<line>"  (Factory helpers telling the GM
-#                                   work that waits for the person's next message;
-#                                   the line goes to <pane>.accumulated, not the
-#                                   Notice file, so no Notice reader delivers it)
-#   tell-pm --known --kept "<pane>" "<line>"  (Factory helpers keeping GM news for
-#                                   the catch-up; the line goes to <pane>.kept, not
-#                                   the Notice file, so nothing wakes or hands it over)
-#
-# A Manager sending a Notice names an Epic Manager by its Epic id, never by a
-# pane name typed by hand: tell-pm works out the pane name through bin/pm-pane's
-# one rule (dots become dashes, long names shorten), and a Bead id is walked up
-# to the Epic that holds it, so a dot-for-dash slip cannot name a file no session
-# watches (fac-mre8.26). The pane name `em` printed when it opened the Epic
-# Manager is the other name a Manager may give, and Manager instructions say so.
-#
-# An Epic Manager sending a Notice uses that same Epic-id form from its own
-# pane: when FACTORY_PM_AGENT names that Epic's own Epic Manager pane, the
-# Notice goes to that Epic's Epic Owner pane (bin/pm-pane with eo) when an
-# Owner pane is running, and to the project's Project Manager pane (bin/pm-pane
-# of the main checkout) when none is, instead of back to the sender, so the
-# ready-to-land Notice reaches the Owner (or, for an Epic with no Owner, the
-# Project Manager) and is not delivered to the sender again as a fresh one
-# (fac-as77.35, fac-as77.81.3). An Epic Owner sending by the Epic-id form from
-# its own pane reaches another Epic's running Epic Owner the same way. From
-# the Project Manager's pane, from another Epic's Epic Manager pane, or with
-# FACTORY_PM_AGENT unset, the Epic-id form still reaches that Epic's Epic
-# Manager, as it did before.
-#
-# A pane name given by hand is refused when no Manager has used it — no
-# <pane>.status file in the notices folder and no running pane by that name —
-# because a guessed name would otherwise leave a file nobody reads and exit 0.
-# The refusal writes no file, exits nonzero, and names the Manager panes of
-# this project that do exist, so the sender can use one of those names or the
-# Epic id. An Epic id whose Epic Manager is neither running nor ever used its
-# pane is refused the same way, naming the panes that do exist.
-#
-# --known is for the Factory's own helpers, which pass a pane name they derived
-# from recorded state rather than one typed at send time: bin/finish and the
-# gated Workflow's gate Notice pass the pane a Run started from
-# (FACTORY_PM_AGENT, named by bin/pm-pane when the Manager started), except a
-# rejected gated Run whose Epic's running Epic Owner bin/finish names through
-# bin/pm-pane instead, and a rejected gate `factory answer` records, whose
-# Epic's running Epic Owner bin/factory names the same way instead of the pane
-# the Run started from (fac-as77.81.4); bin/factory otherwise
-# passes the pane recorded on an Ask or named in the project's .archon/.env,
-# and bin/report-pm passes the pane it found and waited for through bin/pm-pane.
-# A Run-sent Notice must still land for a pane whose Manager has not started
-# yet, so those callers pass --known and tell-pm leaves the line without the
-# check above. A Manager never passes --known; it names the Epic by its id.
-#
-# --held is also only for a Factory helper: bin/report-pm passes it with --known
-# when a report goes to a project below the Mac's priority floor whose Manager
-# is not running, so the report is kept beside the Notice file in <pane>.held
-# instead of opening that Manager (fac-as77.22.2). The Manager's next session
-# moves each kept line into the Notice file only after it has taken the pane's
-# Notices (project-manager/notices.ts), because a Notice already in the file
-# when a pane is first taken is recorded as acted on and never read. The kept
-# line is dated and written exactly as a Notice line is, to that other file.
-# --held goes with --known alone: without --known it is refused and nothing is
-# kept, so no caller but a Factory helper that derived the pane can use it.
-#
-# --accumulated is the same kind of helper flag, for the GM's second file
-# (fac-as77.31.5): bin/factory passes it with --known when work reaches main while
-# its setting is on, and bin/report-pm when a Project Manager's request to another
-# one was left or kept while GM_PM_REQUEST is on or absent (fac-as77.125.3), so the
-# dated line goes to gm.accumulated beside the GM's Notice file instead of into it.
-# No Notice reader reads that file: the GM's session is handed its lines when the
-# person next sends the GM a message, and the file is emptied as they are handed
-# over (project-manager/notices.ts). --accumulated goes with --known alone and
-# never with --held, so one line is kept one way only and a hand-typed
-# --accumulated keeps nothing.
-#
-# --kept is the same kind of helper flag, for the GM's kept-for-catch-up store
-# (fac-as77.125.1): bin/factory and bin/report-pm pass it with --known while a
-# governed kind's setting is off, and bin/factory passes it again to keep a copy
-# of an out-of-work line beside its waking Notice (fac-as77.125.8), so the dated
-# line goes to gm.kept beside the GM's Notice file instead of into it or into
-# gm.accumulated. No Notice reader reads that store and no ordinary message
-# hands it over: the GM takes it only through bin/gm-catchup, when the person
-# asks to be caught up (fac-as77.125.4).
-# --kept goes with --known alone and never
-# with --held or --accumulated, so one line is kept one way only and a hand-typed
-# --kept keeps nothing.
-#
-# The line is dated so a Notice says when it was sent, and it stays one line because
-# the package delivers one line as one Notice: a line break in the message becomes a
-# space.
-set -u
-here=$(cd "$(dirname "$0")" && pwd)
+#!/usr/bin/env python3
+"""Leaves a Notice where its Manager will read it, typing nothing into any pane.
 
-known=
-held=
-accumulated=
-kept=
-while [ "${1:-}" = "--known" ] || [ "${1:-}" = "--held" ] || [ "${1:-}" = "--accumulated" ] || [ "${1:-}" = "--kept" ]; do
-	case $1 in
-	--known) known=1 ;;
-	--held) held=1 ;;
-	--accumulated) accumulated=1 ;;
-	--kept) kept=1 ;;
-	esac
-	shift
-done
-[ "$#" -eq 2 ] || {
-	echo "usage: tell-pm [--known] [--held] [--accumulated] [--kept] \"<pane or epic id>\" \"<line>\"" >&2
-	exit 2
-}
-[ -z "$held" ] || [ -n "$known" ] || {
-	echo "tell-pm: --held goes with --known (only bin/report-pm passes --held, and it passes --known too), so no report was kept." >&2
-	exit 2
-}
-[ -z "$accumulated" ] || [ -n "$known" ] || {
-	echo "tell-pm: --accumulated goes with --known (only bin/factory and bin/report-pm pass --accumulated, and they pass --known too), so no event was kept." >&2
-	exit 2
-}
-[ -z "$kept" ] || [ -n "$known" ] || {
-	echo "tell-pm: --kept goes with --known (only bin/factory and bin/report-pm pass --kept, and they pass --known too), so no line was kept." >&2
-	exit 2
-}
-{ [ -z "$held" ] || [ -z "$accumulated" ]; } || {
-	echo "tell-pm: --held and --accumulated cannot both keep one line (a held report waits for its Manager's next session, an accumulated event waits for the person's next message to the GM), so nothing was kept." >&2
-	exit 2
-}
-[ -z "$kept" ] || [ -z "$held" ] || {
-	echo "tell-pm: --kept and --held cannot both keep one line (a kept line waits only for the person's catch-up ask, a held report waits for its Manager's next session), so nothing was kept." >&2
-	exit 2
-}
-[ -z "$kept" ] || [ -z "$accumulated" ] || {
-	echo "tell-pm: --kept and --accumulated cannot both keep one line (a kept line waits only for the person's catch-up ask, an accumulated event waits for the person's next message to the GM), so nothing was kept." >&2
-	exit 2
-}
-address=$1
-msg=$2
+    tell-pm "<epic id, or a Bead under it>" "<line>"
+    tell-pm "<manager label>" "<line>"
 
-notices=$HOME/.local/share/factory/notices
+An Epic's id reaches its Epic Owner, and from that Owner's own pane it reaches the Epic Manager
+below it. So an Epic Manager writes to its Owner, an Owner to its Epic Manager, and everyone else to
+the Owner, all with the same id. While the Owner does not run, the line goes to the project's
+Project Manager, who brings the Owner back with `em <epic id>` and sends the line on.
 
-# Whether a Manager runs in this pane now, through bin/pm-find-manager alone:
-# a .status file from an earlier session does not count, so an Epic Manager's
-# Notice turns to its Project Manager when no Epic Owner pane is running.
-manager_running() {
-	"$here/pm-find-manager" "$1" >/dev/null 2>&1
-}
+Name an Epic by its id and never by a label typed by hand: labels are shortened by a rule
+(bin/pm-pane), and a wrong one is a file nobody reads. A label no Manager has ever had is refused,
+naming the Managers this Mac knows.
 
-# Whether a Manager has used this pane: its Notices session left a .status file
-# beside the Notice file, or a pane by this name runs with an agent in it.
-manager_used() {
-	[ -f "$notices/$1.status" ] && return 0
-	manager_running "$1"
-}
+The line is dated and added to ~/.local/share/factory/notices/<label>.md, which that Manager's
+session takes from (project-manager/notices.ts). A line break becomes a space.
 
-# The labels of the Manager panes herdr lists as running, one a line, kept to
-# this project where the project can be named. A pane whose folder herdr names
-# is this project's when that folder sits in one of the project's worktrees —
-# the main checkout or an Epic Manager's worktree — whatever bin/pm-pane
-# shortened its label to; a pane with no folder herdr names falls back to the
-# label its Project Manager's name gives (its pm-<project> pane and its
-# em-<project>-* Epic Manager and eo-<project>-* Epic Owner panes). WORKTREES,
-# PM_PANE and PROJECT_PART come in through the environment, empty where no
-# project can be named, and then every Manager pane herdr lists is this
-# project's to name. Which labels are Managers' is bin/pm-pane --kind's to say.
-running_manager_panes() {
-	command -v herdr >/dev/null 2>&1 || return 0
-	listed=$(herdr pane list 2>/dev/null) || return 0
-	printf '%s' "$listed" | PM_PANE_COMMAND="$here/pm-pane" python3 -c '
-import json, os, subprocess, sys
-try:
-    data = json.loads(sys.stdin.read())
-    result = data.get("result", {}) if isinstance(data, dict) else {}
-    panes = result.get("panes", data.get("panes", []) if isinstance(data, dict) else [])
-    if not isinstance(panes, list):
-        panes = []
-except Exception:
-    sys.exit(0)
-def is_manager(label):
-    done = subprocess.run([os.environ["PM_PANE_COMMAND"], "--kind", label], capture_output=True, text=True)
-    return bool(done.stdout.strip())
-worktrees = [os.path.realpath(p) for p in os.environ.get("WORKTREES", "").splitlines() if p]
-pm_pane = os.environ.get("PM_PANE", "")
-project_part = os.environ.get("PROJECT_PART", "")
-for entry in panes:
-    if not isinstance(entry, dict):
-        continue
-    label = str(entry.get("label", ""))
-    if not is_manager(label):
-        continue
-    if not worktrees:
-        print(label)
-        continue
-    cwd = str(entry.get("cwd") or entry.get("foreground_cwd") or "")
-    if cwd:
-        pane_folder = os.path.realpath(cwd)
-        if any(pane_folder == w or pane_folder.startswith(w + os.sep) for w in worktrees):
-            print(label)
-    elif label == pm_pane or (project_part and any(label.startswith(role + "-" + project_part + "-") for role in ("em", "eo"))):
-        print(label)
-'
-}
+--known, for the Factory's own programs, names a Manager from recorded state and skips the check, so
+a Run's ending lands even for a Manager that has not started yet. --held keeps the line in
+<label>.held instead, which the Manager's next session takes up after it has taken its Notices.
+"""
+import datetime
+import os
+import sys
 
-# Whether a Manager pane label is this project's by name: its Project Manager's pane
-# $pm_pane, or an Epic Manager's or Epic Owner's pane named for $project_part.
-of_this_project() {
-	[ "$1" = "$pm_pane" ] && return 0
-	for role in em eo; do
-		case $1 in
-		"$role-$project_part"-*) return 0 ;;
-		esac
-	done
-	return 1
-}
+from factory_core import managers
+from factory_core.epics import epic_of_bead
+from factory_core.managers import NOTICES
+from factory_core.projects import main_checkout
 
-# The Manager panes that exist for this project: every pane a Manager has used
-# (.status files) and every Manager pane herdr lists as running, kept to this
-# project's own panes when the project can be named from where tell-pm runs.
-# A running pane is kept by the folder it sits in (running_manager_panes); a
-# pane a Manager used is kept by its label — its Project Manager's pane, its
-# em-<project>-* Epic Manager and eo-<project>-* Epic Owner panes, or the name
-# bin/pm-pane gives either pane for the Epic whose worktree folder em made
-# under ~/.local/share/factory/epics/<project>/, which catches a name shortened
-# past <role>-<project>-* in a long-named project.
-existing_manager_panes() {
-	pm_pane=
-	project_part=
-	main_dir=
-	worktrees=
-	if main_dir=$("$here/epic-owner-pane" --main-checkout); then
-		pm_pane=$("$here/pm-pane" "$main_dir")
-		project_part=${pm_pane#*-}
-		worktrees=$(git -C "$main_dir" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
-	fi
-	expected_epic_panes=
-	if [ -n "$main_dir" ]; then
-		for epic_worktree in "$HOME/.local/share/factory/epics/$(basename "$main_dir")"/*; do
-			[ -d "$epic_worktree" ] || continue
-			for role in em eo; do
-				epic_pane=$("$here/pm-pane" "$main_dir" "$(basename "$epic_worktree")" "$role")
-				expected_epic_panes="$expected_epic_panes$epic_pane
-"
-			done
-		done
-	fi
-	{
-		for status in "$notices"/*.status; do
-			[ -e "$status" ] || continue
-			base=$(basename "$status" .status)
-			[ -z "$("$here/pm-pane" --kind "$base")" ] || printf '%s\n' "$base"
-		done | while IFS= read -r candidate; do
-			if [ -z "$project_part" ]; then
-				printf '%s\n' "$candidate"
-				continue
-			fi
-			if of_this_project "$candidate" || printf '%s\n' "$expected_epic_panes" | grep -Fxq "$candidate"; then
-				printf '%s\n' "$candidate"
-			fi
-		done
-		WORKTREES="$worktrees" PM_PANE="$pm_pane" PROJECT_PART="$project_part" running_manager_panes
-	} | awk '!seen[$0]++'
-}
 
-# Refuses an address no Manager has used, naming this project's Manager panes
-# that do exist where any do.
-refuse() {
-	existing=$(existing_manager_panes | tr '\n' ' ' | sed 's/ *$//')
-	if [ -n "$existing" ]; then
-		echo "tell-pm: no Manager has used pane \"$1\" (no $1.status file in $notices and no running pane by that name), so no Notice was left. Manager panes that exist for this project: $existing. Send a Notice to an Epic Manager or Epic Owner by its Epic id, or by the pane name its launcher printed, never a pane name typed by hand." >&2
-	else
-		echo "tell-pm: no Manager has used pane \"$1\" (no $1.status file in $notices and no running pane by that name), so no Notice was left, and no Manager panes exist for this project. Send a Notice to an Epic Manager or Epic Owner by its Epic id, or by the pane name its launcher printed, never a pane name typed by hand." >&2
-	fi
-	exit 1
-}
+def label_for_epic(epic, main):
+    """Who hears a line sent to an Epic, by the rule at the top."""
+    owner = managers.label_for(main, epic, "eo")
+    if os.environ.get("FACTORY_PM_AGENT") == owner:
+        return managers.label_for(main, epic, "em")
+    return owner if managers.find(owner) else managers.label_for(main)
 
-case $("$here/pm-pane" --kind "$address") in
-'')
-	resolved=$("$here/epic-owner-pane" "$address") || {
-		echo "tell-pm: \"$address\" is not an Epic, or a Bead under an Epic, that bd can show in this project, so no Notice was left." >&2
-		exit 1
-	}
-	epic=$(printf '%s\n' "$resolved" | sed -n 's/^epic=//p')
-	owner_pane=$(printf '%s\n' "$resolved" | sed -n 's/^pane=//p')
-	owner_state=$(printf '%s\n' "$resolved" | sed -n 's/^state=//p')
-	main=$("$here/epic-owner-pane" --main-checkout) || main=$PWD
-	em_pane=$("$here/pm-pane" "$main" "$epic")
-	pane=$em_pane
-	# That Epic's own Epic Manager sending by its Epic id means its Epic Owner or
-	# its Project Manager: project-manager/start exports the sender's pane as
-	# FACTORY_PM_AGENT, so an exact match with the Epic Manager pane this address
-	# resolved to turns the Notice around -- to the Epic Owner pane when one is
-	# running, else to the Project Manager of the main checkout, for an Epic with
-	# no Owner (fac-as77.81.3). An Epic Owner sending by the Epic-id form from
-	# its own pane reaches another Epic's running Epic Owner the same way, and
-	# never itself. Any other caller -- the Project Manager itself, another
-	# Epic's Epic Manager, or a shell naming no pane -- keeps the Epic Manager
-	# as the destination, as the Epic-id form has always done.
-	if [ "${FACTORY_PM_AGENT:-}" = "$em_pane" ]; then
-		if [ "$owner_state" = running ]; then
-			pane=$owner_pane
-		else
-			pane=$("$here/pm-pane" "$main")
-		fi
-	elif [ "$("$here/pm-pane" --kind "${FACTORY_PM_AGENT:-}")" = eo ] && [ "${FACTORY_PM_AGENT:-}" != "$owner_pane" ] && [ "$owner_state" = running ]; then
-		pane=$owner_pane
-	fi
-	;;
-*)
-	pane=$address
-	;;
-esac
 
-[ -n "$known" ] || manager_used "$pane" || refuse "$pane"
+def main(argv):
+    known = held = False
+    while argv[:1] and argv[0] in ("--known", "--held"):
+        known, held, argv = known or argv[0] == "--known", held or argv[0] == "--held", argv[1:]
+    if len(argv) != 2 or not argv[0] or not argv[1].strip() or (held and not known):
+        sys.exit('usage: tell-pm "<epic id or manager label>" "<line>"')
+    address, line = argv[0], " ".join(argv[1].split())
+    label = address
+    if not known and managers.role_of(address) is None:
+        repo = main_checkout(os.getcwd()) or os.getcwd()
+        epic = epic_of_bead(repo, address)
+        if not epic or not epic.get("id"):
+            sys.exit(f"tell-pm: {address} names no Epic of this project and no Manager, so nothing was left.")
+        label = label_for_epic(str(epic["id"]), repo)
+        if not label:
+            sys.exit(f"tell-pm: no Manager's label could be worked out for {address}, so nothing was left.")
+    elif not known and not os.path.exists(os.path.join(NOTICES, f"{label}.status")) and all(each.label != label for each in managers.every()):
+        there = ", ".join(sorted({each.label for each in managers.running()})) or "none runs now"
+        sys.exit(f"tell-pm: no Manager has had the label {label}, so nothing was left. Name the Epic by its id, or one of: {there}.")
+    os.makedirs(NOTICES, exist_ok=True)
+    with open(os.path.join(NOTICES, f"{label}.{'held' if held else 'md'}"), "a", encoding="utf8") as handle:
+        handle.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M} {line}\n")
 
-mkdir -p "$notices"
-line=$(printf '%s' "$msg" | tr '\n' ' ' | sed 's/ *$//')
-target=$notices/$pane.md
-[ -z "$held" ] || target=$notices/$pane.held
-[ -z "$accumulated" ] || target=$notices/$pane.accumulated
-[ -z "$kept" ] || target=$notices/$pane.kept
-printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$line" >>"$target"
+
+main(sys.argv[1:])

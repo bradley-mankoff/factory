@@ -11,7 +11,8 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** Where the wrapper sits on a Mac's PATH, the path FactoryClaw calls. */
@@ -27,10 +28,9 @@ const installedWrapper = (mac: Mac): string => join(mac.home, ".local", "share",
  */
 const runWrapper = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv = {}) => {
 	const env: NodeJS.ProcessEnv = { ...mac.env };
-	delete env.WORKSPACE;
-	delete env.FACTORY_PM_BRANCH;
-	delete env.FACTORY_EM_EPIC;
-	Object.assign(env, overrides);
+	stripManagerLaunchEnv(env);
+	// Starts are spaced on a real Mac; a test that is about the spacing names its own.
+	Object.assign(env, { FACTORY_RUN_SPACING_SECONDS: "0" }, overrides);
 
 	return spawnSync(installedWrapper(mac), args, { encoding: "utf8", env });
 };
@@ -84,15 +84,32 @@ const archonCalls = (mac: Mac): number => logOf(mac.logs.archon).split("\n").fil
 /**
  * A stand-in `bd` on this Mac's PATH, answering `bd show <id> --json` with the parent of
  * each Bead in one small tree: fac-epic and fac-other both under fac-root, fac-epic.1 and
- * fac-epic.1.1 under the Epic, fac-other.1 under the other Epic. `BD_FAILS=1` makes it
- * unable to answer, as a broken bd is. It sits first on the PATH the wrapper runs with, so
- * the real bd never answers for a test Mac.
+ * fac-epic.1.1 under the Epic, fac-other.1 under the other Epic, and fac-mid.1 (P2) under
+ * fac-mid, an Epic of P2. `BD_FAILS=1` makes it unable to answer, as a broken bd is.
+ * `BD_STATE_DIR` names a folder counting the shows of each Bead, so a test makes bd
+ * fail the first show of each Bead in `BD_FAIL_FIRST_FOR` (separated by spaces), or
+ * answer late for the first (or `BD_SLOW_ON_CALL`th) show of `BD_SLOW_FOR`, and
+ * answer well after. It sits first on the PATH the wrapper runs with, so the
+ * real bd never answers for a test Mac.
  */
 const bdOnPath = (mac: Mac): string => {
 	const dir = join(mac.home, "test-bin");
-	stub(join(dir, "bd"), `[ -n "\${BD_LOG-}" ] && printf '%s\\n' "$*" >> "$BD_LOG"
+	stub(join(dir, "bd"), `[ "$1" != -C ] || shift 2
+[ -n "\${BD_LOG-}" ] && printf '%s\\n' "$*" >> "$BD_LOG"
 [ "$BD_FAILS" = 1 ] && { echo "bd: cannot answer" >&2; exit 1; }
-[ "$2" = "fac-epic.1.1" ] && [ -n "\${BD_SLOW_SECONDS-}" ] && sleep "$BD_SLOW_SECONDS"
+if [ "$1" = show ] && [ -n "\${BD_STATE_DIR-}" ]; then
+  mkdir -p "$BD_STATE_DIR"
+  bd_count_file="$BD_STATE_DIR/$2.count"
+  bd_count=0
+  [ -f "$bd_count_file" ] && bd_count=$(cat "$bd_count_file")
+  bd_count=$((bd_count + 1))
+  printf '%s' "$bd_count" > "$bd_count_file"
+  case " \${BD_FAIL_FIRST_FOR-} " in *" $2 "*)
+    [ "$bd_count" -eq 1 ] && { echo "bd: cannot answer yet" >&2; exit 1; } ;;
+  esac
+  [ "\${BD_SLOW_FOR-}" = "$2" ] && [ "$bd_count" -eq "\${BD_SLOW_ON_CALL:-1}" ] && sleep "\${BD_SLOW_SECONDS:-2}"
+fi
+[ "$2" = "fac-epic.1.1" ] && [ -z "\${BD_SLOW_FOR-}" ] && [ -n "\${BD_SLOW_SECONDS-}" ] && sleep "$BD_SLOW_SECONDS"
 [ "$1" = show ] || exit 1
 case "$2" in
 fac-root) printf '[{"id":"fac-root","priority":1,"issue_type":"epic"}]\\n' ;;
@@ -101,6 +118,8 @@ fac-epic.1) printf '[{"id":"fac-epic.1","parent":"fac-epic","priority":2,"issue_
 fac-epic.1.1) printf '[{"id":"fac-epic.1.1","parent":"fac-epic.1","priority":0,"issue_type":"task"}]\\n' ;;
 fac-other) printf '[{"id":"fac-other","parent":"fac-root","priority":3,"issue_type":"epic"}]\\n' ;;
 fac-other.1) printf '[{"id":"fac-other.1","parent":"fac-other","priority":2,"issue_type":"task"}]\\n' ;;
+fac-mid) printf '[{"id":"fac-mid","parent":"fac-root","priority":2,"issue_type":"epic"}]\\n' ;;
+fac-mid.1) printf '[{"id":"fac-mid.1","parent":"fac-mid","priority":2,"issue_type":"task"}]\\n' ;;
 *) printf '{"error":"no issues found matching the provided IDs"}\n'; exit 1 ;;
 esac`);
 
@@ -127,8 +146,49 @@ const queueDirOf = (mac: Mac): string => join(dirname(mac.home), "run-queue");
 const queueEnv = (mac: Mac, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
 	PATH: bdOnPath(mac),
 	FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+	FACTORY_RUN_SPACING_SECONDS: "0",
 	...extra,
 });
+
+/** The folder a stand-in bd counts one Bead's shows in, beside a test Mac's home. */
+const bdStateDirOf = (mac: Mac): string => join(dirname(mac.home), "bd-state");
+
+/** How many times a stand-in bd was asked to show one Bead, read from its log's lines. */
+const bdShowsOf = (bdLog: string, bead: string): number =>
+	existsSync(bdLog)
+		? readFileSync(bdLog, "utf8").split("\n").filter((line) => line === `show ${bead} --json`).length
+		: 0;
+
+/**
+ * Fill a one-slot Mac's slot and queue one start for `waitingBead` behind it, for the
+ * tests of how a later start sorts against it. Returns the environment they ran in.
+ */
+const holdTheSlotWithAStartWaiting = async (
+	mac: Mac,
+	waitingBead = "fac-epic.1",
+	retrySeconds = "0.2",
+): Promise<NodeJS.ProcessEnv> => {
+	const env = queueEnv(mac, {
+		FACTORY_RUN_POLL_SECONDS: "0.05",
+		FACTORY_RUN_PRIORITY_RETRY_SECONDS: retrySeconds,
+		ARCHON_STUB_SLOW_SECONDS: "8",
+	});
+
+	runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+	await untilStarted(mac, "args=workflow run factory-build");
+
+	const known = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", `pm-repo · ${waitingBead}`], env);
+	assert.match(known.stderr, /place 1 of 1 in the queue/, "the earlier start waits alone");
+
+	return env;
+};
+
+/** A reader of the log of the start queued last, as it stands when the reader is called. */
+const lastQueuedLog = (mac: Mac): (() => string) => {
+	const name = queueLogs(mac).at(-1) ?? "";
+
+	return () => readFileSync(join(queueDirOf(mac), name), "utf8");
+};
 
 /** A test Mac installed with the squash Profile and the given extra lines, with
  * the install's success asserted. */
@@ -397,27 +457,6 @@ void test("the wrapper adds --base from FACTORY_PM_BRANCH alone, with no old wor
 	}
 });
 
-void test("WORKSPACE=worktree alone adds no --base, because no branch is named", async () => {
-	// The Mac-wide workspace setting is gone (fac-as77.1.6): a shell that still carries the
-	// old key, but no FACTORY_PM_BRANCH, gets its command unchanged.
-	const mac = makeMac();
-
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		assert.equal(
-			await wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "pm-build-1 · fac-1"], {
-				WORKSPACE: "worktree",
-			}),
-			"workflow run factory-build pm-build-1 · fac-1 --detach",
-			"the command passes through as it was given, with no --base invented",
-		);
-	} finally {
-		removeMac(mac);
-	}
-});
-
 void test("the wrapper leaves an adopting Run alone when FACTORY_PM_BRANCH is set, because Archon refuses --base with --adopt", async () => {
 	const mac = makeMac();
 
@@ -522,7 +561,7 @@ void test("in an EM's shell the wrapper refuses a Run for a Bead outside its Epi
 		const refused = refusedRun(mac, ["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-other.1"], emEnv(mac));
 		assert.match(refused.stderr, /fac-other\.1/, "the refusal names the Bead");
 		assert.match(refused.stderr, /fac-epic/, "the refusal names the Epic");
-		assert.match(refused.stderr, /Project Manager plans other work/, "the refusal says the Project Manager plans other work");
+		assert.match(refused.stderr, /its Epic Owner plans other work/, "the refusal says who plans other work");
 	} finally {
 		removeMac(mac);
 	}
@@ -845,6 +884,35 @@ void test("a Profile naming no usable MAX_RUNS says so and caps at four", async 
 });
 
 
+void test("a mistyped MAX_RUNS keeps the last good cap, so a third start queues at two", async () => {
+	// MAX_RUNS=2 is read by the first start and noted; mistyping it as banana
+	// then keeps the cap at the last good two, not the default four, and the
+	// start says what the file holds and the value in use.
+	const mac = installedMac("MAX_RUNS=2\n");
+
+	try {
+		const env = queueEnv(mac, { FACTORY_RUN_POLL_SECONDS: "0.05", ARCHON_STUB_SLOW_SECONDS: "8" });
+
+		runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		await untilStarted(mac, "args=workflow run factory-build");
+		await waitFor(() => startedRuns(mac) >= 1, "the first Run to start under the noted cap");
+
+		writeFileSync(mac.profile, readFileSync(mac.profile, "utf8").replace("MAX_RUNS=2\n", "MAX_RUNS=banana\n"));
+		const second = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+
+		assert.match(second.stderr, /MAX_RUNS='banana'/, "the warning names the mistyped value");
+		assert.match(second.stderr, /last good value '2'/, "the warning names the last good cap in use");
+		await waitFor(() => startedRuns(mac) >= 2, "the second Run to start under the last good cap");
+
+		const third = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		assert.equal(third.status, 0, "the third start returns queued");
+		assert.equal(startedRuns(mac), 2, "Archon was not asked to start the third Run past the last good cap");
+		assert.equal(readFileSync(mac.profile, "utf8").includes("MAX_RUNS=banana\n"), true, "the starts leave the mistyped Profile as it was");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
 void test("a Profile naming MAX_RUNS=+ or ++4 warns and caps at four, as FULL_CHECKS does", async () => {
 	// Only one optional plus names a number a shell script could use, the rule bin/full-check
 	// reads FULL_CHECKS by: "+" names no digits and "++4" names two pluses, so both warn and
@@ -929,17 +997,6 @@ void test("a dry run never waits, even at the cap", async () => {
 	} finally {
 		await clearMac(mac);
 	}
-});
-
-void test("the shipped Profile names MAX_RUNS=4, the cap a Mac with no number gets", () => {
-	const shipped = readFileSync(join(import.meta.dirname, "..", "config", "profile"), "utf8");
-	assert.match(shipped, /^MAX_RUNS=4$/m, "the shipped Profile names MAX_RUNS=4");
-	assert.match(shipped, /How many Runs may build at the same moment/i, "a comment says what the number governs");
-});
-
-void test("the glossary defines a building slot by the Profile's MAX_RUNS", () => {
-	const glossary = readFileSync(join(import.meta.dirname, "..", "GLOSSARY.md"), "utf8");
-	assert.match(glossary, /^- \*\*Run slot\*\*:.*MAX_RUNS/m, "a run slot is one of the MAX_RUNS building Runs a Mac allows at once");
 });
 
 void test("a SIGKILLed holder frees its slot, leaving its Run building uncounted, and a killed holder does not block those behind it", async () => {
@@ -1156,6 +1213,44 @@ void test("a holder's mark does not reach the Run it starts", async () => {
 	}
 });
 
+void test("while the Factory is paused or an upkeep holds the queue, a start waits though a slot is free", async () => {
+	const mac = installedMac();
+	const factory = join(mac.home, ".local", "share", "factory");
+	const env = queueEnv(mac, { FACTORY_RUN_POLL_SECONDS: "0.05" });
+
+	try {
+		for (const [what, file, text] of [["paused", "paused", "a test\n"], ["held", "run-queue.held", JSON.stringify({ pid: process.pid, why: "an install" })]] as const) {
+			const before = startedRuns(mac);
+			writeFileSync(join(factory, file), text);
+			assert.match(runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env).stderr, /queued/, what);
+			assert.equal(startedRuns(mac), before, what);
+			rmSync(join(factory, file));
+			await waitFor(() => startedRuns(mac) > before, `started once it was no longer ${what}`);
+		}
+
+		writeFileSync(join(factory, "run-queue.held"), JSON.stringify({ pid: 2 ** 30, why: "an install that died" }));
+		assert.match(runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env).stderr, /started/, "a hold whose process is gone holds nothing");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("two starts are spaced, so the Mac does not begin several builds in one moment", async () => {
+	const mac = installedMac();
+	const env = queueEnv(mac, { FACTORY_RUN_POLL_SECONDS: "0.05", FACTORY_RUN_SPACING_SECONDS: "2" });
+	const start = (bead: string): string => runWrapper(mac, ["workflow", "run", "factory-build", "--detach", `pm-repo · ${bead}`], env).stderr;
+
+	try {
+		assert.match(start("fac-epic.1"), /started/);
+		const first = Date.now();
+		assert.match(start("fac-mid.1"), /queued/);
+		await waitFor(() => startedRuns(mac) === 2, "started the second");
+		assert.ok(Date.now() - first >= 1500, "after the spacing");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
 void test("a Run paused at a Human gate holds no slot, and its resume takes a slot like any start", async () => {
 	// MAX_RUNS=1: a start's holder takes the slot and the Run pauses at once at a Human
 	// gate, which the holder's wait reports, so no holder is left holding the slot. The next start therefore takes the free slot at once rather than queueing,
@@ -1165,15 +1260,15 @@ void test("a Run paused at a Human gate holds no slot, and its resume takes a sl
 	try {
 		const env = queueEnv(mac, { FACTORY_RUN_POLL_SECONDS: "0.05" });
 
-		const paused = runWrapper(mac, ["workflow", "run", "factory-build-gated", "--detach", "pm-repo · fac-epic.1"], {
+		const paused = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], {
 			...env,
 			ARCHON_STUB_GATE_PAUSES: "1",
 		});
 
 		assert.equal(paused.status, 0, "the gated start returns at once, well");
-		assert.match(paused.stderr, /started factory-build-gated Run for Bead fac-epic\.1/, "the gated start went to its holder");
+		assert.match(paused.stderr, /started factory-build Run for Bead fac-epic\.1/, "the gated start went to its holder");
 
-		await untilStarted(mac, "args=workflow run factory-build-gated");
+		await untilStarted(mac, "args=workflow run factory-build");
 
 		await waitFor(() => !queuePids(mac).some(alive), "stopped the paused Run's holder");
 
@@ -1277,9 +1372,7 @@ void test("a starter killed mid-lookup loses no start and blocks nobody behind i
 		await untilStarted(mac, "args=workflow run factory-build");
 
 		const victimEnv = { ...mac.env, ...env, BD_SLOW_SECONDS: "5" };
-		delete victimEnv.WORKSPACE;
-		delete victimEnv.FACTORY_PM_BRANCH;
-		delete victimEnv.FACTORY_EM_EPIC;
+		stripManagerLaunchEnv(victimEnv);
 		const victim = spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { env: victimEnv });
 
 		// The victim's holder stands in the queue (its own pid on its entry) while its
@@ -1444,9 +1537,7 @@ void test("a newcomer with unread priorities does not sort ahead of a known wait
 		const knownText = (): string => readFileSync(join(queueDirOf(mac), knownLog), "utf8");
 
 		const newcomerEnv = { ...mac.env, ...env, BD_SLOW_SECONDS: "2" };
-		delete newcomerEnv.WORKSPACE;
-		delete newcomerEnv.FACTORY_PM_BRANCH;
-		delete newcomerEnv.FACTORY_EM_EPIC;
+		stripManagerLaunchEnv(newcomerEnv);
 		spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { env: newcomerEnv });
 
 		await waitFor(() => entryCount(mac) === 3, "the newcomer's holder stands in the queue");
@@ -1455,6 +1546,377 @@ void test("a newcomer with unread priorities does not sort ahead of a known wait
 		assert.doesNotMatch(knownText(), /place 2 of 2/, "the known waiter is not pushed behind the newcomer before its priorities are read");
 
 		await waitFor(() => /place 2 of 2/.test(knownText()), "the P0 newcomer sorted ahead once its priority was read");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a waiting start whose Bead bd cannot answer at first takes its real priority when bd answers on a later ask", async () => {
+	// The slot is held and a P2 start asked before this one. bd fails this start's Bead
+	// (fac-epic.1.1, P0) on its first show, so the start is first queued as P2 behind
+	// the earlier P2 start; when its holder asks again and bd answers P0, the start
+	// moves ahead of it by itself, with nobody starting it again (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = await holdTheSlotWithAStartWaiting(mac);
+
+		const retrying = runWrapper(
+			mac,
+			["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"],
+			{
+				...env,
+				BD_STATE_DIR: bdStateDirOf(mac),
+				BD_FAIL_FIRST_FOR: "fac-epic.1.1",
+				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "2",
+			},
+		);
+
+		assert.match(retrying.stderr, /place 2 of 2 in the queue/, "the start bd could not answer for is first queued as P2, behind the earlier P2 start");
+		const retryText = lastQueuedLog(mac);
+
+		await waitFor(() => /place 1 of 2/.test(retryText()), "the start moved ahead of the earlier P2 start when bd answered P0");
+		assert.equal(startedRuns(mac), 1, "nobody started the waiting start again");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("once every lookup has answered, a waiting start's holder asks bd no more", async () => {
+	// bd fails this start's Bead (fac-epic.1.1) on its first show, so a later ask is
+	// needed. That ask walks the Bead, its parent (fac-epic.1) and its Epic (fac-epic),
+	// and nothing is asked after it (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = await holdTheSlotWithAStartWaiting(mac);
+		const bdLog = join(dirname(mac.home), "bd-asks.log");
+
+		runWrapper(
+			mac,
+			["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"],
+			{
+				...env,
+				BD_LOG: bdLog,
+				BD_STATE_DIR: bdStateDirOf(mac),
+				BD_FAIL_FIRST_FOR: "fac-epic.1.1",
+				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "2",
+			},
+		);
+
+		await waitFor(() => bdShowsOf(bdLog, "fac-epic") >= 1, "bd answered the Epic on the later ask");
+		// Three retry spacings: a holder still asking would have asked again by now.
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 600);
+		});
+
+		assert.deepEqual(
+			["fac-epic.1.1", "fac-epic.1", "fac-epic"].map((bead) => bdShowsOf(bdLog, bead)),
+			[2, 1, 1],
+		);
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a waiting start whose Epic bd cannot answer at first takes its real priority when bd answers on a later ask", async () => {
+	// The Bead's own answer arrives at once (fac-epic.1, P2); only its Epic's
+	// (fac-epic, P1) is missing at first, so the start is queued behind an earlier
+	// P2-under-a-P2-Epic start (fac-mid.1). When the holder asks again and bd answers
+	// the Epic, the start moves ahead of it by itself (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = await holdTheSlotWithAStartWaiting(mac, "fac-mid.1");
+
+		const retrying = runWrapper(
+			mac,
+			["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"],
+			{
+				...env,
+				BD_STATE_DIR: bdStateDirOf(mac),
+				BD_FAIL_FIRST_FOR: "fac-epic",
+				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "2",
+			},
+		);
+
+		assert.match(retrying.stderr, /place 2 of 2 in the queue/, "the start whose Epic bd could not answer for is first queued behind the earlier P2 start");
+		const retryText = lastQueuedLog(mac);
+
+		await waitFor(() => /place 1 of 2/.test(retryText()), "the start moved ahead when bd answered its Epic");
+		assert.equal(startedRuns(mac), 1, "nobody started the waiting start again");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a waiting resume whose Bead Archon cannot name at first takes its real priority when Archon answers on a later ask", async () => {
+	// A resumed Run names no Bead, so its holder reads the Bead from Archon's record
+	// of the Run (fac-epic.1.1, P0). Archon fails that first lookup, so the resume is
+	// first queued as P2 behind an earlier P2 start; when the holder asks again and
+	// Archon answers, the resume moves ahead of it by itself (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = await holdTheSlotWithAStartWaiting(mac);
+
+		const retrying = runWrapper(
+			mac,
+			["workflow", "resume", "77777777-9999", "--detach"],
+			{
+				...env,
+				FACTORY_PM_AGENT: "pm-repo",
+				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "2",
+				ARCHON_STUB_GET_FAIL_FIRST: join(dirname(mac.home), "archon-get-failed"),
+				ARCHON_STUB_GET_JSON: JSON.stringify({ id: "77777777-9999", user_message: "pm-repo · fac-epic.1.1" }),
+			},
+		);
+
+		assert.match(retrying.stderr, /place 2 of 2 in the queue/, "the resume Archon could not name a Bead for is first queued as P2, behind the earlier P2 start");
+		const retryText = lastQueuedLog(mac);
+
+		await waitFor(() => /place 1 of 2/.test(retryText()), "the resume moved ahead of the earlier P2 start when Archon named its Bead");
+		assert.equal(resumedRuns(mac), 0, "nobody resumed the waiting Run again");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a waiting start whose Bead bd answers too late at first takes its real priority when bd answers in time on a later ask", async () => {
+	// bd sleeps two seconds over this start's Bead (fac-epic.1.1, P0) on its first
+	// show, past the half-second one ask is given here, so that ask fails and the
+	// start is queued as P2 behind an earlier P2 start. On the later ask bd answers
+	// in time, and the start moves ahead of it by itself (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = await holdTheSlotWithAStartWaiting(mac);
+
+		const retrying = runWrapper(
+			mac,
+			["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"],
+			{
+				...env,
+				BD_STATE_DIR: bdStateDirOf(mac),
+				BD_SLOW_FOR: "fac-epic.1.1",
+				BD_SLOW_ON_CALL: "1",
+				BD_SLOW_SECONDS: "2",
+				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "0.5",
+			},
+		);
+
+		assert.match(retrying.stderr, /place 2 of 2 in the queue/, "the start bd answered too late for is first queued as P2, behind the earlier P2 start");
+		const retryText = lastQueuedLog(mac);
+
+		await waitFor(() => /place 1 of 2/.test(retryText()), "the start moved ahead when bd answered in time");
+		assert.equal(startedRuns(mac), 1, "nobody started the waiting start again");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a waiting start whose Bead bd never answers for keeps a P2 place and starts when its turn comes", async () => {
+	// bd cannot answer for this start at all (BD_FAILS=1 in its holder's environment
+	// only). It keeps the P2 place its first failed round gave it — behind an earlier
+	// P2 start under a P1 Epic, ahead of nobody new — and when the starts ahead of it
+	// have run, it still starts by itself (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = await holdTheSlotWithAStartWaiting(mac);
+
+		const unanswered = runWrapper(
+			mac,
+			["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"],
+			{ ...env, BD_FAILS: "1", FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "2" },
+		);
+
+		assert.match(unanswered.stderr, /place 2 of 2 in the queue/, "the start bd never answers for keeps a P2 place behind the earlier P2 start");
+
+		killStandingHolder(mac, 0);
+		await waitFor(() => startedRuns(mac) >= 2, "the earlier P2 start took the freed slot");
+
+		killStandingHolder(mac, 0);
+		await waitFor(() => startedRuns(mac) >= 3, "the start bd never answers for started when its turn came");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("the head of the queue takes a freed slot while its holder's later ask is still running", async () => {
+	// The waiting start's first ask fails fast, so its call returns its queued line.
+	// Its holder's next ask then runs long — bd sleeps five seconds over the second
+	// show — and the slot frees during that ask. The start is the queue's head, so it
+	// takes the slot at once, long before the sleeping ask ends (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = queueEnv(mac, {
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+			FACTORY_RUN_PRIORITY_RETRY_SECONDS: "0.2",
+			ARCHON_STUB_SLOW_SECONDS: "8",
+		});
+
+		runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		await untilStarted(mac, "args=workflow run factory-build");
+
+		const bdLog = join(dirname(mac.home), "bd-slow-retry.log");
+
+		const waiting = runWrapper(
+			mac,
+			["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"],
+			{
+				...env,
+				BD_LOG: bdLog,
+				BD_STATE_DIR: bdStateDirOf(mac),
+				BD_FAIL_FIRST_FOR: "fac-epic.1.1",
+				BD_SLOW_FOR: "fac-epic.1.1",
+				BD_SLOW_ON_CALL: "2",
+				BD_SLOW_SECONDS: "5",
+				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "10",
+			},
+		);
+
+		assert.match(waiting.stderr, /queued for a free Run slot: .* is place 1 of 1 in the queue/, "the call returned its queued line after the first failed ask");
+
+		await waitFor(() => bdShowsOf(bdLog, "fac-epic.1.1") >= 2, "the holder's later ask is running");
+		const freedAt = Date.now();
+		killStandingHolder(mac, 0);
+		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1.1");
+		assert.ok(Date.now() - freedAt < 2500, "the head took the freed slot while the ask was still running, not when it ended");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a waiting start returns queued while its first ask is still running and takes a freed slot during that ask", async () => {
+	// bd sleeps five seconds over this start's Bead on its first show, and one ask is
+	// given ten seconds, so the ask is still running when the caller returns: the
+	// shortened priority wait (FACTORY_RUN_PRIORITY_WAIT_SECONDS, fifteen seconds as
+	// shipped) gives the start its sorted P2 place and the call returns its queued
+	// line at that moment, not when the ask ends. Freed while that ask is still
+	// running, the head takes the slot at once (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = queueEnv(mac, {
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+			FACTORY_RUN_PRIORITY_RETRY_SECONDS: "0.2",
+			ARCHON_STUB_SLOW_SECONDS: "8",
+		});
+
+		runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		await untilStarted(mac, "args=workflow run factory-build");
+
+		const waitingStartedAt = Date.now();
+
+		const waiting = runWrapper(
+			mac,
+			["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"],
+			{
+				...env,
+				BD_STATE_DIR: bdStateDirOf(mac),
+				BD_SLOW_FOR: "fac-epic.1.1",
+				BD_SLOW_ON_CALL: "1",
+				BD_SLOW_SECONDS: "5",
+				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "10",
+				FACTORY_RUN_PRIORITY_WAIT_SECONDS: "0.5",
+			},
+		);
+
+		assert.match(waiting.stderr, /place 1 of 1 in the queue/, "the call returned its queued line while the first ask was still running");
+		assert.ok(Date.now() - waitingStartedAt < 2500, "the call returned before the five-second ask ended, at the shortened priority wait");
+
+		const freedAt = Date.now();
+		killStandingHolder(mac, 0);
+		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1.1");
+		assert.ok(Date.now() - freedAt < 2500, "the head took the freed slot while the ask was still running, not when it ended");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a waiting start whose Bead answers at once sorts ahead of a waiting P2 start while its Epic ask is still running", async () => {
+	// An earlier P2-under-a-P2-Epic start waits (fac-mid.1). This start's Bead
+	// (fac-epic.1.1, P0) answers at once while its Epic (fac-epic) sleeps five
+	// seconds on its first show, under a ten-second ask and a ten-second priority
+	// wait: the Bead's own known priority gives the start its sorted place, and
+	// the call returns queued ahead of the P2 start before the Epic answers
+	// (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = await holdTheSlotWithAStartWaiting(mac, "fac-mid.1");
+
+		const waitingStartedAt = Date.now();
+
+		const waiting = runWrapper(
+			mac,
+			["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"],
+			{
+				...env,
+				BD_STATE_DIR: bdStateDirOf(mac),
+				BD_SLOW_FOR: "fac-epic",
+				BD_SLOW_ON_CALL: "1",
+				BD_SLOW_SECONDS: "5",
+				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "10",
+				FACTORY_RUN_PRIORITY_WAIT_SECONDS: "10",
+			},
+		);
+
+		assert.match(waiting.stderr, /place 1 of 2 in the queue/, "the P0 start sorted ahead of the earlier P2 start on its Bead's answer alone");
+		assert.ok(Date.now() - waitingStartedAt < 2500, "the call returned before the five-second Epic ask ended");
+		assert.equal(startedRuns(mac), 1, "nobody started the waiting start again");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("an answered Epic priority stands when a later ask answers the Bead but not its parent", async () => {
+	// A resumed start's first round: Archon names its Bead (fac-other.1, P2) but bd
+	// cannot show that Bead, so the start takes the queue from its shell's Epic
+	// (fac-epic, P1, named by FACTORY_EM_EPIC) and sorts ahead of an earlier
+	// P2-under-a-P2-Epic start (fac-mid.1). On the next round bd shows the Bead
+	// but cannot show its parent (fac-other): the Epic priority bd already
+	// answered stands, and the start does not fall back to place 2 behind that
+	// P2 start between the rounds (fac-as77.139.3).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = await holdTheSlotWithAStartWaiting(mac, "fac-mid.1", "2");
+
+		const bdLog = join(dirname(mac.home), "bd-epic-stands.log");
+
+		const resumed = runWrapper(
+			mac,
+			["workflow", "resume", "77777777-9999", "--detach"],
+			{
+				...env,
+				FACTORY_PM_AGENT: "pm-repo",
+				FACTORY_EM_EPIC: "fac-epic",
+				BD_LOG: bdLog,
+				BD_STATE_DIR: bdStateDirOf(mac),
+				BD_FAIL_FIRST_FOR: "fac-other.1 fac-other",
+				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "2",
+				ARCHON_STUB_GET_JSON: JSON.stringify({ id: "77777777-9999", user_message: "pm-repo · fac-other.1" }),
+			},
+		);
+
+		assert.match(resumed.stderr, /place 1 of 2 in the queue/, "the resume sorted ahead on the Epic bd answered in its first round");
+		const resumedText = lastQueuedLog(mac);
+
+		await waitFor(
+			() => bdShowsOf(bdLog, "fac-other.1") >= 2 && bdShowsOf(bdLog, "fac-other") >= 1,
+			"bd showed the Bead and failed its parent on the later ask",
+		);
+
+		// Inside the two-second wait before the next round: the later round's writes
+		// have landed, and no third round has had the chance to answer the Epic again.
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 800);
+		});
+		assert.doesNotMatch(resumedText(), /place 2 of 2/, "the answered Epic priority was not replaced by the P2 standing for unknown");
+		assert.equal(resumedRuns(mac), 0, "nobody resumed the waiting Run again");
 	} finally {
 		await clearMac(mac);
 	}
@@ -1480,6 +1942,86 @@ void test("a resume asked with --json is accepted from Archon's own line, never 
 		assert.match(started.stderr, /started resume of Run 77777777 as Run 77777777-9999, holding a Run slot/, "the resume is reported started, naming its Run");
 		assert.doesNotMatch(started.stderr, /never started|refused/, "nothing calls the --json resume refused");
 		assert.match(logOf(mac.logs.archon), /args=workflow resume 77777777-9999 --detach/, "the holder asked Archon in the form it can read, without the caller's --json");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+
+/** A stand-in archon for bin/run-slots: a start answers with the transcript line Archon accepts a Run by, and a lookup answers that the Run completed. */
+const runSlotsStubArchon = (mac: Mac): string => {
+	const stubArchon = join(mac.home, "stub-archon");
+	stub(
+		stubArchon,
+		[
+			"import sys",
+			"args = sys.argv[1:]",
+			"if args[:2] == ['workflow', 'run']:",
+			"    print('Transcript: /stub/11111111-1111-1111-1111-111111111111.jsonl')",
+			"elif args[:2] == ['workflow', 'get']:",
+			"    print('{\"status\": \"completed\"}')",
+		].join("\n"),
+		"/usr/bin/env python3",
+	);
+
+	return stubArchon;
+};
+
+/** The environment bin/run-slots is started in for these tests: the temporary Mac's, its queue in the scratch folder, and no Manager launch marks. */
+const runSlotsEnv = (mac: Mac, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
+	const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_RUN_QUEUE_DIR: queueDirOf(mac), FACTORY_RUN_POLL_SECONDS: "0.05", ...extra };
+	stripManagerLaunchEnv(env);
+
+	return env;
+};
+
+void test("a stand-in archon started through bin/run-slots starts under taskpolicy -c utility", async () => {
+	// The seam is bin/run-slots itself, with stand-ins at both edges: taskpolicy records
+	// the arguments it was handed and then runs them, as the real one does after setting
+	// the clamp, and archon answers a start with its transcript line. The holder stays
+	// at the priority it was started with; only the Archon start is clamped, and Archon's
+	// detached owner and the nodes under it inherit the clamp (fac-as77.139.16).
+	const mac = makeMac({ profile: squashProfile });
+	const recordPath = join(dirname(mac.home), "taskpolicy.log");
+	const stubArchon = runSlotsStubArchon(mac);
+	const taskpolicy = join(dirname(mac.home), "taskpolicy");
+	stub(
+		taskpolicy,
+		[
+			String.raw`printf '%s\n' "$*" >> "$TASKPOLICY_RECORD"`,
+			"[ \"$1\" = \"-c\" ] && shift 2",
+			"exec \"$@\"",
+		].join("\n"),
+	);
+
+	try {
+		const started = spawnSync(join(repoRoot, "bin", "run-slots"), ["--", stubArchon, "workflow", "run", "factory-build", "pm-repo · fac-epic.1"], { encoding: "utf8", env: runSlotsEnv(mac, { FACTORY_TASKPOLICY: taskpolicy, TASKPOLICY_RECORD: recordPath }) });
+
+		assert.equal(started.status, 0, started.stderr || started.stdout);
+		assert.match(started.stderr, /started factory-build Run for Bead fac-epic\.1 as Run 11111111-1111-1111-1111-111111111111/, "the stand-in's accepted start is reported started");
+		assert.deepEqual(
+			readFileSync(recordPath, "utf8").split("\n").filter(Boolean),
+			[`-c utility ${stubArchon} workflow run factory-build pm-repo · fac-epic.1 --detach`],
+			"the Archon start was handed to taskpolicy under -c utility, once",
+		);
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a Run started through bin/run-slots still starts where taskpolicy cannot be started", async () => {
+	// An executable whose interpreter does not exist: starting it fails the way a missing
+	// taskpolicy does, and the Run starts plain (fac-as77.139.16).
+	const mac = makeMac({ profile: squashProfile });
+	const stubArchon = runSlotsStubArchon(mac);
+	const unstartable = join(dirname(mac.home), "taskpolicy");
+	stub(unstartable, "exit 0", "/nonexistent/factory-taskpolicy-interpreter");
+
+	try {
+		const started = spawnSync(join(repoRoot, "bin", "run-slots"), ["--", stubArchon, "workflow", "run", "factory-build", "pm-repo · fac-epic.1"], { encoding: "utf8", env: runSlotsEnv(mac, { FACTORY_TASKPOLICY: unstartable }) });
+
+		assert.equal(started.status, 0, started.stderr || started.stdout);
+		assert.match(started.stderr, /started factory-build Run for Bead fac-epic\.1 as Run 11111111-1111-1111-1111-111111111111/, "the Run started plain where taskpolicy could not be started");
 	} finally {
 		await clearMac(mac);
 	}

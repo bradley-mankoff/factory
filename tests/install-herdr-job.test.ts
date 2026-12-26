@@ -19,6 +19,7 @@ import type { Mac } from "./fixtures/install-mac.ts";
 type Job = {
 	Label: string;
 	RunAtLoad: boolean;
+	ProcessType?: string;
 	ProgramArguments: Array<string>;
 	EnvironmentVariables: Record<string, string>;
 };
@@ -41,6 +42,10 @@ function isJob(value: unknown): value is Job {
 	}
 
 	if (typeof value.Label !== "string" || typeof value.RunAtLoad !== "boolean") {
+		return false;
+	}
+
+	if ("ProcessType" in value && typeof value.ProcessType !== "string") {
 		return false;
 	}
 
@@ -185,6 +190,103 @@ void test("with no herdr on PATH install leaves the herdr login job alone", () =
 			/skipped the herdr login job: herdr is not on this shell's PATH, so the job was left as it was/,
 			"install says the herdr login job was skipped",
 		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+/** An older factory.herdr plist, as an earlier install wrote it: no ProcessType. */
+const olderHerdrPlist = [
+	'<?xml version="1.0" encoding="UTF-8"?>',
+	'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+	'<plist version="1.0">',
+	'<dict>',
+	'\t<key>Label</key><string>factory.herdr</string>',
+	'\t<key>ProgramArguments</key>',
+	'\t<array><string>/already/there/herdr</string><string>server</string></array>',
+	'\t<key>RunAtLoad</key><true/>',
+	'</dict>',
+	'</plist>',
+	'',
+].join("\n");
+
+/** The launchd state the stand-in launchd keeps: the labels it has loaded, one a line. A test seeds it as a Mac that loaded a job at login would. */
+const seedLoaded = (mac: Mac, label: string): void => {
+	writeFileSync(join(mac.home, ".launchctl-loaded"), `${label}\n`);
+};
+
+void test("the herdr login job names ProcessType Interactive, so panes run ahead of clamped builds", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(jobAt(mac).ProcessType, "Interactive", "herdr starts Interactive, so its panes are not capped at the kernel priority a clamped build runs at");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("installing over an older herdr job while it is loaded writes the new file, restarts no herdr, and says when the change counts", () => {
+	const mac = makeMac({ profile: squashProfile });
+	seedLoaded(mac, "factory.herdr");
+	writeFileSync(jobPath(mac), olderHerdrPlist);
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(jobAt(mac).ProcessType, "Interactive", "the job file on disk is the new one");
+		const asked = logOf(mac.logs.launchctl);
+		assert.doesNotMatch(asked, /bootout [^\n]*factory\.herdr/, "launchctl was not asked to boot the running herdr job out, which would close every pane");
+		assert.doesNotMatch(asked, /bootstrap [^\n]*factory\.herdr/, "launchctl was not asked to bootstrap the herdr job again");
+		assert.match(result.stderr, /factory\.herdr[^\n]*next login or herdr restart/, "install says the change counts from the next login or herdr restart");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install loads the herdr job when it was not loaded", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(jobAt(mac).ProcessType, "Interactive", "the job file on disk is the new one");
+		assert.match(logOf(mac.logs.launchctl), /bootstrap [^\n]*factory\.herdr\.plist/, "launchctl was asked to load the herdr job that was not loaded");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("another login job whose text changed is still reloaded", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	const olderGmPlist = [
+		'<?xml version="1.0" encoding="UTF-8"?>',
+		'<plist version="1.0">',
+		'<dict>',
+		'\t<key>Label</key><string>factory.gm</string>',
+		'\t<key>RunAtLoad</key><true/>',
+		'</dict>',
+		'</plist>',
+		'',
+	].join("\n");
+
+	const gmPath = join(mac.home, "Library", "LaunchAgents", "factory.gm.plist");
+	seedLoaded(mac, "factory.gm");
+	writeFileSync(gmPath, olderGmPlist);
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(readFileSync(gmPath, "utf8"), olderGmPlist, "the gm job file was rewritten");
+		const asked = logOf(mac.logs.launchctl);
+		assert.match(asked, /bootout [^\n]*factory\.gm/, "launchctl was asked to boot the changed gm job out");
+		assert.match(asked, /bootstrap [^\n]*factory\.gm\.plist/, "launchctl was asked to load the changed gm job again");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

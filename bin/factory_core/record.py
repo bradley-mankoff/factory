@@ -1,0 +1,333 @@
+"""The Factory's own record: which Managers run on this Mac, what every agent runs on, and what it cost.
+
+One SQLite file, ~/.local/share/factory/record.db, holds three tables. Each fact has one
+writer, and every screen and program reads it here instead of working it out from a pane's
+label, its screen or a conversation file.
+
+- `managers`: one row a Manager process. Its launcher (project-manager/start, project-manager/gm)
+  writes the row just before it becomes pi, so the row stands from the first moment and names
+  the pid pi runs under; project-manager/factory-manager.ts then keeps the state (idle, working or
+  asking) from inside pi, and marks the row ended when the Manager is quit. A row that never
+  ended and whose process is gone is a Manager that died: that is what bin/watchdog looks for.
+  The person's own pi is started by no launcher and loads no Manager extension, so it never has
+  a row, whatever label its pane still carries.
+- `sessions`: one row a conversation, replaced in place, with the login, model and thinking
+  level it runs on now. project-manager/record.ts writes it for a Manager, a helper agent a
+  Manager sent, and every AI step of a Run.
+- `calls`: one row a model call, never changed, with each token count apart. A count pi did
+  not report is empty, never zero, so a missing number is not read as none.
+
+A process is told from a later one with the same number by the moment it started, so a number
+the system reused never counts as the Manager that had it before. The moment is worded by `ps`
+in UTC and the C locale on both sides, so a Mac that changes its time zone still matches.
+
+    record manager-started <label> <role> <epic> <branch> <folder> <pid>
+    record manager-state <pid> <state> <session id> <session file>
+    record manager-ended <pid>
+    record session <one field for each of SESSION_COLUMNS>
+    record call <one field for each of CALL_COLUMNS>
+
+The first three take the herdr pane from HERDR_PANE_ID. Reading is `factory managers`
+(factory_core/managers.py), `factory sessions` and `factory costs`, below. Reading opens the
+file read-only and makes nothing, so a Mac with no record answers an empty list.
+"""
+import datetime
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+
+from factory_core.place import FACTORY_ROOT
+
+STORE = os.path.join(FACTORY_ROOT, "record.db")
+USAGE = "usage: record manager-started|manager-state|manager-ended|session|call <fields>"
+
+MANAGER_COLUMNS = (
+    "pid", "pid_started", "label", "role", "epic", "branch", "folder", "herdr_pane", "started_at",
+    "state", "state_at", "session_id", "session_file", "ended_at",
+)
+SESSION_COLUMNS = (
+    "session_id", "kind", "pane", "project", "role", "epic", "bead", "run", "workflow", "node",
+    "login", "model", "thinking_level", "pid", "pid_started", "started_at", "changed_at",
+    "last_answer_at", "ended_at",
+)
+CALL_COLUMNS = (
+    "session_id", "kind", "at", "entry_id", "login", "model", "thinking_level", "input", "output",
+    "cache_read", "cache_write", "cache_write_1h", "reasoning", "total", "cost_usd",
+)
+COUNTS = ("input", "output", "cache_read", "cache_write", "cache_write_1h", "reasoning", "total")
+
+
+def _table(name, columns, key, extra=""):
+    kinds = {"pid": "INTEGER", "cost_usd": "REAL", **{count: "INTEGER" for count in COUNTS}}
+    held = ", ".join(f"{column} {kinds.get(column, 'TEXT NOT NULL')}" for column in columns)
+    return f"CREATE TABLE IF NOT EXISTS {name} ({held}, {key});{extra}"
+
+
+SCHEMA = "\n".join([
+    _table("managers", MANAGER_COLUMNS, "PRIMARY KEY (pid, pid_started)"),
+    _table("sessions", SESSION_COLUMNS, "PRIMARY KEY (session_id)", " CREATE INDEX IF NOT EXISTS sessions_run ON sessions (run);"),
+    _table("calls", CALL_COLUMNS, "PRIMARY KEY (session_id, entry_id)", " CREATE INDEX IF NOT EXISTS calls_at ON calls (at);"),
+])
+
+
+def now():
+    """This moment in UTC, as every time in the record is written."""
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def started_moments(pids):
+    """When each of these processes started, by its number; a process that is gone has no entry."""
+    wanted = sorted({int(pid) for pid in pids if pid})
+    if not wanted:
+        return {}
+    listed = subprocess.run(
+        ["ps", "-o", "pid=,lstart=", "-p", ",".join(map(str, wanted))],
+        capture_output=True, text=True, env={**os.environ, "TZ": "UTC", "LC_ALL": "C"},
+    )
+    moments = {}
+    for line in listed.stdout.splitlines():
+        pid, _space, moment = line.strip().partition(" ")
+        if pid.isdigit():
+            moments[int(pid)] = " ".join(moment.split())
+    return moments
+
+
+def _write(statement, values):
+    """One write, making the store on the first. Several panes write at once, so a writer waits
+    up to five seconds for another's short write rather than dropping what it came to record.
+    The store keeps SQLite's plain journal: one with a write-ahead log cannot be opened read-only
+    by the older SQLite in macOS's own python3, which a program started at login may run on."""
+    os.makedirs(os.path.dirname(STORE), exist_ok=True)
+    store = sqlite3.connect(STORE, timeout=5)
+    try:
+        store.executescript(SCHEMA)
+        store.execute(statement, values)
+        store.commit()
+    finally:
+        store.close()
+
+
+def read(statement, values=()):
+    """The rows one read answers with, as dicts: none where this Mac has no record yet."""
+    if not os.path.exists(STORE):
+        return []
+    store = sqlite3.connect(f"file:{STORE}?mode=ro", uri=True, timeout=5)
+    store.row_factory = sqlite3.Row
+    try:
+        return [dict(row) for row in store.execute(statement, values)]
+    except sqlite3.OperationalError as error:
+        if "no such table" in str(error):
+            return []
+        raise
+    finally:
+        store.close()
+
+
+def _fields(given, columns, verb):
+    if len(given) != len(columns):
+        sys.exit(f"record: {verb} takes {len(columns)} fields: {', '.join(columns)}\n{USAGE}")
+    return given
+
+
+def manager_started(fields):
+    label, role, epic, branch, folder, pid = _fields(fields, ("label", "role", "epic", "branch", "folder", "pid"), "manager-started")
+    moment = now()
+    row = {
+        "pid": int(pid), "pid_started": started_moments([pid]).get(int(pid), ""), "label": label, "role": role,
+        "epic": epic, "branch": branch, "folder": os.path.realpath(folder), "herdr_pane": os.environ.get("HERDR_PANE_ID", ""),
+        "started_at": moment, "state": "starting", "state_at": moment, "session_id": "", "session_file": "", "ended_at": "",
+    }
+    # A Manager that restarted itself keeps its process, so its row is started afresh in place.
+    _write(
+        f"INSERT OR REPLACE INTO managers ({', '.join(MANAGER_COLUMNS)}) VALUES ({', '.join('?' * len(MANAGER_COLUMNS))})",
+        [row[column] for column in MANAGER_COLUMNS],
+    )
+
+
+def manager_state(fields):
+    """A Manager's state. After its goodbye none counts: one quit in the middle of a turn writes the end
+    of that turn at the same moment, and a goodbye undone reads as a Manager that died."""
+    pid, state, session_id, session_file = _fields(fields, ("pid", "state", "session id", "session file"), "manager-state")
+    _write(
+        "UPDATE managers SET state = ?, state_at = ?, session_id = ?, session_file = ? WHERE pid = ? AND pid_started = ? AND ended_at = ''",
+        [state, now(), session_id, session_file, int(pid), started_moments([pid]).get(int(pid), "")],
+    )
+
+
+def manager_ended(fields):
+    (pid,) = _fields(fields, ("pid",), "manager-ended")
+    _write(
+        "UPDATE managers SET state = 'ended', state_at = ?, ended_at = ? WHERE pid = ? AND pid_started = ?",
+        [now(), now(), int(pid), started_moments([pid]).get(int(pid), "")],
+    )
+
+
+def session(fields):
+    """One conversation's row, replaced in place. When it first started stays as first written,
+    and a write that names no answer leaves the time of the last one standing."""
+    row = dict(zip(SESSION_COLUMNS, _fields(fields, SESSION_COLUMNS, "session")))
+    row["pid"] = int(row["pid"] or 0)
+    replaced = [column for column in SESSION_COLUMNS if column not in ("session_id", "started_at", "last_answer_at")]
+    _write(
+        f"INSERT INTO sessions ({', '.join(SESSION_COLUMNS)}) VALUES ({', '.join('?' * len(SESSION_COLUMNS))}) "
+        f"ON CONFLICT(session_id) DO UPDATE SET {', '.join(f'{column} = excluded.{column}' for column in replaced)}, "
+        "last_answer_at = CASE WHEN excluded.last_answer_at <> '' THEN excluded.last_answer_at ELSE sessions.last_answer_at END",
+        [row[column] for column in SESSION_COLUMNS],
+    )
+
+
+def call(fields):
+    """One model call's row. A recorder that scans a conversation twice writes it once."""
+    row = dict(zip(CALL_COLUMNS, _fields(fields, CALL_COLUMNS, "call")))
+    for column in (*COUNTS, "cost_usd"):
+        row[column] = (float if column == "cost_usd" else int)(row[column]) if row[column] else None
+    _write(
+        f"INSERT OR IGNORE INTO calls ({', '.join(CALL_COLUMNS)}) VALUES ({', '.join('?' * len(CALL_COLUMNS))})",
+        [row[column] for column in CALL_COLUMNS],
+    )
+
+
+def with_running(rows):
+    """Each row with whether the process that wrote it still runs."""
+    alive = started_moments([row["pid"] for row in rows if not row["ended_at"]])
+    for row in rows:
+        row["running"] = not row["ended_at"] and bool(row["pid_started"]) and alive.get(row["pid"]) == row["pid_started"]
+    return rows
+
+
+def sessions(argv):
+    """`factory sessions [--all] [--run <run id>]... [--json]`: what each running agent is on.
+
+    `--all` adds the ended ones, and `--run` gives every AI step of that Run, running and ended.
+    """
+    everything, runs, as_json, rest = False, [], False, list(argv)
+    while rest:
+        flag = rest.pop(0)
+        if flag == "--all":
+            everything = True
+        elif flag == "--json":
+            as_json = True
+        elif flag == "--run" and rest:
+            runs.append(rest.pop(0))
+        else:
+            sys.exit(f"factory: sessions does not take '{flag}'\nusage: factory sessions [--all] [--run <run id>]... [--json]")
+    if runs:
+        where, values = f"WHERE run IN ({', '.join('?' * len(runs))})", runs
+    else:
+        where, values = "" if everything else "WHERE ended_at = ''", []
+    rows = with_running(read(f"SELECT * FROM sessions {where} ORDER BY started_at, session_id", values))
+    rows = [row for row in rows if runs or everything or row["running"]]
+    if as_json:
+        print(json.dumps(rows, indent=2))
+        return
+    for row in rows:
+        who = row["pane"] or (f"Run {row['run'][:8]} {row['node']}" if row["run"] else row["kind"])
+        on = f"{row['login']}/{row['model']} {row['thinking_level']}".strip(" /") or "nothing yet"
+        print(f"{row['last_answer_at'] or row['started_at']}  {who}  {row['kind']}  {on}{'' if row['running'] else '  ended'}")
+
+
+def _price_list():
+    """What each model costs a million tokens at its maker's list price, from the pi model catalogs
+    on this Mac: {model: {input, output, cacheRead, cacheWrite}}."""
+    prices = {}
+    for folder in ("pm-agent", "pi-agent"):
+        try:
+            with open(os.path.join(FACTORY_ROOT, folder, "models-store.json"), encoding="utf8") as handle:
+                catalog = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        stack = [catalog]
+        while stack:
+            part = stack.pop()
+            if isinstance(part, list):
+                stack.extend(part)
+            elif isinstance(part, dict):
+                cost = part.get("cost")
+                if isinstance(cost, dict) and isinstance(part.get("id"), str) and any(cost.get(kind) for kind in ("input", "output")):
+                    prices.setdefault(part["id"], cost)
+                stack.extend(part.values())
+    return prices
+
+
+def _dollars(row, prices):
+    """What one call cost at list price, or None when nothing says.
+
+    A subscription reports a cost of zero, so the reported cost stands only when it is above
+    zero. A cache write that lasts an hour costs twice the input price.
+    """
+    if row["cost_usd"]:
+        return row["cost_usd"]
+    price = prices.get(row["model"])
+    if price is None or row["input"] is None or row["output"] is None:
+        return None
+    hour = row["cache_write_1h"] or 0
+    return (
+        row["input"] * (price.get("input") or 0)
+        + row["output"] * (price.get("output") or 0)
+        + (row["cache_read"] or 0) * (price.get("cacheRead") or 0)
+        + max(0, (row["cache_write"] or 0) - hour) * (price.get("cacheWrite") or 0)
+        + hour * 2 * (price.get("input") or 0)
+    ) / 1_000_000
+
+
+def costs(argv):
+    """`factory costs [--days <n>] [--by epic|role|project|login|model]... [--json]`.
+
+    What the model calls of the last days (seven unless named) came to, by login and Epic
+    unless told otherwise. The dollars are the makers' API list prices, which a subscription
+    does not charge; a call nothing prices is counted apart, never as nothing.
+    """
+    days, by, as_json, rest = 7.0, [], False, list(argv)
+    allowed = {"epic": "sessions.epic", "role": "sessions.role", "project": "sessions.project", "login": "calls.login", "model": "calls.model"}
+    while rest:
+        flag = rest.pop(0)
+        if flag == "--json":
+            as_json = True
+        elif flag == "--days" and rest and rest[0].replace(".", "", 1).isdigit():
+            days = float(rest.pop(0))
+        elif flag == "--by" and rest and rest[0] in allowed:
+            by.append(rest.pop(0))
+        else:
+            sys.exit(f"factory: costs does not take '{flag}'\nusage: factory costs [--days <n>] [--by {'|'.join(allowed)}]... [--json]")
+    by = by or ["login", "epic"]
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    rows = read(
+        "SELECT calls.*, sessions.epic, sessions.role, sessions.project FROM calls LEFT JOIN sessions USING (session_id) WHERE calls.at >= ?", (since,)
+    )
+    prices, totals = _price_list(), {}
+    for row in rows:
+        key = tuple((os.path.basename(row[part] or "") if part == "project" else row[part] or "") or "none" for part in by)
+        total = totals.setdefault(key, {"calls": 0, "dollars": 0.0, "without_price": 0, **{count: 0 for count in COUNTS}})
+        total["calls"] += 1
+        for count in COUNTS:
+            total[count] += row[count] or 0
+        dollars = _dollars(row, prices)
+        if dollars is None:
+            total["without_price"] += 1
+        else:
+            total["dollars"] += dollars
+    listed = [{**dict(zip(by, key)), **total} for key, total in sorted(totals.items(), key=lambda each: -each[1]["dollars"])]
+    if as_json:
+        print(json.dumps({"days": days, "by": by, "rows": listed}, indent=2))
+        return
+    print(f"API list prices, last {days:g} days. A subscription does not charge these.")
+    for each in listed:
+        unpriced = f", {each['without_price']} calls with no known price" if each["without_price"] else ""
+        print(
+            f"${each['dollars']:.2f}  {'  '.join(str(each[part]) for part in by)}  {each['calls']} calls, "
+            f"{each['input']:,} in, {each['output']:,} out, {each['cache_read']:,} read from cache, {each['cache_write']:,} written to it{unpriced}"
+        )
+
+
+WRITERS = {
+    "manager-started": manager_started, "manager-state": manager_state, "manager-ended": manager_ended,
+    "session": session, "call": call,
+}
+
+
+def main(argv):
+    if not argv or argv[0] not in WRITERS:
+        sys.exit(USAGE)
+    WRITERS[argv[0]](argv[1:])

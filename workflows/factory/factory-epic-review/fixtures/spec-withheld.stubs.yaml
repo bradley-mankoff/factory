@@ -4,7 +4,7 @@ epic-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nLanding target: develop
 stand-on-joined: ""
 checks: "CHECKS PASSED"
 code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
-spec: {approved: false, feedback: "One Bead under the Epic is only partly done against the Spec."}
+spec: {approved: false, feedback: "One Bead under the Epic is only partly done against the Spec.", findings: [{class: unmet_criterion, needs_manager: false, text: "One Bead under the Epic is only partly done against the Spec."}]}
 save-worktree-before-standards: ""
 spec-withheld: ""
 tell-project-manager: ""

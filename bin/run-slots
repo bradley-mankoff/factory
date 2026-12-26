@@ -42,24 +42,55 @@ from the holder, even when its Run later fails (bin/finish reports that), and it
 is removed. A refusal quotes Archon's own last words, never the holder's queue lines
 before them. No variable the holder uses reaches the Run.
 
+The holder itself stays at the priority it was started with. The Archon start it
+leaves starts under the utility clamp, through `/usr/sbin/taskpolicy -c utility`,
+so it gives way to the person's own work once herdr itself runs Interactive
+(fac-as77.139.16): a clamp does not add up, so a start already clamped needs no
+check of its level. Archon's detached owner inherits the clamp, and the nodes
+under it inherit it in turn, so the agents, scoped checks and hand-run tests a
+Run starts give way to the person. Where taskpolicy is missing or cannot be
+started, the Archon start runs plain: a clamp that cannot be set never stops a
+Run.
+
 When no slot is free, holders wait in one queue on disk — one entry file per start in
 ~/.local/share/factory/run-queue, naming the holder's pid — in order of their Bead's
 priority, then their Epic's, then the order they asked, and only the queue's head
-takes a freed slot. A start whose priorities are not read yet waits behind every
-start that has them, so a newcomer never sorts ahead of a known waiter. A start asks
-bd for its priorities only when it must wait; a resumed Run's Bead is read from the
-message it was started with, and a Bead bd cannot answer for counts as the P2 a root
-Bead with no priority counts as elsewhere. An entry whose holder has died is removed
-by the next holder or start that reads the queue, so nothing waits forever behind the
-dead. Decisions about the queue are taken under one lock on the queue folder.
+takes a freed slot. A start asks bd for its priorities only when it must wait; while
+it waits, its holder keeps asking — beside the wait, so the head still takes a freed
+slot while an ask is running — spaced thirty seconds apart, one ask given sixty
+seconds, until every lookup it needs has answered (a resumed Run's Bead from Archon,
+then the Bead and the Epic above it through bd), and then stops. Each answer is
+written to the queue entry at once. A start takes its sorted place at the first of
+these moments, and keeps it from then on: its Bead's own priority is known, the
+first round of asks has ended, or fifteen seconds have passed since it began to
+wait. Before that moment it waits behind every start with a sorted place, so a
+newcomer never sorts ahead of a known waiter. Whatever is still unknown at that
+moment counts as P2 — the P2 a root Bead with no priority counts as elsewhere — and
+each later answer moves the start at once, an answered priority replaced only by
+another answer, so a Bead bd can never answer for does not wait behind everyone
+forever. The starting call returns its queued line at that same moment, while the
+asks run on.
+A resumed Run's Bead is read from the message it was started with. An entry whose
+holder has died is removed by the next holder or start that reads the queue, so
+nothing waits forever behind the dead. Decisions about the queue are taken under one
+lock on the queue folder.
 FACTORY_RUN_QUEUE_DIR names another queue folder, as tests use;
 FACTORY_RUN_POLL_SECONDS names how often a waiting holder re-reads the queue (two
-seconds), and how long an interrupted wait sleeps before it retries; both exist only for
-tests.
+seconds), and how long an interrupted wait sleeps before it retries;
+FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS names how long one ask for a waiting start's
+priorities may take (sixty seconds), FACTORY_RUN_PRIORITY_RETRY_SECONDS how long
+its holder waits between rounds of asks (thirty seconds), and
+FACTORY_RUN_PRIORITY_WAIT_SECONDS how long a waiting start waits with unread
+priorities before it takes its sorted place as P2 (fifteen seconds); all exist only
+for tests. `FACTORY_TASKPOLICY` names another taskpolicy program, as tests use
+with a stand-in.
 
-The Profile is a shell file, so MAX_RUNS is read by sourcing it in `sh`, the way
-bin/full-check reads FULL_CHECKS: a missing Profile or one naming no MAX_RUNS gets
-four in silence, and an unusable number is said plainly on stderr and gets four.
+MAX_RUNS is read through the settings module beside this program
+(bin/factory-settings), as bin/full-check reads FULL_CHECKS through it: a
+missing Profile or one naming no MAX_RUNS gets four in silence, a mistyped
+number keeps the last good value the module noted (or four when none was
+ever noted), and either is said plainly on stderr with what the file holds,
+what is allowed and the value in use (fac-as77.145.2).
 
 factory-register never waits: it registers a repo, runs no model and takes moments,
 and the start that runs it already refuses at once on a held checkout
@@ -70,15 +101,23 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
-DEFAULT_SLOTS = 4
+from factory_core import runs, settings as FACTORY_SETTINGS, starting
+from typing import NamedTuple
+
+DEFAULT_SPACING_SECONDS = 20.0
 DEFAULT_POLL_SECONDS = 2.0
+DEFAULT_PRIORITY_TIMEOUT_SECONDS = 60.0
+DEFAULT_PRIORITY_RETRY_SECONDS = 30.0
+DEFAULT_PRIORITY_WAIT_SECONDS = 15.0
 HOLDER_ENV = "FACTORY_RUN_HOLDER"
 BEAD_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
 # Archon's own acceptance: a start names its new Run in the transcript path or Run id line,
@@ -89,6 +128,10 @@ RUN_ID_PATTERN = re.compile(
 )
 RESUME_ACCEPTANCE_PATTERN = re.compile(r"^Started 'resume' for run (\S+) in the background\.$")
 
+TASKPOLICY_ENV = "FACTORY_TASKPOLICY"
+FULL_CHECK_HELD_ENV = "FACTORY_FULL_CHECK_HELD"
+FULL_CHECK_BY_HAND_ENV = "FACTORY_FULL_CHECK_BY_HAND"
+
 # A queue entry's states, as its holder writes them and its starter reads them.
 STATE_WAITING = "waiting"
 STATE_RUNNING = "running"
@@ -96,64 +139,16 @@ STATE_ACCEPTED = "accepted"
 STATE_REFUSED = "refused"
 
 
-def slot_count(home):
-    """The building Runs this Mac allows at once: the Profile's MAX_RUNS, else four.
 
-    The Profile is a plain shell file of KEY=value lines, so it is read by sourcing it
-    in `sh` — the way bin/full-check reads FULL_CHECKS — and taking the MAX_RUNS that
-    leaves: a quoted value, or one named through another of the Profile's own lines,
-    counts exactly as it would for a shell script. A missing Profile, or one naming no
-    MAX_RUNS, gets the default four in silence, as a Profile written before the key
-    existed must. A value that names no positive whole number is said plainly on
-    stderr and gets the default too: zero slots would wait forever, and words would
-    wait on a guess nobody was told about. A reading that leaves no value to take
-    at all — the shell could not source the file, or the file ended the shell before
-    the value could be printed — is said plainly in those terms instead of silently
-    using four.
-    """
-    profile = home / ".config" / "factory" / "profile"
-    if not profile.is_file():
-        return DEFAULT_SLOTS
-    try:
-        sourced = subprocess.run(
-            [
-                "/bin/sh", "-c",
-                'unset MAX_RUNS; . "$1"; printf "\\n__MAX_RUNS__=%s\\n" "${MAX_RUNS-}"',
-                "sh", str(profile),
-            ],
-            capture_output=True, text=True, timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        sourced = None
-    # No marker line at all means the reading left no MAX_RUNS to take: the shell
-    # failed or was ended by the file itself. An empty value after the marker is a
-    # Profile naming none, which keeps the silent default above.
-    value = None
-    if sourced is not None and sourced.returncode == 0:
-        for line in sourced.stdout.splitlines():
-            if line.startswith("__MAX_RUNS__="):
-                value = line[len("__MAX_RUNS__="):]
-    if value is None:
-        print(
-            f"run-slots: the Profile at {profile} could not be read as a shell file, "
-            f"so {DEFAULT_SLOTS} Runs build at once",
-            file=sys.stderr, flush=True,
-        )
-        return DEFAULT_SLOTS
-    text = value.strip()
-    if not text:
-        return DEFAULT_SLOTS
-    # Only an optional plus and plain digits name a number a shell script could use:
-    # int() alone would also read 1_0 as ten, which no shell arithmetic accepts.
-    digits = text[1:] if text.startswith("+") else text
-    count = int(digits, 10) if digits.isascii() and digits.isdigit() else 0
-    if count <= 0:
-        print(
-            f"run-slots: the Profile at {profile} names MAX_RUNS='{value.strip()}', "
-            f"which is not a positive whole number, so {DEFAULT_SLOTS} Runs build at once",
-            file=sys.stderr, flush=True,
-        )
-        return DEFAULT_SLOTS
+
+
+def slot_count():
+    """The building Runs this Mac allows at once: the Profile's MAX_RUNS. A mistyped one is said on
+    stderr and the last good one counts, because no slots would wait for ever."""
+    value, warning = FACTORY_SETTINGS.get_with_warning("MAX_RUNS")
+    count = min(int(value.lstrip("+")[-18:]), 10**9)
+    if warning:
+        print(f"run-slots: {warning}; so {count} {'Run builds' if count == 1 else 'Runs build'} at once", file=sys.stderr, flush=True)
     return count
 
 
@@ -178,44 +173,112 @@ def json_from_command(command, timeout, environment=None):
         return None
 
 
-def priorities(bead_id):
-    """(the Bead's priority, its Epic's) through bd; P2 for whatever bd cannot answer."""
-    records_by_id = {}
+def seconds_from_environment(name, default, zero=False):
+    """The positive seconds an environment variable names, or none at all where that is allowed, or
+    the default when it names nothing usable."""
+    try:
+        parsed = float(os.environ.get(name, ""))
+    except ValueError:
+        return default
+    return parsed if parsed > 0 or (zero and parsed == 0) else default
+
+
+class PriorityTimings(NamedTuple):
+    """The seconds that pace a waiting start's asks about its priorities."""
+
+    ask_timeout: float
+    retry_spacing: float
+    wait_for_a_sorted_place: float
+
+
+def ask_about_a_waiting_start(
+    archon, resumed_run_id, bead_id, records_by_id, timeout_seconds, report, should_stop
+):
+    """One round of asks for a waiting start's Bead and priorities.
+
+    Asks Archon for a resumed Run's Bead when the start names none, then bd up the
+    Bead's parent chain to its Epic (or the Epic the environment names when the chain
+    reaches none). report(changes) is called as each answer arrives, so the queue
+    entry takes each answer at once. Returns (bead_id, every_lookup_answered), the
+    second saying whether every lookup this round needed answered. A lookup still unanswered
+    reports nothing, so an answer written in an earlier round stands and only
+    another answer replaces it; whatever is still unknown keeps the P2 the entry
+    was written with. A record bd answered for is kept in records_by_id, so later
+    rounds ask only for what is still missing.
+    """
 
     def record_for(item_id):
-        if item_id not in records_by_id:
-            shown = json_from_command(["bd", "show", item_id, "--json"], timeout=15)
-            record = shown[0] if isinstance(shown, list) and shown else shown
-            records_by_id[item_id] = record if isinstance(record, dict) else {}
-        return records_by_id[item_id]
+        """bd's record for an item, kept from an earlier round or freshly asked; None when unanswered."""
+        if item_id in records_by_id:
+            return records_by_id[item_id]
+        if should_stop():
+            return None
+        shown = json_from_command(
+            ["bd", "show", item_id, "--json"], timeout=timeout_seconds
+        )
+        if shown is None:
+            return None
+        record = shown[0] if isinstance(shown, list) and shown else shown
+        record = record if isinstance(record, dict) else {}
+        records_by_id[item_id] = record
+        return record
 
-    def priority_for(item_id):
-        priority = record_for(item_id).get("priority")
+    def priority_of(record):
+        priority = record.get("priority")
         if isinstance(priority, int) and 0 <= priority <= 4:
             return priority
         return 2
 
-    def epic_priority_from_environment():
+    def report_environment_epic_priority():
+        """Report the environment Epic's priority; False when bd left it unanswered."""
         epic_id = os.environ.get("FACTORY_EM_EPIC", "")
-        if epic_id and record_for(epic_id).get("issue_type") == "epic":
-            return priority_for(epic_id)
-        return 2
+        if not epic_id:
+            return True
+        record = record_for(epic_id)
+        if record is None:
+            return False
+        epic_priority = priority_of(record) if record.get("issue_type") == "epic" else 2
+        report({"epic_priority": epic_priority})
+        return True
+
+    if resumed_run_id and not bead_id:
+        if should_stop():
+            return bead_id, False
+        record = json_from_command(
+            [archon, "workflow", "get", resumed_run_id, "--json"], timeout=timeout_seconds
+        )
+        if not isinstance(record, dict):
+            report_environment_epic_priority()
+            return bead_id, False
+        bead_id = bead_id_ending(record.get("user_message", ""))
+        report({"bead": bead_id})
 
     if not bead_id:
-        return 2, epic_priority_from_environment()
-    own_priority = priority_for(bead_id)
+        return bead_id, report_environment_epic_priority()
+
+    bead_record = record_for(bead_id)
+    if bead_record is None:
+        report_environment_epic_priority()
+        return bead_id, False
+    bead_priority = priority_of(bead_record)
+    report({"bead": bead_id, "bead_priority": bead_priority})
+
     current_id = bead_id
+    current = bead_record
     for _ in range(100):
-        current = record_for(current_id)
-        if not current:
-            break
         if current.get("issue_type") == "epic":
-            return own_priority, priority_for(current_id)
+            epic_priority = priority_of(current)
+            report({"epic_priority": epic_priority})
+            return bead_id, True
         parent_id = current.get("parent") or ""
         if not parent_id or parent_id == current_id:
             break
+        parent_record = record_for(parent_id)
+        if parent_record is None:
+            return bead_id, False
         current_id = parent_id
-    return own_priority, epic_priority_from_environment()
+        current = parent_record
+    return bead_id, report_environment_epic_priority()
 
 
 def start_details(arguments):
@@ -269,8 +332,12 @@ def read_entry(entry_path):
 
 
 def write_entry(queue_folder, entry_path, entry_data):
-    """An entry's JSON, replaced whole so a reader never sees half of it."""
-    temporary_path = queue_folder / f".{entry_path.name}.{os.getpid()}.tmp"
+    """An entry's JSON, replaced whole so a reader never sees half of it.
+
+    The temporary name carries the writing thread's ident as well as the pid,
+    because the thread asking about priorities writes beside the waiting thread.
+    """
+    temporary_path = queue_folder / f".{entry_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
     temporary_path.write_text(json.dumps(entry_data) + "\n")
     os.replace(temporary_path, entry_path)
 
@@ -319,7 +386,7 @@ def live_entries(queue_folder):
 
 
 def waiting_entries_in_queue_order(entries):
-    """The waiting entries, best first: read priorities, Bead, Epic, then asking order."""
+    """The waiting entries, best first: a sorted place, Bead, Epic, then asking order."""
     waiting = [
         (path, entry_data)
         for path, entry_data in entries
@@ -328,7 +395,7 @@ def waiting_entries_in_queue_order(entries):
     return sorted(
         waiting,
         key=lambda item: (
-            not item[1].get("priorities_done"),
+            not item[1].get("sorted_place"),
             item[1].get("bead_priority", 2),
             item[1].get("epic_priority", 2),
             item[1].get("order", 0),
@@ -370,22 +437,37 @@ def queued_line(description, place, waiting_count, slot_holders, maximum_runs, l
 
 
 def first_free_slot(slots_dir, maximum_runs):
-    """The first free slot as (number, its open files), or (None, files) when all are held.
+    """The first free slot as (number, its open files), or (None, []) when none may be taken.
 
-    Locking is attempted without blocking, in slot order. The caller keeps the files
-    open until the holder ends: the lock taken is what holds the slot.
+    Locking is attempted without blocking, in slot order, on every slot this Mac has ever used,
+    not only the first `maximum_runs`: after the limit is lowered, a Run in a higher slot still
+    counts against it. The caller keeps the file open until the holder ends: the lock taken is
+    what holds the slot. Asked under the queue's lock, so no two starts ask at once.
     """
-    slot_files = [
-        open(slots_dir / f"slot-{slot}.lock", "a+")
-        for slot in range(1, maximum_runs + 1)
-    ]
-    for slot_number, slot_file in enumerate(slot_files, start=1):
+    known = [int(path.stem[len("slot-"):]) for path in slots_dir.glob("slot-*.lock") if path.stem[len("slot-"):].isdigit()]
+    free, held = [], 0
+    for number in range(1, max([maximum_runs, *known]) + 1):
+        slot_file = open(slots_dir / f"slot-{number}.lock", "a+")
         try:
             fcntl.flock(slot_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            free.append((number, slot_file))
         except OSError:
-            continue
-        return slot_number, slot_files
-    return None, slot_files
+            slot_file.close()
+            held += 1
+    taken = free[0] if free and held < maximum_runs else None
+    for one in free:
+        if one is not taken:
+            one[1].close()
+    return (taken[0], [taken[1]]) if taken else (None, [])
+
+
+def too_soon_after_the_last(slots_dir, spacing):
+    """Whether another start took its slot less than `spacing` seconds ago. Four builds beginning
+    in one minute, after a restart or a pause, once took this Mac's load past 60."""
+    try:
+        return time.time() - (slots_dir / "last-start").stat().st_mtime < spacing
+    except OSError:
+        return False
 
 
 def listed_running(archon, run_id, environment):
@@ -444,9 +526,70 @@ def refused_notice(entry_data, log_path, excerpt):
     tell_pane(entry_data.get("pane"), line)
 
 
+def taskpolicy_program():
+    """The taskpolicy program an Archon start runs under, or None where there is none.
+
+    `FACTORY_TASKPOLICY` names the program a test hands the holder as a stand-in;
+    where it names none, `/usr/sbin/taskpolicy` is the program, and where that is
+    not executable one found on PATH stands in for it. A program that is named
+    but cannot be executed is no program: the start runs plain rather than not
+    at all (fac-as77.139.16).
+    """
+    named = os.environ.get(TASKPOLICY_ENV, "")
+    if named:
+        return named if os.access(named, os.X_OK) else None
+    standard = "/usr/sbin/taskpolicy"
+    if os.access(standard, os.X_OK):
+        return standard
+    return shutil.which("taskpolicy")
+
+
+def command_under_utility_clamp(command):
+    """`command` prefixed so it runs under `taskpolicy -c utility`, or plain without one.
+
+    A clamp does not add up, so a nested start needs no check of the level it
+    already runs at: starting an already clamped command under `-c utility`
+    again leaves it clamped at utility, where it was. Best effort throughout:
+    where no taskpolicy stands to ask, the command runs plain, because a clamp
+    that cannot be set never stops a Run (fac-as77.139.16). `taskpolicy` execs
+    the command in its own place, so the pid a caller waits on and signals is
+    the command's pid.
+    """
+    program = taskpolicy_program()
+    if program is None:
+        return command
+    return [program, "-c", "utility", *command]
+
+
+def popen_under_utility_clamp(command, **options):
+    """`command` started under the utility clamp, plain where taskpolicy cannot be started.
+
+    A clamped start that cannot be started fails before the command runs, so
+    it is started again plain. Where there was no clamp to ask, the failure is
+    the command's own and stands (fac-as77.139.16).
+    """
+    clamped = command_under_utility_clamp(command)
+    try:
+        return subprocess.Popen(clamped, **options)
+    except OSError:
+        if clamped == command:
+            raise
+        return subprocess.Popen(command, **options)
+
+
 def environment_without_holder_variables():
-    """The environment a Run starts in: no holder mark or queue setting reaches it."""
-    removed = (HOLDER_ENV, "FACTORY_RUN_QUEUE_DIR", "FACTORY_RUN_POLL_SECONDS")
+    """The environment a Run starts in: no holder mark, queue setting or full-check mark reaches it."""
+    removed = (
+        HOLDER_ENV,
+        TASKPOLICY_ENV,
+        FULL_CHECK_HELD_ENV,
+        FULL_CHECK_BY_HAND_ENV,
+        "FACTORY_RUN_QUEUE_DIR",
+        "FACTORY_RUN_POLL_SECONDS",
+        "FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS",
+        "FACTORY_RUN_PRIORITY_RETRY_SECONDS",
+        "FACTORY_RUN_PRIORITY_WAIT_SECONDS",
+    )
     return {
         key: value
         for key, value in os.environ.items()
@@ -463,21 +606,6 @@ def arguments_without_detach_or_json(arguments):
     return [argument for argument in arguments if argument not in ("--detach", "--json")]
 
 
-def read_priorities_for_a_waiting_start(archon, resumed_run_id, bead_id):
-    """A waiting start's Bead and priorities, asking Archon then bd.
-
-    Only a start that must wait asks: a resumed Run's Bead is read from the message it
-    was started with, then bd answers for the Bead and its Epic.
-    """
-    if resumed_run_id and not bead_id:
-        record = json_from_command(
-            [archon, "workflow", "get", resumed_run_id, "--json"], timeout=60
-        )
-        bead_id = bead_id_ending(record.get("user_message", "")) if isinstance(record, dict) else ""
-    bead_priority, epic_priority = priorities(bead_id)
-    return bead_id, bead_priority, epic_priority
-
-
 def write_waiting_entry(queue_folder, entry_path, entry_data, asking_order):
     """A holder's own entry, standing in the queue as waiting from its first moment."""
     waiting_entry = {
@@ -492,52 +620,104 @@ def write_waiting_entry(queue_folder, entry_path, entry_data, asking_order):
 
 def wait_for_a_free_slot(
     queue_folder, slots_dir, entry_path, description, bead_id, resumed_run_id,
-    archon, maximum_runs, poll_seconds, log_path,
+    archon, maximum_runs, poll_seconds, priority_timings, log_path,
 ):
-    """Queueing: wait as the queue's head for a free slot, reading priorities meanwhile.
+    """Queueing: wait as the queue's head for a free slot, asking about priorities beside the wait.
 
-    Prints the queued line as it changes, and reads this start's priorities once, when
-    it first must wait. Returns the slot files; the caller keeps them open until the
-    holder ends, so the slot is held for the Run's life.
+    A thread beside this wait asks, round by round spaced by the timings' retry
+    spacing, until every lookup this start needs has answered, writing each answer to
+    the queue entry as it arrives; an answer still missing reports nothing, so an
+    answer written earlier stands. The start takes its sorted place — the entry's
+    sorted_place, the mark the starting call waits for before it returns the queued
+    line — at the first of its Bead's own priority known (the asker marks it as that
+    answer is written), the first round ended (the asker marks it then), or
+    the timings' wait for a sorted place passed since the asking began (this wait
+    wakes for that moment and marks it, rather than sleeping a whole poll past it).
+    Whatever is still unknown then keeps the entry's P2, and each later answer
+    moves the start at once. Asking beside the wait, never inside it, lets the head
+    take a freed slot while an ask is still running. Prints the queued line as it
+    changes. Returns the slot files; the caller keeps them open until the holder
+    ends, so the slot is held for the Run's life.
     """
+    stop_asking = threading.Event()
+    records_by_id = {}
+
+    def write_lookup_changes(changes):
+        if stop_asking.is_set():
+            return
+        if "bead_priority" in changes:
+            changes = {**changes, "sorted_place": True}
+        with queue_locked(queue_folder):
+            update_entry(queue_folder, entry_path, **changes)
+
+    def ask_until_every_lookup_answers():
+        asked_bead_id = bead_id
+        first_round = True
+        while not stop_asking.is_set():
+            asked_bead_id, every_lookup_answered = ask_about_a_waiting_start(
+                archon, resumed_run_id, asked_bead_id, records_by_id,
+                priority_timings.ask_timeout, write_lookup_changes,
+                stop_asking.is_set,
+            )
+            if first_round:
+                write_lookup_changes({"sorted_place": True})
+                first_round = False
+            if every_lookup_answered or stop_asking.is_set():
+                break
+            stop_asking.wait(priority_timings.retry_spacing)
+
+    # The asker starts only once a check shows this start must wait: a start that
+    # takes a free slot at its first check never asks, as it never did when the
+    # priorities were read in this wait.
+    asker = threading.Thread(target=ask_until_every_lookup_answers, daemon=True)
+    sorted_place_deadline = None  # set when the asker starts
+    spacing = seconds_from_environment("FACTORY_RUN_SPACING_SECONDS", DEFAULT_SPACING_SECONDS, zero=True)
     slot_number = None
     slot_files = []
-    priorities_read = False
     last_queued_line = None
-    while slot_number is None:
-        with queue_locked(queue_folder):
-            entries = live_entries(queue_folder)
-            place, waiting_count, slot_holders = queue_place_and_holders(entries, entry_path)
-            if place == 1:
-                slot_number, slot_files = first_free_slot(slots_dir, maximum_runs)
-                if slot_number is not None:
-                    update_entry(
-                        queue_folder, entry_path, state=STATE_RUNNING, slot=slot_number
-                    )
-        if slot_number is not None:
-            break
-        if not priorities_read:
-            bead_id, bead_priority, epic_priority = read_priorities_for_a_waiting_start(
-                archon, resumed_run_id, bead_id
-            )
-            priorities_read = True
+    try:
+        while slot_number is None:
             with queue_locked(queue_folder):
-                update_entry(
-                    queue_folder, entry_path,
-                    bead=bead_id,
-                    bead_priority=bead_priority,
-                    epic_priority=epic_priority,
-                    priorities_done=True,
+                entries = live_entries(queue_folder)
+                place, waiting_count, slot_holders = queue_place_and_holders(entries, entry_path)
+                own_sorted_place = any(
+                    path == entry_path and entry_data.get("sorted_place")
+                    for path, entry_data in entries
                 )
-            continue
-        if place is not None:
-            line = queued_line(
-                description, place, waiting_count, slot_holders, maximum_runs, log_path
-            )
-            if line != last_queued_line:
-                print(line, file=sys.stderr, flush=True)
-                last_queued_line = line
-        time.sleep(poll_seconds)
+                stopped = runs.held_back(slots_dir.parent)
+                if place == 1 and not stopped and not too_soon_after_the_last(slots_dir, spacing):
+                    # Read again each time, so a changed limit counts at once for a start that waits.
+                    maximum_runs = slot_count()
+                    slot_number, slot_files = first_free_slot(slots_dir, maximum_runs)
+                    if slot_number is not None:
+                        (slots_dir / "last-start").touch()
+                        update_entry(
+                            queue_folder, entry_path, state=STATE_RUNNING, slot=slot_number
+                        )
+            if slot_number is not None:
+                break
+            if sorted_place_deadline is None:
+                asker.start()
+                sorted_place_deadline = (
+                    time.monotonic() + priority_timings.wait_for_a_sorted_place
+                )
+            sleep_seconds = poll_seconds
+            if not own_sorted_place:
+                wait_remaining = sorted_place_deadline - time.monotonic()
+                if wait_remaining > 0:
+                    sleep_seconds = min(poll_seconds, wait_remaining)
+                else:
+                    write_lookup_changes({"sorted_place": True})
+            elif place is not None:
+                line = queued_line(
+                    description, place, waiting_count, slot_holders, maximum_runs, log_path
+                ) + (f" No Run starts meanwhile: {stopped}." if stopped else "")
+                if line != last_queued_line:
+                    print(line, file=sys.stderr, flush=True)
+                    last_queued_line = line
+            time.sleep(sleep_seconds)
+    finally:
+        stop_asking.set()
     return slot_files
 
 
@@ -567,7 +747,9 @@ def install_stop_signal_forwarding(state):
 def start_the_run_with_archon(
     archon, arguments, environment, log_path, acceptance_verb, state
 ):
-    """The start: Archon detached, its output written to the holder's log.
+    """The start: Archon detached under the utility clamp, its output written to the holder's log.
+
+    Only this start is raised; the holder that spawns it stays at its own level.
 
     Returns (accepted_run_id, archon_offset): the Run id Archon's own output accepts
     the call with, or "" when Archon refused it, and the log offset Archon's output
@@ -576,7 +758,7 @@ def start_the_run_with_archon(
     with open(log_path, "ab") as log_file:
         archon_offset = log_file.tell()
         try:
-            archon_child = subprocess.Popen(
+            archon_child = popen_under_utility_clamp(
                 [archon, *arguments, "--detach"],
                 stdin=subprocess.DEVNULL,
                 stdout=log_file,
@@ -656,7 +838,8 @@ def wait_for_starter_to_notice_outcome(entry_path, starter_pid):
 
 
 def holder_main(
-    queue_folder, slots_dir, asking_order, archon, arguments, maximum_runs, poll_seconds
+    queue_folder, slots_dir, asking_order, archon, arguments, maximum_runs,
+    poll_seconds, priority_timings,
 ):
     """A background holder's life: take its slot when its turn comes, then run Archon in it.
 
@@ -689,7 +872,7 @@ def holder_main(
     try:
         slot_files = wait_for_a_free_slot(
             queue_folder, slots_dir, entry_path, description, bead_id, resumed_run_id,
-            archon, maximum_runs, poll_seconds, log_path,
+            archon, maximum_runs, poll_seconds, priority_timings, log_path,
         )
         environment = environment_without_holder_variables()
         detached_arguments = arguments_without_detach_or_json(arguments)
@@ -761,7 +944,10 @@ def wait_for_holder_outcome(
 
     Says started with the Run id only when Archon accepted the call, queued with its
     place otherwise, and refuses with Archon's error and a nonzero exit when Archon
-    refused it, so no Manager's bash tool blocks on the queue.
+    refused it, so no Manager's bash tool blocks on the queue. The queued line is
+    returned when the holder marks the entry's sorted place — its Bead's priority
+    known, its first round ended, or its priority wait passed — while later asks
+    run on in the holder.
     """
     while True:
         current_entry = read_entry(entry_path)
@@ -771,7 +957,7 @@ def wait_for_holder_outcome(
         if (
             current_entry.get("state") == STATE_WAITING
             and current_entry.get("pid") == holder.pid
-            and current_entry.get("priorities_done")
+            and current_entry.get("sorted_place")
             and holder.poll() is None
         ):
             with queue_locked(queue_folder):
@@ -808,15 +994,26 @@ def main(argv):
         return 2
     archon = argv[2]
     arguments = argv[3:]
+    if not os.environ.get(HOLDER_ENV):
+        if starting.goes_straight_through(arguments):
+            os.execv(archon, [archon, *arguments])
+        arguments = starting.prepared(arguments)
     home = Path(os.environ.get("HOME") or str(Path.home()))
-    maximum_runs = slot_count(home)
-    poll_seconds = DEFAULT_POLL_SECONDS
-    try:
-        parsed_poll_seconds = float(os.environ.get("FACTORY_RUN_POLL_SECONDS", ""))
-        if parsed_poll_seconds > 0:
-            poll_seconds = parsed_poll_seconds
-    except ValueError:
-        poll_seconds = DEFAULT_POLL_SECONDS
+    maximum_runs = slot_count()
+    poll_seconds = seconds_from_environment(
+        "FACTORY_RUN_POLL_SECONDS", DEFAULT_POLL_SECONDS
+    )
+    priority_timings = PriorityTimings(
+        ask_timeout=seconds_from_environment(
+            "FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS", DEFAULT_PRIORITY_TIMEOUT_SECONDS
+        ),
+        retry_spacing=seconds_from_environment(
+            "FACTORY_RUN_PRIORITY_RETRY_SECONDS", DEFAULT_PRIORITY_RETRY_SECONDS
+        ),
+        wait_for_a_sorted_place=seconds_from_environment(
+            "FACTORY_RUN_PRIORITY_WAIT_SECONDS", DEFAULT_PRIORITY_WAIT_SECONDS
+        ),
+    )
     slots_dir = home / ".local" / "share" / "factory" / "run-slots"
     slots_dir.mkdir(parents=True, exist_ok=True)
     queue_folder = Path(
@@ -832,7 +1029,7 @@ def main(argv):
             asking_order = 0
         return holder_main(
             queue_folder, slots_dir, asking_order, archon, arguments,
-            maximum_runs, poll_seconds,
+            maximum_runs, poll_seconds, priority_timings,
         )
     description = start_details(arguments)[0]
     asking_order = next_asking_order(queue_folder)

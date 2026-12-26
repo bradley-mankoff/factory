@@ -135,9 +135,9 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 	}
 });
 
-const factoryRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
+const factoryRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
 
-void test("--list prints the Factory's ten roles, one per line", () => {
+void test("--list prints the Factory's roles, one per line", () => {
 	const env = { ...process.env };
 	delete env.ARCHON_HOME;
 
@@ -161,7 +161,7 @@ void test("an install-scope alias the roles do not set is unset", () => {
 	const home = makeArchonHome();
 
 	try {
-		// What the other Mac's config.yaml still had from before Chains: aliases naming a
+		// What one Mac's config.yaml still had from before Chains: aliases naming a
 		// model directly, at install scope (fac-qpv.1.7).
 		runArchon(home, ["ai", "alias", "set", "@worker", "pi", "chain/old", "--scope", "install"]);
 		runArchon(home, ["ai", "alias", "set", "@general", "pi", "chain/old", "--scope", "install"]);

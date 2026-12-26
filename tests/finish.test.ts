@@ -2,7 +2,8 @@
  * bin/finish is how a Run's last node reports how the Run ended (GLOSSARY.md, `Notice`).
  * It reads the notes the Run leaves in its artifacts folder — bin/land's `landing` and
  * `held`, the gated Workflow's `rejected` with the Human's reason, a withheld review's
- * `withheld` naming the review, pi-flows' `flows-failed.txt`, a task's `no-commits` and
+ * `withheld` naming the review, an approved spec review's `spec-notes` count, pi-flows'
+ * `flows-failed.txt`, a task's `no-commits` and
  * research's `findings.md` — composes the one Notice line and leaves it with bin/tell-pm.
  * The seam is the command:
  * a temporary home that receives the Notice file, a temporary artifacts folder holding the
@@ -14,6 +15,8 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlink
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
+import { recordManager } from "./fixtures/factory-home.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -144,21 +147,18 @@ function makeHarness(): Harness {
 		const stub = join(testBin, "bd");
 		writeFileSync(
 			stub,
-			`#!/bin/sh\n[ "$1" = "show" ] || exit 1\npython3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sys.argv[2]) or sys.exit(1); print(json.dumps([bead]))' '${fixturePath}' "$2"\n`,
+			`#!/bin/sh\n[ "$1" != "-C" ] || shift 2\n[ "$1" = "show" ] || exit 1\npython3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sys.argv[2]) or sys.exit(1); print(json.dumps([bead]))' '${fixturePath}' "$2"\n`,
 		);
 		chmodSync(stub, 0o755);
 
 		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
 	};
 
-	const runningPanes = (labels: Array<string>) => {
-		mkdirSync(testBin, { recursive: true });
-		const panes = labels.map((label, index) => ({ label, agent: "pi", pane_id: `w1:p${index + 1}`, workspace_id: "w1", tab_id: "w1:t1" }));
-		const stub = join(testBin, "herdr");
-		writeFileSync(stub, `#!/bin/sh\nif [ "$1 $2" = "pane list" ]; then printf '%s\\n' '${JSON.stringify({ result: { panes } })}'; fi\nexit 0\n`);
-		chmodSync(stub, 0o755);
+	/** The Managers running, as the Factory's own record names them. */
+	const runningPanes = (labels: Array<string>): Record<string, string> => {
+		for (const label of labels) {recordManager(home, label, { role: label.slice(0, 2), folder: dir, epic: label.startsWith("pm-") ? "" : "fac-1" });}
 
-		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
+		return {};
 	};
 
 	const managerPane = (epic: string, role?: "em" | "eo") => {
@@ -254,6 +254,7 @@ function epicIdentifiers(h: Harness): void {
 void test("a landed build Run's Notice names the Run, the Workflow, the Bead and the landing", () => {
 	const h = makeHarness();
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landed", "yes\n");
 
 	const result = h.run("factory-build");
 
@@ -265,6 +266,36 @@ void test("a landed build Run's Notice names the Run, the Workflow, the Bead and
 	assert.match(result.stdout, /merged pull request https:\/\/github\.com\/example\/factory\/pull\/7 into main/);
 });
 
+void test("a landed build Run whose approved spec review left notes says in its whole Notice how many notes there are and names the Bead holding them (fac-as77.47.2)", () => {
+	const h = makeHarness();
+	h.note("landing", "squashed onto main and pushed it\n");
+	h.note("landed", "yes\n");
+	h.note("spec-notes", "2\n");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 squashed onto main and pushed it; the spec review left 2 notes on Bead fac-1.",
+	);
+});
+
+void test("a landed build Run whose approved spec review left one note says so in its whole Notice with the singular (fac-as77.47.2)", () => {
+	const h = makeHarness();
+	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landed", "yes\n");
+	h.note("spec-notes", "1\n");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 merged pull request https://github.com/example/factory/pull/7 into main; the spec review left 1 note on Bead fac-1.",
+	);
+});
+
 void test("a held landing in the gated Workflow's Notice names what the gate decides", () => {
 	// bin/land --hold leaves `held` for the gate's question and a `landing` saying it holds
 	// the Run there; the Notice names that landing, as the gated Workflow's last node did.
@@ -272,23 +303,23 @@ void test("a held landing in the gated Workflow's Notice names what the gate dec
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 
-	const result = h.run("factory-build-gated");
+	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build-gated) for Bead fac-1 opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides.",
+		"Run run-123 (factory-build) for Bead fac-1 opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides.",
 	);
 
 	// When only the hold's own note is there, the Notice names what the gate held rather
 	// than claiming a node failed without saying what is waiting.
 	const heldOnly = makeHarness();
 	heldOnly.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
-	const heldOnlyResult = heldOnly.run("factory-build-gated");
+	const heldOnlyResult = heldOnly.run("factory-build");
 	assert.equal(heldOnlyResult.status, 0, heldOnlyResult.stderr);
 	assert.equal(
 		noticeText(heldOnly),
-		"Run run-123 (factory-build-gated) for Bead fac-1 held the pull request https://github.com/example/factory/pull/7 into main and did not land it; archon workflow get run-123 names the node that failed or the gate's answer.",
+		"Run run-123 (factory-build) for Bead fac-1 held the pull request https://github.com/example/factory/pull/7 into main and did not land it; archon workflow get run-123 names the node that failed or the gate's answer.",
 	);
 });
 
@@ -301,12 +332,12 @@ void test("a gated Run whose demo left no video says the demo failed and the Hum
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("demo-failed", "the demo node failed to record a video\n");
 
-	const result = h.run("factory-build-gated");
+	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build-gated) for Bead fac-1 ended because the demo node failed to record a video, so the Human gate did not open; archon workflow get run-123 names the demo's failure.",
+		"Run run-123 (factory-build) for Bead fac-1 ended because the demo node failed to record a video, so the Human gate did not open; archon workflow get run-123 names the demo's failure.",
 	);
 });
 
@@ -319,12 +350,12 @@ void test("a rejected gated Run's Notice says the gate rejected it, names the Hu
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const result = h.run("factory-build-gated");
+	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build-gated) for Bead fac-1 was rejected at the gate and did not land: The output format feels wrong.",
+		"Run run-123 (factory-build) for Bead fac-1 was rejected at the gate and did not land: The output format feels wrong.",
 	);
 });
 
@@ -337,12 +368,12 @@ void test("a rejected gated Run whose Human gave no reason still says it was rej
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "\n");
 
-	const result = h.run("factory-build-gated");
+	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build-gated) for Bead fac-1 was rejected at the gate and did not land.",
+		"Run run-123 (factory-build) for Bead fac-1 was rejected at the gate and did not land.",
 	);
 });
 
@@ -355,13 +386,14 @@ function runGatedUnderEpic(h: Harness, workflow: string, running: "both" | "mana
 	const ownerPane = h.managerPane("fac-1", "eo");
 	const emPane = h.managerPane("fac-1");
 
+	h.runningPanes(running === "both" ? [emPane, ownerPane] : [emPane]);
+
 	const result = h.run(workflow, {
 		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
 		...h.beads({
 			"fac-1": { id: "fac-1", issue_type: "epic" },
 			"fac-1.1": { id: "fac-1.1", issue_type: "task", parent: "fac-1" },
 		}),
-		...h.runningPanes(running === "both" ? [emPane, ownerPane] : [emPane]),
 	});
 
 	return { result, ownerPane, emPane };
@@ -377,12 +409,12 @@ void test("a rejected gated Run's Notice goes to its Epic's running Epic Owner a
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build-gated", "both");
+	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build", "both");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h, ownerPane),
-		"Run run-123 (factory-build-gated) for Bead fac-1.1 was rejected at the gate and did not land: The output format feels wrong.",
+		"Run run-123 (factory-build) for Bead fac-1.1 was rejected at the gate and did not land: The output format feels wrong.",
 	);
 	assert.equal(h.hasNotice(emPane), false, "the Epic Manager gets no copy of its rejected Run's Notice");
 });
@@ -394,13 +426,14 @@ void test("an approved gated Run's Notice goes to its Epic Manager even while it
 	// note is the ending the Notice reports.
 	const h = makeHarness();
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landed", "yes\n");
 
-	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build-gated", "both");
+	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build", "both");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h, emPane),
-		"Run run-123 (factory-build-gated) for Bead fac-1.1 merged pull request https://github.com/example/factory/pull/7 into main.",
+		"Run run-123 (factory-build) for Bead fac-1.1 merged pull request https://github.com/example/factory/pull/7 into main.",
 	);
 	assert.equal(h.hasNotice(ownerPane), false, "the Epic Owner gets no copy of an approved Run's Notice");
 });
@@ -415,12 +448,12 @@ void test("a rejected gated Run's Notice stays with its Epic Manager when no Epi
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build-gated", "manager");
+	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build", "manager");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h, emPane),
-		"Run run-123 (factory-build-gated) for Bead fac-1.1 was rejected at the gate and did not land: The output format feels wrong.",
+		"Run run-123 (factory-build) for Bead fac-1.1 was rejected at the gate and did not land: The output format feels wrong.",
 	);
 	assert.equal(h.hasNotice(ownerPane), false, "no Owner runs, so no Owner pane gets the Notice");
 });
@@ -477,12 +510,12 @@ void test("a standards review's withholding in the gated build names that review
 	const h = makeHarness();
 	h.note("withheld", "the standards review\n");
 
-	const result = h.run("factory-build-gated");
+	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build-gated) for Bead fac-1 ended at the standards review, which withheld approval; the findings are on Bead fac-1.",
+		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; the findings are on Bead fac-1.",
 	);
 });
 
@@ -498,11 +531,11 @@ void test("factory-build's standards-withheld node leaves bin/finish the standar
 });
 
 void test("the gated build's spec-withheld node leaves bin/finish the spec review's name", () => {
-	assert.equal(withheldNote("factory-build-gated", "spec-withheld"), "the spec review");
+	assert.equal(withheldNote("factory-build", "spec-withheld"), "the spec review");
 });
 
 void test("the gated build's standards-withheld node leaves bin/finish the standards review's name", () => {
-	assert.equal(withheldNote("factory-build-gated", "standards-withheld"), "the standards review");
+	assert.equal(withheldNote("factory-build", "standards-withheld"), "the standards review");
 });
 
 void test("a task that changed nothing says its answer is the task node's output", () => {
@@ -563,23 +596,15 @@ void test("a build whose work finished with failed checks ends without a landing
 	assert.match(result.stdout, /changed-files: the work changed no files/);
 });
 
-void test("a Run that left no notes ended without a landing, and the gated Workflow also names the gate's answer", () => {
-	const build = makeHarness();
-	const buildResult = build.run("factory-build");
-	assert.equal(buildResult.status, 0, buildResult.stderr);
-	assert.equal(
-		noticeText(build),
-		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed.",
-	);
+void test("a Run that left no notes ended without a landing, and one that asked for the Human's eyes may have ended on the answer", () => {
+	const plain = makeHarness();
+	assert.equal(plain.run("factory-build").status, 0);
+	assert.equal(noticeText(plain), "Run run-123 (factory-build) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed.");
 
-	// The gated Workflow's own Run can also end on the gate's answer, so its sentence says so.
 	const gated = makeHarness();
-	const gatedResult = gated.run("factory-build-gated");
-	assert.equal(gatedResult.status, 0, gatedResult.stderr);
-	assert.equal(
-		noticeText(gated),
-		"Run run-123 (factory-build-gated) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed or the gate's answer.",
-	);
+	gated.note("held", "the squash of its commits\n");
+	assert.equal(gated.run("factory-build").status, 0);
+	assert.equal(noticeText(gated), "Run run-123 (factory-build) for Bead fac-1 held the squash of its commits and did not land it; archon workflow get run-123 names the node that failed or the gate's answer.");
 });
 
 void test("a research Run's Notice names the findings file its answer opens", () => {
@@ -619,6 +644,7 @@ void test("a landed build's Notice names the direct removal and cites the landin
 	const h = makeHarness();
 	h.branch("factory-build-1795000000020");
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landed", "yes\n");
 
 	const result = h.run("factory-build");
 
@@ -662,7 +688,7 @@ void test("a held pull request's Notice names no force removal and claims no pro
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 
-	const result = h.run("factory-build-gated");
+	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
@@ -694,6 +720,7 @@ void test("a squashed landing's Notice names the direct removal and cites the la
 	const h = makeHarness();
 	h.branch("factory-build-1795000000033");
 	h.note("landing", "squashed onto main and pushed it\n");
+	h.note("landed", "yes\n");
 
 	const result = h.run("factory-build");
 
@@ -721,6 +748,7 @@ void test("an epic review's landed Notice names the direct removal and cites the
 		"landing",
 		"landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree at /somewhere/epics/repo/fac-1.\n",
 	);
+	h.note("landed", "yes\n");
 
 	const result = h.run("factory-epic-review");
 
@@ -744,6 +772,7 @@ void test("an epic review's landed Notice carries the steps factory land left, f
 		"landing",
 		"landed fac-1 on develop (squashed onto develop and pushed it), left the Epic Bead fac-1 open, and removed its worktree at /somewhere/epics/repo/fac-1, but marking fac-1's epic review approval used failed and closing the Epic Bead fac-1 failed, so those steps are left for the Manager that started the review.\n",
 	);
+	h.note("landed", "yes\n");
 
 	const result = h.run("factory-epic-review");
 
@@ -752,6 +781,27 @@ void test("an epic review's landed Notice carries the steps factory land left, f
 		noticeText(h),
 		"Run run-123 (factory-epic-review) for Bead fac-1 landed fac-1 on develop (squashed onto develop and pushed it), left the Epic Bead fac-1 open, and removed its worktree at /somewhere/epics/repo/fac-1, but marking fac-1's epic review approval used failed and closing the Epic Bead fac-1 failed, so those steps are left for the Manager that started the review. " +
 			"When you no longer need it, remove its worktree: archon complete --force factory-epic-review-1795000000041. " +
+			"The landing above proves its content is in its destination.",
+	);
+});
+
+void test("a landed epic review whose approved spec review left notes says in its whole Notice how many notes there are and names the Epic holding them (fac-as77.47.4)", () => {
+	const h = makeHarness();
+	h.branch("factory-epic-review-1795000000061");
+	h.note(
+		"landing",
+		"landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree at /somewhere/epics/repo/fac-1.\n",
+	);
+	h.note("landed", "yes\n");
+	h.note("spec-notes", "2\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree at /somewhere/epics/repo/fac-1; the spec review left 2 notes on Bead fac-1. " +
+			"When you no longer need it, remove its worktree: archon complete --force factory-epic-review-1795000000061. " +
 			"The landing above proves its content is in its destination.",
 	);
 });
@@ -766,6 +816,7 @@ void test("a landed epic review started from an Epic Owner pane that no longer r
 	const ownerPane = h.managerPane("fac-1", "eo");
 	const pmPane = h.projectManagerPane();
 	h.note("landing", "landed fac-1 on develop (squashed onto develop and pushed it), but the merged branch is left on origin.\n");
+	h.note("landed", "yes\n");
 
 	const result = h.run("factory-epic-review", {
 		ARGUMENTS: `${ownerPane} \u00b7 fac-1`,
@@ -785,6 +836,7 @@ void test("a landed epic review whose Epic Owner pane still runs because closing
 	const ownerPane = h.managerPane("fac-1", "eo");
 	const pmPane = h.projectManagerPane();
 	h.note("landing", "landed fac-1 on develop (squashed onto develop and pushed it), but closing the Epic's tab failed.\n");
+	h.note("landed", "yes\n");
 
 	const result = h.run("factory-epic-review", {
 		ARGUMENTS: `${ownerPane} \u00b7 fac-1`,
@@ -795,6 +847,44 @@ void test("a landed epic review whose Epic Owner pane still runs because closing
 	assert.match(noticeText(h, pmPane), /^Run run-123 \(factory-epic-review\) for Bead fac-1 landed fac-1 on develop .* closing the Epic's tab failed\./);
 	assert.equal(h.hasNotice(ownerPane), false, "the Owner's pane, still running, gets no copy of a Notice its Project Manager finishes");
 });
+
+const resolverEndings: Array<{ ending: string; notes: Record<string, string>; says: RegExp; landed?: boolean }> = [
+	{ ending: "failed", notes: {}, says: /^Run run-123 \(factory-resolver\) for Bead fac-1 ended without a landing;/ },
+	{
+		ending: "asked the person",
+		notes: { "resolver-ending": "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were\n" },
+		says: /^Run run-123 \(factory-resolver\) for Bead fac-1 put one decision Ask on Bead fac-1 and landed nothing/,
+	},
+	{
+		ending: "landed", landed: true,
+		notes: { landing: "landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree.\n", landed: "yes\n" },
+		says: /^Run run-123 \(factory-resolver\) for Bead fac-1 landed fac-1 on develop/,
+	},
+];
+
+for (const { ending, notes, says, landed } of resolverEndings) {
+	void test(`a resolver that ${ending} is heard of by ${landed ? "the Project Manager, because the landing closed its Owner's tab" : "the Epic's Owner, who lands the Epic, or by the Project Manager where none runs"}`, () => {
+		for (const ownerRuns of [true, false]) {
+			const h = makeHarness();
+			h.branch("factory-resolver-1795000000045");
+
+			for (const [name, text] of Object.entries(notes)) {h.note(name, text);}
+
+			const [starter, owner, projectManager] = [h.managerPane("fac-1"), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
+
+			const result = h.run("factory-resolver", {
+				ARGUMENTS: `${starter} \u00b7 fac-1`,
+				...h.beads({ "fac-1": { id: "fac-1", issue_type: "epic" } }),
+				...h.runningPanes(ownerRuns ? [projectManager, starter, owner] : [projectManager, starter]),
+			});
+
+			assert.equal(result.status, 0, result.stderr);
+			const hears = ownerRuns && !landed ? owner : projectManager;
+			assert.match(noticeText(h, hears), says);
+			assert.deepEqual([starter, owner, projectManager].filter((pane) => h.hasNotice(pane)), [hears]);
+		}
+	});
+}
 
 void test("a withheld epic review whose Epic Owner pane still runs leaves its Notice for that Owner", () => {
 	// A withheld review ends before any landing, so its Owner's tab is open and the
@@ -906,16 +996,16 @@ void test("a rejected Run's Notice names the bare removal, because its held pull
 	// --force would delete the remote branch and close that pull request, so the
 	// Notice gives the bare command and says what a refusal means.
 	const h = makeHarness();
-	h.branch("factory-build-gated-1795000000024");
+	h.branch("factory-build-1795000000024");
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const result = h.run("factory-build-gated");
+	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
-	assertBareRemoval(line, "factory-build-gated-1795000000024");
+	assertBareRemoval(line, "factory-build-1795000000024");
 });
 
 void test("a demo-failed Run's Notice names the bare removal, because its held work never landed", () => {
@@ -923,16 +1013,16 @@ void test("a demo-failed Run's Notice names the bare removal, because its held w
 	// never happened and its commits are still only on the branch. The Notice gives
 	// the bare command and the refusal sentence, never the forced one.
 	const h = makeHarness();
-	h.branch("factory-build-gated-1795000000025");
+	h.branch("factory-build-1795000000025");
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("demo-failed", "the demo node failed to record a video\n");
 
-	const result = h.run("factory-build-gated");
+	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
-	assertBareRemoval(line, "factory-build-gated-1795000000025");
+	assertBareRemoval(line, "factory-build-1795000000025");
 });
 
 void test("a failed Run that ended without a landing names the bare removal, because its commits may be only on its branch", () => {
@@ -1003,6 +1093,7 @@ void test("a landed epic review with nothing unpushed says its worktree goes wit
 	const h = makeHarness();
 	h.branchAtPushedHead("factory-epic-review-1795000000055");
 	h.note("landing", "landed fac-1 on develop (squashed onto develop and pushed it)\n");
+	h.note("landed", "yes\n");
 
 	const result = h.run("factory-epic-review");
 
@@ -1180,6 +1271,21 @@ void test("a clean approved review-only epic review says its worktree goes with 
 	assert.doesNotMatch(line, /archon complete/);
 });
 
+void test("a review-only approved epic review whose spec review left one note says so in its whole Notice with the singular, and names the Epic (fac-as77.47.4)", () => {
+	const h = makeHarness();
+	h.note("review-only", "the Profile protects repo's review-base in PROTECTED_TARGETS\n");
+	h.note("spec-notes", "1\n");
+	epicIdentifiers(h);
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the spec review left 1 note on Bead fac-1.",
+	);
+});
+
 // The transcript lines bin/finish reads, shaped as Archon writes them: a node's start
 // and its exec output name the step, and a resume is its own event (fac-as77.69.1).
 const workflowStarted = '{"type":"workflow_start","workflow_id":"run-123"}';
@@ -1235,12 +1341,12 @@ void test("a gated Run the Human approved is not reported as a resumed pass when
 	// answer sets no cutoff, as a Manager's resume does in the stale-note tests below.
 	h.ageNote("held", new Date(Date.now() - 120_000));
 
-	const result = h.run("factory-build-gated", { ...h.archonLogs([workflowStarted, gateSuspended, workflowResumedAt(new Date(Date.now() - 60_000)), finishStarted]), ...h.outcomes("land") });
+	const result = h.run("factory-build", { ...h.archonLogs([workflowStarted, gateSuspended, workflowResumedAt(new Date(Date.now() - 60_000)), finishStarted]), ...h.outcomes("land") });
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build-gated) for Bead fac-1 held the pull request https://github.com/example/factory/pull/7 into main and did not land it; archon workflow get run-123 names the node that failed or the gate's answer.",
+		"Run run-123 (factory-build) for Bead fac-1 held the pull request https://github.com/example/factory/pull/7 into main and did not land it; archon workflow get run-123 names the node that failed or the gate's answer.",
 	);
 });
 
@@ -1251,16 +1357,16 @@ void test("a resumed gated pass that fails at land names land and says it failed
 	// instead of sending the Manager to the gate's answer (fac-as77.69.1).
 	const h = makeHarness();
 
-	const first = h.run("factory-build-gated");
+	const first = h.run("factory-build");
 	assert.equal(first.status, 0, first.stderr);
 
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
-	const resumed = h.run("factory-build-gated", { ...h.archonLogs(managerResumedTranscript), ...h.outcomes("land") });
+	const resumed = h.run("factory-build", { ...h.archonLogs(managerResumedTranscript), ...h.outcomes("land") });
 	assert.equal(resumed.status, 0, resumed.stderr);
 
 	assert.deepEqual(noticeLines(h), [
-		"Run run-123 (factory-build-gated) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed or the gate's answer.",
-		"Run run-123 (factory-build-gated) for Bead fac-1 held the pull request https://github.com/example/factory/pull/7 into main and did not land it; the land node failed on the resumed pass.",
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed.",
+		"Run run-123 (factory-build) for Bead fac-1 held the pull request https://github.com/example/factory/pull/7 into main and did not land it; the land node failed on the resumed pass.",
 	]);
 });
 
@@ -1311,19 +1417,19 @@ void test("a resumed pass whose demo left no video names ask-human and says it f
 	// (fac-as77.69.1).
 	const h = makeHarness();
 
-	const first = h.run("factory-build-gated");
+	const first = h.run("factory-build");
 	assert.equal(first.status, 0, first.stderr);
 
 	const resumedAt = new Date(Date.now() - 60_000);
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("demo-failed", "the demo node failed to record a video\n");
-	const resumed = h.run("factory-build-gated", { ...h.archonLogs(managerResumedTranscriptAt(resumedAt)), ...h.outcomes("ask-human") });
+	const resumed = h.run("factory-build", { ...h.archonLogs(managerResumedTranscriptAt(resumedAt)), ...h.outcomes("ask-human") });
 	assert.equal(resumed.status, 0, resumed.stderr);
 
 	assert.deepEqual(noticeLines(h), [
-		"Run run-123 (factory-build-gated) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed or the gate's answer.",
-		"Run run-123 (factory-build-gated) for Bead fac-1 ended because the demo node failed to record a video, so the Human gate did not open; the ask-human node failed on the resumed pass.",
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed.",
+		"Run run-123 (factory-build) for Bead fac-1 ended because the demo node failed to record a video, so the Human gate did not open; the ask-human node failed on the resumed pass.",
 	]);
 });
 
@@ -1411,6 +1517,7 @@ void test("a resumed pass that lands sends exactly one Notice for that ending", 
 	assert.equal(first.status, 0, first.stderr);
 
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landed", "yes\n");
 	const resumed = h.run("factory-build", { ...h.archonLogs(managerResumedTranscript), ...h.outcomes(null) });
 	assert.equal(resumed.status, 0, resumed.stderr);
 
@@ -1446,7 +1553,7 @@ void test("a Run resumed twice, failing each time, sends one Notice per ending n
 });
 
 /** Every core Workflow that sends a Notice; factory-register sends none and has no finish node. */
-const workflowsSendingNotice = ["factory-build", "factory-build-gated", "factory-epic-review", "factory-research", "factory-task"];
+const workflowsSendingNotice = ["factory-build", "factory-epic-review", "factory-research", "factory-resolver", "factory-task"];
 
 /** A temporary Archon home: links to this Mac's Archon binary and provider plugins, and an empty Workflow library. */
 function makeArchonHome(prefix: string) {
@@ -1462,13 +1569,14 @@ function makeArchonHome(prefix: string) {
 /**
  * The environment for an Archon command in a temporary home, as
  * tests/install-workflows.test.ts runs its own: this Run's Factory settings
- * (LIBRARY, FACTORY_PM_BRANCH) name the live Mac's library and branch, never the
- * temporary home's, so they are struck here; a live run also gets its own HOME.
+ * (LIBRARY and the Manager launch variables) name the live Mac's library, epic
+ * and branch, never the temporary home's, so they are struck here; a live run
+ * also gets its own HOME.
  */
 function archonHomeEnv(home: string, live: boolean): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env, ARCHON_HOME: home, ARCHON_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", PI_SKIP_VERSION_CHECK: "1" };
 	delete env.LIBRARY;
-	delete env.FACTORY_PM_BRANCH;
+	stripManagerLaunchEnv(env);
 	delete env.DEFAULT_AI_ASSISTANT;
 
 	if (live) {env.HOME = join(home, "home");}
@@ -1628,6 +1736,7 @@ void test("a Run's Notice reaches a pane whose Manager has not started yet", () 
 	// running pane yet: the Manager's next session delivers what landed (fac-mre8.26).
 	const h = makeHarness();
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landed", "yes\n");
 
 	const result = h.run("factory-build");
 

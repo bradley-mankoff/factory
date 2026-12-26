@@ -12,19 +12,25 @@ under a name made from `label` — `checks-output` for a build's `checks`, `rech
 for its `recheck`, `squash-check-output` for a landing's `squash check` — so a failing
 test the check printed early, long before those last forty lines, is still on record
 for the reviews and the Managers to read without running the check again
-(fac-as77.67.1). `label` also names the check in plain words in the helper's own
-lines — `recheck`, a build's `checks`, a landing's `squash check` — and the helper adds
-the Run from the environment and the project from the repository it runs in, so a line
+(fac-as77.67.1). When the check does not pass and this helper was not itself
+stopped, one line saying how the check command ended — its exit status, or the
+signal that ended it named, with a status above 128 as the number and the signal
+it usually stands for — ends the saved output and is printed the same, still
+before the line naming the saved file (fac-as77.139.12). `label` also names the
+check in plain words in the helper's own lines — `recheck`, a build's `checks`, a
+landing's `squash check` — and the helper adds the Run from the environment and the project from the repository it runs in, so a line
 in a log says whose check it was.
 
 At most the number of full checks named by the Profile's FULL_CHECKS line run at the
 same moment on the Mac, across every project: the slots live in one folder under the
-Factory root, `~/.local/share/factory/check-slots`, whoever runs the check. The Profile
-is a shell file, so this helper reads it the way a shell script does, by sourcing it in
-`sh` and taking the value that leaves; a Profile that names no number gets two, the
-default the study behind this helper chose, and one that names a number no check can
-use — words, or fewer than one — says so on its stderr and gets two as well,
-rather than waiting forever on slots that can never free. A check that finds no free
+Factory root, `~/.local/share/factory/check-slots`, whoever runs the check. FULL_CHECKS
+is read through the settings module beside this helper (bin/factory-settings), as a
+shell sourcing the Profile would leave it; a Profile that names no number gets two,
+the default the study behind this helper chose, and one that names a number no check
+can use — words, or fewer than one — says so on its stderr, with what the file holds,
+what is allowed and the value in use, and gets the last good value the module noted
+or two when none was ever noted, rather than waiting forever on slots that can never
+free (fac-as77.145.2). A check that finds no free
 slot waits, printing that it is waiting, for which Run and project it is, and which
 checks hold the slots. When the check ends, the helper prints — and, when the Run names
 its artifacts folder, appends one line there — the time the check waited for its slot
@@ -72,6 +78,35 @@ with, and its last line always begins `full-check: stopped`; that line, not a ra
 exit codes, is the sign a caller reads, because a check killed by a signal exits with the
 same 128-plus-signal numbers a stopped helper does.
 
+The check this helper runs starts under the utility clamp, through
+`/usr/sbin/taskpolicy -c utility`, so it gives way to the person's own work
+once herdr itself runs Interactive (fac-as77.139.16): a clamp does not add up,
+so a nested start needs no check of the level it already runs at, and the
+helper itself stays at the priority it was started with. Where taskpolicy is
+missing or cannot be started, the check runs plain: a clamp that cannot be
+set never stops a check. `FACTORY_TASKPOLICY` names another taskpolicy
+program and exists only for tests, which hand the helper a stand-in there. The helper
+marks the check's environment with `FACTORY_FULL_CHECK_HELD=1`, so a check that is
+itself `scripts/check` knows this helper already holds its slot and goes straight
+on, rather than taking a second slot or waiting for itself.
+
+A check started by hand — `scripts/check` started directly sets
+`FACTORY_FULL_CHECK_BY_HAND=1` when it runs itself through this helper — writes
+nothing into an artifacts folder its environment names: no saved output, event,
+timings line or pass record a Run's own steps could mistake for theirs. It shows
+the check's whole output as it arrives instead of the last forty lines, and still
+waits, saying it is waiting for a slot, like any other check.
+
+A reader that closes this helper's standard output early — `scripts/check | head -1`
+— never ends it in an error, for any start: every line the helper prints itself
+goes through the one place that silences a closed stream, the check runs to its
+end, its exit status passes through, and its timings summary is still written
+(fac-as77.139.15). A start whose standard output or error is already closed —
+`scripts/check >&-` — is settled before any file is opened: the helper opens the
+null device on the closed stream and gives Python a stream for it, so every later
+write works, the check is drained to its end rather than left writing to a pipe
+nobody reads while holding its slot, and its exit status still passes through.
+
 Scoped checks never come here: a build Run's checks node runs its `check_command`
 directly and saves its whole output beside this helper's file itself, so only a
 project's full check takes a slot.
@@ -83,6 +118,7 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -90,65 +126,193 @@ import threading
 import time
 from pathlib import Path
 
+from factory_core import settings
+
 DEFAULT_SLOTS = 2
 POLL_SECONDS = 0.25
+HELD_ENV = "FACTORY_FULL_CHECK_HELD"
+TASKPOLICY_ENV = "FACTORY_TASKPOLICY"
+BY_HAND_ENV = "FACTORY_FULL_CHECK_BY_HAND"
 
 
-def slot_count(home):
-    """The full checks this Mac allows at once: the Profile's FULL_CHECKS, else two.
+def _open_null_device_on_closed_streams():
+    """Open the null device on a standard stream closed at the start, before any file.
 
-    The Profile is a plain shell file of KEY=value lines, so it is read by sourcing it
-    in `sh` — the way bin/land sources it — and taking the FULL_CHECKS that leaves:
-    a quoted value, or one named through another of the Profile's own lines, counts
-    exactly as it would for a shell script. A missing Profile, or one naming no
-    FULL_CHECKS, gets the default two in silence, as a Profile written before the key
-    existed must. A value that names no positive whole number is said plainly on
-    stderr and gets the default too: zero slots would wait forever, and words would
-    wait on a guess nobody was told about. A reading that leaves no value to take
-    at all — the shell could not source the file, or the file ended the shell before
-    the value could be printed — is said plainly in those terms instead of silently
-    using two.
+    A helper started with its standard output or error already closed —
+    `scripts/check >&-` — begins with no Python stream for it at all (`sys.stdout`
+    or `sys.stderr` is None), so the first write the helper pumps there ends its
+    pump thread in an AttributeError and nobody drains the check's pipe: the check
+    blocks or dies against a full pipe while this helper holds its slot. Settling
+    it here, in main before any file is opened, means every later print, write and
+    flush finds a stream that accepts what it offers, with no other special case:
+    the closed descriptor is opened onto the null device — occupying the descriptor
+    so no later open reuses it for a slot or output file — and Python is given that
+    stream. A stream already open is left exactly as it stands (fac-as77.139.15).
     """
-    profile = home / ".config" / "factory" / "profile"
-    if not profile.is_file():
-        return DEFAULT_SLOTS
+    for fd, name in ((1, "stdout"), (2, "stderr")):
+        try:
+            os.fstat(fd)
+        except OSError:
+            pass
+        else:
+            continue
+        try:
+            stream = open(os.devnull, "w")
+        except OSError:
+            continue
+        if stream.fileno() != fd:
+            try:
+                os.dup2(stream.fileno(), fd)
+            except OSError:
+                stream.close()
+                continue
+        setattr(sys, name, stream)
+
+
+def _silence(stream):
+    """Point one of this process's streams at the null device, so nothing writes to it again.
+
+    Called the first time a write to that stream meets a reader that has closed:
+    afterwards every print goes nowhere without error, and Python's flush at exit
+    finds a stream that accepts what it offers, instead of ending the helper in a
+    BrokenPipeError traceback or an 'Exception ignored' at exit. The check and its
+    exit status are unaffected — only this helper's own lines stop (fac-as77.139.15).
+    """
     try:
-        sourced = subprocess.run(
-            ["/bin/sh", "-c", 'unset FULL_CHECKS; . "$1"; printf "\\n__FULL_CHECKS__=%s\\n" "${FULL_CHECKS-}"', "sh", str(profile)],
-            capture_output=True, text=True, timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        sourced = None
-    # No marker line at all means the reading left no FULL_CHECKS to take: the shell
-    # failed or was ended by the file itself. An empty value after the marker is a
-    # Profile naming none, which keeps the silent default above.
-    value = None
-    if sourced is not None and sourced.returncode == 0:
-        for line in sourced.stdout.splitlines():
-            if line.startswith("__FULL_CHECKS__="):
-                value = line[len("__FULL_CHECKS__="):]
-    if value is None:
-        print(
-            f"full-check: the Profile at {profile} could not be read as a shell file, "
-            f"so {DEFAULT_SLOTS} full checks run at once",
-            file=sys.stderr, flush=True,
-        )
-        return DEFAULT_SLOTS
-    text = value.strip()
-    if not text:
-        return DEFAULT_SLOTS
-    # Only an optional plus and plain digits name a number a shell script could use:
-    # int() alone would also read 1_0 as ten, which no shell arithmetic accepts.
-    digits = text[1:] if text.startswith("+") else text
-    count = int(digits, 10) if digits.isascii() and digits.isdigit() else 0
-    if count <= 0:
-        print(
-            f"full-check: the Profile at {profile} names FULL_CHECKS='{value.strip()}', "
-            f"which is not a positive whole number, so {DEFAULT_SLOTS} full checks run at once",
-            file=sys.stderr, flush=True,
-        )
-        return DEFAULT_SLOTS
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, fd)
+        finally:
+            os.close(devnull)
+    except OSError:
+        pass
+
+
+def say(message=""):
+    """Print one line on stdout, going nowhere quietly once a reader has closed it.
+
+    Every line this helper prints itself goes through here or say_err, for every
+    start and not only a by-hand one, so a stdout that closes early — a reader
+    taking the first line, as `| head -1` does — never ends the helper in an
+    error, never stops the check short of its end, and never changes the status
+    the check passed through (fac-as77.139.15).
+    """
+    try:
+        print(message, flush=True)
+    except OSError:
+        _silence(sys.stdout)
+
+
+def say_err(message=""):
+    """Print one line on stderr, going nowhere quietly once a reader has closed it."""
+    try:
+        print(message, file=sys.stderr, flush=True)
+    except OSError:
+        _silence(sys.stderr)
+
+
+def write_stdout(data):
+    """Write the check's own output bytes on stdout, silencing it once a reader closes."""
+    try:
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    except OSError:
+        _silence(sys.stdout)
+
+
+
+
+
+def slot_count():
+    """The full checks this Mac allows at once: the Profile's FULL_CHECKS. A mistyped one is said on
+    stderr and the last good one counts."""
+    value, warning = settings.get_with_warning("FULL_CHECKS")
+    count = min(int(value.lstrip("+")[-18:]), 10**9)
+    if warning:
+        say_err(f"full-check: {warning}; so {count} {'full check runs' if count == 1 else 'full checks run'} at once")
     return count
+
+
+def taskpolicy_program():
+    """The taskpolicy program a check starts under, or None where there is none.
+
+    `FACTORY_TASKPOLICY` names the program a test hands the helper as a stand-in;
+    where it names none, `/usr/sbin/taskpolicy` is the program, and where that is
+    not executable one found on PATH stands in for it. A program that is named
+    but cannot be executed is no program: the check runs plain rather than not
+    at all (fac-as77.139.16).
+    """
+    named = os.environ.get(TASKPOLICY_ENV, "")
+    if named:
+        return named if os.access(named, os.X_OK) else None
+    standard = "/usr/sbin/taskpolicy"
+    if os.access(standard, os.X_OK):
+        return standard
+    return shutil.which("taskpolicy")
+
+
+def command_under_utility_clamp(command):
+    """`command` prefixed so it runs under `taskpolicy -c utility`, or plain without one.
+
+    A clamp does not add up, so a nested start needs no check of the level it
+    already runs at: starting an already clamped command under `-c utility`
+    again leaves it clamped at utility, where it was. Best effort throughout:
+    where no taskpolicy stands to ask, the command runs plain, because a clamp
+    that cannot be set never stops a check (fac-as77.139.16). `taskpolicy`
+    execs the command in its own place, so the pid this helper waits on and
+    signals is the command's pid, and this helper itself stays at the priority
+    it was started with.
+    """
+    program = taskpolicy_program()
+    if program is None:
+        return command
+    return [program, "-c", "utility", *command]
+
+
+def popen_under_utility_clamp(command, **options):
+    """`command` started under the utility clamp, plain where taskpolicy cannot be started.
+
+    A clamped start that cannot be started fails before the command runs, so
+    it is started again plain. Where there was no clamp to ask, the failure is
+    the command's own and stands (fac-as77.139.16).
+    """
+    clamped = command_under_utility_clamp(command)
+    try:
+        return subprocess.Popen(clamped, **options)
+    except OSError:
+        if clamped == command:
+            raise
+        return subprocess.Popen(command, **options)
+
+
+def install_dependencies():
+    """Gives a fresh worktree of a Node project its locked dependencies.
+
+    Such a worktree has the lockfile and no node_modules, and its check would fail on a missing
+    linter instead of judging the work (fac-as77.115). They come from the project's one shared
+    install (bin/shared-deps), or from npm ci where sharing does not fit. A project with no root
+    lockfile, or with its dependencies standing, is left alone. Where installing fails the check
+    still runs, and what it cannot find says why.
+    """
+    if not os.path.isfile("package-lock.json") or os.path.lexists("node_modules"):
+        return
+    began, said = time.monotonic(), ""
+    for command in ([str(Path(__file__).resolve().parent / "shared-deps"), "."], ["npm", "ci"]):
+        try:
+            done = subprocess.run(command_under_utility_clamp(command), capture_output=True, text=True, errors="replace")
+        except OSError as error:
+            said = str(error)
+            continue
+        said = (done.stdout + done.stderr).strip()
+        if os.path.lexists("node_modules"):
+            say(f"full-check: installed the project's locked dependencies in {time.monotonic() - began:.0f} seconds")
+            return
+    if said:
+        say(f"full-check: the project's locked dependencies could not be installed: {said.splitlines()[-1]}")
 
 
 def head_tree_if_clean():
@@ -204,6 +368,33 @@ def describe_check(label, project):
     return description
 
 
+def signal_name(signum):
+    """The name of signal number `signum`, such as SIGTERM, or None when it names no signal."""
+    try:
+        return signal.Signals(signum).name
+    except ValueError:
+        return None
+
+
+def check_ending(status):
+    """How a check command that did not pass ended, in one line, or None for a pass.
+
+    A status Python took from a signalled child is the signal's negative; a shell
+    caller reads that ending as 128 plus the signal, so the line names both. A
+    positive status above 128 is named as the number with the signal it usually
+    stands for, since a shell that saw its own child killed exits that way too.
+    """
+    if status == 0:
+        return None
+    if status < 0:
+        signum = -status
+        name = signal_name(signum) or f"signal {signum}"
+        return f"full-check: the check command was killed by {name} (status {128 + signum})"
+    exited = f"full-check: the check command exited with status {status}"
+    name = signal_name(status - 128) if status > 128 else None
+    return f"{exited}, which usually stands for {name}" if name else exited
+
+
 def utc_now():
     """The current time as ISO 8601 in UTC, the form every time in a full-check event takes."""
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -234,31 +425,44 @@ def holder_path(slots_dir, slot):
     return slots_dir / f"slot-{slot}.who"
 
 
-def free_slot(handles):
-    """The first slot, numbered from one, whose lock this process can take now, or None.
+def take_a_slot(slots_dir, count):
+    """The first free slot as (its number, its open file), or (None, None) when none may be taken.
 
-    Locking is attempted without blocking, in slot order, so a free slot is taken at
-    once and a held one is left to its holder.
+    Every slot this Mac has ever used is looked at, not only the first `count`, so after the limit
+    is lowered a check in a higher slot still counts against it. The file stays open while the check
+    runs: the lock on it is the slot. Two checks that look at the same moment can each see the
+    other's look as a held slot; both then look again a moment later, and none is given twice.
     """
-    for slot, handle in enumerate(handles, start=1):
+    known = [int(path.stem[len("slot-"):]) for path in slots_dir.glob("slot-*.lock") if path.stem[len("slot-"):].isdigit()]
+    free, held = [], 0
+    for number in range(1, max([count, *known]) + 1):
+        handle = open(lock_path(slots_dir, number), "a+")
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            free.append((number, handle))
         except OSError:
-            continue
-        return slot
-    return None
+            handle.close()
+            held += 1
+    taken = free[0] if free and held < count else (None, None)
+    for one in free:
+        if one[1] is not taken[1]:
+            one[1].close()
+    return taken
 
 
 def main(argv):
+    # Before any file is opened: a stream closed at the start gets the null device
+    # and a Python stream for it, so nothing below meets a missing stream.
+    _open_null_device_on_closed_streams()
     if len(argv) != 3:
-        print("usage: full-check <label> <command>", file=sys.stderr)
+        say_err("usage: full-check <label> <command>")
         return 2
     label, command = argv[1], argv[2]
 
     home = Path(os.environ.get("HOME") or str(Path.home()))
     slots_dir = home / ".local" / "share" / "factory" / "check-slots"
     slots_dir.mkdir(parents=True, exist_ok=True)
-    count = slot_count(home)
+    count = slot_count()
     # The project is read once here: it names this check in its waiting line and its
     # slot-holder record, in the summary line it writes when the check ends, and again
     # in its events, so one reading serves every naming.
@@ -269,7 +473,11 @@ def main(argv):
     # rather than guessed from the label, which a landing's squash check would
     # misname), the Run is WORKFLOW_ID, and the project is the reading above, named
     # only for a Run, the only case that writes events (fac-as77.73.1).
-    artifacts = os.environ.get("ARTIFACTS_DIR", "")
+    # A check started by hand writes nothing into the artifacts folder its
+    # environment names, so a Run's own steps cannot mistake its output, events
+    # or pass record for theirs; it is shown whole instead (see the header).
+    by_hand = bool(os.environ.get(BY_HAND_ENV))
+    artifacts = "" if by_hand else os.environ.get("ARTIFACTS_DIR", "")
     base_event = {
         "node": os.environ.get("FULL_CHECK_NODE", ""),
         "label": label,
@@ -318,11 +526,10 @@ def main(argv):
         except OSError:
             output_file = None
 
-    # One open file per slot, held open until this helper exits, so the flock on it is
+    # The slot's file stays open in slot_file until this helper exits, so the lock on it is
     # held for the check's whole run and freed when this process dies.
-    handles = [open(lock_path(slots_dir, slot), "a+") for slot in range(1, count + 1)]
     started_waiting = time.monotonic()
-    held_slot = free_slot(handles)
+    held_slot, slot_file = take_a_slot(slots_dir, count)
     waiting_announced = False
     wait_began = None
     wait_ended = None
@@ -339,15 +546,13 @@ def main(argv):
                 except OSError:
                     holder = ""
                 holders.append(holder or "another check")
-            print(
-                f"full-check: waiting for a free slot: {description}; held by {'; '.join(holders)}",
-                file=sys.stderr, flush=True,
-            )
+            say_err(f"full-check: waiting for a free slot: {description}; held by {'; '.join(holders)}")
             waiting_announced = True
         time.sleep(POLL_SECONDS)
         if received_signal is not None:
             break
-        held_slot = free_slot(handles)
+        # The limit is read again, so a changed one counts at once for a check that waits.
+        held_slot, slot_file = take_a_slot(slots_dir, slot_count())
     waited = time.monotonic() - started_waiting
     if waiting_announced:
         wait_ended = utc_now()
@@ -364,7 +569,7 @@ def main(argv):
         summary = f"full-check: {description} waited {waited:.1f}s, ran {seconds_ran:.1f}s"
         if result == "stopped":
             summary += ", stopped"
-        print(summary, file=sys.stderr, flush=True)
+        say_err(summary)
         if artifacts:
             try:
                 with open(Path(artifacts) / "full-check-timings", "a") as note:
@@ -401,9 +606,9 @@ def main(argv):
             else "full-check: stopped before the check started"
         )
         if output_path is not None:
-            print(f"{stopped_line}; the whole output is saved at {output_path}", flush=True)
+            say(f"{stopped_line}; the whole output is saved at {output_path}")
         else:
-            print(stopped_line, flush=True)
+            say(stopped_line)
         return 128 + received_signal
 
     # Say who holds this slot, for the next check that waits behind it. Best effort: a
@@ -413,6 +618,8 @@ def main(argv):
     except OSError:
         pass
 
+    install_dependencies()
+
     # The tree this check will pass or fail is the tree standing when it starts, taken
     # before it runs so nothing the check itself does can change what its pass records.
     # A folder that already differs from HEAD records nothing, for the reason above.
@@ -421,18 +628,34 @@ def main(argv):
     # The check's two streams merge into one pipe, pumped on a thread into the saved
     # file as it arrives and into the last forty lines kept for the caller, so the
     # order the check printed in stands in the file and no line of it is the helper's
-    # to reorder. The caller is not shown the output as it runs: every caller is a
-    # Workflow node or bin/land capturing it whole to show its end, so the full output
-    # reaches it at the check's end either way. The pump stops shortly after the check
-    # ends even if something the check started still holds the pipe open, rather than
+    # to reorder. A check run for a step is not shown its output as it runs: every
+    # such caller is a Workflow node or bin/land capturing it whole to show its
+    # end, so the full output reaches it at the check's end either way; a check
+    # started by hand is shown whole as it arrives instead (see the header). The
+    # pump stops shortly after the check ends even if something the check started still holds the pipe open, rather than
     # holding the slot past the check it slots (fac-as77.67.1).
     last_lines = collections.deque(maxlen=40)
     leftover = bytearray()
     child_done = threading.Event()
 
+    # The check runs under the utility clamp through taskpolicy, and in an
+    # environment marked with the held slot it runs under, so a scripts/check
+    # run here goes straight on instead of taking a second slot. The by-hand
+    # mark itself is not passed on: only this helper is by hand, and the
+    # check's own children are a Run's again. The taskpolicy a test named is
+    # this helper's own and is not passed on either.
+    child_env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in (BY_HAND_ENV, TASKPOLICY_ENV)
+    }
+    child_env[HELD_ENV] = "1"
     began_running = time.monotonic()
-    child = subprocess.Popen(
-        ["/bin/sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    child = popen_under_utility_clamp(
+        ["/bin/sh", "-c", command],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=child_env,
     )
     # A signal that landed between the check above and this start found no child to
     # forward to; it is forwarded now, so the check is stopped rather than left running
@@ -458,13 +681,19 @@ def main(argv):
                         output_file.flush()
                     except OSError:
                         pass
-                leftover.extend(chunk)
-                while True:
-                    newline = leftover.find(b"\n")
-                    if newline < 0:
-                        break
-                    last_lines.append(bytes(leftover[: newline + 1]))
-                    del leftover[: newline + 1]
+                if by_hand:
+                    # Shown whole as it arrives, as a check started by hand showed
+                    # it before this helper held its slot; nothing is kept back
+                    # for a last-forty-lines showing that never happens.
+                    write_stdout(chunk)
+                else:
+                    leftover.extend(chunk)
+                    while True:
+                        newline = leftover.find(b"\n")
+                        if newline < 0:
+                            break
+                        last_lines.append(bytes(leftover[: newline + 1]))
+                        del leftover[: newline + 1]
                 if child_done.is_set():
                     if drain_deadline is None:
                         drain_deadline = time.monotonic() + 1.0
@@ -495,12 +724,9 @@ def main(argv):
     # the saved file on stdout last of all, so a caller merging the two streams and
     # cutting the result to its last forty lines — bin/land on failure — still ends
     # with the name of the file holding the whole output (fac-as77.67.1).
-    try:
+    if not by_hand:
         for line in last_lines:
-            sys.stdout.buffer.write(line if line.endswith(b"\n") else line + b"\n")
-        sys.stdout.buffer.flush()
-    except OSError:
-        pass
+            write_stdout(line if line.endswith(b"\n") else line + b"\n")
 
     # A helper stopped by a signal while the check ran names that ending stopped
     # here too, so the last line a review reads says the check was stopped rather
@@ -508,14 +734,35 @@ def main(argv):
     # its own is still a check that ended stopped, whatever passed or failed status
     # it exited with (fac-9d33).
     stopped = received_signal is not None
+    # A check that did not pass ends its saved output with one line saying how the
+    # check command ended, and the same line is printed here, before the line naming
+    # the saved file below, so that line stays last: a check killed by something
+    # other than this helper's own stop no longer leaves its saved output breaking
+    # off with nothing saying why. A stopped helper already says stopped in the
+    # lines below, so it gains no second ending (fac-as77.139.12).
+    ending = None if stopped else check_ending(status)
+    if ending is not None:
+        if output_path is not None:
+            try:
+                with open(output_path, "a") as saved:
+                    # A check killed mid-line leaves saved output with no final newline;
+                    # add one before the ending so it stands as a line of its own, as it
+                    # does in the printed lines below. last_lines, with any leftover appended
+                    # above, ends with the saved output's final bytes.
+                    if last_lines and not last_lines[-1].endswith(b"\n"):
+                        saved.write("\n")
+                    saved.write(ending + "\n")
+            except OSError:
+                pass
+        say(ending)
     record_ending("stopped" if stopped else ("passed" if status == 0 else "failed"), check_ended, ran)
     if output_path is not None:
         if stopped:
-            print(f"full-check: stopped; the whole output is saved at {output_path}", flush=True)
+            say(f"full-check: stopped; the whole output is saved at {output_path}")
         else:
-            print(f"full-check: the whole output is saved at {output_path}", flush=True)
+            say(f"full-check: the whole output is saved at {output_path}")
     elif stopped:
-        print("full-check: stopped", flush=True)
+        say("full-check: stopped")
     if artifacts and status == 0 and not stopped and tree and head_tree_if_clean() == tree:
         # Only a passed check is recorded, and only in this Run's folder: the record is what
         # lets a landing skip re-checking this very tree, so a failure writes no pass for it
@@ -541,4 +788,13 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    status = main(sys.argv)
+    # Python's flush at exit meets a stdout or stderr a reader closed early: silence
+    # that stream instead of letting the flush end the process in an 'Exception
+    # ignored' or change the status the check passed through (fac-as77.139.15).
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except OSError:
+            _silence(stream)
+    sys.exit(status)

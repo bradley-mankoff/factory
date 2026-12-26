@@ -68,6 +68,23 @@ const replyModel = {
 	maxTokens: 4096,
 };
 
+/** A second model on the same provider, for a test that changes the session's model
+ * mid-session: it reasons, so pi offers it thinking levels the first model has none of,
+ * and its replies report the one-hour cache-write and reasoning counts the first model
+ * does not report.
+ *
+ * SAFETY: the second model only ever answers text, so its input list holds exactly
+ * "text", which is already a member of the provider's text-or-image input union. */
+const replyTwoModel = {
+	id: "reply-two",
+	name: "reply-two",
+	reasoning: true,
+	input: ["text"] as Array<"text" | "image">,
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	contextWindow: 100_000,
+	maxTokens: 4096,
+};
+
 /** The JSON values a parsed record can hold. */
 type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
 
@@ -136,14 +153,27 @@ const message = (requested: Model<Api>, text: string): AssistantMessage => ({
 	api: requested.api,
 	provider: requested.provider,
 	model: requested.id,
-	usage: {
-		input: 1,
-		output: 1,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 2,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
-	},
+	// The second model reports every count pi can carry, as a provider that splits out
+	// its one-hour cache writes and reasoning tokens does; the first reports neither.
+	usage: requested.id === "reply-two"
+		? {
+				input: 3,
+				output: 14,
+				cacheRead: 5,
+				cacheWrite: 16,
+				cacheWrite1h: 7,
+				reasoning: 8,
+				totalTokens: 38,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+		}
+		: {
+				input: 1,
+				output: 1,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 2,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+		},
 	stopReason: "stop",
 	timestamp: Date.now(),
 });
@@ -227,7 +257,7 @@ export default function replyTestProvider(pi: ExtensionAPI): void {
 		api,
 		apiKey: "test-key",
 		baseUrl: "http://localhost:0",
-		models: [replyModel],
+		models: [replyModel, replyTwoModel],
 		streamSimple,
 	});
 }

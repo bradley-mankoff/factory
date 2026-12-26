@@ -1,38 +1,17 @@
 name: factory-task
-description: >-
-  Do one Bead in a single node, with no review: an answer (research, a brainstorm, a
-  plan) or a change the Bead spells out exactly. When the node commits, the checks run,
-  then the landing the Mac's Profile chooses: a pull request and its squash merge, or the
-  commits squashed onto the base branch, checked again and pushed; then the Project
-  Manager's pane is told how the Run ended. Start it with "<pane> · <bead id>". Needs
-  FACTORY_CHECK in the project's .archon/.env; a Bead whose honest check is narrower takes
-  --input check_command='<command>' instead.
+description: |
+  Does one Bead in a single step, with no review: an answer (research, a brainstorm, a plan) or a
+  change the Bead spells out exactly. When it commits, the checks run and it lands the way this Mac's
+  Profile chooses. Start it with "<pane> · <bead id>". Needs FACTORY_CHECK in the project's
+  .archon/.env; a Bead whose honest check is narrower takes --input check_command='<command>' instead,
+  which its landing then uses too.
 provider: pi
-# A Bead whose honest check is narrower than the project's (one test file, say) passes it
-# with --input check_command='<command>'; every check and the landing then use it. Each
-# check here goes through bin/full-check, which holds one of the Mac's full-check slots
-# (two unless the Profile's FULL_CHECKS names another) while it runs (fac-as77.44.2).
-# Every check saves its whole output in the Run's artifacts under a name for its step
-# (`checks-output`, the landing's `squash-check-output`), and the step shows only its
-# last forty lines with a line naming that file, so a failing test printed early is
-# still on record (fac-as77.67.1). A scoped check on a Node project with a root
-# `package-lock.json` beside its root `package.json` prepares its dependencies through the
-# shared-install helper (`~/.local/share/factory/bin/shared-deps`) instead of an
-# install-if-missing prefix: the helper links the worktree's `node_modules` to the one
-# shared install built for that lockfile, builds it once, and rekeys it when the lockfile
-# changes, so every check and the landing reuse the link. Never run an installer over that
-# link — an installer over the link empties the shared install out from under every worktree
-# reading it. Where the helper does not fit, the check keeps its own install step as today
-# (fac-as77.129.3).
 inputs:
   check_command:
     default: ""
     description: The check for this Run in place of the project's FACTORY_CHECK.
 nodes:
-  # The shared git config, recorded before any agent node runs (fac-as77.3): this
-  # worktree shares the main checkout's config, so the record here is what the
-  # git-config node after the agent compares against. A failed record fails this
-  # node, so the Run stops before any work is spent on a guard that never ran.
+  # A Run shares the main checkout's git config, so it is noted here and put back after the work.
   - id: bead
     bash: |
       "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
@@ -44,7 +23,8 @@ nodes:
   - id: task
     depends_on: [bead, prompts]
     model: ["@work", medium]
-    # The Flow checks run silently after this agent's last message, outside any tool call, so the flow-check-heartbeat extension reports them as activity while they run; interactive is what lets that report reach Archon's watchdog, so a check longer than the idle timeout below completes the node instead of timing it out and retrying finished work (fac-as77.95).
+    # interactive lets the flow-check-heartbeat extension tell Archon the node is alive while its
+    # finish runs the checks, so a long check is not taken for a hung agent.
     pi:
       interactive: true
     idle_timeout: 300000
@@ -54,21 +34,18 @@ nodes:
 
       $bead.output
 
-  # The node after the task node (fac-as77.3): bin/git-config-guard restores any
-  # guarded shared git config key the task node changed (every key outside the
-  # branch.* and remote.* sections landing and cleanup own), and writes the keys'
-  # names to the Run's artifacts (git-config-changed.txt), where bin/finish names
-  # them in the Notice. With no change it writes nothing.
   - id: git-config
     depends_on: [task]
     bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
 
-  # A node that changed nothing leaves a marker, so the landing skips and the last node
-  # can tell an answer from a failure without reading a failed node's output.
+  # A Run that changed no file leaves the `no-commits` note, so nothing lands and its ending is an answer.
   - id: checks
     depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
+      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
@@ -81,20 +58,14 @@ nodes:
         exit $status
       fi
 
-  # bin/land lands the Run's commits the way this Mac's Profile says (fac-qpv.6.4), and
-  # refuses a target the Profile protects before any git command moves a branch.
+  # Lands the way this Mac's Profile says, and refuses a branch the Profile protects.
   - id: land
     depends_on: [checks]
     bash: |
       [ -e "$ARTIFACTS_DIR/no-commits" ] && exit 0
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" FULL_CHECK_NODE=land "$HOME/.local/share/factory/bin/land"
 
-  # bin/finish reads how the Run ended from the notes in the Run's artifacts, never from
-  # $land.output: Archon refuses to splice a failed node's output, and a failed landing is
-  # what the Project Manager most needs to hear about.
-  # always_run: true makes Archon rerun this node on every resume of the Run instead of
-  # counting it done from an earlier pass, so a resumed pass that fails again or lands
-  # sends its own one Notice through bin/finish (fac-as77.69.1).
+  # Every ending of every pass sends its own Notice, read from the Run's notes.
   - id: tell-project-manager
     depends_on: [land]
     trigger_rule: all_done

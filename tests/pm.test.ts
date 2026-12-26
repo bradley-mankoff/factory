@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
+import { recordManager } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the pm command, run with stand-ins for pi and herdr on PATH. The stand-ins
@@ -78,7 +80,6 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 					"PM_MODEL=test-provider/chosen-model",
 					"LIBRARY=$HOME/.local/share/factory/archon/workflows",
 					"ARCHON_HOME=$HOME/.local/share/factory/archon",
-					...(options.worktree ? ["WORKSPACE=worktree"] : []),
 				].join("\n") + "\n"),
 	);
 	// Archon's own binary, at the Archon home the Profile names: a stand-in that writes down
@@ -104,7 +105,6 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
 	printf 'env.FACTORY_EO_EPIC=%s\\n' "\${FACTORY_EO_EPIC-<unset>}"
 	printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
-	printf 'env.WORKSPACE=%s\\n' "\${WORKSPACE-<unset>}"
 	printf 'env.FACTORY_PM_BRANCH=%s\\n' "\${FACTORY_PM_BRANCH-<unset>}"
 	printf 'env.FACTORY_DEMOS=%s\\n' "\${FACTORY_DEMOS-<unset>}"
 	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
@@ -156,14 +156,10 @@ exit 0
 	// A Run's shell may still carry the old workspace key and a branch it leads. Start unsets
 	// the key and names the branch itself, so a test reads what start did and never one
 	// inherited from the Run that runs it (fac-02k).
-	delete baseEnv.WORKSPACE;
-	delete baseEnv.FACTORY_PM_BRANCH;
-	// A Run an EM started carries the Epic it leads: start would take this test's PM for
-	// that EM, so the test reads a Project Manager start and never the Run's Epic (fac-hotw).
-	delete baseEnv.FACTORY_EM_EPIC;
-	// Likewise a Run an Epic Owner started carries its Epic: start would take this test's
-	// Manager for that Owner, so the test reads a start of its own (fac-as77.81.2).
-	delete baseEnv.FACTORY_EO_EPIC;
+	// A Run an Epic Manager or Epic Owner started carries the Epic it leads and the
+	// branch it leads them on: start would take this test's PM for that Manager, so
+	// the test reads a start of its own and never the Run's Epic (fac-hotw, fac-as77.81.2).
+	stripManagerLaunchEnv(baseEnv);
 	// A Run's shell names its Run; start and em refuse the default herdr server there, and a
 	// test reads the launcher with the stand-in herdr, not the Run that runs it (fac-as77.54).
 	delete baseEnv.ARTIFACTS_DIR;
@@ -297,6 +293,13 @@ function scratchFactory(h: ReturnType<typeof makeHarness>): string {
 	return factory;
 }
 
+/** A Manager the Factory's record names as running, and herdr's list with the pane it is in. */
+const running = (h: { home: string; repo: string }, label: string, pane: string): string => {
+	recordManager(h.home, label, { role: label.slice(0, 2), folder: h.repo, pane });
+
+	return JSON.stringify([{ label, agent: "pi", pane_id: pane, workspace_id: "w9", tab_id: "w9:t2" }]);
+};
+
 void test("pm starts the Manager in the Factory's own pi folder, with the role and glossary appended", () => {
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
@@ -318,25 +321,24 @@ void test("pm starts the Manager in the Factory's own pi folder, with the role a
 	);
 });
 
-void test("a Manager start leaves a pid record naming its pid in the Managers' folder, for an install to read (fac-as77.68.1)", () => {
-	const h = makeHarness();
-	// Start names the Managers' folder beside itself, so this test runs a copy of the
-	// Factory tree in the harness's scratch folder, the one place its pm-agent folder
-	// can stand without other tests' starts writing into the real checkout's.
-	const factory = path.join(h.root, "factory");
-	const excludedNames = new Set([".git", ".beads", ".code-review-graph", "node_modules", "pm-agent"]);
-	fs.cpSync(repoRoot, factory, { recursive: true, filter: (source) => !excludedNames.has(path.basename(source)) });
-	fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
-
-	const result = h.run(path.join(factory, "project-manager", "pm"));
+void test("a Manager start exports the default library and Archon home when the Profile names neither", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\n" });
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), { env: { LIBRARY: "", ARCHON_HOME: "" } });
 
 	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stderr, "");
+
 	const launch = h.readLaunch(result.capture);
-	const record = path.join(factory, "pm-agent", "pids", launch.pid);
+
 	assert.equal(
-		fs.readFileSync(record, "utf8").trim(),
-		launch.pid,
-		"the record names the pid pi runs under, the pid the launcher exec'd with",
+		launch.env.LIBRARY,
+		path.join(h.home, ".local", "share", "factory", "archon", "workflows"),
+		"the library pi is pointed at is the settings list's default, not nothing",
+	);
+	assert.equal(
+		launch.env.ARCHON_HOME,
+		path.join(h.home, ".local", "share", "factory", "archon"),
+		"Archon's home pi is pointed at is the settings list's default, not nothing",
 	);
 });
 
@@ -346,14 +348,6 @@ void test("project-manager/start with no arguments starts pi with no first messa
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.deepEqual(h.readLaunch(result.capture).args, launcherArgs, "pi opens idle at its prompt");
-});
-
-void test("the check's file asks for the review the Bead describes", () => {
-	assert.match(
-		statusCheckText(),
-		/review the claimed Beads and the Runs that ended, list the project's answered Asks you have not acted on yet/,
-		"the words /status-check and --status-check send are the Bead's review",
-	);
 });
 
 void test("pm --status-check starts pi with the check's text as its first message", () => {
@@ -401,10 +395,10 @@ void test("a Project Manager loads only its own role's skills from the Managers'
 	const skillsFolder = path.join(factory, "pm-agent", "skills");
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
-		["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"]
+		["report-factory-fault"]
 			.map((name) => fs.realpathSync(path.join(skillsFolder, name)))
 			.sort(),
-		"the Project Manager's skills are grilling, to-spec, to-beads, wayfinder and codebase-design, with report-factory-fault, and no archon-cli, tdd or record-demo",
+		"a Project Manager plans no Epic, so no planning skill loads",
 	);
 });
 
@@ -430,7 +424,7 @@ void test("a Project Manager still loads a Mac's own skill and the person's shar
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "my-skill", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(factory, "pm-agent", "skills", name)),
+			...["my-skill", "report-factory-fault"].map((name) => path.join(factory, "pm-agent", "skills", name)),
 			...["domain-modeling", "plain-voice", "prototype"].map((name) => path.join(sharedFolder, name)),
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"a Mac's own skill and the shared skills the planning skills use still load, and the person's own tdd does not",
@@ -498,7 +492,7 @@ void test("a Project Manager still loads the skills a pi package ships, from a l
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			...["report-factory-fault"].map((name) => path.join(skillsFolder, name)),
 			localSkill,
 			npmSkill,
 			gitSkill,
@@ -546,7 +540,7 @@ void test("a package named in a form install never writes loads no skill", () =>
 	const skillsFolder = path.join(pmAgent, "skills");
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
-		["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"]
+		["report-factory-fault"]
 			.map((name) => fs.realpathSync(path.join(skillsFolder, name)))
 			.sort(),
 		"no package skill loads: none of the settings entries is a form install writes, installed or not",
@@ -584,7 +578,7 @@ void test("a package skill named by a loose file loads, and a ! manifest entry t
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			...["report-factory-fault"].map((name) => path.join(skillsFolder, name)),
 			oneSkill,
 			twoSkill,
 			looseInFolder,
@@ -618,7 +612,7 @@ void test("a package naming extensions in its manifest loads no skill from its s
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			...["report-factory-fault"].map((name) => path.join(skillsFolder, name)),
 			plainSkill,
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"the manifest-less package's skills folder loads, and the extensions-only package's does not",
@@ -644,7 +638,7 @@ void test("a settings file that cannot be read names no package skills, and the 
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			...["report-factory-fault"].map((name) => path.join(skillsFolder, name)),
 			pkgSkill,
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"the unreadable project settings name nothing, and the Managers' settings still name the package",
@@ -673,7 +667,7 @@ void test("a settings file whose packages is not a list names no package skills,
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			...["report-factory-fault"].map((name) => path.join(skillsFolder, name)),
 			pkgSkill,
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"the project settings' packages number names nothing, and the Managers' settings still name the package",
@@ -699,7 +693,7 @@ void test("a settings file holding valid JSON that is not an object names no pac
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			...["report-factory-fault"].map((name) => path.join(skillsFolder, name)),
 			pkgSkill,
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"the project settings holding a JSON array name nothing, and the Managers' settings still name the package",
@@ -733,7 +727,7 @@ void test("a manifest entry that is not a plain path names no skill, and the pla
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			...["report-factory-fault"].map((name) => path.join(skillsFolder, name)),
 			realSkill,
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"only the plain path's skill loads: the globs, the patterns and the number name nothing",
@@ -763,7 +757,7 @@ void test("a package whose manifest names its skills other than as a list loads 
 	const skillsFolder = path.join(pmAgent, "skills");
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
-		["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"]
+		["report-factory-fault"]
 			.map((name) => fs.realpathSync(path.join(skillsFolder, name)))
 			.sort(),
 		"no package skill loads: the manifest's skills is a string, not the list of plain paths",
@@ -789,7 +783,7 @@ void test("a local package named with ~ loads the skill it ships", () => {
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			...["report-factory-fault"].map((name) => path.join(skillsFolder, name)),
 			tildeSkill,
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"the package under ~ loads its skill beside the Project Manager's own role skills",
@@ -816,7 +810,7 @@ void test("two packages shipping the same skill file name it once", () => {
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
 		[
-			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			...["report-factory-fault"].map((name) => path.join(skillsFolder, name)),
 			sharedSkill,
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"the one shipped skill file loads once, though two packages ship it",
@@ -960,7 +954,7 @@ void test("in a herdr pane, pm renames the pane pm-<folder> and names the Projec
 	assert.equal(result.status, 0, result.stderr);
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-repo");
-	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-repo"]);
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane rename w1:p1 pm-repo"]);
 });
 
 void test("in a herdr pane, a Project Manager's start renames its tab PM while its pane stays pm-<folder>", () => {
@@ -978,7 +972,6 @@ void test("in a herdr pane, a Project Manager's start renames its tab PM while i
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_AGENT, "pm-repo", "the pane is still named pm-<project>");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
-		"pane list",
 		"pane rename w1:p1 pm-repo",
 		"tab rename w1:t1 PM",
 	]);
@@ -997,7 +990,6 @@ void test("an Epic Manager's start does not rename its tab PM", () => {
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_AGENT, "em-repo-fac-123");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
-		"pane list",
 		"pane rename w1:p1 em-repo-fac-123",
 	]);
 });
@@ -1023,19 +1015,17 @@ void test("an Epic Owner's start names its pane eo-<project>-<epic id>, starts o
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/eo"], "the Owner starts on the eo role's Chain");
 	const sharedAt = launch.args.indexOf(path.join(repoRoot, "project-manager", "shared.md"));
 	assert.ok(sharedAt >= 0, "the shared rules file is appended first");
-	const eoFile = launch.args[sharedAt + 2] ?? "";
-	assert.match(eoFile, /Epic Owner for Epic fac-123/, "the Owner file naming the Epic follows the shared file");
-	assert.match(eoFile, /on its branch, main/, "the Owner file names the branch it stands on, filled in for its <branch> placeholder");
-	assert.doesNotMatch(eoFile, /<epic id>|<branch>/, "no placeholder is left for the Owner to read as its Epic or branch");
+	const told = fs.readFileSync(result.capture, "utf8").slice(fs.readFileSync(result.capture, "utf8").indexOf("arg=# The Epic Owner"));
+	assert.match(told, /You are the Epic Owner for Epic fac-123, in this worktree on its branch, main\./, "its own file, with its Epic and branch filled in");
+	assert.doesNotMatch(told, /<epic branch>/, "no placeholder of its own branch is left");
 	assert.ok(!launch.args.some((arg) => arg.endsWith("instructions.md") || arg.endsWith("em.md")), "the Owner is given neither the Project Manager file nor the Epic Manager file");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
-		"pane list",
 		"pane rename w1:p1 eo-repo-fac-123",
 	], "the Owner's start renames its pane and no tab");
 	assert.ok(archonCalls(h.archonLog).some((line) => line.includes("workflow run factory-register")), "the Owner's start registers its repo with Archon, as an EM's does, since it stands in a worktree");
 });
 
-void test("an Epic Owner loads the Project Manager's skills from the Managers' pi folder, and pi discovers no others", () => {
+void test("an Epic Owner loads the planning skills from the Managers' pi folder, and pi discovers no others", () => {
 	const h = makeHarness();
 	const factory = scratchFactory(h);
 
@@ -1049,19 +1039,17 @@ void test("an Epic Owner loads the Project Manager's skills from the Managers' p
 	const skillsFolder = path.join(factory, "pm-agent", "skills");
 	assert.deepEqual(
 		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
-		["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"]
+		["codebase-design", "grilling", "report-factory-fault", "tdd", "to-beads", "to-spec", "wayfinder"]
 			.map((name) => fs.realpathSync(path.join(skillsFolder, name)))
 			.sort(),
-		"the Epic Owner's skills are the Project Manager's planning skills, and no archon-cli, tdd or record-demo",
+		"the planning skills, and none for building",
 	);
 });
 
 void test("an Epic Owner start in a second pane says where the running Owner is before the jump", () => {
 	const h = makeHarness();
 
-	const panes = JSON.stringify([
-		{ label: "eo-repo-fac-123", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-	]);
+	const panes = running(h, "eo-repo-fac-123", "w9:p7");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes, FACTORY_EO_EPIC: "fac-123" },
@@ -1157,8 +1145,7 @@ void test("a Manager start inherits no live Archon home or Manager launch variab
 void test("start in a linked worktree runs the Project Manager in that worktree", () => {
 	// The checkout pm was typed in is the project (fac-uf8d.1): pi starts there, so its
 	// session folder is that checkout's too, and the pane is named for that checkout.
-	// The Profile here still names WORKSPACE=worktree, which start no longer reads: it
-	// says so in one line, no branch is named, and nothing registers with Archon.
+	// No branch is named, and nothing registers with Archon.
 	const h = makeHarness({ worktree: true });
 
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
@@ -1167,18 +1154,12 @@ void test("start in a linked worktree runs the Project Manager in that worktree"
 	});
 
 	assert.equal(result.status, 0, result.stderr);
-	assert.equal(
-		result.stderr,
-		`note: WORKSPACE in ${path.join(h.home, ".config", "factory", "profile")} is no longer read and is ignored.\n`,
-		"one line says the old key is no longer read",
-	);
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the Project Manager runs in the linked worktree pm was typed in");
 	assert.equal(launch.env.PI_CODING_AGENT_SESSION_DIR, "<unset>", "pi derives the session folder from that cwd, so sessions are under the linked worktree");
 	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-build-1", "its pane is named for the linked worktree, not the main checkout");
 	assert.equal(launch.env.FACTORY_PM_BRANCH, "<unset>", "no branch is named for the wrapper to add as --base");
-	assert.equal(launch.env.WORKSPACE, "<unset>", "the old key reaches no shell");
-	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-build-1"]);
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane rename w1:p1 pm-build-1"]);
 	assert.deepEqual(archonCalls(h.archonLog), [], "a Project Manager start registers nothing with Archon");
 });
 
@@ -1251,72 +1232,16 @@ void test("a first start in a linked worktree trusts that worktree in the Manage
 
 void test("the Profile's settings win when a project's .env names the same keys", () => {
 	// A .env is read for the project's values, but PM_MODEL belongs to the Mac, so a
-	// project file that names it changes nothing, and a WORKSPACE it names is not read
-	// at all, because the key is gone (fac-as77.1.6).
+	// project file that names it changes nothing.
 	const h = makeHarness({ profile: "PM_MODEL=test-provider/from-the-profile\nLIBRARY=/from/the/profile\n" });
 	fs.mkdirSync(path.join(h.repo, ".archon"));
-	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "PM_MODEL=test-provider/from-the-env\nWORKSPACE=worktree\n");
+	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "PM_MODEL=test-provider/from-the-env\n");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "start"));
 
 	assert.equal(result.status, 0, result.stderr);
 	const launch = h.readLaunch(result.capture);
-	assert.equal(launch.env.WORKSPACE, "<unset>", "WORKSPACE is not read from a project file either");
 	assert.equal(launch.args[1], "test-provider/from-the-profile", "the model stays the Mac's");
-});
-
-void test("start exports FACTORY_SPEC_REVIEW=auto when the Mac's Profile sets SPEC_REVIEW=auto", () => {
-	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=auto\n" });
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "auto", "the Manager's shell carries the Mac's Spec review setting");
-});
-
-void test("a project's SPEC_REVIEW in its .archon/.env overrides the Mac's Profile for that project", () => {
-	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=auto\n" });
-	fs.mkdirSync(path.join(h.repo, ".archon"));
-	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "SPEC_REVIEW=ask\n");
-
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "ask", "the project's value wins over the Mac's");
-});
-
-void test("start exports FACTORY_SPEC_REVIEW=ask when neither the Profile nor the project names SPEC_REVIEW", () => {
-	const h = makeHarness();
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "ask", "unset gives ask, the shipped default");
-});
-
-void test("start exports FACTORY_SPEC_REVIEW=self when the Mac's Profile sets SPEC_REVIEW=self", () => {
-	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=self\n" });
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "self", "the Manager's shell carries SPEC_REVIEW=self from the Mac's Profile");
-});
-
-void test("a project's SPEC_REVIEW=self in its .archon/.env overrides the Mac's Profile for that project", () => {
-	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=auto\n" });
-	fs.mkdirSync(path.join(h.repo, ".archon"));
-	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "SPEC_REVIEW=self\n");
-
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "self", "the project's self wins over the Mac's");
-});
-
-void test("start exports FACTORY_SPEC_REVIEW=ask when the Profile names a value that is neither ask, auto nor self", () => {
-	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=bogus\n" });
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "ask", "an unrecognised value falls back to asking the Human");
 });
 
 /** The name bin/pm-pane prints for a folder, read back exactly as the command prints it. */
@@ -1418,64 +1343,6 @@ void test("pm-pane --kind names the Manager kind a pane label carries, and nothi
 	}
 });
 
-type ListedPane = { label: string; agent?: string; pane_id: string; workspace_id: string; tab_id: string };
-
-/** herdr's `pane list` answer, its panes under `result` or at the top. */
-type PaneListBody = { result: { panes: Array<ListedPane> } } | { panes: Array<ListedPane> };
-
-/** A herdr stand-in on PATH answering `pane list` with this body, for bin/pm-find-manager. */
-function findManager(body: PaneListBody, args: Array<string>) {
-	const root = scratchDir("factory-find-manager-");
-	const bin = path.join(root, "bin");
-	fs.mkdirSync(bin, { recursive: true });
-	fs.writeFileSync(path.join(bin, "herdr"), `#!/bin/sh\n[ "$1 $2" = "pane list" ] && cat ${path.join(root, "list.json")}\nexit 0\n`, { mode: 0o755 });
-	fs.writeFileSync(path.join(root, "list.json"), JSON.stringify(body));
-	const done = spawnSync(path.join(repoRoot, "bin", "pm-find-manager"), args, { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
-
-	return { status: done.status, stdout: done.stdout };
-}
-
-const listedPanes = [
-	{ label: "em-repo-fac-1", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-	{ label: "em-repo-fac-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
-	{ label: "em-repo-fac-2", pane_id: "w1:p3", workspace_id: "w1", tab_id: "w1:t3" },
-];
-
-void test("pm-find-manager --pane-id prints the first running pane carrying the label", () => {
-	const found = findManager({ result: { panes: listedPanes } }, ["--pane-id", "em-repo-fac-1"]);
-
-	assert.equal(found.status, 0);
-	assert.equal(found.stdout, "w1:p1\n");
-});
-
-void test("pm-find-manager --pane-id skips the pane named as the caller's own, as the workspace-and-tab form does", () => {
-	const beside = findManager({ result: { panes: listedPanes } }, ["--pane-id", "em-repo-fac-1", "w1:p1"]);
-
-	assert.equal(beside.status, 0);
-	assert.equal(beside.stdout, "w1:p2\n");
-});
-
-void test("pm-find-manager --pane-id reads a pane list whose panes stand at the top, as the workspace-and-tab form does", () => {
-	const found = findManager({ panes: listedPanes }, ["--pane-id", "em-repo-fac-1"]);
-
-	assert.equal(found.status, 0);
-	assert.equal(found.stdout, "w1:p1\n");
-});
-
-void test("pm-find-manager --pane-id exits 1 for a pane with no agent in it and prints nothing", () => {
-	const found = findManager({ result: { panes: listedPanes } }, ["--pane-id", "em-repo-fac-2"]);
-
-	assert.equal(found.status, 1);
-	assert.equal(found.stdout, "");
-});
-
-void test("pm-find-manager still prints the workspace and tab ids with no flag", () => {
-	const found = findManager({ result: { panes: listedPanes } }, ["em-repo-fac-1"]);
-
-	assert.equal(found.status, 0);
-	assert.equal(found.stdout, "w1 w1:t1\n", "the two-token line a caller splits is unchanged");
-});
-
 void test("project-manager/start starts the same Project Manager as pm", () => {
 	const h = makeHarness();
 	const viaPm = h.run(path.join(repoRoot, "project-manager", "pm"));
@@ -1567,9 +1434,7 @@ void test("pm in a second pane says where the running Manager is, waits three se
 	// takes the person's pane away (fac-uf8d.2).
 	const h = makeHarness();
 
-	const panes = JSON.stringify([
-		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-	]);
+	const panes = running(h, "pm-repo", "w9:p7");
 
 	// The launcher's own words and the herdr stand-in's log go to one ordered file, by
 	// pointing HERDR_LOG at the file the launcher's stdout is appended to, so the order
@@ -1604,9 +1469,7 @@ void test("an EM start in a second pane says where the running Epic Manager is b
 	// only then jumps and closes its own pane last.
 	const h = makeHarness();
 
-	const panes = JSON.stringify([
-		{ label: "em-repo-fac-123", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-	]);
+	const panes = running(h, "em-repo-fac-123", "w9:p7");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes, FACTORY_EM_EPIC: "fac-123" },
@@ -1625,13 +1488,11 @@ void test("an EM start in a second pane says where the running Epic Manager is b
 });
 
 void test("pm --session jumps to the running Manager too, instead of resuming beside it", () => {
-	// The same rule holds for pm --session <id> (fac-mfes.1 user story 4): resuming an old
+	// The same rule holds for pm --session (fac-mfes.1 user story 4): resuming an old
 	// session never puts a second Manager beside the live one.
 	const h = makeHarness();
 
-	const panes = JSON.stringify([
-		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-	]);
+	const panes = running(h, "pm-repo", "w9:p7");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		args: ["--session", "old-session-id"],
@@ -1655,9 +1516,7 @@ void test("a launcher started with a first message jumps to the running Manager 
 	// bare start rather than opening a second Manager beside the live one.
 	const h = makeHarness();
 
-	const panes = JSON.stringify([
-		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-	]);
+	const panes = running(h, "pm-repo", "w9:p7");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		args: ["FactoryClaw: The Human asks you to get to work."],
@@ -1681,9 +1540,7 @@ void test("pm restarts in its own pane as today when the name is on its own pane
 	// pane the command runs in never counts as another pane.
 	const h = makeHarness();
 
-	const panes = JSON.stringify([
-		{ label: "pm-repo", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-	]);
+	const panes = running(h, "pm-repo", "w1:p1");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
@@ -1693,59 +1550,6 @@ void test("pm restarts in its own pane as today when the name is on its own pane
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-repo", "pi starts in the restarted pane");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
-		"pane list",
-		"pane rename w1:p1 pm-repo",
-	]);
-});
-
-void test("pm starts as today when the name is on a pane with no agent in it", () => {
-	// A Manager that has exited frees the project at once: a pane with the name but no
-	// agent in it is not a running Manager.
-	const h = makeHarness();
-
-	const panes = JSON.stringify([
-		{ label: "pm-repo", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-	]);
-
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
-		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
-	});
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.ok(fs.existsSync(result.capture), "pi starts when the named pane holds no agent");
-	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
-		"pane list",
-		"pane rename w1:p1 pm-repo",
-	]);
-});
-
-void test("pm starts as today when no pane carries the project's name", () => {
-	const h = makeHarness();
-
-	const panes = JSON.stringify([
-		{ label: "pm-other", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-	]);
-
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
-		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
-	});
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.ok(fs.existsSync(result.capture), "pi starts when no pane carries the name");
-});
-
-void test("pm starts as today when herdr's pane list fails", () => {
-	// The guard never blocks a start because herdr failed (fac-mfes.1).
-	const h = makeHarness();
-
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
-		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_LIST_EXIT: "1" },
-	});
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.ok(fs.existsSync(result.capture), "pi starts when herdr does not answer");
-	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
-		"pane list",
 		"pane rename w1:p1 pm-repo",
 	]);
 });
@@ -1777,9 +1581,7 @@ void test("pm outside herdr prints one line and exits nonzero while the Manager 
 	// Outside herdr there is no pane to focus or close (fac-mfes.1 user story 11).
 	const h = makeHarness();
 
-	const panes = JSON.stringify([
-		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-	]);
+	const panes = running(h, "pm-repo", "w9:p7");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_PANES: panes },
@@ -1902,6 +1704,8 @@ void test("an Ask put on the new repo's Beads reaches factory asks from the Mana
 			"done",
 			"if [ \"$3\" = list ]; then",
 			String.raw`  if [ "$label" = "waiting-on-human" ]; then printf '%s\n' '[{"id": "t-1"}]'; else printf '%s\n' '[]'; fi`,
+			"elif [ \"$3\" = export ]; then",
+			String.raw`  printf '%s\n' '{"id": "t-1", "status": "open", "labels": ["waiting-on-human"], "comments": [{"text": "Ask: decision\nAsked: 2026-12-07\nHow to answer: factory answer t-1 \"ship it\"\nQuestion: Shall we?"}]}'`,
 			"elif [ \"$3\" = comments ]; then",
 			String.raw`  printf '%s\n' '[{"text": "Ask: decision\nAsked: 2026-12-07\nHow to answer: factory answer t-1 \"ship it\"\nQuestion: Shall we?"}]'`,
 			"else",
@@ -1934,9 +1738,7 @@ void test("starting a Manager in a second worktree does not jump to the main che
 	const second = path.join(path.dirname(h.worktree), "build-2");
 	execFileSync("git", ["-C", h.repo, "worktree", "add", "-q", "-b", "build-2", second]);
 
-	const panes = JSON.stringify([
-		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-	]);
+	const panes = running(h, "pm-repo", "w9:p7");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
 		cwd: second,
@@ -1949,7 +1751,6 @@ void test("starting a Manager in a second worktree does not jump to the main che
 	assert.equal(launch.cwd, fs.realpathSync(second), "it runs in the second worktree");
 	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-build-2", "its pane is named for the second worktree");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
-		"pane list",
 		"pane rename w1:p1 pm-build-2",
 	]);
 });

@@ -1,64 +1,76 @@
 # Words
 
-Each entry here says what its word means in two or three sentences, and detail on a word stands in the design document, `2026-10-16-factory-stack.md`. Other files in this repo use these words as defined here and point here rather than define them again.
+What each word means, in two or three sentences. Every file in this repo uses them so. How a part works is written at the top of the program that does it, and `docs/design.md` shows how the parts fit.
 
-- **Factory**: the whole system this repo builds. It turns an Idea into reviewed, merged code in the right project repo.
-- **Human**: the person who owns every project and decides what matters. The Factory asks the Human only what only the Human can answer.
-- **Project Manager**: the agent that leads one project. It routes each new Idea to an open Epic's Owner when that Epic covers it, else opens a new Epic with its own Epic Owner; for an Epic opened before Owners existed it plans that Epic itself. It keeps promotion (moving develop onto main) and other projects' reports, and sums up its project only when the Human asks for a status check (fac-as77.81.7).
-- **GM**: the agent over all of a Mac's Project Managers, started by typing `gm` in a pane named `gm`. It points the person to the live page for what waits on them, keeps the roadmap as one root Bead per project, and continually sets going, in that order, each active project at or above the priority floor that is not already in motion, without asking each time, unless told to stop dispatching. It speaks to the person only about Mac-wide matters it owns, and sums up every project only in the catch-up report it gives when asked to be caught up or for a status check.
-- **Council**: the GM coordinating two or more Project Managers on one question, so the Human gets one decision and each Project Manager then gets its part. A council lives in files in one folder the GM owns outside every project, holding the brief, one reply file per member, the GM's proposal and its status, because the GM reads state fresh on every prompt.
-- **Member**: a Project Manager taking part in a council. Each member gets the same brief and numbered questions, writes only its own reply file, and gets its part of the approved decision.
-- **Epic Owner**: the Manager that leads one Epic's planning, on the `eo` role's Chain. `em <epic id>` starts it in the top pane of the Epic's tab, in a worktree on the Epic's branch, and labels the Epic `epic-owner`. It grills the Human, writes the Spec and the Beads, checks overlap with every other open Epic before splitting, answers its Epic Manager, and starts its Epic Manager with `em <epic id>` in its own pane.
-- **EM (Epic Manager)**: the agent that leads one Epic's building, in a worktree on the Epic's branch under the Factory's root. For an Epic with an Owner it runs below its Owner in the same tab; for one opened before Owners existed it runs in its own tab beside the Project Manager. It decides nothing, puts no Ask but a Bead's demo gate, and sends every question, clash and ending without landing to its Epic Owner — its Project Manager when the Epic has no Owner — then waits, apart from a first known machine failure, which it adopts or resumes itself.
-- **Idea**: a few plain sentences from the Human about what a project should do. An Idea goes to a Project Manager, which routes it to an Epic Owner or to a new Epic.
-- **Spec**: the written, domain-modelled version of an Idea, in the project's own words. A Spec is stored as the description of an Epic, not as a file in the project repo, so specs do not pile up as documents.
-- **Epic**: a parent Bead holding one Spec and the Beads made from it. Every Epic carries a short name of two to four words, set when it is made, that its Epic Manager's tab shows; one with none yet shows only its id. A new Epic gets an Epic Owner that plans it; an Epic opened before Owners existed has no Epic Owner and finishes the old way, with its Project Manager as planner (fac-as77.81.7).
-- **Map**: an Epic labelled `wayfinder:map` that charts the way from an Idea too big for one Spec to the Specs that will carry it. Its children are **map Beads** of type `spike`, each settling one question; they never get a build Workflow. An Epic Owner's own Epic becomes its Map; for each Spec the Map settles, the Owner asks its Project Manager by Notice to create that Spec's Epic and open its Owner.
-- **Bead**: one unit of work in Beads (`bd`). A Bead is a thin vertical slice that can be shown working on its own, sized to fit one fresh context window, and it names the Beads that block it. The `to-beads` skill sets a minimum size as well as a maximum, so every Bead is worth a Workflow of its own.
-- **Agent**: a model session with its own instructions, tools and lifetime: each Project Manager and the session that each AI node of a Run runs are all agents (the Human, 2026-10-19). The agent in an AI node is named by its kind: the work agent, the spec review agent, the standards review agent, the demo agent, the scout.
-- **Scout**: an agent that researches a question and hands back a short answer and a findings file, whether a Manager sends it to wait on the answer or it runs in a research Run's nodes. Scouts and research Runs share the `scout` role's Chain. The word is Scout, not researcher, because it is shorter and names the agent as a person who scouts (the Human, 2026-12-13, fac-as77.29).
-- **Workflow**: an Archon workflow file. It says how one piece of work gets done: which nodes run, in what order, on which model, with which tools.
-- **Workflow library**: the folder of Workflows that every project's Runs read, in the Archon home's global workflows folder. Its `factory/` group is the core Workflows, which each install replaces from the Factory core; the person's own Workflows sit in groups of their own beside it, which install never writes to.
-- **Run**: one execution of a Workflow. It runs the Workflow's nodes in their order, on the models and with the tools the Workflow names.
-- **Node**: one entry in a Workflow's `nodes:` list. An AI node runs an agent in pi; a shell node runs a command.
-- **Human gate**: a node in a Workflow that waits for the Human's answer. The Run pauses there until the Human answers.
-- **Decision**: a question only the Human can answer. A Manager puts it to the Human as an Ask and waits for the answer.
-- **Ask**: one thing waiting on the Human: a Human gate, a Decision, a grilling round, a Spec to review or a promotion's landing. It is open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done once the Manager that owns the question runs `factory acted <bead id>`.
-- **Live page**: the one phone-first web page `bin/hub-serve` serves on the Mac's loopback address, reached from the person's devices over Tailscale where install serves it there and from the Mac alone where it does not. A script builds its data from the Factory's own state every few seconds, with no model writing it, and the person answers Asks and sets projects going from the page itself.
-- **Watchdog**: the Factory's own short script, `bin/watchdog`, which a login job runs every 2 minutes on every Factory Mac where the Profile names the `login-jobs` add-on. Each pass normally restarts or nudges a stopped Manager, cancels a dialog no Ask shows, and sends a chronic fault once to the Factory's Project Manager. It never changes code, lands, answers an Ask or closes a pane, and re-running a Run stays with its Epic Manager.
-- **Factory core**: the part of the Factory every Mac installs: the skills, the Project Manager's definition, the prompts, the helpers, the pi packages it depends on and the core Workflows. This repo is its source; the other Mac installs tagged releases of it (fac-qpv.6).
-- **Profile**: one Mac's settings file, `~/.config/factory/profile`, which says how the Factory core behaves there: how Runs land and on which branches, how Notices reach Project Managers, which kinds of project news reach the GM, the Chains, and whether the Mac uses Claude through the bridge. install ships `config/profile`, the one neutral example, when the file is missing and never overwrites it.
-- **Priority floor**: the lowest project priority the Factory wakes and sets to work on one Mac, kept as one line of its Profile. The GM sets going only projects whose root Bead's priority is at the floor or above it, and a Mac with no floor wakes every active project; the person changes it through the GM (fac-as77.22).
-- **Peer Mac (GM_PEER)**: the other Mac this Mac's GM sends to, kept as one line of its Profile naming that Mac's ssh host or user@host, over the ssh access the Macs already have. With a peer named, the GM runs `factory gm-send "<line>" [files...]` and the line normally reaches the peer Mac's GM as a Notice, with any named files or folders landing in that Mac's Downloads.
-- **Account**: one provider login through which models are reached, such as `claude-bridge`, `codex-a`, `codex-b` or `opencode-go`. Models on one login share its usage limit, so an account that runs out is marked used up until its reset time, and every agent on the Mac skips it (fac-qpv.1.2).
-- **Reset time**: when an account's usage comes back: the time the provider's message names, or twenty minutes after the account was marked used up when the message names none. The twenty-minute fallback is pi-chains' own, stated on its root Bead (fac-qpv.1.2).
-- **Chain**: the ordered list of models, each with its thinking level, that one role runs on. Each entry of a Chain is one model and the thinking level it runs at, reached through one or more seats; an agent moves to the entry's next seat when the account behind its seat runs out of usage, and moves to the next entry only when every seat of the current entry is used up (fac-qpv.1).
-- **Seat**: one login a model is reached through. A Chain entry that names one seat reaches its model through that login alone; an entry that names several seats, such as two ChatGPT logins `codex-a` and `codex-b` for one GPT model, tries them in turn, so sessions take turns starting on each and both drain evenly.
-- **Model catalog**: the list of models pi knows, kept in each Factory pi folder's `models-store.json`, which a session reads when it starts. The Managers' pi refreshes its copy on pi's own schedule, and the Runs' copy is refreshed hourly by `bin/refresh-models` where the Profile names `login-jobs`, and after Chains changes, so a model a Manager can run is one a Run can run (fac-as77.52).
-- **Scoped**: an edit that touches one pane's own chains file, so it reaches only that pane. A Manager's /chains runs scoped unless the person passes --holistic (fac-tue).
-- **Holistic**: an edit that touches the Mac-wide Chains file, so one edit reaches every Project Manager at once. The future orchestrator runs /chains holistic with --holistic (fac-tue).
-- **Full check**: a project's whole check, the command its `.archon/.env` names as `FACTORY_CHECK`, run on the whole tree a Run built. A build runs it once, at its recheck before landing, and a landing runs it again only when the tree or the command differs from that pass; every run holds a full-check slot and saves its whole output in the Run's artifacts folder (fac-as77.44.1, fac-as77.44.2, fac-as77.44.3, fac-as77.67.1).
-- **Scoped check**: a check command narrowed to one Bead — the tests the Bead's change can reach, and nothing wider — given to a Run as `--input check_command='<command>'`. A build's work node Flow check and its checks node run it while the work and the reviews run, and its recheck and landing still run the full check; a Run given no scoped check runs the full check at those places instead, as it did before. It is not **Scoped** above, which is an edit to one pane's chains file, and it saves its whole output as `checks-output` (fac-as77.44.1, fac-as77.67.1).
-- **Shared install**: one project's Node dependencies installed once per lockfile, under the git common directory every worktree of the project shares, in a folder per key made from the root lockfile, the root manifest beside it and the Node version that would build it. `bin/shared-deps` builds each key once and links a worktree's `node_modules` to it, so installs go through the helper and never around it, except where sharing does not fit and the helper steps aside, leaving a private install (fac-as77.129.1).
-- **Full-check slot**: one of the places a full check may run at the same moment on a Mac: at most the number of full checks its Profile names as `FULL_CHECKS` — two when it names none — across every project. `bin/full-check` holds one slot, by a lock on one file, for a full check's whole run, and the operating system frees the slot when the holding process dies. A scoped check takes no slot (fac-as77.44.2).
-- **Run slot**: one of the places a building Run may run at the same moment on a Mac: at most the number of Runs its Profile names as `MAX_RUNS` — four when it names none — across every project, research Runs and epic reviews counting the same way. A slot is a lock held by the background holder that starts the Run and waits on it for its whole life, so the operating system frees the slot when that holder ends (fac-as77.105.1).
-- **Notice**: a Run's one-line report of how it ended, normally delivered into the conversation of the Manager pane its Run named first — the Epic Manager that started it, or a Project Manager or Epic Owner where that pane is the starter — never through the text box (fac-qpv.2). An Epic Manager's own Notices travel the same way, by the Epic-id form in `tell-pm` to its Epic Owner when one runs and to its Project Manager when none does (fac-as77.81.3, fac-as77.81.7).
-- **Flow**: the checks that say when the agent in one AI node may finish. A Workflow carries its nodes' Flows in its `flows/` folder, the one place they live; a node that needs different checks gets a forked Workflow (fac-qpv.3).
-- **Landing branch**: the branch a project's Epics start from and land on, named as `FACTORY_LANDING_BRANCH` in the project's `.archon/.env`, else develop where it has one, else main. `bin/landing-branch` is the one reader of that choice: `em` cuts each new Epic branch from its origin tip, `factory land <epic id>` with no `--onto` lands on it, and an Epic Manager names it in its ready-to-land Notice (fac-as77.81.7).
-- **Landing**: how a Run's commits reach its base branch: a pull request into the base branch and its squash merge, or the commits squashed onto the base branch, checked on that tree unless the recheck already passed it, and that branch pushed. `bin/land` does it in one place, and `factory land <epic id>` lands a whole Epic only after the epic review approves its current head, which it records as the `epic-review-approved:<head>` label.
-- **Worktree verdict**: what the read-only worktree report, `bin/worktrees`, says a Run's worktree has become: `KEEP` when a running, paused or pending Run is using it, `REVIEW` when its content is in no destination or it has uncommitted work, `LANE` when it is a place Runs land and is never offered for removal, and `DEAD` when it is clean and its content is in the base its Run recorded. The report names the exact command that removes a `DEAD` one (fac-cnb.4, fac-as77.77, fac-2jm).
+## People and agents
 
-- **Build set**: the pinned Archon and the pi it bundles, 1.9.0 under Archon 0.19.0, which Run nodes use. It moves only when Archon does (fac-zz7.2).
-- **Manager set**: the pinned version of the Factory's own pi, which Project Managers run, now 1.11.0. It moves ahead of the build set (fac-zz7.2).
+- **Human**: the person who owns every project and decides what matters. The Factory asks him only what he alone can answer.
+- **Agent**: a model session with its own instructions, tools and lifetime. The agent in a step of a Run is named by its work: the work agent, the spec review agent, the standards review agent, the demo agent, the Scout.
+- **Manager**: an agent the Human can talk to, in a herdr pane of its own: the GM, a Project Manager, an Epic Owner or an Epic Manager.
+- **GM**: the agent over all of a Mac's Project Managers. It keeps the Human's roadmap, takes an Idea to the right project and catches him up when he asks.
+- **Project Manager**: the agent that leads one project. It takes each new Idea to an Epic, answers other projects, and moves develop onto main on the Human's word.
+- **Epic Owner**: the agent that plans one Epic and answers for it, from the grilling to the landing. It decides every question its Epic Manager brings.
+- **Epic Manager**: the agent that gets one Epic's Beads built, in the pane below its Epic Owner. It starts Runs and decides nothing the Beads do not already say.
+- **Scout**: an agent that looks something up and hands back a short answer and a findings file.
+- **Council**: the GM settling one question with two or more Project Managers, so the Human decides once. Each of them is a **member**, and writes one reply.
+
+## The work
+
+- **Idea**: a few plain sentences about what a project should do.
+- **Spec**: the written version of an Idea, in the project's own words. It is the description of an Epic, not a file.
+- **Epic**: a Bead that holds one Spec and the Beads made from it. It has a branch of its own and a short name of two to four words, which its tab shows.
+- **Map**: an Epic for an Idea too big for one Spec. Each of its Beads settles one question, and each Spec it settles becomes an Epic.
+- **Bead**: one piece of work in Beads (`bd`): a thin slice that can be shown working by itself and fits in one fresh session. It names the Beads it waits for.
+- **Root Bead**: the Epic labelled `project-root` that stands for a whole project. It carries the project's priority, due date and state, and its description says what the project owns.
+- **Decided without asking**: the title of a comment on an Epic that lists what its Owner settled alone, so that the Human can object.
+- **Decision**: a question only the Human can answer.
+- **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. It is open until he answers, and done when the Manager that owns it has acted on the answer.
+- **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written.
+
+## Building
+
+- **Workflow**: an Archon workflow file, which says how one kind of work gets done. The **Workflow library** is the folder every project's Runs read them from: the Factory's own in `factory/`, the person's in groups beside it.
+- **Run**: one Workflow at work on one Bead, in a worktree of its own.
+- **Node**: one step of a Workflow. An agent does it, or a shell command.
+- **Flow**: the checks an agent's work must pass before that agent may finish its node.
+- **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a wrong sentence, or a note. The first three withhold approval.
+- **Full check**: everything a project checks before work lands, the command `FACTORY_CHECK` in its `.archon/.env`. A **scoped check** is a narrower one given to a Run, for the work and the reviews only.
+- **Human gate**: the point where a Run waits for the Human to judge a demo.
+- **Landing**: putting finished commits on the branch they belong to, by pull request or as one squashed commit, as this Mac or the project says. The **landing branch** is the one a project's Epics start from and land on: develop, unless the project names another.
+- **Worktree verdict**: what a Run's worktree has become. KEEP is in use, REVIEW holds something found nowhere else, LANE is a place Runs land, DEAD can go.
+- **Shared install**: one project's Node packages, installed once for each lockfile and linked into every worktree.
+
+## The Mac
+
+- **Setting**: one choice about this Mac's Factory, with its meaning and its default in one list (`factory settings`). The **Profile** is the file that holds the ones changed from their default. **Last good value** is the one a running program keeps using when the file cannot be read.
+- **Run slot**: one of the places a Run may build in at the same moment (`MAX_RUNS`). A Run that finds none waits in the **Run queue**, most important first. A **full-check slot** is the same for full checks (`FULL_CHECKS`).
+- **Project limit**: how many projects may be going at once (`MAX_PROJECTS`). A project is **going** while one of its Runs builds or one of its Managers works.
+- **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it.
+- **Waking**: setting a project's Manager to work. When a project runs out of work, the next in the Human's order is woken.
+- **Upkeep**: a change to what Runs or Managers run on. It waits in the Run queue for a moment when nothing builds.
+- **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, and what it cost. Each agent writes its own part.
+- **News**: what happened across the projects, kept until somebody asks. Each reader has a bookmark.
+- **Status page**: the web page that shows what is going and what waits on the Human, and takes his answers.
+- **Watchdog**: the script that looks every two minutes for a Manager or a Run that stopped with work left.
+- **Peer Mac**: the other Mac this one's GM can send a line to (`GM_PEER`).
+- **Factory core**: what every Mac installs from this repo.
+
+## Models
+
+- **Role**: a kind of agent work with a Chain of its own, such as `em` or `spec-review`. `bin/archon-roles` lists them.
+- **Chain**: the models one role runs on, in order, each at its thinking level. When a model's logins are used up, the next one takes over.
+- **Account**: one login to a provider, whose models share its usage limit. An `opencode-go` login has two: one for its paid models, and one for models whose names end in `-free`. A **seat** is a model reached through one account; a Chain entry can name several, and they take turns.
+- **Reset time**: when a used-up account comes back.
+- **Model catalog**: the models a pi folder knows. The Runs' copy is refreshed every hour.
+- **Scoped** and **holistic**: a change to one pane's Chains, and a change to the whole Mac's.
+- **Build set** and **Manager set**: the versions Runs use, Archon 0.19.0 with its pi 1.9.0, and the version of pi Managers use, 1.11.0. Each moves by itself.
 
 ## Words this Factory does not use
 
-These belonged to the earlier Factory, `~/Developer/graph_engineering`, deleted on 2026-11-18 and archived in `~/Developer/archive/graph_engineering-2026-11-18/`. Using them here would mix the two systems up.
+They belonged to an earlier Factory, retired on 2026-11-18, or to a tool that says it differently.
 
-- Boss: say Human. The home-folder `AGENTS.md` files still say Boss; they describe the same person.
-- Ticket: say Bead. Matt Pocock's `to-tickets` skill, which `to-beads` is adapted from, uses it.
-- Dispatcher, Helper, Portfolio Manager: there are no such programs or roles. Managers start Runs themselves — an Epic Manager its Epic's Beads, a Project Manager only research and, for an Epic with no Owner, the epic review.
-- Worker, implementer: say work agent, the agent in a Workflow's work node.
-- Reviewer, as a role: say spec review agent or standards review agent, the agent in a review node.
-- Step, as a unit of work: say Bead for the work and Node for a part of a Workflow.
-- lights-on, lights-off: say starting and stopping the Factory.
+- Boss: say Human.
+- Ticket: say Bead.
+- Worker, implementer: say work agent. Reviewer: say spec review agent or standards review agent.
+- Step, for a piece of work: say Bead.
+- Dispatcher, Helper, Portfolio Manager: there are none.

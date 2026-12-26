@@ -1,0 +1,268 @@
+/**
+ * A person's home with projects on it, for tests that ask the Factory a question: real `bin/`
+ * programs, a real record and feed, and stand-ins only for bd, Archon and herdr. Each stand-in
+ * answers as the real program does and lives in one file here.
+ */
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after } from "node:test";
+import { DatabaseSync } from 'node:sqlite';
+import type { SQLOutputValue } from 'node:sqlite';
+import { scratchDir } from "./scratch.ts";
+
+export const root = join(import.meta.dirname, "..", "..");
+
+/** A Bead as bd exports it. `waits_for` is the stand-in's own: the Beads that must close before this one is ready. */
+export type Bead = {
+	id: string;
+	title?: string;
+	issue_type?: string;
+	status?: string;
+	priority?: number;
+	labels?: Array<string>;
+	parent?: string;
+	description?: string;
+	due_at?: string;
+	waits_for?: Array<string>;
+	metadata?: Record<string, string>;
+	comments?: Array<{ text: string; created_at: string }>;
+};
+
+/** A Run as `archon workflow runs --json` prints it, as far as the Factory reads one. */
+export type ArchonRun = {
+	id: string;
+	status: string;
+	workflow_name?: string;
+	user_message?: string;
+	codebase_name?: string;
+	working_path?: string;
+	started_at?: string;
+	completed_at?: string;
+	last_activity_at?: string;
+	/** What a paused Run waits on the person for, at a Human gate. */
+	question?: string;
+	active_nodes?: Array<string>;
+};
+
+export type Answer = { status: number | null; stdout: string; stderr: string };
+
+export type Home = {
+	home: string;
+	factory: string;
+	env: NodeJS.ProcessEnv;
+	/** Makes a project on this Mac's list, with a root Bead of the priority named and the Beads given. */
+	project: (name: string, options?: { priority?: number; state?: string; beads?: Array<Bead>; due?: string }) => string;
+	/** The Beads a project holds now. */
+	beads: (name: string) => Array<Bead>;
+	runs: (runs: Array<ArchonRun>) => void;
+	/** Gives a project an origin of its own beside it, holding the branches named, each with a file of its own. */
+	origin: (name: string, branches: Array<string>) => string;
+	/** What git answers in a folder. */
+	git: (folder: string, ...args: Array<string>) => string;
+	/** Has herdr run what is typed into a pane, and pi stand in for itself: it records its Manager as idle, writes its arguments, environment and folder to pi-<label>.json, takes its pane's Notices as a session does, writing how many there were to its status file, and stays. */
+	panesRun: () => void;
+	/** What pi was started with under a label. */
+	started: (label: string) => { args: Array<string>; env: Record<string, string>; folder: string };
+	/** Lines of a stand-in's log, or none. */
+	log: (name: string) => string;
+	stand: (name: string, text: string) => void;
+	profile: (text: string) => void;
+	/** Runs one program of `bin/`, or one named by its path in this repo, in a folder of the home. */
+	run: (program: string, args?: Array<string>, options?: { cwd?: string; env?: NodeJS.ProcessEnv }) => Answer;
+	/** Starts a process that stands for a Manager and records it, as its launcher does. */
+	manager: (label: string, options: Recorded) => ChildProcess;
+	/** The rows of one table of the Factory's record. */
+	record: (statement: string) => Array<Record<string, SQLOutputValue>>;
+};
+
+/** What a program prints as JSON, or is sent as it. */
+export type Json = string | number | boolean | null | ReadonlyArray<Json> | { readonly [name: string]: Json };
+
+/** Takes a value for what its command promises: each test names what its own command or stand-in writes, and asserts on the fields it reads. */
+function asPromised<Promised>(value: unknown): value is Promised {
+	return value !== undefined && value !== null;
+}
+
+/** What a command or a stand-in printed as JSON. */
+export function promised<Promised>(text: string): Promised {
+	const read: unknown = JSON.parse(text);
+
+	if (!asPromised<Promised>(read)) {throw new Error(`nothing was printed: ${text}`);}
+
+	return read;
+}
+
+/** What a Manager's launcher and the Manager itself would have recorded. */
+export type Recorded = { role: string; folder: string; epic?: string; branch?: string; pane?: string; state?: string; session?: string };
+
+/** Starts a process that stands for a Manager, and records it in a home's Factory as its launcher does. */
+export const recordManager = (home: string, label: string, options: Recorded): ChildProcess => {
+	const stands = spawn("sleep", ["600"], { stdio: "ignore" });
+	after(() => {stands.kill("SIGKILL");});
+	const pid = String(stands.pid);
+
+	const write = (...fields: Array<string>): void => {
+		const wrote = spawnSync(join(root, "bin", "record"), fields, { env: { ...process.env, HOME: home, HERDR_PANE_ID: options.pane ?? `pane-${label}` }, encoding: "utf8" });
+
+		if (wrote.status !== 0) {throw new Error(wrote.stderr);}
+	};
+
+	write("manager-started", label, options.role, options.epic ?? "", options.branch ?? "", options.folder, pid);
+
+	if (options.state !== undefined) {write("manager-state", pid, options.state, "a-session", options.session ?? "");}
+
+	return stands;
+};
+
+const herdr = `#!/bin/sh
+echo "$*" >> "$STAND_INS/herdr.log"
+[ ! -e "$STAND_INS/herdr-broken" ] || { echo "no server is running" >&2; exit 1; }
+opened() {
+	pane=$1; shift
+	while [ $# -gt 1 ]; do [ "$1" != --cwd ] || echo "$2" > "$STAND_INS/cwd-$pane"; shift; done
+}
+case "$1 $2" in
+	"pane list") cat "$STAND_INS/panes.json" 2>/dev/null || echo '{"result":{"panes":[]}}' ;;
+	"workspace list") cat "$STAND_INS/workspaces.json" 2>/dev/null || echo '{"result":{"workspaces":[]}}' ;;
+	"pane process-info") cat "$STAND_INS/process-info.json" 2>/dev/null || exit 1 ;;
+	"workspace create"|"tab create") opened new-pane "$@"; echo '{"result":{"root_pane":{"pane_id":"new-pane"}}}' ;;
+	"pane split") opened split-pane "$@"; echo '{"result":{"pane":{"pane_id":"split-pane"}}}' ;;
+	"pane run")
+		# The redirections stand on the subshell, or it would keep the caller's pipe open as long as the pane runs.
+		if [ -e "$STAND_INS/panes-run" ]; then
+			(cd "$(cat "$STAND_INS/cwd-$3")" && HERDR_ENV=1 HERDR_PANE_ID=$3 exec nohup sh -c "$4") </dev/null >"$STAND_INS/pane-$3.out" 2>&1 &
+		fi ;;
+esac
+`;
+
+export const factoryHome = (): Home => {
+	const dir = realpathSync(scratchDir("factory-home-"));
+	const home = join(dir, "home");
+	const bin = join(dir, "bin");
+	const factory = join(home, ".local", "share", "factory");
+	const standIns = join(dir, "stand-ins");
+	const config = join(home, ".config", "factory");
+
+	for (const folder of [bin, factory, standIns, config]) {mkdirSync(folder, { recursive: true });}
+
+	copyFileSync(join(import.meta.dirname, "stand-in-bd.py"), join(bin, "bd"));
+	copyFileSync(join(import.meta.dirname, "stand-in-archon.py"), join(bin, "archon"));
+	writeFileSync(join(bin, "herdr"), herdr);
+
+	for (const name of ["bd", "archon", "herdr"]) {chmodSync(join(bin, name), 0o755);}
+
+	writeFileSync(join(config, "projects"), "");
+	writeFileSync(join(config, "profile"), "");
+
+	const env: NodeJS.ProcessEnv = {
+		HOME: home,
+		PATH: `${bin}:${process.env.PATH ?? ""}`,
+		STAND_INS: standIns,
+		TMPDIR: process.env.TMPDIR,
+		GIT_CONFIG_GLOBAL: "/dev/null",
+		// A gate's answer asks the person's login shell for its PATH, and the stand-ins must stay first on it.
+		SHELL: "/usr/bin/false",
+	};
+
+	const run: Home["run"] = (program, args = [], options = {}) => {
+		const done = spawnSync(program.includes("/") ? join(root, program) : join(root, "bin", program), args, {
+			cwd: options.cwd ?? home,
+			env: { ...env, ...options.env },
+			encoding: "utf8",
+		});
+
+		return { status: done.status, stdout: done.stdout, stderr: done.stderr };
+	};
+
+	const folderOf = (name: string): string => join(home, "projects", name);
+
+	const git = (folder: string, ...args: Array<string>): string => execFileSync("git", ["-C", folder, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+	return {
+		home,
+		factory,
+		env,
+		project: (name, options = {}) => {
+			const folder = folderOf(name);
+			mkdirSync(join(folder, ".beads"), { recursive: true });
+
+			if (!existsSync(join(folder, ".git"))) {
+				spawnSync("git", ["init", "-q", "-b", "main", folder], { env });
+				spawnSync("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], { env });
+			}
+
+			const status = { active: "open", paused: "deferred", retired: "closed" }[options.state ?? "active"] ?? "open";
+
+			const rootBead: Bead = { id: `${name}-root`, title: name, issue_type: "epic", status, priority: options.priority ?? 2, labels: ["project-root"], due_at: options.due };
+
+			writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify([rootBead, ...(options.beads ?? [])]));
+			const list = join(config, "projects");
+			const listed = readFileSync(list, "utf8").split("\n").filter(Boolean);
+
+			if (!listed.includes(folder)) {writeFileSync(list, `${[...listed, folder].join("\n")}\n`);}
+
+			return folder;
+		},
+		beads: (name) => {
+			return promised<Array<Bead>>(readFileSync(join(folderOf(name), ".beads", "stand-in.json"), "utf8"));
+		},
+		origin: (name, branches) => {
+			const folder = folderOf(name);
+			const bare = join(dir, `${name}.git`);
+			git(dir, "init", "-q", "--bare", bare);
+			git(folder, "config", "user.name", "A Person");
+			git(folder, "config", "user.email", "person@example.com");
+			git(folder, "remote", "add", "origin", bare);
+
+			for (const branch of branches) {
+				if (branch !== "main") {git(folder, "checkout", "-q", "-b", branch, "main");}
+
+				writeFileSync(join(folder, `on-${branch.replaceAll("/", "-")}.txt`), `${branch}\n`);
+				git(folder, "add", ".", ":!.beads");
+				git(folder, "commit", "-q", "-m", `work on ${branch}`);
+				git(folder, "push", "-q", "-u", "origin", branch);
+				git(folder, "checkout", "-q", "main");
+			}
+
+			return bare;
+		},
+		git,
+		panesRun: () => {
+			writeFileSync(join(standIns, "panes-run"), "");
+			writeFileSync(join(bin, "pi"), `#!/usr/bin/env python3
+import json, os, subprocess, sys, time
+label = os.environ["FACTORY_PM_AGENT"]
+session = os.path.join(os.environ["STAND_INS"], label + ".jsonl")
+open(session, "a").write("{}\\n")
+with open(os.path.join(os.environ["STAND_INS"], f"pi-{label}.json"), "w") as handle:
+    json.dump({"args": sys.argv[1:], "env": dict(os.environ), "folder": os.getcwd()}, handle)
+subprocess.run([${JSON.stringify(join(root, "bin", "record"))}, "manager-state", str(os.getpid()), "idle", "a-session", session])
+notices = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "notices", label)
+os.makedirs(os.path.dirname(notices), exist_ok=True)
+waiting = open(notices + ".md").read().count("\\n") if os.path.exists(notices + ".md") else 0
+with open(notices + ".status", "w") as handle:
+    handle.write(f"{waiting}\\n")
+time.sleep(60)
+`);
+			chmodSync(join(bin, "pi"), 0o755);
+		},
+		started: (label) => {
+			return promised<{ args: Array<string>; env: Record<string, string>; folder: string }>(readFileSync(join(standIns, `pi-${label}.json`), "utf8"));
+		},
+		runs: (runs) => writeFileSync(join(standIns, "runs.json"), JSON.stringify(runs)),
+		log: (name) => (existsSync(join(standIns, `${name}.log`)) ? readFileSync(join(standIns, `${name}.log`), "utf8") : ""),
+		stand: (name, text) => writeFileSync(join(standIns, name), text),
+		profile: (text) => writeFileSync(join(config, "profile"), text),
+		run,
+		manager: (label, options) => recordManager(home, label, options),
+		record: (statement) => {
+			const store = new DatabaseSync(join(factory, "record.db"), { readOnly: true });
+			const rows = store.prepare(statement).all().map((row) => ({ ...row }));
+			store.close();
+
+			return rows;
+		},
+	};
+};

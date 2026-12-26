@@ -21,4 +21,14 @@ export default defineConfig({
 		"anti-slop/require-readable-spacing": "error",
 		"anti-slop/require-safety-comment-for-type-assertion": "error",
 	},
+	overrides: [
+		{
+			// The status page's own scripts, which a browser runs as they stand: shared.js gives the
+			// others its functions, and each value the server sends is looked at where it is shown.
+			files: ["bin/factory_core/page/*.js"],
+			env: { browser: true },
+			globals: { pagePrefix: "readonly", renderSidebar: "readonly", resetText: "readonly", tickingText: "readonly" },
+			rules: { "anti-slop/no-runtime-typeof": "off", "no-redeclare": "off", "no-unused-vars": "off" },
+		},
+	],
 });

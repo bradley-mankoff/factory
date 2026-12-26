@@ -6,6 +6,18 @@
 # lint break fails in seconds instead of after the whole suite. Fast by design; a long
 # test belongs in the background with this reading its saved result.
 #
+# Started by hand — with no FACTORY_FULL_CHECK_HELD mark from bin/full-check — this
+# check runs itself through the bin/full-check beside it, with
+# FACTORY_FULL_CHECK_BY_HAND=1: the whole check then holds one of the Mac's
+# full-check slots and starts under the utility clamp (set by bin/full-check
+# through taskpolicy, so it gives way once herdr itself runs Interactive),
+# waits saying so when no slot is free, writes nothing into an ARTIFACTS_DIR its
+# environment names, and shows its whole output. Run through bin/full-check, with
+# the mark set, it goes straight on, so a check never takes two slots or waits for
+# itself (fac-as77.139.15, fac-as77.139.16). The tests run at a concurrency of half
+# the Mac's cores, rounded down and at least 2, so one check never fills the
+# machine alone.
+#
 # Every test and every command a test spawns makes its scratch under $TMPDIR, so the check
 # gives the whole run one parent folder there, `factory-check-<pid>-<rand>`, and exports it
 # as $TMPDIR: the trap below removes it when the check ends, by signal as by exit, and the
@@ -19,24 +31,96 @@
 # factory-promote-* holding a git worktree, factory-em-merge.*, factory-runs*) once one
 # has stood untouched for six hours, which those short-lived folders never reach in
 # normal use. tests/fixtures/scratch.ts keeps the same rules for a bare `node --test` run.
+#
+# The sweep never looks inside a live check's parent. A check started inside the suite
+# (tests/lint-check.test.ts) inherits the outer check's parent as its $TMPDIR, and its
+# own parent is made inside that, so $TMPDIR can sit two or more live checks deep; a
+# folder inside a live check is that check's in-flight scratch however old its stamp
+# looks (fac-as77.139.1). So the sweep looks at $TMPDIR and every folder above it and
+# steps out beside the outermost live check's parent among them, leaving everything
+# inside it standing; an ordinary folder or a dead check's folder between two live
+# checks does not end the walk out. With no live check above it, $TMPDIR itself is
+# swept, and a dead check's folder used as $TMPDIR is swept inside, its contents being
+# leftovers the next check beside it then removes whole. This check's own parent is
+# still made under $TMPDIR as before, nested inside a live parent when run from one,
+# and removed by the trap at its end.
 set -e
+# By hand, this check first takes a full-check slot through the helper beside it
+# and runs under the utility clamp under it; through the helper already (the mark it sets on
+# the check it runs) it goes straight on. Where no helper stands beside it, the
+# check runs as it did before rather than failing for the missing helper.
+if [ -z "${FACTORY_FULL_CHECK_HELD:-}" ]; then
+	check_dir=$(dirname "$0")
+	if [ -x "$check_dir/../bin/full-check" ]; then
+		FACTORY_FULL_CHECK_BY_HAND=1
+		export FACTORY_FULL_CHECK_BY_HAND
+		# This check's own path travels in a variable the command string expands in
+		# double quotes, so the shell bin/full-check runs it through never parses
+		# the path itself: a checkout under a folder holding an apostrophe or a
+		# space still runs its check (fac-as77.139.15).
+		FACTORY_FULL_CHECK_OWN_PATH="$check_dir/check"
+		export FACTORY_FULL_CHECK_OWN_PATH
+		exec "$check_dir/../bin/full-check" check '"$FACTORY_FULL_CHECK_OWN_PATH"'
+	fi
+fi
+# The variable above was the hand start's alone, for reaching the check through
+# the helper: drop it before anything this check runs inherits it, so neither
+# the check's own commands nor its tests see it (fac-as77.139.15).
+unset FACTORY_FULL_CHECK_OWN_PATH
+# A Run that started this check names FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT for
+# the check it runs (fac-as77.58). This check's tests shape their own Runs, each naming
+# its own base, so the outer Run's variables must not leak into the Runs they shape:
+# drop them here as a bare `node --test` run's harnesses drop them (fac-as77.58).
+unset FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
 cd "$(dirname "$0")/.."
 outer_tmp=${TMPDIR:-/tmp}
-for entry in "$outer_tmp"/factory-check-*; do
+# Whether pid $1 still runs: ps catches another person's process, which kill -0 refuses.
+running() {
+	kill -0 "$1" 2>/dev/null || [ -n "$(ps -p "$1" -o comm= 2>/dev/null)" ]
+}
+sweep_tmp=$outer_tmp
+walk_tmp=${outer_tmp%/}
+[ -n "$walk_tmp" ] || walk_tmp=/
+while :; do
+	walk_name=${walk_tmp##*/}
+	case "$walk_name" in
+		factory-check-*-*)
+			owner_pid=${walk_name#factory-check-}
+			owner_pid=${owner_pid%%-*}
+			case "$owner_pid" in
+				''|*[!0-9]*) ;;
+				*)
+					if running "$owner_pid"; then
+						sweep_tmp=$(dirname "$walk_tmp")
+					fi
+					;;
+			esac
+			;;
+	esac
+	parent_tmp=$(dirname "$walk_tmp")
+	if [ "$parent_tmp" = "$walk_tmp" ]; then
+		break
+	fi
+	walk_tmp=$parent_tmp
+done
+for entry in "$sweep_tmp"/factory-check-*; do
 	[ -d "$entry" ] || continue
 	pid=${entry##*/factory-check-}
 	pid=${pid%%-*}
 	case "$pid" in
 		''|*[!0-9]*) continue ;;
 	esac
-	if kill -0 "$pid" 2>/dev/null || [ -n "$(ps -p "$pid" -o comm= 2>/dev/null)" ]; then
+	if running "$pid"; then
 		continue
 	fi
 	rm -rf "$entry" || true
 done
-find "$outer_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
+find "$sweep_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
 factory_check_tmp=$(mktemp -d "$outer_tmp/factory-check-$$-XXXXXX")
 export TMPDIR=$factory_check_tmp
+# A test sends nobody usage statistics. bd's writer of them also runs on after its command has ended,
+# and a test then could not remove its folder (2026-12-25).
+export DO_NOT_TRACK=1
 trap 'rm -rf "$factory_check_tmp" 2>/dev/null || true' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -72,8 +156,16 @@ TRIPWIRE
 chmod +x "$factory_check_tmp/herdr-tripwire/herdr"
 PATH="$factory_check_tmp/herdr-tripwire:$PATH"
 export PATH
+# Half the cores at a time, rounded down and at least 2: two whole checks alone
+# must not fill the Mac, each test file spawning bd, git and more (fac-as77.139.15).
+cores=$(sysctl -n hw.nlogicalcpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')
+case "$cores" in ''|*[!0-9]*) cores=2 ;; esac
+concurrency=$((cores / 2))
+if [ "$concurrency" -lt 2 ]; then
+	concurrency=2
+fi
 tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
-[ -z "$tests" ] || node --experimental-strip-types --no-warnings --test $tests
+[ -z "$tests" ] || node --experimental-strip-types --no-warnings --test-concurrency="$concurrency" --test $tests
 if [ -s "$factory_check_tmp/herdr-tripwire-calls" ]; then
 	echo "a test called the real herdr:" >&2
 	cat "$factory_check_tmp/herdr-tripwire-calls" >&2

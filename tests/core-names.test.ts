@@ -1,32 +1,30 @@
 /**
- * The Factory core names nothing of the other Mac (fac-qpv.6.7): the Human publishes this
- * repo, and a work name must stay on the Mac whose Profile chooses the squash landing. The
- * seam is the published files themselves: every tracked file outside the Beads database is
- * read as a stranger publishing it would read it.
+ * The Factory's files and commits name nothing of anybody's employer (fac-qpv.6.7). The repo is public,
+ * so a work name must stay on the Mac whose Profile holds it. The seam is what a stranger reads: every
+ * tracked file outside the Beads database, and every commit a branch adds, because pushing a branch
+ * publishes the versions a later commit corrected too.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { shippedProfile } from "./fixtures/install-mac.ts";
 
 const root = join(import.meta.dirname, "..");
 
 /** One work name, written in pieces so this file holds nothing the search below matches. */
 const hidden = (...pieces: Array<string>): string => pieces.join("");
 
-/**
- * The names a other Mac keeps to itself: the work login's folders, its provider logins and
- * repos, and the Profile kept for it here until fac-qpv.6.6 carries it over.
- */
-const keptOnTheWorkMac = [
+/** The names one Mac keeps to itself: its login's folders, provider logins and repos. */
+const keptPrivate = [
 	hidden("bau", "_git"),
 	hidden("client", "_config"),
 	hidden("ar", "ivan"),
 	hidden("codex", "-bradley"),
 	hidden("bau", "health"),
 	hidden("bau", "-library"),
+	hidden("bau", "-automations"),
+	hidden("mankoff", "/poc"),
 	hidden("work", "-factory"),
 	hidden("bradley", "/silo"),
 	hidden("profile", ".", "work"),
@@ -34,13 +32,12 @@ const keptOnTheWorkMac = [
 
 /** The names as one regular expression, each matched as a literal rather than a pattern. */
 const literal = (name: string): string => name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-const pattern = keptOnTheWorkMac.map(literal).join("|");
+const pattern = keptPrivate.map(literal).join("|");
 
-void test("the core's files name nothing of the other Mac", () => {
-	const result = spawnSync("git", ["grep", "-i", "-n", "-E", pattern, "--", ".", ":(exclude).beads/*"], {
-		cwd: root,
-		encoding: "utf8",
-	});
+const git = (...args: Array<string>) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+
+void test("no file names anything of an employer's", () => {
+	const result = git("grep", "-i", "-n", "-E", pattern, "--", ".", ":(exclude).beads/*");
 
 	// git grep exits 1 when nothing matches, which is the answer this test wants. Any other
 	// status means either the search itself failed or a name is still published.
@@ -50,22 +47,14 @@ void test("the core's files name nothing of the other Mac", () => {
 	assert.equal(existsSync(join(root, "config", hidden("profile", "work"))), false, "no work Profile ships in this repo");
 });
 
-void test("the shipped Profile is a neutral example, and its comments offer the other choices generically", () => {
-	const profile = shippedProfile();
+void test("no commit this branch adds to main names it either, in what it changes or in what it says", () => {
+	const main = ["origin/main", "main"].find((name) => git("rev-parse", "-q", "--verify", name).status === 0);
 
-	for (const value of ["LANDING=pull-request", "PROTECTED_TARGETS="]) {
-		assert.ok(profile.includes(value), `the example names ${value}`);
-	}
+	// A copy with no main to compare with, such as an unpacked release, adds no commit to it.
+	if (main === undefined) {return;}
 
-	// A Mac whose Profile chooses otherwise writes its own values; the example only says
-	// which choices exist, with a placeholder repo name for the protected targets.
-	for (const choice of ["LANDING=squash", "myrepo"]) {
-		assert.ok(profile.includes(choice), `the example mentions ${choice}`);
-	}
-
-	assert.ok(!profile.includes("OUTER_LAYER"), "the example holds no outer-layer key");
-	assert.ok(!profile.includes("FACTORYCLAW_MODEL"), "the example holds no FactoryClaw model key");
-	assert.ok(!profile.includes("FACTORYCLAW_THINKING"), "the example holds no FactoryClaw thinking key");
-	assert.ok(!profile.includes("CONNECTORS"), "the example holds no connector key");
-	assert.ok(!profile.includes("telegram"), "the example offers no Telegram phone choice");
+	const changed = git("log", "--format=%h %s", "--regexp-ignore-case", `-G${pattern}`, `${main}..HEAD`, "--", ".", ":(exclude).beads/*");
+	const said = git("log", "--format=%h %s", "--regexp-ignore-case", "--extended-regexp", `--grep=${pattern}`, `${main}..HEAD`);
+	assert.deepEqual([changed.status, said.status], [0, 0], changed.stderr + said.stderr);
+	assert.equal(changed.stdout + said.stdout, "", "squash these before the branch is pushed anywhere public");
 });

@@ -209,7 +209,6 @@ const workflowNode = (name: string, id: string): string => {
 void test("the core build Workflows and factory-task record the shared config before work and restore it after", () => {
 	for (const [name, agent] of [
 		["factory-build", "work"],
-		["factory-build-gated", "work"],
 		["factory-task", "task"],
 	] as const) {
 		assert.match(workflowNode(name, "bead"), /git-config-guard" record \|\| exit 1/, `${name}'s first shell node records the shared config before its ${agent} node and fails the Run when the record fails, before its ${agent} node spends any work`);

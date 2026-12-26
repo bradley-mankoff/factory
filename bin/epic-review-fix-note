@@ -1,0 +1,14 @@
+#!/bin/sh
+# epic-review-fix-note <fix commit> <Epic branch>: prints the one sentence naming where a
+# kept fix commit stays and the command that brings it onto the Epic branch (fac-as77.47.4).
+#
+# The one place that sentence is stated, called by factory-epic-review's record-verdict and
+# standards-withheld nodes, so every ending that leaves a fix commit unpushed names it and
+# the command that brings it onto the Epic branch the same way, and the two cannot drift.
+set -eu
+
+if [ $# -ne 2 ]; then
+	echo "usage: epic-review-fix-note <fix commit> <Epic branch>" >&2
+	exit 2
+fi
+printf "The fix commit %s stays in this repo's shared git store; bring it onto Epic branch %s by running 'git merge --ff-only %s' in the Epic Manager's worktree.\n" "$1" "$2" "$1"

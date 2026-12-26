@@ -1,0 +1,259 @@
+/*
+ * The shared stylesheet every hub page links (fac-as77.24.8): the Open Props
+ * 1.7.23 tokens the rules below use, at their Open Props values, whose licence
+ * the hub server serves at /open-props-license.txt, then the hub pages' own
+ * tokens and rules on top of them. Only a token a rule below uses is copied
+ * here; a rule that needs another Open Props token adds it here at its
+ * 1.7.23 value. Open Props' shadows file names its dark block through a
+ * custom-media alias browsers do not read, so the shadow's two dark values
+ * are written out in full below instead. Nothing here names another host:
+ * the hub server serves this file itself.
+ */
+
+/* Open Props fonts (1.7.23 values): the families, weights, line height and sizes the rules below use. */
+:where(html) {
+  --font-system-ui: system-ui, sans-serif;
+  --font-sans: var(--font-system-ui);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --font-weight-6: 600;
+  --font-weight-7: 700;
+  --font-lineheight-2: 1.375;
+  --font-size-1: 1rem;
+  --font-size-2: 1.1rem;
+  --font-size-3: 1.25rem;
+  --font-size-fluid-0: clamp(.75rem, 2vw, 1rem);
+  --font-size-fluid-1: clamp(1rem, 4vw, 1.5rem);
+}
+
+/* Open Props sizes (1.7.23 values): the spaces the rules below use. */
+:where(html) {
+  --size-1: .25rem;
+  --size-2: .5rem;
+  --size-3: 1rem;
+  --size-4: 1.25rem;
+}
+
+/* Open Props borders (1.7.23 values): the border sizes and radii the rules below use. */
+:where(html) {
+  --border-size-1: 1px;
+  --border-size-2: 2px;
+  --radius-2: 5px;
+  --radius-round: 1e5px;
+}
+
+/* Open Props shadows (1.7.23 values): the one shadow the rules below use, and the values its dark scheme redefines. */
+:where(html) {
+  --shadow-color: 220 3% 15%;
+  --shadow-strength: 1%;
+  --shadow-strength-4: calc(var(--shadow-strength) + 3%);
+  --shadow-strength-6: calc(var(--shadow-strength) + 5%);
+  --shadow-2:
+    0 3px 5px -2px hsl(var(--shadow-color) / var(--shadow-strength-4)),
+    0 7px 14px -5px hsl(var(--shadow-color) / var(--shadow-strength-6));
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(html) {
+    --shadow-color: 220 40% 2%;
+    --shadow-strength: 25%;
+  }
+}
+
+/* Open Props gray (1.7.23 values): the shades the hub pages' own tokens below name. */
+:where(html) {
+  --gray-0: #f8f9fa;
+  --gray-1: #f1f3f5;
+  --gray-2: #e9ecef;
+  --gray-3: #dee2e6;
+  --gray-4: #ced4da;
+  --gray-7: #495057;
+  --gray-8: #343a40;
+  --gray-9: #212529;
+  --gray-10: #16191d;
+  --gray-12: #030507;
+}
+
+/* Open Props green (1.7.23 values): the shades the hub pages' own tokens below name. */
+:where(html) {
+  --green-4: #69db7c;
+  --green-9: #2b8a3e;
+}
+
+/* Open Props yellow (1.7.23 values): the shades the hub pages' own tokens below name. */
+:where(html) {
+  --yellow-4: #ffd43b;
+  --yellow-9: #e67700;
+}
+
+/* Open Props orange (1.7.23 values): the shades the hub pages' own tokens below name. */
+:where(html) {
+  --orange-4: #ffa94d;
+  --orange-8: #e8590c;
+}
+
+/* Open Props red (1.7.23 values): the shades the hub pages' own tokens below name. */
+:where(html) {
+  --red-4: #ff8787;
+  --red-8: #e03131;
+}
+
+/*
+ * The hub pages' own tokens, on the Open Props tokens above: quiet grays for the
+ * frame, and a hue only where it means something — waiting on the person,
+ * failed, working, and caution. The dark block follows the device's own
+ * setting and redefines every token the rules below read, so no rule below
+ * names a scheme.
+ */
+:root {
+  color-scheme: light;
+  --bg: var(--gray-0);
+  --surface: var(--gray-0);
+  --ink: var(--gray-9);
+  --muted: var(--gray-7);
+  --line: var(--gray-3);
+  --line-soft: var(--gray-2);
+  --track: var(--gray-2);
+  --ok: var(--green-9);
+  --caution: var(--yellow-9);
+  --waiting: var(--orange-8);
+  --failed: var(--red-8);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: var(--gray-12);
+    --surface: var(--gray-10);
+    --ink: var(--gray-1);
+    --muted: var(--gray-4);
+    --line: var(--gray-8);
+    --line-soft: var(--gray-9);
+    --track: var(--gray-8);
+    --ok: var(--green-4);
+    --caution: var(--yellow-4);
+    --waiting: var(--orange-4);
+    --failed: var(--red-4);
+  }
+}
+body { font-family: var(--font-sans); background: var(--bg); color: var(--ink); margin: var(--size-3); max-width: 720px; display: flex; flex-direction: column; line-height: var(--font-lineheight-2); }
+#content { flex: 1; min-width: 0; width: 100%; }
+a { color: var(--ink); }
+:focus-visible { outline: var(--border-size-2) solid var(--ink); outline-offset: 2px; }
+button { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); padding: var(--size-2) var(--size-3); cursor: pointer; }
+button:hover { background: var(--line-soft); }
+textarea, input, select { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); }
+#menu-button { display: none; font-size: var(--font-size-1); margin: 0 0 var(--size-2); align-self: flex-start; }
+#sidebar { display: none; }
+#sidebar.open { display: block; }
+#sidebar a { display: block; padding: var(--size-2) var(--size-1); border-radius: var(--radius-2); }
+#sidebar a:hover { background: var(--line-soft); }
+#sidebar a[aria-current="page"] { font-weight: var(--font-weight-7); }
+h1 { font-size: var(--font-size-3); }
+#counts { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-3); }
+details { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
+summary { cursor: pointer; font-weight: var(--font-weight-6); padding: var(--size-1) 0; }
+details details { margin-left: var(--size-3); }
+details details details { margin-left: var(--size-4); }
+.manager-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--size-3); row-gap: var(--size-1); color: var(--muted); font-size: var(--font-size-fluid-0); margin: var(--size-1) 0; min-width: 0; }
+.manager-model { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
+.manager-answered { overflow-wrap: anywhere; min-width: 0; }
+.manager-window { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--size-1); min-width: 0; max-width: 100%; }
+.manager-window-label { font-weight: var(--font-weight-6); }
+.manager-window-track { display: inline-block; flex: none; width: 2.75rem; height: 5px; border-radius: var(--radius-round); background: var(--track); overflow: hidden; }
+.manager-window-fill { display: block; height: 5px; border-radius: var(--radius-round); }
+.manager-window-left { color: var(--ink); font-weight: var(--font-weight-6); white-space: nowrap; }
+.manager-window-reset { font-size: .85em; }
+.run-lines { margin: var(--size-1) 0; min-width: 0; }
+.run-line { display: flex; flex-wrap: wrap; column-gap: var(--size-3); font-size: var(--font-size-fluid-0); min-width: 0; }
+.run-line-title { overflow-wrap: anywhere; min-width: 0; }
+.run-line-detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.run-line-waiting .run-line-title { color: var(--waiting); font-weight: var(--font-weight-6); }
+.ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
+.ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--size-1) 0; }
+.ask a { overflow-wrap: anywhere; }
+.ask video { max-width: 100%; border-radius: var(--radius-2); }
+.demo-video-gone { font-style: italic; }
+.ask button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; }
+.ask textarea { font-size: var(--font-size-1); margin: var(--size-1) 0; width: 100%; box-sizing: border-box; display: block; padding: var(--size-2); }
+.ask-message:empty { display: none; }
+.grilling-heading { font-weight: var(--font-weight-6); }
+.grilling-question { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
+.grilling-yes.selected { font-weight: var(--font-weight-7); background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.spec-review details { margin: var(--size-1) 0; }
+.closed-beads { margin: var(--size-1) 0; }
+.change-address { overflow-wrap: anywhere; margin: var(--size-1) 0; }
+.priority-message, .go-message { display: block; font-weight: 400; margin-top: var(--size-1); }
+.priority-message:empty, .global-message:empty, .go-message:empty { display: none; }
+#global { margin: var(--size-2) 0 var(--size-3); }
+#global button, #global select { font-size: var(--font-size-1); margin-left: var(--size-2); }
+summary select, summary button { font-size: var(--font-size-1); margin-left: var(--size-2); }
+/* The information icon that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: a tap target beside the heading's words, set off by a thumb's gap. */
+.runs-info-icon { margin-left: var(--size-2); text-decoration: none; }
+#global .runs-info-icon { margin-left: var(--size-3); }
+/* The filter a filtered Runs page shows (fac-as77.24.2): what it keeps only, and the tap that removes it, on one line under the heading. */
+.runs-filter { margin: var(--size-2) 0 var(--size-3); }
+.runs-filter-clear { margin-left: var(--size-2); }
+.snapshot-section { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
+.snapshot-section-title { font-weight: var(--font-weight-7); font-size: var(--font-size-fluid-1); }
+.snapshot-section-subtitle { color: var(--muted); margin-top: var(--size-1); }
+.snapshot-label { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-3); }
+.snapshot-figure { display: flex; justify-content: space-between; gap: var(--size-3); padding: var(--size-1) 0; }
+.snapshot-meter { padding: var(--size-1) 0; }
+.snapshot-meter-row { display: flex; justify-content: space-between; gap: var(--size-3); }
+.snapshot-meter-track { background: var(--track); border-radius: var(--radius-round); height: 6px; margin: var(--size-1) 0; }
+.snapshot-meter-fill { height: 6px; border-radius: var(--radius-round); }
+.snapshot-meter-reset, .snapshot-meter-note { color: var(--muted); font-size: var(--font-size-fluid-0); }
+.snapshot-columns, .snapshot-row { display: flex; gap: var(--size-3); padding: var(--size-1) 0; }
+.snapshot-columns { font-weight: var(--font-weight-7); color: var(--muted); font-size: var(--font-size-fluid-0); }
+.snapshot-column, .snapshot-cell { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.snapshot-align-right { text-align: right; }
+.snapshot-align-center { text-align: center; }
+.snapshot-search { font-size: var(--font-size-1); width: 100%; box-sizing: border-box; margin: var(--size-1) 0; padding: var(--size-2); }
+/* A row kept within an eye's follow from its left column to its right: capped at 36rem and standing at the left of a wide page, never stretched. Every group row on every Bar page carries it, because the one renderer gives it to each group item it draws; the main page's Manager rows can share it later. */
+.capped-row { max-width: 36rem; }
+.snapshot-group-item { padding: var(--size-1) 0; }
+.snapshot-group-head { display: flex; justify-content: space-between; gap: var(--size-3); }
+/* The title keeps its width first, so the detail is what gives way: the titles line wraps, a title at most the line's width is drawn as one nowrap part per ' · '-separated piece (the renderer puts each part in a .snapshot-group-title-part span, the separators between them), so a line breaks only between parts and a Bead id sits whole on one line at a phone width whatever the Epic short name beside it; and the detail shrinks far sooner than the title — dropped below the title when the two do not fit together, and cut with an ellipsis only when it is too wide even on a line of its own. */
+.snapshot-group-titles { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--size-2); min-width: 0; flex: 1; }
+.snapshot-group-title { font-weight: var(--font-weight-6); flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.snapshot-group-title-part { white-space: nowrap; }
+.snapshot-group-title-struck { color: var(--muted); text-decoration-line: line-through; text-decoration-color: var(--ink); }
+.snapshot-group-detail { color: var(--muted); font-size: var(--font-size-fluid-0); flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snapshot-group-values { flex: none; }
+.snapshot-group-subtitle { color: var(--muted); font-size: var(--font-size-fluid-0); }
+.snapshot-group-value { font-variant-numeric: tabular-nums; }
+.snapshot-waiting { display: block; text-align: right; color: var(--muted); font-size: var(--font-size-fluid-0); }
+.snapshot-group-children { margin-left: var(--size-3); border-left: var(--border-size-1) solid var(--line-soft); padding-left: var(--size-2); }
+.snapshot-link { display: block; padding: var(--size-1) 0; }
+.snapshot-link-subtitle { display: block; color: var(--muted); font-size: var(--font-size-fluid-0); }
+.snapshot-note, .snapshot-updated { color: var(--muted); font-size: var(--font-size-fluid-0); margin-top: var(--size-1); }
+.snapshot-color-green { color: var(--ok); }
+.snapshot-color-yellow { color: var(--caution); }
+.snapshot-color-orange { color: var(--waiting); }
+.snapshot-color-red { color: var(--failed); }
+.snapshot-color-gray { color: var(--muted); }
+.snapshot-meter-fill.snapshot-color-green, .manager-window-fill.snapshot-color-green { background-color: var(--ok); }
+.snapshot-meter-fill.snapshot-color-yellow { background-color: var(--caution); }
+.snapshot-meter-fill.snapshot-color-orange, .manager-window-fill.snapshot-color-orange { background-color: var(--waiting); }
+.snapshot-meter-fill.snapshot-color-red, .manager-window-fill.snapshot-color-red { background-color: var(--failed); }
+.snapshot-meter-fill.snapshot-color-gray { background-color: var(--muted); }
+.snapshot-unavailable { color: var(--muted); }
+#settings-button { align-self: flex-start; font-size: var(--font-size-2); margin: 0 0 var(--size-2); }
+.settings-window { background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); padding: var(--size-3); margin: 0 0 var(--size-3); }
+.settings-title { font-size: var(--font-size-2); font-weight: var(--font-weight-7); }
+.settings-group { font-weight: var(--font-weight-7); margin-top: var(--size-3); }
+.settings-field { padding: var(--size-1) 0; }
+.settings-field-name { font-weight: var(--font-weight-6); }
+.settings-help, .settings-message { color: var(--muted); font-size: var(--font-size-fluid-0); }
+.settings-message:empty { display: none; }
+.settings-entry { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; }
+.settings-window input, .settings-window select, .settings-window button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-sizing: border-box; }
+@media (max-width: 720px) {
+#sidebar { display: none; }
+#sidebar.open { display: block; }
+#menu-button { display: block; }
+}
+@media (min-width: 721px) {
+body { margin: var(--size-3) auto; padding: 0 var(--size-3); box-sizing: border-box; max-width: 1200px; flex-direction: row; align-items: flex-start; }
+#sidebar { display: block; width: 180px; flex: none; padding-right: var(--size-3); }
+#menu-button { display: none; }
+}

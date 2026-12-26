@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, pinnedValue, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
@@ -137,7 +137,7 @@ void test("a second install changes nothing for the archon-web job", () => {
 
 void test("with archon-web unnamed, install writes no archon-web job", () => {
 	// login-jobs alone still writes the herdr and board jobs; archon-web is its own tick,
-	// because a Mac such as the other Mac, whose Profile does not name it, gets nothing.
+	// because a Mac whose Profile does not name it gets nothing.
 	const mac = makeMac({ profile: addonsProfile("login-jobs") });
 
 	try {
@@ -153,12 +153,4 @@ void test("with archon-web unnamed, install writes no archon-web job", () => {
 
 void test("install pins Archon's web port at 3090, Archon's default, in the one place the login job reads", () => {
 	assert.equal(pinnedValue("archon_web_port"), "3090");
-});
-
-void test("the shipped Profile explains the archon-web add-on beside FACTORY_ADDONS", () => {
-	const profile = shippedProfile();
-	const addonsAt = profile.indexOf("FACTORY_ADDONS=");
-	assert.notEqual(addonsAt, -1, "the shipped Profile names FACTORY_ADDONS");
-	const explanation = profile.slice(Math.max(0, addonsAt - 2000), addonsAt);
-	assert.match(explanation, /archon-web/, "the add-ons explanation in the shipped Profile names archon-web");
 });

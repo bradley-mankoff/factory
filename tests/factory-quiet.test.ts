@@ -10,7 +10,7 @@
  * returning to the Mac does not sound for it. A Human gate in Archon's attention
  * queue counts as this pane's Ask when the Run's message names this pane. The seam
  * is bin/factory's own `main` dispatch to its `quiet` subcommand, run by python3
- * loading bin/factory as a module the way bin/report-pm loads it, against a
+ * on the Factory's own modules, against a
  * temporary project with stand-ins for `bd`, `archon` and the presence read
  * `ioreg` first on PATH, a temporary HOME holding a
  * fixture Heeler notify.json when a test writes one, and a scratch state folder:
@@ -92,14 +92,13 @@ const withoutNamedQuietDeadlines = (env: NodeJS.ProcessEnv): void => {
 const MODULE_DRIVER_TIMEOUT_MS = 60_000;
 
 /**
- * The lines both module drivers below use to load bin/factory as a module, the way
- * bin/report-pm loads it, so the loading lives in one place however many drivers need it.
+ * The lines both drivers below use to take the Factory's own modules in hand, so a test can put a
+ * clock of its own in the one that reads the time, and count the reads every module makes.
  */
-const loadFactoryCommand = `sys.dont_write_bytecode = True
-loader = importlib.machinery.SourceFileLoader("factory-command", sys.argv[1])
-spec = importlib.util.spec_from_loader(loader.name, loader)
-factory = importlib.util.module_from_spec(spec)
-loader.exec_module(factory)`;
+const loadFactoryModules = `sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from factory_core import asks, projects, quiet, reads, runs
+modules = (asks, projects, quiet, reads, runs)`;
 
 /** One Ask a test puts on a Bead, as `factory ask` writes its comment. */
 type AskSpec = {
@@ -408,12 +407,11 @@ esac
 	// tests below place them, and a turn stops claiming new reads mid-batch the way
 	// a slow Mac stops it in life. The turn's exit answers back as one JSON line.
 	const quietTurnScript = `
-import importlib.machinery
-import importlib.util
 import json
+import os
 import sys
 import threading
-${loadFactoryCommand}
+${loadFactoryModules}
 started_at = 100.0
 step = float(sys.argv[3])
 
@@ -432,9 +430,9 @@ class StepClock:
 
 
 clock = StepClock(started_at)
-factory.time = clock
-factory._PROCESS_STARTED_AT = started_at
-real_run_bounded = factory.run_bounded
+reads.time = clock
+quiet._PROCESS_STARTED_AT = started_at
+real_run_bounded = reads.run_bounded
 
 
 def advancing_run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None):
@@ -452,9 +450,11 @@ def advancing_run_bounded(command, hard_deadline=None, cwd=None, default_timeout
     return result
 
 
-factory.run_bounded = advancing_run_bounded
+for module in modules:
+    if hasattr(module, "run_bounded"):
+        module.run_bounded = advancing_run_bounded
 try:
-    factory.main(["quiet", "--project", sys.argv[2]])
+    quiet.quiet(["--project", sys.argv[2]])
 except SystemExit as exit:
     code = exit.code
     answer = {"status": 0, "stderr": ""} if code in (None, 0) else {"status": 1, "stderr": str(code)}
@@ -555,7 +555,7 @@ print(json.dumps(answer))
 		gate: (runId, startedBy, bead = "fac-9", spec = {}) => {
 			gates = gates.filter((gate) => gate.run.id !== runId);
 			gates.push({
-				run: { id: runId, workflow: "factory-build-gated" },
+				run: { id: runId, workflow: "factory-build" },
 				kind: "attention",
 				form: "approval",
 				message: spec.message ?? "Does this look right?",
@@ -1257,13 +1257,11 @@ void test("a Bead whose comments cannot be read is left for the next turn, while
  * sleep for 30 seconds but is cut off at a quarter of a second.
  */
 const factoryModuleScript = `
-import importlib.machinery
-import importlib.util
 import json
 import os
 import sys
 import time
-${loadFactoryCommand}
+${loadFactoryModules}
 scenario = sys.argv[2]
 
 
@@ -1277,20 +1275,20 @@ class ControlledClock:
 
 def claim_after_first_read(at):
     clock = ControlledClock(100.0)
-    factory.time = clock
-    budget = factory.ReadBudget(100.0)
+    reads.time = clock
+    budget = reads.ReadBudget(100.0)
     budget.claim_new_read()
     clock.now = at
     print(json.dumps(list(budget.claim_new_read())))
 
 
 def print_run_bounded(command, hard_deadline):
-    print(json.dumps(factory.run_bounded(command, hard_deadline=hard_deadline)))
+    print(json.dumps(reads.run_bounded(command, hard_deadline=hard_deadline)))
 
 
 if scenario == "first-new-read":
-    factory.time = ControlledClock(110.0)
-    budget = factory.ReadBudget(100.0)
+    reads.time = ControlledClock(110.0)
+    budget = reads.ReadBudget(100.0)
     print(json.dumps(list(budget.claim_new_read())))
 elif scenario == "later-read-before-budget-end":
     claim_after_first_read(100.6)
@@ -1304,13 +1302,13 @@ elif scenario == "read-cut-off-at-its-deadline":
     )
 elif scenario == "hard-deadline-words-not-seconds":
     os.environ["${QUIET_HARD_DEADLINE_ENVIRONMENT}"] = "not-seconds"
-    print(json.dumps(factory.ReadBudget(100.0).hard_deadline))
+    print(json.dumps(reads.ReadBudget(100.0).hard_deadline))
 elif scenario == "read-budget-zero-seconds":
     os.environ["${QUIET_READ_BUDGET_ENVIRONMENT}"] = "0"
     os.environ["${QUIET_HARD_DEADLINE_ENVIRONMENT}"] = "9"
     clock = ControlledClock(100.0)
-    factory.time = clock
-    budget = factory.ReadBudget(100.0)
+    reads.time = clock
+    budget = reads.ReadBudget(100.0)
     budget.claim_new_read()
     clock.now = 100.6
     print(json.dumps(list(budget.claim_new_read())))
