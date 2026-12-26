@@ -229,14 +229,15 @@ def is_root_bead(bead):
     return not bead.get("parent")
 
 
-def root_beads(repo):
+def root_beads(repo, hard_deadline=None):
     """A project's root Beads, earliest first: the labelled Epics bd lists that have no parent.
 
     None when bd could not answer, so a caller can tell an unreadable project from one
-    holding no root Bead. One project holds one root; where a project somehow holds
+    holding no root Bead; a read still running at `hard_deadline` is one bd could not
+    answer. One project holds one root; where a project somehow holds
     more, the earliest is the one setup made, and callers take it as they always did.
     """
-    listed = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
+    listed = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0", hard_deadline=hard_deadline)
     if not isinstance(listed, list):
         return None
     roots = [bead for bead in listed if is_root_bead(bead)]

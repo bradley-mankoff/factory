@@ -83,7 +83,9 @@ const archonCalls = (mac: Mac): number => logOf(mac.logs.archon).split("\n").fil
 
 /**
  * A stand-in `bd` on this Mac's PATH, answering `bd show <id> --json` with the parent of
- * each Bead in one small tree: fac-epic and fac-other both under fac-root, fac-epic.1 and
+ * each Bead in one small tree (fac-root labelled `project-root`, as a root Bead is, and
+ * answered to `bd list --label project-root` too): fac-epic and fac-other both under
+ * fac-root, fac-epic.1 and
  * fac-epic.1.1 under the Epic, fac-other.1 under the other Epic, and fac-mid.1 (P2) under
  * fac-mid, an Epic of P2. `BD_FAILS=1` makes it unable to answer, as a broken bd is.
  * `BD_STATE_DIR` names a folder counting the shows of each Bead, so a test makes bd
@@ -110,9 +112,10 @@ if [ "$1" = show ] && [ -n "\${BD_STATE_DIR-}" ]; then
   [ "\${BD_SLOW_FOR-}" = "$2" ] && [ "$bd_count" -eq "\${BD_SLOW_ON_CALL:-1}" ] && sleep "\${BD_SLOW_SECONDS:-2}"
 fi
 [ "$2" = "fac-epic.1.1" ] && [ -z "\${BD_SLOW_FOR-}" ] && [ -n "\${BD_SLOW_SECONDS-}" ] && sleep "$BD_SLOW_SECONDS"
+[ "$1" = list ] && { printf '[{"id":"fac-root","priority":1,"issue_type":"epic","labels":["project-root"]}]\\n'; exit 0; }
 [ "$1" = show ] || exit 1
 case "$2" in
-fac-root) printf '[{"id":"fac-root","priority":1,"issue_type":"epic"}]\\n' ;;
+fac-root) printf '[{"id":"fac-root","priority":1,"issue_type":"epic","labels":["project-root"]}]\\n' ;;
 fac-epic) printf '[{"id":"fac-epic","parent":"fac-root","priority":1,"issue_type":"epic"}]\\n' ;;
 fac-epic.1) printf '[{"id":"fac-epic.1","parent":"fac-epic","priority":2,"issue_type":"task"}]\\n' ;;
 fac-epic.1.1) printf '[{"id":"fac-epic.1.1","parent":"fac-epic.1","priority":0,"issue_type":"task"}]\\n' ;;
@@ -1584,8 +1587,9 @@ void test("a waiting start whose Bead bd cannot answer at first takes its real p
 
 void test("once every lookup has answered, a waiting start's holder asks bd no more", async () => {
 	// bd fails this start's Bead (fac-epic.1.1) on its first show, so a later ask is
-	// needed. That ask walks the Bead, its parent (fac-epic.1) and its Epic (fac-epic),
-	// and nothing is asked after it (fac-as77.139.3).
+	// needed. That ask walks the Bead, its parent (fac-epic.1), its Epic (fac-epic) and
+	// the root above it (fac-root, whose priority is its project's), each record once,
+	// and nothing is asked after it (fac-as77.139.3, fac-as77.168.1).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
@@ -1611,8 +1615,8 @@ void test("once every lookup has answered, a waiting start's holder asks bd no m
 		});
 
 		assert.deepEqual(
-			["fac-epic.1.1", "fac-epic.1", "fac-epic"].map((bead) => bdShowsOf(bdLog, bead)),
-			[2, 1, 1],
+			["fac-epic.1.1", "fac-epic.1", "fac-epic", "fac-root"].map((bead) => bdShowsOf(bdLog, bead)),
+			[2, 1, 1, 1],
 		);
 	} finally {
 		await clearMac(mac);
@@ -1836,13 +1840,13 @@ void test("a waiting start returns queued while its first ask is still running a
 	}
 });
 
-void test("a waiting start whose Bead answers at once sorts ahead of a waiting P2 start while its Epic ask is still running", async () => {
-	// An earlier P2-under-a-P2-Epic start waits (fac-mid.1). This start's Bead
-	// (fac-epic.1.1, P0) answers at once while its Epic (fac-epic) sleeps five
-	// seconds on its first show, under a ten-second ask and a ten-second priority
-	// wait: the Bead's own known priority gives the start its sorted place, and
-	// the call returns queued ahead of the P2 start before the Epic answers
-	// (fac-as77.139.3).
+void test("a waiting start whose project is unanswered counts as P2 until its Epic ask lands, then sorts ahead", async () => {
+	// An earlier P2-under-a-P2-Epic start waits (fac-mid.1, in the P1 project under fac-root).
+	// This start's Bead (fac-epic.1.1, P0) answers at once while its Epic (fac-epic) sleeps five
+	// seconds on its first show, under a ten-second ask and a ten-second priority wait: the Bead's
+	// own known priority gives the start its sorted place, but its project is still unanswered and
+	// counts as P2, behind the P1 project, so the call returns queued behind — until the Epic and
+	// root answers land and the holder moves it ahead by itself (fac-as77.139.3, fac-as77.168.1).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
@@ -1864,9 +1868,13 @@ void test("a waiting start whose Bead answers at once sorts ahead of a waiting P
 			},
 		);
 
-		assert.match(waiting.stderr, /place 1 of 2 in the queue/, "the P0 start sorted ahead of the earlier P2 start on its Bead's answer alone");
+		assert.match(waiting.stderr, /place 2 of 2 in the queue/, "the P0 start is first queued behind the P1 project's start, its own project counting as P2");
+		assert.match(waiting.stderr, /Its project counts as P2 until Beads answers for it/, "the queued line says the unanswered project counts as P2");
 		assert.ok(Date.now() - waitingStartedAt < 2500, "the call returned before the five-second Epic ask ended");
 		assert.equal(startedRuns(mac), 1, "nobody started the waiting start again");
+
+		const waitingText = lastQueuedLog(mac);
+		await waitFor(() => /place 1 of 2/.test(waitingText()), "the P0 start sorted ahead once its Epic and root were answered", 1500);
 	} finally {
 		await clearMac(mac);
 	}
