@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""Writes the Factory's own record. What it holds, and every verb, are at the top of factory_core/record.py."""
+import sys
+
+from factory_core.record import main
+
+main(sys.argv[1:])

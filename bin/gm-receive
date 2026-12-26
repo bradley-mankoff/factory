@@ -19,7 +19,7 @@
 # /opt/homebrew/bin among them, which is where herdr sits on this Mac and the folder the
 # factory.herdr login job names it from. So this Mac's own tool folders follow the PATH
 # this shell already has, as bin/land finds gh after PATH: a herdr the PATH already
-# holds still wins, and bin/pm-find-manager, which asks herdr by name, finds this Mac's.
+# holds still wins.
 #
 # It writes nothing until this Mac is ready to take the line and the files. It checks,
 # in order, that this Mac's installed GM launcher runs the Notice reader — the line
@@ -90,14 +90,8 @@ fi
 	echo "gm-receive: this Mac cannot confirm its GM is running (no pm-find-manager beside this helper), so no Notice was left." >&2
 	exit 1
 }
-"$here/pm-find-manager" gm >/dev/null 2>&1
-find_status=$?
-if [ "$find_status" -eq 2 ]; then
-	echo "gm-receive: this Mac cannot confirm its GM is running (herdr answered nothing usable), so no Notice was left." >&2
-	exit 1
-fi
-[ "$find_status" -eq 0 ] || {
-	echo "gm-receive: no running GM on this Mac (no gm pane with an agent in it), so no Notice was left." >&2
+"$here/pm-find-manager" gm >/dev/null 2>&1 || {
+	echo "gm-receive: no running GM on this Mac, so no Notice was left." >&2
 	exit 1
 }
 

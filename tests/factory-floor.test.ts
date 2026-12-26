@@ -216,10 +216,13 @@ void test("factory floor none removes the floor, prints the old and new value, a
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stdout, /from P2 to no floor/, "it prints the old and new value");
+		// Returning the floor to its default goes through the settings list
+		// (fac-as77.145.1), whose rule is that a return to the default removes
+		// the key's line, so the line goes rather than standing empty.
 		assert.equal(
 			harness.readProfile(),
-			"PM_MODEL=chain/pm\nPRIORITY_FLOOR=\nBOARD_PORT=3917\n",
-			"the floor line is emptied and the rest stays byte for byte",
+			"PM_MODEL=chain/pm\nBOARD_PORT=3917\n",
+			"the floor line is removed and the rest stays byte for byte",
 		);
 	});
 });
@@ -350,6 +353,36 @@ void test("roadmap draws no floor line when every project is at or above the flo
 	});
 });
 
+void test("a mistyped priority floor keeps the last good floor on the roadmap, and correcting it to P1 moves the line", () => {
+	onMac((harness) => {
+		harness.setProfile("PRIORITY_FLOOR=P2\n");
+		const alpha = harness.scratch("alpha");
+		harness.rootBead(alpha, { priority: 1 });
+		const bravo = harness.scratch("bravo");
+		harness.rootBead(bravo, { priority: 3 });
+		harness.setProjects([alpha, bravo]);
+
+		const good = harness.run(["roadmap"]);
+
+		assert.equal(good.status, 0, good.stderr || good.stdout);
+		assert.match(good.stdout, /priority floor.*P2/i, "the roadmap draws the line at the good floor");
+
+		harness.setProfile("PRIORITY_FLOOR=P9\n");
+		const mistyped = harness.run(["roadmap"]);
+
+		assert.equal(mistyped.status, 0, mistyped.stderr || mistyped.stdout);
+		assert.equal(mistyped.stdout, good.stdout, "the roadmap still uses the last good floor");
+		assert.equal(harness.readProfile(), "PRIORITY_FLOOR=P9\n", "the roadmap leaves the mistyped line as it was");
+
+		harness.setProfile("PRIORITY_FLOOR=P1\n");
+		const corrected = harness.run(["roadmap"]);
+
+		assert.equal(corrected.status, 0, corrected.stderr || corrected.stdout);
+		assert.match(corrected.stdout, /priority floor.*P1/i, "the corrected floor P1 is the one the roadmap uses");
+		assert.notEqual(corrected.stdout, good.stdout, "the line moved from the last good floor to the corrected one");
+	});
+});
+
 void test("roadmap prints exactly as it does today when the Profile names no PRIORITY_FLOOR line", () => {
 	onMac((harness) => {
 		harness.setProfile("PM_MODEL=chain/pm\n");
@@ -432,5 +465,22 @@ void test("roadmap --json carries no floor answer when there is no floor", () =>
 		assert.ok(isRecordList(parsed), "roadmap --json prints a list of entries");
 		assert.equal(parsed.length, 1, "the one project is listed");
 		assert.equal("at_or_above_floor" in (parsed[0] ?? {}), false, "with no floor the JSON is exactly as it was");
+	});
+});
+
+void test("factory floor on a CRLF line with no comment writes that one line with a plain line ending and leaves every other CRLF line byte for byte", () => {
+	onMac((harness) => {
+		harness.setProfile("PM_MODEL=chain/pm\r\nPRIORITY_FLOOR=P1\r\nBOARD_PORT=3917\r\n");
+
+		const result = harness.run(["floor", "P2"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /from P1 to P2/, "it prints the old and new value");
+		assert.equal(harness.readProfile(), "PM_MODEL=chain/pm\r\nPRIORITY_FLOOR=P2\nBOARD_PORT=3917\r\n", "only the changed line's ending became a plain newline, so the shell reads the new floor; every other byte stays");
+
+		const shown = harness.run(["floor"]);
+
+		assert.equal(shown.status, 0, shown.stderr || shown.stdout);
+		assert.match(shown.stdout, /priority floor is P2/, "the new floor reads back");
 	});
 });

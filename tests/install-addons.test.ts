@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, pinnedValue, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** squashProfile names both outside add-ons; this names only the ones the test lists. */
@@ -33,7 +33,6 @@ const commandLinks = (mac: Mac): Array<[string, string]> => {
 		["archon", join(factory, "commands", "archon")],
 		["pm", join(factory, "project-manager", "pm")],
 		["factory", join(factory, "bin", "factory")],
-		["activity", join(factory, "bin", "activity")],
 	];
 };
 
@@ -204,6 +203,7 @@ void test("with hub named and Tailscale serving named, install writes the hub pa
 			"the job runs the hub page's server at the pinned port",
 		);
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.hub\.plist/, "install loads the hub job now");
+		assert.equal(job.EnvironmentVariables.HUB_CACHE_SECONDS, undefined, "install writes no cache override: the hub server's own five-second default stands (fac-as77.24.14)");
 		assert.equal(
 			logOf(mac.logs.tailscale).trim(),
 			`status --json\nserve --bg --set-path /hub/ http://127.0.0.1:${hubPort}`,
@@ -220,9 +220,10 @@ void test("with hub named and Tailscale serving named, install writes the hub pa
 			"and this Mac's own Tailscale name is recorded beside it (its trailing dot dropped), so the hub server accepts answers only at that name or the loopback address",
 		);
 		// The commands add-on is not named here, so no ~/.local/bin/archon link exists
-		// for the page's server to find: its bare `archon` reads must resolve through
-		// the Factory's own commands folder on the job's PATH, or every Run read fails
-		// and the page silently shows none.
+		// for the page's server to find: `factory asks`, which the server runs for the
+		// open Human gates, calls a bare `archon`, so that wrapper must resolve through
+		// the Factory's own commands folder on the job's PATH or the page loses its
+		// open Human gates.
 		assert.equal(existsSync(join(mac.home, ".local", "bin", "archon")), false, "the commands add-on is off, so no archon link stands on the usual PATH folder");
 		assert.ok(
 			(job.EnvironmentVariables.PATH ?? "").split(":").includes(join(mac.home, ".local", "share", "factory", "commands")),
@@ -261,14 +262,6 @@ void test("without hub, install writes neither the hub job nor its tailnet forwa
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
-});
-
-void test("the shipped Profile explains the hub add-on beside FACTORY_ADDONS", () => {
-	assert.match(
-		shippedProfile(),
-		/`hub` writes the launchd job factory\.hub/,
-		"the add-ons explanation in the shipped Profile says what the hub add-on writes",
-	);
 });
 
 void test("the demo job needs the login-jobs add-on as well as DEMOS_SERVE", () => {

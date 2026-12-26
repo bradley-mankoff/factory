@@ -1,8 +1,10 @@
 /**
- * The new-project command (fac-amz.4, fac-amz.5): `factory new <name>` makes the project's
- * folder, its git, a private GitHub repo when connected or a local remote folder on this Mac
- * when not, its Beads database and its registration, then opens a blank Project Manager in
- * herdr; `factory publish` later moves a local project to GitHub and switches its landing.
+ * The new-project command (fac-amz.4, fac-amz.5, fac-as77.92.4): `factory new <name>` makes
+ * the project's folder, its git with a develop branch its Epics land on, a private GitHub repo
+ * when connected or a local remote folder on this Mac when not, its Beads database and its
+ * registration, then opens a blank Project Manager in herdr; `factory develop` gives an
+ * existing project that develop branch and stands its checkout on it; `factory publish`
+ * later moves a local project to GitHub and switches its landing.
  * The seam is the installed command, run on a temporary Mac with the Factory installed, so
  * the test reads what the command left on disk and what it asked GitHub and herdr to do.
  * GitHub and herdr are stand-ins at the system's edge; git and bd are the real ones. The test
@@ -101,6 +103,77 @@ const publishProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac)) =
 const git = (folder: string, ...args: Array<string>): string =>
 	execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" }).trim();
 
+/** Commit what a fixture has staged as the test newcomer, the identity the Profile names. */
+const commitAsTestNewcomer = (folder: string, message: string): void => {
+	execFileSync("git", [
+		"-C",
+		folder,
+		"-c",
+		"user.name=Test Newcomer",
+		"-c",
+		"user.email=4242+test-newcomer@users.noreply.github.com",
+		"commit",
+		"-qm",
+		message,
+	]);
+};
+
+/** One ref's commit on a bare remote, as git there prints it, or null when it has none. */
+const remoteRef = (remote: string, ref: string): string | null => {
+	const result = spawnSync("git", ["--git-dir", remote, "rev-parse", "--verify", "-q", ref], { encoding: "utf8" });
+
+	return result.status === 0 ? result.stdout.trim() : null;
+};
+
+/** Run `factory develop` the same way, so a test reads what giving a project its develop left behind. */
+const developProject = (mac: Mac, args: Array<string>) =>
+	spawnSync(join(factoryRoot(mac), "bin", "factory"), ["develop", ...args], {
+		cwd: mac.home,
+		encoding: "utf8",
+		env: mac.env,
+	});
+
+/** An existing project as an older factory new left it: a repo on main with a bare remote, and an .archon/.env. */
+const existingProject = (mac: Mac, project: string, envLines: Array<string> = []) => {
+	const folder = folderOf(mac, project);
+	const remote = join(mac.home, "remotes", `${project}.git`);
+
+	mkdirSync(join(folder, ".archon"), { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", folder]);
+	writeFileSync(join(folder, "README.md"), `# ${project}\n`);
+	execFileSync("git", ["-C", folder, "add", "README.md"]);
+	commitAsTestNewcomer(folder, `Start ${project}`);
+	execFileSync("git", ["init", "-q", "--bare", remote]);
+	execFileSync("git", ["-C", folder, "remote", "add", "origin", remote]);
+	execFileSync("git", ["-C", folder, "push", "-q", "-u", "origin", "main"]);
+	// install keeps a project's .env out of git through the repo's exclude file, so the
+	// checkout stays clean; the fixture does the same.
+	writeFileSync(join(folder, ".git", "info", "exclude"), ".archon/.env\n");
+	writeFileSync(join(folder, ".archon", ".env"), envLines.map((line) => `${line}\n`).join(""));
+
+	return { folder, remote };
+};
+
+/** Mark GitHub connected on a Mac that started local, as the person connecting it later would. */
+const connectGitHub = (mac: Mac): void => {
+	const signedInFile = mac.env.GH_SIGNED_IN;
+	assert.ok(signedInFile, "the stand-in Mac names its signed-in marker file");
+	writeFileSync(signedInFile, "");
+};
+
+/**
+ * GitHub's address as a stand-in at the test's edge: a bare repo on this Mac that git rewrites
+ * GitHub's address to, so a push publish runs is a real push that lands somewhere.
+ */
+const githubStandin = (mac: Mac): string => {
+	const standin = join(mac.home, "github-standin", `${name}.git`);
+	const homeEnv = { ...process.env, HOME: mac.home };
+	execFileSync("git", ["init", "-q", "--bare", standin], { env: homeEnv });
+	execFileSync("git", ["config", "--global", `url.${standin}.insteadOf`, `https://github.com/test-newcomer/${name}`], { env: homeEnv });
+
+	return standin;
+};
+
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
 const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 	try {
@@ -110,14 +183,26 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 	}
 };
 
-void test("factory new makes the project's folder on main, starting from a commit that names it", () => {
+void test("factory new makes the project's folder, starting from a commit that names it, on develop", () => {
 	onMac(connectedMac(), (mac) => {
 		const result = newProject(mac, [name]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const folder = folderOf(mac, name);
-		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "main", "the project's branch is main");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "develop", "the main checkout stands on develop");
 		assert.equal(git(folder, "log", "--reverse", "--format=%s").split("\n")[0], `Start ${name}`, "the first commit is the project's own");
 		assert.equal(readFileSync(join(folder, "README.md"), "utf8"), `# ${name}\n`, "the README names the project");
+	});
+});
+
+void test("factory new makes develop from the project's first commit and pushes it", () => {
+	onMac(connectedMac(), (mac) => {
+		assert.equal(newProject(mac, [name]).status, 0);
+		const folder = folderOf(mac, name);
+		const first = git(folder, "rev-list", "--max-parents=0", "HEAD");
+		const develop = git(folder, "rev-parse", "origin/develop");
+		assert.equal(develop, git(folder, "rev-parse", "main"), "develop starts at main's tip, the project's own first history");
+		assert.ok(git(folder, "rev-list", "origin/develop").split("\n").includes(first), "the first commit is in develop");
+		assert.equal(remoteRef(join(mac.home, "github-standin", `${name}.git`), "refs/heads/develop"), develop, "origin has develop at that commit");
 	});
 });
 
@@ -127,6 +212,24 @@ void test("every commit the project starts with carries the Profile's identity, 
 		const authors = git(folderOf(mac, name), "log", "--format=%an <%ae>").split("\n");
 
 		for (const author of authors) {assert.equal(author, "Test Newcomer <4242+test-newcomer@users.noreply.github.com>");}
+	});
+});
+
+void test("factory new commits under a saved name holding an apostrophe exactly as the Profile saves it", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		profileExtra: "GIT_NAME='O'\\''Brien'\nGIT_EMAIL=4242+test-newcomer@users.noreply.github.com\n",
+		ghSignedIn: true,
+	});
+
+	const installed = mac.install();
+	assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+
+	onMac(mac, (made) => {
+		assert.equal(newProject(made, [name]).status, 0);
+		const authors = git(folderOf(made, name), "log", "--format=%an <%ae>").split("\n");
+
+		for (const author of authors) {assert.equal(author, "O'Brien <4242+test-newcomer@users.noreply.github.com>");}
 	});
 });
 
@@ -260,7 +363,7 @@ void test("without GitHub the project starts on a local remote with squash landi
 		const result = newProject(mac, [name]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const folder = folderOf(mac, name);
-		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "main", "the project's branch is main");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "develop", "the main checkout stands on develop");
 		assert.equal(git(folder, "remote", "get-url", "origin"), join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`), "origin is the Mac's remote folder");
 		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`)), "the bare remote exists on the Mac");
 		const env = readFileSync(join(folder, ".archon", ".env"), "utf8");
@@ -273,20 +376,198 @@ void test("without GitHub the project starts on a local remote with squash landi
 	});
 });
 
+void test("factory develop gives an existing project a develop branch cut from origin's main, pushed, and stands its checkout on it", () => {
+	onMac(connectedMac(), (mac) => {
+		const { folder, remote } = existingProject(mac, name);
+		// Origin's main moves past the local main, as another clone landing while this
+		// checkout stood still would leave it: the cut must name origin's tip, not the
+		// local branch the checkout happens to stand on.
+		writeFileSync(join(folder, "origin-main.txt"), "origin only\n");
+		execFileSync("git", ["-C", folder, "add", "origin-main.txt"]);
+		commitAsTestNewcomer(folder, "origin main work");
+		execFileSync("git", ["-C", folder, "push", "-q", "origin", "main"]);
+		const originMainTip = remoteRef(remote, "refs/heads/main");
+		execFileSync("git", ["-C", folder, "reset", "-q", "--hard", "HEAD^"]);
+		const result = developProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(remoteRef(remote, "refs/heads/develop"), originMainTip, "develop is cut from origin's main and pushed");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "develop", "the main checkout stands on develop");
+	});
+});
+
+void test("a local project factory new makes can land on develop: its Profile entry names the repo without protecting develop", () => {
+	// bin/land refuses a protected target before moving anything, and refuses a
+	// squash landing onto a repo its Profile does not name. A local project lands
+	// by squash onto develop, so factory new's entry must name the repo (so the
+	// landing reaches it) while protecting no branch (so develop itself may move).
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		assert.equal(newProject(mac, [name]).status, 0);
+		const folder = folderOf(mac, name);
+		const landing = spawnSync(join(factoryRoot(mac), "bin", "landing-branch"), [folder], { encoding: "utf8", env: mac.env });
+		assert.equal(landing.status, 0, landing.stderr);
+		assert.equal(landing.stdout.trim(), "develop", "the local project's landing branch is develop");
+		const protectedForDevelop = spawnSync(join(factoryRoot(mac), "bin", "protected-target"), [name, "develop"], { encoding: "utf8", env: mac.env });
+		assert.equal(protectedForDevelop.status, 1, "develop is not protected, so a landing may move it");
+		const named = spawnSync(join(factoryRoot(mac), "bin", "protected-target"), ["--named", name], { encoding: "utf8", env: mac.env });
+		assert.equal(named.status, 0, "the Profile names the repo, so the squash landing reaches it");
+	});
+});
+
+void test("bin/landing-branch names develop after factory develop, so em and factory land use it", () => {
+	onMac(connectedMac(), (mac) => {
+		const { folder } = existingProject(mac, name);
+		assert.equal(developProject(mac, [name]).status, 0);
+		const result = spawnSync(join(factoryRoot(mac), "bin", "landing-branch"), [folder], { encoding: "utf8", env: mac.env });
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout.trim(), "develop", "the one reader of the landing branch names develop");
+	});
+});
+
+void test("factory develop refuses a develop branch the Profile protects, in one sentence, making nothing", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		const { folder, remote } = existingProject(mac, "myrepo");
+		const result = developProject(mac, ["myrepo"]);
+		assert.notEqual(result.status, 0, "a protected develop is refused");
+		assert.match(result.stderr, /PROTECTED_TARGETS/, "the refusal names the Profile's rule");
+		assert.equal(result.stderr.trim().split("\n").length, 1, "the refusal is one sentence");
+		assert.equal(remoteRef(remote, "refs/heads/develop"), null, "no develop is made");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "main", "the checkout does not move");
+	});
+});
+
+void test("factory develop refuses a project naming another landing branch, in one sentence, making nothing", () => {
+	onMac(connectedMac(), (mac) => {
+		const { folder, remote } = existingProject(mac, name, ["FACTORY_LANDING_BRANCH=owner/poc"]);
+		const result = developProject(mac, [name]);
+		assert.notEqual(result.status, 0, "a project with another landing branch is refused");
+		assert.match(result.stderr, /owner\/poc/, "the refusal names the landing branch the project chose");
+		assert.equal(result.stderr.trim().split("\n").length, 1, "the refusal is one sentence");
+		assert.equal(remoteRef(remote, "refs/heads/develop"), null, "no develop is made");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "main", "the checkout does not move");
+	});
+});
+
+void test("factory develop leaves a checkout with uncommitted work where it is, and says why", () => {
+	onMac(connectedMac(), (mac) => {
+		const { folder, remote } = existingProject(mac, name);
+		writeFileSync(join(folder, "README.md"), `# ${name} changed\n`);
+		const result = developProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(remoteRef(remote, "refs/heads/develop"), null, "develop is still made and pushed");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "main", "the checkout stays on main while it holds uncommitted work");
+		assert.match(`${result.stdout}${result.stderr}`, /uncommitted|untracked/, "the person is told why it did not move");
+	});
+});
+
+void test("factory develop repairs a project whose origin no longer has develop, instead of trusting its stale record of it", () => {
+	onMac(connectedMac(), (mac) => {
+		const { folder, remote } = existingProject(mac, name);
+		assert.equal(developProject(mac, [name]).status, 0);
+		const local = git(folder, "rev-parse", "develop");
+		execFileSync("git", ["--git-dir", remote, "update-ref", "-d", "refs/heads/develop"]);
+		assert.equal(remoteRef(remote, "refs/heads/develop"), null, "origin no longer has develop, however this checkout still records it");
+		execFileSync("git", ["-C", folder, "checkout", "-q", "main"]);
+		const result = developProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(remoteRef(remote, "refs/heads/develop"), local, "develop is pushed to origin again");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "develop", "the main checkout stands on develop again");
+		assert.match(`${result.stdout}${result.stderr}`, /pushed from the local branch/, "the person is told develop was pushed, not already there");
+	});
+});
+
+void test("factory develop fast-forwards a local develop behind origin's to origin's tip", () => {
+	onMac(connectedMac(), (mac) => {
+		const { folder, remote } = existingProject(mac, name);
+		assert.equal(developProject(mac, [name]).status, 0);
+		// Origin's develop moves past the local branch, as a landing while this checkout
+		// stood still would leave it: the command must bring the local branch to it.
+		writeFileSync(join(folder, "origin-develop.txt"), "origin only\n");
+		execFileSync("git", ["-C", folder, "add", "origin-develop.txt"]);
+		commitAsTestNewcomer(folder, "origin develop work");
+		execFileSync("git", ["-C", folder, "push", "-q", "origin", "develop"]);
+		const originTip = remoteRef(remote, "refs/heads/develop");
+		assert.ok(originTip, "origin has develop at its new tip");
+		execFileSync("git", ["-C", folder, "reset", "-q", "--hard", "HEAD^"]);
+		const result = developProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(git(folder, "rev-parse", "develop"), originTip, "local develop is origin's tip, not the stale commit behind it");
+		assert.ok(existsSync(join(folder, "origin-develop.txt")), "the checkout standing on develop shows origin's work");
+		assert.match(`${result.stdout}${result.stderr}`, /fast-forwarded to origin/, "the person is told local develop was fast-forwarded");
+	});
+});
+
+void test("factory develop checks out origin's develop, fast-forwarded, when the checkout stood on main and local develop was behind it", () => {
+	onMac(connectedMac(), (mac) => {
+		const { folder, remote } = existingProject(mac, name);
+		assert.equal(developProject(mac, [name]).status, 0);
+		writeFileSync(join(folder, "origin-develop.txt"), "origin only\n");
+		execFileSync("git", ["-C", folder, "add", "origin-develop.txt"]);
+		commitAsTestNewcomer(folder, "origin develop work");
+		execFileSync("git", ["-C", folder, "push", "-q", "origin", "develop"]);
+		const originTip = remoteRef(remote, "refs/heads/develop");
+		assert.ok(originTip, "origin has develop at its new tip");
+		execFileSync("git", ["-C", folder, "reset", "-q", "--hard", "HEAD^"]);
+		execFileSync("git", ["-C", folder, "checkout", "-q", "main"]);
+		const result = developProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(git(folder, "rev-parse", "develop"), originTip, "local develop is origin's tip before it is checked out");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "develop", "the main checkout now stands on develop");
+		assert.ok(existsSync(join(folder, "origin-develop.txt")), "the checkout shows origin's work, not the stale commit behind it");
+		assert.match(`${result.stdout}${result.stderr}`, /fast-forwarded to origin/, "the person is told local develop was fast-forwarded");
+	});
+});
+
+void test("factory develop leaves a local develop ahead of origin's unpushed, and says plainly that local develop holds commits origin lacks", () => {
+	onMac(connectedMac(), (mac) => {
+		const { folder, remote } = existingProject(mac, name);
+		assert.equal(developProject(mac, [name]).status, 0);
+		const originTip = remoteRef(remote, "refs/heads/develop");
+		assert.ok(originTip, "origin has develop before the local commit");
+		writeFileSync(join(folder, "local-develop.txt"), "local only\n");
+		execFileSync("git", ["-C", folder, "add", "local-develop.txt"]);
+		commitAsTestNewcomer(folder, "local develop work");
+		const localTip = git(folder, "rev-parse", "develop");
+		const result = developProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(remoteRef(remote, "refs/heads/develop"), originTip, "origin's develop is unmoved: unlanded local commits never reach it without review, a full check and the queue");
+		assert.equal(git(folder, "rev-parse", "develop"), localTip, "local develop keeps its commit, unsent");
+		assert.match(`${result.stdout}${result.stderr}`, /holds commits origin lacks/, "the person is told plainly that local develop holds commits origin lacks");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /pushed from the local branch/, "the person is not told an ahead local develop was pushed");
+	});
+});
+
+void test("factory develop says plainly when local and origin develop have diverged, and moves neither", () => {
+	onMac(connectedMac(), (mac) => {
+		const { folder, remote } = existingProject(mac, name);
+		assert.equal(developProject(mac, [name]).status, 0);
+		writeFileSync(join(folder, "origin-develop.txt"), "origin only\n");
+		execFileSync("git", ["-C", folder, "add", "origin-develop.txt"]);
+		commitAsTestNewcomer(folder, "origin develop work");
+		execFileSync("git", ["-C", folder, "push", "-q", "origin", "develop"]);
+		const originTip = remoteRef(remote, "refs/heads/develop");
+		assert.ok(originTip, "origin has develop at its new tip");
+		execFileSync("git", ["-C", folder, "reset", "-q", "--hard", "HEAD^"]);
+		writeFileSync(join(folder, "local-develop.txt"), "local only\n");
+		execFileSync("git", ["-C", folder, "add", "local-develop.txt"]);
+		commitAsTestNewcomer(folder, "local develop work");
+		const localTip = git(folder, "rev-parse", "develop");
+		const result = developProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(git(folder, "rev-parse", "develop"), localTip, "local develop was not moved onto origin's");
+		assert.equal(remoteRef(remote, "refs/heads/develop"), originTip, "origin's develop was not moved onto the local branch's");
+		assert.match(`${result.stdout}${result.stderr}`, /diverged/, "the person is told the two have diverged, not that develop simply stands there");
+	});
+});
+
 void test("publishing a local project moves it to a private GitHub repo and switches it to pull requests", () => {
 	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
 		assert.equal(mac.install().status, 0);
 		assert.equal(newProject(mac, [name]).status, 0);
 		// The person connects GitHub later, after starting local.
-		const signedInFile = mac.env.GH_SIGNED_IN;
-		assert.ok(signedInFile, "the stand-in Mac names its signed-in marker file");
-		writeFileSync(signedInFile, "");
-		// GitHub's address is a stand-in at the test's edge: git rewrites it to a bare
-		// repo on this Mac, so the push publish runs is a real push that lands somewhere.
-		const standin = join(mac.home, "github-standin", `${name}.git`);
-		const homeEnv = { ...process.env, HOME: mac.home };
-		execFileSync("git", ["init", "-q", "--bare", standin], { env: homeEnv });
-		execFileSync("git", ["config", "--global", `url.${standin}.insteadOf`, `https://github.com/test-newcomer/${name}`], { env: homeEnv });
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
 		const folder = folderOf(mac, name);
 		const published = publishProject(mac, [name]);
 		assert.equal(published.status, 0, published.stderr || published.stdout);
@@ -299,8 +580,157 @@ void test("publishing a local project moves it to a private GitHub repo and swit
 		const arrived = execFileSync("git", ["--git-dir", standin, "log", "--format=%s", "main"], { encoding: "utf8" });
 		assert.match(arrived, new RegExp(`^Start ${name}$`, "m"), "the project's first commit arrived on GitHub");
 		assert.match(arrived, /beads/i, "the project's Beads commit arrived with it");
+		assert.equal(
+			remoteRef(standin, "refs/heads/develop"),
+			git(folder, "rev-parse", "develop"),
+			"develop arrived too, so the published project still lands on it",
+		);
 		const env = readFileSync(join(folder, ".archon", ".env"), "utf8");
 		assert.match(env, /^FACTORY_LANDING=pull-request$/m, "the project now lands by pull request");
+	});
+});
+
+void test("publishing sends origin's promoted main and develop tips to GitHub, not the local branches behind them, and keeps the local remote folder, naming where it stands", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		assert.equal(newProject(mac, [name]).status, 0);
+		const folder = folderOf(mac, name);
+		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
+		// A promotion landed on origin while this checkout stood on develop, so origin's
+		// main and develop both hold a commit neither local branch has: publishing the
+		// local branches would put the older history on GitHub and leave the promotion
+		// behind on the local remote folder.
+		writeFileSync(join(folder, "promoted.txt"), "promoted\n");
+		execFileSync("git", ["-C", folder, "add", "promoted.txt"]);
+		commitAsTestNewcomer(folder, "promoted work");
+		execFileSync("git", ["-C", folder, "push", "-q", "origin", "develop"]);
+		execFileSync("git", ["-C", folder, "push", "-q", "origin", "develop:main"]);
+		const promoted = remoteRef(bare, "refs/heads/main");
+		assert.ok(promoted, "origin's main holds the promotion");
+		execFileSync("git", ["-C", folder, "reset", "-q", "--hard", "HEAD^"]);
+		assert.notEqual(git(folder, "rev-parse", "main"), promoted, "local main is behind origin's promoted main");
+		assert.notEqual(git(folder, "rev-parse", "develop"), promoted, "local develop is behind origin's develop");
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		const published = publishProject(mac, [name]);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.equal(remoteRef(standin, "refs/heads/main"), promoted, "GitHub's main is origin's promoted tip, not the local main behind it");
+		assert.equal(remoteRef(standin, "refs/heads/develop"), promoted, "GitHub's develop is origin's tip too, not the local branch behind it");
+		assert.equal(existsSync(bare), true, "the local remote folder is kept, never deleted, once the remote moves");
+		assert.ok(`${published.stdout}${published.stderr}`.includes(bare), "the person is told where the kept local remote folder stands");
+	});
+});
+
+void test("publishing keeps the local remote folder and names an Epic branch standing only there, which GitHub lacks", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		assert.equal(newProject(mac, [name]).status, 0);
+		const folder = folderOf(mac, name);
+		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
+		// An Epic branch landed its work on the bare remote, then this checkout moved
+		// back: the Epic tip stands only on that remote, ahead of every local branch.
+		writeFileSync(join(folder, "epic.txt"), "epic only\n");
+		execFileSync("git", ["-C", folder, "add", "epic.txt"]);
+		commitAsTestNewcomer(folder, "epic work");
+		execFileSync("git", ["-C", folder, "push", "-q", "origin", "HEAD:refs/heads/epic-work"]);
+		const epicTip = remoteRef(bare, "refs/heads/epic-work");
+		assert.ok(epicTip, "the bare remote holds the Epic branch");
+		execFileSync("git", ["-C", folder, "reset", "-q", "--hard", "HEAD^"]);
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		const published = publishProject(mac, [name]);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.equal(existsSync(bare), true, "the local remote folder is kept, so the Epic tip is not lost with it");
+		assert.ok(`${published.stdout}${published.stderr}`.includes(bare), "the person is told where the kept local remote folder stands");
+		assert.match(`${published.stdout}${published.stderr}`, /epic-work/, "the person is told the Epic branch GitHub lacks, by name");
+		assert.match(`${published.stdout}${published.stderr}`, /GitHub lacks/, "the person is told GitHub lacks that branch");
+		assert.doesNotMatch(`${published.stdout}${published.stderr}`, /whose tips stand only there/, "the message ends at the branch names and does not claim a tip stands only on the old remote, which the list never compared against this checkout");
+		assert.equal(remoteRef(standin, "refs/heads/epic-work"), null, "GitHub itself does not hold the Epic branch: publish sends main and develop only");
+		assert.ok(remoteRef(standin, "refs/heads/main"), "GitHub holds main");
+		assert.ok(remoteRef(standin, "refs/heads/develop"), "GitHub holds develop");
+	});
+});
+
+void test("publishing says GitHub's branches could not be read when listing them fails, and keeps the local remote folder", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		assert.equal(newProject(mac, [name]).status, 0);
+		const folder = folderOf(mac, name);
+		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		// git, at the system's edge, answers every call publish makes except the listing of
+		// GitHub's branches after the push, which it refuses: the stand-in herdr folder is
+		// first on PATH for a publish run, so the git there is the one publish reaches.
+		const herdr = herdrStub(mac);
+		const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+		stub(
+			join(herdr.dir, "git"),
+			`for arg in "$@"; do
+	if [ "$arg" = "ls-remote" ]; then echo "stand-in git refuses ls-remote" >&2; exit 1; fi
+done
+exec ${realGit} "$@"`,
+		);
+		const published = publishProject(mac, [name], herdr);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.equal(existsSync(folder), true, "the project folder stands");
+		assert.equal(existsSync(bare), true, "the local remote folder is kept");
+		assert.ok(`${published.stdout}${published.stderr}`.includes(bare), "the person is told where the kept local remote folder stands");
+		assert.match(`${published.stdout}${published.stderr}`, /GitHub's branches could not be read/, "the person is told GitHub's branches could not be read, instead of the missing branches being named or left unmentioned");
+		assert.ok(remoteRef(standin, "refs/heads/main"), "GitHub holds main");
+		assert.ok(remoteRef(standin, "refs/heads/develop"), "GitHub holds develop");
+	});
+});
+
+void test("publishing refuses when local and origin main have diverged, keeping the local remote folder and sending nothing", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		assert.equal(newProject(mac, [name]).status, 0);
+		const folder = folderOf(mac, name);
+		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
+		writeFileSync(join(folder, "promoted.txt"), "promoted\n");
+		execFileSync("git", ["-C", folder, "add", "promoted.txt"]);
+		commitAsTestNewcomer(folder, "promoted work");
+		execFileSync("git", ["-C", folder, "push", "-q", "origin", "develop:main"]);
+		assert.ok(remoteRef(bare, "refs/heads/main"), "origin's main moved first");
+		execFileSync("git", ["-C", folder, "checkout", "-q", "main"]);
+		writeFileSync(join(folder, "local-main.txt"), "local only\n");
+		execFileSync("git", ["-C", folder, "add", "local-main.txt"]);
+		commitAsTestNewcomer(folder, "local main work");
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		const result = publishProject(mac, [name]);
+		assert.notEqual(result.status, 0, "the command stops when local and origin main have diverged");
+		assert.match(result.stderr, /diverged/, "the person is told the branches have diverged");
+		assert.equal(existsSync(bare), true, "the local remote folder stands, still holding origin's tip");
+		assert.equal(git(folder, "remote", "get-url", "origin"), bare, "origin still points at the local remote folder");
+		assert.equal(remoteRef(standin, "refs/heads/main"), null, "nothing was pushed to GitHub");
+		assert.equal(logOf(mac.logs.gh).includes("repo create"), false, "no GitHub repo was made");
+	});
+});
+
+void test("a project with no main is published on the landing branch it names, and otherwise refused with both ways forward", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		assert.equal(newProject(mac, [name]).status, 0);
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		const folder = folderOf(mac, name);
+		// A repo made by hand: one branch called master, and no remote.
+		git(folder, "remote", "remove", "origin");
+		git(folder, "checkout", "-q", "-B", "master", "main");
+		git(folder, "branch", "-D", "main", "develop");
+		const settings = join(folder, ".archon", ".env");
+		const before = readFileSync(settings, "utf8");
+		const refused = publishProject(mac, [name]);
+		assert.notEqual(refused.status, 0);
+		assert.match(refused.stderr, /has no main branch and is on master[\s\S]*git branch -m master main[\s\S]*FACTORY_LANDING_BRANCH/);
+		assert.deepEqual([logOf(mac.logs.gh).includes("repo create"), git(folder, "remote"), readFileSync(settings, "utf8")], [false, "", before], "nothing was made or changed");
+
+		writeFileSync(settings, `${before}FACTORY_LANDING_BRANCH=master\n`);
+		const published = publishProject(mac, [name]);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.equal(remoteRef(standin, "refs/heads/master"), git(folder, "rev-parse", "master"));
 	});
 });
 
@@ -319,9 +749,9 @@ void test("publishing without GitHub connected is refused before anything moves"
 void test("publishing a project already on GitHub is refused with nothing sent", () => {
 	onMac(connectedMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
-		// A real project made while connected points at GitHub; the stand-in gh only
-		// logs the create, so the test points the remote there by hand.
-		execFileSync("git", ["-C", folderOf(mac, name), "remote", "add", "origin", `https://github.com/test-newcomer/${name}.git`]);
+		// A real project made while connected points at the stand-in GitHub remote;
+		// the test moves it to GitHub's own address by hand.
+		execFileSync("git", ["-C", folderOf(mac, name), "remote", "set-url", "origin", `https://github.com/test-newcomer/${name}.git`]);
 		const before = logOf(mac.logs.gh);
 		const result = publishProject(mac, [name]);
 		assert.notEqual(result.status, 0, "the command stops on a project already on GitHub");

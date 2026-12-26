@@ -29,7 +29,9 @@ type Mac = {
 	// The file the stand-in gh reads a stale pull request head from, when a test writes one
 	// there: the head GitHub serves for the first few reads after a push (fac-mre8.21).
 	ghStaleHead: string;
-	// The environment bin/land runs with, for a test that starts it itself to signal it mid-run.
+	// The environment every landing from this Mac gets, so a test can land from another
+	// worktree of the same repo with the same Profile, check and remote, and a test that
+	// starts bin/land itself to signal it mid-run runs it with this environment.
 	env: NodeJS.ProcessEnv;
 	land: (args?: Array<string>, envOverrides?: Record<string, string | null>) => { status: number | null; stdout: string; stderr: string };
 };
@@ -135,8 +137,8 @@ esac
 	}
 
 	// GitHub, at the edge: it records each command, opens a pull request with a made-up
-	// address, answers `view` for the branch that pull request has and for the pull request's
-	// own address, its head commit the head of that branch on the remote, as GitHub reports
+	// address, answers `list` as GitHub does for the branch, base and state asked for, `view` for the
+	// pull request's own address, its head commit the head of that branch on the remote, as GitHub reports
 	// it, and lands a merge by moving the base branch on the remote, as a squash merge would.
 	// It answers the calls the way gh 2.96.0 does: `view` needs a selector when `--repo` names
 	// the repo, and a second pull request for a head that already has one is refused.
@@ -146,14 +148,15 @@ esac
 printf '%s\\n' "$*" >> "$GH_LOG"
 command=$2
 shift 2
-repo= head= base= selector= field=
+repo= head= base= selector= field= state=open filter=.
 while [ $# -gt 0 ]; do
 	case $1 in
 	--repo) repo=$2 && shift ;;
 	--head) head=$2 && shift ;;
 	--base) base=$2 && shift ;;
 	--json) field=$2 && shift ;;
-	-q | --jq) shift ;;
+	--state) state=$2 && shift ;;
+	-q | --jq) filter=$2 && shift ;;
 	-*) ;;
 	*) selector=$1 ;;
 	esac
@@ -170,9 +173,22 @@ create)
 		exit 1
 	fi
 	[ -n "$repo" ] || repo=example/${options.repo}
-	printf 'https://github.com/%s/pull/7\\n' "$repo" > "$GH_OPEN"
+	printf 'https://github.com/%s/pull/%s\\n' "$repo" "$((7 + $(cat "$GH_LOG.past" 2>/dev/null | wc -l)))" > "$GH_OPEN"
 	printf '%s\\n' "$head" | sed 's/.*://' > "$GH_HEAD"
+	printf '%s\\n' "$base" > "$GH_HEAD.base"
 	cat "$GH_OPEN"
+	;;
+list)
+	# Every pull request this branch has had, one line each: its address, base, head commit and state.
+	{
+		cat "$GH_LOG.past" 2>/dev/null
+		if [ -e "$GH_OPEN" ] && [ "$(cat "$GH_HEAD")" = "$head" ]; then printf '%s %s %s open\\n' "$(cat "$GH_OPEN")" "$(cat "$GH_HEAD.base" 2>/dev/null)" "$(pr_head)"; fi
+	} | python3 -c '
+import json, sys
+base, state = sys.argv[1:]
+rows = [line.split() for line in sys.stdin]
+print(json.dumps([{"url": url, "headRefOid": oid, "isCrossRepository": False} for url, onto, oid, now in rows if onto == base and now == state]))
+' "$base" "$state" | jq -r "$filter"
 	;;
 view)
 	if [ -z "$selector" ]; then
@@ -181,6 +197,12 @@ view)
 			exit 1
 		fi
 		selector=$(git rev-parse --abbrev-ref HEAD)
+	fi
+	# One already merged is still read by its own address.
+	past=$(grep -F "$selector " "$GH_LOG.past" 2>/dev/null | tail -n 1)
+	if [ -n "$past" ]; then
+		printf '%s\\n' "$past" | cut -d' ' -f3
+		exit 0
 	fi
 	if [ ! -e "$GH_OPEN" ]; then
 		printf 'no pull requests found for branch "%s"\\n' "$selector" >&2
@@ -212,12 +234,32 @@ view)
 	esac
 	;;
 merge)
+	if grep -qF "$selector " "$GH_LOG.past" 2>/dev/null; then
+		echo "! Pull request $selector was already merged" >&2
+		exit 0
+	fi
 	if [ ! -e "$GH_OPEN" ]; then
 		echo 'no pull requests found' >&2
 		exit 1
 	fi
+	# A clash arriving while the merge runs, when a test sets GH_MERGE_CLASH: the base
+	# moves on the remote to a commit adding the Run's file with other content, and
+	# the merge is refused as GitHub refuses a conflicted pull request.
+	if [ -n "\${GH_MERGE_CLASH:-}" ]; then
+		blob=$(printf 'work that arrived while the merge was running\n' | git -C "$REMOTE" hash-object -w --stdin)
+		idx=$(mktemp)
+		GIT_INDEX_FILE=$idx git -C "$REMOTE" read-tree "refs/heads/$BASE_BRANCH"
+		GIT_INDEX_FILE=$idx git -C "$REMOTE" update-index --add --cacheinfo "100644,$blob,squash.txt"
+		tree=$(GIT_INDEX_FILE=$idx git -C "$REMOTE" write-tree)
+		rm -f "$idx"
+		clash=$(git -C "$REMOTE" -c user.name='Factory Test' -c user.email='factory-test@example.invalid' commit-tree "$tree" -p "refs/heads/$BASE_BRANCH" -m 'late destination work')
+		git -C "$REMOTE" update-ref "refs/heads/$BASE_BRANCH" "$clash"
+		echo 'gh: pull request is not mergeable: a conflict is preventing the merge' >&2
+		exit 1
+	fi
 	git -C "$REMOTE" update-ref "refs/heads/$BASE_BRANCH" "$(pr_head)"
-	rm -f "$GH_OPEN" "$GH_HEAD"
+	printf '%s %s %s merged\\n' "$(cat "$GH_OPEN")" "$(cat "$GH_HEAD.base")" "$(pr_head)" >> "$GH_LOG.past"
+	rm -f "$GH_OPEN" "$GH_HEAD" "$GH_HEAD.base"
 	;;
 esac
 exit 0
@@ -471,6 +513,107 @@ const recheckPasses = (mac: Mac, check: string, env: Record<string, string>) => 
 /** What a stub check command wrote to its log, or nothing when it never ran. */
 const checkLog = (log: string): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
 
+/** Waits until a condition holds, then gives up loudly: a landing that never reaches it fails the test. */
+const waitUntil = (condition: () => boolean, what: string): void => {
+	for (let attempt = 0; attempt < 200; attempt++) {
+		if (condition()) {return;}
+
+		execFileSync("sleep", ["0.05"]);
+	}
+
+	throw new Error(`waited for ${what} and it never happened`);
+};
+
+/**
+ * Starts bin/land from one worktree and gives back a promise of how it ended, so two
+ * landings can run at once: spawnSync would run them one after the other and hide a race.
+ */
+const startLanding = (
+	mac: Mac,
+	worktree: string,
+	envOverrides: Record<string, string> = {},
+): Promise<{ status: number | null; stdout: string; stderr: string }> => {
+	const child = spawn(join(root, "bin", "land"), [], { cwd: worktree, env: { ...mac.env, ...envOverrides } });
+	let stdout = "";
+	let stderr = "";
+	child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+	child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+
+	return new Promise((resolve) => {
+		child.on("close", (status) => resolve({ status, stdout, stderr }));
+	});
+};
+
+/** A second Run's worktree in the same repo, on its own branch cut from the base, with one commit. */
+const secondRunWorktree = (mac: Mac, branch: string, base: string, file: string, content: string): string => {
+	const worktree = join(mac.dir, branch);
+	execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", "-b", branch, worktree, base]);
+	writeFileSync(join(worktree, file), content);
+	execFileSync("git", ["-C", worktree, "add", file]);
+	execFileSync("git", ["-C", worktree, "commit", "-qm", `Add ${file}`]);
+
+	return worktree;
+};
+
+/** A clone beside the bare remote that a check can push a commit from, standing in for another writer. */
+const concurrentWriter = (mac: Mac, branch: string): string => {
+	const clone = join(mac.dir, `writer-${branch.replaceAll("/", "-")}`);
+	execFileSync("git", ["clone", "-q", mac.remote, clone]);
+	execFileSync("git", ["-C", clone, "config", "user.name", "Factory Test"]);
+	execFileSync("git", ["-C", clone, "config", "user.email", "factory-test@example.invalid"]);
+	execFileSync("git", ["-C", clone, "checkout", "-q", branch]);
+
+	return clone;
+};
+
+/**
+ * Two landings started at once onto one branch of one repo, checked through the queue:
+ * the first check holds the queue open until the test lets it go, the second landing is
+ * started meanwhile, and both must land, the second on top of the first and checked on
+ * that combination. Without the queue both would read the same tip and one push would
+ * fail, so the test fails at the second landing's status. The second landing may be
+ * given extra environment, for a test whose second landing arrives already marked
+ * as queued.
+ */
+const assertTwoLandingsQueue = async (mac: Mac, base: string, secondLandingEnv: Record<string, string> = {}): Promise<void> => {
+	const release = join(mac.dir, "release");
+	const started = join(mac.dir, "started");
+	const log = join(mac.dir, "check.log");
+	const check = join(mac.dir, "check.sh");
+	writeFileSync(
+		check,
+		`#!/bin/sh\ngit rev-parse HEAD >> "$CHECK_LOG"\nif [ ! -e "$RELEASE" ]; then\n\t: > "$STARTED"\n\twhile [ ! -e "$RELEASE" ]; do sleep 0.05; done\nfi\n`,
+		{ mode: 0o755 },
+	);
+	const second = secondRunWorktree(mac, "run-2", base, "second.txt", "second landing\n");
+	const secondArtifacts = join(mac.dir, "artifacts-2");
+	mkdirSync(secondArtifacts, { recursive: true });
+	const firstLanding = startLanding(mac, mac.run, { FACTORY_CHECK: check, CHECK_LOG: log, RELEASE: release, STARTED: started });
+	waitUntil(() => existsSync(started), "the first landing's check to start");
+
+	const secondLanding = startLanding(mac, second, {
+		FACTORY_CHECK: check,
+		CHECK_LOG: log,
+		RELEASE: release,
+		STARTED: started,
+		ARTIFACTS_DIR: secondArtifacts,
+		...secondLandingEnv,
+	});
+
+	execFileSync("sleep", ["0.2"]);
+	writeFileSync(release, "");
+	const [firstResult, secondResult] = await Promise.all([firstLanding, secondLanding]);
+	assert.equal(firstResult.status, 0, firstResult.stderr || firstResult.stdout);
+	assert.equal(secondResult.status, 0, secondResult.stderr || secondResult.stdout);
+	const checked = checkLog(log).trim().split("\n");
+	assert.equal(checked.length, 2, "each landing ran its check once");
+	const [firstChecked, secondChecked] = checked;
+	execFileSync("git", ["-C", mac.remote, "merge-base", "--is-ancestor", firstChecked, secondChecked]);
+	assert.equal(ref(mac, base), secondChecked, "the second landing's checked commit is the destination's tip");
+	assert.equal(fileAt(mac, base, "squash.txt"), "landed by the Run, refined\n", "the first landing's work is still there");
+	assert.equal(fileAt(mac, base, "second.txt"), "second landing\n", "the second landing's work is there");
+};
+
 void test("under the squash landing a Run's commits are squashed onto the Project Manager's branch and pushed, with no pull request", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
 
@@ -654,6 +797,125 @@ void test("an Epic branch the Profile protects is still refused, and nothing mov
 		assert.equal(ref(mac, "fac-9-three-tiers"), before, "the Epic branch does not move");
 		assert.equal(ghCalls(mac), "", "no gh pull request command runs");
 		assert.match(landingNote(mac), /^refused to land: .*myrepo/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("two landings started at once onto one destination land one after the other, the second on the first and checked on that combination", async () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		await assertTwoLandingsQueue(mac, "pm/branch");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("Bead landings onto an Epic branch wait in the same queue, so two land one after the other", async () => {
+	const mac = makeMac({
+		profile: shippedProfile(),
+		repo: "myrepo",
+		base: "fac-9-three-tiers",
+		epicBranch: "fac-9-three-tiers",
+		projectLanding: "pull-request",
+	});
+
+	try {
+		await assertTwoLandingsQueue(mac, "fac-9-three-tiers");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a destination rewound during the squash check is never overwritten: the push fails and the branch stays rewound", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const ancestor = ref(mac, "pm/branch");
+		writeFileSync(join(mac.main, "later.txt"), "later work\n");
+		execFileSync("git", ["-C", mac.main, "add", "later.txt"]);
+		execFileSync("git", ["-C", mac.main, "commit", "-qm", "Later work"]);
+		execFileSync("git", ["-C", mac.main, "push", "-q", "origin", "main:pm/branch"]);
+		const read = ref(mac, "pm/branch");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(check, `#!/bin/sh\ngit -C "$REMOTE" update-ref refs/heads/pm/branch "$REWIND_TO"\n`, { mode: 0o755 });
+
+		const result = mac.land([], { FACTORY_CHECK: check, REWIND_TO: ancestor });
+
+		assert.notEqual(result.status, 0, "the landing fails when the destination was rewound");
+		assert.equal(ref(mac, "pm/branch"), ancestor, "the destination stays rewound");
+		assert.match(result.stderr, /pm\/branch changed after it was fetched/);
+		assert.match(result.stderr, /was rewound or rewritten/);
+		assert.match(result.stderr, /not pushed/);
+		assert.notEqual(read, ancestor, "the tip the landing read was a later commit than the rewind");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a destination moved by another push during the check is not overwritten: the landing goes back in once and lands on the newer tip", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const writer = concurrentWriter(mac, "pm/branch");
+		const moved = join(mac.dir, "moved");
+		const log = join(mac.dir, "check.log");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(
+			check,
+			`#!/bin/sh\ngit rev-parse HEAD >> "$CHECK_LOG"\nif [ ! -e "$MOVED" ]; then\n\t: > "$MOVED"\n\techo moved >> "$WRITER/mover.txt"\n\tgit -C "$WRITER" add mover.txt\n\tgit -C "$WRITER" commit -q -m "Another push moved the destination"\n\tgit -C "$WRITER" push -q origin pm/branch\nfi\n`,
+			{ mode: 0o755 },
+		);
+
+		const result = mac.land([], { FACTORY_CHECK: check, CHECK_LOG: log, MOVED: moved, WRITER: writer });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const checked = checkLog(log).trim().split("\n");
+		assert.equal(checked.length, 2, "the landing checked twice: before the move and again on the newer tip");
+		const [firstChecked, secondChecked] = checked;
+		const writerTip = execFileSync("git", ["-C", writer, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+		assert.notEqual(firstChecked, secondChecked);
+		execFileSync("git", ["-C", mac.remote, "merge-base", "--is-ancestor", writerTip, secondChecked]);
+		assert.equal(ref(mac, "pm/branch"), secondChecked, "the newer tip carries the landing");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a push that keeps failing goes back in once, reports in one plain sentence, and releases the queue", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const writer = concurrentWriter(mac, "pm/branch");
+		const log = join(mac.dir, "check.log");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(
+			check,
+			`#!/bin/sh\ngit rev-parse HEAD >> "$CHECK_LOG"\ngit -C "$WRITER" pull -q --rebase origin pm/branch\necho moved >> "$WRITER/mover.txt"\ngit -C "$WRITER" add mover.txt\ngit -C "$WRITER" commit -q -m "Another push moved the destination"\ngit -C "$WRITER" push -q origin pm/branch\n`,
+			{ mode: 0o755 },
+		);
+
+		const result = mac.land([], { FACTORY_CHECK: check, CHECK_LOG: log, WRITER: writer });
+
+		assert.notEqual(result.status, 0, "the landing fails when the destination keeps moving");
+		assert.match(result.stderr, /land: pm\/branch moved again while the landing was checked, so it was not pushed/);
+		assert.equal(checkLog(log).trim().split("\n").length, 2, "it went back in exactly once");
+		const writerTip = execFileSync("git", ["-C", writer, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+		assert.equal(ref(mac, "pm/branch"), writerTip, "the destination stays at the other writer's tip");
+		const later = mac.land([], { FACTORY_CHECK: "true" });
+		assert.equal(later.status, 0, later.stderr || later.stdout);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing that arrives already marked as queued still waits its turn in the queue", async () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		await assertTwoLandingsQueue(mac, "pm/branch", { FACTORY_LAND_QUEUED: "1" });
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -1118,6 +1380,26 @@ void test("under the pull-request landing a Run's work lands on main through a p
 	}
 });
 
+void test("under the pull-request landing a clash that arrives while GitHub merges is refused in the same words as a clash found first, and nothing merges", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		const result = mac.land([], { GH_MERGE_CLASH: "1" });
+
+		assert.equal(result.status, 76, "the merge is refused with the clash status, so factory land starts the resolver on it");
+		assert.match(result.stderr, /do not apply cleanly to main/, "the refusal uses the squash landing's words for a clash");
+		assert.match(landingNote(mac), /^refused to land: .*do not apply cleanly to main/, "the landing note carries the same refusal");
+		assert.match(ghCalls(mac), /^pr create --base main /m, "the pull request was opened: the clash arrived after the test before the push passed");
+		assert.match(ghCalls(mac), /^pr merge --squash /m, "the merge was attempted and GitHub refused it");
+		assert.notEqual(ref(mac, "main"), before, "main moved only by the destination work that arrived");
+		assert.equal(fileAt(mac, "main", "squash.txt"), "work that arrived while the merge was running\n", "the Run's work did not merge onto main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a merged pull request still lands when origin refuses to delete its branch: the landing note stands, one sentence names the branch left on origin, and the checkout standing on the base still fast-forwards", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
 
@@ -1277,6 +1559,45 @@ void test("the pull-request landing holds the merge for a Human gate, then merge
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
+});
+
+/** The pull requests the stand-in GitHub was asked to open and to merge, by the end of their address. */
+const pullRequests = (mac: Mac) => ({
+	opened: (ghCalls(mac).match(/^pr create /gm) ?? []).length,
+	merged: [...ghCalls(mac).matchAll(/^pr merge .*\/(\d+)$/gm)].map(([, number]) => number),
+});
+
+void test("a branch that lands a second time gets a pull request of its own, also after a gate", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+	assert.equal(mac.land().status, 0);
+	commitInRun(mac, "the second landing\n");
+	assert.equal(mac.land(["--hold"]).status, 0);
+	const again = mac.land();
+	assert.equal(again.status, 0, again.stderr || again.stdout);
+	assert.deepEqual(pullRequests(mac), { opened: 2, merged: ["7", "8"] });
+	assert.equal(fileAt(mac, "main", "squash.txt"), "the second landing\n");
+	assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/8 into main\n");
+});
+
+void test("a pull request that was closed, or that goes into another base, is not the landing's own", () => {
+	for (const past of ["https://github.com/example/calc/pull/7 main HEAD closed", "https://github.com/example/calc/pull/7 develop HEAD merged"]) {
+		const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+		writeFileSync(`${mac.ghLog}.past`, `${past.replace("HEAD", execFileSync("git", ["-C", mac.run, "rev-parse", "HEAD"], { encoding: "utf8" }).trim())}\n`);
+		const landed = mac.land();
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.deepEqual(pullRequests(mac), { opened: 1, merged: ["8"] }, past);
+	}
+});
+
+void test("a landing run again after its merge went through ends as landed, with nothing opened or merged twice", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+	assert.equal(mac.land().status, 0);
+	const landed = ref(mac, "main");
+	assert.equal(noteIn(mac, "landed"), "yes\n");
+	rmSync(join(mac.artifacts, "landed"));
+	const again = mac.land();
+	assert.equal(again.status, 0, again.stderr || again.stdout);
+	assert.deepEqual([pullRequests(mac).opened, ref(mac, "main"), noteIn(mac, "landed")], [1, landed, "yes\n"]);
 });
 
 void test("under the pull-request landing an adopting Run's new commits reach the pull request the gate already holds", () => {

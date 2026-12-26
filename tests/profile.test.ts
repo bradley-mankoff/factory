@@ -47,7 +47,6 @@ const legacyClawProfile = [
 	"OUTER_LAYER=factoryclaw",
 	"CONNECTORS=factoryclaw",
 	"LANDING=pull-request",
-	"WORKSPACE=project",
 	"PM_MODEL=chain/pm",
 	"BOARD_PORT=3917",
 	"CHAINS=$HOME/.config/factory/chains.json",
@@ -90,6 +89,30 @@ void test("install copies the one example Profile when none exists and never ove
 		const second = mac.install();
 		assert.equal(second.status, 0, second.stderr || second.stdout);
 		assert.equal(readFileSync(mac.profile, "utf8"), mine, "a second install leaves the Profile as it is");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install still runs when the Profile returns ARCHON_HOME, LIBRARY and CHAINS to their defaults", () => {
+	const mac = makeMac();
+
+	try {
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+
+		for (const key of ["ARCHON_HOME", "LIBRARY", "CHAINS"]) {
+			const reset = spawnSync(join(root, "bin", "factory"), ["settings", key, "--default"], { encoding: "utf8", env: mac.env });
+
+			assert.equal(reset.status, 0, reset.stderr || reset.stdout);
+			assert.doesNotMatch(readFileSync(mac.profile, "utf8"), new RegExp(`^${key}=`, "m"), `${key}: returning it to its default removes its line`);
+		}
+
+		const second = mac.install();
+
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.ok(existsSync(join(mac.home, ".config", "factory", "chains.json")), "install keeps the Chains file at the default path");
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "archon", "workflows", "factory")), "install keeps the Workflow library at the default path");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -323,72 +346,6 @@ void test("without DEMOS_SERVE install starts no demo job and publishes nothing"
 	}
 });
 
-void test("the one shipped Profile names PRIORITY_FLOOR empty beside a comment saying what it does", () => {
-	const profile = shippedProfile();
-	assert.match(profile, /^PRIORITY_FLOOR=$/m, "the example names the floor empty, so a new install has no floor");
-	assert.match(profile, /priority floor/i, "a comment says what the priority floor does");
-	assert.match(profile, /factory floor/, "the comment names the command that changes it");
-});
-
-void test("the one shipped Profile documents GM_PEER with no value, and install keeps a Profile's GM_PEER", () => {
-	const profile = shippedProfile();
-	assert.match(profile, /^GM_PEER=$/m, "the example names GM_PEER empty, so a new install has no peer Mac");
-	assert.match(profile, /other Mac's ssh host/, "a comment says what GM_PEER names");
-	assert.match(profile, /factory gm-send/, "the comment names the command the peer line enables");
-
-	const mac = makeMac({ profile: squashProfile, profileExtra: "GM_PEER=peer-mac\n" });
-
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.equal(profileValue(mac.home, mac.profile, "GM_PEER"), "peer-mac", "install keeps the Mac's own GM_PEER");
-		assert.ok(readFileSync(mac.profile, "utf8").startsWith(squashProfile + "GM_PEER=peer-mac\n"), "install leaves the Profile's own lines as they are, peer line included");
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-});
-
-void test("the one shipped Profile names the four GM news settings with their shipped values, their defaults and how to change them, and records Q7 deferred where the on route is described (fac-as77.125.6)", () => {
-	const profile = shippedProfile();
-	assert.match(profile, /^GM_NEW_QUESTION=no$/m, "the example ships new questions off, so a stranger's GM is not woken for every new question");
-	assert.match(profile, /^GM_STUCK=no$/m, "the example ships a stuck project's news off");
-	assert.match(profile, /^GM_REACHING_MAIN=no$/m, "the example ships work reaching main off");
-	assert.match(profile, /^GM_PM_REQUEST=yes$/m, "the example ships requests between Project Managers on");
-
-	// The Profile's other blocks say "Hand-edited" too, so the wording is read from this block alone.
-	const block = profile.slice(profile.indexOf("# Which kinds of project news"), profile.indexOf("\nGM_PM_REQUEST="));
-
-	for (const key of ["GM_NEW_QUESTION", "GM_STUCK", "GM_REACHING_MAIN", "GM_PM_REQUEST"]) {
-		assert.match(block, new RegExp(`^#.*${key}`, "m"), `a comment names ${key} beside its default, not only its assignment`);
-	}
-
-	assert.match(block, /kept-for-catch-up store/, "a comment says news whose kind is off waits in the kept-for-catch-up store");
-	assert.match(block, /gm\.kept/, "a comment names the kept store's file beside the GM's Notice file");
-	assert.match(block, /empties that store only|emptied only.*catch-up|only.*catch-up report/, "a comment says the kept store is emptied only by the catch-up report");
-	assert.match(block, /set the key to yes/, "a comment says how to change a kind: set its key to yes");
-	assert.match(block, /Hand-edited; no setup step writes it/, "a comment says the change is a hand edit and no setup step writes it");
-	assert.match(block, /naming none of these keys/, "a comment says a Profile naming none of the keys gets the shipped defaults");
-	assert.match(block, /Q7/, "the on route is described with Q7 named");
-	assert.match(block, /deferred/, "Q7 is recorded as deferred where the on values are described");
-	assert.match(block, /not promised/, "no document promises exactly-as-today for an on value: Q7's deferral says so");
-});
-
-void test("the one shipped Profile explains SPEC_REVIEW beside the other choices", () => {
-	const profile = shippedProfile();
-	assert.match(profile, /^SPEC_REVIEW=ask$/m, "the example sets ask, the default");
-	assert.match(profile, /^#\s+auto\s+.*go straight on/m, "it says what auto does");
-	assert.match(profile, /^#\s+self\s+.*approve/m, "it says what self does: the planner approves its own Spec");
-	assert.match(profile, /only when\n#\s+you want the person's judgment/, "under self an Ask goes only when you want the person's judgment");
-	assert.match(profile, /neither ask, auto nor self/, "it names ask, auto and self as the recognised values");
-	assert.match(profile, /\.archon\/\.env/, "it says a project overrides the Mac's value in its .archon/.env");
-});
-
-void test("the one shipped Profile documents DEMOS_URL and DEMOS_SERVE beside the other choices", () => {
-	const profile = shippedProfile();
-	assert.match(profile, /^# DEMOS_URL=/m, "the example shows how DEMOS_URL is written");
-	assert.match(profile, /^# DEMOS_SERVE=tailscale$/m, "the example shows how DEMOS_SERVE is written");
-});
-
 void test("on a Mac whose Profile chooses the squash landing, setting up a project needs no Telegram chat and keeps demo videos in the Factory's root", () => {
 	const mac = makeMac({ profile: squashProfile });
 
@@ -564,3 +521,8 @@ void test("the one shipped Profile is a neutral example that installs nothing ou
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
+
+void test("the Profile a new Mac starts with is the one the settings list writes", () => {
+	assert.equal(shippedProfile(), execFileSync(join(root, "bin", "factory"), ["settings", "--shipped"], { encoding: "utf8" }));
+});
+

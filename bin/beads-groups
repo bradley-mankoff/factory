@@ -19,27 +19,11 @@ and whether the checkout is its repo's main checkout (`main`) or a linked worktr
 output, the same limit the one-path-per-line projects file already has. Given no
 checkout it prints nothing.
 """
-import importlib.machinery
-import importlib.util
 import os
 import subprocess
 import sys
 
-BIN = os.path.dirname(os.path.realpath(__file__))
-_factory_command = None
-
-
-def factory_command():
-    """bin/factory's shared helpers, loaded from the copy beside this command."""
-    global _factory_command
-    if _factory_command is None:
-        sys.dont_write_bytecode = True
-        loader = importlib.machinery.SourceFileLoader("factory-command", os.path.join(BIN, "factory"))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        loaded = importlib.util.module_from_spec(spec)
-        loader.exec_module(loaded)
-        _factory_command = loaded
-    return _factory_command
+from factory_core.projects import main_checkout
 
 
 def git_output(folder, *args):
@@ -79,7 +63,7 @@ def main(argv):
     for checkout in checkouts:
         folder = os.path.expanduser(checkout)
         key = database_key(folder)
-        main_of = factory_command().main_checkout(folder)
+        main_of = main_checkout(folder)
         kind = "main" if same_folder(main_of, folder) else "linked"
         rows.append([checkout, key, None, kind, main_of])
         groups.setdefault(key, []).append(len(rows) - 1)

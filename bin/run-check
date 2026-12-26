@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Runs a Run's check at one of its steps, once for each tree and command.
+
+    run-check checks     the check judged while the work and the reviews run: this Run's scoped
+                         check_command when it was given one, else the project's FACTORY_CHECK
+    run-check recheck    always the project's FACTORY_CHECK, before anything lands
+    run-check flow       what the work agent's own finish runs, the same check as `checks`
+    run-check command    prints the command `flow` runs, for the Workflow's prompts step
+
+The check sees the base this Run is judged against in FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT:
+the branch it lands on, and the commit it left that branch at.
+
+A pass is remembered in the Run's artifacts by the tree it passed and the command it ran, and a later
+step asking for the same tree and command says so and runs nothing. The work agent's finish and the
+`checks` step ran the same command on the same tree one after the other, which was 15 percent of all
+test time in the week before 2026-12-25. Uncommitted or untracked files are in no tree, so a pass
+beside them is not remembered.
+
+A full check holds one of this Mac's check slots and saves its output through bin/full-check. A
+scoped one runs here, under the same clamp that lets the person's own work go first, and saves its
+output the same way. `checks` prints CHECKS PASSED, FAILED or STOPPED, with the output's last forty
+lines, and exits 0 for the reviews to read; `recheck` and `flow` exit as the check did.
+"""
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+ARTIFACTS = os.environ.get("ARTIFACTS_DIR", "")
+
+
+def git(*arguments):
+    done = subprocess.run(["git", *arguments], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def name_the_base():
+    """Puts the base in the check's environment, unless the caller already named it."""
+    if os.environ.get("FACTORY_BASE_BRANCH"):
+        return
+    base = subprocess.run([os.path.join(BIN, "base")], capture_output=True, text=True).stdout.strip()
+    if base:
+        os.environ["FACTORY_BASE_BRANCH"] = base
+        os.environ["FACTORY_BASE_COMMIT"] = git("merge-base", "HEAD", base) or git("merge-base", "HEAD", f"origin/{base}")
+
+
+def tree_now():
+    """HEAD's tree when nothing stands beside it, or ""."""
+    return "" if git("status", "--porcelain") else git("rev-parse", "HEAD^{tree}")
+
+
+def passes():
+    try:
+        with open(os.path.join(ARTIFACTS, "scoped-passes"), encoding="utf8") as handle:
+            return [json.loads(line) for line in handle if line.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def passed_already(tree, command, full):
+    if not ARTIFACTS or not tree:
+        return False
+    if full:
+        return subprocess.run([os.path.join(BIN, "full-check-record"), "matches", ARTIFACTS, tree, command]).returncode == 0
+    return {"tree": tree, "command": command} in passes()
+
+
+def run_scoped(step, command, tree):
+    """A narrowed check: its exit status and what it printed, saved whole under the step's name."""
+    clamp = ["/usr/sbin/taskpolicy", "-c", "utility"] if shutil.which("/usr/sbin/taskpolicy") else []
+    done = subprocess.run([*clamp, "sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    shown = "\n".join(done.stdout.splitlines()[-40:])
+    if ARTIFACTS:
+        saved = os.path.join(ARTIFACTS, f"{step}-output")
+        with open(saved, "w", encoding="utf8") as handle:
+            handle.write(done.stdout)
+        shown += f"\nThe whole output is saved at {saved}"
+        if done.returncode == 0 and tree:
+            with open(os.path.join(ARTIFACTS, "scoped-passes"), "a", encoding="utf8") as handle:
+                handle.write(json.dumps({"tree": tree, "command": command}) + "\n")
+    return done.returncode, shown
+
+
+def run_full(step, command):
+    """The project's whole check, through bin/full-check, which also takes a signal that ends the
+    Run: it records the check as stopped, so a review can tell that from a failing one."""
+    done = subprocess.run(
+        [os.path.join(BIN, "full-check"), step, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        env={**os.environ, "FULL_CHECK_NODE": step},
+    )
+    return done.returncode, done.stdout.rstrip("\n")
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0] not in ("checks", "recheck", "flow", "command"):
+        sys.exit("usage: run-check checks|recheck|flow|command")
+    step = argv[0]
+    if step == "command":
+        # The work agent's own process has none of the Run's variables, so the command names them.
+        name_the_base()
+        carried = ("ARTIFACTS_DIR", "WORKFLOW_ID", "INPUTS_CHECK_COMMAND", "FACTORY_CHECK", "FACTORY_BASE_BRANCH", "FACTORY_BASE_COMMIT")
+        named = " ".join(f"{name}={shlex.quote(os.environ[name])}" for name in carried if os.environ.get(name))
+        print(f"{named} {shlex.quote(os.path.join(BIN, 'run-check'))} flow".strip())
+        return 0
+    scoped = "" if step == "recheck" else os.environ.get("INPUTS_CHECK_COMMAND", "")
+    command = scoped or os.environ.get("FACTORY_CHECK", "")
+    if not command:
+        given = "" if step == "recheck" else " and the Run was given no check_command"
+        print(f"CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env{given}", file=sys.stderr)
+        return 1
+    name_the_base()
+    tree = tree_now()
+    if passed_already(tree, command, full=not scoped):
+        print("CHECKS PASSED\nskipped: this tree and this command already passed in this Run")
+        return 0
+    status, shown = run_scoped(step, command, tree) if scoped else run_full(step, command)
+    stopped = shown.splitlines()[-1:] and shown.splitlines()[-1].startswith("full-check: stopped")
+    print(f"CHECKS {'PASSED' if status == 0 else 'STOPPED' if stopped else 'FAILED'}\n{shown}")
+    return 0 if step == "checks" else status
+
+
+sys.exit(main(sys.argv[1:]))

@@ -1,63 +1,34 @@
 name: factory-build
-description: >-
-  Build one Bead in one pass: work, checks, a spec review that only reads, then a
-  standards review that fixes what it finds inside the diff and commits it, the checks
-  again, and a landing the Mac's Profile chooses: a pull request and its squash merge, or
-  the commits squashed onto the base branch, checked again and pushed. A withheld review
-  ends the Run with its findings on the Bead, for its Epic Owner to decide (its Project Manager when the Epic has no Owner). Start it
-  with "<pane> · <bead id>". Needs FACTORY_CHECK in the project's .archon/.env.
+description: |
+  Builds one Bead: work, checks, a spec review that only reads, a standards review that fixes what it
+  finds, the full check, and the landing this Mac's Profile chooses. A Bead that carries the `demo`
+  label also records a video and waits for the Human's yes before it lands. A withheld review ends
+  the Run with its findings on the Bead. Start it with "<pane> · <bead id>". Needs FACTORY_CHECK in
+  the project's .archon/.env.
 provider: pi
-# A Bead whose honest check is narrower than the project's (one test file, say) passes it
-# with --input check_command='<command>'; that scoped check is the work node's Flow check
-# and the checks node's check, and the full FACTORY_CHECK when none is given. Recheck and
-# the landing always run the full FACTORY_CHECK, never the scoped one (fac-as77.44.1). Every
-# run of that full check — this checks node when none is given, recheck, and bin/land's
-# squash check — goes through bin/full-check, which holds one of the Mac's full-check slots
-# (two unless the Profile's FULL_CHECKS names another) while it runs; a scoped check takes
-# no slot (fac-as77.44.2). A passed full check records its tree and command in the Run's
-# artifacts, and the landing skips its squash check when the squash tree and command are
-# exactly that pass (the base has not moved since recheck), running it otherwise, so the
-# tree recheck passed is not checked twice and no other tree lands unchecked (fac-as77.44.3).
-# Every check a Run runs — the full check through bin/full-check and a scoped check in the
-# checks node — saves its whole output in the Run's artifacts under a name for its step
-# (`checks-output`, `recheck-output`, the landing's `squash-check-output`), and the step
-# shows only its last forty lines with a line naming that file, so a failing test printed
-# early is still on record for the reviews and the Managers (fac-as77.67.1). A scoped
-# check on a Node project with a root `package-lock.json` beside its root `package.json`
-# prepares its dependencies through the shared-install helper
-# (`~/.local/share/factory/bin/shared-deps`) instead of an install-if-missing prefix: the
-# helper links the worktree's `node_modules` to the one shared install built for that
-# lockfile, builds it once, and rekeys it when the lockfile changes, so
-# the checks node, recheck and the landing reuse the link. Never run an installer over that
-# link — an installer over the link empties the shared install out from under every
-# worktree reading it. Where the helper does not fit, the check keeps its own install step
-# as today (fac-as77.129.3).
 inputs:
   check_command:
     default: ""
-    description: This Run's scoped check, for the work node's Flow check and the checks node, in place of the project's FACTORY_CHECK there; recheck and the landing always run FACTORY_CHECK.
+    description: A narrower check for this Run's work and reviews. The full FACTORY_CHECK still runs before anything lands.
 nodes:
-  # The shared git config, recorded before any agent node runs (fac-as77.3): this
-  # worktree shares the main checkout's config, so the record here is what the
-  # git-config node after the agent compares against. A failed record fails this
-  # node, so the Run stops before any work is spent on a guard that never ran.
+  # A Run shares the main checkout's git config, so it is noted here and put back after the work.
   - id: bead
     bash: |
       "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
       "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
-  # The Factory's conventions for each kind of AI node (prompts/ in the Factory's repo):
-  # every AI node's prompt starts with one of them.
+  # The Factory's conventions for each kind of agent (prompts/), and the check the work agent's own
+  # finish must pass. An adopting Run's work agent is told here that it is a second pass.
   - id: prompts
-    bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"'
+    bash: |
+      check=$("$HOME/.local/share/factory/bin/run-check" command)
+      FACTORY_CHECK="$check" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"
 
-  # A Run started with --adopt on a withheld Run gets a second-pass paragraph appended to
-  # this prompt by bin/node-prompts: the work agent reads the withholding review on the Bead
-  # before it changes anything and does not redo work that stands (fac-dl0).
   - id: work
     depends_on: [bead, prompts]
     model: ["@work", medium]
-    # The Flow checks run silently after this agent's last message, outside any tool call, so the flow-check-heartbeat extension reports them as activity while they run; interactive is what lets that report reach Archon's watchdog, so a check longer than the idle timeout below completes the node instead of timing it out and retrying finished work (fac-as77.95). A loaded full check has taken 9 minutes, and checks can run past the timeout without the heartbeat.
+    # interactive lets the flow-check-heartbeat extension tell Archon the node is alive while its
+    # finish runs the check, so a long check is not taken for a hung agent.
     pi:
       interactive: true
     idle_timeout: 1200000
@@ -67,68 +38,26 @@ nodes:
 
       $bead.output
 
-  # The node after the work node (fac-as77.3): bin/git-config-guard restores any
-  # guarded shared git config key the work node changed (every key outside the
-  # branch.* and remote.* sections landing and cleanup own), and writes the keys'
-  # names to the Run's artifacts (git-config-changed.txt), where work-finished
-  # names them on the Bead. With no change it writes nothing.
   - id: git-config
     depends_on: [work]
     bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
 
-  # This Run's scoped check when one is given, which takes no full-check slot; otherwise the
-  # project's full check, run through bin/full-check so it holds a slot (fac-as77.44.2).
-  # Either way the check's whole output is saved in the Run's artifacts as `checks-output`
-  # — by bin/full-check on the full path, by this node on the scoped path, which takes no
-  # slot and so never reaches the helper — and the node shows only its last forty lines
-  # with a line naming that file (fac-as77.67.1). Around its full-check call only, this
-  # node shell ignores the termination signals, so a signal that ends the Run reaches
-  # bin/full-check, which records the check stopped and exits 128 plus the signal; the
-  # node then reports CHECKS STOPPED rather than CHECKS FAILED, reading that from the
-  # helper's own last line rather than a range of exit codes, which a check killed by a
-  # signal would also fall in (fac-9d33). The trap is reset after the call, so the
-  # scoped check, a plain command, keeps the signals a Run's shell gives it.
   - id: checks
     depends_on: [git-config]
-    bash: |
-      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
-      if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-      if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
-        if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
-        printf '%s\n' "$out" >"$ARTIFACTS_DIR/checks-output"
-        out=$(printf '%s\n%s\n' "$(printf '%s\n' "$out" | tail -40)" "The whole output is saved at $ARTIFACTS_DIR/checks-output")
-      else
-        trap '' TERM INT HUP
-        out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
-        trap - TERM INT HUP
-        if [ $status -eq 0 ]; then r=PASSED; elif printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then r=STOPPED; else r=FAILED; fi
-      fi
-      printf 'CHECKS %s\n%s\n' "$r" "$out"
+    bash: '"$HOME/.local/share/factory/bin/run-check" checks'
 
-  # The work node's checks (flows/work) ran when its agent tried to finish. When it finished
-  # with checks still failing, this comments them on the Bead and fails, so neither review
-  # runs and no usage is spent reviewing unfinished work (fac-qpv.3.3).
+  # An agent that finished with its checks failing is not reviewed: this says so on the Bead and fails.
   - id: work-finished
     depends_on: [checks]
     bash: '"$HOME/.local/share/factory/bin/work-finished" "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")"'
 
-  # One review pass, in order (fac-qpv.4). The spec review reads first: a change that
-  # misses what the Bead asked needs its Epic Owner's judgment (its Project Manager's when this Epic has no Owner), so a withheld spec
-  # review ends the Run before any fixing is spent on it.
-  # The code map report the standards review reads (fac-1vm6.2): code-review-graph's
-  # detect-changes for the Run's diff against its base, rebuilt in this Run's worktree
-  # and written to the Run's artifacts. It runs before the spec review, which depends
-  # on it so the map that review queries is built, and it never fails: a Mac without
-  # the tool, or a build it cannot finish, leaves a one-line note instead, so the Run
-  # always reaches the review, which then judges from the diff alone.
   - id: code-map
     depends_on: [work-finished]
     bash: '"$HOME/.local/share/factory/bin/code-map"'
 
   - id: spec
     depends_on: [work-finished, code-map]
-    # Archon continues the previous AI node's session unless a node says fresh, and a
-    # review that inherits the work agent's session is no independent review.
+    # Fresh, or Archon would go on in the work agent's own session, and that is no review.
     context: fresh
     model: ["@spec-review", large]
     idle_timeout: 300000
@@ -150,13 +79,43 @@ nodes:
       properties:
         approved: {type: boolean}
         feedback: {type: string}
-      required: [approved, feedback]
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, document, note]}
+              needs_manager: {type: boolean}
+              text: {type: string}
+            required: [class, needs_manager, text]
+      required: [approved, feedback, findings]
 
-  # The standards review fixes what it finds inside the diff and commits it, so a small
-  # issue never costs another Run (the Human, 2026-11-06). It withholds only for a defect
-  # it cannot fix there.
+  # Wrong sentences the spec review found, for the standards review to correct.
+  - id: document-findings
+    depends_on: [spec]
+    when: "$spec.output.approved == true"
+    bash: |
+      findings=$spec.output.findings
+      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
+
+  # The rest an approved spec review noticed goes on the Bead, for the Epic Owner to decide on.
+  - id: spec-notes
+    depends_on: [spec]
+    when: "$spec.output.approved == true"
+    bash: |
+      findings=$spec.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" note) || exit $?
+      if [ -z "$lines" ]; then
+        rm -f "$ARTIFACTS_DIR/spec-notes"
+        exit 0
+      fi
+      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review notes in Run $WORKFLOW_ID; the spec review approved the Run, and these notes do not withhold approval:
+      $lines" || exit $?
+      count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count note) || exit $?
+      printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
+
   - id: standards
-    depends_on: [spec, code-map]
+    depends_on: [spec, code-map, document-findings, spec-notes]
     when: "$spec.output.approved == true"
     context: fresh
     model: ["@standards-review", large]
@@ -172,6 +131,12 @@ nodes:
 
       $code-map.output
 
+      The spec review's document findings are below, each with its file and line; when
+      there are none, the lines below that heading are empty. Correct every one, even in a
+      file the diff does not touch, and withhold approval if you cannot correct one:
+
+      $document-findings.output
+
       $bead.output
 
       $checks.output
@@ -186,36 +151,21 @@ nodes:
         feedback: {type: string}
       required: [approved, feedback]
 
-  # The full check again, since the standards review may have changed files: always the
-  # project's FACTORY_CHECK, never this Run's scoped check_command, so the full check runs
-  # once, here, before the landing. It fails the node, and so stops the landing, when it fails.
   - id: recheck
     depends_on: [standards]
     when: "$standards.output.approved == true"
-    bash: |
-      if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
-      trap '' TERM INT HUP
-      out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
-      trap - TERM INT HUP
-      if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then printf 'CHECKS STOPPED\n'; fi
-      printf '%s\n' "$out"
-      exit $status
+    bash: '"$HOME/.local/share/factory/bin/run-check" recheck'
 
-  # A withheld review's findings go on the Bead, so its Epic Owner can decide (its Project Manager when this Epic has no Owner), and the
-  # note `withheld` names the review for bin/finish, which reports a review's stop as a
-  # withheld review rather than a node that failed (fac-8yb). The note is written only after
-  # the comment lands, since the Notice points at those findings on the Bead.
-  # The feedback is quoted into a heredoc so its backticks and dollar signs stay text.
   - id: spec-withheld
     depends_on: [spec]
     when: "$spec.output.approved == false"
     bash: |
-      feedback=$(cat <<'FEEDBACK'
-      $spec.output.feedback
-      FEEDBACK
-      )
+      feedback=$spec.output.feedback
+      findings=$spec.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
       bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
       $feedback
+      $lines
       The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
@@ -223,43 +173,90 @@ nodes:
     depends_on: [standards]
     when: "$standards.output.approved == false"
     bash: |
-      feedback=$(cat <<'FEEDBACK'
-      $standards.output.feedback
-      FEEDBACK
-      )
+      feedback=$standards.output.feedback
       bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Standards review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
       $feedback
       The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the standards review" >"$ARTIFACTS_DIR/withheld"
 
-  # bin/land lands the Run's commits the way this Mac's Profile says (fac-qpv.6.4): a pull
-  # request into the base branch and its squash merge, or the commits squashed onto the
-  # base branch, checked against the full FACTORY_CHECK and pushed. It is given no scoped
-  # check_command, so a scoped check never stands in for the full check at the landing.
-  # Before any git command that moves a branch it
-  # refuses a target the Profile protects, so no Run on a Mac whose Profile protects its
-  # main or develop branches reaches them.
-  - id: land
+  # The Epic Owner puts the `demo` label on a Bead a person judges by looking at it. Labels that
+  # cannot be read end the Run here, because taking that for "no" would land the work without his yes.
+  - id: wants-demo
     depends_on: [recheck]
+    bash: |
+      labels=$(bd label list "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" --json) || exit 1
+      case $labels in *'"demo"'*) echo yes ;; '['*) echo no ;; *) echo "the Bead's labels could not be read" >&2 && exit 1 ;; esac
+
+  - id: land-hold
+    depends_on: [wants-demo]
+    when: "$wants-demo.output == 'yes'"
+    bash: 'FULL_CHECK_NODE=land-hold "$HOME/.local/share/factory/bin/land" --hold'
+
+  - id: demo
+    depends_on: [land-hold]
+    context: fresh
+    model: ["@demo", medium]
+    idle_timeout: 300000
+    allowed_tools: [read, bash, write]
+    prompt: |
+      Record a demo video of this Bead's change working, for the Human's taste-and-fit
+      check. Read ~/.local/share/factory/skills/record-demo/SKILL.md and follow it. Save
+      the video as "$FACTORY_DEMOS/$WORKFLOW_ID.mp4" (FACTORY_DEMOS is in your
+      environment). Do not change, commit or push any file in this repo. Never run
+      `rm -rf` on a folder you did not create, including the folder
+      `$FACTORY_DEMOS` names: remove only the files you made, by exact path.
+
+      Stop only a process you started, by the id you got when you started it. Never
+      stop one you found by name in the process list, because other Runs on this Mac
+      run the same commands. If you no longer have the id, leave the process alone
+      and say so in your result.
+
+      $bead.output
+
+  # Tells the Manager the gate is open, or that the demo left no video, in which case no gate opens.
+  - id: ask-human
+    depends_on: [land-hold, demo]
+    trigger_rule: one_success
+    bash: |
+      held=$(cat "$ARTIFACTS_DIR/held" 2>/dev/null) || exit 1
+      demo="$FACTORY_DEMOS/$WORKFLOW_ID.mp4"
+      link=$("$HOME/.local/share/factory/bin/demos-link" "$WORKFLOW_ID" "$FACTORY_DEMOS")
+      if [ -n "$link" ]; then video="Watch the demo video at $link and do not open a link to the change."; elif [ -s "$demo" ]; then video="Open the demo video at $demo and judge from it, without opening a link to the change."; else
+        printf '%s\n' "the demo node failed to record a video" >"$ARTIFACTS_DIR/demo-failed"
+        exit 1
+      fi
+      "$HOME/.local/share/factory/bin/tell-pm" --known "${ARGUMENTS%% · *}" "Run $WORKFLOW_ID (factory-build) for Bead $("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS") waits for the Human's taste-and-fit check of $held. $video Then answer with factory answer $WORKFLOW_ID approve, or factory answer $WORKFLOW_ID reject '<the Human's words>'."
+
+  - id: taste
+    depends_on: [ask-human]
+    wait:
+      attention: "Taste and fit for this Run: does $land-hold.output look and feel right, and does it fit the Idea?"
+      form: approval
+
+  - id: rejected
+    depends_on: [taste]
+    when: "$taste.output.decision == 'reject'"
+    bash: |
+      cat >"$ARTIFACTS_DIR/rejected" <<'REASON'
+      $taste.output.text
+      REASON
+
+  # Lands the way this Mac's Profile says, and refuses a branch the Profile protects. A Bead that
+  # wants a demo lands only on the Human's yes.
+  - id: land
+    depends_on: [wants-demo, taste]
+    trigger_rule: none_failed_min_one_success
+    when: "$wants-demo.output == 'no' || $taste.output.decision == 'approve'"
     bash: 'FULL_CHECK_NODE=land "$HOME/.local/share/factory/bin/land"'
 
-  # A clean landing needs no Epic Manager judgment, so this node reads the Bead's labels,
-  # comments the Run's record on the Bead and closes it, before any Notice exists (fac-enj).
-  # A Bead whose Epic Manager has steps after the landing carries the after-landing label,
-  # and this node leaves it open for them. Archon skips the node when land failed, so a Bead
-  # never closes on a landing that did not happen.
   - id: close-bead
     depends_on: [land]
     bash: '"$HOME/.local/share/factory/bin/close-bead" "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" factory-build'
 
-  # bin/finish reads how the Run ended from the notes in the Run's artifacts, never from a
-  # node's output: Archon refuses to splice a failed node's output, so that reference
-  # stopped this node exactly when the Manager that started the Run most needed telling.
-  # always_run: true makes Archon rerun this node on every resume of the Run instead of
-  # counting it done from an earlier pass, so a resumed pass that fails again, fails at a
-  # new node or lands sends its own one Notice through bin/finish (fac-as77.69.1).
+  # Every ending reaches the Manager that started the Run. It reads the Run's own notes and never a
+  # node's output, which Archon refuses to give for a node that failed, and runs on every resume.
   - id: tell-project-manager
-    depends_on: [land, close-bead, work-finished, spec-withheld, standards-withheld]
+    depends_on: [land, close-bead, rejected, work-finished, spec-withheld, standards-withheld, ask-human]
     trigger_rule: all_done
     always_run: true
     bash: '"$HOME/.local/share/factory/bin/finish" factory-build'

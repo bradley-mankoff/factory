@@ -1,0 +1,78 @@
+# How the Factory is built
+
+The Factory turns an Idea, a few plain sentences about what a project should do, into reviewed, landed code in that project's repo. It asks its Human only what he alone can answer: what the Idea means, and whether the result looks and feels right.
+
+This page is the map: which part owns what, and the rules the parts follow. How one part works is written at the top of the program that does it, and why a choice was made is in `docs/adr/`. Words are in `GLOSSARY.md`.
+
+It is made for one person on one computer. A second Mac can send its GM a line (`GM_PEER`), and shares nothing else.
+
+## Who decides what
+
+| Agent | One for each | Decides | Asks the Human |
+|---|---|---|---|
+| GM | Mac | where an idea without a project goes, and what the Human granted it | before it makes a new project |
+| Project Manager | project | which Epic an Idea belongs to, its priority | to move develop onto main |
+| Epic Owner | Epic | the Spec, its Beads, every question from its Epic Manager, the landing | the grilling, the Spec, a Decision |
+| Epic Manager | Epic | which ready Bead to start, with which Workflow | whether a demo looks and feels right |
+| Agents in a Run | step of a Workflow | the work, or the verdict of a review | nothing |
+
+A question goes from the agent that has it to the one that can answer it, once. Nobody passes it along.
+
+## An Idea's way through
+
+1. The Project Manager gives the Idea to the Owner of the Epic that covers it, or opens a new Epic with `em <epic id>`.
+2. The Epic Owner grills the Human, writes the Spec into the Epic, splits it into Beads and starts its Epic Manager.
+3. The Epic Manager starts one Run for each ready Bead. Each Run has its own worktree, cut from the Epic's branch.
+4. The Run builds, checks, reviews twice in fresh sessions (does it do what the Bead asked; does it follow the project's standards), runs the full check on the finished tree and lands on the Epic's branch. A Bead labelled `demo` also records a video and waits for the Human's yes.
+5. When every Bead is done the Epic Owner starts the final review, which judges the whole Epic as one change and lands it on the project's landing branch.
+6. The Project Manager moves develop onto main on the Human's word.
+
+## Where each fact lives
+
+Each fact has one writer and one reader, and everything else asks that reader. Two readers of one fact disagree sooner or later, and then two screens do.
+
+| Fact | Kept in | Asked with |
+|---|---|---|
+| Work, Specs, questions and answers | each project's Beads | `bd`, `factory asks` |
+| An Epic's branch, approval and pieces | labels on its Bead | `factory epic <id>` |
+| Runs | Archon's database | `factory runs` |
+| Managers, sessions, tokens | `record.db`, written by each agent about itself | `factory managers`, `factory sessions`, `factory costs` |
+| What happened | `news.jsonl`, with a bookmark for each reader | `factory news` |
+| This Mac's choices | the Profile | `factory settings` |
+| Which models a role runs on | the Chains file | `/chains`, `bin/archon-roles` |
+| The person's order of projects | each project's root Bead | `factory roadmap` |
+
+The questions are answered in `bin/factory_core/`, one module for each. The `factory` command, the status page, the watchdog and the launchers import them. Every verb with `--json` is a promise to programs outside this repo, the menu bar app among them.
+
+## What runs with nobody asking
+
+- **The status page** (`bin/hub-serve`) shows what is going and what waits on the Human, and takes his answers.
+- **The Run queue** (`bin/run-slots`) starts a Run when one of this Mac's slots is free, most important Bead first.
+- **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order.
+- **Upkeep** (`factory upkeep`): an update, or a change to what Runs use, waits for its turn in the Run queue and is made while nothing builds.
+- **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
+- **The watchdog** (`bin/watchdog`) looks every two minutes for a Manager or Run that stopped with work left. It is a plain script, because it must work when every model is out of reach.
+
+## The rules the parts follow
+
+- **Judgment in models, mechanics in scripts.** Reading a label, comparing two values or waiting for a slot is a script. What work means is a model's to judge. No program holds judgment as code.
+- **An agent says how it is.** Nothing reads a pane's screen, or guesses from its label or process, what the agent in it is doing.
+- **The one who read the words says what they mean.** A yes stays a yes on its way through: the Manager that read the answer, or the button that was tapped, passes it on as one.
+- **Prevent a fault where the work is made**, and not with a step that cleans up after it.
+- **No limit on cost or tokens.** The limits are how many Runs build at once and how many projects are going.
+- **A check once passed is not run again** on the same files with the same command.
+
+## Where things are
+
+| Folder | Holds |
+|---|---|
+| `bin/` | the programs, with `bin/factory_core/` the modules they share and `bin/factory_core/page/` the status page |
+| `project-manager/` | what each Manager is told, its launchers, and its pi extensions |
+| `prompts/` | what the agents in Runs are told |
+| `skills/` | what Managers can load when they need it |
+| `workflows/factory/` | the core Workflows |
+| `pi-agent/` | the pi folder that Runs use |
+| `scripts/` | install, setup, release and this repo's own check |
+| `tests/` | one file for each program or concern |
+
+`scripts/install.sh` puts it all under `~/.local/share/factory/`. The Human's own choices stay in `~/.config/factory/`, which no update touches. The core stands on pi, Archon, Beads and herdr, and on pi packages in repos of their own: pi-chains, pi-flows, pi-beads, pi-links and pi-bash-timeout.

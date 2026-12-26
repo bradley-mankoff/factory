@@ -9,7 +9,11 @@
  * stand-in writes down every event the extension emits, so a test reads what herdr would be
  * told without starting herdr. A stub `factory` first on PATH serves the project's Asks, and
  * a stub `herdr` first on PATH answers the tab reads and rename the extension makes while
- * an Ask is open (fac-as77.20.1), keeping the tab's label in a file the test reads.
+ * an Ask is open (fac-as77.20.1), keeping the tab's label in a file the test reads. The
+ * helper cases drive the same extension the way the subagent tool drives pi -- JSON
+ * output, print mode, no session, the Manager's pane variables set -- and the session
+ * cases end or replace the RPC session while a lookup is held, reading the mark and the
+ * stand-in factory's process (fac-as77.141.5).
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -87,6 +91,8 @@ type Machine = {
 	asksFile: string;
 	/** One marker per `factory` call that has taken the Asks, before a hold or an answer. */
 	factoryRead: string;
+	/** The pid the stand-in `factory` last ran as, so a test can tell a stopped lookup from one still running. */
+	factoryPid: string;
 	/** The file holding the status the stand-in for `factory` exits with after printing, when a test writes one. */
 	factoryStatusFile: string;
 	/** The file whose removal lets a held `factory` answer. */
@@ -112,6 +118,11 @@ function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** A guard that checks a parsed field before the reader reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
 /** The Asks of the fixture that are still open, which is what `factory asks --open` lists. */
 const openOf = (asks: Array<unknown>): Array<unknown> => asks.filter((ask) => isRecord(ask) && ask.status === "open");
 
@@ -133,6 +144,7 @@ function makeMachine(fixtures: Fixtures): Machine {
 	fs.mkdirSync(path.join(root, "pi-agent"), { recursive: true });
 	const factoryLog = path.join(root, "factory.log");
 	const factoryRead = path.join(root, "factory.read");
+	const factoryPid = path.join(root, "factory.pid");
 	const factoryCalls = path.join(root, "factory.calls");
 	const factoryStatusFile = path.join(root, "factory.status");
 	const herdrLog = path.join(root, "herdr.log");
@@ -161,6 +173,7 @@ function makeMachine(fixtures: Fixtures): Machine {
 printf '%s\\n' "$*" >> "$FACTORY_LOG"
 n=$(( $(cat "$FACTORY_CALLS" 2>/dev/null || echo 0) + 1 ))
 printf '%s\\n' "$n" > "$FACTORY_CALLS"
+printf '%s\\n' "$$" > "$FACTORY_PID"
 status=0
 [ -s "$FACTORY_STATUS" ] && status=$(cat "$FACTORY_STATUS")
 out=$(cat "$FACTORY_ASKS")
@@ -215,6 +228,7 @@ exit 0
 		agentDir: path.join(root, "pi-agent"),
 		factoryLog,
 		factoryRead,
+		factoryPid,
 		factoryStatusFile,
 		factoryCalls,
 		herdrLog,
@@ -281,6 +295,7 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 		HERDR_PANE_ID: pane,
 		FACTORY_LOG: machine.factoryLog,
 		FACTORY_READ: machine.factoryRead,
+		FACTORY_PID: machine.factoryPid,
 		FACTORY_CALLS: machine.factoryCalls,
 		FACTORY_ASKS: machine.asksFile,
 		FACTORY_STATUS: machine.factoryStatusFile,
@@ -332,8 +347,27 @@ type Pi = {
 	waitForSettled: (count: number) => Promise<void>;
 	/** Sends one message and waits for its turn to settle. */
 	turn: (message: string) => Promise<void>;
+	/** Sends one RPC command and waits for pi's response to it. */
+	request: (command: { type: string }) => Promise<void>;
+	/** Ends the session by closing pi's stdin, without releasing any hold, and reports
+	 * how pi exited. */
+	end: () => Promise<{ code: number | null; stderr: string }>;
 	stop: () => Promise<void>;
 };
+
+/** pi's arguments for a test session: how it runs, then only the named extensions and the
+ * test's own model, with nothing of this Mac's setup loaded. */
+const piArgs = (run: Array<string>, extensions: Array<string>): Array<string> => [
+	...run,
+	"-ne",
+	"-ns",
+	"-np",
+	"-nc",
+	"--no-mcp",
+	...extensions.flatMap((extension) => ["-e", extension]),
+	"--model",
+	"reply-test/reply",
+];
 
 /** A pi session in RPC mode with the extension under test, the reply provider, and the
  * stand-in for herdr's integration loaded last, as that integration loads after the
@@ -351,19 +385,7 @@ function startPi(machine: Machine, options: { continueSession?: boolean; turnDel
 
 	const child: ChildProcess = spawn(
 		piOnPath(),
-		[
-			"--mode",
-			"rpc",
-			"-ne",
-			"-ns",
-			"-np",
-			"-nc",
-			"--no-mcp",
-			...(options.continueSession ? ["--continue"] : []),
-			...extensions.flatMap((extension) => ["-e", extension]),
-			"--model",
-			"reply-test/reply",
-		],
+		piArgs(["--mode", "rpc", ...(options.continueSession ? ["--continue"] : [])], extensions),
 		{ cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env },
 	);
 
@@ -371,6 +393,8 @@ function startPi(machine: Machine, options: { continueSession?: boolean; turnDel
 	let stderr = "";
 	let settled = 0;
 	let sent = 0;
+	let requested = 0;
+	const responses = new Set<string>();
 	child.stdout!.setEncoding("utf8");
 	child.stdout!.on("data", (chunk: string) => {
 		buffer += chunk;
@@ -386,6 +410,12 @@ function startPi(machine: Machine, options: { continueSession?: boolean; turnDel
 			const parsed: unknown = JSON.parse(line);
 
 			if (isRecord(parsed) && parsed.type === "agent_settled") {settled += 1;}
+
+			if (isRecord(parsed) && parsed.type === "response") {
+				const id: unknown = parsed.id;
+
+				if (isString(id)) {responses.add(id);}
+			}
 		}
 	});
 	child.stderr!.setEncoding("utf8");
@@ -417,25 +447,51 @@ function startPi(machine: Machine, options: { continueSession?: boolean; turnDel
 		await waitForSettled(wanted);
 	};
 
+	const request = async (command: { type: string }): Promise<void> => {
+		const id = `r${++requested}`;
+		child.stdin!.write(`${JSON.stringify({ ...command, id })}\n`);
+
+		const start = Date.now();
+
+		while (!responses.has(id)) {
+			if (child.exitCode !== null) {throw new Error(`pi exited before ${command.type} was answered\n${stderr}`);}
+
+			if (Date.now() - start > 20_000) {throw new Error(`pi never answered ${command.type}\n${stderr}`);}
+
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
+		}
+	};
+
+	const end = async (): Promise<{ code: number | null; stderr: string }> => {
+		// A child a signal killed has no exit code and will not report its exit again.
+		if (child.exitCode !== null || child.signalCode !== null) {return { code: child.exitCode, stderr };}
+
+		child.stdin!.end();
+
+		const code = await new Promise<number | null>((resolve) => {
+			const timer = setTimeout(() => {
+				child.kill("SIGKILL");
+			}, 5000);
+
+			child.once("exit", (exitCode) => {
+				clearTimeout(timer);
+				resolve(exitCode);
+			});
+		});
+
+		return { code, stderr };
+	};
+
 	const stop = async (): Promise<void> => {
 		release(machine.factoryHold);
 		release(machine.replyHold);
 		release(machine.herdrHold);
-		child.stdin!.end();
-		await new Promise<void>((resolve) => {
-			const timer = setTimeout(() => {
-				child.kill("SIGKILL");
-				resolve();
-			}, 5000);
-
-			child.once("exit", () => {
-				clearTimeout(timer);
-				resolve();
-			});
-		});
+		await end();
 	};
 
-	return { send, settled: () => settled, waitForSettled, turn, stop };
+	return { send, settled: () => settled, waitForSettled, turn, request, end, stop };
 }
 
 /** The lines a stand-in wrote, or none when it was never called. */
@@ -516,6 +572,29 @@ async function waitForEvents(file: string, count: number): Promise<Array<Blocked
 	return (await waitForLines(file, count)).map(eventOf);
 }
 
+/** The pid the stand-in factory last ran as, as the number it wrote down. */
+const factoryPidOf = (machine: Machine): number =>
+	Number(fs.existsSync(machine.factoryPid) ? fs.readFileSync(machine.factoryPid, "utf8").trim() : "");
+
+/** Wait until process `pid` is gone, so a test reads a stopped lookup from the process
+ * table rather than from a log the stopped process could no longer write. */
+async function waitForPidGone(pid: number, timeoutMs = 5000): Promise<void> {
+	await waitUntil(
+		() => pid,
+		() => {
+			try {
+				process.kill(pid, 0);
+
+				return false;
+			} catch {
+				return true;
+			}
+		},
+		() => `the stand-in factory process ${pid} is still running`,
+		timeoutMs,
+	);
+}
+
 /** How long a test waits before reading the events when it expects none: the extension asks
  * factory at the turn's start and end, and the event arrives once the answer is read, so a
  * test that read at once could miss one still on its way. */
@@ -593,6 +672,18 @@ void test("an open Ask raises herdr:blocked with a label naming it", async () =>
 			active: true,
 			label: "fac-1 decision: Ship the smaller screen first?",
 		});
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a session that starts with an open Ask shows it before any turn is taken", async () => {
+	const machine = makeMachine({ asks: OPEN_ASK, tabId: "w1:t1", tabLabel: "PM" });
+	const pi = startPi(machine);
+
+	try {
+		assert.deepEqual(await waitForEvents(machine.blockedLog, 1), [{ active: true, label: "fac-1 decision: Ship the smaller screen first?" }]);
+		await waitForTabLabel(machine, "\u270b PM");
 	} finally {
 		await pi.stop();
 	}
@@ -1303,6 +1394,133 @@ void test("a factory that never answers is stopped at the limit, a standing mark
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
 			{ active: false },
 		], "the next check starts a new lookup, which clears the mark");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a helper agent in print mode hands back its answer and never looks up the Manager's Asks", async () => {
+	// fac-as77.141.5: the subagent tool starts pi the way this test does -- JSON output,
+	// print mode, no session -- with the Manager's pane variables inherited, so this
+	// extension loads in the helper too. The stand-in factory is held, slower than the
+	// helper's turn, so a lookup started here could only answer after the helper's
+	// session is gone, on a stale context. The helper does no lookup and touches no
+	// mark or tab, and hands back its answer instead.
+	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "every", tabId: "w1:t1" });
+
+	const child: ChildProcess = spawn(
+		piOnPath(),
+		[...piArgs(["--mode", "json", "-p", "--no-session"], [blockedMark, testProvider, herdrIntegration]), "say what you found"],
+		{ cwd: machine.repo, stdio: ["ignore", "pipe", "pipe"], env: childEnv(machine) },
+	);
+
+	let stdout = "";
+	let stderr = "";
+	child.stdout!.setEncoding("utf8");
+	child.stdout!.on("data", (chunk: string) => {
+		stdout += chunk;
+	});
+	child.stderr!.setEncoding("utf8");
+	child.stderr!.on("data", (chunk: string) => {
+		stderr += chunk;
+	});
+
+	try {
+		const code = await new Promise<number | null>((resolve) => {
+			const timer = setTimeout(() => {
+				child.kill("SIGKILL");
+			}, 20_000);
+
+			child.once("exit", (exitCode) => {
+				clearTimeout(timer);
+				resolve(exitCode);
+			});
+		});
+
+		assert.equal(code, 0, `the helper exits 0, not crashed on its Manager's waiting mark\nstderr: ${stderr}\nstdout: ${stdout}`);
+		assert.ok(stdout.includes("answered"), `the helper's answer is printed\nstdout: ${stdout}`);
+		assert.deepEqual(lines(machine.factoryLog), [], "the stand-in factory was never started for the helper");
+		assert.deepEqual(lines(machine.herdrLog), [], "the stand-in herdr was never started for the helper");
+		assert.deepEqual(events(machine.blockedLog), [], "no mark is raised in the helper");
+	} finally {
+		release(machine.factoryHold);
+
+		if (child.exitCode === null) {child.kill("SIGKILL");}
+	}
+});
+
+void test("ending the Manager's session stops its held lookup, drops the follow-up, and emits no mark afterwards", async () => {
+	// fac-as77.141.5: a lookup the Manager's session ends under must be stopped, not
+	// left to answer on a session that is gone. The turn's later checks are remembered
+	// as the one follow-up while the first lookup is held; ending the session drops
+	// that follow-up, stops the held factory process, and emits nothing afterwards.
+	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "every" });
+	const pi = startPi(machine);
+
+	try {
+		fs.writeFileSync(machine.replyHold, "");
+		pi.send("plan the next Bead");
+		await waitForLines(machine.factoryRead, 1);
+		release(machine.replyHold);
+		await pi.waitForSettled(1);
+		assert.equal(lines(machine.factoryLog).length, 1, "the turn's later checks start no lookup beside the held one");
+
+		const pid = factoryPidOf(machine);
+		assert.ok(pid > 0, "the held lookup's factory process named its pid");
+
+		const { code, stderr } = await pi.end();
+
+		assert.equal(code, 0, `ending the session exits cleanly\n${stderr}`);
+		assert.ok(!stderr.includes("stale after session replacement"), `no stale-context error is raised\n${stderr}`);
+		await waitForPidGone(pid);
+
+		release(machine.factoryHold);
+		await new Promise((resolve) => {
+			setTimeout(resolve, QUIET_MS);
+		});
+		assert.equal(lines(machine.factoryLog).length, 1, "no follow-up lookup starts after the session ends");
+		assert.deepEqual(events(machine.blockedLog), [], "no mark is emitted after the session ends");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("replacing the Manager's session stops the old lookup and the new session still raises and clears the mark", async () => {
+	// fac-as77.141.5: session replacement stops the old session's running lookup the
+	// same way ending it does, and the new session starts clean: its own checks raise
+	// the mark for the still-open Ask and clear it once the Ask is answered. Only the
+	// first factory call is held, so the new session's lookups answer while the hold
+	// file still stands.
+	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "first" });
+	const pi = startPi(machine);
+
+	try {
+		fs.writeFileSync(machine.replyHold, "");
+		pi.send("plan the next Bead");
+		await waitForLines(machine.factoryRead, 1);
+		release(machine.replyHold);
+		await pi.waitForSettled(1);
+		assert.equal(lines(machine.factoryLog).length, 1, "the turn's later checks start no lookup beside the held one");
+
+		const oldPid = factoryPidOf(machine);
+		assert.ok(oldPid > 0, "the held lookup's factory process named its pid");
+
+		await pi.request({ type: "new_session" });
+		await waitForPidGone(oldPid);
+
+		await pi.turn("carry on in the new session");
+
+		assert.deepEqual(await waitForEvents(machine.blockedLog, 1), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		], "the new session's own check raises the mark");
+
+		setAsks(machine, ANSWERED_ASK);
+		await pi.turn("take up the answer");
+
+		assert.deepEqual(await waitForEvents(machine.blockedLog, 2), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+			{ active: false },
+		], "the new session's own check clears the mark");
 	} finally {
 		await pi.stop();
 	}

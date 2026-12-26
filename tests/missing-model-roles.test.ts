@@ -4,7 +4,7 @@
  * is the script's exit code and lines on a Chains file: exit 1 printing each role
  * with no model while any is missing, exit 0 printing nothing when every role has
  * one. The roles are bin/archon-roles' list, written out here as a literal (from the
- * Epic's Spec, with watchdog ninth since fac-as77.131.2 and eo third since
+ * Epic's Spec, with eo third since
  * fac-as77.133.2), so the test does not agree with the code by construction.
  */
 import assert from "node:assert/strict";
@@ -17,8 +17,8 @@ import { scratchDir } from "./fixtures/scratch.ts";
 const root = join(import.meta.dirname, "..");
 const script = join(root, "bin", "missing-model-roles");
 
-/** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2) and watchdog tenth (fac-as77.131.2). */
-const allRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
+/** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2). */
+const allRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
 
 /** What the script reported: its exit code and its output lines. */
 type ScriptResult = { status: number | null; lines: Array<string> };
@@ -79,16 +79,6 @@ void test("a missing eo entry is reported exactly like a missing pm entry", () =
 	const missingPm = runScript(chainsText(["pm"]));
 	assert.equal(missingPm.status, 1, "a role is missing, so the check fails");
 	assert.deepEqual(missingPm.lines, ["pm"], "pm is named the same way, and eo, named in that file, is not");
-});
-
-void test("a missing watchdog entry is reported exactly like a missing pm entry", () => {
-	const missingWatchdog = runScript(chainsText(["watchdog"]));
-	assert.equal(missingWatchdog.status, 1, "a role is missing, so the check fails");
-	assert.deepEqual(missingWatchdog.lines, ["watchdog"], "watchdog is named as the missing role");
-
-	const missingPm = runScript(chainsText(["pm"]));
-	assert.equal(missingPm.status, 1, "a role is missing, so the check fails");
-	assert.deepEqual(missingPm.lines, ["pm"], "pm is named the same way, and watchdog, named in that file, is not");
 });
 
 void test("a role with an empty list counts as missing", () => {

@@ -25,6 +25,7 @@ import type { TestContext } from "node:test";
 const repoRoot = path.resolve(import.meta.dirname, "..", "..");
 const noticesExtension = path.join(repoRoot, "project-manager", "notices.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
+const prepareFailure = path.join(repoRoot, "tests", "fixtures", "prepare-failure.ts");
 const deadChangeNotification = path.join(repoRoot, "tests", "fixtures", "dead-change-notification.mjs");
 
 /** The JSON values a parsed record can hold. */
@@ -112,6 +113,10 @@ export function startPi(
 		replyFail?: string;
 		noticesMax?: number;
 		noticesTtlMs?: number;
+		noticesRetryCapMs?: number;
+		prepareFailure?: string;
+		prepareFailureLog?: string;
+		sessionPath?: string;
 		gmFactory?: string;
 		pathPrefix?: string;
 	} = {},
@@ -129,8 +134,11 @@ export function startPi(
 		DEAD_CHANGE_LOG: machine.deadWatchLog,
 		REPLY_TEST_HOLD: machine.replyHold,
 		REPLY_TEST_FAIL: options.replyFail ?? "",
+		PREPARE_FAILURE_FILE: options.prepareFailure ?? "",
+		PREPARE_FAILURE_LOG: options.prepareFailureLog ?? "",
 		FACTORY_NOTICES_MAX_PER_READ: options.noticesMax === undefined ? "" : String(options.noticesMax),
 		FACTORY_NOTICES_DELIVERED_TTL_MS: options.noticesTtlMs === undefined ? "" : String(options.noticesTtlMs),
+		FACTORY_NOTICES_SEND_RETRY_CAP_MS: options.noticesRetryCapMs === undefined ? "" : String(options.noticesRetryCapMs),
 	};
 
 	// The broken change notification loads only in the session a test asks for it in.
@@ -156,9 +164,15 @@ export function startPi(
 		noticesExtension,
 		"-e",
 		testProvider,
+		"-e",
+		prepareFailure,
 		"--model",
 		"reply-test/reply",
 	];
+
+	// A resumed start names the earlier session's own file, so pi opens that conversation
+	// again instead of a fresh one.
+	if (options.sessionPath) {args.push("--session", options.sessionPath);}
 
 	const gmFactory = options.gmFactory;
 

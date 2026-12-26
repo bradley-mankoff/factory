@@ -1,0 +1,1362 @@
+/**
+ * Every Factory setting from one list (fac-as77.145.1): `factory settings` shows each
+ * setting of this Mac with its plain name, key, what it does, value, allowed values,
+ * default and when a change takes effect, as text and as JSON data, and changes one
+ * setting in the Profile or returns it to its default, refusing a value that is not
+ * allowed. The seam is the factory command, run against a scratch HOME holding a
+ * scratch Profile, so the tests read what a person and another program would see.
+ * Nothing here looks inside bin/factory. `factory floor` keeps its own words and
+ * output and is covered by factory-floor.test.ts.
+ */
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
+
+const root = join(import.meta.dirname, "..");
+const factoryCommand = join(root, "bin", "factory");
+const shippedProfilePath = join(root, "config", "profile");
+
+type Result = { status: number | null; stdout: string; stderr: string };
+
+type Harness = {
+	dir: string;
+	home: string;
+	profile: string;
+	setProfile: (text: string) => void;
+	readProfile: () => string;
+	run: (args: Array<string>) => Result;
+	runAsync: (args: Array<string>) => Promise<Result>;
+};
+
+/** One temporary Mac: a HOME holding a scratch Profile and nothing else the command needs. */
+const makeHarness = (): Harness => {
+	const dir = scratchDir("factory-settings-");
+	const home = join(dir, "home");
+	mkdirSync(join(home, ".config", "factory"), { recursive: true });
+	const profile = join(home, ".config", "factory", "profile");
+
+	const run = (args: Array<string>): Result => {
+		const result = spawnSync(factoryCommand, args, {
+			encoding: "utf8",
+			env: { ...process.env, HOME: home },
+		});
+
+		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+	};
+
+	return {
+		dir,
+		home,
+		profile,
+		setProfile: (text: string) => {
+			writeFileSync(profile, text);
+		},
+		readProfile: () => readFileSync(profile, "utf8"),
+		run,
+		runAsync: (args: Array<string>) =>
+			new Promise((resolve, reject) => {
+				const child = spawn(factoryCommand, args, { env: { ...process.env, HOME: home } });
+				let stdout = "";
+				let stderr = "";
+				child.stdout.on("data", (chunk: Buffer) => {
+					stdout += chunk.toString();
+				});
+				child.stderr.on("data", (chunk: Buffer) => {
+					stderr += chunk.toString();
+				});
+				child.on("error", reject);
+				child.on("close", (status) => {
+					resolve({ status, stdout, stderr });
+				});
+			}),
+	};
+};
+
+/** Run a test's body on its own temporary Mac, then remove the Mac. */
+const onMac = (body: (harness: Harness) => void): void => {
+	const harness = makeHarness();
+
+	try {
+		body(harness);
+	} finally {
+		rmSync(harness.dir, { recursive: true, force: true });
+	}
+};
+
+/** The text block for one setting in `factory settings` output: its header to the next header. */
+const blockFor = (output: string, key: string): string => {
+	const start = output.indexOf(`(${key})`);
+	assert.notEqual(start, -1, `the settings list names ${key}`);
+
+	const headerStart = output.lastIndexOf("\n", start) + 1;
+	const next = output.indexOf("\n\n", start);
+
+	return output.slice(headerStart, next === -1 ? undefined : next);
+};
+
+/** The JSON values a parsed body can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A guard that checks a parsed JSON object before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, JsonValue> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks parsed JSON before the test reads it as a list of records. */
+function isRecordList(value: unknown): value is Array<Record<string, JsonValue>> {
+	return Array.isArray(value) && value.every(isRecord);
+}
+
+/** Every key the shipped Profile documents, commented examples included. */
+const documentedKeys = (): Array<string> => {
+	const text = readFileSync(shippedProfilePath, "utf8");
+	const keys = new Set<string>();
+
+	for (const match of text.matchAll(/^[ \t]*#?[ ]?([A-Z][A-Z_]*)=/gm)) {
+		keys.add(match[1]);
+	}
+
+	for (const match of text.matchAll(/Example:[ ]?([A-Z][A-Z_]*)=/g)) {
+		keys.add(match[1]);
+	}
+
+	return [...keys].sort();
+};
+
+void test("factory settings shows every setting with its name, key, what it does, value, allowed values, default and when a change takes effect", () => {
+	onMac((harness) => {
+		harness.setProfile("BOARD_PORT=4000\nPRIORITY_FLOOR=P2\nLANDING=squash\nMAX_RUNS=7\n");
+
+		const result = harness.run(["settings"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const boardPort = blockFor(result.stdout, "BOARD_PORT");
+
+		assert.match(boardPort, /Beads board port/, "the block gives the setting's plain name");
+		assert.match(boardPort, /Value: 4000/, "the block gives the value the Profile names");
+		assert.match(boardPort, /Allowed: a whole number/, "the block gives the allowed values in plain words");
+		assert.match(boardPort, /Default: 3917/, "the block gives the default");
+		assert.match(boardPort, /Takes effect: when a Manager next starts/, "the block says when a change takes effect");
+
+		const floor = blockFor(result.stdout, "PRIORITY_FLOOR");
+
+		assert.match(floor, /Value: P2/, "the floor block gives its value");
+		assert.match(floor, /Allowed:.*P0/, "the floor block names the allowed priorities");
+		assert.match(floor, /Default: none/, "the floor's default is no floor");
+
+		const landing = blockFor(result.stdout, "LANDING");
+
+		assert.match(landing, /Value: squash/, "the landing block gives its value");
+		assert.match(landing, /pull-request/, "the landing block names an allowed value");
+		assert.match(landing, /squash/, "the landing block names the other allowed value");
+
+		const maxRuns = blockFor(result.stdout, "MAX_RUNS");
+
+		assert.match(maxRuns, /Value: 7/, "the Run limit block gives its value");
+		assert.match(maxRuns, /Default: 4/, "the Run limit block gives its default");
+
+		for (const key of documentedKeys()) {
+			assert.ok(result.stdout.includes(`(${key})`), `the list prints ${key} beside its plain name`);
+		}
+	});
+});
+
+void test("factory settings --json prints the same list as data for other programs", () => {
+	onMac((harness) => {
+		harness.setProfile("BOARD_PORT=4000\nLANDING=squash\nPRIORITY_FLOOR=\n");
+
+		const result = harness.run(["settings", "--json"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const parsed: unknown = JSON.parse(result.stdout);
+		assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+
+		const byKey = new Map(parsed.map((entry) => [entry["key"], entry]));
+
+		const boardPort = byKey.get("BOARD_PORT");
+
+		assert.ok(boardPort, "the board port is in the data");
+		assert.equal(boardPort["value"], "4000", "the data gives the value in use");
+		assert.equal(boardPort["default"], "3917", "the data gives the default");
+		assert.equal(boardPort["minimum"], 1, "the data gives the smallest whole number allowed");
+		assert.match(String(boardPort["name"] ?? ""), /\S/, "the data gives the plain name in words");
+		assert.ok(String(boardPort["description"] ?? "").length > 0, "the data says what the setting does");
+		assert.ok(String(boardPort["effect"] ?? "").length > 0, "the data says when a change takes effect");
+
+		const landing = byKey.get("LANDING");
+
+		assert.ok(landing, "the landing choice is in the data");
+		assert.equal(landing["value"], "squash", "the data gives the landing in use");
+		assert.deepEqual(landing["choices"], ["pull-request", "squash"], "the data lists the allowed choices");
+
+		const floor = byKey.get("PRIORITY_FLOOR");
+
+		assert.ok(floor, "the floor is in the data");
+		assert.equal(floor["value"], "", "an empty floor line reads back as no floor in the data");
+		assert.equal(floor["allows_none"], true, "the data says none is allowed for the floor");
+	});
+});
+
+void test("the settings list holds every key the shipped Profile documents, commented examples included", () => {
+	onMac((harness) => {
+		harness.setProfile("BOARD_PORT=3917\n");
+
+		const result = harness.run(["settings", "--json"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const parsed: unknown = JSON.parse(result.stdout);
+		assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+
+		const listed = parsed.map((entry) => String(entry["key"])).sort();
+
+		assert.deepEqual(listed, documentedKeys(), "a documented key missing from the list fails here");
+	});
+});
+
+void test("factory settings KEY value changes only that key's line, every other line and comment byte for byte the same, and prints the old and new value", () => {
+	onMac((harness) => {
+		// A comment and trailing spaces on other lines, so a rewrite that reformats
+		// the file or drops a line fails the byte-for-byte readback.
+		harness.setProfile("# a comment\nPM_MODEL=chain/pm\nBOARD_PORT=3917  \nPRIORITY_FLOOR=P1\n");
+
+		const result = harness.run(["settings", "BOARD_PORT", "4000"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /from 3917 to 4000/, "it prints the old and new value");
+		assert.equal(
+			harness.readProfile(),
+			"# a comment\nPM_MODEL=chain/pm\nBOARD_PORT=4000\nPRIORITY_FLOOR=P1\n",
+			"only the BOARD_PORT line changed",
+		);
+	});
+});
+
+void test("factory settings adds the key's line at the end when the Profile names no such line", () => {
+	onMac((harness) => {
+		harness.setProfile("PM_MODEL=chain/pm\n");
+
+		const result = harness.run(["settings", "MAX_RUNS", "9"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /from 4 to 9/, "the old value is the default the line's absence gave");
+		assert.equal(harness.readProfile(), "PM_MODEL=chain/pm\nMAX_RUNS=9\n", "the line is added and the line that was there stays");
+	});
+});
+
+void test("factory settings KEY --default removes the key's line and prints the old and new value", () => {
+	onMac((harness) => {
+		harness.setProfile("PM_MODEL=chain/pm\nBOARD_PORT=4000\nPRIORITY_FLOOR=P2\n");
+
+		const result = harness.run(["settings", "BOARD_PORT", "--default"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /from 4000 to 3917/, "it prints the old and new value");
+		assert.equal(
+			harness.readProfile(),
+			"PM_MODEL=chain/pm\nPRIORITY_FLOOR=P2\n",
+			"the BOARD_PORT line is gone and every other line stays",
+		);
+	});
+});
+
+void test("factory settings makes a missing Profile holding only the one line", () => {
+	onMac((harness) => {
+		const result = harness.run(["settings", "BOARD_PORT", "4000"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(harness.readProfile(), "BOARD_PORT=4000\n", "a missing Profile is made with the one line asked for");
+	});
+});
+
+void test("factory settings reads the Profile as a shell sourcing it would leave it", () => {
+	onMac((harness) => {
+		// The last line for a key wins, a quoted value reads without its quotes, and
+		// a value naming the home folder reads expanded, as install reads them.
+		harness.setProfile("BOARD_PORT=1111\nGIT_NAME='Your Name'\nPROJECTS_DIR=$HOME/Projects\nBOARD_PORT=2222\n");
+
+		const result = harness.run(["settings", "--json"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const parsed: unknown = JSON.parse(result.stdout);
+		assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+		const byKey = new Map(parsed.map((entry) => [entry["key"], entry]));
+
+		assert.equal(byKey.get("BOARD_PORT")?.["value"], "2222", "the last line for a key wins");
+		assert.equal(byKey.get("GIT_NAME")?.["value"], "Your Name", "a quoted value reads back without its quotes");
+		assert.equal(byKey.get("PROJECTS_DIR")?.["value"], join(harness.home, "Projects"), "a value naming the home folder reads expanded");
+	});
+});
+
+void test("a program that looks again and again starts a shell only when the Profile has changed", () => {
+	const harness = makeHarness();
+	harness.setProfile("MAX_RUNS=2\n");
+
+	const looks = `
+import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+from factory_core import settings
+started, run = [], subprocess.run
+settings.subprocess.run = lambda command, *rest, **named: (started.append(command), run(command, *rest, **named))[1]
+seen = [settings.get_value("MAX_RUNS") for _ in range(3)]
+once = len(started)
+with open(sys.argv[2], "w") as profile:
+    profile.write("MAX_RUNS=33\\n")
+print(seen, len(started) == once, settings.get_value("MAX_RUNS"), len(started) == 2 * once)
+`;
+
+	const read = spawnSync("python3", ["-c", looks, join(root, "bin"), harness.profile], { encoding: "utf8", env: { ...process.env, HOME: harness.home } });
+	assert.equal(read.stdout, "['2', '2', '2'] True 33 True\n", read.stderr);
+});
+
+void test("a floor set through factory settings is the floor factory floor shows", () => {
+	onMac((harness) => {
+		harness.setProfile("PRIORITY_FLOOR=\n");
+
+		const set = harness.run(["settings", "PRIORITY_FLOOR", "P2"]);
+
+		assert.equal(set.status, 0, set.stderr || set.stdout);
+		const shown = harness.run(["floor"]);
+
+		assert.equal(shown.status, 0, shown.stderr || shown.stdout);
+		assert.match(shown.stdout, /priority floor is P2/, "factory floor reads the value the settings list wrote");
+	});
+});
+
+/** One refusal case: the run refuses nonzero naming the allowed values, and the Profile is untouched. */
+const refused = (harness: Harness, args: Array<string>, allowed: RegExp, why: string): void => {
+	const profile = harness.readProfile();
+	const result = harness.run(args);
+
+	assert.notEqual(result.status, 0, `${why}: the run refuses`);
+	assert.match(result.stdout + result.stderr, allowed, `${why}: the refusal names what is allowed`);
+	assert.equal(harness.readProfile(), profile, `${why}: the Profile is unchanged`);
+};
+
+void test("factory settings refuses a choice that is not one of the choices", () => {
+	onMac((harness) => {
+		harness.setProfile("LANDING=pull-request\n");
+		refused(harness, ["settings", "LANDING", "banana"], /pull-request/, "a landing that is neither choice");
+	});
+});
+
+void test("factory settings refuses a whole number that is not a whole number", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=4\n");
+		refused(harness, ["settings", "MAX_RUNS", "two"], /whole number/, "words where a number belongs");
+	});
+});
+
+void test("factory settings refuses a whole number below the smallest allowed", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=4\n");
+		refused(harness, ["settings", "MAX_RUNS", "0"], /at least 1/, "zero Runs would queue every start forever");
+	});
+});
+
+void test("factory settings refuses a priority that is not P0 to P4 or none", () => {
+	onMac((harness) => {
+		harness.setProfile("PRIORITY_FLOOR=P1\n");
+		refused(harness, ["settings", "PRIORITY_FLOOR", "P9"], /P0 to P4/, "a priority past P4");
+	});
+});
+
+void test("factory settings refuses a yes-or-no setting value that is neither", () => {
+	onMac((harness) => {
+		harness.setProfile("CLAUDE=\n");
+		refused(harness, ["settings", "CLAUDE", "maybe"], /yes or no/, "maybe is neither yes nor no");
+	});
+});
+
+void test("factory settings refuses empty text for a setting whose none is not allowed", () => {
+	onMac((harness) => {
+		harness.setProfile("PM_MODEL=chain/pm\n");
+		refused(harness, ["settings", "PM_MODEL", ""], /text on one line/, "an empty model names no Chain; --default returns it");
+	});
+});
+
+void test("factory settings refuses an address holding a space", () => {
+	onMac((harness) => {
+		harness.setProfile("GM_PEER=\n");
+		refused(harness, ["settings", "GM_PEER", "two words"], /no spaces/, "an ssh host is one word");
+	});
+});
+
+void test("factory settings refuses an empty folder for a setting whose none is not allowed", () => {
+	onMac((harness) => {
+		harness.setProfile("PROJECTS_DIR=$HOME/Projects\n");
+		refused(harness, ["settings", "PROJECTS_DIR", ""], /folder or file path/, "an empty folder names no place for new projects");
+	});
+});
+
+void test("factory settings refuses a list of words holding a line break", () => {
+	onMac((harness) => {
+		harness.setProfile("PM_PACKAGES=\n");
+		refused(harness, ["settings", "PM_PACKAGES", "one\ntwo"], /list of words|line break/, "a line break would write a second line");
+	});
+});
+
+void test("factory settings refuses a key the list does not hold", () => {
+	onMac((harness) => {
+		harness.setProfile("BOARD_PORT=3917\n");
+		refused(harness, ["settings", "NO_SUCH_KEY", "1"], /no setting named/, "a mistyped key changes nothing");
+	});
+});
+
+void test("factory settings refuses a text value holding a line break, changing nothing", () => {
+	onMac((harness) => {
+		harness.setProfile("GIT_NAME='Your Name'\n");
+		refused(harness, ["settings", "GIT_NAME", "one\ntwo"], /line break/, "a line break would write a second Profile line");
+	});
+});
+
+void test("a value holding quotes, a dollar sign, backticks or a semicolon is saved and read back exactly, running nothing when a shell sources the Profile", () => {
+	onMac((harness) => {
+		harness.setProfile("GIT_NAME='Your Name'\n");
+		const sentinel = join(harness.dir, "pwned");
+		const value = `a'b "c" $HOME \`touch ${sentinel}\` ; touch ${sentinel}`;
+
+		const result = harness.run(["settings", "GIT_NAME", value]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const listed = harness.run(["settings", "--json"]);
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		const parsed: unknown = JSON.parse(listed.stdout);
+		assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+		const gitName = parsed.find((entry) => entry["key"] === "GIT_NAME");
+
+		assert.equal(gitName?.["value"], value, "the settings list reads the value back exactly");
+
+		const sourced = spawnSync("/bin/sh", ["-c", '. "$1"; printf %s "$GIT_NAME"', "sh", harness.profile], { encoding: "utf8" });
+
+		assert.equal(sourced.status, 0, sourced.stderr);
+		assert.equal(sourced.stdout, value, "a shell sourcing the Profile leaves the value exactly as set");
+		assert.equal(existsSync(sentinel), false, "nothing in the value ran when the Profile was sourced");
+	});
+});
+
+void test("two settings changed at once both stand", async () => {
+	const harness = makeHarness();
+
+	try {
+		harness.setProfile("PM_MODEL=chain/pm\n");
+
+		const [board, runs] = await Promise.all([
+			harness.runAsync(["settings", "BOARD_PORT", "4001"]),
+			harness.runAsync(["settings", "MAX_RUNS", "7"]),
+		]);
+
+		assert.equal(board.status, 0, board.stderr || board.stdout);
+		assert.equal(runs.status, 0, runs.stderr || runs.stdout);
+
+		const lines = harness.readProfile().split("\n").filter((line) => line.length > 0);
+
+		assert.deepEqual(
+			[...lines].sort(),
+			["BOARD_PORT=4001", "MAX_RUNS=7", "PM_MODEL=chain/pm"].sort(),
+			"neither change at once lost the other",
+		);
+	} finally {
+		rmSync(harness.dir, { recursive: true, force: true });
+	}
+});
+
+/** A guard that checks a parsed JSON value is text before the test reads it as one. */
+const isText = (value: JsonValue | undefined): value is string => typeof value === "string";
+
+/** The value in use one key's JSON listing gives, read back through the command. */
+/**
+ * A change refused because the Profile holds more than the command understands: one plain
+ * sentence naming the line at fault and saying to change the setting by hand, with no
+ * traceback and the Profile left as it was.
+ */
+const assertRefusedByHand = (harness: Harness, result: Result, profile: string, line: number, label: string): void => {
+	const shown = result.stderr || result.stdout;
+
+	assert.notEqual(result.status, 0, `${label}: refused, got ${shown}`);
+	assert.equal(shown.trim().split("\n").length, 1, `${label}: one plain sentence, got ${shown}`);
+	assert.match(shown, new RegExp(`line ${line}\\b`), `${label}: names the first line at fault`);
+	assert.match(shown, /by hand/, `${label}: says to change the setting in the file by hand`);
+	assert.doesNotMatch(shown, /Traceback/, `${label}: no traceback`);
+	assert.equal(harness.readProfile(), profile, `${label}: the Profile is unchanged`);
+};
+
+const listedValue = (harness: Harness, key: string): string | undefined => {
+	const listed = harness.run(["settings", "--json"]);
+
+	assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+	const parsed: unknown = JSON.parse(listed.stdout);
+	assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+
+	const value = parsed.find((entry) => entry["key"] === key)?.["value"];
+
+	return isText(value) ? value : undefined;
+};
+
+/** One setting's whole listed entry, warning included, as other programs read it. */
+const listedEntry = (harness: Harness, key: string): Record<string, JsonValue> => {
+	const listed = harness.run(["settings", "--json"]);
+
+	assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+	const parsed: unknown = JSON.parse(listed.stdout);
+	assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+
+	const found = parsed.find((entry) => entry["key"] === key);
+	assert.ok(found, `the list names ${key}`);
+
+	return found;
+};
+
+void test("a mistyped priority floor keeps its last good value in settings, warns with what the file holds, what is allowed and the value in use, and correcting it clears the warning", () => {
+	onMac((harness) => {
+		harness.setProfile("PRIORITY_FLOOR=P2\n");
+		assert.equal(listedValue(harness, "PRIORITY_FLOOR"), "P2", "the good floor reads as itself");
+
+		harness.setProfile("PRIORITY_FLOOR=P9\n");
+		const mistyped = harness.run(["settings", "PRIORITY_FLOOR"]);
+
+		assert.equal(mistyped.status, 0, mistyped.stderr || mistyped.stdout);
+		const block = blockFor(mistyped.stdout, "PRIORITY_FLOOR");
+
+		assert.match(block, /Value: P2/, "the last good floor is still the value in use");
+		assert.match(block, /Warning:/, "the setting carries a warning");
+		assert.match(block, /P9/, "the warning names what the file holds");
+		assert.match(block, /P0 to P4/, "the warning names what is allowed");
+		assert.match(block, /last good value 'P2'/, "the warning names the value in use");
+		assert.equal(harness.readProfile(), "PRIORITY_FLOOR=P9\n", "reading a wrong value leaves the Profile's text as it was");
+
+		const floor = harness.run(["floor"]);
+
+		assert.equal(floor.status, 0, floor.stderr || floor.stdout);
+		assert.match(floor.stdout, /priority floor is P2/, "factory floor still shows the last good floor");
+		assert.equal(harness.readProfile(), "PRIORITY_FLOOR=P9\n", "showing the floor leaves the mistyped line as it was");
+
+		harness.setProfile("PRIORITY_FLOOR=P1\n");
+		const corrected = harness.run(["settings", "PRIORITY_FLOOR"]);
+
+		assert.equal(corrected.status, 0, corrected.stderr || corrected.stdout);
+		assert.match(blockFor(corrected.stdout, "PRIORITY_FLOOR"), /Value: P1/, "the corrected floor is the value in use");
+		assert.doesNotMatch(blockFor(corrected.stdout, "PRIORITY_FLOOR"), /Warning:/, "the warning is gone once the value is right");
+		assert.equal(listedEntry(harness, "PRIORITY_FLOOR")["warning"], null, "the data carries no warning for a right value");
+	});
+});
+
+void test("saving a setting notes its value, so a later mistyped value keeps the saved one", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=4\n");
+
+		const saved = harness.run(["settings", "MAX_RUNS", "7"]);
+
+		assert.equal(saved.status, 0, saved.stderr || saved.stdout);
+
+		harness.setProfile("MAX_RUNS=lots\n");
+		assert.equal(listedValue(harness, "MAX_RUNS"), "7", "the saved value is the last good one when the file is mistyped");
+		assert.match(String(listedEntry(harness, "MAX_RUNS")["warning"] ?? ""), /last good value '7'/, "the warning names the saved value in use");
+	});
+});
+
+void test("a mistyped Run limit with no good value ever noted uses the default, and the warning says so", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=lots\n");
+
+		const entry = listedEntry(harness, "MAX_RUNS");
+
+		assert.equal(entry["value"], "4", "the default Run limit is in use");
+		assert.match(String(entry["warning"] ?? ""), /MAX_RUNS='lots'/, "the warning names what the file holds");
+		assert.match(String(entry["warning"] ?? ""), /whole number of at least 1/, "the warning names what is allowed");
+		assert.match(String(entry["warning"] ?? ""), /no good value was ever noted/, "the warning says no good value was noted");
+		assert.match(String(entry["warning"] ?? ""), /default '4'/, "the warning names the default in use");
+		assert.equal(harness.readProfile(), "MAX_RUNS=lots\n", "the mistyped line stands as it was");
+	});
+});
+
+void test("a mistyped full-check limit keeps its last good value", () => {
+	onMac((harness) => {
+		harness.setProfile("FULL_CHECKS=3\n");
+		assert.equal(listedValue(harness, "FULL_CHECKS"), "3", "the good limit reads as itself");
+
+		harness.setProfile("FULL_CHECKS=banana\n");
+		const entry = listedEntry(harness, "FULL_CHECKS");
+
+		assert.equal(entry["value"], "3", "the last good full-check limit is in use");
+		assert.match(String(entry["warning"] ?? ""), /FULL_CHECKS='banana'/, "the warning names what the file holds");
+		assert.match(String(entry["warning"] ?? ""), /last good value '3'/, "the warning names the value in use");
+		assert.equal(harness.readProfile(), "FULL_CHECKS=banana\n", "the mistyped line stands as it was");
+	});
+});
+
+void test("a mistyped full-check limit with no good value ever noted uses the default, and the warning says so", () => {
+	onMac((harness) => {
+		harness.setProfile("FULL_CHECKS=banana\n");
+
+		const entry = listedEntry(harness, "FULL_CHECKS");
+
+		assert.equal(entry["value"], "2", "the default full-check limit is in use");
+		assert.match(String(entry["warning"] ?? ""), /no good value was ever noted/, "the warning says no good value was noted");
+		assert.match(String(entry["warning"] ?? ""), /default '2'/, "the warning names the default in use");
+	});
+});
+
+void test("a missing or empty key gives the default with no warning", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=\n");
+
+		const runs = listedEntry(harness, "MAX_RUNS");
+		const checks = listedEntry(harness, "FULL_CHECKS");
+
+		assert.equal(runs["value"], "4", "an empty Run limit reads as its default");
+		assert.equal(runs["warning"], null, "an empty key is no mistake");
+		assert.equal(checks["value"], "2", "a missing full-check limit reads as its default");
+		assert.equal(checks["warning"], null, "a missing key is no mistake");
+	});
+});
+
+void test("a Profile the shell cannot read gives every setting its last good value with a warning, and no reading changes its text", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=5\nPRIORITY_FLOOR=P3\n");
+		assert.equal(listedValue(harness, "MAX_RUNS"), "5", "the good Run limit reads as itself");
+
+		const broken = 'MAX_RUNS=5\nPRIORITY_FLOOR=P3\nGIT_NAME="Ann\n';
+
+		harness.setProfile(broken);
+		const runs = listedEntry(harness, "MAX_RUNS");
+		const floor = listedEntry(harness, "PRIORITY_FLOOR");
+		const port = listedEntry(harness, "BOARD_PORT");
+
+		assert.equal(runs["value"], "5", "the Run limit keeps its last good value");
+		assert.equal(floor["value"], "P3", "the floor keeps its last good value");
+		assert.equal(port["value"], "3917", "a setting with no noted good value keeps its default");
+
+		for (const entry of [runs, floor, port]) {
+			assert.match(String(entry["warning"] ?? ""), /could not be read|not a shell file the shell can read/, "every setting warns that the Profile could not be read");
+			assert.match(String(entry["warning"] ?? ""), /unexpected EOF/, "the warning names the shell's own error");
+		}
+
+		assert.equal(harness.readProfile(), broken, "the broken Profile stands as it was");
+	});
+});
+
+void test("a saved commit name holding an apostrophe reads back exactly through the settings list", () => {
+	onMac((harness) => {
+		// The form a saved value takes in the Profile: single-quoted, its apostrophe escaped as '\''.
+		harness.setProfile("GIT_NAME='O'\\''Brien'\nGIT_EMAIL='a@example.com'\n");
+
+		assert.equal(listedValue(harness, "GIT_NAME"), "O'Brien", "the name factory new commits under is the name the Profile saves");
+	});
+});
+
+void test("a CRLF Profile's values read as meant with no warning", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=5\r\nPRIORITY_FLOOR=P2\r\n");
+
+		const runs = listedEntry(harness, "MAX_RUNS");
+		const floor = listedEntry(harness, "PRIORITY_FLOOR");
+
+		assert.equal(runs["value"], "5", "the Run limit drops the carriage return its line ending leaves on it");
+		assert.equal(runs["warning"], null, "a CRLF Run limit is no mistake");
+		assert.equal(floor["value"], "P2", "the floor drops its line ending's carriage return");
+		assert.equal(floor["warning"], null, "a CRLF floor is no mistake");
+	});
+});
+
+void test("a mistyped value on a CRLF line warns in clean words, with no carriage return in the warning", () => {
+	onMac((harness) => {
+		harness.setProfile("FULL_CHECKS=banana\r\n");
+
+		const entry = listedEntry(harness, "FULL_CHECKS");
+		const warning = String(entry["warning"] ?? "");
+
+		assert.equal(entry["value"], "2", "the default full-check limit is in use");
+		assert.match(warning, /FULL_CHECKS='banana'/, "the warning names the mistyped value without its line ending");
+		assert.equal(warning.includes("\r"), false, "no carriage return stands in the warning");
+	});
+});
+
+void test("no Python program reads a Profile value except through the settings module", () => {
+	const readers = ["bin/factory", "bin/hub-serve", "bin/run-slots", "bin/full-check"];
+
+	for (const reader of readers) {
+		const source = readFileSync(join(root, reader), "utf8");
+
+		assert.doesNotMatch(source, /file_value\([^)]*PROFILE/, `${reader} reads no Profile value through file_value`);
+		assert.doesNotMatch(source, /open\(PROFILE/, `${reader} opens no Profile of its own`);
+		assert.doesNotMatch(source, /__MAX_RUNS__|__FULL_CHECKS__/, `${reader} sources no Profile value of its own`);
+	}
+});
+
+void test("changing a setting whose old value spans lines replaces the whole assignment and leaves the next line readable as itself", () => {
+	onMac((harness) => {
+		harness.setProfile('RUN_PACKAGES="npm:a\nnpm:b"\nMAX_RUNS=5\n');
+
+		const result = harness.run(["settings", "RUN_PACKAGES", "npm:c"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /to npm:c/, "it prints the new value");
+		assert.equal(harness.readProfile(), "RUN_PACKAGES=npm:c\nMAX_RUNS=5\n", "no line of the old value is left behind");
+		assert.equal(listedValue(harness, "RUN_PACKAGES"), "npm:c", "the new value reads back");
+		assert.equal(listedValue(harness, "MAX_RUNS"), "5", "the line after the old value still reads as itself");
+	});
+});
+
+void test("returning a setting whose value spans lines to its default removes every line of it", () => {
+	onMac((harness) => {
+		harness.setProfile('RUN_PACKAGES="npm:a\nnpm:b"\nMAX_RUNS=5\n');
+
+		const result = harness.run(["settings", "RUN_PACKAGES", "--default"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /to none/, "it prints the default it returned to");
+		assert.equal(harness.readProfile(), "MAX_RUNS=5\n", "both lines of the old value are gone");
+	});
+});
+
+void test("a Profile holding two statements on one line is listed but refuses a change, a return to the default and a floor change, naming the line at fault", () => {
+	onMac((harness) => {
+		const profile = "MAX_RUNS=5; MAX_RUNS=7\n";
+
+		harness.setProfile(profile);
+		assert.equal(listedValue(harness, "MAX_RUNS"), "7", "listing still reads the Profile as a shell would");
+
+		for (const args of [["settings", "MAX_RUNS", "6"], ["settings", "MAX_RUNS", "--default"], ["floor", "P2"], ["floor", "none"]]) {
+			const result = harness.run(args);
+
+			assertRefusedByHand(harness, result, profile, 1, args.join(" "));
+		}
+	});
+});
+
+void test("none returns a text, address, folder or list setting to no value instead of saving the word none", () => {
+	onMac((harness) => {
+		const cases: Array<[string, string]> = [
+			["GIT_NAME", "GIT_NAME=Bradley\n"],
+			["GIT_EMAIL", "GIT_EMAIL=a@example.com\n"],
+			["GM_PEER", "GM_PEER=other-mac\n"],
+			["PM_SKILLS_DIR", "PM_SKILLS_DIR=/tmp/skills\n"],
+			["VETTED_EXTENSIONS", 'VETTED_EXTENSIONS="ext-a ext-b"\n'],
+		];
+
+		for (const [key, line] of cases) {
+			harness.setProfile(line);
+
+			const result = harness.run(["settings", key, "none"]);
+
+			assert.equal(result.status, 0, `${key}: ${result.stderr || result.stdout}`);
+			assert.match(result.stdout, /to none/, `${key}: it prints none as the new value`);
+			assert.equal(harness.readProfile(), "", `${key}: its line is gone, so the word none is never saved as a value`);
+			assert.equal(listedValue(harness, key), "", `${key}: the value in use is empty`);
+		}
+	});
+});
+
+void test("setting a folder to a typed ~/ path saves the home folder it names", () => {
+	onMac((harness) => {
+		harness.setProfile("CHAINS=$HOME/.config/factory/chains.json\n");
+
+		const result = harness.run(["settings", "CHAINS", "~/my chains.json"]);
+
+		const expected = join(harness.home, "my chains.json");
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /to /, "it prints the new value");
+		assert.equal(listedValue(harness, "CHAINS"), expected, "the value in use is the folder under the home folder, not a folder named ~");
+		assert.equal(harness.readProfile(), `CHAINS='${expected}'\n`, "the line holds the expanded path");
+	});
+});
+
+void test("setting an exported line keeps the export and prints the values that stand afterwards", () => {
+	onMac((harness) => {
+		harness.setProfile("export MAX_RUNS=7\n");
+
+		const result = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /from 7 to 6/, "it prints the old and new value");
+		assert.equal(harness.readProfile(), "export MAX_RUNS=6\n", "the line stays exported");
+	});
+});
+
+void test("returning an exported line to its default removes it and reports the default that now stands", () => {
+	onMac((harness) => {
+		harness.setProfile("export MAX_RUNS=7\n");
+
+		const result = harness.run(["settings", "MAX_RUNS", "--default"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /from 7 to 4/, "it prints the old value and the default now in use");
+		assert.equal(harness.readProfile(), "", "the exported line is gone");
+		assert.equal(listedValue(harness, "MAX_RUNS"), "4", "the default is the value in use");
+	});
+});
+
+void test("a comment on the changed line stays when the value changes", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=5 # raised for the big Mac\n");
+
+		const result = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(harness.readProfile(), "MAX_RUNS=6 # raised for the big Mac\n", "only the value changed");
+	});
+});
+
+void test("a non-UTF-8 byte in a Profile comment refuses a change cleanly and changes nothing", () => {
+	onMac((harness) => {
+		const bytes = Buffer.concat([Buffer.from("# bad "), Buffer.from([0xff]), Buffer.from("\nMAX_RUNS=4\n")]);
+
+		writeFileSync(harness.profile, bytes);
+
+		const result = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.notEqual(result.status, 0, "the run refuses");
+		assert.match(result.stdout + result.stderr, /UTF-8/, "the refusal names the trouble in plain words");
+		assert.doesNotMatch(result.stdout + result.stderr, /Traceback/, "the refusal is not a crash");
+		assert.deepEqual(readFileSync(harness.profile), bytes, "the Profile is byte for byte unchanged");
+	});
+});
+
+void test("a non-UTF-8 byte in a value gives the defaults with a warning and the floor still shows no floor", () => {
+	onMac((harness) => {
+		const bytes = Buffer.concat([Buffer.from("GIT_NAME=bad"), Buffer.from([0xff]), Buffer.from("\n")]);
+
+		writeFileSync(harness.profile, bytes);
+
+		const listed = harness.run(["settings", "--json"]);
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		const parsed: unknown = JSON.parse(listed.stdout);
+		assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+		const name = parsed.find((entry) => entry["key"] === "GIT_NAME");
+
+		assert.ok(name, "the list still names GIT_NAME");
+		assert.equal(name["value"], "", "with no good value noted, the name falls back to its default");
+		assert.match(String(name["warning"] ?? ""), /UTF-8/, "the warning names the trouble in plain words");
+		assert.doesNotMatch(listed.stdout + listed.stderr, /Traceback/, "the warning is not a crash");
+		assert.deepEqual(readFileSync(harness.profile), bytes, "the Profile is byte for byte unchanged");
+
+		const floor = harness.run(["floor"]);
+
+		assert.equal(floor.status, 0, floor.stderr);
+		assert.match(floor.stdout, /no priority floor/, "showing the floor never breaks on a Profile it cannot read");
+	});
+});
+
+void test("a whole number with thousands of digits is refused cleanly where a maximum applies", () => {
+	onMac((harness) => {
+		harness.setProfile("BOARD_PORT=3917\n");
+		refused(harness, ["settings", "BOARD_PORT", "9".repeat(5000)], /whole number/, "a port past every allowed value");
+	});
+});
+
+void test("a whole number with thousands of digits and no maximum is saved and read back exactly", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=4\n");
+		const huge = "9".repeat(5000);
+
+		const result = harness.run(["settings", "MAX_RUNS", huge]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(listedValue(harness, "MAX_RUNS"), huge, "the value in use is the number as typed");
+	});
+});
+
+void test("a value holding a Unicode line separator is saved and read back exactly, and the next change still works", () => {
+	onMac((harness) => {
+		harness.setProfile("GIT_NAME=\n");
+		const value = "a\u2028b";
+
+		const first = harness.run(["settings", "GIT_NAME", value]);
+
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.equal(listedValue(harness, "GIT_NAME"), value, "the separator is not a line break to the list");
+		assert.equal(harness.readProfile().split("\n").filter((line) => line.startsWith("GIT_NAME=")).length, 1, "the value stands on one physical line");
+
+		const second = harness.run(["settings", "GIT_NAME", "plain"]);
+
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.equal(harness.readProfile(), "GIT_NAME=plain\n", "the next change replaces the one line and leaves nothing behind");
+		assert.equal(listedValue(harness, "GIT_NAME"), "plain");
+	});
+});
+
+void test("changing a setting writes through a symlinked Profile to the file it points at", () => {
+	onMac((harness) => {
+		const target = join(harness.dir, "real-profile");
+
+		writeFileSync(target, "MAX_RUNS=4\n");
+		rmSync(harness.profile, { force: true });
+		symlinkSync(target, harness.profile);
+
+		const result = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.ok(lstatSync(harness.profile).isSymbolicLink(), "the Profile is still a symlink");
+		assert.equal(readFileSync(target, "utf8"), "MAX_RUNS=6\n", "the file the link points at holds the change");
+	});
+});
+
+void test("returning ARCHON_HOME, LIBRARY and CHAINS to their defaults removes their lines and leaves the defaults standing", () => {
+	onMac((harness) => {
+		harness.setProfile("ARCHON_HOME=$HOME/.local/share/factory/archon\nLIBRARY=$HOME/.local/share/factory/archon/workflows\nCHAINS=$HOME/.config/factory/chains.json\n");
+
+		for (const key of ["ARCHON_HOME", "LIBRARY", "CHAINS"]) {
+			const result = harness.run(["settings", key, "--default"]);
+
+			assert.equal(result.status, 0, `${key}: ${result.stderr || result.stdout}`);
+			assert.doesNotMatch(harness.readProfile(), new RegExp(`^${key}=`, "m"), `${key}: its line is gone`);
+		}
+
+		assert.equal(listedValue(harness, "ARCHON_HOME"), join(harness.home, ".local", "share", "factory", "archon"));
+		assert.equal(listedValue(harness, "LIBRARY"), join(harness.home, ".local", "share", "factory", "archon", "workflows"));
+		assert.equal(listedValue(harness, "CHAINS"), join(harness.home, ".config", "factory", "chains.json"));
+	});
+});
+
+void test("a Profile with a missing closing quote lists its defaults with a warning naming the shell error, refuses changes, and is unchanged", () => {
+	onMac((harness) => {
+		const broken = 'MAX_RUNS=5\nGIT_NAME="Ann\nFULL_CHECKS=3\n';
+
+		harness.setProfile(broken);
+
+		for (const args of [["settings"], ["settings", "--json"], ["settings", "MAX_RUNS"]]) {
+			const result = harness.run(args);
+
+			assert.equal(result.status, 0, `${args.join(" ")}: a reading still lists, got ${result.stderr || result.stdout}`);
+			assert.match(result.stdout, /warning/i, `${args.join(" ")}: the listing warns`);
+			assert.ok(result.stdout.includes(harness.profile), `${args.join(" ")}: names the Profile file`);
+			assert.match(result.stdout, /unexpected EOF/, `${args.join(" ")}: names the shell's own error`);
+			assert.doesNotMatch(result.stdout + result.stderr, /Traceback/, `${args.join(" ")}: no traceback`);
+			assert.equal(harness.readProfile(), broken, `${args.join(" ")}: the Profile is unchanged`);
+		}
+
+		for (const args of [["settings", "GIT_NAME", "Bob"], ["settings", "FULL_CHECKS", "--default"]]) {
+			const result = harness.run(args);
+			const shown = result.stderr || result.stdout;
+
+			assert.notEqual(result.status, 0, `${args.join(" ")}: refused, got ${shown}`);
+			assert.equal(shown.trim().split("\n").length, 1, `${args.join(" ")}: one plain sentence, got ${shown}`);
+			assert.ok(shown.includes(harness.profile), `${args.join(" ")}: names the Profile file`);
+			assert.match(shown, /unexpected EOF/, `${args.join(" ")}: names the shell's own error`);
+			assert.doesNotMatch(shown, /Traceback/, `${args.join(" ")}: no traceback`);
+			assert.equal(harness.readProfile(), broken, `${args.join(" ")}: the Profile is unchanged`);
+		}
+	});
+});
+
+void test("a Profile with an unfinished if lists its defaults with a warning, refuses a change, and is unchanged", () => {
+	onMac((harness) => {
+		const broken = "if [ -d /tmp ]; then\nFULL_CHECKS=3\n";
+
+		harness.setProfile(broken);
+
+		const listed = harness.run(["settings"]);
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		assert.match(listed.stdout, /Warning:/, "the listing warns that the Profile could not be read");
+		assert.match(listed.stdout, /unexpected end of file/, "the warning names the shell's own error");
+		assert.equal(harness.readProfile(), broken, "listing leaves the Profile unchanged");
+
+		const result = harness.run(["settings", "FULL_CHECKS", "4"]);
+		const shown = result.stderr || result.stdout;
+
+		assert.notEqual(result.status, 0, `refused, got ${shown}`);
+		assert.equal(shown.trim().split("\n").length, 1, `one plain sentence, got ${shown}`);
+		assert.ok(shown.includes(harness.profile), "names the Profile file");
+		assert.match(shown, /unexpected end of file/, "names the shell's own error");
+		assert.doesNotMatch(shown, /Traceback/, "no traceback");
+		assert.equal(harness.readProfile(), broken, "the Profile is unchanged");
+	});
+});
+
+void test("returning the only line inside an if to its default is refused before any change, naming the if's line, and the Profile is unchanged", () => {
+	onMac((harness) => {
+		// The command changes only a Profile it fully understands: blank lines,
+		// comments and plain assignments. The if line is none of those, so the
+		// change is refused there instead of leaving an empty if behind.
+		const original = "if [ -d /tmp ]; then\nFULL_CHECKS=3\nfi\n";
+
+		harness.setProfile(original);
+		assert.equal(listedValue(harness, "FULL_CHECKS"), "3", "listing still reads the Profile as a shell would");
+
+		const result = harness.run(["settings", "FULL_CHECKS", "--default"]);
+		const shown = result.stderr || result.stdout;
+
+		assert.notEqual(result.status, 0, `refused, got ${shown}`);
+		assert.equal(shown.trim().split("\n").length, 1, `one plain sentence, got ${shown}`);
+		assert.match(shown, /line 1/, "names the first line at fault");
+		assert.match(shown, /by hand/, "says to change the setting in the file by hand");
+		assert.doesNotMatch(shown, /Traceback/, "no traceback");
+		assert.equal(harness.readProfile(), original, "the Profile is unchanged");
+	});
+});
+
+void test("factory floor still shows no floor on a Profile the shell cannot parse", () => {
+	onMac((harness) => {
+		harness.setProfile('PRIORITY_FLOOR=P2\nGIT_NAME="Ann\n');
+
+		const result = harness.run(["floor"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /no priority floor/, "a Profile that cannot be read counts as no floor, as it did before");
+	});
+});
+
+void test("a setting another line refers to can change and return to its default, naming each setting whose value moved with it", () => {
+	onMac((harness) => {
+		harness.setProfile("ARCHON_HOME=$HOME/a\nLIBRARY=$ARCHON_HOME/workflows\nMAX_RUNS=5\n");
+		const movedArchon = join(harness.dir, "x", "y");
+		const oldLibrary = join(harness.home, "a", "workflows");
+		const newLibrary = join(movedArchon, "workflows");
+
+		const changed = harness.run(["settings", "ARCHON_HOME", movedArchon]);
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		assert.ok(changed.stdout.includes("LIBRARY"), "the output names the setting that moved with it");
+		assert.ok(changed.stdout.includes(oldLibrary), "the output names LIBRARY's old value");
+		assert.ok(changed.stdout.includes(newLibrary), "the output names LIBRARY's new value");
+		assert.equal(harness.readProfile(), `ARCHON_HOME=${movedArchon}\nLIBRARY=$ARCHON_HOME/workflows\nMAX_RUNS=5\n`, "only ARCHON_HOME's line changed; LIBRARY's line is byte for byte as it was");
+		assert.equal(listedValue(harness, "LIBRARY"), newLibrary);
+
+		const returned = harness.run(["settings", "ARCHON_HOME", "--default"]);
+
+		assert.equal(returned.status, 0, returned.stderr || returned.stdout);
+		assert.ok(returned.stdout.includes("LIBRARY"), "returning to the default also names the setting that moved");
+		assert.ok(returned.stdout.includes(newLibrary), "the output names LIBRARY's old value on the return");
+		assert.ok(returned.stdout.includes("/workflows"), "the output names LIBRARY's new value on the return, with ARCHON_HOME unset in the file");
+		assert.equal(harness.readProfile(), "LIBRARY=$ARCHON_HOME/workflows\nMAX_RUNS=5\n", "only ARCHON_HOME's line was removed; LIBRARY's line is byte for byte as it was");
+		assert.equal(listedValue(harness, "LIBRARY"), "/workflows");
+	});
+});
+
+void test("a value that is not valid UTF-8 is refused in plain words with no traceback for every kind, and the Profile is unchanged", () => {
+	onMac((harness) => {
+		const original = "GIT_NAME='Your Name'\nMAX_RUNS=4\n";
+
+		harness.setProfile(original);
+
+		// Node cannot pass a byte that is not valid UTF-8 as an argument, so a
+		// Python helper builds the raw byte (97, 255, 98) and execs the command
+		// with it, as a person typing it in a terminal would.
+		for (const key of ["GIT_NAME", "MAX_RUNS", "LANDING", "PRIORITY_FLOOR"]) {
+			const result = spawnSync("python3", ["-c", "import os,sys; os.execv(sys.argv[1], [sys.argv[1], 'settings', sys.argv[2], bytes([97, 255, 98]).decode('utf-8', 'surrogateescape')])", factoryCommand, key], {
+				encoding: "utf8",
+				env: { ...process.env, HOME: harness.home },
+			});
+
+			const shown = result.stderr || result.stdout || "";
+
+			assert.notEqual(result.status, 0, `${key}: refused, got ${shown}`);
+			assert.match(shown, /not UTF-8/, `${key}: refused in plain words`);
+			assert.doesNotMatch(shown, /Traceback/, `${key}: no traceback`);
+			assert.equal(harness.readProfile(), original, `${key}: the Profile is unchanged`);
+		}
+	});
+});
+
+void test("a leading ~/ in a list of paths is saved as the full home path", () => {
+	onMac((harness) => {
+		harness.setProfile("PM_EXTENSIONS=none\n");
+
+		const result = harness.run(["settings", "PM_EXTENSIONS", "~/a.ts ~/b.ts /c.ts"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(listedValue(harness, "PM_EXTENSIONS"), `${join(harness.home, "a.ts")} ${join(harness.home, "b.ts")} /c.ts`);
+	});
+});
+
+void test("a change after a value spanning lines leaves the spanning value byte for byte", () => {
+	onMac((harness) => {
+		harness.setProfile('RUN_PACKAGES="npm:a\nnpm:b" # the packs\nMAX_RUNS=5\n');
+
+		const result = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(harness.readProfile(), 'RUN_PACKAGES="npm:a\nnpm:b" # the packs\nMAX_RUNS=6\n');
+		assert.equal(listedValue(harness, "RUN_PACKAGES"), "npm:a\nnpm:b");
+	});
+});
+
+void test("a Profile holding an if block refuses a change, a return to the default and a floor change, and still lists and reads", () => {
+	onMac((harness) => {
+		const profile = "if [ -d /tmp ]; then\nFULL_CHECKS=3\nMAX_RUNS=5\nfi\n";
+
+		harness.setProfile(profile);
+		assert.equal(listedValue(harness, "FULL_CHECKS"), "3", "listing still reads the Profile as a shell would");
+
+		const floor = harness.run(["floor"]);
+
+		assert.equal(floor.status, 0, floor.stderr || floor.stdout);
+		assert.match(floor.stdout, /no priority floor/, "reading the floor still works");
+
+		for (const args of [["settings", "FULL_CHECKS", "4"], ["settings", "FULL_CHECKS", "--default"], ["settings", "MAX_RUNS", "6"], ["floor", "P2"], ["floor", "none"]]) {
+			const result = harness.run(args);
+
+			assertRefusedByHand(harness, result, profile, 1, args.join(" "));
+		}
+	});
+});
+
+void test("a change in a CRLF Profile leaves the other CRLF lines byte for byte", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=5 # hi\r\nGIT_NAME='Ann'\r\n");
+
+		const result = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(harness.readProfile(), "MAX_RUNS=6 # hi\r\nGIT_NAME='Ann'\r\n");
+		assert.equal(listedValue(harness, "MAX_RUNS"), "6");
+	});
+});
+
+void test("a Profile with no final newline keeps having none for a changed last line and gains a clean line for a new setting", () => {
+	onMac((harness) => {
+		harness.setProfile("GIT_NAME='Ann'\nMAX_RUNS=5");
+
+		const changed = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		assert.equal(harness.readProfile(), "GIT_NAME='Ann'\nMAX_RUNS=6");
+
+		const added = harness.run(["settings", "BOARD_PORT", "4000"]);
+
+		assert.equal(added.status, 0, added.stderr || added.stdout);
+		assert.equal(harness.readProfile(), "GIT_NAME='Ann'\nMAX_RUNS=6\nBOARD_PORT=4000\n");
+	});
+});
+
+void test("a Profile holding a dollar-quoted or command-substitution value refuses a change, a return to the default and a floor change, and still lists and reads the floor", () => {
+	onMac((harness) => {
+		const profiles: Array<[string, string, string]> = [
+			["dollar-quoted", "GIT_NAME=$'O\\'Brien'\n# keep me\nMAX_RUNS=6\nPRIORITY_FLOOR=P1\nEXTRA=1\n", "O'Brien"],
+			["command substitution", "GIT_NAME=$(printf Ann # don't ask\n)\n# keep me\nMAX_RUNS=6\nPRIORITY_FLOOR=P1\nEXTRA=1\n", "Ann"],
+		];
+
+		for (const [form, profile, listed] of profiles) {
+			harness.setProfile(profile);
+			assert.equal(listedValue(harness, "GIT_NAME"), listed, `${form}: listing still reads the value as a shell would`);
+
+			const floor = harness.run(["floor"]);
+
+			assert.equal(floor.status, 0, `${form}: ${floor.stderr || floor.stdout}`);
+			assert.match(floor.stdout, /priority floor is P1/, `${form}: reading the floor still works`);
+
+			for (const args of [["settings", "GIT_NAME", "Bob"], ["settings", "GIT_NAME", "--default"], ["settings", "MAX_RUNS", "7"], ["floor", "P2"], ["floor", "none"]]) {
+				const result = harness.run(args);
+
+				assertRefusedByHand(harness, result, profile, 1, `${form} ${args.join(" ")}`);
+			}
+		}
+	});
+});
+
+void test("a Profile holding a here-document with a line that looks like a setting refuses a change, a return to the default and a floor change, and still lists", () => {
+	onMac((harness) => {
+		const profile = "cat <<EOF >/dev/null\nMAX_RUNS=9\nEOF\nMAX_RUNS=5\n";
+
+		harness.setProfile(profile);
+		assert.equal(listedValue(harness, "MAX_RUNS"), "5", "listing still reads the assignment after the here-document as a shell would");
+
+		for (const args of [["settings", "MAX_RUNS", "6"], ["settings", "MAX_RUNS", "--default"], ["floor", "P2"]]) {
+			const result = harness.run(args);
+
+			assertRefusedByHand(harness, result, profile, 1, args.join(" "));
+		}
+	});
+});
+
+void test("a refusal names the first line at fault after a value spanning lines", () => {
+	onMac((harness) => {
+		const profile = 'RUN_PACKAGES="npm:a\nnpm:b"\nGIT_NAME=$(printf Ann)\nMAX_RUNS=5\n';
+
+		harness.setProfile(profile);
+
+		const result = harness.run(["settings", "MAX_RUNS", "6"]);
+		const shown = result.stderr || result.stdout;
+
+		assert.notEqual(result.status, 0, `refused, got ${shown}`);
+		assert.match(shown, /line 3/, "names the command-substitution line, not a line inside the spanning value");
+		assert.doesNotMatch(shown, /line [12][^0-9]/, "names no earlier line");
+		assert.equal(harness.readProfile(), profile, "the Profile is unchanged");
+	});
+});
+
+void test("the shipped Profile can be changed, with every byte outside the changed assignment the same", () => {
+	onMac((harness) => {
+		const shipped = readFileSync(shippedProfilePath, "utf8");
+
+		harness.setProfile(shipped);
+
+		const changed = harness.run(["settings", "PM_MODEL", "chain/conductance"]);
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		assert.equal(harness.readProfile(), shipped.replace("PM_MODEL=chain/pm\n", "PM_MODEL=chain/conductance\n"), "only the PM_MODEL line changed");
+
+		const returned = harness.run(["settings", "LANDING", "--default"]);
+
+		assert.equal(returned.status, 0, returned.stderr || returned.stdout);
+		assert.equal(harness.readProfile(), shipped.replace("PM_MODEL=chain/pm\n", "PM_MODEL=chain/conductance\n").replace("LANDING=pull-request\n", ""), "only the LANDING line was removed");
+	});
+});
+
+void test("a change in a Profile with an export prefix, a comment after a spanning value, CRLF line ends and no final newline leaves every other byte the same", () => {
+	onMac((harness) => {
+		harness.setProfile("export MAX_RUNS=5 # hi\r\nRUN_PACKAGES=\"npm:a\r\nnpm:b\" # the packs\r\nGIT_NAME='Ann'");
+
+		const changed = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		assert.equal(harness.readProfile(), "export MAX_RUNS=6 # hi\r\nRUN_PACKAGES=\"npm:a\r\nnpm:b\" # the packs\r\nGIT_NAME='Ann'", "only the MAX_RUNS value changed");
+
+		const renamed = harness.run(["settings", "GIT_NAME", "Bob Bob"]);
+
+		assert.equal(renamed.status, 0, renamed.stderr || renamed.stdout);
+		assert.equal(harness.readProfile(), "export MAX_RUNS=6 # hi\r\nRUN_PACKAGES=\"npm:a\r\nnpm:b\" # the packs\r\nGIT_NAME='Bob Bob'", "the last line changed and still has no final newline");
+		assert.equal(listedValue(harness, "GIT_NAME"), "Bob Bob");
+	});
+});
+
+void test("a change on a CRLF line with no comment writes that one line with a plain line ending and leaves every other CRLF line byte for byte", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=5\r\nPRIORITY_FLOOR=P1\r\nGIT_NAME='Ann'\r\n");
+
+		const listed = harness.run(["settings", "MAX_RUNS"]);
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		assert.match(listed.stdout, /Value: 5\n/, "the listed value drops the carriage return a CRLF line ending leaves on it");
+		assert.equal(listed.stdout.includes("\r"), false, "no part of the listing carries a carriage return");
+
+		const result = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /factory: MAX_RUNS changed from 5 to 6\n/, "it prints the whole old and new value sentence, undamaged by a carriage return");
+		assert.equal(result.stdout.includes("\r"), false, "no part of the change message carries a carriage return");
+		assert.equal(harness.readProfile(), "MAX_RUNS=6\nPRIORITY_FLOOR=P1\r\nGIT_NAME='Ann'\r\n", "only the changed line's ending became a plain newline, so the shell reads the new value without a carriage return; every other byte stays");
+		assert.equal(listedValue(harness, "MAX_RUNS"), "6", "the new value reads back");
+	});
+});
+
+/** Run the command with a timeout, reporting whether the timeout ended it. */
+const runTimed = (harness: Harness, args: Array<string>, timeoutMs = 5000): Result & { timedOut: boolean; elapsedMs: number } => {
+	const startedAt = Date.now();
+
+	const result = spawnSync(factoryCommand, args, {
+		encoding: "utf8",
+		timeout: timeoutMs,
+		env: { ...process.env, HOME: harness.home },
+	});
+
+	// The timeout ends the run with a signal and an ETIMEDOUT error; the
+	// command itself never ends by a signal, so either mark means it timed out.
+	const timedOut = result.signal !== null || (result.error?.message.includes("ETIMEDOUT") ?? false);
+
+	return {
+		status: result.status,
+		stdout: result.stdout ?? "",
+		stderr: result.stderr ?? "",
+		timedOut,
+		elapsedMs: Date.now() - startedAt,
+	};
+};
+
+void test("a fault after a long path or many references is refused promptly, for a settings change and a floor change", () => {
+	onMac((harness) => {
+		const profiles = [
+			`LIBRARY=/Users/${"folder/".repeat(60)}; X=1\nMAX_RUNS=5\nPRIORITY_FLOOR=P1\n`,
+			`LIBRARY=${"$HOME/".repeat(200)}; X=1\nMAX_RUNS=5\nPRIORITY_FLOOR=P1\n`,
+		];
+
+		for (const profile of profiles) {
+			harness.setProfile(profile);
+
+			for (const args of [["settings", "MAX_RUNS", "6"], ["floor", "P2"]]) {
+				const result = runTimed(harness, args);
+				const shown = result.stderr || result.stdout;
+
+				assert.equal(result.timedOut, false, `${args.join(" ")}: refused within the timeout, not left running (took ${result.elapsedMs}ms, got ${shown})`);
+				assertRefusedByHand(harness, result, profile, 1, args.join(" "));
+			}
+		}
+	});
+});
+
+void test("a # that starts a second statement or a command substitution refuses a change and a floor change, naming the line at fault", () => {
+	onMac((harness) => {
+		const cases: Array<{ profile: string; args: Array<string>; listed: Array<[string, string]> }> = [
+			{
+				profile: "RUN_PACKAGES=npm:a#v1; MAX_RUNS=6\n",
+				args: ["settings", "RUN_PACKAGES", "--default"],
+				listed: [["RUN_PACKAGES", "npm:a#v1"], ["MAX_RUNS", "6"]],
+			},
+			{
+				profile: "GIT_NAME=x#$(printf hi)\nMAX_RUNS=5\n",
+				args: ["settings", "MAX_RUNS", "6"],
+				listed: [["GIT_NAME", "x#hi"], ["MAX_RUNS", "5"]],
+			},
+		];
+
+		for (const { profile, args, listed } of cases) {
+			harness.setProfile(profile);
+
+			for (const [key, value] of listed) {
+				assert.equal(listedValue(harness, key), value, `${key}: listing still reads the Profile as a shell would`);
+			}
+
+			for (const runArgs of [args, ["floor", "P2"]]) {
+				const result = harness.run(runArgs);
+
+				assertRefusedByHand(harness, result, profile, 1, runArgs.join(" "));
+			}
+		}
+	});
+});
+
+void test("returning a setting to its default deletes nothing inside a quoted value that holds a line like the setting", () => {
+	onMac((harness) => {
+		const profile = "EXTRA=x#don't\nMAX_RUNS=6\nOTHER=z#it's\n";
+
+		harness.setProfile(profile);
+		assert.equal(listedValue(harness, "MAX_RUNS"), "4", "the MAX_RUNS line stands inside EXTRA's quoted value, so the shell reads the default");
+
+		const result = harness.run(["settings", "MAX_RUNS", "--default"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(harness.readProfile(), profile, "no text inside the quoted value is deleted");
+		assert.equal(listedValue(harness, "MAX_RUNS"), "4", "MAX_RUNS still reads as the default");
+	});
+});
+
+void test("a # inside a value stays part of the value", () => {
+	onMac((harness) => {
+		harness.setProfile("GIT_NAME=x#c\nMAX_RUNS=5\n");
+		assert.equal(listedValue(harness, "GIT_NAME"), "x#c", "the value read back holds the #");
+
+		const changedRuns = harness.run(["settings", "MAX_RUNS", "6"]);
+
+		assert.equal(changedRuns.status, 0, changedRuns.stderr || changedRuns.stdout);
+		assert.equal(harness.readProfile(), "GIT_NAME=x#c\nMAX_RUNS=6\n", "the line holding the # value is unchanged");
+
+		const renamed = harness.run(["settings", "GIT_NAME", "y#z"]);
+
+		assert.equal(renamed.status, 0, renamed.stderr || renamed.stdout);
+		assert.equal(listedValue(harness, "GIT_NAME"), "y#z", "a # in the new value reads back exactly");
+	});
+});
+
+void test("a last line ending in a backslash refuses a change, an appended setting and a floor change, naming that line", () => {
+	onMac((harness) => {
+		const backslash = String.fromCharCode(92);
+		const profile = `MAX_RUNS=5\nGIT_NAME=Ann${backslash}\n`;
+
+		harness.setProfile(profile);
+
+		for (const args of [["settings", "MAX_RUNS", "6"], ["settings", "BOARD_PORT", "4000"], ["floor", "P2"]]) {
+			const result = harness.run(args);
+
+			assertRefusedByHand(harness, result, profile, 2, args.join(" "));
+		}
+	});
+});

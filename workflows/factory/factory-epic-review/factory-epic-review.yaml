@@ -1,64 +1,27 @@
 name: factory-epic-review
-description: >-
-  Review a whole Epic as one change before it lands: the Epic branch joined with the base
-  branch named with --base, with a spec review against the
-  Epic's Spec and every Bead under it in its own node and a standards review in another,
-  as in factory-build, the standards review fixing small findings itself and committing
-  them on the joined commit. A withheld review ends the Run with its findings on the Epic, for
-  the Epic's Owner to send back to the Epic Manager as a Notice for rework where the Epic
-  has an Owner, and for its Project Manager to send back where the Epic was opened before
-  Owners existed. On
-  both approvals the Run records the approval of the Epic branch head it reviewed — or, where the
-  standards review committed fixes that passed the recheck, of that fix commit after moving
-  the Epic branch to it — and lands the Epic through `factory land <epic id> --onto <base branch>`, on the base it
-  judged — unless the base is one the Profile's `PROTECTED_TARGETS` protects, in which
-  case it records its verdict and approval, lands nothing, and ends as a recorded
-  verdict. The Epic's Owner starts it when its Epic Manager says its Epic is ready to
-  land, for an Epic opened with an Owner, and its Project Manager starts it the same way
-  for an Epic opened before Owners existed, from the Epic branch with its landing target
-  as base:
-  `archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"`.
-  No landing Ask is put to the Human for an Epic: each piece's demo approval approved
-  that piece, and this review is the whole Epic's validation.
+description: |
+  Reviews a whole Epic as one change and lands it. The Epic branch is joined with the base named by
+  --base; the project's check runs on the joined tree; a spec review judges it against the Epic's Spec
+  and every Bead under it, and a standards review fixes the small things it finds and commits them. On
+  both approvals the approval is recorded on the Epic and `factory land` lands it on that base, unless
+  this Mac's Profile protects the base: then the Run ends with its verdict. A withheld review ends the
+  Run with its findings on the Epic. The Epic's Owner starts it when the Epic Manager says the Epic is
+  ready to land:
+  archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"
+  The person is asked nothing here: what he judges by looking, he judged at each piece's demo.
 provider: pi
-# An Epic review whose honest check is narrower than the project's passes it with
-# --input check_command='<command>'; every check and the landing then use it. Each check
-# here goes through bin/full-check, which holds one of the Mac's full-check slots (two
-# unless the Profile's FULL_CHECKS names another) while it runs (fac-as77.44.2). Its recheck
-# skips that check when bin/full-check-record — the one holder of a pass record's name,
-# format and match — says this tree and command are exactly the pass its checks node
-# recorded in this Run's artifacts, and its landing node names that record to
-# `factory land` by the path the same helper prints, so the squash check there skips on
-# the same match too: an unfixed joined tree gets one full check and not two, not three;
-# a fixed one gets its second at the recheck, and the landing then skips on that pass
-# (fac-as77.44.3, fac-as77.44.5). Where a project's own check leaves files behind,
-# bin/full-check records no pass while they stand, so the recheck runs the check
-# again and the landing checks the squash in full; approve-epic then relies on the
-# recheck's recheck-passed-commit note, and the files themselves are told apart
-# from the standards review's by save-worktree-before-standards (fac-as77.43.2).
-# Every check through bin/full-check saves its whole
-# output in the Run's artifacts under a name for its step (`checks-output`,
-# `recheck-output`, and `squash-check-output` for the landing's squash check, which
-# `factory land` saves in this Run's artifacts too by giving its bin/land call this
-# Run's folder), and the step shows only its last forty lines with a line naming
-# that file, so a failing test printed early is still on record for the reviews and
-# the Managers (fac-as77.67.1, fac-as77.67.2). A scoped check on a Node project with a root
-# `package-lock.json` beside its root `package.json` prepares its dependencies through the
-# shared-install helper (`~/.local/share/factory/bin/shared-deps`) instead of an
-# install-if-missing prefix: the helper links the worktree's `node_modules` to the one
-# shared install built for that lockfile, builds it once, and rekeys it when the lockfile
-# changes, so every check and the landing reuse the link. Never run an installer over that
-# link — an installer over the link empties the shared install out from under every worktree
-# reading it. Where the helper does not fit, the check keeps its own install step as today
-# (fac-as77.129.3).
+# The reviews judge the tree the Epic makes once joined with its base. epic-target builds that tree as a
+# local commit no branch names and stands this worktree on it, so a check or a review here never reads
+# the Epic branch alone and nothing on origin moves until everything has passed. What a later node or a
+# resumed pass needs is saved in the Run's artifacts, because Archon refuses to give the output of a
+# node that failed or was skipped. A check that passed on one tree with one command is not run again
+# (bin/full-check-record), and each saves its whole output in the artifacts.
 inputs:
   check_command:
     default: ""
     description: The check for this Run in place of the project's FACTORY_CHECK.
 nodes:
-  # The shared git config, recorded before any agent node runs (fac-as77.3), as in the
-  # build Workflows: a spec or standards review agent that changed a guarded key would
-  # be caught by the git-config node after the reviews.
+  # A Run shares the main checkout's git config, so it is noted here and put back after the reviews.
   - id: bead
     bash: |
       "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
@@ -67,41 +30,16 @@ nodes:
   - id: prompts
     bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-epic-review"'
 
-  # The Epic branch its `epic-branch:` label names, fetched from origin. The base branch
-  # is the one the Run was started with ($BASE_BRANCH from --base, not a landing-branch
-  # guess). That base's commit is origin's tip where the repo has an origin, so a stale
-  # local branch is never joined by mistake. The Epic branch head is origin's tip,
-  # fetched fresh, and never the local branch first. A local Epic branch only behind
-  # origin is no failure, and origin's tip is the head. A local Epic branch holding
-  # commits origin lacks fails this node before any review runs, with one plain
-  # sentence naming the branch and the unpushed commits and saying to push it, and the
-  # same sentence as a comment on the Epic (fac-as77.75). When origin could not be
-  # fetched, this node fails the same way before any review runs, with one plain
-  # sentence saying origin could not be fetched and the same sentence as a comment on
-  # the Epic (fac-as77.75.2). The local branch is the head only where the repo has
-  # no origin remote at all. With an origin, an Epic branch origin does not hold
-  # fails the same way as an unpushed local branch, naming the commits no remote
-  # holds. The Epic head is joined
-  # with that base commit by `git merge-tree --write-tree` into the tree the Epic makes
-  # once joined with its base. A local commit of that tree, named by no branch,
-  # takes this Run's worktree detached, so the checks and both reviews judge the joined
-  # tree; the join itself moves no branch and no remote ref. The branch this Run's worktree stood
-  # on when it began is saved beside them, so restore-worktree can put the worktree back
-  # on it once the reviews are done: left detached on the joined commit, Archon's
-  # completed-Run cleanup would count that commit as unpushed and keep the worktree,
-  # and bin/finish would offer no command to remove it. The branch, base, base commit,
-  # Epic head and joined tree are written to the Run's artifacts for the verdict nodes and
-  # printed for the reviews. The head written here is the head the reviews judge:
-  # approve-epic labels that saved head (or a standards fix commit built on it) and refuses a branch that has moved since. A join
-  # with conflicts, or one git cannot produce, records the failure on the Epic naming the
-  # base commit, the Epic head and the conflicting paths, approves nothing and fails this
-  # node, so no review runs on a join that does not exist.
+  # The Epic branch as origin has it, joined with its base as origin has it. An Epic branch with commits
+  # that were never pushed, an origin that cannot be fetched and a join with conflicts each end the Run
+  # here, in one sentence that is also left on the Epic. The branch this worktree stood on is saved so
+  # that restore-worktree can go back to it.
   - id: epic-target
     depends_on: [bead]
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       printf '%s\n' "$(git branch --show-current)" >"$ARTIFACTS_DIR/run-branch"
-      epic_branch=$(bd label list "$epic_id" | sed -n 's/^ *- *epic-branch://p' | head -1)
+      epic_branch=$("$HOME/.local/share/factory/bin/factory" epic "$epic_id" branch)
       [ -n "$epic_branch" ] || { echo "factory-epic-review: $epic_id names no Epic branch, so there is nothing to review" >&2; exit 1; }
       resolve_head() { git rev-parse --verify -q "refs/heads/$1" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$1" 2>/dev/null; }
       base_branch=${BASE_BRANCH:-main}
@@ -158,24 +96,16 @@ nodes:
       printf '%s\n' "$joined_commit" >"$ARTIFACTS_DIR/epic-joined-commit"
       printf 'Epic: %s\nEpic branch: %s\nBase branch: %s\nBase commit: %s\nEpic branch head: %s\nJoined tree: %s\n' "$epic_id" "$epic_branch" "$base_branch" "$base_commit" "$epic_head" "$joined_tree"
 
-  # The project's check on the joined tree this Run stands detached on, printed for the
-  # spec review as a build's checks are and saved as check-result for the verdict comment.
-  # It depends on stand-on-joined as well as epic-target, so on a resumed pass the
-  # checkout that stands this worktree on the joined commit finishes before this check
-  # can start: both depend only on epic-target otherwise, and a resumed check could
-  # run on the unjoined tree restore-worktree left while stand-on-joined checked out
-  # the joined commit under it.
-  # This node shell (and the recheck shell below) ignores the termination signals around
-  # its full-check call only, so a signal that ends the Run reaches bin/full-check,
-  # which records the check stopped and exits 128 plus the signal; the node then saves
-  # STOPPED as its result and prints CHECKS STOPPED rather than CHECKS FAILED, so the
-  # verdict comment can tell a stopped check from a failing one (fac-9d33). It reads the
-  # stop from the helper's own last line, not a range of exit codes, which a check
-  # killed by a signal would also fall in, and resets the trap after the call.
+  # The project's check on the joined tree. A signal that ends the Run while the check runs is left to
+  # bin/full-check, so the result says STOPPED rather than FAILED. The check is told the base branch and
+  # commit, because a detached worktree has no local branch to compare with.
   - id: checks
     depends_on: [epic-target, stand-on-joined]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
+      FACTORY_BASE_COMMIT=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-base-commit)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
@@ -184,26 +114,13 @@ nodes:
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
       printf 'CHECKS %s\n%s\n' "$r" "$out"
 
-  # The code map report the standards review reads and the map the spec review queries,
-  # as in factory-build: the spec review depends on this node, so its map is built before
-  # that review starts, and it never fails, so the Run always reaches the reviews.
+  # What the change touches, for both reviews. It never fails the Run.
   - id: code-map
     depends_on: [checks]
     bash: '"$HOME/.local/share/factory/bin/code-map"'
 
-  # Every review stands on the joined commit or a commit built on it, on every pass:
-  # epic-target left this worktree detached on the joined commit, but restore-worktree
-  # puts it back on the branch the Run started on when a pass ends, and a resumed spec
-  # or standards review must never judge that branch's tree instead. This node runs
-  # with always_run: true, so Archon reruns it on every resumed pass instead of
-  # counting it done from an earlier one, and each review depends on it, so it finishes
-  # before the resumed review starts: Archon's resume leaves an always_run node out of
-  # the completed nodes it carries over, and its layers run in dependency order. It
-  # leaves HEAD alone when HEAD already descends from the joined commit and from any
-  # saved fix commit — a Run stopped dead after the standards review committed, before
-  # anything saved that commit, keeps it — and otherwise checks out the saved fix
-  # commit, or the joined commit when none is saved, failing with one plain sentence
-  # when it cannot.
+  # Runs on every pass: restore-worktree left a resumed Run on its starting branch, and no review may
+  # judge that. A commit the standards review made before the Run died is kept.
   - id: stand-on-joined
     depends_on: [epic-target]
     always_run: true
@@ -218,9 +135,8 @@ nodes:
         exit 1
       fi
 
-  # The spec review reads first, alone: a change that misses what the Epic's Spec or one
-  # of its Beads asked needs the Epic Manager's rework, so a withheld spec review ends
-  # the Run before the standards review is spent on it.
+  # First and alone, because a change that misses what the Spec asked needs rework, and a standards
+  # review of it would be wasted.
   - id: spec
     depends_on: [checks, epic-target, code-map, stand-on-joined]
     context: fresh
@@ -236,13 +152,6 @@ nodes:
       judge the diff criterion by criterion against the Spec and every child's
       acceptance criteria together: no less than the Spec asks, no more than it asks,
       and nothing left half-done in one Bead that another was to finish.
-
-      In this final review only, approve and list each finding that correcting words
-      in a document settles — a sentence the Epic made false, or one it left
-      incomplete — in your feedback, without withholding for it: the standards
-      review that follows receives that feedback and fixes each such finding, or
-      withholds if it cannot. Keep withholding for missing or wrong behaviour,
-      including words a command should print and does not.
 
       The Epic branch, its base branch, the base commit, the Epic head and the joined
       tree are:
@@ -267,35 +176,52 @@ nodes:
       properties:
         approved: {type: boolean}
         feedback: {type: string}
-      required: [approved, feedback]
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, document, note]}
+              needs_manager: {type: boolean}
+              text: {type: string}
+            required: [class, needs_manager, text]
+      required: [approved, feedback, findings]
 
-  # What already differs from HEAD before the standards review starts, saved here
-  # between the spec review and that review: a project's own check — and the spec
-  # review, which may run tests of its own — can leave files behind, and those
-  # files are not the standards review's to answer for. bin/epic-review-worktree-state
-  # prints the list, one line per file with a hash of its content: tracked files
-  # changed against HEAD and untracked files git does not ignore, the code map
-  # node's .code-review-graph folder left out. The git-config node after the
-  # standards review prints the same list through the same helper and stops the
-  # Run only for a line this saved list does not hold. This node is not
-  # always_run, so a resumed Run keeps the list saved before its first standards
-  # review: edits a failed standards review left still count as its own, unless
-  # the resumed review commits or removes them. Nothing here deletes or resets
-  # a file the check left; some of them may be files this worktree was set up with.
+  # Wrong sentences the spec review found, for the standards review to correct.
+  - id: document-findings
+    depends_on: [spec]
+    when: "$spec.output.approved == true"
+    bash: |
+      findings=$spec.output.findings
+      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
+
+  # The rest an approved spec review noticed goes on the Epic, for its Owner to decide on.
+  - id: spec-notes
+    depends_on: [spec]
+    when: "$spec.output.approved == true"
+    bash: |
+      findings=$spec.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" note) || exit $?
+      if [ -z "$lines" ]; then
+        rm -f "$ARTIFACTS_DIR/spec-notes"
+        exit 0
+      fi
+      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review notes in Run $WORKFLOW_ID; the spec review approved the Run, and these notes do not withhold approval:
+      $lines" || exit $?
+      count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count note) || exit $?
+      printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
+
+  # What a check or the spec review left lying in this worktree, so that git-config below can tell it from
+  # what the standards review leaves. A resumed Run keeps the first list.
   - id: save-worktree-before-standards
     depends_on: [spec]
     bash: |
       "$HOME/.local/share/factory/bin/epic-review-worktree-state" >"$ARTIFACTS_DIR/worktree-before-standards" || exit $?
 
-  # The standards review in its own fresh node, as in factory-build, and fixing here as
-  # in a build: it commits its fixes on the joined commit this Run stands detached on,
-  # the recheck runs on that fixed version, and approve-epic then moves the Epic branch
-  # to the fix commit. It also receives the spec review's feedback, and fixes each
-  # finding the spec review listed for a document correction, or withholds. It waits
-  # for save-worktree-before-standards, so the list it is judged against was saved
-  # before it started.
+  # Fixes what it finds and commits it on the joined commit. approve-epic brings that commit to the Epic
+  # branch once the check has passed on it.
   - id: standards
-    depends_on: [spec, save-worktree-before-standards, code-map, stand-on-joined]
+    depends_on: [spec, save-worktree-before-standards, code-map, document-findings, spec-notes, stand-on-joined]
     when: "$spec.output.approved == true"
     context: fresh
     model: ["@standards-review", large]
@@ -308,11 +234,14 @@ nodes:
       them here, on the local commit that joins the Epic branch with its base
       as in a build. Commit all your fixes as one commit whose message
       names the Epic and says it is the standards review's fixes, and change only
-      the files the diff touches. The spec review's feedback follows: fix each
-      finding it lists that correcting words in a document settles, and withhold
-      approval if you cannot fix one there.
+      the files the diff touches, except for the spec review's document findings
+      below.
 
-      $spec.output.feedback
+      The spec review's document findings are below, each with its file and line; when
+      there are none, the lines below that heading are empty. Correct every one, even in a
+      file the diff does not touch, and withhold approval if you cannot correct one:
+
+      $document-findings.output
 
       This Run reviews a whole Epic as one change. The Epic branch, its base branch,
       the base commit, the Epic head and the joined tree are:
@@ -342,50 +271,30 @@ nodes:
         feedback: {type: string}
       required: [approved, feedback]
 
-  # The node after the agent nodes (fac-as77.3): bin/git-config-guard restores any
-  # guarded shared git config key a reviewer changed. It first leaves a
-  # standards-finished note: this node runs with the default trigger only when the
-  # standards review completed, so the note means a standards verdict exists, and
-  # record-verdict reads it to tell that ending from one where the standards review
-  # never ran. The note is written before the restore, so it stands even when the
-  # restore itself fails, which is one of the endings record-verdict records. Beside
-  # the note it also captures what the standards review left on the joined commit,
-  # while this Run still stands there: bin/epic-review-save-fix saves a fix commit
-  # when HEAD descends from the joined commit epic-target saved (the one saver
-  # restore-worktree also calls before it leaves the commit, so a saved fix only ever
-  # moves forward), and HEAD neither the joined commit nor a descendant of it refuses
-  # with one plain sentence in the refused artifact — a resumed pass finds the
-  # worktree back on the starting branch restore-worktree left it on, or still on
-  # the joined or fix commit when files left here blocked that checkout, and must never
-  # overwrite a saved fix with that branch's head or approve the unfixed Epic head.
-  # It also works out the standards-left-changes note afresh on each pass, clearing
-  # any old one first, by telling what the standards review left apart from what
-  # already stood here before it started: it prints the worktree's differences
-  # from HEAD again through bin/epic-review-worktree-state, the helper
-  # save-worktree-before-standards used, and leaves the note only for a line the
-  # list saved before the standards review does not hold — a new file, or a file
-  # whose content changed again. A saved line that is gone is no reason to stop,
-  # and a file the project's check or the spec review left, still standing as it
-  # stood then, never counts. Where no such list was saved — the saving node
-  # never ran in this pass's history — any line here counts, as before. The
-  # recheck and the verdict nodes read that saved fact, not a HEAD
-  # restore-worktree has since moved.
+  # Puts back any shared git config a reviewer changed. It also saves, while this worktree still stands
+  # where the standards review worked: that the review finished (standards-finished), the commit it made
+  # (bin/epic-review-save-fix), and whether it left changes it did not commit (standards-left-changes).
   - id: git-config
     depends_on: [standards]
     bash: |
       printf '%s\n' "the standards review finished" >"$ARTIFACTS_DIR/standards-finished"
       rm -f "$ARTIFACTS_DIR/standards-left-changes"
+      # refuse <sentence>: leave the reason for record-verdict and fail this node, as approve-epic does.
+      refuse() {
+        printf '%s\n' "$1" >"$ARTIFACTS_DIR/refused"
+        echo "factory-epic-review: $1" >&2
+        exit 1
+      }
       joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
       head_commit=$(git rev-parse HEAD)
       if [ -z "$joined_commit" ] || ! git merge-base --is-ancestor "$joined_commit" "$head_commit" 2>/dev/null; then
-        refusal="This Run's worktree does not stand on the joined commit or a commit built on it (HEAD is $head_commit and the joined commit is $joined_commit), so nothing was pushed, labelled or landed."
-        printf '%s\n' "$refusal" >"$ARTIFACTS_DIR/refused"
-        echo "factory-epic-review: $refusal" >&2
-        exit 1
+        refuse "This Run's worktree does not stand on the joined commit or a commit built on it (HEAD is $head_commit and the joined commit is $joined_commit), so nothing was pushed, labelled or landed."
       fi
       "$HOME/.local/share/factory/bin/epic-review-save-fix" || exit $?
       current_state=$(mktemp "${TMPDIR:-/tmp}/epic-review-worktree-state.XXXXXX") || exit $?
-      "$HOME/.local/share/factory/bin/epic-review-worktree-state" >"$current_state" || exit $?
+      state_status=0
+      "$HOME/.local/share/factory/bin/epic-review-worktree-state" >"$current_state" || state_status=$?
+      if [ "$state_status" -ne 0 ]; then rm -f "$current_state"; exit "$state_status"; fi
       left_changes=
       if [ -f "$ARTIFACTS_DIR/worktree-before-standards" ]; then
         while IFS= read -r entry; do
@@ -399,33 +308,9 @@ nodes:
       if [ -n "$left_changes" ]; then printf '%s\n' "uncommitted changes" >"$ARTIFACTS_DIR/standards-left-changes"; fi
       "$HOME/.local/share/factory/bin/git-config-guard" restore
 
-  # The check again after the reviews, as in factory-build: the standards review may
-  # have committed fixes on the joined commit, and then this check runs on that fixed
-  # version. Uncommitted changes it left stop this node before any check runs, because
-  # the checked version would differ from the committed one, and the refusal sentence
-  # it leaves is the verdict's. With no fix commit, the checks node already ran this
-  # check on this joined tree, and bin/full-check recorded its pass in this Run's
-  # artifacts. When bin/full-check-record says this tree and this command are exactly
-  # that pass, this node skips the check, so an unfixed joined tree gets one full
-  # check and not two; otherwise it runs it as before, failing the node, and so
-  # stopping the landing, when the check fails (fac-as77.44.3). It also saves
-  # the commit it stood on as recheck-passed-commit when its check passes, and
-  # when it skips on a matching pass record, clearing any earlier note at its
-  # start: approve-epic requires that note, not the pass record, because
-  # bin/full-check rightly records no pass while a project's own check left
-  # files stand in this worktree (fac-as77.44.5, fac-as77.43.2).
-  # Either way it saves the result as recheck-result, where the initial checks node saved
-  # check-result, so record-verdict can tell a failed recheck (Check: FAILED) and a
-  # stopped one (Check: STOPPED, the check stopped by a signal before it finished —
-  # fac-9d33) from a recheck that never ran because the git-config node failed (no
-  # recheck-result at all). Before it reads the tree it stands on the saved fix commit, or the
-  # saved joined commit when there is none: a resumed pass finds this worktree back on its
-  # starting branch (restore-worktree ran after the failed or stopped pass), or still on the
-  # saved commit when files left here blocked that checkout, and a check run
-  # on that HEAD would pass on a tree no review judged and let approve-epic push a fix its
-  # check never passed on. It clears any refused reason and any earlier recheck-result an
-  # earlier pass left at its start, so this pass never reports the last pass's reason and
-  # never reads its check result as this pass's.
+  # The check on the commit the standards review made, or on the joined commit when it made none. It
+  # stands on that commit itself, because a resumed Run may be anywhere, and saves which commit passed:
+  # approve-epic approves no other. Changes left uncommitted stop it.
   - id: recheck
     depends_on: [git-config]
     when: "$standards.output.approved == true"
@@ -433,22 +318,23 @@ nodes:
       rm -f "$ARTIFACTS_DIR/refused"
       rm -f "$ARTIFACTS_DIR/recheck-result"
       rm -f "$ARTIFACTS_DIR/recheck-passed-commit"
+      # refuse <sentence>: leave the reason for record-verdict and fail this node, as approve-epic does.
+      refuse() {
+        printf '%s\n' "$1" >"$ARTIFACTS_DIR/refused"
+        echo "factory-epic-review: $1" >&2
+        exit 1
+      }
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if [ -s "$ARTIFACTS_DIR/standards-left-changes" ]; then
-        printf '%s\n' "The standards review left uncommitted changes in this Run's worktree, so the check after the reviews did not run on a committed version and nothing was pushed, labelled or landed." >"$ARTIFACTS_DIR/refused"
-        echo "factory-epic-review: the standards review left uncommitted changes, so no check ran here and nothing was pushed, labelled or landed" >&2
-        exit 1
+        refuse "The standards review left uncommitted changes in this Run's worktree, so the check after the reviews did not run on a committed version and nothing was pushed, labelled or landed."
       fi
       fix_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" fix-commit)
       joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
       target_commit=${fix_commit:-$joined_commit}
       if [ -n "$target_commit" ]; then
         if ! git checkout -q "$target_commit" 2>/dev/null; then
-          refusal="The check after the reviews could not check out commit $target_commit, so nothing was pushed, labelled or landed."
-          printf '%s\n' "$refusal" >"$ARTIFACTS_DIR/refused"
-          echo "factory-epic-review: $refusal" >&2
-          exit 1
+          refuse "The check after the reviews could not check out commit $target_commit, so nothing was pushed, labelled or landed."
         fi
       fi
       stood_commit=$(git rev-parse HEAD)
@@ -460,6 +346,9 @@ nodes:
         printf '%s\n' "$stood_commit" >"$ARTIFACTS_DIR/recheck-passed-commit"
         exit 0
       fi
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
+      FACTORY_BASE_COMMIT=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-base-commit)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       trap - TERM INT HUP
@@ -470,46 +359,11 @@ nodes:
       printf '%s\n' "$out"
       exit $status
 
-  # Both approvals stand and the check after them passed, so this node records the
-  # approval `factory land` reads: two labels naming the head the reviews approved — the
-  # head epic-target saved for the reviews, or a fix commit built on it — and its base together. The approval is the existing
-  # `epic-review-approved:<head>` plus `epic-review-approved-on:<base branch>:<head>`,
-  # which `factory land --onto` reads back to prove which comparison was approved. It
-  # labels that saved head only, and fails before any label when the Epic branch head has
-  # moved since the reviews judged it, so a commit made during the reviews is never
-  # landed by their approval. Where the standards review committed fixes (the
-  # fix-commit artifact bin/epic-review-save-fix saved) and the recheck passed on them, this
-  # node first moves the Epic branch to that fix commit through bin/epic-branch-move,
-  # which refuses — leaving its one plain sentence in the refused artifact
-  # record-verdict reads, and labelling nothing — when origin moved, the Profile
-  # protects the Epic branch, or the Epic Manager's worktree cannot take the
-  # fast-forward (which the move attempts before any push, so origin is untouched
-  # then), or the push itself is refused (which puts that worktree back to its
-  # earlier head); only then does it label the fix commit instead, and a resumed Run
-  # whose push already stood carries on through the same move to the labelling. Before
-  # the move it requires the recheck's recheck-passed-commit note to name that fix
-  # commit, so a resumed pass whose recheck ended well on the wrong HEAD still
-  # pushes and labels nothing — the note, not bin/full-check's pass record, which
-  # rightly records nothing while files a project's own check left stand in this
-  # worktree. As a backstop it also pushes and labels a fix commit only when that
-  # commit descends from the joined commit, and — when no fix commit is saved —
-  # approves the reviewed head only when that note names the joined commit, so no
-  # resumed pass approves a version no check passed on in this Run. It clears any
-  # refused reason an earlier pass left at its start, as the recheck does.
-  # bin/epic-review-moved-head reckons whether the head moved
-  # the same way for this node and for record-verdict, so the two cannot disagree: moved is origin's
-  # tip differing from the saved head, or a local branch holding commits the saved
-  # head does not have, while a local branch only behind the saved head, which
-  # origin's tip may legitimately be ahead of, has not moved (fac-as77.75). A head
-  # that moves after this node carries no such label, and `factory land` refuses it
-  # until a fresh review approves it (fac-mre8.28). A fresh
-  # approval also takes the `landing-used` mark off, as a fresh landing Ask does, so an
-  # Epic another landing already spent can land again on this head. Once both labels
-  # stand it leaves an `approved` note beside them: record-verdict branches on that
-  # note, which only this Run could have written, never on the labels, which an earlier
-  # Run on the same head and base may have left standing. This node writes no
-  # comment: record-verdict below writes the one verdict comment for every ending that
-  # reached the reviews, including this node's own head-moved failure.
+  # The approval `factory land` reads: labels on the Epic naming the head and the base. The head is the one
+  # the reviews read, or the standards review's commit, to which bin/epic-branch-move first moves the
+  # Epic branch on origin and in the Epic Manager's worktree. A branch that moved since the reviews began
+  # is not approved. The `approved` note says this Run did it, which a label cannot, because an earlier
+  # Run may have left one.
   - id: approve-epic
     depends_on: [recheck]
     bash: |
@@ -546,43 +400,13 @@ nodes:
         [ -n "$passed_commit" ] && [ "$passed_commit" = "$joined_commit" ] || refuse "The check has not passed on the joined commit in this Run, so nothing was labelled or landed."
       fi
       base_branch=$("$artifact" epic-target)
-      bd label remove "$epic_id" landing-used || true
-      bd label add "$epic_id" "epic-review-approved:$approved_head" || exit $?
-      bd label add "$epic_id" "epic-review-approved-on:$base_branch:$approved_head" || exit $?
+      "$HOME/.local/share/factory/bin/factory" epic "$epic_id" approve "$approved_head" --on "$base_branch" || exit $?
       printf '%s\n' "$approved_head" >"$ARTIFACTS_DIR/approved"
       printf 'epic-review-approved:%s\n' "$approved_head"
 
-  # epic-target left this Run's worktree detached on the joined commit, on no branch,
-  # so put it back on the branch the Run started on now that the checks and both
-  # reviews have read the joined tree: with its HEAD at a commit no remote holds,
-  # Archon's completed-Run cleanup keeps the worktree as unpushed work and bin/finish
-  # drops its removal line for a detached HEAD, leaking the worktree after every
-  # review. Back on its starting branch its HEAD is where Archon found that branch,
-  # as before the join. It runs with `trigger_rule: all_done` after approve-epic and the
-  # withheld nodes, so it runs on every ending that reached the reviews, approval,
-  # withheld, moved head, failed recheck and failed git-config alike, and stands
-  # record-verdict and tell-project-manager down on a restored worktree — or, when
-  # that checkout fails below, on the commit this worktree already stands on. always_run
-  # makes Archon rerun it on every resumed pass too, instead of counting it done from
-  # the pass that failed or stopped, so a resumed recheck never finds a worktree this
-  # node already restored standing for the reviews' tree (the recheck stands on the
-  # saved commit itself for the same reason). Before it leaves the commit the reviews
-  # stood on it calls bin/epic-review-save-fix, the one saver git-config also calls, so
-  # a standards review that committed a fix and then failed or stopped keeps that fix
-  # saved even though git-config never ran; the saver saves nothing when HEAD is not a
-  # commit built on the joined commit past any fix already saved. A Run that
-  # began detached saved no branch, so there is nothing to go back to and it stands down.
-  # When the checkout fails, for whatever reason, this node never fails the Run over
-  # it: going back to the starting branch is tidying, approval is already settled
-  # when it runs, the nodes after it work from the detached commit it stands on,
-  # and a resumed pass stands on its own commit through stand-on-joined. It says
-  # so in one plain sentence — the worktree stays on the commit it stands on,
-  # checking out the starting branch failed, and nothing was deleted or reset —
-  # followed by git's own output unchanged, which names the files or directories
-  # in the way, and exits 0. A project's check rewriting a file the Epic changed
-  # is the case this was written for, but the node recognises no wording of git's: any
-  # failed checkout takes this same path. The one failure that still fails this
-  # node is bin/epic-review-save-fix's, above, because that one can lose a fix.
+  # Back to the branch this worktree began on, on every ending: Archon keeps a worktree whose commit no
+  # branch holds, and it would be left behind after every review. It saves the standards review's commit
+  # first. A checkout git refuses is said and left, because nothing after this needs it.
   - id: restore-worktree
     depends_on: [approve-epic, spec-withheld, standards-withheld]
     trigger_rule: all_done
@@ -596,64 +420,10 @@ nodes:
       printf '%s\n' "$restore_out"
       exit 0
 
-  # The one verdict comment for every ending that reached the reviews and approved:
-  # approval, a head that moved, a check that failed after the reviews, and a git-config
-  # node that failed so the recheck never ran each leave exactly this comment, naming
-  # the Run, the base branch and commit, the Epic head, the joined tree, the check
-  # result and both reviews' verdicts. `trigger_rule: all_done` is what lets it run
-  # after approve-epic was skipped (a failed recheck or git-config node upstream) or
-  # failed (a moved head), and after restore-worktree, which it also depends on. It has
-  # no `when` of its own: on the spec-withheld ending the standards review is skipped,
-  # and Archon refuses to read a skipped node's output, so a condition on it would fail
-  # this node there. Depending on the withheld nodes makes their `withheld` note
-  # reliably say whether a withheld ending already commented, and the git-config node's
-  # standards-finished note says whether a standards verdict exists at all: with a
-  # withheld note it stands down (spec-withheld and standards-withheld wrote that
-  # ending's comment). With no standards-finished note it stands down only when no
-  # saved fix commit names a kept fix below either: a standards review that committed
-  # a fix and then did not finish left a saved fix restore-worktree kept, and this
-  # node comments that ending -- the standards review did not finish, with the same
-  # fix note the other endings use, and a verdict prefix naming the standards verdict
-  # "did not finish" rather than approved -- while with no saved fix and no standards
-  # verdict it still writes nothing, because no verdict was reached to record.
-  # `always_run: true` makes Archon rerun this node on every resumed pass instead of
-  # counting it done from an earlier pass, so a resumed pass reports its own ending
-  # rather than the skipped-as-done silence an earlier pass left. It saves the last
-  # comment it wrote in this Run as `verdict-comment` in this Run's artifacts and
-  # writes a pass's comment only when it differs from that saved one, so a resume
-  # that ends the same way adds no second copy and one that ends differently is
-  # reported. Once the saved comment says the Epic is approved it stands down first,
-  # before it reads any branch, because a landing may already have deleted the Epic
-  # branch on origin. It reads the artifacts epic-target, checks and recheck saved and
-  # the `approved` note approve-epic wrote in this Run, never a node's spliced output:
-  # Archon refuses to splice a failed or skipped node's output, which is exactly the
-  # endings this node exists for, and never the approval labels, which an earlier Run
-  # on the same head and base may have left standing. Which ending it records comes
-  # from that state alone: the `approved` note for an approval in this Run, the moved
-  # flag and current head bin/epic-review-moved-head reckons from origin's tip and
-  # any local commits beyond the saved head for a move (a local branch only behind
-  # the saved head has not moved, as approve-epic reckons it through the same
-  # helper), recheck-result for the check after the reviews, and no recheck-result
-  # at all for a git-config failure before it; a STOPPED recheck-result records a
-  # check stopped by a signal before it finished (fac-9d33), told apart below.
-  # A moved flag whose current head is this Run's own saved fix commit is told apart
-  # below, before the moved branch for any other head: only when this pass's
-  # recheck-result is PASSED and the fix commit stands on origin's Epic branch (on
-  # the local Epic branch when there is no origin) does it record that ending —
-  # approve-epic pushed that commit after the recheck passed on it and before its
-  # labelling failed, so the fix passed the check and stands on the Epic branch, the
-  # approval was not fully recorded, nothing was landed, and resuming this Run
-  # completes the approval, with the exact resume command. When the branch stands
-  # at this Run's own fix commit but the recheck did not pass, or origin does not
-  # have the fix, the stopped, failed, passed or never-ran sentence for this pass's
-  # check result stands instead, never the moved one. The moved sentence stands
-  # for any other head. An approval at a fix commit also says what the standards
-  # review fixed: the whole message of each commit from the joined commit to the
-  # fix commit, oldest first, each under its short commit id with the files it
-  # changed on the line after its message, read from git here, never from a node's
-  # output, so the person can see what changed after the Epic Manager finished.
-  # The whole message matters because the standards prompt's subject is usually
-  # generic by design and the explanation stands in the body.
+  # One comment on the Epic for each ending the withheld nodes have not commented on: approved, the
+  # standards review never finished, the branch moved, or the check after the reviews failed, was stopped
+  # or never ran. It reads the saved artifacts alone. It runs on every pass and writes a comment only when
+  # it differs from the last one, and none after an approval, whose landing may have deleted the branch.
   - id: record-verdict
     depends_on: [restore-worktree, approve-epic, spec-withheld, standards-withheld]
     trigger_rule: all_done
@@ -668,12 +438,8 @@ nodes:
       recheck_result=$("$artifact" recheck-result)
       fix_commit=$("$artifact" fix-commit)
       refused=$("$artifact" refused)
-      # The one place every non-approval ending below names a kept fix commit: whenever a
-      # fix commit exists and is not already on origin's Epic branch (or, with no origin,
-      # on the local Epic branch), its sentence and the command that brings it onto the
-      # Epic branch are appended to whichever conclusion this ending takes — refused,
-      # moved, failed or stopped recheck and the rest alike — never per ending.
-      # fix_on_branch records that same reckoning for the pushed-fix ending below.
+      # A commit of the standards review that is not on the Epic branch yet is named in every ending, with
+      # the command that brings it there.
       kept_fix=
       if [ -n "$fix_commit" ] && [ "$fix_commit" != "$reviewed_head" ]; then kept_fix=$fix_commit; fi
       fix_note=
@@ -689,7 +455,7 @@ nodes:
         if [ -n "$branch_head" ] && git merge-base --is-ancestor "$fix_commit" "$branch_head" 2>/dev/null; then
           fix_on_branch=1
         else
-          fix_note=" The fix commit $fix_commit stays in this repo's shared git store; bring it onto Epic branch $epic_branch by running 'git merge --ff-only $fix_commit' in the Epic Manager's worktree."
+          fix_note=" $("$HOME/.local/share/factory/bin/epic-review-fix-note" "$fix_commit" "$epic_branch")"
         fi
       fi
       if [ ! -s "$ARTIFACTS_DIR/standards-finished" ] && [ -z "$fix_note" ]; then exit 0; fi
@@ -745,56 +511,9 @@ nodes:
       bd comments add "$epic_id" "$comment" || exit $?
       printf '%s\n' "$comment" >"$ARTIFACTS_DIR/verdict-comment"
 
-  # Whether this review lands at all is decided here, before any `factory land` call,
-  # by whether the base it judged is one the Profile's PROTECTED_TARGETS protects for
-  # this repo: there is no setting that turns landing off — a Mac that must never land
-  # on a branch protects it. The stop must live in this node and never inside
-  # `factory land` itself, which a Project Manager running it by hand still needs.
-  # bin/protected-target owns that rule: it sources the Profile the way bin/land does,
-  # with PROTECTED_TARGETS cleared first so only the Profile can set it and the last
-  # assignment wins, and reads the bare repo name as protecting no branch and
-  # `<repo>:<branch>,<branch>` as naming the branches no landing may move. No Profile,
-  # or no entry protecting this base, lands as before. That one answer lets a protected
-  # base end as a recorded verdict, never as a failed landing refused by bin/land after
-  # both reviews passed. A review-only ending leaves the reason in
-  # the `review-only` note bin/finish reads, prints that nothing was landed and exits
-  # 0, so the Run completes: no branch moves, nothing is pushed and no pull request
-  # opens. The verdict comment and approval labels record-verdict and approve-epic
-  # already wrote stand untouched.
-  #
-  # Otherwise the landing itself, through `factory land --onto` with the base epic-target
-  # saved for the reviews, so the review lands on the branch it judged even where factory
-  # land's by-hand landing-branch choice would pick another. It lands the Epic
-  # Manager's worktree's branch on that base, closes the Epic Bead with the landing as
-  # its reason, closes the Epic's whole tab (its Epic Owner's and Epic Manager's panes
-  # together, where it has an Owner) and removes its worktree only when it
-  # holds no uncommitted or untracked file and no commit origin does not have — holding
-  # any, it keeps the worktree and names it with what it holds, the Epic and tab still
-  # closed (fac-as77.71.2). When every open child Bead carries `after-landing`,
-  # `factory land` leaves the Epic open with a comment naming those children instead
-  # of closing it, and still closes the tab and removes the worktree only when it is
-  # clean the same way (fac-mre8.49, fac-as77.71.2). Its last line, without its
-  # `factory:` prefix, is left in the `landing` note bin/finish reads; that last line
-  # names the landing's reason, the outcome and every step left, the merged branch
-  # left on origin included, so the Notice carries them all; where bin/finish sends a
-  # landed review's Notice is stated in bin/finish's header
-  # (fac-as77.77, fac-as77.81.7, fac-as77.81.8).
-  # `factory land`
-  # gives its bin/land call this Run's artifacts folder, so a failing squash check there
-  # saves its whole output as `squash-check-output` in this Run's artifacts, at the path
-  # its refusal names (fac-as77.67.2). When bin/land refuses the landing, this node
-  # exits before it writes factory land's last line, so the refusal bin/land left in the
-  # `landing` note stands there and bin/finish carries that refusal reason in
-  # the Run's Notice instead of saying only that the Run ended without a
-  # landing. This node also names this Run's full-check pass record in
-  # FULL_CHECK_PASSED_FILE, by the path bin/full-check-record prints for it.
-  # `factory land` gives its bin/land call this Run's folder, so bin/land reads
-  # that record where it stands there, and its squash check then skips on the
-  # same tree-and-command match the recheck skipped on, instead of checking
-  # the joined tree a second time (fac-as77.44.3). It also exports
-  # FULL_CHECK_NODE=land-epic, which `factory land` passes through to its bin/land
-  # call, so a squash check that waits or ends there records this node in its
-  # full-check-events (fac-as77.73.1).
+  # Lands on the base the reviews judged, and closes the Epic and its tab (factory_core/landing.py). When
+  # the Profile protects that base, the Run ends with its verdict and lands nothing. A refusal is left in
+  # the `landing` note by bin/land, for the Notice to carry.
   - id: land-epic
     depends_on: [approve-epic, record-verdict]
     bash: |
@@ -827,58 +546,41 @@ nodes:
       printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"
 
-  # A withheld review's findings go on the Epic, so the Epic's Owner can send them back
-  # to the Epic Manager as a Notice for rework where the Epic has an Owner, and its
-  # Project Manager can send them back where the Epic was opened before Owners existed,
-  # and the note `withheld` names the review
-  # for bin/finish, as in factory-build. The comment is this ending's verdict: it names
-  # the Run, base branch and commit, Epic head, joined tree and check result beside the
-  # withholding review's verdict, as record-verdict's comment names both approvals. The
-  # note is written only after the comment lands.
+  # A withheld review's findings go on the Epic, for its Owner to send back for rework.
   - id: spec-withheld
     depends_on: [spec]
     when: "$spec.output.approved == false"
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      feedback=$(cat <<'FEEDBACK'
-      $spec.output.feedback
-      FEEDBACK
-      )
+      feedback=$spec.output.feedback
+      findings=$spec.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
       prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" withheld "not run")
       bd comments add "$epic_id" "$prefix Spec review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
       $feedback
+      $lines
       The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
-  # It waits for git-config, which saves the fix-commit artifact this node reads, so the
-  # withheld comment names the fix commit whenever one exists. one_success lets it run
-  # when git-config failed (its restore step runs after it saved that artifact), the
-  # standards review having completed, so the comment is never lost to that failure;
-  # where the standards review was skipped (the spec-withheld ending) neither dependency
-  # completed, so this node skips too, without reading a skipped node's output.
+  # After git-config, which saves the review's commit, and also when git-config failed.
   - id: standards-withheld
     depends_on: [standards, git-config]
     trigger_rule: one_success
     when: "$standards.output.approved == false"
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      feedback=$(cat <<'FEEDBACK'
-      $standards.output.feedback
-      FEEDBACK
-      )
+      feedback=$standards.output.feedback
       prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" approved withheld)
       fix_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" fix-commit)
       epic_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-branch)
       fix_note=
-      if [ -n "$fix_commit" ]; then fix_note="The fix commit $fix_commit stays in this repo's shared git store; bring it onto Epic branch $epic_branch by running 'git merge --ff-only $fix_commit' in the Epic Manager's worktree. "; fi
+      if [ -n "$fix_commit" ]; then fix_note="$("$HOME/.local/share/factory/bin/epic-review-fix-note" "$fix_commit" "$epic_branch") "; fi
       bd comments add "$epic_id" "$prefix Standards review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
       $feedback
       $fix_note The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the standards review" >"$ARTIFACTS_DIR/withheld"
 
-  # always_run: true makes Archon rerun this node on every resume of the Run instead of
-  # counting it done from an earlier pass, so a resumed pass that fails again, fails at a
-  # new node or lands sends its own one Notice through bin/finish (fac-as77.69.1).
+  # Every ending of every pass sends its own Notice.
   - id: tell-project-manager
     depends_on: [land-epic, record-verdict, spec-withheld, standards-withheld]
     trigger_rule: all_done

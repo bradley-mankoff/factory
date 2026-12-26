@@ -1,0 +1,241 @@
+/**
+ * A small stand-in browser that runs one of the status page's screens, its real HTML and scripts, on
+ * facts a test hands it. It keeps to what a browser does where the page has gone wrong or could: a
+ * list of children is no Array, an element taken out or moved loses the keyboard, an address reads
+ * back resolved against the page's own, and an element the HTML does not hold is null.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { createContext, runInContext } from "node:vm";
+import { promised } from "./factory-home.ts";
+import type { Json } from "./factory-home.ts";
+
+const page = join(import.meta.dirname, "..", "..", "bin");
+
+/** A browser's HTMLCollection: a length, numbered items and an iterator, and none of an Array's methods. */
+export type Children = Iterable<PageElement> & { readonly length: number; readonly [place: number]: PageElement };
+
+type Tapped = { stopPropagation: () => void };
+
+export class PageElement {
+	readonly tagName: string;
+	readonly attributes = new Map<string, string>();
+	readonly document: PageDocument;
+	parentNode: PageElement | null = null;
+	className = "";
+	placeholder = "";
+	value = "";
+	preload = "";
+	rows = 2;
+	open = false;
+	checked = false;
+	disabled = false;
+	hidden = false;
+	controls = false;
+	playsInline = false;
+	autoplay = false;
+	onclick: ((event: Tapped) => Promise<void>) | null = null;
+	onchange: (() => Promise<void>) | null = null;
+	oninput: (() => void) | null = null;
+	onerror: (() => void) | null = null;
+	/** How often a video's source was set, which starts it again, and how often this was scrolled to. */
+	loads = 0;
+	scrolls = 0;
+	#kids: Array<PageElement> = [];
+	#words = "";
+	#html = "";
+
+	constructor(document: PageDocument, tagName: string) {
+		this.document = document;
+		this.tagName = tagName.toUpperCase();
+	}
+
+	get kids(): ReadonlyArray<PageElement> {return this.#kids;}
+
+	get children(): Children {
+		const kids = this.#kids;
+
+		return Object.assign({ length: kids.length, [Symbol.iterator]: () => kids[Symbol.iterator]() }, kids);
+	}
+
+	get textContent(): string {return this.#html.replaceAll(/<[^>]*>/g, "") + this.#words + this.#kids.map((kid) => kid.textContent).join("");}
+
+	set textContent(words: string) {
+		for (const kid of this.#kids) {kid.remove();}
+
+		this.#words = String(words);
+		this.#html = "";
+	}
+
+	get innerHTML(): string {return this.#html;}
+
+	set innerHTML(html: string) {
+		this.textContent = "";
+		this.#html = html;
+	}
+
+	append(...kids: Array<PageElement>): void {for (const kid of kids) {this.insertBefore(kid, null);}}
+
+	insertBefore(kid: PageElement, before: PageElement | null): void {
+		kid.remove();
+		this.#kids.splice(before === null ? this.#kids.length : this.#kids.indexOf(before), 0, kid);
+		kid.parentNode = this;
+	}
+
+	remove(): void {
+		if (this.document.activeElement !== null && all(this).includes(this.document.activeElement)) {this.document.activeElement = null;}
+
+		if (this.parentNode === null) {return;}
+
+		this.parentNode.#kids = this.parentNode.#kids.filter((kid) => kid !== this);
+		this.parentNode = null;
+	}
+
+	setAttribute(name: string, value: string): void {this.attributes.set(name, value);}
+
+	get href(): string {return this.document.resolved(this.attributes.get("href"));}
+	set href(address: string) {this.setAttribute("href", address);}
+	get src(): string {return this.document.resolved(this.attributes.get("src"));}
+
+	set src(address: string) {
+		this.setAttribute("src", address);
+		this.loads++;
+	}
+
+	focus(): void {this.document.activeElement = this;}
+	scrollIntoView(): void {this.scrolls++;}
+}
+
+export class PageDocument {
+	activeElement: PageElement | null = null;
+	readonly body: PageElement;
+	readonly address: URL;
+
+	constructor(html: string, address: URL) {
+		this.address = address;
+		this.body = new PageElement(this, "body");
+
+		for (const [, tag, attributes] of (html.split("<body>")[1]?.split("<script>")[0] ?? "").matchAll(/<(\w+)((?:\s[^>]*)?\sid="[^>]*)>/g)) {
+			const element = this.createElement(tag);
+
+			for (const [, name, value] of attributes.matchAll(/\s([\w-]+)="([^"]*)"/g)) {element.setAttribute(name, value);}
+
+			element.hidden = /\shidden$/.test(attributes);
+			this.body.append(element);
+		}
+	}
+
+	createElement = (tag: string): PageElement => new PageElement(this, tag);
+	getElementById = (id: string): PageElement | null => all(this.body).find((each) => each.attributes.get("id") === id) ?? null;
+	resolved = (address: string | undefined): string => (address === undefined ? "" : new URL(address, this.address).href);
+}
+
+/** An element and everything in it, in the order it stands on the page. */
+export const all = (root: PageElement): Array<PageElement> => [root, ...root.kids.flatMap(all)];
+
+/** Everything in an element that carries a class. */
+export const withClass = (root: PageElement, name: string): Array<PageElement> => all(root).filter((each) => each.className.split(" ").includes(name));
+
+/** The one element in a part of the page that a test describes. */
+export const the = (root: PageElement, what: string, is: (element: PageElement) => boolean): PageElement => {
+	const found = all(root).find(is);
+	assert.ok(found, `${what} is on the page`);
+
+	return found;
+};
+
+export const button = (root: PageElement, words: string): PageElement => the(root, `a ${words} button`, (each) => each.tagName === "BUTTON" && each.textContent === words);
+export const box = (root: PageElement): PageElement => the(root, "a box to type in", (each) => each.tagName === "TEXTAREA");
+
+/** The section whose heading opens with these words. */
+export const section = (root: PageElement, words: string): PageElement => the(root, `the section ${words}`, (each) => each.tagName === "DETAILS" && (each.kids[0]?.textContent.startsWith(words) ?? false));
+
+/** The words a person sees in a part of the page, hidden parts left out, one line for each piece of text. */
+export const seen = (root: PageElement): Array<string> => {
+	if (root.hidden) {return [];}
+
+	const words = root.kids.length === 0 ? root.textContent.trim() : "";
+
+	return [...(words ? [words] : []), ...root.kids.flatMap(seen)];
+};
+
+export const tap = async (element: PageElement): Promise<void> => {
+	assert.ok(element.onclick, `${element.textContent} can be tapped`);
+	await element.onclick({ stopPropagation: () => {} });
+};
+
+
+export type Sent = { path: string; key: string | undefined; body: Json };
+
+export type Screen = {
+	document: PageDocument;
+	body: PageElement;
+	/** What the page asked for and what it sent, in order. */
+	asked: Array<string>;
+	sent: Array<Sent>;
+	/** The page's own clock comes round. */
+	tick: () => void;
+	/** Every answer the page waits for has come and been drawn. */
+	settled: () => Promise<void>;
+	/** Both of these in turn. */
+	refresh: () => Promise<void>;
+};
+
+const served = new Map<string, string>();
+
+/** A screen's HTML as the server serves it, with a key of the test's own. */
+const htmlOf = (name: string): string => {
+	const kept = served.get(name) ?? execFileSync("python3", ["-c", "import sys; sys.path.insert(0, sys.argv[1]); from factory_core.page.server import screen; print(screen(sys.argv[2], __BAR_TITLE__='Usage', __SETTINGS_BUTTON__='<button id=\"settings-button\">'))", page, name], { encoding: "utf8" });
+	served.set(name, kept);
+
+	return kept;
+};
+
+/** The key the server put in the page this test opened. */
+export const keyIn = (name: string): string | undefined => /ACTION_KEY = "([^"]+)"/.exec(htmlOf(name))?.[1];
+
+/** Opens a screen at an address. `answers` gives what each address the page asks answers with; one that takes its time holds the page up as a slow server would. */
+export const openScreen = async (name: string, answers: Record<string, () => object | Promise<object>>, address = "http://mac.test/"): Promise<Screen> => {
+	const at = new URL(address);
+	const document = new PageDocument(htmlOf(name), at);
+	const asked: Array<string> = [];
+	const sent: Array<Sent> = [];
+	let going = 0;
+	const clock: Array<() => Promise<void>> = [];
+
+	const fetch = async (path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ ok: boolean; status: number; json: () => Promise<object> }> => {
+		going++;
+
+		try {
+			const asks = `${at.pathname}${at.pathname.endsWith("/") ? "" : "/"}`;
+			const what = path.startsWith(asks) ? path.slice(asks.length).split("?")[0] : path;
+			asked.push(path);
+
+			if (options.method === "POST") {sent.push({ path: what, key: options.headers?.["X-Hub-Key"], body: promised<Json>(options.body ?? "") });}
+
+			assert.ok(what in answers, `the page asked for ${path}`);
+			const answer = structuredClone(await answers[what]());
+			const status = "status" in answer ? Number(answer.status) : 200;
+
+			return { ok: status < 300, status, json: async () => answer };
+		} finally {
+			going--;
+		}
+	};
+
+	const script = /<script>([\s\S]*)<\/script>/.exec(htmlOf(name))?.[1];
+	assert.ok(script, "the screen carries its script");
+	const window = { document, fetch, location: { pathname: at.pathname, search: at.search, hash: at.hash }, setInterval: (run: () => Promise<void>) => { clock.push(run); } };
+
+	const settled = async (): Promise<void> => {
+		for (let quiet = 0; quiet < 3; quiet = going === 0 ? quiet + 1 : 0) {await new Promise((resolve) => { setImmediate(resolve); });}
+	};
+
+	runInContext(script, createContext(window));
+	await settled();
+
+	const tick = (): void => { for (const run of clock) {void run();} };
+
+	return { document, body: document.body, asked, sent, tick, settled, refresh: async () => { tick(); await settled(); } };
+};

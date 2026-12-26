@@ -59,12 +59,12 @@ const runArchon = (home: string, args: Array<string>, cwd: string = home) =>
 	});
 
 /** The core Workflows, each named as the folder and the YAML file that hold it. */
-const coreWorkflows = ["factory-build", "factory-build-gated", "factory-epic-review", "factory-register", "factory-research", "factory-task"];
+const coreWorkflows = ["factory-build", "factory-epic-review", "factory-register", "factory-research", "factory-resolver", "factory-task"];
 
 /**
  * Asserts that `archon workflow test` printed a passing line for every core Workflow and that
  * no fixture failed. A Workflow's line ends with its name, and so does the match:
- * `/→ factory-build\b/` is also satisfied by factory-build-gated's line.
+ * `/→ factory-build\b/` is also satisfied by factory-build's line.
  */
 const assertCoreWorkflowsLoad = (stdout: string) => {
 	for (const name of coreWorkflows) {assert.match(stdout, new RegExp(`→ ${name}$`, "m"), `${name} loaded`);}
@@ -98,7 +98,6 @@ void test("install replaces the core Workflows and leaves the person's own group
 
 		for (const flow of [
 			"factory-build/flows/work",
-			"factory-build-gated/flows/work",
 			"factory-research/flows/look-a",
 			"factory-research/flows/look-b",
 			"factory-research/flows/combine",
@@ -130,7 +129,7 @@ void test("the landing Workflows land with bin/land, so this Mac's Profile decid
 	try {
 		assert.equal(install(home).status, 0);
 
-		for (const name of ["factory-build", "factory-build-gated", "factory-task"]) {
+		for (const name of ["factory-build", "factory-task"]) {
 			const yaml = readFileSync(join(home, "workflows", "factory", name, `${name}.yaml`), "utf8");
 			assert.match(yaml, /"\$HOME\/\.local\/share\/factory\/bin\/land"/, `${name} lands with bin/land`);
 			assert.doesNotMatch(yaml, /gh pr /, `${name} runs no gh pull request command of its own`);

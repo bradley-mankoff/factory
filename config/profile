@@ -1,341 +1,209 @@
-# The Factory's Profile: how the Factory core behaves on this Mac. This copy is the
-# neutral example install ships: it names the defaults a stranger starts with and explains
-# each choice, with the placeholder names a Mac of its own replaces by hand.
-# scripts/install.sh copies this file to ~/.config/factory/profile when that file is
-# missing and never overwrites it, so edit the copy there; an update never re-runs setup.
-# project-manager/start and install.sh read it, and so does the pi-chains package, which
-# reads the Chains file it names (fac-qpv.8.1).
-#
-# A Profile is a plain shell file of KEY=value lines, so an sh script can read it. A Mac
-# whose Profile chooses otherwise writes its own file with the same keys, and install
-# leaves it as it is. Every key below states its default and how to change it: a
-# `scripts/setup <step> --yes` command where a guided step writes it, a hand edit where
-# the Mac's owner chooses. Code that reads a key falls back to the default when the key
-# is missing, so a Profile written before the key existed keeps working after an update.
+# This Mac's Factory settings, read as a shell file. Written from the list in
+# factory_core/settings.py. `factory settings` shows every one with its value and what it takes,
+# and `factory settings <KEY> <value>` changes one; editing this file by hand works as well. A line
+# with a value that is not allowed is ignored for the last good one, with a warning. An update never
+# touches this file.
 
-# The identity a Run commits as. Default: none, so a project's git stays as the Mac has
-# it. Set it with scripts/setup github --yes, which reads the account's private noreply
-# address from GitHub itself, so a real email never reaches a public repo. install writes
-# GIT_AUTHOR_NAME, GIT_COMMITTER_NAME, GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL from these
-# into each project's .archon/.env, and sets user.name and user.email in the project's
-# repo, so a Run commits as this whatever the Mac's global git email is. A public repo
-# must use GitHub's private address, never a work email (~/AGENTS.md, 2026-11-08).
-# A Profile that names neither leaves a project's git as it is.
-# GIT_NAME='Your Name'
-# GIT_EMAIL=1234+you@users.noreply.github.com
+# --- Identity ---
 
-# The model a Project Manager starts on. Default: chain/pm. It names the role's Chain in
-# the Chains file, and the Chain entry sets the thinking level (fac-qpv.1). Changed with
-# scripts/setup models --yes --edit, which opens the Chains file, or by hand in any pane
-# with the setup skill.
+# Name commits carry. The name a Run commits as. install writes it into each project's .archon/.env
+# and git config, so a project's commits carry this name whatever this Mac's own git settings say.
+# It takes any text on one line, or none.
+#GIT_NAME=
+
+# Email commits carry. The email a Run commits as, written by install into each project's
+# .archon/.env and git config. A public repo must use GitHub's private address, never a work email.
+# It takes an address with no spaces, or none.
+#GIT_EMAIL=
+
+# --- Models ---
+
+# Chain a Project Manager starts on. The model a Project Manager starts on. It names the role's
+# Chain in the Chains file, and the Chain entry sets the ordered models and thinking level behind
+# it. It takes any text on one line.
 PM_MODEL=chain/pm
 
-# The model an Epic Manager starts on. Default: chain/em, the middle tier between the
-# Project Manager's smartest model and the GM's cheap fast one. It names the role's Chain
-# in the Chains file the same way PM_MODEL does. Changed the same way, with
-# scripts/setup models --yes --edit or by hand in any pane with the setup skill. While
-# any role has no model an Epic Manager still starts on this Chain and is blocked, with
-# a warning naming the missing roles (fac-as77.29.3).
+# Chain an Epic Manager starts on. The model an Epic Manager starts on, naming the role's Chain in
+# the Chains file the same way PM_MODEL does. It takes any text on one line.
 EM_MODEL=chain/em
 
-# The model an Epic Owner starts on. Default: chain/eo, the Owner's own Chain, severed
-# from the Project Manager's (fac-as77.133.2). It names the role's Chain in the Chains
-# file the same way PM_MODEL does. Changed the same way, with
-# scripts/setup models --yes --edit or by hand in any pane with the setup skill. While
-# any role has no model an Epic Owner still starts on this Chain and is blocked, with
-# a warning naming the missing roles (fac-as77.29.3).
+# Chain an Epic Owner starts on. The model an Epic Owner starts on, naming the role's own Chain in
+# the Chains file the same way PM_MODEL does. It takes any text on one line.
 EO_MODEL=chain/eo
 
-# The model the GM starts on. Default: chain/gm, a cheap fast model for admin, roadmap
-# changes and questions about the Factory. It names the role's Chain in the Chains file
-# the same way PM_MODEL does, and is changed the same way. While any role has no model
-# the GM still starts on this Chain and is blocked, with a warning naming the missing
-# roles (fac-as77.29.3).
+# Chain the GM starts on. The model the GM starts on, naming the role's Chain in the Chains file the
+# same way PM_MODEL does. It takes any text on one line.
 GM_MODEL=chain/gm
 
-# The port the Beads board listens on, and the one a Bead id's link in a Project Manager's
-# reply names. Default: 3917. The launchd job factory.bdui starts the board here at login
-# (fac-qpv.7.3). Hand-edited; no setup step writes it.
+# --- Pages and demos ---
+
+# Beads board port. The port the Beads board listens on, and the one a Bead id's link in a Project
+# Manager's reply names. It takes a whole number of at least 1 and at most 65535.
 BOARD_PORT=3917
 
-# The Chains file: each role's ordered models and thinking levels, the one place a model
-# is changed. Default: ~/.config/factory/chains.json. Install ships no models: install.sh
-# writes a blank Chains file (no roles) here when it is missing and never overwrites it.
-# Asked for with scripts/setup models --yes, which offers only models this Mac is signed
-# in to; an answer there names a role's models in order, separated by commas, and replaces
-# its whole Chain, a blank keeps it, and scripts/setup models --yes --edit opens this file
-# afterwards, or a person changes it by hand in any pane with the setup skill.
+# --- Models ---
+
+# Chains file. The Chains file: each role's ordered models and thinking levels, the one place a
+# model is changed. install links it into both Factory pi folders, so a new path takes effect at the
+# next install. It takes a folder or file path on one line.
 CHAINS=$HOME/.config/factory/chains.json
 
-# Whether Claude is used on this Mac, through the Claude bridge. Default: none, so a plain
-# install ships no Claude bridge in either Factory pi folder and writes a blank Chains file
-# naming no model. Set it by installing with scripts/install.sh --claude (or the one-command
-# installer with --claude), which writes CLAUDE=yes here; later installs and updates keep the
-# bridge without the flag. A Mac whose Factory pi folders already hold the bridge gains
-# CLAUDE=yes on its next install. Remove CLAUDE=yes by hand only for a Mac whose bridge you
-# also take out of those folders; install on its own never does that.
+# Whether Claude is used. Whether Claude is used on this Mac, through the Claude bridge. While a
+# Factory pi folder still holds the bridge, install returns CLAUDE to yes at its next run, so
+# hand-removing yes here undoes nothing by itself. It takes yes or no or none.
 CLAUDE=
 
-# The folder new projects go in. Default: ~/Projects. Set it with
-# scripts/setup projects --yes [--path <folder> | --choose], which asks once and suggests
-# ~/Projects, or opens the Mac's own folder chooser with --choose; the new-project command makes a project's folder under it (fac-amz.3,
-# fac-amz.4). A Profile that names none leaves the command its own default.
+# --- Folders ---
+
+# Folder new projects go in. The folder new projects go in. `factory new` makes a project's folder
+# under it. It takes a folder or file path on one line.
 PROJECTS_DIR=$HOME/Projects
 
-# The add-ons for this Mac: the Factory's own add-ons, and the vetted extensions and
-# plugins beside them. Default: none ticked, so installing the Factory changes nothing
-# outside the Factory's folders but the GM's login job, the /tmp sweep's login job and the GM's grants file until the person opts in (fac-amz.5, fac-0r6.2). Set them
-# with scripts/setup addons --yes [--on <name>] [--off <name>], which shows the two
-# checkbox lists, the Factory's own ticked and the vetted unticked; this shipped file
-# names none, and setup writes the person's ticks here, so the two agree once setup runs.
-# install.sh acts on four of the Factory's own at the next install: `commands` links the
-# Factory's commands into ~/.local/bin and drops the retired Factory links an earlier
-# install left in the shared skills folder, `login-jobs` writes the launchd jobs that
-# start the herdr server and the Beads board at login, refresh both Factory pi
-# folders' model catalogs hourly, so the Runs' catalog stays as fresh as the
-# Managers' (fac-as77.52), and run the watchdog every 2 minutes, which
-# restarts a Manager whose pi has exited with work it can act on, nudges one
-# idle with a Notice that has waited longer than one pass, restarts a Manager
-# whose turns all failed with work it can act on or a Notice that has waited,
-# cancels a dialog no Ask shows the person, restarts a Manager marked working
-# whose session stood still 35 minutes, hands a fault no rule names — a
-# Manager pane in a state no rule names or a Run in a state no rule names
-# (an ended Run named in no Notice file among them) — to one short-lived
-# triage agent on the watchdog Chain, the pass's only model
-# call, which sends exactly one Notice to whoever owns it, leaves alone,
-# logged, a project below this Mac's priority floor or paused or retired, and
-# reports a fault kind it has fixed three times in 24 hours — or one needing
-# a Factory machinery change at its first instance — once to the Factory's
-# Project Manager until the Bead filed for it is closed (fac-as77.104.1,
-# fac-as77.104.2, fac-as77.104.4, fac-as77.104.3, fac-as77.104.5,
-# fac-as77.104.7, fac-as77.104.8), `archon-web` writes
-# the launchd job factory.archon-web that runs Archon's web server through the
-# Factory's archon wrapper at login, on the port install.sh pins, so a Run's page
-# opens from its Bead (fac-mre8.16), and `hub` writes the launchd job factory.hub
-# that runs the hub page's
-# server (bin/hub-serve) at login on the loopback address at the port install.sh pins
-# and, where DEMOS_SERVE=tailscale below names Tailscale serving, forwards the /hub/
-# path of this Mac's Tailscale address to it, so the phone reaches the page from
-# anywhere on the tailnet and, without Tailscale, on the Mac alone (fac-ook.2).
-# `archon-bar` is recorded here for its own installer, which install.sh
-# neither builds nor writes. Two login jobs need no tick here: install.sh always
-# writes factory.gm, which starts the GM's pane at login on every Mac, because the GM
-# runs whenever the Mac is on (fac-as77.31.4), and factory.tmp-sweep, which deletes
-# scratch left in /tmp for two days at login and every six hours, because a full disk
-# breaks every Mac alike (fac-as77.76.1).
-# A Mac that wants today's setup names what it uses here.
+# --- Add-ons and packages ---
+
+# Factory add-ons ticked. The Factory's own add-ons this Mac has ticked, as a space-separated list
+# of names. install acts on the ticked ones at the next install, and on none of them until one is
+# named. It takes a space-separated list of words, or none.
 FACTORY_ADDONS=
+
+# Vetted extensions ticked. The vetted extra extensions and plugins this Mac has ticked, beside the
+# Factory's own add-ons, as a space-separated list of names install acts on at the next install. It
+# takes a space-separated list of words, or none.
 VETTED_EXTENSIONS=
 
-# How the person reaches the Factory from a phone. Default: none, so the phone stays off.
-# Set it with scripts/setup phone --yes [--heeler | --none]: Heeler is a screen that shows
-# each Project Manager (fac-amz.3). A Profile that names none leaves the phone off.
+# --- Phone and peer ---
+
+# How the phone reaches the Factory. How the person reaches the Factory from a phone, through
+# Heeler, a screen that shows each Project Manager. The guided setup step (scripts/setup phone) sets
+# Heeler up; this key records the choice for it. It takes heeler, none.
 PHONE=none
 
-# Extra pi extensions the Factory's Run pi folder loads, as a space-separated list of absolute
-# paths to extension files. Default: none, so the core's Run folder loads only what it
-# ships. A Mac whose Chains need a registration this public repo must not hold names the
-# file here, and install.sh links it into that folder's extensions/ and removes a link
-# there to a path no longer listed. Hand-edited; no setup step writes it. Example:
-# RUN_EXTENSIONS=$HOME/.pi/agent/extensions/my-extension.ts
+# --- Add-ons and packages ---
 
-# Extra pi packages the Factory's Run pi folder loads, as a space-separated list of sources the
-# way pi install takes them. Default: none, so the core's Run folder loads only what it
-# ships. A Mac whose Runs need a package the Factory does not depend on names it here, and
-# install.sh installs each into that folder alone, never into ~/.pi/agent. Hand-edited; no
-# setup step writes it. Example: RUN_PACKAGES=git:github.com/example/pi-soft-delete
+# Extra Run extensions. Extra pi extension files the Factory's Run pi folder loads, as a
+# space-separated list of absolute paths. install links each into that folder alone. It takes a
+# space-separated list of words, or none.
+#RUN_EXTENSIONS=
 
-# Extra pi packages the Project Managers' pi folder loads, in the same form as RUN_PACKAGES
-# and into that folder alone. Default: none, so a fresh Mac runs its Managers on the core
-# alone: the Needed group, the Factory skills, the eleven Manager extensions and herdr's pi
-# integration. A Mac whose Managers keep packages of their own names them here, working
-# like RUN_PACKAGES above. A Manager loads a package's skills only from a local path, an
-# npm: source or a git:github.com/<owner>/<repo> source: a package named in any other form
-# still loads its extensions in the Managers, but its skills do not load. Hand-edited; no
-# setup step writes it.
+# Extra Run packages. Extra pi packages the Factory's Run pi folder loads, as a space-separated list
+# of sources the way pi install takes them. install installs each into that folder alone, never into
+# ~/.pi/agent. It takes a space-separated list of words, or none.
+#RUN_PACKAGES=
+
+# Extra Manager packages. Extra pi packages the Project Managers' pi folder loads, in the same form
+# as RUN_PACKAGES and into that folder alone. It takes a space-separated list of words, or none.
 PM_PACKAGES=
 
-# Extra pi extension files the Project Managers' pi folder loads, as a space-separated list of
-# absolute paths, working like RUN_EXTENSIONS above and in that folder alone: each is linked
-# into its extensions/, and a link there to a path no longer listed is removed, so dropping
-# one undoes it at the next install. A path this Mac does not have is reported rather than
-# linked. Default: none. Hand-edited; no setup step writes it. Example:
-# PM_EXTENSIONS="$HOME/.pi/agent/extensions/file-links.ts"
+# Extra Manager extensions. Extra pi extension files the Project Managers' pi folder loads, as a
+# space-separated list of absolute paths, each linked into that folder alone by install. It takes a
+# space-separated list of words, or none.
+#PM_EXTENSIONS=
 
-# A folder of this Mac's own Factory skills, as directories holding SKILL.md. Default:
-# none, so a Manager loads only the Factory skills. install links each into the Project
-# Managers' pi folder alone, so a Manager loads it and nothing else does: no Run, no screen
-# and no other Mac. A skill here is something this public repo must not hold, such as a
-# Mac's own workflow help or a private client's conventions. A skill with the same name as
-# a Factory skill wins for this Mac's Managers. Hand-edited; no setup step writes it.
-# PM_SKILLS_DIR=$HOME/.config/factory/pm-skills
+# This Mac's own Manager skills folder. A folder of this Mac's own Factory skills, as directories
+# holding SKILL.md. install links each into the Project Managers' pi folder alone, so a Manager
+# loads it and nothing else does. It takes a folder or file path on one line, or none.
+#PM_SKILLS_DIR=
 
-# How a Run lands its work. Default: pull-request. A project `factory new` makes while
-# GitHub is connected lands by pull-request; a project it makes while GitHub is skipped
-# lands by squash until `factory publish` moves it to GitHub (fac-amz.5). A Mac whose
-# Profile chooses the squash landing for every project writes LANDING=squash here instead;
-# such a Run opens no pull request. Hand-edited; no setup step writes it.
-#   pull-request  open a pull request into the base branch and merge it
-#   squash        squash the Run's commits onto the Project Manager's branch locally,
-#                 run the check again, and push that branch
+# --- Landing and review ---
+
+# How finished work lands. How a Run lands its work: pull-request opens a pull request into the base
+# branch and merges it, and squash squashes the Run's commits onto the Project Manager's branch
+# locally, runs the check again, and pushes that branch. A project chooses for itself with
+# FACTORY_LANDING in its .archon/.env, and that value wins over this Mac's. It takes pull-request,
+# squash.
 LANDING=pull-request
 
-# How many full checks may run at the same moment on this Mac. Default: 2, the value below.
-# Every place a core Workflow or bin/land runs a project's full check goes through
-# bin/full-check, which holds one of these slots while the check runs, machine-wide across
-# every project; a check that finds no free slot waits and says for whom it waits, and the
-# time it waited is recorded apart from the time it ran. A Run's scoped check_command takes
-# no slot. Hand-edited; no setup step writes it.
+# --- Runs and checks ---
+
+# Full checks at once. How many full checks may run at the same moment on this Mac, machine-wide
+# across every project. A check that finds no free slot waits and says for whom it waits. It takes a
+# whole number of at least 1.
 FULL_CHECKS=2
 
-# How many Runs may build at the same moment on this Mac. Default: 4, the value below.
-# Every Run start and resume through the archon wrapper goes through bin/run-slots, which
-# leaves a background holder per start holding one of these slots — a lock on one file
-# under ~/.local/share/factory/run-slots, the way bin/full-check holds a check slot, so
-# the operating system frees the slot when the holder ends. The holder starts the Run
-# under Archon's own detached owner, so `archon workflow cancel` can stop it, and waits
-# on it in the foreground for the Run's whole life, machine-wide across every project,
-# research Runs and epic reviews included, so the Mac stays responsive. Once Archon
-# accepted the Run, the holder ignores SIGTERM, SIGINT and SIGHUP, so a logout or
-# restart never cancels a Run that could have been resumed: the Run's process dies with
-# the session, and the SIGKILL that follows frees the slot then. `archon workflow cancel`
-# is the way to stop a Run; a SIGKILL cannot be caught, so its slot frees at once and its
-# Run keeps building uncounted. A call is accepted only on Archon's own output, and the
-# starting call returns after its
-# holder reports that Archon accepted it, refused it, or its place in the queue: started
-# with the Run's id only when accepted, queued with its place otherwise, and a refusal
-# with Archon's error and a nonzero exit. A queued line names which starts hold the slots
-# and the holder's log; a start that finds every slot held leaves its holder waiting in one
-# queue in order of its Bead's priority, then its Epic's, then the order it asked (a
-# start whose priorities are not read yet waits behind every start that has them), and
-# the holder starts the Run by itself when a slot frees and leaves the starting pane a
-# line naming the Run id once it does. A holder's log is removed once Archon accepted
-# the call (even when the Run later fails) and kept only when Archon refused it; a
-# queued start refused later leaves a Notice in the starting pane naming the refusal and
-# that log (an accepted call sends nothing else from the holder). The holder writes its
-# own queue entry and does every slow lookup itself, so a starter killed early leaves
-# nothing behind. A Run paused at a Human gate holds no slot, and its resume takes
-# one like any start; a gate answer (approve/reject, with which factory answer resumes
-# it) goes straight to Archon and takes no slot, so an answer is never queued. A
-# registration Run and a dry run start nothing and never wait.
-# Hand-edited; no setup step writes it.
+# Runs building at once. How many Runs may build at the same moment on this Mac, machine-wide across
+# every project, research Runs and epic reviews included, so the Mac stays responsive. A start that
+# finds every slot held queues in priority order and starts by itself when a slot frees. It takes a
+# whole number of at least 1.
 MAX_RUNS=4
 
-# The priority floor: the lowest project priority this Mac wakes and sets to work.
-# Default: none, the empty value below, so every project is woken, as on a new install.
-# Set it to P0 to P4 and the GM sets going only projects whose root Bead is at that
-# priority or above it (P2 when a root Bead names none), and `factory roadmap` draws
-# a line at the floor; a project with no root Bead counts as at or above it. Changed
-# with `factory floor P2`, or removed with `factory floor none`, which print the old
-# and new value and change only this line. Change it only through that command, on
-# the person's word to the GM; no setup step writes it.
+# Projects going at once. How many projects the Factory keeps going at the same time through its own
+# waking. Projects are set going in roadmap order as places come free. Lowering it stops nothing
+# that is going, and a project the person names is set going whatever it says. It takes a whole
+# number of at least 1, or none.
+MAX_PROJECTS=4
+
+# Priority floor. The lowest project priority this Mac wakes and sets to work: only projects at or
+# above the floor are woken, and `factory roadmap` draws a line at the floor. Changed with `factory
+# floor` or through this list. It takes P0 to P4 or none.
 PRIORITY_FLOOR=
 
-# The other Mac, for the two-computer GM link. Default: none, the empty value below, so a
-# single-Mac Factory works unchanged and has no peer, as on a new install. Set it to the
-# other Mac's ssh host (or user@host, over the ssh access this Mac already has) and each
-# Mac's GM can run `factory gm-send "<line>" [files...]` to leave a line as a Notice for
-# the other Mac's GM, with any named files or folders landing in its Downloads; the
-# other Mac needs its receiving helper and a GM that reads Notices, not the same
-# Factory version.
-# Hand-edited; no setup step writes it.
+# Whether the watchdog acts. Whether the watchdog sets right a Manager or a Run that stopped with
+# work left. on repairs, record writes what it would have done to its log and does nothing, and off
+# looks at nothing. It takes on, record, off.
+WATCHDOG=on
+
+# --- Phone and peer ---
+
+# The other Mac. The other Mac, for the two-computer GM link: its ssh host, or user@host over the
+# ssh access this Mac already has. Each Mac's GM can then leave a line as a Notice for the other
+# Mac's GM with `factory gm-send`. It takes an address with no spaces, or none.
 GM_PEER=
 
-# Which kinds of project news reach the GM between the person's messages, and which wait
-# quietly for the catch-up instead. One setting per kind, holding yes while the kind is on
-# and no while it is off. While a kind is off, its news wakes nothing, is not handed to the
-# GM with the person's ordinary messages and waits in the kept-for-catch-up store
-# (`gm.kept` beside the GM's Notice file), separate from the file handed over with an
-# ordinary message. The GM empties that store only in the one catch-up report it gives
-# when the person asks to be caught up in any words or for a status check. While a kind
-# is on, its news keeps the route it had before these settings: a new question or a stuck
-# project as a Notice waking the GM between the person's messages, and work reaching main
-# or a request between Project Managers in its second file (`gm.accumulated`), handed to
-# the GM with the person's next message and emptied as they are handed over. Whether the
-# GM behaves exactly as today while a kind is on is deferred (Q7 in fac-as77.125) and is
-# not promised here; the off behaviour above is the settled one, and a request between
-# Project Managers simply stays on its present route by default until that question is
-# decided.
-#   GM_NEW_QUESTION=no  Default: no, off, for a new question waiting on the person. The
-#     person still sees the question in the pane that asked it and on the live page.
-#   GM_STUCK=no  Default: no, off, for a project stuck on something outside itself.
-#   GM_REACHING_MAIN=no  Default: no, off, for work reaching main.
-#   GM_PM_REQUEST=yes  Default: yes, on, for a request between Project Managers.
-# Change any of these by hand in this Mac's copy of the Profile: set the key to yes to
-# turn that kind on or to no to turn it off. A Profile naming none of these keys behaves
-# as the shipped defaults above with no edit: the first three off and requests between
-# Project Managers on. Hand-edited; no setup step writes it.
-GM_NEW_QUESTION=no
-GM_STUCK=no
-GM_REACHING_MAIN=no
-GM_PM_REQUEST=yes
+# --- Landing and review ---
 
-# Whether a Spec waits for the person's review before the planner splits it into Beads.
-# Default: ask, the shipped value below, so a stranger's Specs wait as they always have.
-# Hand-edited; no setup step writes it.
-#   ask   put every Spec to the person as a spec-review Ask and wait for their approval
-#   auto  let the planner go straight on: write the Spec, say in its pane that it did,
-#         name the Epic where it can be read, and split the Spec into Beads with no Ask
-#   self  approve your own Spec and put a spec-review Ask to the person only when
-#         you want the person's judgment
-# Grilling is unchanged under any of the three values. A project chooses for itself with
-# SPEC_REVIEW in its .archon/.env, and that value wins over this Mac's; start exports the
-# resolved value to the Manager's shell as FACTORY_SPEC_REVIEW, ask when neither file
-# names it or the value either file names is neither ask, auto nor self.
+# Whether a Spec waits for review. Whether a Spec waits for the person's review before the planner
+# splits it into Beads: ask puts every Spec to the person, auto lets the planner write the Spec and
+# go straight on, and self approves a Spec in its own pane, asking only when it wants the person's
+# judgment. A project chooses for itself with SPEC_REVIEW in its .archon/.env, and that value wins
+# over this Mac's. It takes ask, auto, self.
 SPEC_REVIEW=ask
 
-# The branches no landing may move, per repo: entries of <repo>:<branch>,<branch>, or a
-# bare <repo> for a repo with no protected branch, separated by spaces. Default: none, so
-# a pull request merges where the Human merged it. bin/land refuses one before any git
-# command moves it. Under the squash landing this list is also the only set of repos a
-# landing reaches: name every repo a Run may land on, such as
-# PROTECTED_TARGETS="myrepo:main,develop otherrepo". `factory new` adds a local project
-# here so its squash landing reaches it. Hand-edited; no setup step writes it.
+# Branches no landing may move. The branches no landing may move, per repo: entries of
+# <repo>:<branch>,<branch>, or a bare <repo> for a repo with no protected branch, separated by
+# spaces. Under the squash landing this list is also the only set of repos a landing reaches. It
+# takes a space-separated list of words, or none.
 PROTECTED_TARGETS=
 
-# Where a Human gate's demo video is reached. DEMOS_URL is the base address videos are
-# reached at, so a gate's Ask carries <DEMOS_URL>/<run id>.mp4 and any screen that shows
-# text can play it; the video stays on this Mac. It is the address `tailscale serve`
-# publishes below, such as https://my-mac.tailnet.ts.net/demos, which only this Mac's
-# tailnet can reach. Unset or empty leaves the gate's message carrying the video's file
-# path, as it did before the key existed. Hand-edited; no setup
-# step writes it.
-# DEMOS_URL=https://my-mac.tailnet.ts.net/demos
-#
-# DEMOS_SERVE=tailscale has install serve the demo folder, ~/.local/share/factory/demos,
-# from a small local web server bound to 127.0.0.1 at a fixed port, started at login by the
-# launchd job factory.demos, and forward the /demos path of this Mac's Tailscale address to
-# it with `tailscale serve`, tailnet only, so the links above work with no other hand step.
-# The Mac App Store edition of Tailscale cannot serve a folder from disk, so the forwarding
-# is what publishes it; the server answers Range requests, which Safari on iPhone needs
-# before it plays an mp4. Without this key install starts no server and publishes nothing to
-# the tailnet. Hand-edited; no setup step writes it.
-# DEMOS_SERVE=tailscale
-#
-# The person's Tailscale login and this Mac's own Tailscale name, recorded by install when
-# it forwards the hub page to the tailnet as above: install reads both from
-# `tailscale status --json` and writes these two lines, replacing any an earlier install
-# recorded. The hub page's server accepts an answer sent over Tailscale only at this Mac's
-# name, only when the identity Tailscale passes with the request is this login, and only
-# carrying the key the page itself carries, as every answer must; on the Mac alone the
-# loopback address at the hub port is the name that counts. No lines here when
-# Tailscale cannot say who owns this Mac, and then no answer is taken over Tailscale.
-# HUB_TAILSCALE_LOGIN='you@example.com'
-# HUB_TAILSCALE_NAME='your-mac.your-tailnet.ts.net'
-#
-# Where Archon's home and the Workflow library live on this Mac. Default: the Factory's
-# own folders below. The library holds the core group factory/ that install writes, and
-# the person's own groups beside it. A Mac whose Profile chooses otherwise gives its own
-# paths, such as beside its worktrees. A Mac with no library yet gets a new one of its
-# own, unless LIBRARY_REPO below names a repo to clone. Hand-edited; no setup step
-# writes it.
+# --- Pages and demos ---
+
+# Where demo videos are reached. Where a Human gate's demo video is reached: the base address
+# `tailscale serve` publishes, so a gate's Ask carries <DEMOS_URL>/<run id>.mp4 and any screen that
+# shows text can play it, while the video stays on this Mac. It takes an address with no spaces, or
+# none.
+#DEMOS_URL=
+
+# Whether install serves demo videos. Whether install serves the demo folder from a small local web
+# server at login and forwards it on this Mac's Tailscale address, so demo links work from a phone.
+# Without it, install starts no server and publishes nothing to the tailnet. It takes tailscale or
+# none.
+#DEMOS_SERVE=
+
+# Who may answer on the status page. The person's Tailscale login, recorded by install from
+# Tailscale itself whenever it forwards the status page to the tailnet, so install records it again
+# at its next run and a hand change here does not stand. The status page's server accepts an answer
+# sent over Tailscale only carrying this login. It takes an address with no spaces, or none.
+#HUB_TAILSCALE_LOGIN=
+
+# This Mac's name on the tailnet. This Mac's own Tailscale name, recorded by install from Tailscale
+# itself likewise and recorded again at its next run. The status page's server accepts an answer
+# sent over Tailscale only at this name; on the Mac alone the loopback address counts. It takes an
+# address with no spaces, or none.
+#HUB_TAILSCALE_NAME=
+
+# --- Folders ---
+
+# Archon's home folder. Where Archon's home lives on this Mac. install and the archon wrapper read
+# it from the Profile, so a new folder takes effect at the next install. It takes a folder or file
+# path on one line.
 ARCHON_HOME=$HOME/.local/share/factory/archon
+
+# Workflow library folder. Where the Workflow library lives: the folder holding the core factory/
+# group install writes, and the person's own groups beside it. Managers already open keep the old
+# library until they next start. It takes a folder or file path on one line.
 LIBRARY=$HOME/.local/share/factory/archon/workflows
 
-# The repo to clone as the Workflow library when this Mac has none. Default: none, so a
-# fresh install makes the library as the person's own new git repo with a first commit and
-# no remote; pushing it somewhere is the person's choice later. A person who keeps their
-# library in a repo of their own and sets up a second Mac names that repo here, and
-# install clones it as the library instead. A library that already exists is never touched
-# either way. Hand-edited; no setup step writes it.
-# LIBRARY_REPO=git@github.com:you/workflows.git
+# Repo to clone as the Workflow library. The repo to clone as the Workflow library when this Mac has
+# none. With none, install makes the library as the person's own new git repo with a first commit
+# and no remote; a library that already exists is never touched either way. It takes an address with
+# no spaces, or none.
+#LIBRARY_REPO=

@@ -1,35 +1,25 @@
 ---
 name: grilling
-description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you and the Human share one understanding of it, sharpening the project's words along the way. Use before writing a Spec with to-spec, when an Epic Owner receives an Idea routed to its Epic or a Project Manager receives one for an Epic with no Owner, or when asked to grill an Idea, a plan or a design, or to stress-test one.
+description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you share one understanding of it, sharpening the project's words along the way. Use before writing a Spec with to-spec, when an Epic Owner receives an Idea, or when asked to grill or stress-test an Idea, a plan or a design.
 license: MIT. Adapted from Matt Pocock's grilling and grill-with-docs skills, copyright 2026 Matt Pocock; full text in LICENSE.txt beside this file.
 ---
 
-Run this skill when an Idea arrives; the planner runs it for every new Epic — an Epic Owner for a new Epic, a Project Manager only for an Epic opened before Owners existed, which has no Owner. Interview the Human until you both share one understanding of the Idea; the `to-spec` skill then writes that understanding down as a Spec.
+Interview the Human until you both share one understanding of the Idea. The `to-spec` skill then writes it down. Grilling needs a strong model: never hand a round, or the judging of what the Human would notice, to a Scout, a Run or an Epic Manager.
 
-The Human is the person who owns the project and decides what matters. An Idea is a few plain sentences from the Human about what the project should do. A Spec is the written version of an Idea, stored as the description of an Epic in the project's Beads (`bd`). A Project Manager is the Factory's agent that leads one project. An Epic Owner is the agent that leads one Epic's planning under it, and a Project Manager plans an Epic itself only when that Epic has no Owner.
+Use the `domain-modeling` skill throughout, because the Spec is written in the project's own words. Say at once when a word conflicts with the project's `GLOSSARY.md`, propose a precise word for a vague one, and write each word there as soon as it is settled.
 
-## The project's words
+## Rounds
 
-Use the `domain-modeling` skill for the whole interview, because the Spec is written in the project's own words and they must be settled first. In short: when the Human uses a word that conflicts with the project's `GLOSSARY.md`, say so at once; when a word is vague, propose a precise one; test what words mean with concrete scenarios at the edges; check what the Human says against the code; write each settled word into `GLOSSARY.md` as soon as it is settled; offer an ADR only for a decision that is hard to reverse, surprising without context and the result of a real trade-off.
+Every decision branches into the decisions that hang off it. Ask, in one round, every question whose prerequisites are settled; one that depends on another still open belongs to a later round. Then wait. Each round of answers settles some decisions and opens others, so work out the next round afresh.
 
-## The design tree
-
-Map the Idea as a design tree: every decision branches into the decisions that hang off it. The frontier is every decision whose prerequisites are settled, so it holds the questions you can ask now without guessing at answers you have not heard yet.
-
-Work the tree in rounds. Ask the whole frontier in one round: number each question and give your recommended answer. Then wait for the Human's answers. A question whose answer depends on another question still open in the same round belongs to a later round. Each round of answers settles decisions and opens new ones, so recompute the frontier and ask the next round.
-
-Number the questions across the whole interview, never starting again at Q1: if Round 1 asked Q1 to Q3, Round 2 starts at Q4. Head each round with its number. A question that follows up an earlier one repeats, in plain text, that earlier question and the Human's answer to it before asking the new one. The Human may read the round hours later on a phone, where a bare "following up Q1" means nothing, so only the repeated words are sure to arrive.
-
-Put everything a question needs directly above that question, so the Human reads one question's context, answers it, and moves on to the next. Never gather the context into sections ahead of the questions: the Human starts answering what comes first, then finds the questions further down asking the same things and answers them with "see above" (the Human, 2026-11-18). A question's context is the facts you found for it, your reply to anything the Human said or asked about it, a draft to react to, and, for a follow-up, the repeated earlier question and answer. A fact that two questions rest on goes above the first, and the second repeats it in a sentence.
-
-Format a round like this:
+Lay a round out exactly so, because the status page reads it:
 
 ```
 **Round 2**
 
 ❓ **Q4** - **<question title>**
 
-<what the Human needs to answer it: the facts you found, your reply to what the Human said>
+<what the Human needs to answer it: the facts you found, your reply to what he said>
 
 <the question, with the choices if there are any>
 
@@ -39,33 +29,50 @@ Format a round like this:
 
 ❓ **Q5** - **<question title>**
 
-In Q2 I asked <the earlier question>, and you answered <the Human's answer>. <what you have found since>
+In Q2 I asked <the earlier question>, and you answered <the answer>. <what you have found since>
 
 <the follow-up question>
 
 ➡️ <your recommended answer>
 ```
 
-Word each question so "yes" accepts your recommended answer. The Human may answer a whole round with one "yes", or question by question ("Q5: no, …"). A question the Human skips stays open for the next round and keeps its number.
+- Number the questions across the whole interview: when Round 1 asked Q1 to Q3, Round 2 starts at Q4.
+- Put all a question needs directly above it, never in a section ahead of the questions: he answers what comes first and then finds the questions asking the same again (2026-11-18). A fact two questions rest on goes above the first, and the second repeats it in a sentence.
+- A follow-up repeats the earlier question and his answer, because he may read it hours later on a phone where "following up Q1" means nothing.
+- "Yes" accepts your recommended answer, for one question or for the round. A question he skips stays open and keeps its number.
+- A few short lines a question, in plain words, with choices as a short list and no tables.
 
-The Human often reads rounds on a phone, so keep each question and its context to a few short lines in plain words, with choices as a short list and no tables.
+## What to ask
+
+**Ask only what he would notice.** For each choice, name what he gets, waits for, pays, risks or must do himself. When no side has any of these, the question is yours: decide it, for the widest compatibility, the least delay and the lowest cost, and record it.
+
+**State each choice as its consequence**, in the question itself and in the same way for every choice, waiting and doing nothing included: what waits, what carries on, what could break. Never invent a number; where you know none, say it in words. A choice named by its mechanism, or by a gain inside the code such as a tidier list, gives him nothing to weigh.
+
+**One decision in a question.** When to start and how something is handled are two.
+
+**No word he has not met.** Leave out Bead ids, file and code names and words like Notice or landing, or say in the same sentence what the thing does for him.
+
+- Yours to decide: "Should every squash landing push be guarded, naming the commit the branch must still be on?" Nothing he would notice changes.
+- Asked badly: "Should this wait for fac-as77.31 to land and build on it, with Notices handled as they are?" A bare id, unknown words, two decisions, and nothing about what waiting costs.
+- Asked well: "A fix that stops a message to the other Mac from getting lost is not finished yet. Wait for it (the easy handoff comes later, and until then you type into the other Mac's pane as today), or start now (the easy handoff comes sooner, but a message sent while the other Mac is busy can be lost)?" ➡️ Wait: a lost handoff costs more than the wait.
+
+Before you send a round, read each question as he will, hours later on a phone. Could he answer it from the question alone? If not, rewrite it, or decide it yourself.
+
+**Record what you decided without asking**, so that he can overturn it. One comment a round on the Epic, and the Spec lists the same decisions:
+
+```bash
+bd comments add <epic id> "Decided without asking, Round 1:
+- <the question>: <the choice>, because <the reason>."
+```
+
+## Facts are yours to find
+
+Never ask what you could look up: read the code, the Beads or the docs, or run a command. For long reading send a Scout with the `subagent` tool when you need the answer first, or start `archon workflow run factory-research --detach "$FACTORY_PM_AGENT · <the question>"` when only later questions depend on it, and ask the rest meanwhile.
 
 ## Reaching the Human
 
-Each round needs a Bead to live on, so settle first which Epic the rounds go on. An Epic Owner grills on its own Epic, and any caller handed an Epic grills on that Epic and opens no other: that Epic already exists, with its short name. Only when no Epic was handed over, as when a Project Manager plans an Epic with no Owner, open the Idea's Epic before the first round. Find the project's root Bead first: the Epic labelled `project-root` with no parent. From `bd list --all --label project-root --json`, take the labelled Epic that has no `parent`: a Bead made under the root by hand can inherit the root's label, and it is not the root. Then open the Epic under the project's root Bead: `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Idea in a few words>"`. Give that Epic its short name at once with `bd update <epic id> --set-metadata short_name="..."`: two to four words in the project's own words, naming what the Epic is about rather than restating its title, since an Epic Manager's tab shows that short name and nothing else. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change. The `to-spec` skill writes the Spec into the Epic the rounds went on once the interview ends.
-
-Put each round to the Human as an Ask on that Epic: `factory ask <epic id> grilling "<the round>"`, which records the round on the Epic. Show the round in full in this pane: the pane is how the Human sees it, from the Mac or from the phone through Heeler. Frame the round so one word answers it, as "yes" accepts every recommendation or "Q20: no, ..." answers question by question, because the Human often reads it hours later on a phone. When the answer comes, record it with `factory answer <epic id> "<the Human's answer>"` before you settle the round, and once you have acted on it mark it acted on with `factory acted <epic id>`; the next round is a new Ask on the same Epic.
-
-## Facts are yours, decisions are the Human's
-
-Finding facts is your job, never the Human's; do not ask the Human anything you could look up. When a frontier question needs a fact, look it up yourself: read the code, the Beads or the docs, or run a command. For a fact that needs long reading (how the Idea fits a large codebase, what a library does), hand the reading off so your own context stays on the interview. When you need the answer before you can go on, send a sub-agent (in pi, the `subagent` tool with the `scout` agent), which waits and hands back a short answer and the path of its findings file. When the answer can wait, start a research Workflow in the background with `archon workflow run factory-research --detach "<the question>"`, pushing the branch first, because a Run starts from the branch as GitHub has it; the wrapper adds `--base` on a worktree Mac; its Notice arrives in this conversation with a short answer and the path of its findings file; do not wait on it: only the questions that depend on its answer wait; ask the rest of the frontier now. At the Mac's building cap (the Profile's `MAX_RUNS`, four when it names none) that call instead returns at once saying the research Run is queued and its detached holder, under a slot lock, starts it by itself when a slot frees, leaving a Notice in this pane naming the Run id once it does, so a queued line still means started-and-waiting: do not re-issue it and do not wait on it. The line names the holder's log, which the holder removes once Archon accepted the call, even when the Run later fails, and keeps only when Archon refused it, a later refusal leaving a Notice in the starting pane that names it and that log (fac-as77.105.1). Either way, read the findings file only as far as you need.
-
-The decisions are the Human's. Put each one to the Human and wait for the answer.
+Put each round in with `factory ask <epic id> grilling "<the round>"` and show it in full in this pane. Record his answer with `factory answer <epic id> "<his words>"` before you settle the round, and `factory acted <epic id>` once you have. The next round is a new Ask.
 
 ## When it ends
 
-The interview is done when the frontier is empty: every branch of the tree visited, nothing silently assumed. Do not act on it until the Human confirms you share one understanding.
-
-If the tree shows that the Idea is too big for one Spec, say so and use the `wayfinder` skill instead of writing one Spec; an Epic Owner's own Epic then becomes the Map.
-
-Then commit any changes to `GLOSSARY.md` and the ADRs, and write the Spec with the `to-spec` skill.
+It ends when nothing is left to ask and nothing was silently assumed, and he confirms that you share one understanding. When the Idea turns out too big for one Spec, say so and use the `wayfinder` skill. Otherwise commit what changed in `GLOSSARY.md` and the ADRs, and write the Spec with `to-spec`.

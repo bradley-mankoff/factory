@@ -17,8 +17,6 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, piCalls, squashProfile } from "./fixtures/install-mac.ts";
 
-const repoRoot = join(import.meta.dirname, "..");
-
 /** The Run pi folder, which every Run node reads. */
 const runPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pi-agent");
 
@@ -78,7 +76,7 @@ const geminiBridge = "npm:@estebanforge/pi-antigravity-bridge@1.23.12";
  * search the agents research with, pinned to one version so pi update --extensions cannot
  * move it (fac-691, fac-as77.98). The Gemini bridge joins them only where agy is. */
 const neededManagerPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.2",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -115,7 +113,7 @@ const hasExtension = (home: string, name: string): boolean =>
 /** The packages every Run loads, in the order pi records it (fac-qpv.8.1), with the web
  * search a research or task node searches with (fac-691). */
 const neededRunPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.2",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -197,7 +195,7 @@ void test("a Mac whose Factory pi folders hold the old npm bridge installs the f
 
 		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
 			assert.ok(
-				commandsFor(log, folder).includes("install git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.2"),
+				commandsFor(log, folder).includes("install git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3"),
 				`${folder} installs the fork in its own git folder`,
 			);
 			assert.equal(
@@ -206,7 +204,7 @@ void test("a Mac whose Factory pi folders hold the old npm bridge installs the f
 				`${folder} keeps no npm copy of the bridge`,
 			);
 			assert.ok(
-				settings(folder).packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.2"),
+				settings(folder).packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3"),
 				`${folder} loads the fork`,
 			);
 		}
@@ -298,7 +296,7 @@ void test("a personal extension in the person's pi folder is not in the folder a
 
 		assert.deepEqual(
 			readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
-			["activity.ts", "ask-reminder.ts", "blocked-mark.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "out-of-work.ts", "pane-name.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent", "tool-less-ember.ts", "tool-result-cap.ts"],
+			["ask-reminder.ts", "blocked-mark.ts", "factory-manager.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "out-of-work.ts", "record.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent", "tool-less-ember.ts", "tool-result-cap.ts"],
 			"only the extensions install puts there load for a Manager",
 		);
 	} finally {
@@ -306,14 +304,14 @@ void test("a personal extension in the person's pi folder is not in the folder a
 	}
 });
 
-void test("the Manager folder holds the eleven extensions that make a Manager a Manager", () => {
+void test("the Manager folder holds the extensions that make a Manager a Manager", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		for (const name of ["status-check", "blocked-mark", "notices", "pane-name", "activity", "scout-lookups", "out-of-work", "model-roles", "ask-reminder", "tool-result-cap", "tool-less-ember"]) {
+		for (const name of ["status-check", "blocked-mark", "notices", "factory-manager", "record", "scout-lookups", "out-of-work", "model-roles", "ask-reminder", "tool-result-cap", "tool-less-ember"]) {
 			const link = join(managerPiFolder(mac.home), "extensions", `${name}.ts`);
 			assert.equal(
 				readlinkSync(link),
@@ -332,7 +330,7 @@ void test("the Manager folder holds the eleven extensions that make a Manager a 
 	}
 });
 
-void test("the Manager folder holds the worktree-check prompt template beside the check's text", () => {
+void test("the Manager folder holds the prompts a person types", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -343,26 +341,6 @@ void test("the Manager folder holds the worktree-check prompt template beside th
 			readlinkSync(join(managerPiFolder(mac.home), "prompts", "worktree-check.md")),
 			join(mac.home, ".local", "share", "factory", "project-manager", "worktree-check.md"),
 			"/worktree-check is linked from the installed project-manager folder into the prompts pi loads",
-		);
-		const template = readFileSync(join(managerPiFolder(mac.home), "prompts", "worktree-check.md"), "utf8");
-		assert.match(template, /bin\/worktrees/, "the template runs the worktree report");
-		assert.match(template, /approv/i, "the template asks for approval before removing anything");
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-});
-
-void test("the Manager folder holds the chains prompt template beside the check's text", () => {
-	const mac = makeMac({ profile: squashProfile });
-
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		assert.equal(
-			readlinkSync(join(managerPiFolder(mac.home), "prompts", "chains.md")),
-			join(mac.home, ".local", "share", "factory", "project-manager", "chains.md"),
-			"/chains is linked from the installed project-manager folder into the prompts pi loads",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -587,7 +565,7 @@ void test("dropping a path from PM_EXTENSIONS removes that link and no other", (
 		assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
 		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), kept, "the kept extension stays linked");
 
-		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "pane-name.ts", "activity.ts", "scout-lookups.ts", "out-of-work.ts", "model-roles.ts", "ask-reminder.ts", "tool-result-cap.ts", "tool-less-ember.ts", "subagent"]) {
+		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "factory-manager.ts", "record.ts", "scout-lookups.ts", "out-of-work.ts", "model-roles.ts", "ask-reminder.ts", "tool-result-cap.ts", "tool-less-ember.ts", "subagent"]) {
 			assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
 		}
 	} finally {
@@ -888,65 +866,20 @@ void test("the Manager folder's subagent extension is a link to pi's own copy, s
 	}
 });
 
-void test("install puts the session activity recorder in the Run pi folder, a real file rather than a link", () => {
-	// A Run node appends its Workflow, Bead, model, outcome and cost to the local store
-	// (fac-0r6.5), so every Run node loads the recorder. A real file, so install replaces it
-	// on every run and no Profile entry is needed to keep it.
+void test("an agent in a Run loads the extensions the Factory wrote for Runs, and one an older install left is taken away", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(mac.install().status, 0);
+		const extensions = join(runPiFolder(mac.home), "extensions");
+		const shipped = join(mac.home, ".local", "share", "factory", "project-manager");
+		writeFileSync(join(extensions, "activity.ts"), "// what an older install put here\n");
+		symlinkSync(join(shipped, "renamed-since.ts"), join(extensions, "renamed-since.ts"));
 
-		const installed = join(runPiFolder(mac.home), "extensions", "activity.ts");
-		assert.equal(
-			readFileSync(installed, "utf8"),
-			readFileSync(join(repoRoot, "project-manager", "activity.ts"), "utf8"),
-			"the Run pi folder holds the recorder this repo ships",
-		);
-		assert.equal(lstatSync(installed).isSymbolicLink(), false, "the recorder is install's own file, not a Profile's link");
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-});
+		assert.equal(mac.install().status, 0);
+		assert.deepEqual(readdirSync(extensions).sort(), ["flow-check-heartbeat.ts", "record.ts", "tool-less-ember.ts", "tool-result-cap.ts"]);
 
-void test("install puts the Flow-check heartbeat in the Run pi folder, a real file rather than a link", () => {
-	// While a checked node's Flow checks run at settle, the heartbeat reports them as
-	// activity so Archon's idle watchdog does not kill a finished agent (fac-as77.95), so
-	// every Run node loads it. A real file like the recorder above, so install replaces it
-	// on every run and it is not a Manager extension: the Manager folder's list below has
-	// no heartbeat, because a Manager's session never runs Flow checks.
-	const mac = makeMac({ profile: squashProfile });
-
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		const installed = join(runPiFolder(mac.home), "extensions", "flow-check-heartbeat.ts");
-		assert.equal(
-			readFileSync(installed, "utf8"),
-			readFileSync(join(repoRoot, "project-manager", "flow-check-heartbeat.ts"), "utf8"),
-			"the Run pi folder holds the heartbeat this repo ships",
-		);
-		assert.equal(lstatSync(installed).isSymbolicLink(), false, "the heartbeat is install's own file, not a Profile's link");
-		assert.equal(existsSync(join(managerPiFolder(mac.home), "extensions", "flow-check-heartbeat.ts")), false, "the Manager folder has no heartbeat");
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-});
-
-void test("install links the activity command where a session's PATH finds it", () => {
-	// The recorder appends by running `activity`, so install puts it beside factory in
-	// ~/.local/bin (fac-0r6.5).
-	const mac = makeMac({ profile: squashProfile });
-
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		const link = join(mac.home, ".local", "bin", "activity");
-		assert.equal(readlinkSync(link), join(mac.home, ".local", "share", "factory", "bin", "activity"), "activity is on PATH");
-		assert.equal(existsSync(join(mac.home, ".local", "share", "factory", "bin", "activity")), true, "the command install copies is there");
+		for (const name of readdirSync(extensions)) {assert.equal(readlinkSync(join(extensions, name)), join(shipped, name));}
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
