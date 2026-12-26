@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised } from './fixtures/factory-home.ts';
+import { factoryHome, loopStep, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
 
-type Listed = { runs: Array<Record<"id" | "status" | "project" | "step" | "bead" | "pane", string>>; waiting: Array<{ bead: string }> };
+type Listed = { runs: Array<{ id: string; status: string; project: string; step: string; round: number; steps: Array<string>; bead: string; pane: string }>; waiting: Array<{ bead: string }> };
 
 const listed = (mac: Home): Listed => promised<Listed>(mac.run("factory", ["runs", "--json"]).stdout);
 
@@ -29,6 +29,37 @@ void test("each Run going is named with its project, step, Bead and the Manager 
 		["r2", "paused", "app", "", "app-1.3", "em-app-app-1"],
 		["r3", "pending", "app", "", "", "pm-app"],
 	]);
+});
+
+/** A build Run as Archon lists it while on the work step inside its loop. */
+const onWorkInLoop = (id: string, bead: string, root: string, nodes: Array<ReturnType<typeof loopStep>>) => ({
+	id, status: "running", workflow_name: "factory-build", user_message: `em-app-app-1 · ${bead}`, codebase_name: "person/app", active_nodes: ["rounds", "rounds.work"], nodes,
+	metadata: { terminal_graph: { node_ids: ["bead", "prompts", "rounds", "standards", "land"] }, workflow_source: { root }, dispatch: { source: "global", pack: "factory", pack_workflow: "factory-build" } },
+});
+
+void test("a Run inside a loop names the step inside it, not the loop, and says the round when it is past the first", () => {
+	const mac = factoryHome();
+	mac.project("app");
+	const root = mac.capturedWorkflow();
+	mac.runs([
+		onWorkInLoop("loop1", "app-1.2", root, [loopStep("work", 1, "running")]),
+		onWorkInLoop("loop2", "app-1.3", root, [loopStep("work", 2, "running"), loopStep("spec", 1)]),
+	]);
+
+	const { runs } = listed(mac);
+
+	const every = ["bead", "prompts", "work", "git-config", "checks", "work-finished", "spec", "verdict", "standards", "land"];
+	assert.deepEqual(runs.map((run) => [run.id, run.step, run.round, run.steps]), [["loop1", "work", 1, every], ["loop2", "work", 2, every]]);
+	assert.match(mac.run("factory", ["runs"]).stdout, /factory-build {2}work, round 2 {2}app-1\.3/);
+	assert.doesNotMatch(mac.run("factory", ["runs"]).stdout, /round 1/);
+});
+
+void test("a loop Run whose captured Workflow cannot be read lists the steps inside it that have started", () => {
+	const mac = factoryHome();
+	mac.project("app");
+	mac.runs([onWorkInLoop("loop1", "app-1.2", join(mac.home, "no-captured-source"), [loopStep("work", 1, "running")])]);
+
+	assert.deepEqual(listed(mac).runs.map((run) => run.steps), [["bead", "prompts", "work", "standards", "land"]]);
 });
 
 void test("starts that wait are listed best first, and one whose holder has gone is not", () => {

@@ -10,6 +10,13 @@ each Run's project from the Run itself: in a folder Archon has not registered it
 project's Runs, so the folder asked from decides nothing. A Run whose project is on no list
 of this Mac's keeps the name Archon records for it.
 
+Inside a loop Archon names the group as one step, so the steps in it are read from the
+Workflow file Archon captured for the Run: every one is listed from the first moment of the
+first round, and where that file cannot be read, those that have started. The round and the
+step's start come with each node's state, which `--verbose` adds to `going()`'s own answer, so
+Archon is not asked again for each Run. `recent()` asks without it: sixty Runs came to 6.3 MB
+with it, and the watchdog asks every two minutes for only the step each names.
+
 A read Archon could not answer is None and never an empty list, so nothing takes "Archon is
 down" for "nothing is building".
 
@@ -17,8 +24,10 @@ down" for "nothing is building".
                           then the starts waiting for a slot, and why none may take one now
     factory runs --json   {"runs": [...], "waiting": [...], "held_back": "<why>" or ""}
 """
+import functools
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -50,6 +59,10 @@ class Run:
     bead: str = ""
     steps: list = field(default_factory=list)
     step: str = ""
+    # 1 too in a Run with no loop. Only `going()` reads past 1, and only it reads the start
+    # below, which is the current step's in this round.
+    round: int = 1
+    step_started_at: str = ""
     started_at: str = ""
     ended_at: str = ""
     last_activity_at: str = ""
@@ -139,12 +152,92 @@ def _project_of(row, by_folder, names):
     return codebase
 
 
+def step_name(node_id):
+    """A node's name as a Run's steps carry it: without the loop group it is inside."""
+    return node_id.rsplit(".", 1)[-1]
+
+
+def _loops_in(text):
+    """{loop group: [its steps in order]}, read from a Workflow file by indentation, as
+    `bin/node-prompts` reads its ids: the system Python on a Mac has no YAML module."""
+    loops, step, loop_indent = {}, "", None
+    for line in text.splitlines():
+        words = line.strip()
+        if not words or words.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if loop_indent is not None and indent <= loop_indent:
+            loop_indent = None
+        named = re.match(r"-\s+id:\s*([^\s#]+)", words)
+        if named and loop_indent is not None:
+            loops.setdefault(step, []).append(named[1].strip("\"'"))
+        elif named:
+            step = named[1].strip("\"'")
+        elif re.match(r"loop_group:\s*(#.*)?$", words):
+            loop_indent = indent
+    return loops
+
+
+# Archon's captured copy of a Workflow never changes, so each is read once.
+@functools.cache
+def _loops_at(path):
+    try:
+        with open(path, encoding="utf8") as handle:
+            return _loops_in(handle.read())
+    except OSError:
+        return {}
+
+
+def _captured_loops(metadata):
+    """The loops of the Workflow Archon captured for a Run, or {} where it cannot be read."""
+    source = metadata.get("workflow_source") if isinstance(metadata.get("workflow_source"), dict) else {}
+    dispatch = metadata.get("dispatch") if isinstance(metadata.get("dispatch"), dict) else {}
+    named = (source.get("root"), dispatch.get("source"), dispatch.get("pack"), dispatch.get("pack_workflow"))
+    if not all(isinstance(each, str) and each for each in named):
+        return {}
+    root, origin, pack, workflow = named
+    return _loops_at(os.path.join(root, origin, "workflows", pack, workflow, f"{workflow}.yaml"))
+
+
+def _steps_of(graph_ids, nodes, loops):
+    """A Run's steps, each loop group opened into the steps the captured Workflow names, or
+    where it names none, into those Archon has started."""
+    started = {}
+    for node_id in nodes:
+        group, inside, step = node_id.partition(".")
+        if inside:
+            started.setdefault(group, []).append(step)
+    return [step for name in graph_ids for step in loops.get(name) or started.get(name) or [name]]
+
+
+def _step_now(active, nodes):
+    """The step a Run is on, its round, and when it started in that round."""
+    if not active:
+        return "", 1, ""
+    # Inside a loop Archon lists the group and then the step, `<group>.<step>`. Of steps
+    # that run side by side outside one, the first stands.
+    node_id = active[-1] if "." in active[-1] else active[0]
+    execution = nodes.get(node_id, {}).get("execution")
+    invocation = execution.get("invocation") if isinstance(execution, dict) else None
+    invocation = invocation if isinstance(invocation, dict) else {}
+    group = node_id.split(".", 1)[0]
+    round_number = next((entry.get("iteration") for entry in invocation.get("loopPath") or [] if isinstance(entry, dict) and entry.get("groupId") == group), None)
+    return step_name(node_id), round_number or 1, str(invocation.get("startedAt") or "")
+
+
+def step_label(run):
+    """How a Run's step is read: the step itself, and its round when past the first, such as "work, round 2"."""
+    return f"{run.step}, round {run.round}" if run.step and run.round > 1 else run.step
+
+
 def _run(row, by_folder, names):
     pane, bead = pane_and_bead(str(row.get("user_message") or ""))
     metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     graph = metadata.get("terminal_graph") if isinstance(metadata.get("terminal_graph"), dict) else {}
-    steps = [step for step in graph.get("node_ids") or [] if isinstance(step, str)]
+    graph_ids = [step for step in graph.get("node_ids") or [] if isinstance(step, str)]
     active = [step for step in row.get("active_nodes") or [] if isinstance(step, str)]
+    nodes = {node["nodeId"]: node for node in row.get("nodes") or [] if isinstance(node, dict) and isinstance(node.get("nodeId"), str)}
+    step, round_number, step_started = _step_now(active, nodes)
     return Run(
         id=str(row["id"]),
         status=str(row.get("status") or ""),
@@ -152,8 +245,10 @@ def _run(row, by_folder, names):
         project=_project_of(row, by_folder, names),
         pane=pane,
         bead=bead,
-        steps=steps,
-        step=active[0] if active else "",
+        steps=_steps_of(graph_ids, nodes, _captured_loops(metadata)),
+        step=step,
+        round=round_number,
+        step_started_at=step_started,
         started_at=str(row.get("started_at") or ""),
         ended_at=str(row.get("completed_at") or ""),
         last_activity_at=str(row.get("last_activity_at") or ""),
@@ -173,7 +268,7 @@ def going(limits=None):
     """Every Run running, paused or about to run on this Mac, or None when Archon cannot say."""
     found = []
     for status in GOING:
-        rows = _rows("--status", status, "--limit", str(GOING_LIMIT), limits=limits)
+        rows = _rows("--verbose", "--status", status, "--limit", str(GOING_LIMIT), limits=limits)
         if rows is None:
             return None
         found += [row for row in rows if row.get("status") == status]
@@ -280,7 +375,7 @@ def runs(argv):
         print(json.dumps({"read_at": time.time(), "runs": [asdict(one) for one in found], "waiting": queued, "held_back": why}, indent=2))
         return
     for one in found:
-        print(f"{one.status}  {one.project}  {one.workflow}  {one.step or '-'}  {one.bead or '-'}  {one.pane or '-'}  {one.id[:8]}")
+        print(f"{one.status}  {one.project}  {one.workflow}  {step_label(one) or '-'}  {one.bead or '-'}  {one.pane or '-'}  {one.id[:8]}")
     for place, entry in enumerate(queued, start=1):
         print(f"waiting {place}  {entry['what']}")
     if why:

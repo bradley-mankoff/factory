@@ -44,6 +44,12 @@ export type ArchonRun = {
 	/** What a paused Run waits on the person for, at a Human gate. */
 	question?: string;
 	active_nodes?: Array<string>;
+	/** The Workflow's graph as Archon keeps it with the Run: a loop group stands for its steps inside it,
+	 * and the folder Archon captured the Workflow source into, named with the dispatch that names
+	 * the source, pack and Workflow inside it. */
+	metadata?: { terminal_graph?: { node_ids: Array<string> }; workflow_source?: { root: string }; dispatch?: { source?: string; pack?: string; pack_workflow?: string } };
+	/** Each node's state, as `workflow runs --verbose` adds it: inside a loop, a step is `<group>.<step>` with its round in its loop path and its start on its invocation. */
+	nodes?: Array<{ nodeId: string; state?: string; execution?: { path?: string; invocation?: { loopPath?: Array<{ groupId: string; iteration: number }>; startedAt?: string } } }>;
 };
 
 export type Answer = { status: number | null; stdout: string; stderr: string };
@@ -57,6 +63,8 @@ export type Home = {
 	/** The Beads a project holds now. */
 	beads: (name: string) => Array<Bead>;
 	runs: (runs: Array<ArchonRun>) => void;
+	/** Captures this repo's build Workflow as Archon does for a Run, and returns the root a Run's metadata names. */
+	capturedWorkflow: () => string;
 	/** Gives a project an origin of its own beside it, holding the branches named, each with a file of its own. */
 	origin: (name: string, branches: Array<string>) => string;
 	/** What git answers in a folder. */
@@ -76,6 +84,9 @@ export type Home = {
 	/** The rows of one table of the Factory's record. */
 	record: (statement: string) => Array<Record<string, SQLOutputValue>>;
 };
+
+/** A step inside a loop as `workflow runs --verbose` lists it, in the round its loop path names. */
+export const loopStep = (id: string, iteration: number, state = "completed", startedAt?: string) => ({ nodeId: `rounds.${id}`, state, execution: { path: `rounds.${id}`, invocation: { loopPath: [{ groupId: "rounds", iteration }], startedAt } } });
 
 /** What a program prints as JSON, or is sent as it. */
 export type Json = string | number | boolean | null | ReadonlyArray<Json> | { readonly [name: string]: Json };
@@ -252,6 +263,14 @@ time.sleep(60)
 			return promised<{ args: Array<string>; env: Record<string, string>; folder: string }>(readFileSync(join(standIns, `pi-${label}.json`), "utf8"));
 		},
 		runs: (runs) => writeFileSync(join(standIns, "runs.json"), JSON.stringify(runs)),
+		capturedWorkflow: () => {
+			const root = join(home, "captured-source");
+			const folder = join(root, "global", "workflows", "factory", "factory-build");
+			mkdirSync(folder, { recursive: true });
+			copyFileSync(new URL("../../workflows/factory/factory-build/factory-build.yaml", import.meta.url), join(folder, "factory-build.yaml"));
+
+			return root;
+		},
 		log: (name) => (existsSync(join(standIns, `${name}.log`)) ? readFileSync(join(standIns, `${name}.log`), "utf8") : ""),
 		stand: (name, text) => writeFileSync(join(standIns, name), text),
 		profile: (text) => writeFileSync(join(config, "profile"), text),
