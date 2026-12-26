@@ -246,10 +246,10 @@ SETTINGS = [
     ),
     _entry(
         "GM_PEER", "The other Mac",
-        "The other Mac, for the two-computer GM link: its ssh host, or user@host over the ssh access this Mac already has. Each Mac's GM can then leave a line as a Notice for the other Mac's GM with `factory gm-send`.",
+        "The other Mac, for the two-computer GM link: its ssh host, or user@host over the ssh access this Mac already has. Each Mac's GM can then leave a line as a Notice for the other Mac's GM with `factory gm-send`; `factory live` reads the same setting to ask that Mac's version record over ssh.",
         "address", "", "Phone and peer", "at once",
         allows_none=True,
-        none_means="this Mac has no peer, so there is no GM link",
+        none_means="this Mac has no peer, so there is no GM link and `factory live` says nothing of another Mac",
     ),
     _entry(
         "SPEC_REVIEW", "Whether a Spec waits for review",

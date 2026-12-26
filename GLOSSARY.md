@@ -52,7 +52,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **News**: what happened across the projects, kept until somebody asks. Each reader has a bookmark.
 - **Status page**: the web page that shows what is going and what waits on the Human, and takes his answers.
 - **Watchdog**: the script that looks every two minutes for a Manager or a Run that stopped with work left.
-- **Peer Mac**: the other Mac this one's GM can send a line to (`GM_PEER`).
+- **Peer Mac**: the other Mac named by `GM_PEER`: this one's GM can send its GM a line, and `factory live` reads its Factory version record.
 - **Factory core**: what every Mac installs from this repo.
 
 ## Models

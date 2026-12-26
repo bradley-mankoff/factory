@@ -32,7 +32,7 @@ VERBS = {
     "settings": ("settings_command", "settings", "[--json] [<key> [<value>|--default|--here]]", "show or change this Mac's settings"),
     "spaces": ("spaces", "spaces", "[--close]", "which herdr spaces nobody uses"),
     "land": ("landing", "land", "<epic id> [--onto <branch>] | --promote", "land an Epic, or move develop onto main"),
-    "live": ("live", "live", "[--json] [<bead or epic id>]", "how far landed work has travelled on this Mac"),
+    "live": ("live", "live", "[--json] [<bead or epic id>]", "how far landed work has travelled on this Mac and the other Mac"),
     "new": ("making", "new", "<name>", "make a project"),
     "develop": ("making", "develop", "[<name>]", "give a project its develop branch"),
     "publish": ("making", "publish", "[<name>]", "move a project made on this Mac to GitHub"),

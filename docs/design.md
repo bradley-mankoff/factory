@@ -4,7 +4,7 @@ The Factory turns an Idea, a few plain sentences about what a project should do,
 
 This page is the map: which part owns what, and the rules the parts follow. How one part works is written at the top of the program that does it, and why a choice was made is in `docs/adr/`. Words are in `GLOSSARY.md`.
 
-It is made for one person on one computer. A second Mac can send its GM a line (`GM_PEER`), and shares nothing else.
+It is made for one person on one computer. A second Mac named by `GM_PEER` can send its GM a line, and `factory live` reads its Factory version record over ssh; the two Macs otherwise share nothing.
 
 ## Who decides what
 
@@ -41,7 +41,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | This Mac's choices | the Profile | `factory settings` |
 | Which models a role runs on | the Chains file | `/chains`, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
-| How far landed work has travelled on this Mac | landing commits, tags and `version.json` | `factory live` |
+| How far landed work has travelled | landing commits, tags, this Mac's `version.json`, the other Mac's over ssh and its last known record | `factory live` |
 
 The questions are answered in `bin/factory_core/`, one module for each. The `factory` command, the status page, the watchdog and the launchers import them. Every verb with `--json` is a promise to programs outside this repo, the menu bar app among them.
 

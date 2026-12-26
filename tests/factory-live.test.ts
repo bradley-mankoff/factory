@@ -1,16 +1,18 @@
 /**
- * `factory live` (fac-as77.159.1): how far a landed Epic or Bead has travelled on this Mac.
+ * `factory live` (fac-as77.159.1, fac-as77.159.2): how far a landed Epic or Bead has
+ * travelled on this Mac, and for the Factory's own work on the other Mac GM_PEER names.
  * The seam is the factory command, run in scratch repos with a bare origin, a develop and a
  * main branch and tags, against a temporary HOME holding the version record this Mac has
- * installed. The Epic is found at each stop of its journey: only on its Epic's branch, on
- * develop, on main, in a release newer than the one installed, and installed. `--json` gives
- * the same facts one by one. Most cases need no Beads database, because a landing is found
- * by the title its commit gives it; the ones that follow a Bead to its Epic keep a real bd.
- * Nothing here looks inside bin/factory.
+ * installed, and a stand-in ssh for the other Mac holding its own version record. The Epic
+ * is found at each stop of its journey: only on its Epic's branch, on develop, on main, in a
+ * release newer than the one installed, and installed. `--json` gives the same facts one by
+ * one. Most cases need no Beads database, because a landing is found by the title its commit
+ * gives it; the ones that follow a Bead to its Epic keep a real bd. Nothing here looks inside
+ * bin/factory.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -75,14 +77,21 @@ const commit = (repoFolder: string, branch: string, message: string, options: { 
 
 type Harness = {
 	home: string;
+	peerBin: string;
+	setPeer: (peer: string) => void;
+	setPeerVersion: (version: string) => void;
+	answeringPeerSsh: () => string;
+	sleepingPeerSsh: () => string;
+	refusingPeerSsh: () => string;
+	nonTextPeerSsh: () => string;
 	setVersion: (version: string) => void;
 	repo: (name: string, options?: { beads?: boolean }) => string;
 	epic: (repo: string, branch: string) => string;
 	child: (repo: string, epic: string) => string;
 	bead: (repo: string) => string;
 	run: (cwd: string, args: Array<string>, env?: Record<string, string>) => Result;
-	liveJson: (cwd: string, id: string) => Record<string, JsonValue>;
-	listJson: (cwd: string) => Record<string, JsonValue>;
+	liveJson: (cwd: string, id: string, env?: Record<string, string>) => Record<string, JsonValue>;
+	listJson: (cwd: string, env?: Record<string, string>) => Record<string, JsonValue>;
 	setProjects: (repos: Array<string>) => void;
 };
 
@@ -90,8 +99,23 @@ type Harness = {
 const makeHarness = (): Harness => {
 	const dir = scratchDir("factory-live-");
 	const home = join(dir, "home");
+	const peerHome = join(dir, "peer-home");
+	const peerBin = join(dir, "peer-bin");
+	const peerSshLog = join(dir, "peer-ssh.log");
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	writeFileSync(join(home, ".config", "factory", "projects"), "");
+	mkdirSync(peerHome, { recursive: true });
+	mkdirSync(peerBin, { recursive: true });
+
+	const installPeerSsh = (body: string): string => {
+		const script = join(peerBin, "ssh");
+		writeFileSync(script, body);
+		chmodSync(script, 0o755);
+
+		return peerSshLog;
+	};
+
+	const logged = `printf '%s\\n' "$*" >> "${peerSshLog}"\n`;
 
 	const repo = (name: string, options: { beads?: boolean } = {}): string => {
 		const folder = join(dir, name);
@@ -121,6 +145,21 @@ const makeHarness = (): Harness => {
 
 	return {
 		home,
+		peerBin,
+		setPeer: (peer: string) => {
+			writeFileSync(join(home, ".config", "factory", "profile"), `GM_PEER=${peer}\n`);
+		},
+		setPeerVersion: (version: string) => {
+			mkdirSync(join(peerHome, ".local", "share", "factory"), { recursive: true });
+			writeFileSync(join(peerHome, ".local", "share", "factory", "version.json"), JSON.stringify({ version, source: "test" }));
+		},
+		answeringPeerSsh: () =>
+			installPeerSsh(
+				`#!/bin/sh\n${logged}while [ "$#" -gt 0 ]; do\n  case "$1" in\n    -o) shift 2 ;;\n    -*) shift ;;\n    *) break ;;\n  esac\ndone\nshift\nHOME="${peerHome}"\nexport HOME\neval "$*"\n`,
+			),
+		sleepingPeerSsh: () => installPeerSsh(`#!/bin/sh\n${logged}exec sleep 30\n`),
+		refusingPeerSsh: () => installPeerSsh(`#!/bin/sh\n${logged}exit 255\n`),
+		nonTextPeerSsh: () => installPeerSsh(`#!/bin/sh\n${logged}printf '\\377\\376\\n'\n`),
 		setVersion: (version: string) => {
 			mkdirSync(join(home, ".local", "share", "factory"), { recursive: true });
 			writeFileSync(join(home, ".local", "share", "factory", "version.json"), JSON.stringify({ version, source: "test" }));
@@ -132,16 +171,16 @@ const makeHarness = (): Harness => {
 			bd(repoFolder, "create", "--silent", "--type", "task", "--title", "Child bead", "--parent", epic),
 		bead: (repoFolder: string) => bd(repoFolder, "create", "--silent", "--type", "task", "--title", "Lone bead"),
 		run,
-		liveJson: (cwd: string, id: string) => {
-			const result = run(cwd, ["live", "--json", id]);
+		liveJson: (cwd: string, id: string, env?: Record<string, string>) => {
+			const result = run(cwd, ["live", "--json", id], env);
 			assert.equal(result.status, 0, result.stderr);
 			const parsed: unknown = JSON.parse(result.stdout);
 			assert.ok(isRecord(parsed), "live --json prints one object of facts");
 
 			return parsed;
 		},
-		listJson: (cwd: string) => {
-			const result = run(cwd, ["live", "--json"]);
+		listJson: (cwd: string, env?: Record<string, string>) => {
+			const result = run(cwd, ["live", "--json"], env);
 			assert.equal(result.status, 0, result.stderr);
 			const parsed: unknown = JSON.parse(result.stdout);
 			assert.ok(isRecord(parsed), "live --json with no id prints one object of facts");
@@ -719,4 +758,463 @@ void test("a tag that moved on origin is not reported as unread and stays where 
 
 	const facts = harness.liveJson(folder, epic);
 	assert.deepEqual([facts.origin_read], [true]);
+});
+
+/** How many calls a stand-in peer ssh logged, one line for each call. */
+const peerSshCalls = (log: string): number =>
+	existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0;
+
+/** A Factory repo whose Epic landed on main in release 0.2.0, with 0.1.0 on its first commit. */
+const factoryReleasedEpic = (harness: Harness, epic = "fac-peer1") => {
+	const { folder } = factoryWithGitEpic(harness, epic);
+	tagFirstRelease(folder);
+	const landing = commit(folder, "develop", `Epic ${epic}: Live epic, landed by factory land`);
+	promote(folder);
+	git(folder, "tag", "0.2.0", landing);
+	git(folder, "push", "-q", "origin", "refs/tags/0.2.0");
+
+	return { folder, epic, landing };
+};
+
+/** The PATH that puts a harness's stand-in peer ssh first, replying as the peer Mac would. */
+const peerEnv = (harness: Harness) => ({ PATH: `${harness.peerBin}:${process.env.PATH}` });
+
+void test("a peer whose release holds the Epic gives on the other Mac", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryReleasedEpic(harness);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion("0.2.0");
+	const log = harness.answeringPeerSsh();
+
+	const result = harness.run(folder, ["live", epic], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /is on the other Mac/);
+	assert.doesNotMatch(result.stdout, /not on the other Mac/);
+	assert.equal(peerSshCalls(log), 1, "ssh is called once to read the other Mac's version record");
+
+	const parsed = harness.liveJson(folder, epic, peerEnv(harness));
+	assert.deepEqual([parsed.peer_installed, parsed.peer_version, parsed.peer_answered], [true, "0.2.0", true]);
+	assert.match(String(parsed.peer_read_at), /Z$/, "the time the other Mac's version was read is given");
+});
+
+void test("a peer whose release is older gives not on the other Mac", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryReleasedEpic(harness);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion("0.1.0");
+	harness.answeringPeerSsh();
+
+	const result = harness.run(folder, ["live", epic], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /is not on the other Mac/);
+
+	const facts = harness.liveJson(folder, epic, peerEnv(harness));
+	assert.deepEqual([facts.peer_installed, facts.peer_version], [false, "0.1.0"]);
+});
+
+void test("a peer whose record names the landing commit gives on the other Mac", () => {
+	const harness = makeHarness();
+	const { folder, epic, landing } = factoryReleasedEpic(harness);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion(`clone at commit ${landing}`);
+	harness.answeringPeerSsh();
+
+	const result = harness.run(folder, ["live", epic], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /is on the other Mac/);
+	assert.doesNotMatch(result.stdout, /not on the other Mac/);
+
+	const facts = harness.liveJson(folder, epic, peerEnv(harness));
+	assert.deepEqual([facts.peer_installed, facts.peer_version], [true, `clone at commit ${landing}`]);
+});
+
+void test("a peer whose record names a commit before the landing gives not on the other Mac", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryWithGitEpic(harness);
+	const before = git(folder, "rev-parse", "main");
+	commit(folder, "develop", `Epic ${epic}: Live epic, landed by factory land`);
+	promote(folder);
+	harness.setVersion(`clone at commit ${before}`);
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion(`develop at commit ${before}`);
+	harness.answeringPeerSsh();
+
+	const result = harness.run(folder, ["live", epic], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /is not on the other Mac/);
+
+	const facts = harness.liveJson(folder, epic, peerEnv(harness));
+	assert.deepEqual([facts.peer_installed, facts.peer_version], [false, `develop at commit ${before}`]);
+});
+
+void test("a peer whose record names a commit this repo does not have gives unknown on the other Mac", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryReleasedEpic(harness);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	const version = "clone at commit 1234567890123456789012345678901234567890";
+	harness.setPeerVersion(version);
+	harness.answeringPeerSsh();
+
+	const result = harness.run(folder, ["live", epic], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /whether it is on the other Mac is unknown/);
+	assert.doesNotMatch(result.stdout, /not on the other Mac/);
+	assert.doesNotMatch(result.stdout, /; it is on the other Mac/);
+	assert.ok(result.stdout.includes(version), "the sentence names the other Mac's version");
+
+	const facts = harness.liveJson(folder, epic, peerEnv(harness));
+	assert.deepEqual([facts.peer_installed, facts.peer_version, facts.peer_answered], ["unknown", version, true]);
+	assert.match(String(facts.peer_read_at), /Z$/, "the time the other Mac's version was read is given");
+});
+
+void test("with no peer set ssh is not called and no other Mac is named", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryReleasedEpic(harness);
+	harness.setVersion("0.2.0");
+	const log = harness.refusingPeerSsh();
+
+	const result = harness.run(folder, ["live", epic], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /installed on this Mac/);
+	assert.doesNotMatch(result.stdout, /other Mac/);
+	assert.equal(peerSshCalls(log), 0, "ssh is not called where no peer is set");
+
+	const facts = harness.liveJson(folder, epic, peerEnv(harness));
+	assert.deepEqual([facts.peer_installed, facts.peer_version, facts.peer_read_at, facts.peer_answered], [null, null, null, null]);
+});
+
+void test("for a project other than the Factory ssh is not called and no other Mac is named", () => {
+	const harness = makeHarness();
+	const folder = harness.repo("otherproj");
+	commit(folder, "main", "Epic fac-peerother1: Live epic, landed by factory land");
+	harness.setVersion("0.1.0");
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion("0.1.0");
+	const log = harness.answeringPeerSsh();
+
+	const result = harness.run(folder, ["live", "fac-peerother1"], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /is on main/);
+	assert.doesNotMatch(result.stdout, /other Mac/);
+	assert.equal(peerSshCalls(log), 0, "ssh is not called for a project other than the Factory");
+
+	const facts = harness.liveJson(folder, "fac-peerother1", peerEnv(harness));
+	assert.deepEqual([facts.project, facts.peer_installed, facts.peer_version, facts.peer_read_at], ["otherproj", null, null, null]);
+});
+
+void test("a peer that does not answer in time gives unknown alone and ends within ten seconds where origin answers", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryReleasedEpic(harness);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	harness.sleepingPeerSsh();
+
+	const started = Date.now();
+	const facts = harness.liveJson(folder, epic, peerEnv(harness));
+	const elapsed = Date.now() - started;
+	assert.ok(elapsed < 10_000, `the command ended within ten seconds where origin answers (took ${elapsed}ms)`);
+	assert.match(String(facts.sentence), /whether it is on the other Mac is unknown/);
+	assert.doesNotMatch(String(facts.sentence), /last known version/);
+	assert.deepEqual([facts.peer_installed, facts.peer_version, facts.peer_read_at, facts.peer_answered], ["unknown", null, null, false]);
+});
+
+void test("the other Mac is asked in batch mode, within five seconds, refusing unknown hosts", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryReleasedEpic(harness);
+	harness.setPeer("peer-mac");
+	const log = harness.refusingPeerSsh();
+
+	harness.liveJson(folder, epic, peerEnv(harness));
+
+	const asked = readFileSync(log, "utf8");
+	assert.match(asked, /BatchMode=yes/, "ssh is asked in batch mode, so it can never prompt");
+	assert.match(asked, /ConnectTimeout=5/, "ssh is asked with a five-second connect limit");
+	assert.match(asked, /peer-mac/, "ssh is asked to the other Mac GM_PEER names");
+	assert.match(asked, /StrictHostKeyChecking=yes/, "ssh is asked to refuse unknown hosts outright, whatever the ssh config says of new hosts");
+});
+
+void test("a peer that does not answer in time gives unknown with its last known version and when it was read", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryReleasedEpic(harness);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion("0.1.0");
+	harness.answeringPeerSsh();
+	const known = harness.liveJson(folder, epic, peerEnv(harness));
+	assert.deepEqual([known.peer_version, known.peer_answered], ["0.1.0", true]);
+
+	harness.sleepingPeerSsh();
+	const started = Date.now();
+	const facts = harness.liveJson(folder, epic, peerEnv(harness));
+	const elapsed = Date.now() - started;
+	assert.ok(elapsed < 10_000, `the command ended within ten seconds where origin answers (took ${elapsed}ms)`);
+	assert.match(String(facts.sentence), /whether it is on the other Mac is unknown/);
+	assert.ok(String(facts.sentence).includes("0.1.0"), "the sentence names the last known version");
+	assert.ok(String(facts.sentence).includes(String(known.peer_read_at)), "the sentence names when it was read");
+	assert.doesNotMatch(String(facts.sentence), /; it is (not )?on the other Mac/);
+	assert.deepEqual([facts.peer_installed, facts.peer_version, facts.peer_read_at, facts.peer_answered], [
+		"unknown",
+		"0.1.0",
+		known.peer_read_at,
+		false,
+	]);
+});
+
+void test("a peer whose answer is not text gives unknown", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryReleasedEpic(harness);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	harness.nonTextPeerSsh();
+
+	const facts = harness.liveJson(folder, epic, peerEnv(harness));
+	assert.match(String(facts.sentence), /whether it is on the other Mac is unknown/);
+	assert.doesNotMatch(String(facts.sentence), /last known version|never answered/);
+	assert.deepEqual([facts.peer_installed, facts.peer_version, facts.peer_read_at, facts.peer_answered], ["unknown", null, null, false]);
+});
+
+void test("a peer that does not answer in time ends within fifteen seconds where origin does not answer either", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryReleasedEpic(harness);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	harness.sleepingPeerSsh();
+	git(folder, "remote", "set-url", "origin", "git@example.invalid:repo.git");
+	const originSsh = join(harness.home, "origin-ssh");
+	writeFileSync(originSsh, "#!/bin/sh\nexec sleep 11\n");
+	chmodSync(originSsh, 0o755);
+
+	const started = Date.now();
+	const facts = harness.liveJson(folder, epic, { ...peerEnv(harness), GIT_SSH_COMMAND: originSsh });
+	const elapsed = Date.now() - started;
+	assert.ok(elapsed < 15_000, `the command ended within fifteen seconds where origin does not answer either (took ${elapsed}ms)`);
+	assert.deepEqual([facts.origin_read, facts.peer_installed, facts.peer_version, facts.peer_answered], [false, "unknown", null, false]);
+});
+
+void test("with no id an Epic installed here and not on the other Mac is listed waiting for that Mac, ssh called once", () => {
+	const harness = makeHarness();
+	const factory = harness.repo("factory");
+	addBranch(factory, "develop");
+	harness.setProjects([factory]);
+	tagFirstRelease(factory);
+	const installedLanding = commit(factory, "develop", "Epic fac-inst1: Installed epic, landed by factory land", { date: daysAgo(3) });
+	git(factory, "tag", "0.2.0", installedLanding);
+	git(factory, "push", "-q", "origin", "refs/tags/0.2.0");
+	harness.setVersion("0.2.0");
+	commit(factory, "develop", "Epic fac-wait1: Waiting epic, landed by factory land", { date: daysAgo(2) });
+	commit(factory, "develop", "Epic fac-wait2: Second waiting epic, landed by factory land", { date: daysAgo(1) });
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion("0.1.0");
+	const log = harness.answeringPeerSsh();
+
+	const result = harness.run(factory, ["live"], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	const installedLine = result.stdout.split("\n").find((line) => line.includes("fac-inst1"));
+	assert.ok(installedLine, `the installed Epic is listed:\n${result.stdout}`);
+	assert.match(installedLine, /installed on this Mac/);
+	assert.match(installedLine, /not on the other Mac/);
+	assert.doesNotMatch(installedLine, /not installed on this Mac/);
+	assert.equal(peerSshCalls(log), 1, "ssh is called once for a list of several");
+
+	const listed = harness.listJson(factory, peerEnv(harness));
+	const items = listed.waiting;
+	assert.ok(isRecordList(items), "the waiting work is a list of objects of facts");
+	assert.deepEqual(items.map((item) => item.id), ["fac-inst1", "fac-wait1", "fac-wait2"]);
+	assert.deepEqual(items.map((item) => [item.peer_installed, item.peer_version, item.peer_answered]), [
+		[false, "0.1.0", true],
+		[false, "0.1.0", true],
+		[false, "0.1.0", true],
+	]);
+	assert.ok(isRecord(listed.other_mac), "the list gives the other Mac's reading");
+	assert.deepEqual([listed.other_mac.answered, listed.other_mac.version], [true, "0.1.0"]);
+	assert.match(String(listed.other_mac.read_at), /Z$/, "the time the other Mac's version was read is given");
+});
+
+void test("with no id and the other Mac never yet reached the list says so once", () => {
+	const harness = makeHarness();
+	const factory = harness.repo("factory");
+	addBranch(factory, "develop");
+	harness.setProjects([factory]);
+	const installedLanding = commit(factory, "develop", "Epic fac-inst1: Installed epic, landed by factory land", { date: daysAgo(2) });
+	git(factory, "tag", "0.2.0", installedLanding);
+	git(factory, "push", "-q", "origin", "refs/tags/0.2.0");
+	harness.setVersion("0.2.0");
+	commit(factory, "develop", "Epic fac-wait1: Waiting epic, landed by factory land", { date: daysAgo(1) });
+	harness.setPeer("peer-mac");
+	const log = harness.refusingPeerSsh();
+
+	const result = harness.run(factory, ["live"], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.includes("fac-inst1"), false, "the installed Epic is not named for the unknown other Mac");
+	assert.match(result.stdout, /fac-wait1/);
+	assert.equal(result.stdout.split("other Mac is unknown").length - 1, 1, "the list says once that the other Mac is unknown");
+	assert.match(result.stdout, /no version read from it is known/, "the list says that no version read from the other Mac is known");
+	assert.doesNotMatch(result.stdout, /never answered/, "the list does not claim the other Mac never answered");
+	assert.equal(peerSshCalls(log), 1, "ssh is called once for the list");
+
+	const listed = harness.listJson(factory, peerEnv(harness));
+	assert.ok(isRecord(listed.other_mac), "the list gives the other Mac's reading");
+	assert.deepEqual([listed.other_mac.answered, listed.other_mac.version, listed.other_mac.read_at], [false, null, null]);
+	const items = listed.waiting;
+	assert.ok(isRecordList(items), "the waiting work is a list of objects of facts");
+	assert.deepEqual(items.map((item) => [item.id, item.peer_installed, item.peer_version]), [["fac-wait1", "unknown", null]]);
+});
+
+void test("with no id a Mac that cannot be asked is judged by its last known version and said to be so", () => {
+	const harness = makeHarness();
+	const factory = harness.repo("factory");
+	addBranch(factory, "develop");
+	harness.setProjects([factory]);
+	const firstLanding = commit(factory, "develop", "Epic fac-cached1: First epic, landed by factory land", { date: daysAgo(3) });
+	git(factory, "tag", "0.1.0", firstLanding);
+	git(factory, "push", "-q", "origin", "refs/tags/0.1.0");
+	const secondLanding = commit(factory, "develop", "Epic fac-cached2: Second epic, landed by factory land", { date: daysAgo(2) });
+	git(factory, "tag", "0.2.0", secondLanding);
+	git(factory, "push", "-q", "origin", "refs/tags/0.2.0");
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion("0.1.0");
+	harness.answeringPeerSsh();
+	const known = harness.listJson(factory, peerEnv(harness));
+	assert.ok(isRecord(known.other_mac), "the list gives the other Mac's reading");
+
+	harness.refusingPeerSsh();
+	const result = harness.run(factory, ["live"], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.includes("fac-cached1"), false, "the Epic the last known version holds is not listed");
+	const waitingLine = result.stdout.split("\n").find((line) => line.includes("fac-cached2"));
+	assert.ok(waitingLine, `the Epic the last known version does not hold is listed:\n${result.stdout}`);
+	assert.match(waitingLine, /not on the other Mac/);
+	assert.match(waitingLine, /judged by its last known version 0\.1\.0/, "the line says it is judged by the last known version");
+
+	const listed = harness.listJson(factory, peerEnv(harness));
+	const items = listed.waiting;
+	assert.ok(isRecordList(items), "the waiting work is a list of objects of facts");
+	assert.deepEqual(items.map((item) => [item.id, item.peer_installed, item.peer_version, item.peer_read_at, item.peer_answered]), [
+		["fac-cached2", false, "0.1.0", known.other_mac.read_at, false],
+	]);
+});
+
+void test("with no id a peer whose version names no commit this repo has closes the list saying it cannot be judged", () => {
+	const harness = makeHarness();
+	const { folder: factory } = factoryReleasedEpic(harness, "fac-unmatched1");
+	harness.setProjects([factory]);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	const version = "clone at commit 1234567890123456789012345678901234567890";
+	harness.setPeerVersion(version);
+	harness.answeringPeerSsh();
+
+	const result = harness.run(factory, ["live"], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /nothing that landed in the last month is waiting/);
+	assert.equal(result.stdout.includes("fac-unmatched1"), false, "the Epic is not named for a Mac that cannot be judged");
+	assert.match(result.stdout, /cannot be judged/);
+	assert.equal(result.stdout.split("cannot be judged").length - 1, 1, "the list says once that what the other Mac has cannot be judged");
+	assert.match(result.stdout, /names no commit this repo has/, "the closing line says why it cannot be judged");
+	assert.ok(result.stdout.includes(version), "the closing line names the other Mac's version");
+
+	const listed = harness.listJson(factory, peerEnv(harness));
+	assert.deepEqual(listed.waiting, []);
+	assert.ok(isRecord(listed.other_mac), "the list gives the other Mac's reading");
+	assert.deepEqual([listed.other_mac.answered, listed.other_mac.version], [true, version]);
+	assert.match(String(listed.other_mac.read_at), /Z$/, "the time the other Mac's version was read is given");
+});
+
+void test("with no id a Mac asleep whose last known version holds everything closes the list saying it was judged by that version", () => {
+	const harness = makeHarness();
+	const { folder: factory } = factoryReleasedEpic(harness, "fac-asleep1");
+	harness.setProjects([factory]);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion("0.2.0");
+	harness.answeringPeerSsh();
+	const known = harness.listJson(factory, peerEnv(harness));
+	assert.ok(isRecord(known.other_mac), "the list gives the other Mac's reading");
+
+	harness.refusingPeerSsh();
+	const result = harness.run(factory, ["live"], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.includes("fac-asleep1"), false, "the Epic the last known version holds is not listed");
+	assert.match(result.stdout, /nothing that landed in the last month is waiting/);
+	assert.match(result.stdout, /did not answer just now/, "the closing line says the other Mac did not answer just now");
+	assert.equal(result.stdout.split("did not answer just now").length - 1, 1, "the list says once that the other Mac did not answer just now");
+	assert.ok(
+		result.stdout.includes(`judged by its last known version 0.2.0, read at ${String(known.other_mac.read_at)}`),
+		"the closing line names the last known version and when it was read",
+	);
+
+	const listed = harness.listJson(factory, peerEnv(harness));
+	assert.deepEqual(listed.waiting, []);
+	assert.ok(isRecord(listed.other_mac), "the list gives the other Mac's reading");
+	assert.deepEqual([listed.other_mac.answered, listed.other_mac.version, listed.other_mac.read_at], [
+		false,
+		"0.2.0",
+		known.other_mac.read_at,
+	]);
+});
+
+void test("with no id a Mac asleep whose last known version names no commit this repo has closes the list saying it cannot be judged", () => {
+	const harness = makeHarness();
+	const { folder: factory } = factoryReleasedEpic(harness, "fac-asleepunknown1");
+	harness.setProjects([factory]);
+	harness.setVersion("0.2.0");
+	harness.setPeer("peer-mac");
+	const version = "clone at commit 1234567890123456789012345678901234567890";
+	harness.setPeerVersion(version);
+	harness.answeringPeerSsh();
+	const known = harness.listJson(factory, peerEnv(harness));
+	assert.ok(isRecord(known.other_mac), "the list gives the other Mac's reading");
+
+	harness.refusingPeerSsh();
+	const result = harness.run(factory, ["live"], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.includes("fac-asleepunknown1"), false, "the Epic is not named for a Mac that cannot be judged");
+	assert.match(result.stdout, /did not answer just now/, "the closing line says the other Mac did not answer just now");
+	assert.match(result.stdout, /cannot be judged/);
+	assert.equal(result.stdout.split("cannot be judged").length - 1, 1, "the list says once that what the other Mac has cannot be judged");
+	assert.match(result.stdout, /names no commit this repo has/, "the closing line says why it cannot be judged");
+	assert.ok(result.stdout.includes(version), "the closing line names the last known version");
+	assert.ok(result.stdout.includes(String(known.other_mac.read_at)), "the closing line names when the last known version was read");
+});
+
+void test("an Epic with no landing found names no other Mac", () => {
+	const harness = makeHarness();
+	const { folder, epic } = factoryWithGitEpic(harness);
+	harness.setVersion("0.1.0");
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion("0.1.0");
+	harness.answeringPeerSsh();
+
+	const result = harness.run(folder, ["live", epic], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /No landing was found/);
+	assert.doesNotMatch(result.stdout, /other Mac/);
+
+	const facts = harness.liveJson(folder, epic, peerEnv(harness));
+	assert.deepEqual([facts.peer_installed, facts.peer_version, facts.peer_read_at], [null, null, null]);
+});
+
+void test("with no id and no Factory project listed ssh is not called and no other Mac is named", () => {
+	const harness = makeHarness();
+	const other = harness.repo("otherproj");
+	addBranch(other, "develop");
+	commit(other, "develop", "Epic fac-otherwait1: Other epic, landed by factory land", { date: daysAgo(1) });
+	harness.setProjects([other]);
+	harness.setPeer("peer-mac");
+	harness.setPeerVersion("0.1.0");
+	const log = harness.answeringPeerSsh();
+
+	const result = harness.run(other, ["live"], peerEnv(harness));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /fac-otherwait1/);
+	assert.doesNotMatch(result.stdout, /other Mac/);
+	assert.equal(peerSshCalls(log), 0, "ssh is not called where the Factory is not listed");
+
+	const listed = harness.listJson(other, peerEnv(harness));
+	assert.equal(listed.other_mac, null);
 });
