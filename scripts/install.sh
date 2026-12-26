@@ -15,8 +15,8 @@
 #
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
 # Human, 2026-10-21), except Archon's home, which the Profile names; the settings a person
-# edits are in ~/.config/factory. Steps outside those folders are opt-in add-ons the
-# Profile names: `commands` links the Factory's commands into ~/.local/bin, drops a
+# edits are in ~/.config/factory. Steps outside those folders are opt-in parts the
+# Profile's PARTS names: `commands` links the Factory's commands into ~/.local/bin, drops a
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
 # that start the herdr server and the board at login, refresh both pi folders' model
@@ -94,7 +94,7 @@ profile=$config/profile
 archon_version=0.19.0
 build_pi_version=1.9.0
 manager_pi_version=1.11.0
-# The Beads board, beads-ui, which the login-jobs add-on starts at login (fac-mre8.7).
+# The Beads board, beads-ui, which the login-jobs part starts at login (fac-mre8.7).
 # A newcomer has no bdui until install brings it with npm, so install installs this
 # version globally before writing the board's login job. 0.12.6 is the version on the
 # Human's Mac (/opt/homebrew/lib/node_modules/beads-ui).
@@ -195,18 +195,17 @@ ensure_homebrew_env() {
 	exit 1
 }
 
-# Whether the Profile names one add-on. Every step install takes outside the Factory's
-# folders runs only when the Profile names its add-on, except the GM's login job, the /tmp
-# sweep's login job and the GM's grants file, which every install writes with no setting
-# naming them, so a neutral Profile's install writes nothing else outside them (fac-amz.5,
-# fac-0r6.2, fac-as77.31.4, fac-as77.31.7, fac-as77.76.1). FACTORY_ADDONS holds the Factory's
-# own add-ons and VETTED_EXTENSIONS the vetted ones; both ship empty and setup records
-# the person's ticks there. An unset list, from a Profile written before the key existed,
-# names nothing, so such a Mac keeps the core alone until its person opts in.
-addon_on() {
-	case " ${FACTORY_ADDONS-} ${VETTED_EXTENSIONS-} " in
-	*" $1 "*) return 0 ;;
-	esac
+# Whether the Profile's PARTS names one part. Every step install takes outside the Factory's
+# folders runs only when PARTS names it, except the GM's login job, the /tmp sweep's login
+# job and the GM's grants file, which every install writes with no setting naming them, so a
+# neutral Profile's install writes nothing else outside them (fac-amz.5, fac-0r6.2,
+# fac-as77.31.4, fac-as77.31.7, fac-as77.76.1). PARTS ships empty and setup records the
+# person's ticks there. install_factory has refused any name no step here asks about. A
+# value may run over lines or end in a carriage return, so it is read word by word.
+part_on() {
+	for part in $(printf '%s' "${PARTS-}" | tr '\r' ' '); do
+		[ "$part" != "$1" ] || return 0
+	done
 	return 1
 }
 
@@ -214,7 +213,7 @@ addon_on() {
 # shipped example, which is neutral; an edited Profile is never overwritten. Every
 # path that reads the Profile ships it first, because ARCHON_HOME comes from it.
 ship_profile() {
-	mkdir -p "$factory" "$config"
+	mkdir -p "$config"
 	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
 }
 
@@ -222,8 +221,9 @@ ship_profile() {
 # settings.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
-	# Cleared first, so only the Profile, never the calling shell, says whether this Mac chose Claude.
-	unset CLAUDE
+	# Cleared first, so only the Profile, never the calling shell, says whether this Mac chose
+	# Claude and which parts it has.
+	unset CLAUDE PARTS
 	# shellcheck source=/dev/null
 	. "$profile"
 	# The folders install cannot run without take the settings list's defaults when the
@@ -244,8 +244,8 @@ pi_install() {
 }
 
 # The one add-on list, asked through its module: `carry` brings this Mac's ADDONS up to
-# date (carrying the old package and extension lines into it the first time, and refusing
-# a bad line before either pi folder is touched), `packages` and `extensions` name what
+# date, and its PARTS (carrying the old lines into them the first time, and refusing a bad
+# line or name before install changes anything), `packages` and `extensions` name what
 # one pi loads, `source` a shipped add-on's pinned source, and `write-packages` writes
 # one folder's final package list from the list. The module reads the Profile itself, so
 # no step here names a package source of its own.
@@ -770,13 +770,13 @@ EOF
 # The Factory's commands on the login shell's PATH (fac-y6zb.10). A blank Mac's
 # terminal PATH holds only the standard folders, so typing pm, factory or gm
 # answers "command not found" even though install linked them into ~/.local/bin.
-# Where the Profile names the commands add-on and this shell's PATH, the PATH a fresh
+# Where the Profile names the commands part and this shell's PATH, the PATH a fresh
 # login starts from before ~/.zprofile runs, lacks ~/.local/bin, install appends one
 # marked line to ~/.zprofile that puts it there, the way Homebrew's own next steps do
-# for its bin folder, and never a second copy. Nothing is written when the add-on is
+# for its bin folder, and never a second copy. Nothing is written when the part is
 # off or the PATH already has the folder. The caller prints the closing lines.
 ensure_commands_on_login_path() {
-	addon_on commands || return 0
+	part_on commands || return 0
 	case ":$PATH:" in
 	*":$HOME/.local/bin:"*) return 0 ;;
 	esac
@@ -788,7 +788,7 @@ ensure_commands_on_login_path() {
 	printf '%s\n' "$line" >> "$zprofile"
 }
 
-# gm: the one pane over the Project Managers, beside pm on PATH under the same add-on
+# gm: the one pane over the Project Managers, beside pm on PATH under the same part
 # (fac-mre8.14). gm is also GraphicsMagick's command, which many Macs have from Homebrew,
 # and ~/.local/bin goes first on the PATH, so linking over another gm would hide the
 # person's own. Install therefore links ~/.local/bin/gm only when no other gm is on the
@@ -796,7 +796,7 @@ ensure_commands_on_login_path() {
 # one line naming the other gm and giving the full path that starts the GM. A link an
 # earlier install made for the GM is replaced as usual.
 link_gm() {
-	addon_on commands || return 0
+	part_on commands || return 0
 	gm_link=$HOME/.local/bin/gm
 	gm_target=$factory/project-manager/gm
 	mkdir -p "$(dirname "$gm_link")"
@@ -819,13 +819,12 @@ link_gm() {
 
 install_factory() {
 	capture_version
-	sync_release
 	ship_profile
-	read_profile
-	# This Mac's own add-ons, from the one list: the first install carries the old package
-	# and extension lines into ADDONS and leaves them as comments there, and every install
-	# refuses a bad ADDONS line here, before either Factory pi folder is touched below.
+	# This Mac's own add-ons and parts: the first install carries the old lines into ADDONS
+	# and PARTS and leaves them as comments, and every install refuses a bad ADDONS line or an
+	# unknown name in PARTS here, before the release tree or anything else is changed.
 	addons_py carry --profile "$profile" --person-dir "$HOME/.pi/agent"
+	sync_release
 	read_profile
 	# Whether this Mac uses Claude, decided once here and read by every step below. A Mac
 	# chose Claude when this install was asked with --claude, when its Profile already says
@@ -890,11 +889,11 @@ install_factory() {
 	install_code_review_graph
 	# The wrapper on PATH points Archon at the Profile's Archon home and Workflow library.
 	# It is written into the Factory's own folder and, when the Profile names the commands
-	# add-on (fac-amz.5), linked into ~/.local/bin, as pm is, so whatever stands at that
+	# part (fac-amz.5), linked into ~/.local/bin, as pm is, so whatever stands at that
 	# path is replaced: writing there would follow a link a Mac's earlier Factory left and
 	# overwrite the file it points at (fac-lw9).
 	mkdir -p "$factory/commands"
-	if addon_on commands; then mkdir -p "$HOME/.local/bin"; fi
+	if part_on commands; then mkdir -p "$HOME/.local/bin"; fi
 	cat > "$archon_wrapper" <<WRAPPER
 #!/bin/sh
 # Written by the Factory's scripts/install.sh: runs Archon with the Factory's Archon home
@@ -913,18 +912,18 @@ esac
 exec "$ARCHON_HOME/bin/archon" "\$@"
 WRAPPER
 	chmod +x "$archon_wrapper"
-	if addon_on commands; then ln -sfn "$archon_wrapper" "$HOME/.local/bin/archon"; fi
+	if part_on commands; then ln -sfn "$archon_wrapper" "$HOME/.local/bin/archon"; fi
 	# Archon's small, medium and large tiers and its @aliases name the Mac's Chain roles, so
 	# a Workflow names a role and never a model or a seat (fac-qpv.1.4).
 	"$src/bin/archon-roles"
 	# project-manager/start finds its instructions and GLOSSARY.md beside its own folder.
 	rsync -a --delete "$src/project-manager/" "$factory/project-manager/"
 	# pm: the shorthand a session starts with, in the project folder it is in. The link
-	# goes in only where the Profile names the commands add-on (fac-amz.5).
-	if addon_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
-	# em: the Epic Manager for one Epic, beside pm under the same add-on (fac-as77.1.3).
-	if addon_on commands; then ln -sfn "$factory/project-manager/em" "$HOME/.local/bin/em"; fi
-	# gm: the one pane over the Project Managers, beside pm on PATH under the same add-on,
+	# goes in only where the Profile names the commands part (fac-amz.5).
+	if part_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
+	# em: the Epic Manager for one Epic, beside pm under the same part (fac-as77.1.3).
+	if part_on commands; then ln -sfn "$factory/project-manager/em" "$HOME/.local/bin/em"; fi
+	# gm: the one pane over the Project Managers, beside pm on PATH under the same part,
 	# linked only where no other gm already answers to that name (link_gm, fac-mre8.14).
 	link_gm
 	# The helpers, for project-manager/start, the Workflows and the board's login job.
@@ -935,7 +934,7 @@ WRAPPER
 	mkdir -p "$factory/scripts"
 	cp "$src/scripts/install.sh" "$factory/scripts/install.sh"
 	# factory: the one command every screen, person and Manager asks the Factory through.
-	if addon_on commands; then
+	if part_on commands; then
 		ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"
 		# A command this release renamed or dropped has left a link into it that now leads nowhere.
 		for link in "$HOME/.local/bin"/*; do
@@ -1114,13 +1113,13 @@ WRAPPER
 	# Retired skills: review happens in Runs, whose review prompts stay under prompts/
 	# (fac-0r6.3), and Managers read Archon's own archon-cli from their pi folder, so the
 	# shared folder's code-review, manage-run and archon skills are retired (fac-w58).
-	# Where the Profile names the commands add-on, remove the link an earlier install left
+	# Where the Profile names the commands part, remove the link an earlier install left
 	# in the shared skills folder when it points at the Factory's copy; a person's own
 	# copy, link or real skill folder is left alone, as for every skill the Factory does
 	# not ship. The shared manage-run and archon folders the person keeps are removed by
 	# hand once the installed archon-cli loads. The other Factory skills are no longer
 	# linked here (fac-0r6.1): a Manager reads them from the Manager pi folder's skills/.
-	if addon_on commands; then
+	if part_on commands; then
 		for retired in code-review manage-run archon; do
 			link=$HOME/.agents/skills/$retired
 			if [ -L "$link" ]; then
@@ -1194,30 +1193,30 @@ WRAPPER
 	publish_demos
 	# The login jobs that start the herdr server and the board, refresh both pi
 	# folders' model catalogs and run the watchdog every 2 minutes, only where the
-	# Profile names the login-jobs add-on, so a neutral install writes no LaunchAgent
+	# Profile names the login-jobs part, so a neutral install writes no LaunchAgent
 	# (fac-amz.5, fac-as77.104.1).
-	if addon_on login-jobs; then herdr_job; fi
-	if addon_on login-jobs; then board_job; fi
+	if part_on login-jobs; then herdr_job; fi
+	if part_on login-jobs; then board_job; fi
 	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
 	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
 	# model breaks every Run while Managers keep working.
-	if addon_on login-jobs; then models_job; fi
+	if part_on login-jobs; then models_job; fi
 	# The watchdog every 2 minutes is a login job too (fac-as77.104.1): without it a
 	# Manager whose pi has exited sits stopped until the person looks, which is the
 	# clog the watchdog Epic exists to end.
-	if addon_on login-jobs; then watchdog_job; fi
-	# Archon's web page at login, only where the Profile names the archon-web add-on: a
+	if part_on login-jobs; then watchdog_job; fi
+	# Archon's web page at login, only where the Profile names the archon-web part: a
 	# Mac that does not name it gets no such job (fac-mre8.16).
-	if addon_on archon-web; then archon_web_job; fi
-	# The hub page's server at login, only where the Profile names the hub add-on, with
+	if part_on archon-web; then archon_web_job; fi
+	# The hub page's server at login, only where the Profile names the hub part, with
 	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
-	if addon_on hub; then publish_hub; fi
+	if part_on hub; then publish_hub; fi
 	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
-	# the Mac is on, so unlike the jobs above this one is no add-on's to tick (fac-as77.31.4).
+	# the Mac is on, so unlike the jobs above this one is no part to tick (fac-as77.31.4).
 	gm_job
 	# The sweep of stale /tmp scratch at login and every six hours, on every Mac with no
 	# setting naming it: a full disk breaks every Mac alike, so like the GM's job it is no
-	# add-on's to tick (fac-as77.76.1).
+	# part to tick (fac-as77.76.1).
 	tmp_sweep_job
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written after every other step, so a failed install never claims its
@@ -1266,9 +1265,9 @@ serve_on_tailnet() {
 # serves its other services (fac-3mz.10).
 publish_demos() {
 	[ "${DEMOS_SERVE-}" = tailscale ] || return 0
-	# The demo job is a login job too, so it needs the login-jobs add-on as well as the
+	# The demo job is a login job too, so it needs the login-jobs part as well as the
 	# serve key (fac-amz.5).
-	addon_on login-jobs || return 0
+	part_on login-jobs || return 0
 	demos_job
 	serve_on_tailnet /demos "$demos_port" "the demo videos"
 }
@@ -1498,7 +1497,7 @@ PLIST
 	login_job factory.archon-web "$new"
 }
 
-# The hub page on this Mac's own tailnet, where the Profile asks for both the hub add-on
+# The hub page on this Mac's own tailnet, where the Profile asks for both the hub part
 # and Tailscale serving (fac-ook.2): the login job below starts the page's server on the
 # loopback address at the pinned port, and `tailscale serve` forwards the /hub/ path of
 # the Mac's Tailscale address to it, tailnet only, as publish_demos forwards /demos,
@@ -1580,7 +1579,7 @@ EOF
 # have changed (factory_core/page/server.py). One that dies is brought back. The job's PATH carries the Factory's commands
 # folder first, ahead of ~/.local/bin: bin/hub-serve runs `factory asks` for the open
 # Human gates, and that command calls a bare `archon`, which is the wrapper install keeps
-# in that folder. Without the commands add-on no ~/.local/bin/archon link exists, so with
+# in that folder. Without the commands part no ~/.local/bin/archon link exists, so with
 # only the usual folders the page would lose its open Human gates (fac-ook.2).
 hub_job() {
 	new=$(cat <<PLIST

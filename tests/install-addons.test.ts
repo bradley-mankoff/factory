@@ -1,11 +1,11 @@
 /**
- * The Profile-named opt-in add-ons for install's steps outside the Factory's folders
- * (fac-amz.5, fac-0r6.2): the `commands` add-on links the Factory's commands into
+ * The opt-in parts the Profile's PARTS names for install's steps outside the Factory's folders
+ * (fac-amz.5, fac-0r6.2): the `commands` part links the Factory's commands into
  * ~/.local/bin and drops the retired Factory links an earlier install left in the shared
- * skills folder, and the `login-jobs` add-on writes the launchd jobs that start the herdr
+ * skills folder, and the `login-jobs` part writes the launchd jobs that start the herdr
  * server and the Beads board at login, refresh both model catalogs hourly and run the
  * watchdog every 2 minutes (no model call except the triage agent it hands a fault
- * no rule names — a pane's or a Run's — to on the watchdog Chain), and the `hub` add-on
+ * no rule names — a pane's or a Run's — to on the watchdog Chain), and the `hub` part
  * writes the hub page's login job and, where the Profile names Tailscale serving,
  * forwards a path of the Mac's Tailscale address to it (fac-ook.2). A neutral Profile
  * names none of them, so its install writes nothing outside the Factory's folders but
@@ -19,13 +19,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, pinnedValue, profileWithParts } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
-/** squashProfile names both outside add-ons; this names only the ones the test lists. */
-const addonsProfile = (addons: string): string => squashProfile.replace(/^FACTORY_ADDONS=.*$/m, `FACTORY_ADDONS="${addons}"`);
-
-/** The command links the `commands` add-on keeps on PATH, each with what it resolves to. */
+/** The command links the `commands` part keeps on PATH, each with what it resolves to. */
 const commandLinks = (mac: Mac): Array<[string, string]> => {
 	const factory = join(mac.home, ".local", "share", "factory");
 
@@ -96,7 +93,7 @@ const hubJobAt = (mac: Mac): Job => {
 /** The port the hub page's server listens on: the one place it lives is the pin at the top of install.sh. */
 const hubPort = pinnedValue("hub_port");
 
-/** The login jobs the `login-jobs` add-on writes, by the plist file each leaves. */
+/** The login jobs the `login-jobs` part writes, by the plist file each leaves. */
 const loginJobs = (mac: Mac): Array<string> =>
 	["factory.herdr.plist", "factory.bdui.plist", "factory.models.plist", "factory.watchdog.plist"].map((job) => join(mac.home, "Library", "LaunchAgents", job));
 
@@ -105,7 +102,7 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 
 	try {
 		// A retired link an earlier install left, pointing at the Factory's copy: with the
-		// add-on off even this cleanup stays out of the shared folder.
+		// part off even this cleanup stays out of the shared folder.
 		const stale = join(mac.home, ".agents", "skills", "code-review");
 		symlinkSync(join(mac.home, ".local", "share", "factory", "skills", "code-review"), stale);
 
@@ -128,7 +125,7 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 			"the /tmp sweep's login job is written with no setting naming it",
 		);
 		assert.deepEqual(readdirSync(join(mac.home, ".agents", "skills")), ["code-review"], "the shared skills folder keeps only what it held");
-		assert.ok(lstatSync(stale).isSymbolicLink(), "the stale link is left alone while the add-on is off");
+		assert.ok(lstatSync(stale).isSymbolicLink(), "the stale link is left alone while the part is off");
 		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "install writes no OpenClaw file");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "the GM's login job is loaded");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.tmp-sweep\.plist/, "the /tmp sweep's login job is loaded");
@@ -141,7 +138,7 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 });
 
 void test("naming only commands links the Factory's commands and drops its retired link, with no login-jobs job", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const mac = makeMac({ profile: profileWithParts("commands") });
 
 	try {
 		const stale = join(mac.home, ".agents", "skills", "code-review");
@@ -170,7 +167,7 @@ void test("naming only commands links the Factory's commands and drops its retir
 });
 
 void test("naming only login-jobs writes the herdr, board, model-refresh and watchdog jobs, with no command link", () => {
-	const mac = makeMac({ profile: addonsProfile("login-jobs") });
+	const mac = makeMac({ profile: profileWithParts("login-jobs") });
 
 	try {
 		const result = mac.install();
@@ -188,7 +185,7 @@ void test("naming only login-jobs writes the herdr, board, model-refresh and wat
 });
 
 void test("with hub named and Tailscale serving named, install writes the hub page's login job and forwards /hub/ to its server on the tailnet", () => {
-	const mac = makeMac({ profile: addonsProfile("hub"), profileExtra: "DEMOS_SERVE=tailscale\n" });
+	const mac = makeMac({ profile: profileWithParts("hub"), profileExtra: "DEMOS_SERVE=tailscale\n" });
 
 	try {
 		const result = mac.install();
@@ -219,12 +216,12 @@ void test("with hub named and Tailscale serving named, install writes the hub pa
 			/^HUB_TAILSCALE_NAME='macbook\.tailnet-name\.ts\.net'$/m,
 			"and this Mac's own Tailscale name is recorded beside it (its trailing dot dropped), so the hub server accepts answers only at that name or the loopback address",
 		);
-		// The commands add-on is not named here, so no ~/.local/bin/archon link exists
+		// The commands part is not named here, so no ~/.local/bin/archon link exists
 		// for the page's server to find: `factory asks`, which the server runs for the
 		// open Human gates, calls a bare `archon`, so that wrapper must resolve through
 		// the Factory's own commands folder on the job's PATH or the page loses its
 		// open Human gates.
-		assert.equal(existsSync(join(mac.home, ".local", "bin", "archon")), false, "the commands add-on is off, so no archon link stands on the usual PATH folder");
+		assert.equal(existsSync(join(mac.home, ".local", "bin", "archon")), false, "the commands part is off, so no archon link stands on the usual PATH folder");
 		assert.ok(
 			(job.EnvironmentVariables.PATH ?? "").split(":").includes(join(mac.home, ".local", "share", "factory", "commands")),
 			"the hub job's PATH carries the Factory's commands folder, where the archon wrapper lives",
@@ -235,7 +232,7 @@ void test("with hub named and Tailscale serving named, install writes the hub pa
 });
 
 void test("with hub named and no Tailscale serving, install writes the hub job and publishes nothing", () => {
-	const mac = makeMac({ profile: addonsProfile("hub") });
+	const mac = makeMac({ profile: profileWithParts("hub") });
 
 	try {
 		const result = mac.install();
@@ -249,7 +246,7 @@ void test("with hub named and no Tailscale serving, install writes the hub job a
 });
 
 void test("without hub, install writes neither the hub job nor its tailnet forwarding, even where Tailscale serving is named", () => {
-	const mac = makeMac({ profile: addonsProfile("login-jobs"), profileExtra: "DEMOS_SERVE=tailscale\n" });
+	const mac = makeMac({ profile: profileWithParts("login-jobs"), profileExtra: "DEMOS_SERVE=tailscale\n" });
 
 	try {
 		const result = mac.install();
@@ -264,8 +261,8 @@ void test("without hub, install writes neither the hub job nor its tailnet forwa
 	}
 });
 
-void test("the demo job needs the login-jobs add-on as well as DEMOS_SERVE", () => {
-	const mac = makeMac({ profile: addonsProfile(""), profileExtra: "DEMOS_SERVE=tailscale\n" });
+void test("the demo job needs the login-jobs part as well as DEMOS_SERVE", () => {
+	const mac = makeMac({ profile: profileWithParts(""), profileExtra: "DEMOS_SERVE=tailscale\n" });
 
 	try {
 		const result = mac.install();
@@ -274,7 +271,7 @@ void test("the demo job needs the login-jobs add-on as well as DEMOS_SERVE", () 
 		assert.equal(
 			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")),
 			false,
-			"no demo job is written while the add-on is off",
+			"no demo job is written while the part is off",
 		);
 		assert.equal(logOf(mac.logs.tailscale), "", "the demo folder is published nowhere");
 	} finally {

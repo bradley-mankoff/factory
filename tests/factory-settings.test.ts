@@ -394,8 +394,20 @@ void test("factory settings refuses an empty folder for a setting whose none is 
 
 void test("factory settings refuses a list of words holding a line break", () => {
 	onMac((harness) => {
-		harness.setProfile("VETTED_EXTENSIONS=\n");
-		refused(harness, ["settings", "VETTED_EXTENSIONS", "one\ntwo"], /list of words|line break/, "a line break would write a second line");
+		harness.setProfile("PROTECTED_TARGETS=\n");
+		refused(harness, ["settings", "PROTECTED_TARGETS", "one\ntwo"], /list of words|line break/, "a line break would write a second line");
+	});
+});
+
+void test("factory settings refuses a part install does not know, and saves the ones it does", () => {
+	onMac((harness) => {
+		harness.setProfile("PARTS=commands\n");
+		refused(harness, ["settings", "PARTS", "commands archon-bar"], /any of commands, login-jobs, archon-web, hub/, "a name that does nothing is never saved");
+
+		const result = harness.run(["settings", "PARTS", "commands hub"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(harness.readProfile(), "PARTS='commands hub'\n");
 	});
 });
 
@@ -762,7 +774,7 @@ void test("none returns a text, address, folder or list setting to no value inst
 			["GIT_EMAIL", "GIT_EMAIL=a@example.com\n"],
 			["GM_PEER", "GM_PEER=other-mac\n"],
 			["PM_SKILLS_DIR", "PM_SKILLS_DIR=/tmp/skills\n"],
-			["VETTED_EXTENSIONS", 'VETTED_EXTENSIONS="ext-a ext-b"\n'],
+			["PARTS", 'PARTS="commands hub"\n'],
 		];
 
 		for (const [key, line] of cases) {

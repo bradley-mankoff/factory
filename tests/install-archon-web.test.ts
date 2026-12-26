@@ -1,5 +1,5 @@
 /**
- * Archon's web page runs at login where the Profile names the archon-web add-on
+ * Archon's web page runs at login where the Profile names the archon-web part
  * (fac-mre8.16), so a Bead's link to a Run opens the page on a newcomer's Mac.
  * The seam is installation: scripts/install.sh runs on a temporary Mac with
  * stand-ins at the system's edges, and the test reads back the launchd job it
@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, pinnedValue, profileWithParts } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
@@ -21,9 +21,6 @@ type Job = {
 	ProgramArguments: Array<string>;
 	EnvironmentVariables: Record<string, string>;
 };
-
-/** squashProfile names both outside add-ons; this names only the ones the test lists. */
-const addonsProfile = (addons: string): string => squashProfile.replace(/^FACTORY_ADDONS=.*$/m, `FACTORY_ADDONS="${addons}"`);
 
 /** The archon-web login job as install leaves it. */
 const jobPath = (mac: Mac): string => join(mac.home, "Library", "LaunchAgents", "factory.archon-web.plist");
@@ -88,7 +85,7 @@ const bootCalls = (mac: Mac): Array<string> =>
 		.filter((line) => (line.startsWith("bootstrap ") || line.startsWith("bootout ")) && line.includes("factory.archon-web"));
 
 void test("with archon-web named, install writes a login job that runs Archon's web server through the Factory's wrapper", () => {
-	const mac = makeMac({ profile: addonsProfile("archon-web") });
+	const mac = makeMac({ profile: profileWithParts("archon-web") });
 
 	try {
 		const result = mac.install();
@@ -119,7 +116,7 @@ void test("with archon-web named, install writes a login job that runs Archon's 
 });
 
 void test("a second install changes nothing for the archon-web job", () => {
-	const mac = makeMac({ profile: addonsProfile("archon-web") });
+	const mac = makeMac({ profile: profileWithParts("archon-web") });
 
 	try {
 		assert.equal(mac.install().status, 0);
@@ -138,7 +135,7 @@ void test("a second install changes nothing for the archon-web job", () => {
 void test("with archon-web unnamed, install writes no archon-web job", () => {
 	// login-jobs alone still writes the herdr and board jobs; archon-web is its own tick,
 	// because a Mac whose Profile does not name it gets nothing.
-	const mac = makeMac({ profile: addonsProfile("login-jobs") });
+	const mac = makeMac({ profile: profileWithParts("login-jobs") });
 
 	try {
 		const result = mac.install();

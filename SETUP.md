@@ -152,8 +152,8 @@ reads it.
 
 ## 5. Add-ons
 
-Say: "The Factory has a few add-ons of its own, and there are extensions I have vetted that
-work well with it but are not part of it. The Factory's add-ons are ticked; the vetted ones
+Say: "The Factory has a few add-ons of its own, and there are two vetted packages that work
+well with it but are not part of it. The Factory's add-ons are ticked; the vetted packages
 are not."
 
 Show the two lists by running:
@@ -163,10 +163,10 @@ Show the two lists by running:
 ```
 
 The first list is the Factory's own add-ons, all ticked: the commands, login jobs,
-Archon's web page and the hub page install.sh writes outside the Factory's folders,
-beside archon-bar. The second is the vetted extensions and plugins, all unticked, so
-nothing else outside the Factory installs unless the person ticks it. Ask which ones
-to change, then run:
+Archon's web page and the hub page install.sh writes outside the Factory's folders.
+The second is two vetted packages, all unticked: pi-herdr-ding, which the Managers would
+load, and pi-soft-delete, which the Managers and the Runs would. Ask which ones to change,
+then run:
 
 ```bash
 ~/.local/share/factory/release/scripts/setup addons --yes
@@ -174,15 +174,16 @@ to change, then run:
 
 with `--on <name>` and `--off <name>` for each change they asked for.
 
-The choice is recorded in the Profile. The commands, login-jobs, archon-web and hub
-add-ons take effect the next time install runs, so run the installed install again now:
+The first list is saved in the Profile as PARTS, and a ticked package goes into ADDONS.
+Both take effect the next time install runs, so run the installed install again now:
 
 ```bash
 ~/.local/share/factory/release/scripts/install.sh
 ```
 
-archon-bar is recorded for its own installer, which install.sh neither builds nor
-writes, so do not tell the person a ticked archon-bar is installed.
+A ticked package is also marked for the person's own pi, but install never writes there, so
+do not tell them their own pi loads it. They can add it with
+`pi install git:github.com/bradley-mankoff/<name>`.
 
 ## 6. The phone
 

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { recordManager } from "./fixtures/factory-home.ts";
-import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { makeMac, profileWithParts } from "./fixtures/install-mac.ts";
 import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -610,7 +610,7 @@ void test("gm restarts in its own pane as today when the name is on its own pane
  * server state lives in the folder the test names: `pane list` fails while no `up` file
  * stands there, which bin/pm-find-manager reads as exit 2, and a `herdr server` call
  * writes that file, the way a started default server begins to answer. That is the down
- * server on a Mac whose Profile names no login-jobs add-on: no factory.herdr job starts
+ * server on a Mac whose Profile names no login-jobs part: no factory.herdr job starts
  * it there, so a helper that only waits for herdr to answer waits for ever and the GM
  * never starts at login. A test that wants a server already running writes `up` itself
  * before running gm-login. It also opens a workspace and runs a command in its pane.
@@ -667,7 +667,7 @@ void test("at login the GM helper opens the GM's pane in the projects folder whe
 });
 
 void test("at login, when no herdr server runs, the GM helper starts the server itself and then opens the GM's pane", () => {
-  // On a neutral Profile the login-jobs add-on is off, so install writes no factory.herdr
+  // On a neutral Profile the login-jobs part is off, so install writes no factory.herdr
   // job and nothing starts the herdr server at login. The helper must start the default
   // server itself (herdr server, in the background, as factory.herdr runs it) and then
   // open the pane, or the GM silently never starts there: launchd swallows its one line.
@@ -799,7 +799,7 @@ void test("on a neutral Profile the job's installed gm-login starts the GM when 
     const result = mac.install();
     assert.equal(result.status, 0, result.stderr || result.stdout);
 
-    // A neutral Profile names no login-jobs add-on, so no factory.herdr job starts the
+    // A neutral Profile names no login-jobs part, so no factory.herdr job starts the
     // herdr server at login there. The plist alone would pass while the GM never starts:
     // run the installed gm-login the job runs, against a herdr stand-in whose server is
     // down, and read the calls it makes. It must start the server itself and then open
@@ -831,9 +831,6 @@ void test("on a neutral Profile the job's installed gm-login starts the GM when 
     fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
   }
 });
-
-const addonsProfile = (addons: string): string =>
-  squashProfile.replace(/^FACTORY_ADDONS=.*$/m, `FACTORY_ADDONS="${addons}"`);
 
 /**
  * Takes every gm off this test Mac's PATH, so the "no other gm" case is the same on a Mac that
@@ -886,10 +883,10 @@ function assertGmDisclosure(
   );
 }
 
-void test("install links gm beside pm when the commands add-on is on and no other gm is on PATH, and neither when it is off", () => {
-  // With the add-on on, both links resolve into the installed Factory.
+void test("install links gm beside pm when the commands part is on and no other gm is on PATH, and neither when it is off", () => {
+  // With the part on, both links resolve into the installed Factory.
   {
-    const mac = makeMac({ profile: addonsProfile("commands") });
+    const mac = makeMac({ profile: profileWithParts("commands") });
     pathWithNoGm(mac);
 
     try {
@@ -928,7 +925,7 @@ void test("install links gm beside pm when the commands add-on is on and no othe
 });
 
 void test("install replaces a gm link an earlier install made for the GM", () => {
-  const mac = makeMac({ profile: addonsProfile("commands") });
+  const mac = makeMac({ profile: profileWithParts("commands") });
   pathWithNoGm(mac);
   const factory = path.join(mac.home, ".local", "share", "factory");
   const gmLink = path.join(mac.home, ".local", "bin", "gm");
@@ -949,7 +946,7 @@ void test("install replaces a gm link an earlier install made for the GM", () =>
 });
 
 void test("with another gm on PATH install links nothing at ~/.local/bin/gm and prints one line naming it and the full path to the GM", () => {
-  const mac = makeMac({ profile: addonsProfile("commands") });
+  const mac = makeMac({ profile: profileWithParts("commands") });
   const factory = path.join(mac.home, ".local", "share", "factory");
   const stubBin = (mac.env.PATH ?? "").split(":")[0];
   const otherGm = path.join(stubBin, "gm");
@@ -971,7 +968,7 @@ void test("with another gm on PATH install links nothing at ~/.local/bin/gm and 
 });
 
 void test("with a file already at ~/.local/bin/gm install leaves it and prints one line naming it and the full path to the GM", () => {
-  const mac = makeMac({ profile: addonsProfile("commands") });
+  const mac = makeMac({ profile: profileWithParts("commands") });
   pathWithNoGm(mac);
   const factory = path.join(mac.home, ".local", "share", "factory");
   const gmLink = path.join(mac.home, ".local", "bin", "gm");
@@ -989,7 +986,7 @@ void test("with a file already at ~/.local/bin/gm install leaves it and prints o
 });
 
 void test("an install over an earlier release takes away the command links and files that release no longer has", () => {
-  const mac = makeMac({ profile: addonsProfile("commands") });
+  const mac = makeMac({ profile: profileWithParts("commands") });
   pathWithNoGm(mac);
   const factory = path.join(mac.home, ".local", "share", "factory");
   const bin = path.join(mac.home, ".local", "bin");
@@ -1015,7 +1012,7 @@ void test("an install over an earlier release takes away the command links and f
 });
 
 void test("install leaves a person's own ~/.local/bin/foreman link alone", () => {
-  const mac = makeMac({ profile: addonsProfile("commands") });
+  const mac = makeMac({ profile: profileWithParts("commands") });
   pathWithNoGm(mac);
   const oldLink = path.join(mac.home, ".local", "bin", "foreman");
   fs.mkdirSync(path.dirname(oldLink), { recursive: true });

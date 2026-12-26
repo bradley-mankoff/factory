@@ -54,7 +54,7 @@ const legacyClawProfile = [
 	"LIBRARY=$HOME/.local/share/factory/archon/workflows",
 	"FACTORYCLAW_MODEL=opencode-go/muse-spark-1.3-contributor",
 	"FACTORYCLAW_THINKING=high",
-	'FACTORY_ADDONS="commands login-jobs"',
+	'PARTS="commands login-jobs"',
 ].join("\n") + "\n";
 
 /** A value the project's own repo holds in its local git config. */
@@ -448,7 +448,7 @@ void test("a Profile that names no commit identity leaves the project's repo as 
 });
 
 void test("install links the factory command that puts and lists Asks into ~/.local/bin", () => {
-	// The link goes in only where the Profile names the commands add-on (fac-amz.5).
+	// The link goes in only where the Profile names the commands part (fac-amz.5).
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -497,8 +497,7 @@ void test("the one shipped Profile is a neutral example that installs nothing ou
 		);
 		assert.equal(value("PHONE"), "none");
 		assert.equal(value("PROTECTED_TARGETS"), "");
-		assert.equal(value("FACTORY_ADDONS"), "");
-		assert.equal(value("VETTED_EXTENSIONS"), "");
+		assert.equal(value("PARTS"), "");
 		assert.equal(value("ADDONS"), "");
 		assert.equal(value("ARCHON_HOME"), join(mac.home, ".local", "share", "factory", "archon"));
 		assert.equal(value("LIBRARY"), join(mac.home, ".local", "share", "factory", "archon", "workflows"));

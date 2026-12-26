@@ -41,24 +41,26 @@ export const pinnedValue = (name: string): string => {
 
 /**
  * A Profile a Mac that keeps its work local writes for itself: the squash landing, the
- * outside add-ons ticked, and placeholder repos and
- * folders. No such Profile ships in this repo (fac-qpv.6.7); a test that needs one writes
- * it here. It names `commands` and `login-jobs`, so its install keeps the command links
- * and login jobs: a test that needs the neutral stranger's install uses no Profile and
- * gets the shipped example instead (fac-amz.5).
+ * `commands` and `login-jobs` parts, and placeholder repos and folders. No such Profile
+ * ships in this repo (fac-qpv.6.7); a test that needs one writes it here. Its install keeps
+ * the command links and login jobs: a test that needs the neutral stranger's install uses
+ * no Profile and gets the shipped example instead (fac-amz.5).
  */
 export const squashProfile =
 	[
 		"# A Mac whose Profile keeps its work local.",
 		"LANDING=squash",
 		'PROTECTED_TARGETS="myrepo:main,develop otherrepo"',
-		'FACTORY_ADDONS="commands login-jobs"',
+		'PARTS="commands login-jobs"',
 		"PM_MODEL=chain/pm",
 		"BOARD_PORT=3917",
 		"CHAINS=$HOME/.config/factory/chains.json",
 		"ARCHON_HOME=$HOME/factory-local/.archon",
 		"LIBRARY=$HOME/factory-local/.archon/workflows",
 	].join("\n") + "\n";
+
+/** squashProfile with PARTS naming only the parts given, separated by spaces. */
+export const profileWithParts = (parts: string): string => squashProfile.replace(/^PARTS=.*$/m, `PARTS="${parts}"`);
 
 /** A stand-in at one edge of the system: a command that writes down how it was called.
  * `interpreter` is what runs it, `/bin/sh` unless the stand-in needs another. */
@@ -122,8 +124,7 @@ const profileKeys = [
 	"GM_MODEL",
 	"BOARD_PORT",
 	"PROJECTS_DIR",
-	"FACTORY_ADDONS",
-	"VETTED_EXTENSIONS",
+	"PARTS",
 	"PHONE",
 	"FACTORYCLAW_MODEL",
 	"FACTORYCLAW_THINKING",

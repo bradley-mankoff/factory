@@ -9,10 +9,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
-
-/** squashProfile names both outside add-ons; this names only the ones the test lists. */
-const addonsProfile = (addons: string): string => squashProfile.replace(/^FACTORY_ADDONS=.*$/m, `FACTORY_ADDONS="${addons}"`);
+import { makeMac, profileWithParts, squashProfile } from "./fixtures/install-mac.ts";
 
 void test("on a Mac with no LaunchAgents folder install writes its login jobs and exits 0", () => {
 	const mac = makeMac({ profile: squashProfile });
@@ -31,7 +28,7 @@ void test("on a Mac with no LaunchAgents folder install writes its login jobs an
 });
 
 void test("with commands ticked and ~/.local/bin off PATH install adds one marked line to ~/.zprofile", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const mac = makeMac({ profile: profileWithParts("commands") });
 
 	try {
 		// The stand-in Mac's PATH holds its own bin and Homebrew's, never the person's
@@ -52,7 +49,7 @@ void test("with commands ticked and ~/.local/bin off PATH install adds one marke
 });
 
 void test("a second install adds no second marked line", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const mac = makeMac({ profile: profileWithParts("commands") });
 
 	try {
 		const first = mac.install();
@@ -71,7 +68,7 @@ void test("a second install adds no second marked line", () => {
 });
 
 void test("install's closing lines say to open a new terminal to use pm, factory and gm", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const mac = makeMac({ profile: profileWithParts("commands") });
 
 	try {
 		const result = mac.install();
@@ -90,7 +87,7 @@ void test("install's closing lines say to open a new terminal to use pm, factory
 });
 
 void test("with ~/.local/bin already on PATH ~/.zprofile is left byte for byte unchanged", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const mac = makeMac({ profile: profileWithParts("commands") });
 	mac.env.PATH = `${join(mac.home, ".local", "bin")}:${mac.env.PATH}`;
 
 	const zprofile = join(mac.home, ".zprofile");
@@ -108,8 +105,8 @@ void test("with ~/.local/bin already on PATH ~/.zprofile is left byte for byte u
 	}
 });
 
-void test("with the commands add-on unticked ~/.zprofile is left byte for byte unchanged", () => {
-	const mac = makeMac({ profile: addonsProfile("") });
+void test("with the commands part unticked ~/.zprofile is left byte for byte unchanged", () => {
+	const mac = makeMac({ profile: profileWithParts("") });
 
 	const zprofile = join(mac.home, ".zprofile");
 

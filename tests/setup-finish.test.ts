@@ -582,30 +582,59 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 	onMac(makeMac({ bare: true }), (mac) => {
 		const result = setup(mac, "addons");
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
-		assert.match(result.stdout, /\[x\] archon-bar — a menu bar item that lists the Runs in flight/);
 		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
 		assert.match(result.stdout, /\[x\] hub — starts the hub page at login/);
 		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes/);
 		assert.match(result.stdout, /\[ \] pi-herdr-ding — a sound when a pane waits for you/);
 		assert.match(result.stdout, /\[ \] pi-soft-delete — keeps what a destructive command would destroy/);
-		assert.match(result.stdout, /\[ \] herdr-click-open — control-click a link in a pane/);
+		assert.doesNotMatch(result.stdout, /archon-bar|herdr-click-open/, "a name install does nothing for is not offered");
 	});
 });
 
-void test("the add-ons step records every Factory add-on and no vetted extension by default", () => {
+void test("the add-ons step records every Factory add-on and no vetted package by default", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-bar archon-web commands hub login-jobs", "the Factory's add-ons are ticked");
-		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "", "no vetted extension is ticked");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs archon-web hub", "the Factory's add-ons are ticked");
+		assert.equal(profile(mac, "ADDONS"), "", "no vetted package is ticked");
 	});
 });
 
 void test("the add-ons step records the ticks and unticks the person asks for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "archon-bar");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-web commands hub login-jobs", "the Factory add-on the person unticked is off");
-		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "pi-soft-delete", "the vetted extension the person ticked is on");
+		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "hub");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs archon-web", "the Factory add-on the person unticked is off");
+		assert.equal(profile(mac, "ADDONS"), "git:github.com/bradley-mankoff/pi-soft-delete managers runs person", "the vetted package the person ticked is an add-on");
+	});
+});
+
+void test("the add-ons step keeps what ADDONS already holds, and a tick adds only the pis a package's own line lacks", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		const own = "git:github.com/example/pi-mine managers\ngit:github.com/bradley-mankoff/pi-soft-delete@v1 runs";
+		mkdirSync(dirname(mac.profile), { recursive: true });
+		writeFileSync(mac.profile, `ADDONS='${own}'\n`);
+
+		assert.match(setupWithYes(mac, "addons"), /\[x\] pi-soft-delete/, "the list shows the package this Mac has");
+		assert.equal(profile(mac, "ADDONS"), own, "a run that ticks and unticks nothing leaves the lines alone");
+
+		setupWithYes(mac, "addons", "--on", "pi-soft-delete");
+		assert.equal(
+			profile(mac, "ADDONS"),
+			"git:github.com/example/pi-mine managers\ngit:github.com/bradley-mankoff/pi-soft-delete@v1 managers runs person",
+			"the version the person chose stays, for every pi",
+		);
+
+		setupWithYes(mac, "addons", "--off", "pi-soft-delete");
+		assert.equal(profile(mac, "ADDONS"), "git:github.com/example/pi-mine managers", "only the unticked package goes");
+	});
+});
+
+void test("the add-ons step refuses a name it no longer offers and saves nothing", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		const result = setup(mac, "addons", "--yes", "--on", "archon-bar");
+		assert.notEqual(result.status, 0);
+		assert.match(result.stderr, /archon-bar is not an add-on this step offers/);
+		assert.equal(existsSync(mac.profile), false, "no Profile is written");
 	});
 });
 
@@ -742,17 +771,13 @@ void test("SETUP.md asks for the projects folder, Projects suggested, and the tw
 	assert.match(guide, /`~\/Projects`/, "SETUP.md suggests Projects");
 	assert.ok(guide.includes("scripts/setup addons"), "SETUP.md shows the add-on lists");
 	assert.match(guide, /all ticked/, "SETUP.md says the Factory add-ons start ticked");
-	assert.match(guide, /all unticked/, "SETUP.md says the vetted extensions start unticked");
+	assert.match(guide, /all unticked/, "SETUP.md says the vetted packages start unticked");
 });
 
-void test("SETUP.md runs install again after the add-ons, and says archon-bar waits for its own installer", () => {
+void test("SETUP.md runs install again after the add-ons, and offers only what install acts on", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.match(guide, /scripts\/install\.sh\n/, "SETUP.md runs install again so the ticked commands and login jobs take effect");
-	assert.match(
-		guide,
-		/archon-bar is recorded for its own installer/,
-		"SETUP.md says archon-bar waits for its own installer",
-	);
+	assert.doesNotMatch(guide, /archon-bar|herdr-click-open/, "SETUP.md names no add-on the step does not offer");
 });
 
 void test("SETUP.md says the core is already installed and names no herdr install", () => {

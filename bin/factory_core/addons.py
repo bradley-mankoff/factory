@@ -26,7 +26,10 @@ Google's agy is. Both are pinned exactly here, so pi update --extensions cannot 
 
 The first install after the four old lines (PM_PACKAGES, RUN_PACKAGES, PM_EXTENSIONS and
 RUN_EXTENSIONS) existed carries them into ADDONS and leaves the old lines as comments, so
-after that nothing reads them. A path a Mac does not have loaded nothing before, so it is
+after that nothing reads them. The same step carries the names install acts on from
+FACTORY_ADDONS and VETTED_EXTENSIONS into PARTS, the setting for what install does beside
+packages, says which other names it left out, and stops an install whose PARTS holds a name
+install does not know. A path a Mac does not have loaded nothing before, so it is
 left out and the carry-over says so; a source in ADDONS that is neither a package source
 nor a path on this Mac, or a pi that is not one of the three, stops an install before it
 changes either Factory pi folder, naming the line. The word `none` as the whole ADDONS
@@ -46,7 +49,10 @@ of a source serves the check, the carry-over and the name.
 The Profile is read and rewritten by factory_core/settings.py alone.
 
 The command line is install.sh's interface: `carry`, `packages`, `extensions`, `source`
-and `write-packages`, each answering from the shipped list and the Profile's ADDONS.
+and `write-packages`, each answering from the shipped list and the Profile's ADDONS. The
+add-ons step of scripts/setup uses `parts`, which prints the names PARTS takes, `vetted`,
+which prints the vetted packages, or with --named only those ADDONS names now, and `choose`,
+which puts one in or takes it out.
 """
 
 import argparse
@@ -101,9 +107,18 @@ SHIPPED = [
     ("pi-web-access", PI_WEB_ACCESS, ("managers", "runs"), None),
 ]
 
-# The four lines the first install carries over, in the order it reads them: a word in a
-# packages line is a package source as pi install takes it, a word in an extensions line is
-# a path to link into that pi's extensions folder.
+# The packages setup offers beside the Factory's own, each with the pis a tick loads it in.
+VETTED = {
+    "pi-herdr-ding": (f"{_BRADLEY}/pi-herdr-ding", ("managers", "person")),
+    "pi-soft-delete": (f"{_BRADLEY}/pi-soft-delete", ("managers", "runs", "person")),
+}
+
+# The two lines PARTS replaced. Both also held names install did nothing for.
+_OLD_PART_KEYS = ("FACTORY_ADDONS", "VETTED_EXTENSIONS")
+
+# The four lines the first install carries over into ADDONS, in the order it reads them: a
+# word in a packages line is a package source as pi install takes it, a word in an
+# extensions line is a path to link into that pi's extensions folder.
 _OLD_PACKAGE_LINES = (("PM_PACKAGES", "managers"), ("RUN_PACKAGES", "runs"))
 _OLD_EXTENSION_LINES = (("PM_EXTENSIONS", "managers"), ("RUN_EXTENSIONS", "runs"))
 _OLD_KEYS = tuple(key for key, _pi in _OLD_PACKAGE_LINES + _OLD_EXTENSION_LINES)
@@ -545,18 +560,25 @@ def _without_version(entry):
 
 
 def carry_over(profile, person_dir):
-    """Carries the four old lines into ADDONS, once, and validates ADDONS either way.
+    """Carries the old lines into ADDONS and PARTS, once, and validates both either way.
 
     An ADDONS already in the Profile is read first staying as it is, line for line, and a
-    bad line in it refuses the carry before anything is written. A carried source joins
-    the ADDONS line of the same source, version included, when there is one, or takes a
-    new line in the order the old lines named it, with `person` added where the
-    person's own pi loads it today. Each shipped add-on his pi loads today gets a `person`
-    line too, naming the package without a version, whether or not an old line named it;
-    what only his pi has is not carried over. A carried path this Mac does not have is
-    left out with a note, because it loaded nothing before; the notes are returned for
-    the caller to print."""
-    _addons_in(settings_module.profile_values(profile, ["ADDONS"]))
+    bad line in it, or an unknown name in PARTS, refuses the carry before anything is
+    written. A carried source joins the ADDONS line of the same source, version included,
+    when there is one, or takes a new line in the order the old lines named it, with
+    `person` added where the person's own pi loads it today. Each shipped add-on his pi
+    loads today gets a `person` line too, naming the package without a version, whether or
+    not an old line named it; what only his pi has is not carried over. A carried path this
+    Mac does not have is left out with a note, because it loaded nothing before, and so is
+    a name install did nothing for; the notes are returned for the caller to print."""
+    held = settings_module.profile_values(profile, ["ADDONS", "PARTS"])
+    _addons_in(held)
+    parts = settings_module.entry("PARTS")
+    unknown = settings_module.unknown_words(parts, held.get("PARTS", ""))
+    if unknown:
+        raise settings_module.Refused(
+            f"PARTS names {_listed(unknown)}, which install does not know; it takes {settings_module.allowed_words(parts)}"
+        )
     notes = []
 
     def carried_entry(key, pi, word, from_packages):
@@ -596,8 +618,63 @@ def carry_over(profile, person_dir):
         ]
         return "\n".join(_line(entry) for entry in _one_per_source(_addons_in(values) + carried + shipped))
 
+    def parts_value(values):
+        old = [word for key in _OLD_PART_KEYS for word in settings_module.words_in(values[key])]
+        now = settings_module.words_in(values["PARTS"])
+        left_out = dict.fromkeys(word for word in old if word not in parts["choices"])
+        if left_out:
+            notes.append(f"note: not carried into PARTS, because install did nothing for them: {_listed(left_out)}")
+        return " ".join(dict.fromkeys(now + [word for word in old if word in parts["choices"]]))
+
     settings_module.replace_old_keys(profile, _OLD_KEYS, "ADDONS", addons_value)
+    settings_module.replace_old_keys(profile, _OLD_PART_KEYS, "PARTS", parts_value)
     return notes
+
+
+def _listed(words):
+    """Words as a sentence lists them: a, b and c."""
+    *first, last = words
+    return f"{', '.join(first)} and {last}" if first else last
+
+
+def _vetted_entry(name):
+    """The vetted package `name` as the entry a tick adds."""
+    source, pis = VETTED[name]
+    return _Entry(name, source, pis, "package")
+
+
+def _naming(entries, name):
+    """The entries that are the vetted package `name`, whatever their source or version."""
+    return [entry for entry in entries if _same_addon(entry, _vetted_entry(name))]
+
+
+def _saved_entries():
+    """This Mac's ADDONS entries as saved: a path it lacks for now is install's to refuse."""
+    values = settings_module.profile_values(settings_module.profile_path(), ["ADDONS"])
+    return parse_addons(values.get("ADDONS", ""), check_exists=False)
+
+
+def vetted_named():
+    """The vetted packages this Mac's ADDONS names now."""
+    entries = _saved_entries()
+    return [name for name in VETTED if _naming(entries, name)]
+
+
+def choose_vetted(turned_on, turned_off):
+    """Puts each vetted package turned on into this Mac's ADDONS and takes each turned off
+    out. A package a line already names, from a checkout or at a version, keeps that source
+    and gains only the pis no line of it has, so no pi loads it twice."""
+    entries = _saved_entries()
+    for name in turned_on:
+        wanted, lines = _vetted_entry(name), _naming(entries, name)
+        if lines:
+            lines[0].pis |= wanted.pis.difference(*(entry.pis for entry in lines))
+        else:
+            entries.append(wanted)
+    for name in turned_off:
+        gone = _naming(entries, name)
+        entries = [entry for entry in entries if entry not in gone]
+    settings_module.set_value("ADDONS", "\n".join(map(_line, entries)))
 
 
 def shown_addons(value, person_dir):
@@ -697,6 +774,15 @@ def main(argv):
     write.add_argument("--claude", action="store_true")
     write.add_argument("--agy", action="store_true")
 
+    commands.add_parser("parts")
+
+    vetted = commands.add_parser("vetted")
+    vetted.add_argument("--named", action="store_true")
+
+    choose = commands.add_parser("choose")
+    choose.add_argument("--on", action="append", default=[], choices=VETTED)
+    choose.add_argument("--off", action="append", default=[], choices=VETTED)
+
     args = parser.parse_args(argv)
     conditions = {"claude": getattr(args, "claude", False), "agy": getattr(args, "agy", False)}
     try:
@@ -716,6 +802,12 @@ def main(argv):
         elif args.command == "write-packages":
             entries = merged_entries(_profile_entries(args.profile), conditions)
             write_packages(args.settings, package_sources(entries, args.pi, conditions, "all"))
+        elif args.command == "parts":
+            print(*settings_module.entry("PARTS")["choices"])
+        elif args.command == "vetted":
+            print(*(vetted_named() if args.named else VETTED))
+        elif args.command == "choose":
+            choose_vetted(args.on, args.off)
     except BadAddons as error:
         if error.line is not None:
             print(f"error: ADDONS line '{error.line}' {error.reason}", flush=True)

@@ -16,8 +16,8 @@ is written through a symlink to the file it points at. A written value is single
 whenever it needs it, so no character in it can run as a command when the file is
 sourced; a value with a line break or bytes that are not UTF-8 is refused, except
 ADDONS, whose value is one add-on on each line (factory_core/addons.py reads its lines).
-Install's one-time move of the old package and extension lines into ADDONS is written
-here too (`replace_old_keys`), so no other program reads or writes the Profile.
+Install's one-time move of old lines into ADDONS and PARTS is written here too
+(`replace_old_keys`), so no other program reads or writes the Profile.
 
 Reading keeps the last good value of every setting. This module notes each allowed
 value as it is read or saved, in its own record at
@@ -154,18 +154,12 @@ SETTINGS = [
         "folder or file", "~/Projects", "Folders", "at once",
     ),
     _entry(
-        "FACTORY_ADDONS", "Factory add-ons ticked",
-        "The Factory's own add-ons this Mac has ticked, as a space-separated list of names. install acts on the ticked ones at the next install, and on none of them until one is named.",
+        "PARTS", "What install does beside packages",
+        "What install does on this Mac beside installing packages: commands links the Factory's commands into ~/.local/bin, login-jobs starts the herdr server and the Beads board at login, refreshes the model catalogs hourly and runs the watchdog, archon-web starts Archon's web page at login, and hub starts the status page at login.",
         "list of words", "", "Add-ons and packages", "after Apply",
+        choices=["commands", "login-jobs", "archon-web", "hub"],
         allows_none=True,
-        none_means="no Factory add-on is ticked",
-    ),
-    _entry(
-        "VETTED_EXTENSIONS", "Vetted extensions ticked",
-        "The vetted extra extensions and plugins this Mac has ticked, beside the Factory's own add-ons, as a space-separated list of names install acts on at the next install.",
-        "list of words", "", "Add-ons and packages", "after Apply",
-        allows_none=True,
-        none_means="no vetted extension is ticked",
+        none_means="install links no command and starts none of these at login",
     ),
     _entry(
         "ADDONS", "Add-ons each pi loads",
@@ -342,7 +336,22 @@ def allowed_words(entry):
         return "a folder or file path on one line" + (", or none" if entry["allows_none"] else "")
     if kind == "add-ons":
         return "one add-on on each line: its source, then its pis (managers, runs, person)" + (", or none" if entry["allows_none"] else "")
-    return "a space-separated list of words" + (", or none" if entry["allows_none"] else "")
+    if entry["choices"]:
+        words = f"a space-separated list of any of {', '.join(entry['choices'])}"
+    else:
+        words = "a space-separated list of words"
+    return words + (", or none" if entry["allows_none"] else "")
+
+
+def words_in(value):
+    """The words a list setting's value names: `none` alone names nothing."""
+    words = value.split()
+    return [] if [word.lower() for word in words] == ["none"] else words
+
+
+def unknown_words(setting, value):
+    """The words in a list setting's value that are not among its choices, where it has any."""
+    return [word for word in words_in(value) if setting["choices"] and word not in setting["choices"]]
 
 
 def entry(key):
@@ -431,7 +440,7 @@ def _canonical(entry, value):
         # A leading ~ on a word names the home folder, as it does for a folder or
         # file setting: a quoted '~/a.ts' in the Profile would never expand.
         words = " ".join(os.path.expanduser(word) if word.startswith("~") else word for word in value.split())
-        if not words and not entry["allows_none"]:
+        if unknown_words(entry, words) or not words and not entry["allows_none"]:
             _refuse_value(entry, value)
         return words
     # text, address and folder or file hold the words they are given, exactly,
@@ -652,6 +661,8 @@ def _allowed_on_read(setting, value):
         return not any(character.isspace() for character in value)
     if kind == "add-ons":
         return addons_module.syntax_ok(value)
+    if kind == "list of words":
+        return not unknown_words(setting, value)
     return True
 
 
@@ -1192,8 +1203,8 @@ def replace_old_keys(profile, old_keys, key, value_from):
 
 # The keys a new Profile sets rather than only shows, because a person changes them first.
 _SET_IN_A_NEW_PROFILE = {
-    "PM_MODEL", "EM_MODEL", "EO_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "FACTORY_ADDONS",
-    "VETTED_EXTENSIONS", "ADDONS", "PHONE", "LANDING", "FULL_CHECKS", "MAX_RUNS", "MAX_PROJECTS", "PRIORITY_FLOOR",
+    "PM_MODEL", "EM_MODEL", "EO_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "PARTS",
+    "ADDONS", "PHONE", "LANDING", "FULL_CHECKS", "MAX_RUNS", "MAX_PROJECTS", "PRIORITY_FLOOR",
     "WATCHDOG", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
 }
 

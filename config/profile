@@ -61,15 +61,12 @@ PROJECTS_DIR=$HOME/Projects
 
 # --- Add-ons and packages ---
 
-# Factory add-ons ticked. The Factory's own add-ons this Mac has ticked, as a space-separated list
-# of names. install acts on the ticked ones at the next install, and on none of them until one is
-# named. It takes a space-separated list of words, or none.
-FACTORY_ADDONS=
-
-# Vetted extensions ticked. The vetted extra extensions and plugins this Mac has ticked, beside the
-# Factory's own add-ons, as a space-separated list of names install acts on at the next install. It
-# takes a space-separated list of words, or none.
-VETTED_EXTENSIONS=
+# What install does beside packages. What install does on this Mac beside installing packages:
+# commands links the Factory's commands into ~/.local/bin, login-jobs starts the herdr server and
+# the Beads board at login, refreshes the model catalogs hourly and runs the watchdog, archon-web
+# starts Archon's web page at login, and hub starts the status page at login. It takes a
+# space-separated list of any of commands, login-jobs, archon-web, hub, or none.
+PARTS=
 
 # Add-ons each pi loads. pi packages and extension files beyond what the Factory ships, shown here
 # as one list with the shipped add-ons: each add-on with a mark for the Managers, the Runs and the

@@ -308,13 +308,13 @@ void test("with no project holding a Beads database the board starts in the home
 
 void test("the board starts on the port the Mac's Profile names, and on 3917 when it names none", () => {
 	// This Mac's Profile was written before the key existed, so it names no port.
-	// The board's login job goes in only where the Profile names the login-jobs add-on (fac-amz.5).
-	const nameless = makeMac({ profile: shippedProfile(), profileExtra: "FACTORY_ADDONS=\"login-jobs\"\n" });
-	const named = makeMac({ profile: shippedProfile(), profileExtra: "BOARD_PORT=4400\nFACTORY_ADDONS=\"login-jobs\"\n" });
+	// The board's login job goes in only where the Profile names the login-jobs part (fac-amz.5).
+	const nameless = makeMac({ profile: shippedProfile(), profileExtra: "PARTS=\"login-jobs\"\n" });
+	const named = makeMac({ profile: shippedProfile(), profileExtra: "BOARD_PORT=4400\nPARTS=\"login-jobs\"\n" });
 
 	try {
-		// The rewrite drops the appended add-on line, so it is named again here.
-		writeFileSync(nameless.profile, `${shippedProfile().replace(/^BOARD_PORT=.*$/m, "")}FACTORY_ADDONS="login-jobs"\n`);
+		// The rewrite drops the appended PARTS line, so it is named again here.
+		writeFileSync(nameless.profile, `${shippedProfile().replace(/^BOARD_PORT=.*$/m, "")}PARTS="login-jobs"\n`);
 
 		for (const mac of [nameless, named]) {
 			const result = mac.install();
