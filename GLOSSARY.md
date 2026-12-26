@@ -35,6 +35,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Flow**: the checks an agent's work must pass before that agent may finish its node.
 - **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a wrong sentence, or a note. The first three withhold approval.
 - **Full check**: everything a project checks before work lands, the command `FACTORY_CHECK` in its `.archon/.env`. A **scoped check** is a narrower one given to a Run, for the work and the reviews only.
+- **Demo**: what the Human judges a finished piece by: a slideshow of screenshots, before and after, that he turns himself. It opens with where he meets the piece, what is different now and what to judge. A video takes its place only for an animation or a product shown to outsiders.
 - **Human gate**: the point where a Run waits for the Human to judge a demo.
 - **Landing**: putting finished commits on the branch they belong to, by pull request or as one squashed commit, as this Mac or the project says. The **landing branch** is the one a project's Epics start from and land on: develop, unless the project names another.
 - **Worktree verdict**: what a Run's worktree has become. KEEP is in use, REVIEW holds something found nowhere else, LANE is a place Runs land, DEAD can go.
