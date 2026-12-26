@@ -6,8 +6,8 @@
  * copied with the rest of project-manager/, and the recorder among them is copied into the
  * Run pi folder too, because every Run node loads it (fac-8xl, fac-0r6.5). The Human's
  * pi-herdr-ding and pi-soft-delete are his own packages, which install leaves where they
- * are; a Profile's PM_PACKAGES or RUN_PACKAGES adds a package to its own folder alone
- * (fac-iaw.3). The seam is installation: scripts/install.sh runs with a temporary HOME and
+ * are; the Profile's one ADDONS setting adds a package to each folder it names for it
+ * alone (fac-iaw.3). The seam is installation: scripts/install.sh runs with a temporary HOME and
  * stand-ins at the system's edges, `pi` among them, and the test reads back the calls pi
  * recorded and the files install leaves on that Mac. Nothing here looks inside install.sh.
  */
@@ -366,7 +366,7 @@ void test("the Manager folder holds herdr's pi integration, so its pane state an
 void test("the shipped example installs no extra package into the Run pi folder", () => {
 	// The example is neutral: a stranger's install adds nothing outside the Factory's folders
 	// until the Profile names it (fac-amz.5, fac-0r6.2). A Mac that wants soft delete names it
-	// in RUN_PACKAGES, as the test below does.
+	// in ADDONS for the Runs, as the test below does.
 	const mac = makeMac();
 
 	try {
@@ -388,11 +388,11 @@ void test("the shipped example installs no extra package into the Run pi folder"
 	}
 });
 
-void test("a Profile's RUN_PACKAGES installs each named package into the Run pi folder and no other", () => {
+void test("ADDONS naming a package for the Runs installs it into the Run pi folder and no other", () => {
 	const mac = makeMac({
 		profile: squashProfile,
 		profileExtra:
-			'RUN_PACKAGES="git:github.com/bradley-mankoff/pi-soft-delete git:github.com/example/pi-extra"\n',
+			"ADDONS='git:github.com/bradley-mankoff/pi-soft-delete runs\ngit:github.com/example/pi-extra runs'\n",
 	});
 
 	try {
@@ -422,10 +422,11 @@ void test("a Profile's RUN_PACKAGES installs each named package into the Run pi 
 	}
 });
 
-void test("a Profile's PM_PACKAGES installs each named package into the Manager pi folder and no other", () => {
+void test("ADDONS naming a package for the Managers installs it into the Manager pi folder and no other", () => {
 	const mac = makeMac({
 		profile: squashProfile,
-		profileExtra: 'PM_PACKAGES="git:github.com/bradley-mankoff/pi-herdr-ding git:github.com/example/pi-pm-extra"\n',
+		profileExtra:
+			"ADDONS='git:github.com/bradley-mankoff/pi-herdr-ding managers\ngit:github.com/example/pi-pm-extra managers'\n",
 	});
 
 	try {
@@ -448,10 +449,10 @@ void test("a Profile's PM_PACKAGES installs each named package into the Manager 
 	}
 });
 
-void test("a Manager's merged settings keep the packages the Profile's PM_PACKAGES names", () => {
+void test("a Manager's merged settings keep the packages ADDONS names for the Managers", () => {
 	const mac = makeMac({
 		profile: squashProfile,
-		profileExtra: "PM_PACKAGES='git:github.com/bradley-mankoff/pi-herdr-ding'\n",
+		profileExtra: "ADDONS='git:github.com/bradley-mankoff/pi-herdr-ding managers'\n",
 	});
 
 	try {
@@ -467,10 +468,10 @@ void test("a Manager's merged settings keep the packages the Profile's PM_PACKAG
 	}
 });
 
-void test("dropping a source from PM_PACKAGES stops a Manager loading it at the next install", () => {
+void test("dropping a line from ADDONS stops a Manager loading its package at the next install", () => {
 	const mac = makeMac({
 		profile: squashProfile,
-		profileExtra: "PM_PACKAGES='git:github.com/bradley-mankoff/pi-herdr-ding'\n",
+		profileExtra: "ADDONS='git:github.com/bradley-mankoff/pi-herdr-ding managers'\n",
 	});
 
 	try {
@@ -489,8 +490,8 @@ void test("dropping a source from PM_PACKAGES stops a Manager loading it at the 
 
 void test("the shipped example installs no extra package into the Manager pi folder", () => {
 	// The example is neutral: a stranger's Managers run on the core alone, and a Mac that
-	// wants its own packages names them in PM_PACKAGES (fac-amz.5, fac-0r6.2), as the test
-	// above does.
+	// wants its own packages names them in ADDONS for the Managers (fac-amz.5, fac-0r6.2),
+	// as the test above does.
 	const mac = makeMac();
 
 	try {
@@ -509,7 +510,7 @@ void test("the shipped example installs no extra package into the Manager pi fol
 
 void test("the shipped example links no outside extension file into the Manager folder", () => {
 	// The example is neutral: a loose extension file on the Mac reaches a Manager only where
-	// the Profile's PM_EXTENSIONS names it (fac-amz.5, fac-0r6.2), as the test below does.
+	// ADDONS names it for the Managers (fac-amz.5, fac-0r6.2), as the test below does.
 	const mac = makeMac();
 
 	try {
@@ -529,8 +530,8 @@ void test("the shipped example links no outside extension file into the Manager 
 	}
 });
 
-void test("a Profile's PM_EXTENSIONS links each named extension into the Manager pi folder and no other", () => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n' });
+void test("ADDONS naming an extension file for the Managers links it into the Manager pi folder and no other", () => {
+	const mac = makeMac({ profile: squashProfile, profileExtra: "ADDONS='$HOME/work/extensions/chatgpt-seats.ts managers'\n" });
 
 	try {
 		const extension = extensionFile(mac, "chatgpt-seats.ts");
@@ -545,10 +546,10 @@ void test("a Profile's PM_EXTENSIONS links each named extension into the Manager
 	}
 });
 
-void test("dropping a path from PM_EXTENSIONS removes that link and no other", () => {
+void test("dropping an extension line from ADDONS removes that link and no other", () => {
 	const mac = makeMac({
 		profile: squashProfile,
-		profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts $HOME/work/extensions/old-seats.ts"\n',
+		profileExtra: "ADDONS='$HOME/work/extensions/chatgpt-seats.ts managers\n$HOME/work/extensions/old-seats.ts managers'\n",
 	});
 
 	try {
@@ -558,7 +559,7 @@ void test("dropping a path from PM_EXTENSIONS removes that link and no other", (
 		assert.equal(first.status, 0, first.stderr || first.stdout);
 		assert.equal(readlinkSync(join(managerExtensions(mac.home), "old-seats.ts")), dropped, "both listed extensions are linked first");
 
-		writeFileSync(mac.profile, squashProfile + 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n');
+		writeFileSync(mac.profile, squashProfile + "ADDONS='$HOME/work/extensions/chatgpt-seats.ts managers'\n");
 		const second = mac.install();
 		assert.equal(second.status, 0, second.stderr || second.stdout);
 
@@ -573,26 +574,29 @@ void test("dropping a path from PM_EXTENSIONS removes that link and no other", (
 	}
 });
 
-void test("PM_EXTENSIONS naming a file this Mac does not have links nothing and says so", () => {
-	// The shipped example names the personal Mac's own files, which another Mac need not
-	// have: install reports the path and makes no link, rather than leaving one that dangles.
-	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/gone.ts"\n' });
+void test("ADDONS naming an extension file this Mac does not have stops install and links nothing", () => {
+	// A line install cannot honour stops it before either folder changes, naming the line:
+	// the remedy is to fix the line, not a dangling link a Manager would try to load
+	// (fac-as77.30.1). A path an old line named is carried over differently: it loaded
+	// nothing before, so the carry-over leaves it out and says so.
+	const mac = makeMac({ profile: squashProfile, profileExtra: "ADDONS='$HOME/work/extensions/gone.ts managers'\n" });
 
 	try {
 		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(result.status, 0, "install stops");
+		assert.match(result.stderr + result.stdout, /gone\.ts managers/, "install names the line it refused");
 
 		assert.equal(hasExtension(mac.home, "gone.ts"), false, "no link is made, dangling or otherwise");
-		assert.match(result.stderr, /PM_EXTENSIONS names .*gone\.ts, which this Mac does not have/, "install names the path it did not link");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
 
-void test("a link to a named extension that has since left the Mac is removed at the next install", () => {
-	// A Manager must not start with a link to a file that is gone: install says the Profile
-	// names a path it cannot link, and drops the link the earlier install made to it.
-	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n' });
+void test("an ADDONS extension file that has since left the Mac stops the next install, naming its line", () => {
+	// The file the line named is gone, so the line is a source that is not a path on this
+	// Mac: install stops before either folder changes, and the link stays until the line
+	// is fixed or taken out (fac-as77.30.1).
+	const mac = makeMac({ profile: squashProfile, profileExtra: "ADDONS='$HOME/work/extensions/chatgpt-seats.ts managers'\n" });
 
 	try {
 		const extension = extensionFile(mac, "chatgpt-seats.ts");
@@ -602,22 +606,23 @@ void test("a link to a named extension that has since left the Mac is removed at
 
 		rmSync(extension);
 		const second = mac.install();
-		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.notEqual(second.status, 0, "install stops");
+		assert.match(second.stderr + second.stdout, /chatgpt-seats\.ts managers/, "and names the line whose file is gone");
 
-		assert.equal(hasExtension(mac.home, "chatgpt-seats.ts"), false, "the link to the missing file is gone");
+		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), extension, "the folder is as it was until the line is fixed");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
 
-void test("a Run's merged settings keep the packages the Profile's RUN_PACKAGES names", () => {
+void test("a Run's merged settings keep the packages ADDONS names for the Runs", () => {
 	// install merges the Factory's settings.json over the file pi wrote, and that file is the
-	// last word on which packages a Run loads. The Profile's extras therefore go in after the
-	// merge, or pi's record of them would be overwritten and the package fetched but never
-	// loaded (fac-iaw.3).
+	// last word on which packages a Run loads. The list therefore writes the folder's
+	// packages whole after the installs above, or pi's record of them would be overwritten
+	// and the package fetched but never loaded (fac-iaw.3).
 	const mac = makeMac({
 		profile: squashProfile,
-		profileExtra: "RUN_PACKAGES='git:github.com/bradley-mankoff/pi-soft-delete'\n",
+		profileExtra: "ADDONS='git:github.com/bradley-mankoff/pi-soft-delete runs'\n",
 	});
 
 	try {
@@ -633,7 +638,7 @@ void test("a Run's merged settings keep the packages the Profile's RUN_PACKAGES 
 	}
 });
 
-void test("with RUN_PACKAGES unset, a Run loads only the Factory's own packages", () => {
+void test("with ADDONS naming nothing for the Runs, a Run loads only the Factory's own packages", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {

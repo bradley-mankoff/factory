@@ -9,14 +9,14 @@ Both sets are pinned at the top of `scripts/install.sh`.
 
 | Here | Becomes |
 |---|---|
-| `settings.json` | the packages and thinking levels both start from. `project-manager/agent-settings.json` replaces the package list for Managers |
+| `settings.json` | the thinking levels both start from; `project-manager/agent-settings.json` adds the Managers' own. Neither names packages: the one list in `bin/factory_core/addons.py` does, and install writes each folder's package list from it |
 | `claude-bridge.json` | the Claude bridge's settings, on a Mac that chose Claude (`--claude`, kept as `CLAUDE=yes` in its Profile). Claude Code's own opening prompt is off, so pi's prompt is all a model gets |
 | `antigravity-bridge.json` | the Gemini bridge's settings, for Managers alone, on a Mac with Google's `agy`. In a Run every `agy` command would run twice |
 | `agents/` | the Scout and the Spec checker, which a Manager sends |
 
 Install adds, in both, links to the Chains file and to the person's own `auth.json`: a link and not a copy, because a second refresh token would make the other one stale. An expired login is renewed by the person with `/login` in his own pi.
 
-A Mac adds packages of its own through the Profile: `PM_PACKAGES` and `PM_EXTENSIONS` for Managers, `RUN_PACKAGES` and `RUN_EXTENSIONS` for Runs. None is part of the core.
+A Mac adds add-ons of its own through the one `ADDONS` setting in its Profile: one add-on on each line, its source then the pis that load it (`managers`, `runs`, `person`). A local package folder is installed as pi install takes it; an extension file is linked into each named folder's `extensions/`. None is part of the core, and install writes nothing into the person's own pi.
 
 ## Worth knowing
 

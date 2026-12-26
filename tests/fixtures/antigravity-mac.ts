@@ -5,8 +5,8 @@
  * a stub `agy` that plays scripted ACP turns, and a scratch HOME and pi agent
  * folder so nothing touches the person's own pi or plan.
  *
- * The tarball is the exact npm artifact install pins (scripts/install.sh's
- * antigravity_bridge), unpacked here per test instead of fetched; its README
+ * The tarball is the exact npm artifact install pins (GEMINI_BRIDGE in
+ * bin/factory_core/addons.py), unpacked here per test instead of fetched; its README
  * records where it came from and its hash. The bridge's three dependencies are
  * outside services to these tests, so deps/ holds the small stand-ins for them:
  * the tests never open a dialog, bridge a pi tool to agy, or delegate through

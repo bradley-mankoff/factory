@@ -20,7 +20,7 @@ import { test } from "node:test";
 import { logOf, makeMac, pinnedValue, profileValue, releaseArchive, repoRoot } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
-const bridge = pinnedValue("bridge");
+const bridge = pinnedValue("CLAUDE_BRIDGE");
 
 /** A guard that checks a string before the test reads it as text. */
 function isString(value: unknown): value is string {

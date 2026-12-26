@@ -18,18 +18,25 @@ export const repoRoot = join(import.meta.dirname, "..", "..");
 export const shippedProfile = (): string => readFileSync(join(repoRoot, "config", "profile"), "utf8");
 
 /**
- * The value scripts/install.sh pins under one name at its top, read the way the installer
- * reads it. Its top is the one place the version sets live (`map/paths.txt`), so a Mac that
- * stands in for this one reports that release rather than a copy of the number here.
+ * A value pinned under one name where install pins it, read the way install reads it: the
+ * version sets at the top of scripts/install.sh, or one of the package pins in the one
+ * add-on list (bin/factory_core/addons.py), so a Mac that stands in for this one reports
+ * those releases rather than a copy of the numbers here.
  */
 export const pinnedValue = (name: string): string => {
 	const line = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8")
 		.split("\n")
 		.find((each) => each.startsWith(`${name}=`));
 
-	if (!line) {throw new Error(`scripts/install.sh pins no ${name}`);}
+	if (line) {return line.slice(name.length + 1);}
 
-	return line.slice(name.length + 1);
+	for (const each of readFileSync(join(repoRoot, "bin", "factory_core", "addons.py"), "utf8").split("\n")) {
+		const match = new RegExp(`^${name} = "([^"]*)"$`).exec(each);
+
+		if (match?.[1]) {return match[1];}
+	}
+
+	throw new Error(`neither scripts/install.sh nor the add-on list pins ${name}`);
 };
 
 /**
@@ -106,10 +113,7 @@ const profileKeys = [
 	"ARCHON_HOME",
 	"LIBRARY",
 	"CHAINS",
-	"RUN_EXTENSIONS",
-	"RUN_PACKAGES",
-	"PM_PACKAGES",
-	"PM_EXTENSIONS",
+	"ADDONS",
 	"PM_SKILLS_DIR",
 	"GIT_NAME",
 	"GIT_EMAIL",
@@ -634,7 +638,7 @@ esac`,
 		// The Runs' folder starts with the fork already in place at its pin, as a Mac this
 		// install already reached holds it; the Managers' folder starts without it.
 		mkdirSync(join(piAgent, "git", "github.com", "bradley-mankoff", "pi-claude-bridge"), { recursive: true });
-		writeFileSync(join(piAgent, "settings.json"), `${JSON.stringify({ packages: [pinnedValue("bridge")] }, null, 2)}\n`);
+		writeFileSync(join(piAgent, "settings.json"), `${JSON.stringify({ packages: [pinnedValue("CLAUDE_BRIDGE")] }, null, 2)}\n`);
 		mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
 	}
 

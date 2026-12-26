@@ -499,7 +499,7 @@ void test("the one shipped Profile is a neutral example that installs nothing ou
 		assert.equal(value("PROTECTED_TARGETS"), "");
 		assert.equal(value("FACTORY_ADDONS"), "");
 		assert.equal(value("VETTED_EXTENSIONS"), "");
-		assert.equal(value("PM_PACKAGES"), "");
+		assert.equal(value("ADDONS"), "");
 		assert.equal(value("ARCHON_HOME"), join(mac.home, ".local", "share", "factory", "archon"));
 		assert.equal(value("LIBRARY"), join(mac.home, ".local", "share", "factory", "archon", "workflows"));
 

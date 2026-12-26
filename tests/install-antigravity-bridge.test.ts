@@ -118,7 +118,7 @@ const removeMac = (mac: ReturnType<typeof makeMac>): void => {
 };
 
 void test("install pins the Gemini bridge at exactly 1.23.12", () => {
-	assert.equal(pinnedValue("antigravity_bridge"), bridgeSource);
+	assert.equal(pinnedValue("GEMINI_BRIDGE"), bridgeSource);
 });
 
 void test("on a Mac with agy, install takes the Gemini bridge into the Managers' pi folder and no other", () => {

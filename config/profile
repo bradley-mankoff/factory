@@ -71,6 +71,13 @@ FACTORY_ADDONS=
 # takes a space-separated list of words, or none.
 VETTED_EXTENSIONS=
 
+# Add-ons this Mac adds. pi packages and extension files beyond what the Factory ships. A source is
+# as pi install takes it, or the path of a package folder or an extension file. install installs and
+# links each into the pi folders it names at the next install, and writes nothing into the person's
+# own pi; a line naming a shipped add-on adds its pis to the shipped ones. It takes one add-on on
+# each line: its source, then its pis (managers, runs, person), or none.
+ADDONS=
+
 # --- Phone and peer ---
 
 # How the phone reaches the Factory. How the person reaches the Factory from a phone, through
@@ -79,25 +86,6 @@ VETTED_EXTENSIONS=
 PHONE=none
 
 # --- Add-ons and packages ---
-
-# Extra Run extensions. Extra pi extension files the Factory's Run pi folder loads, as a
-# space-separated list of absolute paths. install links each into that folder alone. It takes a
-# space-separated list of words, or none.
-#RUN_EXTENSIONS=
-
-# Extra Run packages. Extra pi packages the Factory's Run pi folder loads, as a space-separated list
-# of sources the way pi install takes them. install installs each into that folder alone, never into
-# ~/.pi/agent. It takes a space-separated list of words, or none.
-#RUN_PACKAGES=
-
-# Extra Manager packages. Extra pi packages the Project Managers' pi folder loads, in the same form
-# as RUN_PACKAGES and into that folder alone. It takes a space-separated list of words, or none.
-PM_PACKAGES=
-
-# Extra Manager extensions. Extra pi extension files the Project Managers' pi folder loads, as a
-# space-separated list of absolute paths, each linked into that folder alone by install. It takes a
-# space-separated list of words, or none.
-#PM_EXTENSIONS=
 
 # This Mac's own Manager skills folder. A folder of this Mac's own Factory skills, as directories
 # holding SKILL.md. install links each into the Project Managers' pi folder alone, so a Manager

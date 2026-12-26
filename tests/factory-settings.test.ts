@@ -394,8 +394,8 @@ void test("factory settings refuses an empty folder for a setting whose none is 
 
 void test("factory settings refuses a list of words holding a line break", () => {
 	onMac((harness) => {
-		harness.setProfile("PM_PACKAGES=\n");
-		refused(harness, ["settings", "PM_PACKAGES", "one\ntwo"], /list of words|line break/, "a line break would write a second line");
+		harness.setProfile("VETTED_EXTENSIONS=\n");
+		refused(harness, ["settings", "VETTED_EXTENSIONS", "one\ntwo"], /list of words|line break/, "a line break would write a second line");
 	});
 });
 
@@ -691,23 +691,23 @@ void test("no Python program reads a Profile value except through the settings m
 
 void test("changing a setting whose old value spans lines replaces the whole assignment and leaves the next line readable as itself", () => {
 	onMac((harness) => {
-		harness.setProfile('RUN_PACKAGES="npm:a\nnpm:b"\nMAX_RUNS=5\n');
+		harness.setProfile('ADDONS="npm:a managers\nnpm:b runs"\nMAX_RUNS=5\n');
 
-		const result = harness.run(["settings", "RUN_PACKAGES", "npm:c"]);
+		const result = harness.run(["settings", "ADDONS", "npm:c person"]);
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(result.stdout, /to npm:c/, "it prints the new value");
-		assert.equal(harness.readProfile(), "RUN_PACKAGES=npm:c\nMAX_RUNS=5\n", "no line of the old value is left behind");
-		assert.equal(listedValue(harness, "RUN_PACKAGES"), "npm:c", "the new value reads back");
+		assert.match(result.stdout, /to npm:c person/, "it prints the new value");
+		assert.equal(harness.readProfile(), "ADDONS='npm:c person'\nMAX_RUNS=5\n", "no line of the old value is left behind");
+		assert.equal(listedValue(harness, "ADDONS"), "npm:c person", "the new value reads back");
 		assert.equal(listedValue(harness, "MAX_RUNS"), "5", "the line after the old value still reads as itself");
 	});
 });
 
 void test("returning a setting whose value spans lines to its default removes every line of it", () => {
 	onMac((harness) => {
-		harness.setProfile('RUN_PACKAGES="npm:a\nnpm:b"\nMAX_RUNS=5\n');
+		harness.setProfile('ADDONS="npm:a managers\nnpm:b runs"\nMAX_RUNS=5\n');
 
-		const result = harness.run(["settings", "RUN_PACKAGES", "--default"]);
+		const result = harness.run(["settings", "ADDONS", "--default"]);
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stdout, /to none/, "it prints the default it returned to");
@@ -1057,26 +1057,42 @@ void test("a value that is not valid UTF-8 is refused in plain words with no tra
 	});
 });
 
-void test("a leading ~/ in a list of paths is saved as the full home path", () => {
+void test("a leading ~/ on an ADDONS line is saved as the full home path", () => {
 	onMac((harness) => {
-		harness.setProfile("PM_EXTENSIONS=none\n");
+		harness.setProfile("ADDONS=none\n");
 
-		const result = harness.run(["settings", "PM_EXTENSIONS", "~/a.ts ~/b.ts /c.ts"]);
+		const result = harness.run(["settings", "ADDONS", "~/a.ts managers\n~/b.ts runs\n/c.ts person"]);
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.equal(listedValue(harness, "PM_EXTENSIONS"), `${join(harness.home, "a.ts")} ${join(harness.home, "b.ts")} /c.ts`);
+		assert.equal(listedValue(harness, "ADDONS"), `${join(harness.home, "a.ts")} managers\n${join(harness.home, "b.ts")} runs\n/c.ts person`);
+	});
+});
+
+void test("factory settings ADDONS takes several lines, one add-on on each, and refuses a line naming an unknown pi or a relative path", () => {
+	onMac((harness) => {
+		harness.setProfile("");
+
+		const result = harness.run(["settings", "ADDONS", "git:github.com/example/pi-a managers runs\nnpm:@example/pi-b@1.0.0 person"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(listedValue(harness, "ADDONS"), "git:github.com/example/pi-a managers runs\nnpm:@example/pi-b@1.0.0 person", "both lines read back");
+		assert.equal(harness.readProfile(), "ADDONS='git:github.com/example/pi-a managers runs\nnpm:@example/pi-b@1.0.0 person'\n", "the value is written as its lines");
+
+		refused(harness, ["settings", "ADDONS", "git:github.com/example/pi-a robots"], /one add-on on each line/, "an unknown pi refuses the whole value");
+		refused(harness, ["settings", "ADDONS", "work/a.ts managers"], /one add-on on each line/, "a relative path refuses the whole value");
+		assert.equal(listedValue(harness, "ADDONS"), "git:github.com/example/pi-a managers runs\nnpm:@example/pi-b@1.0.0 person", "the refusal changed nothing");
 	});
 });
 
 void test("a change after a value spanning lines leaves the spanning value byte for byte", () => {
 	onMac((harness) => {
-		harness.setProfile('RUN_PACKAGES="npm:a\nnpm:b" # the packs\nMAX_RUNS=5\n');
+		harness.setProfile('ADDONS="npm:a managers\nnpm:b runs" # the packs\nMAX_RUNS=5\n');
 
 		const result = harness.run(["settings", "MAX_RUNS", "6"]);
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.equal(harness.readProfile(), 'RUN_PACKAGES="npm:a\nnpm:b" # the packs\nMAX_RUNS=6\n');
-		assert.equal(listedValue(harness, "RUN_PACKAGES"), "npm:a\nnpm:b");
+		assert.equal(harness.readProfile(), 'ADDONS="npm:a managers\nnpm:b runs" # the packs\nMAX_RUNS=6\n');
+		assert.equal(listedValue(harness, "ADDONS"), "npm:a managers\nnpm:b runs");
 	});
 });
 
@@ -1170,7 +1186,7 @@ void test("a Profile holding a here-document with a line that looks like a setti
 
 void test("a refusal names the first line at fault after a value spanning lines", () => {
 	onMac((harness) => {
-		const profile = 'RUN_PACKAGES="npm:a\nnpm:b"\nGIT_NAME=$(printf Ann)\nMAX_RUNS=5\n';
+		const profile = 'ADDONS="npm:a managers\nnpm:b runs"\nGIT_NAME=$(printf Ann)\nMAX_RUNS=5\n';
 
 		harness.setProfile(profile);
 
@@ -1204,17 +1220,17 @@ void test("the shipped Profile can be changed, with every byte outside the chang
 
 void test("a change in a Profile with an export prefix, a comment after a spanning value, CRLF line ends and no final newline leaves every other byte the same", () => {
 	onMac((harness) => {
-		harness.setProfile("export MAX_RUNS=5 # hi\r\nRUN_PACKAGES=\"npm:a\r\nnpm:b\" # the packs\r\nGIT_NAME='Ann'");
+		harness.setProfile("export MAX_RUNS=5 # hi\r\nADDONS=\"npm:a managers\r\nnpm:b runs\" # the packs\r\nGIT_NAME='Ann'");
 
 		const changed = harness.run(["settings", "MAX_RUNS", "6"]);
 
 		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
-		assert.equal(harness.readProfile(), "export MAX_RUNS=6 # hi\r\nRUN_PACKAGES=\"npm:a\r\nnpm:b\" # the packs\r\nGIT_NAME='Ann'", "only the MAX_RUNS value changed");
+		assert.equal(harness.readProfile(), "export MAX_RUNS=6 # hi\r\nADDONS=\"npm:a managers\r\nnpm:b runs\" # the packs\r\nGIT_NAME='Ann'", "only the MAX_RUNS value changed");
 
 		const renamed = harness.run(["settings", "GIT_NAME", "Bob Bob"]);
 
 		assert.equal(renamed.status, 0, renamed.stderr || renamed.stdout);
-		assert.equal(harness.readProfile(), "export MAX_RUNS=6 # hi\r\nRUN_PACKAGES=\"npm:a\r\nnpm:b\" # the packs\r\nGIT_NAME='Bob Bob'", "the last line changed and still has no final newline");
+		assert.equal(harness.readProfile(), "export MAX_RUNS=6 # hi\r\nADDONS=\"npm:a managers\r\nnpm:b runs\" # the packs\r\nGIT_NAME='Bob Bob'", "the last line changed and still has no final newline");
 		assert.equal(listedValue(harness, "GIT_NAME"), "Bob Bob");
 	});
 });
@@ -1287,9 +1303,9 @@ void test("a # that starts a second statement or a command substitution refuses 
 	onMac((harness) => {
 		const cases: Array<{ profile: string; args: Array<string>; listed: Array<[string, string]> }> = [
 			{
-				profile: "RUN_PACKAGES=npm:a#v1; MAX_RUNS=6\n",
-				args: ["settings", "RUN_PACKAGES", "--default"],
-				listed: [["RUN_PACKAGES", "npm:a#v1"], ["MAX_RUNS", "6"]],
+				profile: "GIT_NAME=Ann#v1; MAX_RUNS=6\n",
+				args: ["settings", "GIT_NAME", "--default"],
+				listed: [["GIT_NAME", "Ann#v1"], ["MAX_RUNS", "6"]],
 			},
 			{
 				profile: "GIT_NAME=x#$(printf hi)\nMAX_RUNS=5\n",

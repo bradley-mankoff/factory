@@ -94,32 +94,6 @@ profile=$config/profile
 archon_version=0.19.0
 build_pi_version=1.9.0
 manager_pi_version=1.11.0
-# One Claude bridge for both Factory pi folders: the Factory's fork of pi-claude-bridge, upstream
-# 0.13.4 with what Runs and Managers need of it. It finds the Claude Agent SDK from its own folder,
-# because Archon runs Run nodes inside its compiled program, where the stock lookup by bare name
-# fails and every Claude call falls to the next model. It lists Opus 5.6 and Sonnet 5.6, which the
-# build set's pi does not. It gives a bash call that names no timeout 1800 seconds, not Claude Code's
-# 120 (fac-as77.100.2). And it keeps Claude's prompt cache when a section of the prompt changes
-# mid-conversation, so the conversation is not paid for again. Drop the fork once upstream has these
-# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). It runs under the pi of both sets.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3
-# The Gemini bridge a Manager Chain's antigravity/ entries need (fac-as77.98):
-# @estebanforge/pi-antigravity-bridge, which reaches the person's Google AI plan
-# through Google's own agy program. It goes into the Managers' pi folder only:
-# inside a Run node Archon's own tools replace the bridge's shadow tools, so
-# every agy command would run twice (fac-as77.99.1). It is pinned exactly, like
-# the web search, so pi update --extensions cannot move it, and it sits outside
-# both version sets because its release moves on its own. Its peer range is
-# pi ^1.9.0, which fits the Managers' 1.11.0. 1.23.12 is the release pi-chains
-# supports (its quota wording is checked against that release), and the first
-# carrying both start-up warning fixes: 1.23.9 silences the duplicate
-# auth-metadata warning, and 1.23.12 checks for the sign-in marker a keychain
-# login leaves on disk, so it no longer reports a missing login.
-antigravity_bridge=npm:@estebanforge/pi-antigravity-bridge@1.23.12
-# The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
-# the bridge is, so pi update --extensions cannot move it. It sits outside both version
-# sets above, because its release moves on its own.
-web_search=pi-web-access@0.48.0
 # The Beads board, beads-ui, which the login-jobs add-on starts at login (fac-mre8.7).
 # A newcomer has no bdui until install brings it with npm, so install installs this
 # version globally before writing the board's login job. 0.12.6 is the version on the
@@ -269,18 +243,35 @@ pi_install() {
 	PI_CODING_AGENT_DIR=$1 "$pi_cmd" install "$2" >/dev/null
 }
 
-# The pi packages the Factory depends on, each in a repo of its own (fac-qpv.8.1), by the
-# name after that repo's owner. $1 is the pi folder to install into and the rest are the
-# packages, so the Managers' folder and a Run's differ only in that list. A Mac's extra
-# packages, which the Factory does not depend on, come from the Profile's PM_PACKAGES for
-# its Managers and RUN_PACKAGES for its Runs, whose sources are whole and so take no owner's
-# prefix.
-pi_packages() {
-	agent_dir=$1
-	shift
-	for package in "$@"; do
-		pi_install "$agent_dir" "git:github.com/bradley-mankoff/$package"
+# The one add-on list, asked through its module: `carry` brings this Mac's ADDONS up to
+# date (carrying the old package and extension lines into it the first time, and refusing
+# a bad line before either pi folder is touched), `packages` and `extensions` name what
+# one pi loads, `source` a shipped add-on's pinned source, and `write-packages` writes
+# one folder's final package list from the list. The module reads the Profile itself, so
+# no step here names a package source of its own.
+addons_py() {
+	PYTHONPATH="$src/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m factory_core.addons "$@"
+}
+
+# Every package source the list names for one pi folder ($2: managers or runs) in one
+# class ($3: shipped, extra or all), one per line, for a folder ($1) to install with pi.
+# The classes keep the order install has always asked pi in: the shipped packages, then
+# this Mac's own, each in the list's order.
+pi_packages_for() {
+	for package in $(addons_py packages --profile "$profile" --pi "$2" --only "$3"); do
+		pi_install "$1" "$package"
 	done
+}
+
+# One folder's ($1) final package list, written from the one list for its pi ($2): the
+# bridges included only where this Mac has their programs, as the steps above that
+# install them already decided (a Claude Code found for Claude, agy for Gemini).
+write_addon_packages() {
+	claude_flag=
+	agy_flag=
+	[ -z "$claude_code_path" ] || claude_flag=--claude
+	agy_installed && agy_flag=--agy
+	addons_py write-packages "$1" --profile "$profile" --pi "$2" $claude_flag $agy_flag
 }
 
 # Whether one Factory pi folder already holds the Claude bridge, as a git copy, as the old
@@ -419,24 +410,6 @@ sys.exit(0 if isinstance(chains, dict) and chains else 1)
 EOF
 }
 
-# Adds one bridge ($2, a pi package source) to one pi folder's settings package list
-# ($1), at the front, after the shipped settings merge replaced the list with the shipped
-# one that names no bridge (fac-as77.19.1). The caller runs this after the bridge was
-# installed into the folder; this puts it in the list the sessions there load. Nothing
-# else in the file changes.
-add_bridge_to_settings() {
-	python3 - "$1" "$2" <<'EOF'
-import json, os, sys
-path, source = sys.argv[1], sys.argv[2]
-data = json.load(open(path)) if os.path.exists(path) else {}
-packages = data.get("packages", [])
-if source not in packages:
-    data["packages"] = [source, *packages]
-    json.dump(data, open(path, "w"), indent=2)
-    open(path, "a").write("\n")
-EOF
-}
-
 # The Factory's fork of pi-claude-bridge into a pi folder's own git folder, unless that fork
 # is already there at the pinned tag: its folder exists and the folder's settings name the
 # pinned source. Each Factory pi folder gets its own copy, so the Factory borrows nothing
@@ -444,10 +417,10 @@ EOF
 # claude-bridge model in a Manager's session as it does in a Run's. A folder that still
 # holds the old npm bridge loses its npm copy here, because pi identifies an npm package by
 # name and a git package by its repository URL, so leaving both would load both copies and
-# register the claude-bridge provider twice; its old npm settings entry is cleared by the
-# settings merge below, and the fork is put back in the shipped list after the merge when
-# Claude is chosen. A second install that already has the fork asks pi for nothing again and leaves
-# no npm copy behind.
+# register the claude-bridge provider twice; its old npm settings entry is cleared when
+# the folder's final package list is written from the one list below, which names the fork
+# there when Claude is chosen. A second install that already has the fork asks pi for nothing again and leaves
+# no npm copy behind. Its pinned source ($2) is the shipped list's, asked of the module.
 #
 # For one bridge install under a found Claude Code (fac-as77.19.2), the folder settings'
 # npmCommand is set for that install alone and restored after it: set_bridge_npm_command
@@ -496,17 +469,18 @@ EOF
 # none, fac-as77.19.3), so a folder never loads a bridge with no program behind it.
 install_bridge() {
 	folder=$1
+	bridge_source=$2
 	bridge_git_dir="$folder/git/github.com/bradley-mankoff/pi-claude-bridge"
-	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge\"" "$folder/settings.json"; then
+	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge_source\"" "$folder/settings.json"; then
 		previous_npm_command=$(set_bridge_npm_command "$folder/settings.json")
-		if pi_install "$folder" "$bridge"; then bridge_installed=1; else bridge_installed=; fi
+		if pi_install "$folder" "$bridge_source"; then bridge_installed=1; else bridge_installed=; fi
 		restore_bridge_npm_command "$folder/settings.json" "$previous_npm_command"
 		[ -n "$bridge_installed" ] || return 1
 	fi
 	rm -rf "$folder/npm/node_modules/pi-claude-bridge"
 }
 
-# The Managers' folder's Gemini bridge settings ($1/antigravity-bridge/config.json),
+# One pi folder's Gemini bridge settings ($1/antigravity-bridge/config.json),
 # merged from the shipped file so the pinned keys win while every setting the bridge
 # saved itself survives: a /agy toggle, approvals.mode, and acp's other options.
 # merge_json merges only the top level, which would replace whole acp and approvals
@@ -548,17 +522,21 @@ agy_installed() {
 	command -v agy >/dev/null 2>&1
 }
 
-# The pinned Gemini bridge into the Managers' folder, unless it already holds it at
+# The pinned Gemini bridge into one pi folder ($1), unless it already holds it at
 # the pin and its settings name it, then the shipped settings into the bridge's own
-# config file. The Runs' folder gets none: inside a Run node Archon's own tools
+# config file. It ships for the Managers alone: inside a Run node Archon's own tools
 # replace the bridge's shadow tools, so every agy command would run twice
-# (fac-as77.99.1). A Mac without agy gets nothing: no package and no settings file.
+# (fac-as77.99.1), so the Runs' folder gets it only where ADDONS adds runs to it, and
+# the caller below installs it there like any other shipped add-on a pi was added to.
+# A Mac without agy gets nothing: no package and no settings file. Its pinned source
+# ($2) is the shipped list's, asked of the module.
 install_antigravity_bridge() {
 	agy_installed || return 0
 	folder=$1
+	bridge_source=$2
 	bridge_npm_dir="$folder/npm/node_modules/@estebanforge/pi-antigravity-bridge"
-	if [ ! -d "$bridge_npm_dir" ] || ! grep -qsF "\"$antigravity_bridge\"" "$folder/settings.json"; then
-		pi_install "$folder" "$antigravity_bridge" || return 1
+	if [ ! -d "$bridge_npm_dir" ] || ! grep -qsF "\"$bridge_source\"" "$folder/settings.json"; then
+		pi_install "$folder" "$bridge_source" || return 1
 	fi
 	write_antigravity_bridge_settings "$folder"
 }
@@ -699,36 +677,33 @@ link_factory_extensions() {
 	rm -f "$agent_dir/extensions/activity.ts"
 }
 
-# The extension files a Profile names for one pi folder's extensions/, as a Mac's Chains may
-# need a registration this public repo must not hold (fac-pbg). $1 is the pi folder, $2 the
-# Profile's list and $3 the key it came from, which the note for a missing path names. Each
-# listed file is linked in, and a link there to a path no longer listed is removed, so
-# dropping one undoes it at the next install. A path this Mac does not have is reported and
-# not linked, and a link an earlier install made to it is dropped, so a Profile's own files
-# leave no link that dangles on a Mac without them. The links install makes itself
-# point into the Factory, its own pi and pi's sample subagent included, and herdr's
-# integration is a real file, so the removal leaves them alone. An unset or empty list
-# leaves the folder as it is.
-link_profile_extensions() {
+# The extension files this Mac's ADDONS names for one pi folder ($1) and pi ($2: managers
+# or runs), as a Mac's Chains may need a registration this public repo must not hold
+# (fac-pbg). Each file the list names for that pi is linked into its extensions/, and a
+# link there to a path outside the Factory that the list no longer names is removed,
+# one note line for each link removed, so taking a line out of ADDONS undoes it at
+# the next install. The links install makes
+# itself point into the Factory, its own pi and pi's sample subagent included, and
+# herdr's integration is a real file, so the removal leaves them alone. The list was
+# validated at the start of install_factory, so every path named here is on this Mac.
+link_addons_extensions() {
 	agent_dir=$1
-	listed=$2
-	key=$3
-	[ -n "$listed" ] || return 0
 	mkdir -p "$agent_dir/extensions"
-	for extension in $listed; do
-		link=$agent_dir/extensions/$(basename "$extension")
-		if [ -f "$extension" ]; then
-			ln -sfn "$extension" "$link"
-			continue
-		fi
-		echo "note: the Profile's $key names $extension, which this Mac does not have, so no session loads it" >&2
-		if [ -L "$link" ] && [ "$(readlink "$link")" = "$extension" ]; then rm -f "$link"; fi
+	listed=$(addons_py extensions --profile "$profile" --pi "$2")
+	printf '%s\n' "$listed" | while IFS= read -r extension; do
+		[ -n "$extension" ] || continue
+		ln -sfn "$extension" "$agent_dir/extensions/$(basename "$extension")"
 	done
 	for link in "$agent_dir/extensions"/*; do
 		[ -L "$link" ] || continue
 		target=$(readlink "$link")
-		case " $listed " in *" $target "*) continue ;; esac
 		case "$target" in "$factory"/*) continue ;; esac
+		case "
+$listed
+" in *"
+$target
+"*) continue ;; esac
+		echo "note: removed $link because ADDONS does not name it" >&2
 		rm -f "$link"
 	done
 }
@@ -846,6 +821,11 @@ install_factory() {
 	capture_version
 	sync_release
 	ship_profile
+	read_profile
+	# This Mac's own add-ons, from the one list: the first install carries the old package
+	# and extension lines into ADDONS and leaves them as comments there, and every install
+	# refuses a bad ADDONS line here, before either Factory pi folder is touched below.
+	addons_py carry --profile "$profile" --person-dir "$HOME/.pi/agent"
 	read_profile
 	# Whether this Mac uses Claude, decided once here and read by every step below. A Mac
 	# chose Claude when this install was asked with --claude, when its Profile already says
@@ -986,21 +966,17 @@ WRAPPER
 	# The bridge a Chain's claude-bridge entries need, in this folder's own git folder, on a Mac
 	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
 	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
-	if [ -n "$claude_code_path" ]; then install_bridge "$pm_dir"; fi
+	if [ -n "$claude_code_path" ]; then install_bridge "$pm_dir" "$(addons_py source pi-claude-bridge)"; fi
 	# The Gemini bridge in this folder's npm/ folder and its pinned settings in
-	# antigravity-bridge/config.json, before the merges below replace the package list;
-	# they put it back in the list (fac-as77.98).
-	install_antigravity_bridge "$pm_dir"
-	# The Needed group (fac-qpv.8.1): the Chains, the Flows checks, the bash timeout that
-	# keeps a hung command from holding the session, the Beads context that adds the
-	# project's bd prime output to the first prompt, and the Bead links a Manager's replies
-	# carry. Each is a package in a repo of its own, so install depends on them instead of
-	# holding them; the ding and soft delete stay the person's own packages, added only where
-	# the Profile's PM_PACKAGES names them (fac-iaw.3).
-	pi_packages "$pm_dir" pi-chains pi-flows pi-bash-timeout pi-beads pi-links
-	# The web search a Manager's agents use (fac-691). It is an npm package from another author,
-	# so it is installed here by its pinned source rather than through pi_packages.
-	pi_install "$pm_dir" "npm:$web_search"
+	# antigravity-bridge/config.json, before the final package list is written below;
+	# the list puts it back in (fac-as77.98).
+	install_antigravity_bridge "$pm_dir" "$(addons_py source pi-antigravity-bridge)"
+	# The shipped packages a Manager loads (fac-qpv.8.1, fac-691): the Chains, the Flows
+	# checks, the bash timeout that keeps a hung command from holding the session, the
+	# Beads context, the Bead links and the web search, each from the one list in
+	# factory_core/addons.py, the bridges above apart. The ding and soft delete stay the
+	# person's own packages, added only where ADDONS names them for the Managers (fac-iaw.3).
+	pi_packages_for "$pm_dir" managers shipped
 	# The Factory skills, linked from their one installed copy, so each Manager reads its
 	# own role's skills from there (bin/manager-skills prints them for
 	# project-manager/start and project-manager/gm to name with --skill) and no second
@@ -1070,27 +1046,22 @@ WRAPPER
 			echo "note: herdr's pi integration did not install; a Manager's pane state and blocked mark will not reach herdr" >&2
 	fi
 	# The Manager's settings: a Run's thinking levels and hidden thinking block, merged
-	# first so the two folders cannot drift, then the Manager's own file, whose package list
-	# replaces the one pi wrote. That replacement is what lets a source the Profile drops
-	# stop loading at the next install, as a Run's does.
+	# first so the two folders cannot drift, then the Manager's own file. Neither ships a
+	# package list any more; the list below writes the one the Managers load whole, which
+	# is what lets a source ADDONS drops stop loading at the next install, as a Run's does.
 	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
-	if agy_installed; then add_bridge_to_settings "$pm_dir/settings.json" "$antigravity_bridge"; fi
-	# The shipped package lists name no bridge. A Mac that chose Claude and has a Claude Code
-	# gets the bridge in its Manager folder's list here, after the merges above replaced any
-	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
-	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
-	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pm_dir/settings.json" "$bridge"; fi
-	# Extra packages this Mac's Managers load, from the Profile's PM_PACKAGES, working like
-	# RUN_PACKAGES below: each goes into this folder alone and never into the person's pi.
-	# They go in after the merge, which would otherwise replace pi's record of them.
-	for package in ${PM_PACKAGES-}; do
-		pi_install "$pm_dir" "$package"
-	done
-	# Extra extension files this Mac's Managers load, from the Profile's PM_EXTENSIONS: each is
-	# linked into this folder's extensions/ alone, so a Manager loads an extension file no
-	# package carries (fac-0r6.1).
-	link_profile_extensions "$pm_dir" "${PM_EXTENSIONS-}" PM_EXTENSIONS
+	# Extra packages this Mac's Managers load, from ADDONS, working like the Runs' below:
+	# each goes into this folder alone and never into the person's pi.
+	pi_packages_for "$pm_dir" managers extra
+	# Extra extension files this Mac's Managers load, from ADDONS: each is linked into
+	# this folder's extensions/ alone, so a Manager loads an extension file no package
+	# carries (fac-0r6.1).
+	link_addons_extensions "$pm_dir" managers
+	# The package list the Managers load, bridges included only where this Mac has their
+	# programs (fac-as77.19.1, fac-as77.19.3): written after every install above, so pi's
+	# own record of them cannot stand beside it.
+	write_addon_packages "$pm_dir/settings.json" managers
 	# The bridge's settings, read from PI_CODING_AGENT_DIR, so a Manager's claude-bridge
 	# models start without a notice, on a Mac that chose Claude and has Claude Code; with
 	# none found, a settings file an earlier install left naming a missing claude loses
@@ -1170,41 +1141,43 @@ WRAPPER
 	# never returns cannot hold a Run open past Archon's idle timeout (fac-rh9). pi install
 	# records them in this folder's settings.json, and every session here loads them.
 	ln -sfn "$CHAINS" "$pi_dir/chains.json"
-	pi_packages "$pi_dir" pi-chains pi-flows pi-bash-timeout
-	# The web search a research or task node searches with (fac-691), pinned as above.
-	pi_install "$pi_dir" "npm:$web_search"
+	# The shipped packages a Run loads, from the one list: the Chains, Flows checks, bash
+	# timeout and web search above, the bridge apart.
+	pi_packages_for "$pi_dir" runs shipped
 	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, on a Mac
 	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
 	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
-	# The bridge is put back into the settings list after the merge below, which replaces the
-	# list with the shipped one naming no bridge.
-	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir"; fi
+	# The bridge is put back into the folder's package list when it is written below.
+	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir" "$(addons_py source pi-claude-bridge)"; fi
+	# The Gemini bridge in this folder only where ADDONS adds runs to the shipped bridge:
+	# it ships for the Managers alone (inside a Run every agy command would run twice,
+	# fac-as77.99.1), but a pi added to a shipped add-on gets it installed like any other,
+	# its settings written too, where this Mac has agy; the final package list below
+	# names it there then, and names it nowhere without agy.
+	gemini_bridge=$(addons_py source pi-antigravity-bridge)
+	if agy_installed && addons_py packages --profile "$profile" --pi runs --only all --agy | grep -qxF "$gemini_bridge"; then
+		install_antigravity_bridge "$pi_dir" "$gemini_bridge"
+	fi
 	# What every AI step of a Run loads of the Factory's own, linked the same way.
 	link_factory_extensions "$pi_dir" record flow-check-heartbeat tool-result-cap tool-less-ember
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
-	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
-	# gets the bridge in its Run folder's list here, after the merge above replaced any
-	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
-	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
-	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pi_dir/settings.json" "$bridge"; fi
 	# The folders a Run trusts, written for the Mac install runs on the same way: that
 	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.
 	merge_json "$pi_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
 	write_claude_bridge_settings "$pi_dir" "$claude_code_path"
-	# Extra pi packages this Mac's Runs load, which the core does not install: the Profile's
-	# RUN_PACKAGES lists sources as pi install takes them, such as
+	# Extra pi packages this Mac's Runs load, which the core does not install: ADDONS lists
+	# sources as pi install takes them, such as
 	# git:github.com/bradley-mankoff/pi-soft-delete, and each goes into this folder alone
-	# (fac-iaw.3). Unset or empty installs none. They go in after the merge above, because pi
-	# records each in settings.json and the merge would otherwise replace that list with the
-	# Factory's own; a Mac that drops a source from its Profile stops loading it at the next
-	# install.
-	for package in ${RUN_PACKAGES-}; do
-		pi_install "$pi_dir" "$package"
-	done
+	# (fac-iaw.3). None named installs none. A Mac that drops a line from ADDONS stops
+	# loading it at the next install, when the folder's list is written whole below.
+	pi_packages_for "$pi_dir" runs extra
 	# Extra pi extensions this Mac's Runs load, which the core cannot ship, such as one that
-	# registers a person's own logins and names their accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files,
-	# each linked into this folder's extensions/ alone.
-	link_profile_extensions "$pi_dir" "${RUN_EXTENSIONS-}" RUN_EXTENSIONS
+	# registers a person's own logins and names their accounts (fac-pbg). ADDONS lists
+	# absolute paths to extension files, each linked into this folder's extensions/ alone.
+	link_addons_extensions "$pi_dir" runs
+	# The package list the Runs load, the bridge included only where this Mac chose Claude
+	# and has a Claude Code (fac-as77.19.1, fac-as77.19.3).
+	write_addon_packages "$pi_dir/settings.json" runs
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"

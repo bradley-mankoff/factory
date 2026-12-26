@@ -1,13 +1,14 @@
 /**
- * A Profile may name extra pi extensions the Factory's pi folder loads (fac-pbg). The work
- * Mac's Chains reach GPT through two ChatGPT logins, registered by an extension that names
- * work accounts and so cannot ship here; the Profile's RUN_EXTENSIONS is how that Mac gets
- * the extension into every Run without a hand step no install repeats. The seam is
+ * The Profile's one ADDONS setting may name extra pi extensions the Factory's pi folder
+ * loads (fac-pbg). The work Mac's Chains reach GPT through two ChatGPT logins, registered
+ * by an extension that names work accounts and so cannot ship here; an ADDONS line naming
+ * the file for the Runs is how that Mac gets the extension into every Run without a hand
+ * step no install repeats. The seam is
  * installation: scripts/install.sh runs with a temporary HOME, and the test reads back the
  * links install leaves in the Factory's pi folder. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
@@ -44,13 +45,6 @@ const extensionsBefore = (mac: Mac): ExtensionsBefore => {
 	symlinkSync(target, link);
 
 	return { own, target, link };
-};
-
-/** Asserts install left the extensions folder as that Mac had it. */
-const assertExtensionsAsTheyWere = (before: ExtensionsBefore): void => {
-	assert.equal(readFileSync(before.own, "utf8"), "// this Mac's own copy\n", "a file in the folder is left as it is");
-	assert.equal(lstatSync(before.link).isSymbolicLink(), true, "the folder's link is still a link");
-	assert.equal(readlinkSync(before.link), before.target, "the folder's link still points where it did");
 };
 
 void test("install loads the tool-result cap in the Runs' pi folder", () => {
@@ -95,8 +89,8 @@ void test("install loads the tool-less Ember placeholder in the Runs' pi folder"
 	}
 });
 
-void test("a Profile that names an extra pi extension links it into the Factory's pi folder", () => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: "RUN_EXTENSIONS=$HOME/work/extensions/chatgpt-seats.ts\n" });
+void test("ADDONS naming an extra pi extension for the Runs links it into the Factory's pi folder", () => {
+	const mac = makeMac({ profile: squashProfile, profileExtra: "ADDONS='$HOME/work/extensions/chatgpt-seats.ts runs'\n" });
 
 	try {
 		const extension = extensionFile(mac, "chatgpt-seats.ts");
@@ -114,10 +108,10 @@ void test("a Profile that names an extra pi extension links it into the Factory'
 	}
 });
 
-void test("a link in the Factory's pi folder to a path dropped from RUN_EXTENSIONS is removed", () => {
+void test("a link in the Factory's pi folder to a path whose ADDONS line was taken out is removed", () => {
 	const mac = makeMac({
 		profile: squashProfile,
-		profileExtra: 'RUN_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts $HOME/work/extensions/old-seats.ts"\n',
+		profileExtra: "ADDONS='$HOME/work/extensions/chatgpt-seats.ts runs\n$HOME/work/extensions/old-seats.ts runs'\n",
 	});
 
 	try {
@@ -128,7 +122,7 @@ void test("a link in the Factory's pi folder to a path dropped from RUN_EXTENSIO
 		assert.equal(readlinkSync(join(extensionsFolder(mac), "old-seats.ts")), dropped, "both listed extensions are linked first");
 
 		// The Mac's Profile stops naming one of them.
-		writeFileSync(mac.profile, squashProfile + "RUN_EXTENSIONS=$HOME/work/extensions/chatgpt-seats.ts\n");
+		writeFileSync(mac.profile, squashProfile + "ADDONS='$HOME/work/extensions/chatgpt-seats.ts runs'\n");
 		const second = mac.install();
 		assert.equal(second.status, 0, second.stderr || second.stdout);
 
@@ -139,7 +133,10 @@ void test("a link in the Factory's pi folder to a path dropped from RUN_EXTENSIO
 	}
 });
 
-void test("with RUN_EXTENSIONS unset, install leaves the extensions folder as it is", () => {
+void test("with no ADDONS line for the Runs, an outside link in the folder is removed and a file of its own stays", () => {
+	// The Factory's pi folders are install's: a link into them from outside that ADDONS
+	// does not name is a line taken out (or never written), so the next install removes
+	// it, while a real file of the folder's own is never touched (fac-as77.30.1).
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -148,14 +145,15 @@ void test("with RUN_EXTENSIONS unset, install leaves the extensions folder as it
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assertExtensionsAsTheyWere(before);
+		assert.equal(readFileSync(before.own, "utf8"), "// this Mac's own copy\n", "a file in the folder is left as it is");
+		assert.equal(existsSync(before.link), false, "the unnamed outside link is gone");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
 
-void test("with RUN_EXTENSIONS empty, install leaves the extensions folder as it is", () => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: "RUN_EXTENSIONS=\n" });
+void test("with ADDONS empty, an outside link in the folder is removed and a file of its own stays", () => {
+	const mac = makeMac({ profile: squashProfile, profileExtra: "ADDONS=\n" });
 
 	try {
 		const before = extensionsBefore(mac);
@@ -163,7 +161,8 @@ void test("with RUN_EXTENSIONS empty, install leaves the extensions folder as it
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assertExtensionsAsTheyWere(before);
+		assert.equal(readFileSync(before.own, "utf8"), "// this Mac's own copy\n", "a file in the folder is left as it is");
+		assert.equal(existsSync(before.link), false, "the unnamed outside link is gone");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

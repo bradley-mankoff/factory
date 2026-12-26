@@ -688,7 +688,7 @@ void test("factory update --extensions keeps the pinned packages at their versio
 	try {
 		projectRepo(mac);
 		installRelease(mac, "1.0", releases);
-		const pinned = `npm:${pinnedValue("web_search")}`;
+		const pinned = pinnedValue("PI_WEB_ACCESS");
 
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);

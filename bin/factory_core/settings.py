@@ -14,7 +14,10 @@ and holds a lock so two changes at once do not lose each other. The rewritten fi
 sourced and checked against the intended values before it replaces the Profile, which
 is written through a symlink to the file it points at. A written value is single-quoted
 whenever it needs it, so no character in it can run as a command when the file is
-sourced; a value with a line break or bytes that are not UTF-8 is refused.
+sourced; a value with a line break or bytes that are not UTF-8 is refused, except
+ADDONS, whose value is one add-on on each line (factory_core/addons.py reads its lines).
+Install's one-time move of the old package and extension lines into ADDONS is written
+here too (`replace_old_keys`), so no other program reads or writes the Profile.
 
 Reading keeps the last good value of every setting. This module notes each allowed
 value as it is read or saved, in its own record at
@@ -47,6 +50,7 @@ value instead of refusing. A leading `~/` typed for a folder or file setting, or
 a word of a list of paths, is saved as the full home path it names.
 """
 
+import contextlib
 import errno
 import fcntl
 import json
@@ -56,6 +60,7 @@ import subprocess
 import tempfile
 import textwrap
 
+from factory_core import addons as addons_module
 from factory_core.place import file_value
 
 
@@ -163,38 +168,17 @@ SETTINGS = [
         none_means="no vetted extension is ticked",
     ),
     _entry(
+        "ADDONS", "Add-ons this Mac adds",
+        "pi packages and extension files beyond what the Factory ships. A source is as pi install takes it, or the path of a package folder or an extension file. install installs and links each into the pi folders it names at the next install, and writes nothing into the person's own pi; a line naming a shipped add-on adds its pis to the shipped ones.",
+        "add-ons", "", "Add-ons and packages", "after Apply",
+        allows_none=True,
+        none_means="each pi loads only what the Factory ships",
+    ),
+    _entry(
         "PHONE", "How the phone reaches the Factory",
         "How the person reaches the Factory from a phone, through Heeler, a screen that shows each Project Manager. The guided setup step (scripts/setup phone) sets Heeler up; this key records the choice for it.",
         "choice", "none", "Phone and peer", "after Apply",
         choices=["heeler", "none"],
-    ),
-    _entry(
-        "RUN_EXTENSIONS", "Extra Run extensions",
-        "Extra pi extension files the Factory's Run pi folder loads, as a space-separated list of absolute paths. install links each into that folder alone.",
-        "list of words", "", "Add-ons and packages", "after Apply",
-        allows_none=True,
-        none_means="the Runs' folder loads only what the Factory ships",
-    ),
-    _entry(
-        "RUN_PACKAGES", "Extra Run packages",
-        "Extra pi packages the Factory's Run pi folder loads, as a space-separated list of sources the way pi install takes them. install installs each into that folder alone, never into ~/.pi/agent.",
-        "list of words", "", "Add-ons and packages", "after Apply",
-        allows_none=True,
-        none_means="the Runs' folder loads only what the Factory ships",
-    ),
-    _entry(
-        "PM_PACKAGES", "Extra Manager packages",
-        "Extra pi packages the Project Managers' pi folder loads, in the same form as RUN_PACKAGES and into that folder alone.",
-        "list of words", "", "Add-ons and packages", "after Apply",
-        allows_none=True,
-        none_means="Managers run on the Factory core alone",
-    ),
-    _entry(
-        "PM_EXTENSIONS", "Extra Manager extensions",
-        "Extra pi extension files the Project Managers' pi folder loads, as a space-separated list of absolute paths, each linked into that folder alone by install.",
-        "list of words", "", "Add-ons and packages", "after Apply",
-        allows_none=True,
-        none_means="Managers load only what the Factory ships",
     ),
     _entry(
         "PM_SKILLS_DIR", "This Mac's own Manager skills folder",
@@ -356,6 +340,8 @@ def allowed_words(entry):
         return "an address with no spaces" + (", or none" if entry["allows_none"] else "")
     if kind == "folder or file":
         return "a folder or file path on one line" + (", or none" if entry["allows_none"] else "")
+    if kind == "add-ons":
+        return "one add-on on each line: its source, then its pis (managers, runs, person)" + (", or none" if entry["allows_none"] else "")
     return "a space-separated list of words" + (", or none" if entry["allows_none"] else "")
 
 
@@ -396,6 +382,15 @@ def _canonical(entry, value):
         value.encode("utf-8")
     except UnicodeEncodeError:
         _refuse_value(entry, "a value that is not UTF-8 text")
+    if entry["kind"] == "add-ons":
+        # ADDONS is the one multiline setting: one add-on on each line, read and
+        # checked line by line in factory_core/addons.py, which also reads them at
+        # install. A saved line's source is shaped as a source must be, without
+        # asking whether its path is on this Mac yet.
+        try:
+            return addons_module.canonical_value(value)
+        except addons_module.BadAddons:
+            _refuse_value(entry, value)
     if "\n" in value or "\r" in value:
         _refuse_value(entry, "a value with a line break")
     # Where an entry allows none, the word none stands for no value in every kind,
@@ -495,7 +490,14 @@ def _sourced_values(profile, shown_as=None):
     return dict(_LAST_READING[profile][1])
 
 
-def _source(profile, shown_as):
+def profile_values(profile, keys):
+    """What a Profile holds for `keys`, as a shell sourcing it would leave them, or a
+    refusal: for a reader of a setting's lines as written, with no last good value in
+    their place, and of keys the list no longer holds."""
+    return _source(profile, None, keys)
+
+
+def _source(profile, shown_as, keys=None):
     """Every key's value as a shell sourcing the Profile would leave it, or a refusal.
 
     The Profile is a shell file, so it is read the way bin/full-check and bin/run-slots
@@ -509,7 +511,7 @@ def _source(profile, shown_as):
     if not os.path.isfile(profile):
         return {}
     _require_parses(profile, shown_as)
-    keys = [entry["key"] for entry in SETTINGS]
+    keys = keys or [entry["key"] for entry in SETTINGS]
     prints = "; ".join(f'printf "__{key}__=%s\\n" "${{{key}-}}"' for key in keys)
     script = "unset " + " ".join(keys) + '; . "$1"; ' + prints
     try:
@@ -648,6 +650,8 @@ def _allowed_on_read(setting, value):
         return value.lower() in ("yes", "no")
     if kind == "address":
         return not any(character.isspace() for character in value)
+    if kind == "add-ons":
+        return addons_module.syntax_ok(value)
     return True
 
 
@@ -1014,6 +1018,21 @@ def _checked(setting, canonical, content, updated, splices, profile):
     return new_values
 
 
+@contextlib.contextmanager
+def _locked(profile):
+    """Holds the lock beside the Profile, so two changes serialize."""
+    try:
+        os.makedirs(os.path.dirname(profile), exist_ok=True)
+        lock = open(profile + ".lock", "a+")
+    except OSError as error:
+        raise Refused(f"could not write the Profile at {profile} ({error.strerror or error})")
+    try:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        lock.close()
+
+
 def _change(key, canonical):
     """Writes one setting's canonical value.
 
@@ -1030,13 +1049,7 @@ def _change(key, canonical):
     """
     setting = entry(key)
     profile = os.path.realpath(profile_path())
-    try:
-        os.makedirs(os.path.dirname(profile), exist_ok=True)
-        lock = open(profile + ".lock", "a+")
-    except OSError as error:
-        raise Refused(f"could not write the Profile at {profile} ({error.strerror or error})")
-    try:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    with _locked(profile):
         content, existed, mode = _read_profile(profile)
         old_values = _sourced_values(profile)
         # The old value reported is the value in use, so a mistyped line
@@ -1055,8 +1068,6 @@ def _change(key, canonical):
             if updated != content:
                 _write_atomic(profile, updated, mode, existed)
         _note_last_good({setting["key"]: canonical})
-    finally:
-        lock.close()
     return old, canonical, moved
 
 
@@ -1081,10 +1092,103 @@ def reset_value(key):
     return _change(key, _default(entry(key)))
 
 
+def _scan_line(line, in_single, in_double):
+    """(in_single, in_double, continues) after one physical line of a shell value: a
+    comment after a blank ends the scan, a backslash outside single quotes escapes the
+    next character, and a line ending in such a backslash continues the value."""
+    text = line.rstrip("\r\n")
+    index = 0
+    continues = False
+    while index < len(text):
+        char = text[index]
+        if in_single:
+            if char == "'":
+                in_single = False
+        elif in_double:
+            if char == "\\":
+                continues = index == len(text) - 1
+                index += 1
+            elif char == '"':
+                in_double = False
+        elif char == "'":
+            in_single = True
+        elif char == '"':
+            in_double = True
+        elif char == "\\":
+            continues = index == len(text) - 1
+            index += 1
+        elif char == "#" and (index == 0 or text[index - 1] in " \t"):
+            break
+        index += 1
+    return in_single, in_double, continues and not in_single
+
+
+def _assignment_spans(content, keys):
+    """Every assignment to one of `keys` that starts a line, as (start, end, prefix): the
+    span runs from its line's start through every line its quoted value runs over, and the
+    prefix is what stands before the key (leading blanks and any export). A commented line
+    is no assignment. Unlike `_plain_assignments`, it passes over any other statement."""
+    lines = content.splitlines(keepends=True)
+    spans = []
+    start = index = 0
+    while index < len(lines):
+        match = re.match(r"([ \t]*(?:export[ \t]+)?)(%s)=" % _NAME, lines[index])
+        if match is None or match.group(2) not in keys:
+            start += len(lines[index])
+            index += 1
+            continue
+        end = start
+        in_single = in_double = False
+        continues = True
+        while index < len(lines) and (in_single or in_double or continues):
+            in_single, in_double, continues = _scan_line(lines[index], in_single, in_double)
+            end += len(lines[index])
+            index += 1
+        spans.append((start, end, match.group(1)))
+        start = end
+    return spans
+
+
+def _commented(span):
+    """An assignment span as comment lines: a # at the start of every physical line of
+    it, so a value quoted over several lines leaves no live line behind."""
+    body = span.removesuffix("\n")
+    return "\n".join("#" + line for line in body.split("\n")) + span[len(body):]
+
+
+def replace_old_keys(profile, old_keys, key, value_from):
+    """Puts `key` in the place of the keys it replaces: every assignment of `old_keys` is
+    left as comment lines, and `key` is written as `value_from(values)`, where values are
+    what the Profile holds for `key` and the old keys. A Profile assigning no old key is
+    not touched. Unlike a change of one setting, this takes a Profile holding any shell
+    statement, because install must move such a Profile over too: only assignments that
+    start a line are touched, and every other byte stays. The Profile is locked, and
+    written through a symlink to the file it points at, as a change is."""
+    profile = os.path.realpath(profile)
+    if not os.path.isfile(profile):
+        return
+    with _locked(profile):
+        content, existed, mode = _read_profile(profile)
+        old = _assignment_spans(content, old_keys)
+        if not old:
+            return
+        word = _shell_word(value_from(profile_values(profile, [key, *old_keys])))
+        splices = [(start, end, _commented(content[start:end])) for start, end, _prefix in old]
+        assigned = _assignment_spans(content, [key])
+        if assigned:
+            start, end, prefix = assigned[-1]
+            ending = "\n" if content[start:end].endswith("\n") else ""
+            splices.append((start, end, f"{prefix}{key}={word}{ending}"))
+        else:
+            added = ("" if content.endswith("\n") else "\n") + f"{key}={word}\n"
+            splices.append((len(content), len(content), added))
+        _write_atomic(profile, _splice(content, sorted(splices)), mode, existed)
+
+
 # The keys a new Profile sets rather than only shows, because a person changes them first.
 _SET_IN_A_NEW_PROFILE = {
     "PM_MODEL", "EM_MODEL", "EO_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "FACTORY_ADDONS",
-    "VETTED_EXTENSIONS", "PHONE", "PM_PACKAGES", "LANDING", "FULL_CHECKS", "MAX_RUNS", "MAX_PROJECTS", "PRIORITY_FLOOR",
+    "VETTED_EXTENSIONS", "ADDONS", "PHONE", "LANDING", "FULL_CHECKS", "MAX_RUNS", "MAX_PROJECTS", "PRIORITY_FLOOR",
     "WATCHDOG", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
 }
 
