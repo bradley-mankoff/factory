@@ -5,13 +5,14 @@
  * `withheld` naming the review, an approved spec review's `spec-notes` count, pi-flows'
  * `flows-failed.txt`, a task's `no-commits` and
  * research's `findings.md` — composes the one Notice line and leaves it with bin/tell-pm.
- * The seam is the command:
+ * A withheld build's Notice also counts the refusal comments on its Bead through bd
+ * (fac-as77.45.2), so the harness stands in for bd there as well. The seam is the command:
  * a temporary home that receives the Notice file, a temporary artifacts folder holding the
  * notes, and the environment a Run gives its last node. Nothing here looks inside bin/finish.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -58,6 +59,10 @@ type Harness = {
 	archonLogs: (lines: Array<string>) => Record<string, string>;
 	/** Stands in for bd on PATH, answering `bd show <id> --json` from this fixture, as tests/tell-pm.test.ts does. */
 	beads: (fixture: Record<string, { id: string; issue_type: string; parent?: string }>) => Record<string, string>;
+	/** Puts the shared stand-in for bd on PATH, holding Bead fac-1 with comments of these texts. */
+	beadComments: (texts: Array<string>) => Record<string, string>;
+	/** Puts the shared stand-in for bd on PATH over a Beads database that cannot be read. */
+	unreadableBeads: () => Record<string, string>;
 	/** Stands in for herdr on PATH, listing these panes as running with an agent in each. */
 	runningPanes: (labels: Array<string>) => Record<string, string>;
 	/** The pane bin/pm-pane names for this Epic's Epic Manager, or its Epic Owner where `eo` is given. */
@@ -87,7 +92,7 @@ function makeHarness(): Harness {
 		// The harness keeps its home and artifacts inside this folder, where a real
 		// Run's artifacts sit outside its worktree: ignore that scaffolding so a
 		// clean worktree reads clean under git status --porcelain.
-		writeFileSync(join(dir, ".gitignore"), "home/\nartifacts/\n");
+		writeFileSync(join(dir, ".gitignore"), "home/\nartifacts/\n.beads/\n");
 		execFileSync("git", ["-C", dir, "add", "file.txt", ".gitignore"]);
 		execFileSync("git", ["-C", dir, "commit", "-qm", "first"]);
 	};
@@ -155,6 +160,29 @@ function makeHarness(): Harness {
 		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
 	};
 
+	const sharedBd = () => {
+		mkdirSync(testBin, { recursive: true });
+		mkdirSync(join(dir, ".beads"), { recursive: true });
+		copyFileSync(join(import.meta.dirname, "fixtures", "stand-in-bd.py"), join(testBin, "bd"));
+		chmodSync(join(testBin, "bd"), 0o755);
+
+		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
+	};
+
+	const beadComments = (texts: Array<string>) => {
+		const env = sharedBd();
+		writeFileSync(join(dir, ".beads", "stand-in.json"), JSON.stringify([{ id: "fac-1", comments: texts.map((text) => ({ text })) }]));
+
+		return env;
+	};
+
+	const unreadableBeads = () => {
+		const env = sharedBd();
+		writeFileSync(join(dir, ".beads", "broken"), "");
+
+		return env;
+	};
+
 	/** The Managers running, as the Factory's own record names them. */
 	const runningPanes = (labels: Array<string>): Record<string, string> => {
 		for (const label of labels) {recordManager(home, label, { role: label.slice(0, 2), folder: dir, epic: label.startsWith("pm-") ? "" : "fac-1" });}
@@ -195,7 +223,7 @@ function makeHarness(): Harness {
 
 	const notice = (pane: string) => readFileSync(join(noticesDir, `${pane}.md`), "utf8");
 
-	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, ageNote, outcomes, archonLogs, beads, runningPanes, managerPane, projectManagerPane, hasNotice, run, notice };
+	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, ageNote, outcomes, archonLogs, beads, beadComments, unreadableBeads, runningPanes, managerPane, projectManagerPane, hasNotice, run, notice };
 }
 
 /** The sentence bin/finish adds after a bare `archon complete`, naming every refusal cause. */
@@ -476,19 +504,22 @@ void test("a rejected Run of a person's own gated Workflow leaves its Notice for
 	assert.equal(h.hasNotice(emPane), false, "the Epic Manager gets no copy of its rejected Run's Notice");
 });
 
-void test("a build whose spec review withheld approval says so and points at the findings on the Bead", () => {
+void test("a build whose spec review withheld approval for the first time says so and points at the findings on the Bead", () => {
 	// A withheld review ends the Run before the landing, so no `landing` or `held` note is
 	// there. Its own node writes `withheld`, naming the review, and its findings go on the
-	// Bead as a comment. The Notice has to tell a review stop apart from a broken Run.
+	// Bead as a comment. The Notice has to tell a review stop apart from a broken Run, and
+	// say that this refusal was the Bead's first attempt (fac-as77.45.2).
 	const h = makeHarness();
 	h.note("withheld", "the spec review\n");
 
-	const result = h.run("factory-build");
+	const result = h.run("factory-build", h.beadComments([
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.\nThe whole output of the checks step is saved at /tmp/checks-output.",
+	]));
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the spec review, which withheld approval; the findings are on Bead fac-1.",
+		"Run run-123 (factory-build) for Bead fac-1 ended at the spec review, which withheld approval (its first attempt on this Bead); the findings are on Bead fac-1.",
 	);
 });
 
@@ -496,12 +527,14 @@ void test("a standards review's withholding in factory-build names that review",
 	const h = makeHarness();
 	h.note("withheld", "the standards review\n");
 
-	const result = h.run("factory-build");
+	const result = h.run("factory-build", h.beadComments([
+		"Standards review withheld approval in Run run-123; the commits stay on its branch:\nA wrong sentence.\nThe whole output of the checks step is saved at /tmp/checks-output.",
+	]));
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; the findings are on Bead fac-1.",
+		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval (its first attempt on this Bead); the findings are on Bead fac-1.",
 	);
 });
 
@@ -509,12 +542,14 @@ void test("a standards review's withholding in the gated build names that review
 	const h = makeHarness();
 	h.note("withheld", "the standards review\n");
 
-	const result = h.run("factory-build");
+	const result = h.run("factory-build", h.beadComments([
+		"Standards review withheld approval in Run run-123; the commits stay on its branch:\nA wrong sentence.\nThe whole output of the checks step is saved at /tmp/checks-output.",
+	]));
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; the findings are on Bead fac-1.",
+		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval (its first attempt on this Bead); the findings are on Bead fac-1.",
 	);
 });
 
@@ -527,6 +562,100 @@ void test("factory-build's verdict node, which records a spec refusal inside the
 
 void test("factory-build's standards-withheld node leaves bin/finish the standards review's name", () => {
 	assert.equal(withheldNote("factory-build", "standards-withheld"), "the standards review");
+});
+
+void test("a Bead refused twice in one Run and once in an earlier one gives a withheld Notice that says attempt 3 (fac-as77.45.2)", () => {
+	// Each round's refusal is a comment on the Bead as it happens, opening with the words
+	// the build Workflow gives it, so the attempts on the Bead are counted from those
+	// comments over every Run: one standards refusal in an earlier Run and two spec
+	// refusals in this one make this the third attempt.
+	const h = makeHarness();
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-build", h.beadComments([
+		"Standards review withheld approval in Run earlier-run; the commits stay on its branch:\nEarlier findings.",
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.",
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nStill no test.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 ended at the spec review, which withheld approval (attempt 3 on this Bead); the findings are on Bead fac-1.",
+	);
+});
+
+void test("only a comment that opens with a refusal's words counts as an attempt (fac-as77.45.2)", () => {
+	const h = makeHarness();
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-build", h.beadComments([
+		"Spec review notes in Run run-123; the spec review approved the Run, and these notes do not withhold approval:\n- note (needs_manager=false): an extra flag.",
+		"The earlier round was answered: Spec review withheld approval in Run run-123 concerned that round.",
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 ended at the spec review, which withheld approval (its first attempt on this Bead); the findings are on Bead fac-1.",
+	);
+});
+
+void test("a landed build Run's Notice names no attempts, though its Bead was refused before (fac-as77.45.2)", () => {
+	// A Run refused in an earlier round and then approved and landed holds refusal
+	// comments too, but only a Run that ends withheld names its attempt: a landed
+	// Notice names the landing and no attempt.
+	const h = makeHarness();
+	h.note("landing", "squashed onto main and pushed it\n");
+	h.note("landed", "yes\n");
+
+	const result = h.run("factory-build", h.beadComments([
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.",
+		"Standards review withheld approval in Run earlier-run; the commits stay on its branch:\nEarlier findings.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 squashed onto main and pushed it.",
+	);
+});
+
+void test("a withheld build Run whose Bead comments cannot be read still gets its Notice, without a number (fac-as77.45.2)", () => {
+	// Counting the attempts reads the Bead's comments through bd. When that read fails,
+	// the Notice still goes to its Manager as it did before attempts were named, only
+	// without the number nobody could read.
+	const h = makeHarness();
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-build", h.unreadableBeads());
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 ended at the spec review, which withheld approval; the findings are on Bead fac-1.",
+	);
+});
+
+void test("a withheld epic review's Notice names no attempts (fac-as77.45.2)", () => {
+	// The final review of an Epic is not a build Run's attempt on a Bead: its Notice
+	// names what it judged and where its findings are, and no attempt, even where the
+	// comments on its Epic open with a build refusal's words.
+	const h = makeHarness();
+	h.note("withheld", "the spec review\n");
+	epicIdentifiers(h);
+
+	const result = h.run("factory-epic-review", h.beadComments([
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.",
+		"Standards review withheld approval in Run earlier-run; the commits stay on its branch:\nEarlier findings.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the spec review, which withheld approval, so nothing was landed (base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the findings are on Bead fac-1.",
+	);
 });
 
 void test("a task that changed nothing says its answer is the task node's output", () => {
@@ -902,12 +1031,14 @@ void test("a withheld Run's Notice says to adopt or drop its work, as the answer
 	h.branch("factory-build-1795000000021");
 	h.note("withheld", "the standards review\n");
 
-	const result = h.run("factory-build");
+	const result = h.run("factory-build", h.beadComments([
+		"Standards review withheld approval in Run run-123; the commits stay on its branch:\nA wrong sentence.",
+	]));
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; " +
+		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval (its first attempt on this Bead); " +
 			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, as the answer Notice names, " +
 			"then remove its worktree: archon complete factory-build-1795000000021. " +
 			REFUSAL,

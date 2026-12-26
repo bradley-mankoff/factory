@@ -15,6 +15,10 @@
 #                          which were written before the gate.
 #   demo-failed            the demo left no video, so the gate never opened.
 #   withheld               the review that withheld approval, written once its findings are on the Bead.
+#                          A build Run's withheld Notice also says which attempt on the Bead it was,
+#                          counted from the refusal comments the Bead holds (fac-as77.45.2); the final
+#                          review of an Epic names no attempt, and a Bead whose comments cannot be
+#                          read names no number.
 #   spec-notes             how many notes an approved spec review left on the Bead or Epic.
 #   no-commits             a task that changed no file.
 #   review-only            why an approved final review landed nothing: this Mac protects that branch.
@@ -153,6 +157,18 @@ closed() {
 	esac
 }
 
+# attempts_on_bead <bead>: how many refusals the Bead holds, or nothing when it holds none;
+# fails when its comments cannot be read. A refusal's comment opens with the words the build
+# Workflow gives it, so a comment that only mentions one counts nothing, and no second record
+# of attempts has to be kept true (fac-as77.45.2).
+attempts_on_bead() {
+	bd comments "$1" --json 2>/dev/null | python3 -c '
+import json, sys
+openings = ("Spec review withheld approval in Run ", "Standards review withheld approval in Run ")
+print(sum(comment.get("text", "").startswith(openings) for comment in json.load(sys.stdin)) or "")
+' 2>/dev/null
+}
+
 landing=$(note landing)
 held=$(note held)
 rejected=$(note rejected)
@@ -219,10 +235,19 @@ else
 		# sending that Manager to look for a node that failed (fac-8yb). An epic
 		# review's withholding also says nothing was landed and names what it judged, as
 		# a review-only approved ending does below (fac-as77.51.3).
+		attempt=
+		if [ "$workflow" != factory-epic-review ]; then
+			attempts=$(attempts_on_bead "$bead") || attempts=
+			case $attempts in
+			'') ;;
+			1) attempt=" (its first attempt on this Bead)" ;;
+			*) attempt=" (attempt $attempts on this Bead)" ;;
+			esac
+		fi
 		if [ -n "$what_epic_review_judged" ]; then
 			how="ended at $withheld, which withheld approval, so nothing was landed ($what_epic_review_judged); the findings are on Bead $bead"
 		else
-			how="ended at $withheld, which withheld approval; the findings are on Bead $bead"
+			how="ended at $withheld, which withheld approval$attempt; the findings are on Bead $bead"
 		fi
 	elif [ -n "$review_only" ]; then
 		# Both reviews approved and the check passed, and the landing node stopped
