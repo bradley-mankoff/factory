@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { scratchDir, trackScratch } from "./scratch.ts";
+import { cleanStart, scratchDir, trackScratch } from "./scratch.ts";
 
 export const repoRoot = join(import.meta.dirname, "..", "..");
 
@@ -958,16 +958,17 @@ exit 0`;
 		if (key.startsWith("HERDR_")) {delete inherited[key];}
 	}
 
-	// A Run environment around the test runner never reaches the installed commands:
-	// factory new and factory's Manager start refuse the default herdr server inside a
-	// Run (fac-as77.90.1), and a test reads those commands with stand-ins, not the Run
-	// that runs it. A test that means a Run names WORKFLOW_ID or ARTIFACTS_DIR itself.
-	delete inherited.WORKFLOW_ID;
-	delete inherited.ARTIFACTS_DIR;
+	// Struck again for a test that has filled its own environment since the scratch helper
+	// cleaned it. XDG_CONFIG_HOME goes too: Git's global config below is this Mac's own file
+	// and names no excludes file, so Git would fall back to the person's XDG ignore file.
+	cleanStart(inherited);
+	delete inherited.XDG_CONFIG_HOME;
 
 	const env: NodeJS.ProcessEnv = {
 		...inherited,
 		HOME: home,
+		GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+		GIT_CONFIG_SYSTEM: "/dev/null",
 		PATH: searchPath,
 		OPENCLAW_LOG: logs.openclaw,
 		ARCHON_LOG: logs.archon,

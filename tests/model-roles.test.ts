@@ -20,7 +20,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { MANAGER_LAUNCH_ENV } from "./fixtures/manager-launch-env.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -256,10 +255,8 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 		REPLY_TEST_LOG: machine.log,
 	};
 
-	// The session is a Manager's, never a Run node inheriting a Run's folder, and its
-	// Chains file is the scratch folder's: whatever this test process inherited goes.
-	delete env.WORKFLOW_ID;
-	delete env.ARTIFACTS_DIR;
+	// The session's Chains file is the scratch folder's: whatever this test process
+	// inherited goes.
 	delete env.PI_CHAINS_FILE;
 	delete env.NODE_OPTIONS;
 	delete env.FACTORY_NOTICES_FILE;
@@ -276,7 +273,7 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	// Run and pane settings this test process inherited never reach the launcher, whose own
 	// files (the scratch Profile) choose instead.
 	if (launch) {
-		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", ...MANAGER_LAUNCH_ENV, "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
+		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
 
 		// The calling shell's live Archon home never reaches the launcher either:
 		// it carries the scratch home inside the machine's temporary HOME, the one

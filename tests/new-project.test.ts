@@ -167,9 +167,10 @@ const connectGitHub = (mac: Mac): void => {
  */
 const githubStandin = (mac: Mac): string => {
 	const standin = join(mac.home, "github-standin", `${name}.git`);
-	const homeEnv = { ...process.env, HOME: mac.home };
-	execFileSync("git", ["init", "-q", "--bare", standin], { env: homeEnv });
-	execFileSync("git", ["config", "--global", `url.${standin}.insteadOf`, `https://github.com/test-newcomer/${name}`], { env: homeEnv });
+	// This Mac's own environment, whose GIT_CONFIG_GLOBAL is a file in mac.home: the
+	// rewrite below lands on this Mac alone and its factory new runs read it back.
+	execFileSync("git", ["init", "-q", "--bare", standin], { env: mac.env });
+	execFileSync("git", ["config", "--global", `url.${standin}.insteadOf`, `https://github.com/test-newcomer/${name}`], { env: mac.env });
 
 	return standin;
 };
@@ -796,17 +797,14 @@ void test("a local start with no identity anywhere removes the half-made project
 	onMac(makeMac({ profile: squashProfile }), (mac) => {
 		assert.equal(mac.install().status, 0);
 
-		// No identity anywhere: the Profile names none, the shell's own exports are taken
-		// away, and git's hostname auto-detection is switched off, so the first commit
+		// No identity anywhere: the Profile names none, the test Mac carries none of the
+		// shell's, and git's hostname auto-detection is switched off, so the first commit
 		// has no identity to carry however the Mac's hostname resolves (fac-amz.5).
 		const noIdentity: NodeJS.ProcessEnv = {
-			XDG_CONFIG_HOME: join(mac.home, ".config"),
 			GIT_CONFIG_COUNT: "1",
 			GIT_CONFIG_KEY_0: "user.useConfigOnly",
 			GIT_CONFIG_VALUE_0: "true",
 		};
-
-		for (const key of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) {noIdentity[key] = undefined;}
 
 		const herdr = herdrStub(mac);
 		const result = newProject(mac, [name], herdr, noIdentity);

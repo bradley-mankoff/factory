@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
 import { recordManager } from "./fixtures/factory-home.ts";
-import { scratchDir } from "./fixtures/scratch.ts";
+import { cleanStart, scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the pm command, run with stand-ins for pi and herdr on PATH. The stand-ins
 // write down what the launcher asked them to do; the tests read that instead of looking
@@ -153,17 +152,10 @@ exit 0
 	// A Run of this repo carries FACTORY_CHECK in its own environment; a test that reads
 	// a .env must see the file's value, never one inherited from the Run.
 	delete baseEnv.FACTORY_CHECK;
-	// A Run's shell may still carry the old workspace key and a branch it leads. Start unsets
-	// the key and names the branch itself, so a test reads what start did and never one
-	// inherited from the Run that runs it (fac-02k).
-	// A Run an Epic Manager or Epic Owner started carries the Epic it leads and the
-	// branch it leads them on: start would take this test's PM for that Manager, so
-	// the test reads a start of its own and never the Run's Epic (fac-hotw, fac-as77.81.2).
-	stripManagerLaunchEnv(baseEnv);
-	// A Run's shell names its Run; start and em refuse the default herdr server there, and a
-	// test reads the launcher with the stand-in herdr, not the Run that runs it (fac-as77.54).
-	delete baseEnv.ARTIFACTS_DIR;
-	delete baseEnv.WORKFLOW_ID;
+	// Again, for a harness made after a test filled its own environment with a live pane's
+	// variables: start would take this test's PM for that pane's Manager (fac-as77.81.2),
+	// and refuse the default herdr server for a Run's (fac-as77.54).
+	cleanStart(baseEnv);
 	// The calling shell's live Archon home and Notice file are a Manager's launch
 	// settings, not this test's: start exports the Archon home it inherits when the
 	// Profile names none and registers an Epic's repo there, so the child carries

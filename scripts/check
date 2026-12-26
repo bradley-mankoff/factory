@@ -67,11 +67,15 @@ fi
 # the helper: drop it before anything this check runs inherits it, so neither
 # the check's own commands nor its tests see it (fac-as77.139.15).
 unset FACTORY_FULL_CHECK_OWN_PATH
-# A Run that started this check names FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT for
-# the check it runs (fac-as77.58). This check's tests shape their own Runs, each naming
-# its own base, so the outer Run's variables must not leak into the Runs they shape:
-# drop them here as a bare `node --test` run's harnesses drop them (fac-as77.58).
-unset FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
+# A clean start for the tests (fac-as77.158.4): whose pi a test starts must not depend on the
+# Manager's pane or the Run this check was started from, nor its commits on a shell's git
+# settings. A test that wants one of these sets it itself. Dropped only here, because the hand
+# start above takes its full-check slot by ARTIFACTS_DIR and WORKFLOW_ID. The names are those
+# tests/fixtures/scratch.ts strikes for a bare `node --test` run.
+unset WORKFLOW_ID FACTORY_RUN_PID ARCHON_NODE_EXECUTION ARTIFACTS_DIR FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT FACTORY_MANAGER_PID FACTORY_PM_AGENT FACTORY_EM_EPIC FACTORY_EO_EPIC FACTORY_PM_BRANCH GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_CONFIG_COUNT
+for key in $(env | awk -F= '/^GIT_CONFIG_(KEY|VALUE)_[0-9]+=/ {print $1}'); do
+	unset "$key"
+done
 cd "$(dirname "$0")/.."
 outer_tmp=${TMPDIR:-/tmp}
 # Whether pid $1 still runs: ps catches another person's process, which kill -0 refuses.
@@ -121,6 +125,20 @@ export TMPDIR=$factory_check_tmp
 # A test sends nobody usage statistics. bd's writer of them also runs on after its command has ended,
 # and a test then could not remove its folder (2026-12-25).
 export DO_NOT_TRACK=1
+# Git's global config is the check's own, in the parent the trap below removes: a test identity,
+# so no Mac has to carry one; no excludes file, so neither core.excludesFile nor the XDG ignore
+# file can keep a test's file out of its repo; and one default branch on every Mac.
+cat > "$factory_check_tmp/gitconfig" <<'GITCONFIG'
+[user]
+	name = Factory Test
+	email = factory-test@example.invalid
+[core]
+	excludesFile = /dev/null
+[init]
+	defaultBranch = main
+GITCONFIG
+export GIT_CONFIG_GLOBAL="$factory_check_tmp/gitconfig"
+export GIT_CONFIG_SYSTEM=/dev/null
 trap 'rm -rf "$factory_check_tmp" 2>/dev/null || true' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT

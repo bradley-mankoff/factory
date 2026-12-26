@@ -15,7 +15,6 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlink
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { recordManager } from "./fixtures/factory-home.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
@@ -183,10 +182,6 @@ function makeHarness(): Harness {
 		// harness run under Archon inherits that Run's file unless it is cleared here.
 
 		delete env.NODE_OUTCOMES_FILE;
-		// The pane a test runs bin/finish from is set up by the test, never the machine's:
-		// without this, a suite run inside a Manager pane would route a rejected Run's
-		// Notice from that pane instead of the one the test names.
-		delete env.FACTORY_PM_AGENT;
 		Object.assign(env, extraEnv);
 
 		return spawnSync(finish, [workflow], { cwd: dir, encoding: "utf8", env });
@@ -1568,15 +1563,13 @@ function makeArchonHome(prefix: string) {
 
 /**
  * The environment for an Archon command in a temporary home, as
- * tests/install-workflows.test.ts runs its own: this Run's Factory settings
- * (LIBRARY and the Manager launch variables) name the live Mac's library, epic
- * and branch, never the temporary home's, so they are struck here; a live run
- * also gets its own HOME.
+ * tests/install-workflows.test.ts runs its own: this Run's LIBRARY names the
+ * live Mac's library, never the temporary home's, so it is struck here; a live
+ * run also gets its own HOME.
  */
 function archonHomeEnv(home: string, live: boolean): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env, ARCHON_HOME: home, ARCHON_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", PI_SKIP_VERSION_CHECK: "1" };
 	delete env.LIBRARY;
-	stripManagerLaunchEnv(env);
 	delete env.DEFAULT_AI_ASSISTANT;
 
 	if (live) {env.HOME = join(home, "home");}

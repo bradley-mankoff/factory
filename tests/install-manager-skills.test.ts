@@ -15,8 +15,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
-import { MANAGER_LAUNCH_ENV, stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
-import { scratchDir } from "./fixtures/scratch.ts";
+import { cleanStart, scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 
@@ -98,11 +97,8 @@ function startEnv(home: string, bin: string, capture: string, herdrLog: string):
 		if (key.startsWith("HERDR_")) {delete base[key];}
 	}
 
-	stripManagerLaunchEnv(base);
+	cleanStart(base);
 	delete base.FACTORY_NOTICES_FILE;
-	// A Run's shell names its Run, where start refuses the default herdr server (fac-as77.54).
-	delete base.ARTIFACTS_DIR;
-	delete base.WORKFLOW_ID;
 
 	return {
 		...base,
@@ -434,7 +430,7 @@ const readStartCapture = (capture: string) =>
  */
 function setLiveManagerEnv(fixture: ReturnType<typeof managerStartFixture>): () => void {
 	const saved = Object.fromEntries(
-		["HOME", "ARCHON_HOME", "FACTORY_NOTICES_FILE", ...MANAGER_LAUNCH_ENV].map((key) => [key, process.env[key]]),
+		["HOME", "ARCHON_HOME", "FACTORY_NOTICES_FILE", "FACTORY_EM_EPIC", "FACTORY_EO_EPIC", "FACTORY_PM_BRANCH"].map((key) => [key, process.env[key]]),
 	);
 
 	process.env.HOME = fixture.liveHome;

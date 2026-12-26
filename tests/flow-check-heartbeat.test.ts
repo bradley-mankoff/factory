@@ -38,7 +38,6 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, write
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
-import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -491,7 +490,6 @@ function runProbe(machine: Machine, extraEnv: NodeJS.ProcessEnv = {}): ProbeRun 
 	};
 
 	delete env.LIBRARY;
-	stripManagerLaunchEnv(env);
 	delete env.DEFAULT_AI_ASSISTANT;
 
 	const result = spawnSync(machine.archon, ["workflow", "run", "probe", "pm-probe · fac-1"], {
@@ -523,8 +521,6 @@ void test("the heartbeat ticks during both settles, not while the rework turn is
 	// REPLY_TEST_HOLD names the file the fake checks write at the rework turn's start; until
 	// then it does not exist, so the first turn answers at once and only the rework turn waits.
 	const env: NodeJS.ProcessEnv = {...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1", PI_OFFLINE: "1", PI_TELEMETRY: "0", HOME: dir, REPLY_TEST_HOLD: hold, FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS: SHORT_HEARTBEAT_MS};
-	delete env.WORKFLOW_ID;
-	delete env.ARCHON_NODE_EXECUTION;
 	let session: ReturnType<typeof startSession> | undefined;
 
 	try {

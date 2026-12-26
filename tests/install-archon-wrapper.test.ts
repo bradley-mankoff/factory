@@ -12,7 +12,6 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
-import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** Where the wrapper sits on a Mac's PATH, the path FactoryClaw calls. */
@@ -27,10 +26,8 @@ const installedWrapper = (mac: Mac): string => join(mac.home, ".local", "share",
  * arguments a started Run handed Archon.
  */
 const runWrapper = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv = {}) => {
-	const env: NodeJS.ProcessEnv = { ...mac.env };
-	stripManagerLaunchEnv(env);
 	// Starts are spaced on a real Mac; a test that is about the spacing names its own.
-	Object.assign(env, { FACTORY_RUN_SPACING_SECONDS: "0" }, overrides);
+	const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_RUN_SPACING_SECONDS: "0", ...overrides };
 
 	return spawnSync(installedWrapper(mac), args, { encoding: "utf8", env });
 };
@@ -1372,7 +1369,6 @@ void test("a starter killed mid-lookup loses no start and blocks nobody behind i
 		await untilStarted(mac, "args=workflow run factory-build");
 
 		const victimEnv = { ...mac.env, ...env, BD_SLOW_SECONDS: "5" };
-		stripManagerLaunchEnv(victimEnv);
 		const victim = spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { env: victimEnv });
 
 		// The victim's holder stands in the queue (its own pid on its entry) while its
@@ -1537,7 +1533,6 @@ void test("a newcomer with unread priorities does not sort ahead of a known wait
 		const knownText = (): string => readFileSync(join(queueDirOf(mac), knownLog), "utf8");
 
 		const newcomerEnv = { ...mac.env, ...env, BD_SLOW_SECONDS: "2" };
-		stripManagerLaunchEnv(newcomerEnv);
 		spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { env: newcomerEnv });
 
 		await waitFor(() => entryCount(mac) === 3, "the newcomer's holder stands in the queue");
@@ -1967,13 +1962,8 @@ const runSlotsStubArchon = (mac: Mac): string => {
 	return stubArchon;
 };
 
-/** The environment bin/run-slots is started in for these tests: the temporary Mac's, its queue in the scratch folder, and no Manager launch marks. */
-const runSlotsEnv = (mac: Mac, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
-	const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_RUN_QUEUE_DIR: queueDirOf(mac), FACTORY_RUN_POLL_SECONDS: "0.05", ...extra };
-	stripManagerLaunchEnv(env);
-
-	return env;
-};
+/** The environment bin/run-slots is started in for these tests: the temporary Mac's, its queue in the scratch folder. */
+const runSlotsEnv = (mac: Mac, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ ...mac.env, FACTORY_RUN_QUEUE_DIR: queueDirOf(mac), FACTORY_RUN_POLL_SECONDS: "0.05", ...extra });
 
 void test("a stand-in archon started through bin/run-slots starts under taskpolicy -c utility", async () => {
 	// The seam is bin/run-slots itself, with stand-ins at both edges: taskpolicy records
