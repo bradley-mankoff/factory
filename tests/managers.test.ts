@@ -1,0 +1,176 @@
+/**
+ * Who runs on this Mac (factory_core/managers.py over factory_core/record.py), and how the programs
+ * that need a Manager find one, write to one and bring one back: `factory managers`, `factory
+ * restart`, `factory spaces`, pm-find-manager, epic-owner-pane, manager-resume and tell-pm.
+ */
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { factoryHome, promised } from './fixtures/factory-home.ts';
+import type { Home } from './fixtures/factory-home.ts';
+
+type Row = { label: string; role: string; project: string; epic: string; pane: string; pid: number; state: string; model: string };
+
+const listed = (mac: Home): Array<Row> => promised<Array<Row>>(mac.run("factory", ["managers", "--json"]).stdout);
+
+const lines = (mac: Home, label: string): Array<string> => {
+	const file = join(mac.factory, "notices", `${label}.md`);
+
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
+};
+
+/** An Epic with its Owner and its Epic Manager in the panes above each other. */
+const epic = (mac: Home, owner = true) => {
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
+
+	if (owner) {mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p1", state: "idle" });}
+
+	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p2", state: "working" });
+
+	return folder;
+};
+
+void test("the Managers running are the ones that recorded themselves and whose process still runs", () => {
+	const mac = factoryHome();
+	const folder = epic(mac);
+	const gone = mac.manager("pm-app", { role: "pm", folder, pane: "p3", state: "idle" });
+	assert.deepEqual(listed(mac).map(({ label, role, project, epic: of, pane, state }) => [label, role, project, of, pane, state]), [
+		["pm-app", "pm", "app", "", "p3", "idle"],
+		["em-app-app-1", "em", "app", "app-1", "p2", "working"],
+		["eo-app-app-1", "eo", "app", "app-1", "p1", "idle"],
+	]);
+
+	mac.run("record", ["manager-ended", String(gone.pid)]);
+	assert.deepEqual(listed(mac).map(({ label }) => label), ["em-app-app-1", "eo-app-app-1"]);
+});
+
+void test("a pane that only kept a Manager's label is no Manager", () => {
+	const mac = factoryHome();
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p1", label: "pm-app", agent: "pi", agent_status: "idle" }] } }));
+	assert.deepEqual(listed(mac), []);
+	assert.equal(mac.run("pm-find-manager", ["pm-app"]).status, 1);
+});
+
+void test("the update command of the release before is told which Managers it leaves on the old release", () => {
+	const mac = factoryHome();
+	epic(mac);
+	const panes = [["p1", "eo-app-app-1"], ["p2", "em-app-app-1"], ["p5", "pm-app"], ["p6", "notes"], ["p8", ""]].map(([id, label]) => ({ pane_id: id, label }));
+	mac.stand("panes.json", JSON.stringify({ result: { panes } }));
+	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "pi" }] } } }));
+	const said = mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout;
+	assert.match(said, /^left-alone\tpm-app\tit still runs the release before; type \/quit there and start it again with pm in its project's folder/);
+	assert.equal(said.trim().split("\n").length, 1, "a Manager that restarts itself is not named, nor a pane of the person's own");
+
+	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "-zsh" }] } } }));
+	assert.equal(mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout, "", "a pane that only kept the label holds no Manager");
+	mac.stand("herdr-broken", "");
+	assert.equal(mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout, "herdr-unreadable\n");
+});
+
+void test("a number the system gave to another process is not the Manager that had it", () => {
+	const mac = factoryHome();
+	mac.manager("pm-app", { role: "pm", folder: mac.project("app") });
+	assert.equal(mac.run("pm-find-manager", ["pm-app"]).status, 0);
+	const store = new DatabaseSync(join(mac.factory, "record.db"));
+	store.exec("UPDATE managers SET pid_started = 'Mon Jan 1 00:00:00 2024'");
+	store.close();
+	assert.equal(mac.run("pm-find-manager", ["pm-app"]).status, 1);
+});
+
+void test("a caller finds another Manager under its label and never itself", () => {
+	const mac = factoryHome();
+	const stands = mac.manager("pm-app", { role: "pm", folder: mac.project("app"), pane: "p1" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1" }] } }));
+
+	assert.equal(mac.run("pm-find-manager", ["pm-app"]).stdout, "w1 t1\n");
+	assert.equal(mac.run("pm-find-manager", ["--pane-id", "pm-app"]).stdout, "p1\n");
+	assert.equal(mac.run("pm-find-manager", ["pm-app", "p1"]).status, 1, "its own pane");
+	assert.equal(mac.run("pm-find-manager", ["pm-app", "", String(stands.pid)]).status, 1, "its own process");
+});
+
+void test("a restart asked for is left for the Manager itself, and typed into no pane", () => {
+	const mac = factoryHome();
+	const stands = mac.manager("pm-app", { role: "pm", folder: mac.project("app") });
+	const asked = mac.run("factory", ["restart", "pm-app", "a new pi"]);
+	assert.equal(asked.status, 0, asked.stderr);
+	assert.equal(readFileSync(join(mac.factory, "restart", String(stands.pid)), "utf8"), "a new pi\n");
+	assert.equal(mac.log("herdr"), "");
+	assert.equal(mac.run("factory", ["restart", "pm-nowhere"]).status, 1);
+});
+
+void test("a line sent to an Epic reaches its Owner, from the Owner its Epic Manager, and without an Owner the Project Manager", () => {
+	const mac = factoryHome();
+	const cwd = epic(mac);
+	assert.equal(mac.run("tell-pm", ["app-1", "from the Epic Manager"], { cwd, env: { FACTORY_PM_AGENT: "em-app-app-1" } }).status, 0);
+	assert.equal(mac.run("tell-pm", ["app-1.1", "named by\na Bead"], { cwd }).status, 0);
+	assert.equal(mac.run("tell-pm", ["app-1", "from the Owner"], { cwd, env: { FACTORY_PM_AGENT: "eo-app-app-1" } }).status, 0);
+	assert.deepEqual(lines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["from the Epic Manager", "named by a Bead"]);
+	assert.deepEqual(lines(mac, "em-app-app-1").map((line) => line.slice(17)), ["from the Owner"]);
+	assert.match(lines(mac, "em-app-app-1")[0] ?? "", /^\d{4}-\d\d-\d\d \d\d:\d\d /);
+
+	const alone = factoryHome();
+	const folder = epic(alone, false);
+	alone.run("tell-pm", ["app-1", "nobody owns it now"], { cwd: folder });
+	assert.deepEqual(lines(alone, "pm-app").map((line) => line.slice(17)), ["nobody owns it now"]);
+	assert.equal(alone.log("herdr"), "", "nothing is typed into a pane");
+});
+
+void test("a line for a label no Manager ever had is refused, naming the ones there are", () => {
+	const mac = factoryHome();
+	const cwd = epic(mac);
+	const refused = mac.run("tell-pm", ["em-app-1", "lost"], { cwd });
+	assert.equal(refused.status, 1);
+	assert.match(refused.stderr, /no Manager has had the label em-app-1.*em-app-app-1, eo-app-app-1/s);
+	assert.equal(mac.run("tell-pm", ["app-9", "lost"], { cwd }).status, 1);
+	assert.equal(existsSync(join(mac.factory, "notices")), false);
+	assert.equal(mac.run("tell-pm", ["--known", "em-later", "a Run's ending"], { cwd }).status, 0);
+	assert.equal(lines(mac, "em-later").length, 1);
+});
+
+void test("a Bead's Epic Owner is named with whether it runs", () => {
+	const mac = factoryHome();
+	const cwd = epic(mac);
+	assert.equal(mac.run("epic-owner-pane", ["app-1.1"], { cwd }).stdout, "epic=app-1\npane=eo-app-app-1\nstate=running\n");
+	assert.equal(mac.run("epic-owner-pane", ["app-9"], { cwd }).status, 1);
+
+	const alone = factoryHome();
+	assert.match(alone.run("epic-owner-pane", ["app-1.1"], { cwd: epic(alone, false) }).stdout, /state=stopped/);
+});
+
+void test("herdr brings a pane back as the Manager it held last, on its own conversation", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const session = join(mac.home, "held.jsonl");
+	writeFileSync(session, "{}\n");
+	mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle", session: join(mac.home, "older.jsonl") });
+	mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p1", state: "idle", session });
+
+	// The launcher it becomes stops at once where no Profile stands, and says which launcher it is.
+	rmSync(join(mac.home, ".config", "factory", "profile"));
+	const back = mac.run("manager-resume", [], { env: { HERDR_PANE_ID: "p1" } });
+	assert.match(back.stderr, /start: no Profile at/);
+
+	const unknown = mac.run("manager-resume", [], { env: { HERDR_PANE_ID: "p9" } });
+	assert.equal(unknown.status, 1);
+	assert.match(unknown.stderr, /names no Manager for pane p9/);
+});
+
+void test("a space is closed only when nothing in it has work, and how to bring its Manager back is printed", () => {
+	const mac = factoryHome();
+	const app = mac.project("app");
+	const busy = mac.project("busy", { beads: [{ id: "busy-1", issue_type: "epic", status: "in_progress" }] });
+	mac.manager("pm-app", { role: "pm", folder: app, pane: "p1", state: "idle" });
+	mac.manager("em-busy-busy-1", { role: "em", epic: "busy-1", folder: busy, pane: "p2", state: "working" });
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	mac.stand("workspaces.json", JSON.stringify({ result: { workspaces: [{ workspace_id: "w1", label: "app", focused: false }, { workspace_id: "w2", label: "busy", focused: false }] } }));
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1", label: "pm-app" }, { pane_id: "p2", workspace_id: "w2", tab_id: "t2", label: "em-busy-busy-1" }] } }));
+
+	const spaces = mac.run("factory", ["spaces"]).stdout;
+	assert.match(spaces, /CLOSE\s+app/);
+	assert.match(spaces, /KEEP\s+busy/);
+	mac.run("factory", ["spaces", "--close"]);
+	assert.match(mac.log("herdr"), /workspace close w1/);
+	assert.doesNotMatch(mac.log("herdr"), /workspace close w2/);
+});

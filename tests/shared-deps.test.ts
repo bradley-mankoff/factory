@@ -798,3 +798,31 @@ void test("two prepares racing on the same worktree both succeed, install once i
 	const status = git(scratch.repo, "status", "--porcelain");
 	assert.doesNotMatch(status, /node_modules/, "git status stays clean after the same-worktree race: no link and no probe or fresh-link litter shows");
 });
+
+void test("a full check in a fresh worktree has the project's locked dependencies, and says how long they took", () => {
+	const scratch = makeScratch("1.0.0");
+	const fresh = join(scratch.dir, "fresh-worktree");
+	git(scratch.repo, "worktree", "add", "-q", "--detach", fresh);
+
+	const check = (folder: string): Outcome => {
+		const result = spawnSync(join(root, "bin", "full-check"), ["checks", "node_modules/.bin/oxlint . && git status --porcelain"], {
+			cwd: folder,
+			encoding: "utf8",
+			env: { PATH: `${scratch.stubBin}:${process.env.PATH ?? ""}`, HOME: join(scratch.dir, "home"), ARTIFACTS_DIR: scratch.dir },
+		});
+
+		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+	};
+
+	const first = check(fresh);
+	assert.equal(first.status, 0, first.stdout);
+	assert.match(first.stdout, /installed the project's locked dependencies in \d+ seconds/);
+	assert.match(first.stdout, /the stub linter ran/);
+	assert.doesNotMatch(first.stdout, /\?\? node_modules/, "and nothing untracked stands beside the work");
+	assert.doesNotMatch(check(fresh).stdout, /installed/, "once they stand there is nothing to install");
+	assert.equal(installs(scratch), 1);
+
+	const other = makeScratch(null);
+	assert.notEqual(check(other.repo).status, 0);
+	assert.equal(installs(other), 0, "a project with no lockfile is left alone");
+});

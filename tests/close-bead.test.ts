@@ -102,6 +102,7 @@ void test("a landed Bead with no after-landing label is closed with its Run reco
 
 	try {
 		mac.note("landing", `${landing}\n`);
+		mac.note("landed", "yes\n");
 		mac.labels([]);
 
 		const result = mac.close();
@@ -125,6 +126,7 @@ void test("a landed Bead carrying after-landing is left open for those steps, an
 
 	try {
 		mac.note("landing", `${landing}\n`);
+		mac.note("landed", "yes\n");
 		mac.labels(["after-landing"]);
 
 		const result = mac.close();

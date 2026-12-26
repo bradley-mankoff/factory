@@ -12,12 +12,30 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { scratchDir } from "./fixtures/scratch.ts";
+import { unpackedCopy } from "./fixtures/install-mac.ts";
+import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
+
+/** A holder folder made directly in the folder above this run's topmost check parent:
+ * the folder a sweep that steps out of every live check above $TMPDIR sweeps beside a
+ * simulated outermost live check. A simulated tree rooted under this run's own check
+ * parent would have a further live check above its outermost one — this run's — and the
+ * sweep beside that one instead, so the folders beside the simulated outermost would
+ * stand too. The holder is registered for the file-end removal like any scratch folder. */
+const holderOutsideLiveChecks = (): string => {
+	let folder = tmpdir();
+
+	while (/^factory-check-\d+-/.test(basename(folder))) {
+		folder = dirname(folder);
+	}
+
+	return trackScratch(mkdtempSync(join(folder, "factory-scratch-test-")));
+};
 
 /** What a child test file reported: its exit, the scratch folders it recorded making,
  * and any factory-* entry its tmpdir() still holds. */
@@ -152,6 +170,49 @@ void test("a pi session a notices test fails inside is stopped, so the test file
 	assert.deepEqual(left, [], "nothing factory-* is left under the child's tmpdir()");
 });
 
+/** Import the scratch helper in a child test file whose $TMPDIR is `tmpFolder`, as the next
+ * test file of a bare run would, and hand back the child's result. The child must not
+ * inherit this file's NODE_TEST_CONTEXT, for the reason runChild gives: with it the child
+ * reports to a harness that is not there. */
+const importScratchHelper = (tmpFolder: string) => {
+	const helper = join(root, "tests", "fixtures", "scratch.ts");
+	const holder = scratchDir("factory-scratch-test-");
+
+	const next = [
+		`import { scratchDir } from ${JSON.stringify(helper)};`,
+		'import { existsSync, writeFileSync } from "node:fs";',
+		'import { join } from "node:path";',
+		'import { test } from "node:test";',
+		"void test(\"the next test file makes a scratch folder\", () => {",
+		"\tconst dir = scratchDir(\"factory-scratch-child-\");",
+		"\tif (!existsSync(dir)) {throw new Error(\"no scratch folder under the swept tmpdir\");}",
+		"\twriteFileSync(join(dir, \"made\"), \"made\\n\");",
+		"});",
+		"",
+	].join("\n");
+
+	const nextFile = join(holder, "next.test.ts");
+	writeFileSync(nextFile, next);
+	const env = { ...process.env, TMPDIR: tmpFolder };
+	delete env.NODE_TEST_CONTEXT;
+
+	return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", nextFile], {
+		encoding: "utf8",
+		env,
+	});
+};
+
+/** Seed in `folder` the check parent of a process that is gone, holding the file a killed
+ * check would leave, and return its path. */
+const seedDeadParent = (folder: string): string => {
+	// No process carries this pid.
+	const deadParent = join(folder, "factory-check-999999-seeded0");
+	mkdirSync(deadParent, { recursive: true });
+	writeFileSync(join(deadParent, "leftover"), "left by a killed check\n");
+
+	return deadParent;
+};
+
 /** The name of a check parent, as both makers name it: the owning pid, then the random part. */
 const checkParentName = /^factory-check-\d+-[A-Za-z0-9]+$/;
 
@@ -208,7 +269,7 @@ void test("a test file killed outright leaves its check parent, which the next t
 	// sweeps parents whose owning process is gone — and only those, so a check still running
 	// in parallel keeps its scratch.
 	const helper = join(root, "tests", "fixtures", "scratch.ts");
-	const holder = scratchDir("factory-scratch-test-");
+	const holder = holderOutsideLiveChecks();
 	const childTmp = join(holder, "tmp");
 	const marker = join(holder, "killed.txt");
 	mkdirSync(childTmp, { recursive: true });
@@ -260,24 +321,7 @@ void test("a test file killed outright leaves its check parent, which the next t
 
 		// The next test file against the same $TMPDIR imports the helper, which sweeps the
 		// dead child's parent at its start, then makes and removes its own.
-		const next = [
-			`import { scratchDir } from ${JSON.stringify(helper)};`,
-			'import { existsSync } from "node:fs";',
-			'import { test } from "node:test";',
-			"void test(\"the next test file makes a scratch folder\", () => {",
-			"\tconst dir = scratchDir(\"factory-scratch-child-\");",
-			"\tif (!existsSync(dir)) {throw new Error(\"no scratch folder under the swept tmpdir\");}",
-			"});",
-			"",
-		].join("\n");
-
-		const nextFile = join(holder, "next.test.ts");
-		writeFileSync(nextFile, next);
-
-		const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", nextFile], {
-			encoding: "utf8",
-			env,
-		});
+		const result = importScratchHelper(childTmp);
 
 		assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
 		assert.equal(existsSync(recorded.parent), false, "the next start swept the killed child's check parent");
@@ -314,34 +358,12 @@ void test("the next test file sweeps a direct factory folder that has stood six 
 	// folders directly in $TMPDIR, with no pid in the name for the sweep to judge them by.
 	// Six hours untouched is the line: a folder a test is still writing to is minutes old,
 	// whatever its top folder's stamp, and one stood that long is a leftover.
-	const helper = join(root, "tests", "fixtures", "scratch.ts");
-	const holder = scratchDir("factory-scratch-test-");
+	const holder = holderOutsideLiveChecks();
 	const childTmp = join(holder, "tmp");
 	mkdirSync(childTmp, { recursive: true });
 	const { stale, fresh } = seedStaleAndFreshFolders(childTmp);
 
-	const next = [
-		`import { scratchDir } from ${JSON.stringify(helper)};`,
-		'import { existsSync, writeFileSync } from "node:fs";',
-		'import { join } from "node:path";',
-		'import { test } from "node:test";',
-		"void test(\"the next test file makes a scratch folder\", () => {",
-		"\tconst dir = scratchDir(\"factory-scratch-child-\");",
-		"\tif (!existsSync(dir)) {throw new Error(\"no scratch folder under the swept tmpdir\");}",
-		"\twriteFileSync(join(dir, \"made\"), \"made\\n\");",
-		"});",
-		"",
-	].join("\n");
-
-	const nextFile = join(holder, "next.test.ts");
-	writeFileSync(nextFile, next);
-	const env = { ...process.env, TMPDIR: childTmp };
-	delete env.NODE_TEST_CONTEXT;
-
-	const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", nextFile], {
-		encoding: "utf8",
-		env,
-	});
+	const result = importScratchHelper(childTmp);
 
 	assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
 	assert.equal(existsSync(stale), false, "the direct factory folder stood six hours is swept at the next start");
@@ -360,11 +382,12 @@ void test("the next test file sweeps a direct factory folder that has stood six 
 type CheckStandIn = {
 	outerTmp: string;
 	tmpdirRecord: string;
+	argsRecord: string;
 	stubBin: string;
 };
 
 const checkStandIn = (): CheckStandIn => {
-	const holder = scratchDir("factory-scratch-test-");
+	const holder = holderOutsideLiveChecks();
 	const outerTmp = join(holder, "tmp");
 	const stubBin = join(holder, "bin");
 	mkdirSync(outerTmp, { recursive: true });
@@ -380,7 +403,10 @@ const checkStandIn = (): CheckStandIn => {
 			// one step, and the record alone once raced ahead of the folder.
 			"mkdir -p \"$TMPDIR/factory-from-node\"",
 			String.raw`printf '%s\n' "$TMPDIR" > "$CHECK_TMP_RECORD"`,
+			"[ -n \"${CHECK_ARGS_RECORD-}\" ] && printf '%s\\n' \"$*\" >> \"$CHECK_ARGS_RECORD\"",
 			"if [ \"$CHECK_STUB_MODE\" = hang ]; then sleep 60; fi",
+			"if [ -n \"${CHECK_STUB_LINES-}\" ]; then i=1; while [ $i -le \"$CHECK_STUB_LINES\" ]; do printf 'output line %s\\n' \"$i\"; i=$((i+1)); done; fi",
+			"if [ \"${CHECK_STUB_EXIT:-0}\" != 0 ]; then printf 'FAILURE the early failing test\\n'; if [ -z \"${CHECK_STUB_LINES-}\" ]; then i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' \"$i\"; i=$((i+1)); done; fi; fi",
 			"exit \"${CHECK_STUB_EXIT:-0}\"",
 			"fi",
 			"done",
@@ -390,22 +416,34 @@ const checkStandIn = (): CheckStandIn => {
 		{ mode: 0o755 },
 	);
 
-	return { outerTmp, tmpdirRecord: join(holder, "check-tmp.txt"), stubBin };
+	return { outerTmp, tmpdirRecord: join(holder, "check-tmp.txt"), argsRecord: join(holder, "check-args.txt"), stubBin };
 };
 
-/** Run scripts/check with its stand-in node first on PATH, in its own process group
- * so a test can signal the check and its test processes together, as Archon does. */
-const spawnCheck = (standIn: CheckStandIn, mode: "pass" | "hang") => {
-	const env = {
+/** The environment a test starts scripts/check in: the stand-in node first on PATH, the
+ * stand-in's outer folder as $TMPDIR, and neither full-check mark, so the check starts
+ * by hand until a caller sets the mark. `extraEnv` lays its own lines over the rest,
+ * as a hand start's scratch HOME is laid over here. */
+const standInEnv = (standIn: CheckStandIn, mode: "pass" | "hang", extraEnv: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
+	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		PATH: `${standIn.stubBin}:${process.env.PATH}`,
 		TMPDIR: standIn.outerTmp,
 		CHECK_STUB_MODE: mode,
 		CHECK_TMP_RECORD: standIn.tmpdirRecord,
+		CHECK_ARGS_RECORD: standIn.argsRecord,
+		...extraEnv,
 	};
 
+	delete env.FACTORY_FULL_CHECK_HELD;
+	delete env.FACTORY_FULL_CHECK_BY_HAND;
 	delete env.NODE_TEST_CONTEXT;
 
+	return env;
+};
+
+/** Start scripts/check in its own process group, so a test can signal the check and its
+ * test processes together, as Archon does, and collect its two streams as one. */
+const startCheck = (env: NodeJS.ProcessEnv) => {
 	const child = spawn("sh", [join(root, "scripts", "check")], {
 		detached: true,
 		env,
@@ -418,6 +456,19 @@ const spawnCheck = (standIn: CheckStandIn, mode: "pass" | "hang") => {
 
 	return { child, output: (): string => output };
 };
+
+/** scripts/check as bin/full-check runs it, against the stand-in node: the run carries the
+ * FACTORY_FULL_CHECK_HELD mark, so no nested check a test starts ever waits for or takes
+ * one of this Mac's real full-check slots (fac-as77.139.15). `tmpdir` is the $TMPDIR the
+ * check starts with, the stand-in's outer folder unless a test names a live check's folder
+ * it runs inside, as the suite's own checks do for the nested check in
+ * tests/lint-check.test.ts. */
+const spawnCheck = (standIn: CheckStandIn, mode: "pass" | "hang", tmpdir: string = standIn.outerTmp) =>
+	startCheck({ ...standInEnv(standIn, mode, { TMPDIR: tmpdir }), FACTORY_FULL_CHECK_HELD: "1" });
+
+/** scripts/check started by hand against the stand-in node; `extraEnv` names the scratch
+ * HOME it takes its slot under. */
+const spawnHandCheck = (standIn: CheckStandIn, extraEnv: NodeJS.ProcessEnv) => startCheck(standInEnv(standIn, "pass", extraEnv));
 
 void test("scripts/check removes the one parent scratch folder it gave the tests when the check ends", { timeout: 120_000 }, async () => {
 	const standIn = checkStandIn();
@@ -495,4 +546,562 @@ void test("the next scripts/check sweeps a direct factory folder that has stood 
 	assert.equal(code, 0, `the check passes: ${output()}`);
 	assert.equal(existsSync(stale), false, "the direct factory folder stood six hours is swept at the check's start");
 	assert.equal(readFileSync(join(fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct factory folder is left alone, with its contents");
+});
+
+void test("a scripts/check started inside a live check leaves that check's stale-stamped folders standing and sweeps beside it", { timeout: 120_000 }, async () => {
+	// The failure of 2026-12-23 (fac-as77.139.1): the suite's checks run under one live
+	// check parent, and a test copying the checkout into it with `rsync -a` gives the
+	// copy the checkout's own stamp, over six hours old in a long-standing worktree.
+	// The nested check tests/lint-check.test.ts starts inherits that parent as its
+	// $TMPDIR, and its start sweep took the copy for a leftover while another test was
+	// still copying into it, so finished work failed to land. A check never sweeps
+	// inside a live check's folder: it steps out beside it, and sweeps there.
+	const standIn = checkStandIn();
+	const liveParent = join(standIn.outerTmp, `factory-check-${process.pid}-live0`);
+	mkdirSync(liveParent, { recursive: true });
+	const inside = seedStaleAndFreshFolders(liveParent);
+	const beside = seedStaleAndFreshFolders(standIn.outerTmp);
+	const deadParent = seedDeadParent(standIn.outerTmp);
+
+	const { child, output } = spawnCheck(standIn, "pass", liveParent);
+	const { code } = await waitForExit(child);
+
+	assert.equal(code, 0, `the check passes: ${output()}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the live check stands, with its contents: the nested check never swept inside its parent");
+	assert.equal(readFileSync(join(inside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh folder inside the live check stands too");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the live check is still swept at the check's start");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the live check is still swept at the check's start");
+});
+
+void test("a scripts/check started inside two live checks leaves folders inside the outermost one standing and sweeps beside it", { timeout: 120_000 }, async () => {
+	// A nested check's own parent sits inside the outer live check's parent, so $TMPDIR is
+	// two live checks deep: stepping out only over the inner parent would sweep inside the
+	// outer one. The sweep steps out of every live check above $TMPDIR and sweeps beside the
+	// outermost, leaving folders in the outer parent — beside the inner one — standing too.
+	const standIn = checkStandIn();
+	const outerLive = join(standIn.outerTmp, `factory-check-${process.pid}-outer0`);
+	const innerLive = join(outerLive, `factory-check-${process.pid}-inner0`);
+	mkdirSync(innerLive, { recursive: true });
+	const inside = seedStaleAndFreshFolders(innerLive);
+	const between = seedStaleAndFreshFolders(outerLive);
+	const beside = seedStaleAndFreshFolders(standIn.outerTmp);
+	const deadParent = seedDeadParent(standIn.outerTmp);
+
+	const { child, output } = spawnCheck(standIn, "pass", innerLive);
+	const { code } = await waitForExit(child);
+
+	assert.equal(code, 0, `the check passes: ${output()}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the inner live check stands: the check never swept inside it");
+	assert.equal(readFileSync(join(between.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the outer live check, beside the inner one, stands too: the check stepped out of both");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the outermost live check is still swept at the check's start");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the outermost live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the outermost live check is still swept at the check's start");
+});
+
+void test("a scripts/check started inside a live check with an ordinary folder between two live checks leaves folders inside the outermost one standing", { timeout: 120_000 }, async () => {
+	// Stepping out stops at no folder that carries no live pid: an ordinary folder (or a dead
+	// check's folder) between two live checks does not end the walk, because the folder beside
+	// the inner check is still inside the outer live check's scratch.
+	const standIn = checkStandIn();
+	const outerLive = join(standIn.outerTmp, `factory-check-${process.pid}-outer0`);
+	const ordinary = join(outerLive, "ordinary");
+	const innerLive = join(ordinary, `factory-check-${process.pid}-inner0`);
+	mkdirSync(innerLive, { recursive: true });
+	const inside = seedStaleAndFreshFolders(innerLive);
+	const between = seedStaleAndFreshFolders(ordinary);
+	const inOuter = seedStaleAndFreshFolders(outerLive);
+	const beside = seedStaleAndFreshFolders(standIn.outerTmp);
+	const deadParent = seedDeadParent(standIn.outerTmp);
+
+	const { child, output } = spawnCheck(standIn, "pass", innerLive);
+	const { code } = await waitForExit(child);
+
+	assert.equal(code, 0, `the check passes: ${output()}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the inner live check stands: the check never swept inside it");
+	assert.equal(readFileSync(join(between.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder in the ordinary folder beside the inner check stands: the walk continued past it to the outer live check");
+	assert.equal(readFileSync(join(inOuter.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the outer live check stands too");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the outermost live check is still swept at the check's start");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the outermost live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the outermost live check is still swept at the check's start");
+});
+
+void test("importing the scratch helper inside a live check leaves that check's stale-stamped folders standing and sweeps beside it", () => {
+	// The same rule at the helper's import sweep, for a bare `node --test` run whose
+	// $TMPDIR a live check exported: stepping out beside the live parent is what keeps
+	// a sibling test file's in-flight copy standing however old its stamp looks.
+	const holder = holderOutsideLiveChecks();
+	const outerTmp = join(holder, "tmp");
+	const liveParent = join(outerTmp, `factory-check-${process.pid}-live0`);
+	mkdirSync(liveParent, { recursive: true });
+	const inside = seedStaleAndFreshFolders(liveParent);
+	const beside = seedStaleAndFreshFolders(outerTmp);
+	const deadParent = seedDeadParent(outerTmp);
+
+	const result = importScratchHelper(liveParent);
+
+	assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the live check stands, with its contents: importing the helper never swept inside its parent");
+	assert.equal(readFileSync(join(inside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh folder inside the live check stands too");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the live check is still swept when the helper is imported");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the live check is still swept when the helper is imported");
+});
+
+void test("importing the scratch helper inside two live checks leaves folders inside the outermost one standing and sweeps beside it", () => {
+	// The same two-level walk at the helper's import sweep: $TMPDIR two live checks deep is
+	// inside the outer check's scratch, so beside the inner parent is still inside a live
+	// check and the sweep steps out of both, sweeping only beside the outermost.
+	const holder = holderOutsideLiveChecks();
+	const outerTmp = join(holder, "tmp");
+	const outerLive = join(outerTmp, `factory-check-${process.pid}-outer0`);
+	const innerLive = join(outerLive, `factory-check-${process.pid}-inner0`);
+	mkdirSync(innerLive, { recursive: true });
+	const inside = seedStaleAndFreshFolders(innerLive);
+	const between = seedStaleAndFreshFolders(outerLive);
+	const beside = seedStaleAndFreshFolders(outerTmp);
+	const deadParent = seedDeadParent(outerTmp);
+
+	const result = importScratchHelper(innerLive);
+
+	assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the inner live check stands: importing the helper never swept inside it");
+	assert.equal(readFileSync(join(between.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the outer live check, beside the inner one, stands too: the sweep stepped out of both");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the outermost live check is still swept when the helper is imported");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the outermost live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the outermost live check is still swept when the helper is imported");
+});
+
+void test("importing the scratch helper inside a live check with an ordinary folder between two live checks leaves folders inside the outermost one standing", () => {
+	// An ordinary folder between two live checks does not end the walk up from $TMPDIR: the
+	// folder beside the inner check is still inside the outer live check's scratch, so the
+	// sweep steps out past the ordinary folder too.
+	const holder = holderOutsideLiveChecks();
+	const outerTmp = join(holder, "tmp");
+	const outerLive = join(outerTmp, `factory-check-${process.pid}-outer0`);
+	const ordinary = join(outerLive, "ordinary");
+	const innerLive = join(ordinary, `factory-check-${process.pid}-inner0`);
+	mkdirSync(innerLive, { recursive: true });
+	const inside = seedStaleAndFreshFolders(innerLive);
+	const between = seedStaleAndFreshFolders(ordinary);
+	const inOuter = seedStaleAndFreshFolders(outerLive);
+	const beside = seedStaleAndFreshFolders(outerTmp);
+	const deadParent = seedDeadParent(outerTmp);
+
+	const result = importScratchHelper(innerLive);
+
+	assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the inner live check stands: importing the helper never swept inside it");
+	assert.equal(readFileSync(join(between.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder in the ordinary folder beside the inner check stands: the walk continued past it to the outer live check");
+	assert.equal(readFileSync(join(inOuter.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the outer live check stands too");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the outermost live check is still swept when the helper is imported");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the outermost live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the outermost live check is still swept when the helper is imported");
+});
+
+void test("a copy of an old tree made for a test never looks stale, not even while it is being filled, so no sweep can take it for a leftover", () => {
+	// `rsync -a` gives the copy folder the source tree's own stamp, which in a
+	// long-standing worktree is over six hours old (fac-as77.139.1), and it puts that
+	// stamp on the top folder at the start of the copy: restamping after rsync returns
+	// would leave the copy looking like a leftover for the whole time it is being filled,
+	// which is when the nested check deleted one. A stand-in rsync first on PATH runs the
+	// real one and writes down the top folder's stamp before it returns — before any
+	// restamp after the copy could run — so a stamp that only turns fresh afterwards
+	// fails here. The copy itself must never carry the old tree's time, in a bare
+	// `node --test` run beside another check exactly as in a run through scripts/check,
+	// because the helper that makes it always copies that way.
+	const source = scratchDir("factory-old-tree-");
+	writeFileSync(join(source, "marker"), "old tree\n");
+	const sevenHoursAgo = new Date(Date.now() - 7 * 3_600_000);
+	utimesSync(source, sevenHoursAgo, sevenHoursAgo);
+
+	const realRsync = spawnSync("which", ["rsync"], { encoding: "utf8" });
+	assert.equal(realRsync.status, 0, `the real rsync is found: ${realRsync.stdout}${realRsync.stderr}`);
+	const bin = scratchDir("factory-rsync-bin-");
+	const duringStamp = join(bin, "during-stamp.txt");
+	writeFileSync(
+		join(bin, "rsync"),
+		[
+			"#!/bin/sh",
+			`${JSON.stringify(realRsync.stdout.trim())} "$@"`,
+			"status=$?",
+			"dest=",
+			"for arg in \"$@\"; do dest=$arg; done",
+			`stat -f '%m' "$dest" > ${JSON.stringify(duringStamp)}`,
+			"exit $status",
+			"",
+		].join("\n"),
+		{ mode: 0o755 },
+	);
+
+	const originalPath = process.env.PATH;
+	process.env.PATH = `${bin}:${originalPath ?? ""}`;
+
+	let copy: string;
+
+	try {
+		copy = unpackedCopy(source);
+	} finally {
+		process.env.PATH = originalPath;
+	}
+
+	const duringMs = Number(readFileSync(duringStamp, "utf8").trim()) * 1000;
+	assert.ok(Date.now() - duringMs < 60_000, "the copy's top folder stamp was already fresh while the copy was being filled, before the copy returned: no sweep in that window takes it for a six-hour leftover");
+	assert.equal(readFileSync(join(copy, "marker"), "utf8"), "old tree\n", "the copy holds the old tree's files");
+	assert.ok(Date.now() - statSync(copy).mtimeMs < 60_000, "the copy's own stamp is fresh, not its old source tree's: no sweep takes it for a six-hour leftover");
+});
+
+/** Wait until a spawned check's merged output says `seen`, failing by deadline rather than hanging. */
+const waitForOutput = async (output: () => string, seen: string): Promise<void> => {
+	const deadline = Date.now() + 30_000;
+
+	while (Date.now() < deadline) {
+		if (output().includes(seen)) {return;}
+
+		await waitBetweenPolls();
+	}
+
+	assert.fail(`the check never said: ${seen}\n${output()}`);
+};
+
+/** One scratch HOME whose Profile names `FULL_CHECKS=1`, registered for the file-end removal. */
+const oneSlotHome = (): string => {
+	const holder = holderOutsideLiveChecks();
+	const home = join(holder, "home");
+	mkdirSync(join(home, ".config", "factory"), { recursive: true });
+	writeFileSync(join(home, ".config", "factory", "profile"), "FULL_CHECKS=1\n");
+
+	return home;
+};
+
+/** The stand-in node's recorded `--test` invocations, one line of arguments per run. */
+const testRuns = (standIn: CheckStandIn): Array<string> =>
+	existsSync(standIn.argsRecord) ? readFileSync(standIn.argsRecord, "utf8").split("\n").filter(Boolean) : [];
+
+void test("scripts/check started by hand with its one slot held says it is waiting, runs no test until the slot frees, then runs once", { timeout: 120_000 }, async () => {
+	// A scratch HOME with one full-check slot, held by a blocked bin/full-check: the
+	// hand-started check takes no test run while it waits behind that slot, says it is
+	// waiting, and runs its tests exactly once when the slot frees (fac-as77.139.15).
+	const standIn = checkStandIn();
+	const home = oneSlotHome();
+	const holderDir = dirname(home);
+	const log = join(holderDir, "holder.log");
+	const release = join(holderDir, "release-holder");
+
+	const holderChild = spawn(join(root, "bin", "full-check"), ["holder check", `printf '%s\\n' 'start holder' >> '${log}'; while [ ! -f '${release}' ]; do sleep 0.05; done`], {
+		cwd: standIn.outerTmp,
+		env: { ...process.env, HOME: home, ARTIFACTS_DIR: "", WORKFLOW_ID: "run-holder" },
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+
+	const holderDone = waitForExit(holderChild);
+	let hand: ReturnType<typeof spawnHandCheck> | undefined;
+
+	try {
+		const deadline = Date.now() + 30_000;
+
+		while (!existsSync(log) || !readFileSync(log, "utf8").includes("start holder")) {
+			assert.ok(Date.now() < deadline, "the holder never took the slot");
+
+			await waitBetweenPolls();
+		}
+
+		// Started only once the holder holds the slot: started together, the hand
+		// check could as easily win the slot and never wait at all.
+		hand = spawnHandCheck(standIn, { HOME: home, ARTIFACTS_DIR: "" });
+
+		assert.ok(hand, "the hand-started check was spawned");
+		await waitForOutput(hand.output, "waiting for a free slot");
+		assert.deepEqual(testRuns(standIn), [], "no test ran while the hand-started check waited for its slot");
+		assert.equal(existsSync(standIn.tmpdirRecord), false, "the stand-in node was never reached while the check waited");
+
+		writeFileSync(release, "");
+		const { code, signal } = await waitForExit(hand.child);
+
+		assert.equal(signal, null, `the hand-started check ends itself, got: ${hand.output()}`);
+		assert.equal(code, 0, `the hand-started check passes once its slot frees: ${hand.output()}`);
+		assert.match(hand.output(), /check passed/, "the check ran to its end after waiting");
+		assert.equal(testRuns(standIn).length, 1, "the tests ran exactly once, after the slot freed");
+	} finally {
+		writeFileSync(release, "");
+
+		if (hand && hand.child.exitCode === null && hand.child.signalCode === null) {signalGroup(hand.child, "SIGKILL");}
+
+		await holderDone;
+	}
+});
+
+void test("scripts/check run through bin/full-check takes one slot only and finishes with FULL_CHECKS=1", { timeout: 120_000 }, async () => {
+	// With one slot on the Mac, a check that took a second slot would wait for itself
+	// forever: finishing at all is the proof it took the one slot bin/full-check
+	// holds, the mark on its environment sending scripts/check straight on
+	// (fac-as77.139.15).
+	const standIn = checkStandIn();
+	const home = oneSlotHome();
+
+	const env = standInEnv(standIn, "pass", { HOME: home, ARTIFACTS_DIR: "" });
+
+	const child = spawn(join(root, "bin", "full-check"), ["checks", "'" + join(root, "scripts", "check") + "'"], {
+		cwd: root,
+		detached: true,
+		env,
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+
+	let output = "";
+	child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+	child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+
+	try {
+		const { code, signal } = await waitForExit(child);
+
+		assert.equal(signal, null, `the check ends itself, got: ${output}`);
+		assert.equal(code, 0, `the check passes on the one slot: ${output}`);
+		assert.match(output, /check passed/, "the check ran to its end");
+		assert.equal(testRuns(standIn).length, 1, "the tests ran exactly once under the one slot");
+	} finally {
+		if (child.exitCode === null && child.signalCode === null) {signalGroup(child, "SIGKILL");}
+	}
+});
+
+void test("scripts/check started by hand with ARTIFACTS_DIR set leaves that folder unchanged, shows a failing test more than forty lines from the end, and exits nonzero", { timeout: 120_000 }, async () => {
+	// Hand-started inside a Run, the check writes nothing to that Run's artifacts —
+	// no saved output or pass record its own steps could take for theirs — and shows
+	// its whole output, the early failure included, instead of the last forty lines
+	// a Run's step is shown (fac-as77.139.15).
+	const standIn = checkStandIn();
+	const home = oneSlotHome();
+	const artifacts = join(dirname(home), "artifacts");
+	mkdirSync(artifacts, { recursive: true });
+	writeFileSync(join(artifacts, "sentinel.txt"), "keep\n");
+
+	const hand = spawnHandCheck(standIn, { HOME: home, ARTIFACTS_DIR: artifacts, CHECK_STUB_EXIT: "1" });
+
+	try {
+		const { code } = await waitForExit(hand.child);
+		const shown = hand.output().split("\n").filter(Boolean);
+		const failureAt = shown.findIndex((line) => line.includes("FAILURE the early failing test"));
+
+		assert.notEqual(code, 0, `the failing check exits nonzero: ${hand.output()}`);
+		assert.ok(failureAt >= 0, `the early failing test is shown in the whole output: ${hand.output()}`);
+		assert.ok(shown.length - 1 - failureAt > 40, `the failing test stands more than forty lines from the end: ${shown.length - 1 - failureAt} lines follow it`);
+		assert.deepEqual(readdirSync(artifacts), ["sentinel.txt"], "the hand-started check left the artifacts folder unchanged");
+		assert.equal(readFileSync(join(artifacts, "sentinel.txt"), "utf8"), "keep\n", "what stood in the artifacts folder still stands, untouched");
+	} finally {
+		if (hand.child.exitCode === null && hand.child.signalCode === null) {signalGroup(hand.child, "SIGKILL");}
+	}
+});
+
+void test("scripts/check passes node --test a concurrency of half the cores, at least two", { timeout: 120_000 }, async () => {
+	// One whole check must not fill the Mac: the stand-in node reads back the
+	// --test-concurrency value scripts/check passes, half this Mac's cores rounded
+	// down and at least two. A stand-in sysctl names ten cores, so the expected value
+	// is five on any Mac (fac-as77.139.15).
+	const standIn = checkStandIn();
+	writeFileSync(join(standIn.stubBin, "sysctl"), "#!/bin/sh\necho 10\n", { mode: 0o755 });
+	const { child, output } = spawnCheck(standIn, "pass");
+	const { code } = await waitForExit(child);
+
+	assert.equal(code, 0, `the check passes with its stand-in node: ${output()}`);
+	assert.equal(testRuns(standIn).length, 1, "the stand-in node was handed the tests once");
+
+	const concurrency = /--test-concurrency=(\d+)/.exec(testRuns(standIn)[0]);
+
+	assert.ok(concurrency, `node --test was handed a --test-concurrency: ${testRuns(standIn)[0]}`);
+	assert.equal(Number(concurrency[1]), 5, "the concurrency is half of the ten cores");
+});
+
+/** A stand-in taskpolicy: it records the arguments it was handed, then runs them, exactly as the real one does after setting the clamp. */
+const taskpolicyStandIn = (standIn: CheckStandIn): string => {
+	const standInPath = join(standIn.stubBin, "taskpolicy");
+	writeFileSync(standInPath, ["#!/bin/sh", String.raw`printf '%s\n' "$*" >> "$TASKPOLICY_RECORD"`, "[ \"$1\" = \"-c\" ] && shift 2", "exec \"$@\"", ""].join("\n"), { mode: 0o755 });
+
+	return standInPath;
+};
+
+void test("scripts/check started by hand starts under taskpolicy -c utility", { timeout: 120_000 }, async () => {
+	// Started by hand, the check runs itself through bin/full-check beside it, and the
+	// helper starts it under the utility clamp: the stand-in taskpolicy records the
+	// arguments it was handed, then runs them (fac-as77.139.16).
+	const standIn = checkStandIn();
+	const home = oneSlotHome();
+	const record = join(dirname(home), "taskpolicy.log");
+	const hand = spawnHandCheck(standIn, { HOME: home, ARTIFACTS_DIR: "", FACTORY_TASKPOLICY: taskpolicyStandIn(standIn), TASKPOLICY_RECORD: record });
+
+	try {
+		const { code, signal } = await waitForExit(hand.child);
+
+		assert.equal(signal, null, `the hand-started check ends itself, got: ${hand.output()}`);
+		assert.equal(code, 0, `the hand-started check passes under the clamp: ${hand.output()}`);
+		assert.match(hand.output(), /check passed/, "the check ran to its end");
+		const lines = readFileSync(record, "utf8").split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "taskpolicy was asked to start the check once");
+		assert.match(lines[0], /^-c utility /, "the check started under -c utility");
+	} finally {
+		if (hand.child.exitCode === null && hand.child.signalCode === null) {signalGroup(hand.child, "SIGKILL");}
+	}
+});
+
+void test("scripts/check started by hand still runs where taskpolicy cannot be started", { timeout: 120_000 }, async () => {
+	// An executable whose interpreter does not exist: starting it fails the way a missing
+	// taskpolicy does, and the check runs plain (fac-as77.139.16).
+	const standIn = checkStandIn();
+	const home = oneSlotHome();
+	const unstartable = join(standIn.stubBin, "taskpolicy");
+	writeFileSync(unstartable, "#!/nonexistent/factory-taskpolicy-interpreter\nexit 0\n", { mode: 0o755 });
+	const hand = spawnHandCheck(standIn, { HOME: home, ARTIFACTS_DIR: "", FACTORY_TASKPOLICY: unstartable });
+
+	try {
+		const { code, signal } = await waitForExit(hand.child);
+
+		assert.equal(signal, null, `the hand-started check ends itself, got: ${hand.output()}`);
+		assert.equal(code, 0, `the hand-started check passes plain: ${hand.output()}`);
+		assert.match(hand.output(), /check passed/, "the check ran to its end plain");
+	} finally {
+		if (hand.child.exitCode === null && hand.child.signalCode === null) {signalGroup(hand.child, "SIGKILL");}
+	}
+});
+
+/** Run scripts/check by hand against the stand-in node, closing its stdout after the
+ * first chunk arrives, as a reader that closes early (`| head -1`) does. Stderr is
+ * collected whole, so what the helper prints there after stdout closed is still read.
+ * The stand-in prints far more than a pipe holds, so the check is still writing when
+ * the reader goes and its writes meet the closed pipe (fac-as77.139.15). */
+const spawnHandClosingEarly = (standIn: CheckStandIn, extraEnv: NodeJS.ProcessEnv) => {
+	const child = spawn("sh", [join(root, "scripts", "check")], {
+		detached: true,
+		env: standInEnv(standIn, "pass", extraEnv),
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+
+	let stderr = "";
+	let firstChunk = "";
+	child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+	child.stdout.once("data", (chunk: Buffer) => {
+		firstChunk = chunk.toString();
+		child.stdout?.destroy();
+	});
+
+	return { child, stderr: (): string => stderr, firstChunk: (): string => firstChunk };
+};
+
+/** A check started by hand that ends at `status`, its reader gone after the first chunk:
+ * it ends itself at that status, with no error for the closed pipe and its summary on stderr. */
+const expectQuietEarlyClose = async (status: number): Promise<void> => {
+	const standIn = checkStandIn();
+	const hand = spawnHandClosingEarly(standIn, { HOME: oneSlotHome(), ARTIFACTS_DIR: "", CHECK_STUB_EXIT: String(status), CHECK_STUB_LINES: "8000" });
+
+	try {
+		const { code, signal } = await waitForExit(hand.child);
+
+		assert.ok(hand.firstChunk().length > 0, "the reader saw output before it closed");
+		assert.equal(signal, null, `the check ends itself, got: ${hand.stderr()}`);
+		assert.equal(code, status, `the check's own status passes through: ${hand.stderr()}`);
+		assert.doesNotMatch(hand.stderr(), /Traceback|BrokenPipeError|Exception ignored/, "no error for the closed stdout stands on stderr, not even at exit");
+		assert.match(hand.stderr(), /full-check: .* waited .* ran /, "the waited-and-ran summary is still printed after stdout closed");
+	} finally {
+		if (hand.child.exitCode === null && hand.child.signalCode === null) {signalGroup(hand.child, "SIGKILL");}
+	}
+};
+
+// `scripts/check | head -1`: the helper's own later lines meet a closed stdout, and so
+// does Python's flush at exit (fac-as77.139.15).
+void test("a failing scripts/check started by hand whose reader closes early shows no error for the closed pipe and exits with the check's status", { timeout: 120_000 }, () => expectQuietEarlyClose(1));
+
+void test("a passing scripts/check started by hand whose reader closes early shows no error for the closed pipe and exits with the check's status", { timeout: 120_000 }, () => expectQuietEarlyClose(0));
+
+/** Run scripts/check by hand with one of its standard streams already closed — the
+ * `scripts/check >&-` start, where the shell closes the stream before the check and
+ * the bin/full-check it execs inherit the closed descriptor — collecting whichever
+ * stream stays open. The closed stream is closed by the shell that execs the check,
+ * so the check itself starts with no stream there at all, not one a reader closed
+ * once output was already flowing (fac-as77.139.15). */
+const spawnHandWithClosedStream = (standIn: CheckStandIn, extraEnv: NodeJS.ProcessEnv, closedStream: "stdout" | "stderr") => {
+	const child = spawn("sh", ["-c", closedStream === "stdout" ? 'exec "$1" >&-' : 'exec "$1" 2>&-', "sh", join(root, "scripts", "check")], {
+		detached: true,
+		env: standInEnv(standIn, "pass", extraEnv),
+		stdio: ["ignore", closedStream === "stdout" ? "ignore" : "pipe", closedStream === "stderr" ? "ignore" : "pipe"],
+	});
+
+	let text = "";
+	const openStream = closedStream === "stdout" ? child.stderr : child.stdout;
+	openStream?.on("data", (chunk: Buffer) => { text += chunk.toString(); });
+
+	return { child, text: (): string => text };
+};
+
+/** Wait for a spawned check to end, failing inside thirty seconds rather than hanging
+ * the suite when it does not: a check that never ends holds its full-check slot the
+ * whole time, which is the fault these deadlines exist to catch (fac-as77.139.15). */
+const waitForExitWithin = async (child: ChildProcess, what: string): Promise<{ code: number | null; signal: NodeJS.Signals | null }> => {
+	let timer: NodeJS.Timeout | undefined;
+
+	const deadline = new Promise<never>((_resolve, reject) => {
+		timer = setTimeout(() => reject(new Error(`${what} did not end within 30 seconds`)), 30_000);
+	});
+
+	try {
+		return await Promise.race([waitForExit(child), deadline]);
+	} finally {
+		if (timer) {clearTimeout(timer);}
+	}
+};
+
+/** A check started by hand with no stdout and more output than a pipe holds, ending at
+ * `status`: it runs to its end at that status with its timings on stderr, and the one slot
+ * it held is free for the next check. */
+const expectClosedStdoutStartToEnd = async (status: number): Promise<void> => {
+	const standIn = checkStandIn();
+	const home = oneSlotHome();
+	const hand = spawnHandWithClosedStream(standIn, { HOME: home, ARTIFACTS_DIR: "", CHECK_STUB_EXIT: String(status), CHECK_STUB_LINES: "20000" }, "stdout");
+
+	try {
+		const { code, signal } = await waitForExitWithin(hand.child, "the check started with its stdout closed");
+
+		assert.equal(signal, null, `the check ends itself, got: ${hand.text()}`);
+		assert.equal(code, status, `the check's own status passes through: ${hand.text()}`);
+		assert.doesNotMatch(hand.text(), /Traceback|AttributeError|BrokenPipeError|Exception ignored/, "no error for the closed stdout stands on stderr");
+		assert.match(hand.text(), /full-check: .* waited .* ran /, "the timings line is still printed on stderr");
+	} finally {
+		if (hand.child.exitCode === null && hand.child.signalCode === null) {signalGroup(hand.child, "SIGKILL");}
+	}
+
+	const after = spawnHandCheck(standIn, { HOME: home, ARTIFACTS_DIR: "" });
+
+	try {
+		const { code, signal } = await waitForExitWithin(after.child, "the check started after the closed-stdout check");
+
+		assert.equal(signal, null, `the following check ends itself, got: ${after.output()}`);
+		assert.equal(code, 0, `a check started afterwards runs on the freed slot: ${after.output()}`);
+		assert.match(after.output(), /check passed/, "the following check ran to its end");
+		assert.equal(testRuns(standIn).length, 2, "the following check's tests ran on the slot the closed-stdout check freed");
+	} finally {
+		if (after.child.exitCode === null && after.child.signalCode === null) {signalGroup(after.child, "SIGKILL");}
+	}
+};
+
+// `scripts/check >&-`: unless the helper gives itself a stream, nobody drains the check's
+// pipe and the check holds its slot (fac-as77.139.15).
+void test("a passing scripts/check started by hand with its stdout already closed runs to its end, keeps its status, prints its timings on stderr and frees its slot", { timeout: 120_000 }, () => expectClosedStdoutStartToEnd(0));
+
+void test("a failing scripts/check started by hand with its stdout already closed runs to its end, keeps its status, prints its timings on stderr and frees its slot", { timeout: 120_000 }, () => expectClosedStdoutStartToEnd(1));
+
+void test("a short passing scripts/check started by hand with its stderr already closed runs to its end and keeps its status", { timeout: 120_000 }, async () => {
+	// `scripts/check 2>&-`, short output: bin/full-check starts with no stderr at
+	// all, and settling that stream at the start lets the check run to its end at
+	// its own status instead of ending in the helper's error over the missing
+	// stream (fac-as77.139.15).
+	const standIn = checkStandIn();
+	const hand = spawnHandWithClosedStream(standIn, { HOME: oneSlotHome(), ARTIFACTS_DIR: "", CHECK_STUB_EXIT: "0" }, "stderr");
+
+	try {
+		const { code, signal } = await waitForExitWithin(hand.child, "the passing check started with its stderr closed");
+
+		assert.equal(signal, null, `the check ends itself, got: ${hand.text()}`);
+		assert.equal(code, 0, `the passing check's own status passes through: ${hand.text()}`);
+		assert.doesNotMatch(hand.text(), /Traceback|AttributeError/, "no error for the closed stderr stands on stdout");
+		assert.match(hand.text(), /check passed/, "the check ran to its end");
+	} finally {
+		if (hand.child.exitCode === null && hand.child.signalCode === null) {signalGroup(hand.child, "SIGKILL");}
+	}
 });

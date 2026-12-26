@@ -31,37 +31,18 @@ repo and `PROTECTED_TARGETS`: a landing branch no landing may move cannot be sta
 from or landed on, and the caller repeats that sentence as its own refusal before it
 makes or moves anything.
 """
-import importlib.machinery
-import importlib.util
 import os
 import subprocess
 import sys
 
-BIN = os.path.dirname(os.path.realpath(__file__))
-_factory_command = None
-
-
-def factory_command():
-    """bin/factory's shared helpers, loaded from the copy beside this command.
-
-    file_value, main_checkout and has_branch live there once, so this command and
-    bin/factory cannot drift apart on how a KEY=value file, a linked worktree or a local
-    or origin branch is read.
-    """
-    global _factory_command
-    if _factory_command is None:
-        sys.dont_write_bytecode = True
-        loader = importlib.machinery.SourceFileLoader("factory-command", os.path.join(BIN, "factory"))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        loaded = importlib.util.module_from_spec(spec)
-        loader.exec_module(loaded)
-        _factory_command = loaded
-    return _factory_command
+from factory_core.place import BIN, file_value
+from factory_core.projects import main_checkout
+from factory_core.reads import has_branch
 
 
 def project_setting(repo, key):
     """One value from the project's own `.archon/.env`, or None when absent."""
-    return factory_command().file_value(os.path.join(repo, ".archon", ".env"), key)
+    return file_value(os.path.join(repo, ".archon", ".env"), key)
 
 
 def landing_branch(repo):
@@ -69,7 +50,7 @@ def landing_branch(repo):
     named = project_setting(repo, "FACTORY_LANDING_BRANCH")
     if named:
         return named
-    return "develop" if factory_command().has_branch(repo, "develop") else "main"
+    return "develop" if has_branch(repo, "develop") else "main"
 
 
 def followed_branch(repo):
@@ -99,7 +80,7 @@ def main(argv):
     if usage_error or len(repos) > 1:
         sys.stderr.write("usage: landing-branch [--follows] [<repo>]\n")
         return 2
-    repo = factory_command().main_checkout(repos[0] if repos else os.getcwd())
+    repo = main_checkout(repos[0] if repos else os.getcwd())
     project = os.path.basename(os.path.realpath(repo))
     branch = landing_branch(repo)
     try:

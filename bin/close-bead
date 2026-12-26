@@ -7,8 +7,7 @@
 # does all the Bead asks, and the landing only runs after it and the standards review
 # approve, so the only thing left is whether the Epic Manager has steps after the
 # landing: installing, a live check, a live config change, starting a dependent Bead. The
-# planner (the Epic Owner, or the Project Manager for an Epic with no Owner) puts the
-# `after-landing` label on a Bead whose Epic Manager's steps follow its landing,
+# Epic Owner puts the `after-landing` label on a Bead whose Epic Manager's steps follow its landing,
 # and the label is read here; no model decides anything.
 #
 # The Run record is one comment on the Bead: the Run's id with its address in Archon's

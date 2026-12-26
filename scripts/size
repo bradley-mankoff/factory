@@ -1,104 +1,28 @@
 #!/usr/bin/env python3
 """Counts the Factory core's lines: what makes the Factory run on a Mac.
 
-The rule is the Human's, 2026-11-29: the count covers only lines that are not core
-pi, core Archon, core Beads, core herdr or any other tool the Factory uses, and that
-the Factory needs in order to work. So it counts what scripts/install.sh copies or
-links into place, and what those files run, minus comments, docstrings and blank
-lines. Material internal to building, debugging, maintaining and shipping the
-Factory never ships to someone who pulls it, so it never counts: the spec,
-AGENTS.md, the READMEs other than workflows/factory/README.md (which a Project
-Manager reads to pick a Workflow), the Makefile, .gitignore, docs/, map/,
-scripts/size and scripts/check. Neither do reference/ (copied evidence), tests/
-(left out so the count never argues against writing a test), .beads/ (the
-database) and the Beads integration files bd init wrote (.agents/).
+    scripts/size [root]             the total
+    scripts/size [root] --by-file   each counted file with its lines, then the total
 
-Only a path under one of the areas below counts, whether git tracks it or not:
-untracked files git does not ignore count, so new work counts before it is
-committed. What the count skips inside a file depends on its kind: everything but
-Markdown loses blank lines and full-line # comments; Python loses its docstrings
-too, found through its syntax tree, so a # heading in Markdown still counts; JS
-and TS lose // lines and /* */ blocks as well. A line with code plus a trailing
-comment still counts.
+The rule is the Human's, 2026-11-29: the count covers what the Factory needs in order to work and
+no other tool is. So it counts what scripts/install.sh copies or links into place, minus comments,
+docstrings and blank lines. What only serves building and maintaining the Factory never counts:
+AGENTS.md, the READMEs other than the one an Epic Manager picks a Workflow from, docs/, tests/,
+reference/, the Beads files, this script and scripts/check. Untracked files that git does not
+ignore count, so new work counts before it is committed.
 
-Usage: scripts/size [root] [--by-file | --json]
-
-Without either flag it prints the total. --by-file prints each counted file and
-its lines, grouped by area, then the total. --json prints the same count grouped
-by the area install puts it in, which map/render draws as the core view of the
-Factory map.
+Python loses its docstrings through its syntax tree, and JavaScript and TypeScript their // lines
+and /* */ blocks. A # heading in Markdown counts, and so does a line of code with a comment after it.
 """
 import ast
-import json
 import os
 import subprocess
 import sys
 
-# The core, by the area install puts it in: (title, where it goes, its paths). A path
-# ending in "/" is a folder, any other is one file. The README in workflows/factory/
-# counts because a Project Manager reads it to pick a Workflow; every other README is
-# a maintainer's and counts nowhere.
-AREAS = (
-    (
-        "The install",
-        "scripts/setup brings the Factory's core onto a Mac, scripts/install.sh runs on "
-        "the Mac, scripts/install-workflows copies the core Workflows into the "
-        "Workflow library, and scripts/install-command is the pasted line that installs "
-        "the core on a blank Mac",
-        ("scripts/install.sh", "scripts/install-workflows", "scripts/setup", "scripts/install-command"),
-    ),
-    (
-        "The Profile's defaults",
-        "config/profile is shipped when a Mac has none; install ships no models, so no "
-        "Chains file ships from here",
-        ("config/",),
-    ),
-    (
-        "The words",
-        "GLOSSARY.md is copied into the Factory root and read into every Project "
-        "Manager's instructions",
-        ("GLOSSARY.md",),
-    ),
-    (
-        "The helpers",
-        "bin/ is copied into the Factory root, and bin/factory is linked into ~/.local/bin",
-        ("bin/",),
-    ),
-    (
-        "The Project Manager",
-        "project-manager/ is copied into the Factory root, and its pm command is linked "
-        "into ~/.local/bin",
-        ("project-manager/",),
-    ),
-    (
-        "The node prompts",
-        "prompts/ is copied into the Factory root, and bin/node-prompts reads it into "
-        "every Run",
-        ("prompts/",),
-    ),
-    (
-        "The skills",
-        "skills/ is copied into the Factory root and linked into the Manager pi "
-        "folder's skills/",
-        ("skills/",),
-    ),
-    (
-        "The core Workflows",
-        "workflows/factory/ is copied into the Workflow library's factory/ group; its "
-        "README is what a Project Manager reads to pick a Workflow",
-        ("workflows/",),
-    ),
-    (
-        "The pi setup",
-        "pi-agent/'s settings, bridge file and trust file are merged into both pi "
-        "folders, and its Scout is copied into both",
-        ("pi-agent/",),
-    ),
-    (
-        "The demo recording",
-        "demo/trim-idle is copied into the Factory's demo folder for the record-demo skill",
-        ("demo/trim-idle",),
-    ),
+# What install ships. A path ending in "/" is a folder.
+SHIPPED = (
+    "scripts/install.sh", "scripts/install-workflows", "scripts/setup", "scripts/install-command",
+    "config/", "GLOSSARY.md", "bin/", "project-manager/", "prompts/", "skills/", "workflows/", "pi-agent/", "demo/trim-idle",
 )
 C_LIKE = (".js", ".mjs", ".cjs", ".ts")
 KEPT_README = "workflows/factory/README.md"
@@ -121,15 +45,11 @@ def repo_files(root):
     return seen
 
 
-def area_of(path):
-    """The index into AREAS of the area that ships the path, or None if none does."""
+def ships(path):
+    """Whether install puts this file on a Mac as part of the core."""
     if path != KEPT_README and os.path.basename(path).upper().startswith("README"):
-        return None
-    for index, (_, _, paths) in enumerate(AREAS):
-        for prefix in paths:
-            if path == prefix or (prefix.endswith("/") and path.startswith(prefix)):
-                return index
-    return None
+        return False
+    return any(path == each or (each.endswith("/") and path.startswith(each)) for each in SHIPPED)
 
 
 def docstring_spans(tree):
@@ -201,57 +121,18 @@ def count_file(root, path):
     return sum(1 for raw in lines if raw.strip() and not raw.strip().startswith("#"))
 
 
-def core_files(root):
-    """The core grouped into AREAS: each area's (path, lines), in git's order."""
-    grouped = [[] for _ in AREAS]
-    for path in repo_files(root):
-        # A tracked file deleted in the working tree but not yet committed is still in
-        # git's list but not on disk; there is nothing to count in it, so skip it rather
-        # than fail (it leaves the list with its commit, as config/chains.json did).
-        if not os.path.isfile(os.path.join(root, path)):
-            continue
-        area = area_of(path)
-        if area is not None:
-            grouped[area].append((path, count_file(root, path)))
-    return grouped
-
-
-def core_report(grouped):
-    """The grouped count, as --json prints it and map/render draws it: one total over AREAS."""
-    areas = [
-        {
-            "title": title,
-            "where": where,
-            "lines": sum(lines for _, lines in files),
-            "files": [{"path": path, "lines": lines} for path, lines in files],
-        }
-        for (title, where, _), files in zip(AREAS, grouped)
-    ]
-    return {"total": sum(area["lines"] for area in areas), "areas": areas}
-
-
 def main(argv):
-    flags = [arg for arg in argv[1:] if arg in ("--by-file", "--json")]
-    rest = [arg for arg in argv[1:] if arg not in ("--by-file", "--json")]
-    if len(flags) > 1 or len(rest) > 1:
-        sys.exit("usage: scripts/size [root] [--by-file | --json]")
-    if rest:
-        root = rest[0]
-    else:
-        root = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True
-        ).stdout.strip()
-    grouped = core_files(root)
-    report = core_report(grouped)
-    if "--json" in flags:
-        print(json.dumps(report, ensure_ascii=False))
-        return
-    if "--by-file" in flags:
-        for files in grouped:
-            for path, lines in files:
-                print(f"{lines}\t{path}")
-    print(report["total"])
+    rest = [each for each in argv if each != "--by-file"]
+    if len(rest) > 1 or any(each.startswith("-") for each in rest):
+        sys.exit("usage: scripts/size [root] [--by-file]")
+    root = rest[0] if rest else subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
+    # A file deleted but not yet committed is still in git's list, and holds nothing to count.
+    counted = [(path, count_file(root, path)) for path in repo_files(root) if ships(path) and os.path.isfile(os.path.join(root, path))]
+    if "--by-file" in argv:
+        for path, lines in counted:
+            print(f"{lines}\t{path}")
+    print(sum(lines for _path, lines in counted))
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    main(sys.argv[1:])

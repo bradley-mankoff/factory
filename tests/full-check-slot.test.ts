@@ -15,7 +15,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fullCheckEvents } from "./fixtures/full-check-events.ts";
@@ -56,8 +56,9 @@ type RunningFullCheck = {
 	stop: () => void;
 };
 
-/** Run bin/full-check with a label and a stub check command, the way a shell node runs it. */
-const runFullCheck = (mac: Mac, label: string, command: string, env: Record<string, string> = {}, cwd: string = mac.dir): RunningFullCheck => {
+/** Run bin/full-check with a label and a stub check command, the way a shell node runs it;
+ * `through` is a program and its arguments that start the helper, when a test needs one. */
+const runFullCheck = (mac: Mac, label: string, command: string, env: Record<string, string> = {}, cwd: string = mac.dir, through: Array<string> = []): RunningFullCheck => {
 	let stderr = "";
 
 	const childEnv: NodeJS.ProcessEnv = {
@@ -71,7 +72,9 @@ const runFullCheck = (mac: Mac, label: string, command: string, env: Record<stri
 	// its node empty, as a caller env layered over this one still may (fac-as77.73.2).
 	delete childEnv.FULL_CHECK_NODE;
 
-	const child = spawn(helper, [label, command], {
+	const [program, ...programArgs] = [...through, helper, label, command];
+
+	const child = spawn(program, programArgs, {
 		cwd,
 		env: { ...childEnv, ...env },
 	});
@@ -243,7 +246,10 @@ void test("a Profile naming FULL_CHECKS=1_0 says so instead of reading it as ten
 		const checked = await runFullCheck(mac, "some check", "printf checked").done;
 		assert.equal(checked.status, 0, checked.stderr);
 		assert.match(checked.stderr, /FULL_CHECKS='1_0'/, "the warning names the unusable value");
-		assert.match(checked.stderr, /not a positive whole number/, "the warning says the value cannot be used");
+		assert.match(checked.stderr, /whole number of at least 1/, "the warning says what is allowed");
+		assert.match(checked.stderr, /no good value was ever noted/, "the warning says no good value was noted");
+		assert.match(checked.stderr, /2 full checks run at once/, "the warning says the two the check uses instead");
+		assert.equal(readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8"), "FULL_CHECKS=1_0\n", "the check leaves the mistyped Profile as it was");
 	} finally {
 		mac.remove();
 	}
@@ -271,9 +277,63 @@ void test("a Profile naming an unusable FULL_CHECKS says so instead of silently 
 		assert.equal(checked.status, 0, checked.stderr);
 		assert.match(checked.stdout + checked.stderr, /checked/, "the check still ran");
 		assert.match(checked.stderr, /FULL_CHECKS='banana'/, "the warning names the unusable value");
-		assert.match(checked.stderr, /not a positive whole number/, "the warning says the value cannot be used");
+		assert.match(checked.stderr, /whole number of at least 1/, "the warning says what is allowed");
+		assert.match(checked.stderr, /no good value was ever noted/, "the warning says no good value was noted");
 		assert.match(checked.stderr, /2 full checks run at once/, "the warning says the two the check uses instead");
+		assert.equal(readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8"), "FULL_CHECKS=banana\n", "the check leaves the mistyped Profile as it was");
 	} finally {
+		mac.remove();
+	}
+});
+
+void test("a mistyped FULL_CHECKS keeps the last good limit, so one check holds the only slot", async () => {
+	const mac = makeMac("FULL_CHECKS=1\n");
+	const log = join(mac.dir, "events.log");
+	const releaseHolder = join(mac.dir, "release-holder");
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const first = runFullCheck(mac, "first check", "printf first");
+		const firstOutcome = await first.done;
+
+		assert.equal(firstOutcome.status, 0, firstOutcome.stderr);
+
+		// The good limit has been read and noted; mistyping it now must not
+		// widen the Mac to the default two.
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), "FULL_CHECKS=banana\n");
+		const holder = runFullCheck(mac, "holder check", blockedCheck("holder", log, releaseHolder), { WORKFLOW_ID: "run-holder" });
+		running.push(holder);
+		await until(() => events(log).includes("start holder"), "the holder to take the slot");
+		assert.match(holder.stderrSoFar(), /FULL_CHECKS='banana'/, "the holder's warning names the mistyped value");
+		assert.match(holder.stderrSoFar(), /last good value '1'/, "the holder's warning names the last good value in use");
+
+		const waiter = runFullCheck(mac, "waiting check", "printf ran", { WORKFLOW_ID: "run-waiter" });
+		running.push(waiter);
+		await until(() => waiter.stderrSoFar().includes("waiting for a free slot"), "the waiting check to wait behind the one last good slot");
+		assert.equal(readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8"), "FULL_CHECKS=banana\n", "the checks leave the mistyped Profile as it was");
+	} finally {
+		writeFileSync(releaseHolder, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a raised limit counts at once for a check that waits", async () => {
+	const mac = makeMac("FULL_CHECKS=1\n");
+	const log = join(mac.dir, "events.log");
+	const release = join(mac.dir, "release-holder");
+	const holder = runFullCheck(mac, "holder check", blockedCheck("holder", log, release), { WORKFLOW_ID: "run-holder" });
+
+	try {
+		await until(() => events(log).includes("start holder"), "the holder to take the only slot");
+		const waiter = runFullCheck(mac, "waiting check", "printf ran", { WORKFLOW_ID: "run-waiter" });
+		await until(() => waiter.stderrSoFar().includes("waiting for a free slot"), "the other check to wait");
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), "FULL_CHECKS=2\n");
+		assert.equal((await waiter.done).status, 0, "it runs while the holder still holds its slot");
+		assert.equal(events(log).includes("end holder"), false);
+	} finally {
+		writeFileSync(release, "");
+		await holder.done;
 		mac.remove();
 	}
 });
@@ -358,7 +418,7 @@ void test("a full check saves its whole output in the Run's artifacts and shows 
 		assert.match(saved, /output line 50\n/, "the saved file holds the last line the check printed");
 
 		const shown = failed.stdout.split("\n").filter(Boolean);
-		assert.equal(shown.length, 41, "the caller is shown the last forty lines and one line naming the saved file");
+		assert.equal(shown.length, 42, "the caller is shown the last forty lines, the line saying how the failed check ended, and one line naming the saved file");
 		assert.doesNotMatch(failed.stdout, /early failing test/, "the failure printed first is not among the forty lines shown");
 		assert.match(failed.stdout, /output line 50/, "the last line the check printed is shown");
 		assert.equal(shown.at(-1), `full-check: the whole output is saved at ${join(mac.artifacts, "checks-output")}`, "the last line shown names the saved file");
@@ -706,6 +766,85 @@ void test("a full check stopped while the check runs exits 128 plus the signal, 
 	}
 });
 
+void test("a check command killed by a signal ends its saved output with a line naming the signal, the same line is printed, and the line naming the saved file is still last", async () => {
+	const mac = makeMac(null);
+	const pidFile = join(mac.dir, "check.pid");
+	const release = join(mac.dir, "release-killed-check");
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const killedCheck = `printf 'ok 1\\nrunning test 2 ...'; printf '%s' $$ > '${pidFile}'; while [ ! -f '${release}' ]; do sleep 0.05; done`;
+		const runningCheck = runFullCheck(mac, "checks", killedCheck, { WORKFLOW_ID: "run-killed-check" });
+		running.push(runningCheck);
+		await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() !== "", "the check command to name its pid");
+
+		// Only the check command is killed, never the helper: the fault this names is a check
+		// killed by something else while its helper lived on, its saved output breaking off.
+		process.kill(Number(readFileSync(pidFile, "utf8").trim()), "SIGTERM");
+
+		const killed = await Promise.race([
+			runningCheck.done,
+			new Promise<Outcome>((_resolve, reject) => { setTimeout(() => reject(new Error("the helper did not end when its check command was killed")), 5000); }),
+		]);
+
+		assert.equal(killed.status, 143, "a check killed by SIGTERM reads to a caller as 128 plus the signal");
+		const ending = "full-check: the check command was killed by SIGTERM (status 143)";
+		const savedLines = readFileSync(join(mac.artifacts, "checks-output"), "utf8").split("\n").filter(Boolean);
+		assert.equal(savedLines.at(-2), "running test 2 ...", "the partial line the check printed before it was killed stands as it was");
+		assert.equal(savedLines.at(-1), ending, "the saved output's last line is the whole ending line, naming the signal and the status above 128 it stands for, on its own line even though the check stopped mid-line");
+		assert.ok(killed.stdout.split("\n").includes(ending), "the same ending line is printed to the caller");
+		assert.equal(killed.stdout.split("\n").filter(Boolean).at(-1), `full-check: the whole output is saved at ${join(mac.artifacts, "checks-output")}`, "the last line printed still names the saved file");
+	} finally {
+		writeFileSync(release, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a check exiting 1 has its exit status as the last line of its saved output, printed the same way", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const failed = await runFullCheck(mac, "checks", String.raw`printf 'a failing check\n'; exit 1`).done;
+		assert.equal(failed.status, 1, "the helper exits with the check's own status");
+
+		const savedLines = readFileSync(join(mac.artifacts, "checks-output"), "utf8").split("\n").filter(Boolean);
+		assert.match(savedLines.at(-1) ?? "", /exited with status 1/, "the saved output ends with the check's exit status");
+		assert.ok(failed.stdout.split("\n").includes(savedLines.at(-1) ?? ""), "the same ending line is printed to the caller");
+		assert.equal(failed.stdout.split("\n").filter(Boolean).at(-1), `full-check: the whole output is saved at ${join(mac.artifacts, "checks-output")}`, "the last line printed still names the saved file");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a check exiting above 128 has the number and the signal it usually stands for in its saved output's last line", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const failed = await runFullCheck(mac, "checks", "exit 143").done;
+		assert.equal(failed.status, 143, "the helper exits with the check's own status");
+
+		const savedLines = readFileSync(join(mac.artifacts, "checks-output"), "utf8").split("\n").filter(Boolean);
+		assert.match(savedLines.at(-1) ?? "", /143/, "the last line names the status above 128");
+		assert.match(savedLines.at(-1) ?? "", /SIGTERM/, "the last line names the signal 143 usually stands for");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a passing check gains no ending line in its saved output", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const passed = await runFullCheck(mac, "checks", String.raw`printf 'a passing check\n'`).done;
+		assert.equal(passed.status, 0, passed.stderr);
+		assert.equal(readFileSync(join(mac.artifacts, "checks-output"), "utf8"), "a passing check\n", "the saved output is exactly what the check printed");
+		assert.doesNotMatch(passed.stdout, /exited with status/, "no ending line is printed for a passing check");
+	} finally {
+		mac.remove();
+	}
+});
+
 /** bin/full-check-record, the one helper holding a passed full check's record: its name in an artifacts folder, its format, and the match a landing asks it for (fac-as77.44.5). */
 const recordHelper = join(root, "bin", "full-check-record");
 
@@ -812,17 +951,53 @@ void test("the glossary defines a full check as the project's FACTORY_CHECK", ()
 	assert.match(glossary, /^- \*\*Full check\*\*:.*FACTORY_CHECK/m, "a full check is the project's FACTORY_CHECK");
 });
 
-void test("the glossary defines a scoped check as the check_command a Run is given, and says it is not a Scoped edit", () => {
-	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
-	const scopedCheck = glossary.split("\n").find((line) => line.startsWith("- **Scoped check**:"));
+/** A stand-in taskpolicy at the seam: it records the arguments it was handed, then runs them, exactly as the real one does after setting the clamp. */
+const taskpolicyStandIn = (mac: Mac): string => {
+	const standIn = join(mac.dir, "taskpolicy");
+	writeFileSync(standIn, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TASKPOLICY_RECORD\"\n[ \"$1\" = \"-c\" ] && shift 2\nexec \"$@\"\n");
+	chmodSync(standIn, 0o755);
 
-	assert.ok(scopedCheck, "the glossary has a scoped check entry");
-	assert.match(scopedCheck, /^- \*\*Scoped check\*\*:.*check_command/, "a scoped check is the check_command a Run is given");
-	assert.match(scopedCheck, /not \*\*Scoped\*\*/, "the scoped check entry says it is not a Scoped edit");
-	assert.match(scopedCheck, /chains file/, "the scoped check entry names what a Scoped edit is instead");
+	return standIn;
+};
+
+void test("a full check run through bin/full-check starts under taskpolicy -c utility", async () => {
+	const mac = makeMac(null);
+	const record = join(mac.dir, "taskpolicy.log");
+
+	try {
+		const checked = await runFullCheck(mac, "clamped check", "printf checked", { FACTORY_TASKPOLICY: taskpolicyStandIn(mac), TASKPOLICY_RECORD: record }).done;
+
+		assert.equal(checked.status, 0, checked.stderr);
+		assert.match(checked.stdout, /checked/, "the check ran under the clamp");
+		assert.deepEqual(
+			readFileSync(record, "utf8").split("\n").filter(Boolean),
+			["-c utility /bin/sh -c printf checked"],
+			"the check was handed to taskpolicy under -c utility, once",
+		);
+	} finally {
+		mac.remove();
+	}
 });
 
-void test("the glossary defines a full-check slot by the Profile's FULL_CHECKS", () => {
-	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
-	assert.match(glossary, /^- \*\*Full-check slot\*\*:.*FULL_CHECKS/m, "a full-check slot is one of the FULL_CHECKS full checks a Mac allows at once");
+void test("a full check run through bin/full-check still runs where taskpolicy cannot be started", async () => {
+	const mac = makeMac(null);
+	// An executable whose interpreter does not exist: starting it fails the way a missing taskpolicy does, and the check runs plain (fac-as77.139.16).
+	const unstartable = join(mac.dir, "taskpolicy");
+	writeFileSync(unstartable, "#!/nonexistent/factory-taskpolicy-interpreter\nexit 0\n");
+	chmodSync(unstartable, 0o755);
+
+	try {
+		const checked = await runFullCheck(mac, "plain check", "printf checked", { FACTORY_TASKPOLICY: unstartable }).done;
+
+		assert.equal(checked.status, 0, checked.stderr);
+		assert.match(checked.stdout, /checked/, "the check ran plain where taskpolicy could not be started");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("no nice call is left in bin/run-slots, bin/full-check or scripts/check", () => {
+	for (const file of ["bin/run-slots", "bin/full-check", "scripts/check"]) {
+		assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /\bnice\b/, `${file} calls no nice`);
+	}
 });

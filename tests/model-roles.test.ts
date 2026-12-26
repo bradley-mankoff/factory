@@ -20,19 +20,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { MANAGER_LAUNCH_ENV } from "./fixtures/manager-launch-env.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const extension = path.join(repoRoot, "project-manager", "model-roles.ts");
 const noticesExtension = path.join(repoRoot, "project-manager", "notices.ts");
+const triggerTurnExtension = path.join(repoRoot, "tests", "fixtures", "trigger-turn.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 const chainsTemplate = path.join(repoRoot, "project-manager", "chains.md");
 
-/** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2) and watchdog tenth (fac-as77.131.2). */
-const allRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
+/** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2). */
+const allRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
 
 /** The warning's own naming of every role, as one text a blank Chains file earns. */
-const missingEveryRole = "Missing: pm, em, eo, gm, work, spec-review, standards-review, demo, scout, watchdog";
+const missingEveryRole = "Missing: pm, em, eo, gm, work, spec-review, standards-review, demo, scout";
+
+/** The command the warning tells the person to run in a terminal to set every role's models. */
+const setupModelsCommand = "~/.local/share/factory/release/scripts/setup models --yes";
 
 /** Every place an installed pi-chains extension file is looked for on this Mac, wherever
  * install or the person's own pi put the package: the tests that start a Manager on its
@@ -237,8 +242,8 @@ const readRequests = (log: string): Array<Request> => {
  * nothing else loaded: a Manager's session as `project-manager/start` and
  * `project-manager/gm` start it, in a scratch agent folder, naming its pane through
  * `FACTORY_PM_AGENT` as both launchers do. */
-function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: Record<string, string> = {}, options: { withChainsTemplate?: boolean; withNotices?: boolean; chainsExtension?: string; model?: string; launch?: { file: string; args: Array<string>; cwd: string; env: Record<string, string> } } = {}) {
-	const { withChainsTemplate = false, withNotices = false, chainsExtension, model, launch } = options;
+function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: Record<string, string> = {}, options: { withChainsTemplate?: boolean; withNotices?: boolean; withTriggerTurn?: boolean; chainsExtension?: string; model?: string; launch?: { file: string; args: Array<string>; cwd: string; env: Record<string, string> } } = {}) {
+	const { withChainsTemplate = false, withNotices = false, withTriggerTurn = false, chainsExtension, model, launch } = options;
 
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
@@ -271,7 +276,7 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	// Run and pane settings this test process inherited never reach the launcher, whose own
 	// files (the scratch Profile) choose instead.
 	if (launch) {
-		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "FACTORY_EM_EPIC", "FACTORY_PM_BRANCH", "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
+		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", ...MANAGER_LAUNCH_ENV, "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
 
 		// The calling shell's live Archon home never reaches the launcher either:
 		// it carries the scratch home inside the machine's temporary HOME, the one
@@ -291,7 +296,7 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 
 	// The real Chains extension loads before the block, the order in which a placeholder the
 	// block registers for a missing role must not overwrite a real Chain model (fac-as77.29.5).
-	const args = launch ? launch.args : ["--mode", "rpc", ...(chainsExtension ? ["-e", chainsExtension] : []), "-e", extension, ...(withNotices ? ["-e", noticesExtension] : []), "-e", testProvider, "--model", model ?? "reply-test/reply"];
+	const args = launch ? launch.args : ["--mode", "rpc", ...(chainsExtension ? ["-e", chainsExtension] : []), "-e", extension, ...(withNotices ? ["-e", noticesExtension] : []), ...(withTriggerTurn ? ["-e", triggerTurnExtension] : []), "-e", testProvider, "--model", model ?? "reply-test/reply"];
 
 	if (withChainsTemplate && !launch) {
 		args.push("--prompt-template", chainsTemplate);
@@ -479,7 +484,23 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	return { ready, request, stop, warnings, recordedWarnings, waitForWarning, waitForRequests, idle, exited, selectedModel };
 }
 
-void test("a Manager whose Chains file lacks roles shows a warning at start naming each missing role and the instructions section on setting the model roles", async (t) => {
+/** The session's messages, as one text, once they hold the error chain/pm's placeholder
+ * model throws — or as they stand after about fifteen seconds, for the test to fail on. */
+const messagesOncePlaceholderThrew = async (pi: ReturnType<typeof startSession>): Promise<string> => {
+	let shown = "";
+
+	for (let attempt = 0; attempt < 150; attempt++) {
+		shown = JSON.stringify(await pi.request({ type: "get_messages" }));
+
+		if (shown.includes("chain/pm has no model in the Chains file")) {break;}
+
+		await sleep(100);
+	}
+
+	return shown;
+};
+
+void test("a Manager whose Chains file lacks roles shows a warning at start naming each missing role and the command that sets them", async (t) => {
 	const machine = makeMachine(["demo", "scout"]);
 	const pi = startSession(machine, "pm-calc", t);
 
@@ -489,8 +510,10 @@ void test("a Manager whose Chains file lacks roles shows a warning at start nami
 		const warning = shown.find((text) => text.includes("demo") && text.includes("scout"));
 		assert.ok(warning, "one warning names the missing roles at start");
 		assert.match(warning, /Missing: demo, scout/, "the warning names each missing role and no role that has a model");
-		assert.ok(warning.includes("Setting the model roles"), "the warning names the instructions section on setting the model roles");
-		assert.ok(warning.includes("project-manager/instructions.md"), "the warning names the Managers' instructions file holding that section");
+		assert.ok(warning.includes(setupModelsCommand), "the warning gives the exact command that sets the missing roles");
+		assert.ok(warning.includes("press Enter at a role to keep the models it already has"), "the warning says pressing Enter at a role keeps the models it already has");
+		assert.ok(warning.includes("send the prompt again"), "the warning says to send the prompt again once the roles are set");
+		assert.ok(!warning.includes("instructions.md"), "the warning never sends the person to the Managers' instructions file");
 		assert.equal(shown.length, 1, "the warning is shown once at start");
 		assert.deepEqual(pi.recordedWarnings(), [], "the warning is not recorded as a session message, so it cannot reach the model after the roles are set");
 	} finally {
@@ -511,6 +534,34 @@ void test("a submitted prompt is refused with the warning while a role has no mo
 		const shown = pi.warnings();
 		assert.equal(shown.length, 2, "the prompt is refused with the same warning shown at start");
 		assert.equal(shown[1], shown[0], "the refusal is the start warning's own text");
+		assert.ok(shown[1].includes(setupModelsCommand), "the refused-prompt warning gives the exact command that sets the missing roles");
+		assert.ok(shown[1].includes("press Enter at a role to keep the models it already has"), "the refused-prompt warning says pressing Enter at a role keeps the models it already has");
+		assert.ok(shown[1].includes("send the prompt again"), "the refused-prompt warning says to send the prompt again once the roles are set");
+		assert.ok(!shown[1].includes("instructions.md"), "the refused-prompt warning never sends the person to the Managers' instructions file");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a turn that reaches the placeholder model is shown its error naming the command that sets the roles", async (t) => {
+	// The fixture extension starts its turn with `triggerTurn`, the way a delivered
+	// Notice does, so no input event fires for the block to refuse: the run routes
+	// on the placeholder Chain model itself, whose error is the last thing standing
+	// between the person and the work.
+	const machine = makeMachine(["pm"]);
+	const pi = startSession(machine, "pm-calc", t, {}, { model: "chain/pm", withTriggerTurn: true });
+
+	try {
+		await pi.ready();
+		assert.equal(await pi.selectedModel(), "chain/pm", "the Manager opens on the placeholder for its missing role");
+
+		const shown = await messagesOncePlaceholderThrew(pi);
+
+		assert.ok(shown.includes("chain/pm has no model in the Chains file"), "the placeholder's error reaches the session when a turn routes on it");
+		assert.ok(shown.includes(setupModelsCommand), "the placeholder's error gives the exact command that sets the missing roles");
+		assert.ok(shown.includes("press Enter at a role to keep the models it already has"), "the placeholder's error says pressing Enter at a role keeps the models it already has");
+		assert.ok(shown.includes("send the prompt again"), "the placeholder's error says to send the prompt again once the roles are set");
+		assert.ok(!shown.includes("instructions.md"), "the placeholder's error never sends the person to the Managers' instructions file");
 	} finally {
 		await pi.stop();
 	}
@@ -536,7 +587,7 @@ void test("/chains is refused while a role has no model, because it is a prompt 
 		writeChains(machine, []);
 		await pi.request({ type: "prompt", message: "/chains" });
 		const [request] = await pi.waitForRequests(1);
-		assert.ok(request.messages.join("\n").includes("Edit the chains file with the Human"), "once every role has a model /chains expands to its template prompt for the model");
+		assert.ok(request.messages.join("\n").includes("Change the Chains with the Human"), "once every role has a model /chains expands to its template prompt for the model");
 		await pi.idle();
 	} finally {
 		await pi.stop();
@@ -698,7 +749,7 @@ void test("a Manager whose pane Chains file does not exist yet is checked agains
 	}
 });
 
-void test("a Manager with a pane Chains file of its own is checked against that file", async (t) => {
+void test("a Manager with a pane Chains file of its own is checked against that file, and following the warning there clears the block", async (t) => {
 	const machine = makeMachine([]);
 	const paneFile = path.join(machine.agentDir, "chains", "pm-calc.json");
 	writeChains(machine, ["scout"], paneFile);
@@ -706,56 +757,60 @@ void test("a Manager with a pane Chains file of its own is checked against that 
 
 	try {
 		await pi.ready();
-		await pi.waitForWarning("Missing: scout");
+		const shown = await pi.waitForWarning("Missing: scout");
+		const warning = shown.find((text) => text.includes("Missing: scout"));
+		assert.ok(warning, "one warning names the role the pane file lacks");
+		assert.ok(warning.includes(paneFile), "the warning names the pane's own Chains file as the one lacking the role");
+		assert.ok(warning.includes(`Add each missing role to ${paneFile}`), "the warning says how that file gains the missing roles: add each missing role to it");
+		assert.ok(warning.includes("Copy another role's entry in that file and change its key to the missing role's name"), "the warning gives a step a person can follow in an editor to add a role to that file");
+		assert.ok(warning.includes("send the prompt again"), "the warning says to send the prompt again once the roles are added to that file");
+		assert.ok(!warning.includes(setupModelsCommand), "the warning leaves out the Mac-wide setup command, which sets a different file and so cannot clear this pane's block");
+		assert.ok(!warning.includes("press Enter at a role"), "the warning leaves out the setup command's Enter step, which belongs to that other file");
+		assert.ok(!warning.includes("instructions.md"), "the warning never sends the person to the Managers' instructions file");
 		await pi.request({ type: "prompt", message: "what is next?" });
 		await pi.idle();
 		assert.deepEqual(readRequests(machine.log), [], "the pane file's missing role refuses the prompt even though the agent folder's file is complete");
-		writeChains(machine, [], paneFile);
+		const refused = pi.warnings();
+		assert.equal(refused.length, 2, "the prompt is refused with the same warning shown at start");
+		assert.equal(refused[1], refused[0], "the refusal is the start warning's own text");
+		assert.ok(!refused[1].includes(setupModelsCommand), "the refused-prompt warning also leaves out the Mac-wide setup command");
+		// Follow the warning's step as a person in an editor would: copy another
+		// role's entry in the pane file and change its key to the missing role.
+		const parsed: unknown = JSON.parse(fs.readFileSync(paneFile, "utf8"));
+		assert.ok(isRecord(parsed), "the pane file is the JSON object the person edits");
+		parsed.scout = parsed.pm;
+		fs.writeFileSync(paneFile, `${JSON.stringify(parsed, null, 2)}\n`);
 		await pi.request({ type: "prompt", message: "what is next?" });
 		const [request] = await pi.waitForRequests(1);
-		assert.ok(request.messages.join("\n").includes("what is next?"), "writing the role into the pane file lets the next prompt through");
+		assert.ok(request.messages.join("\n").includes("what is next?"), "adding the role to the pane file as the warning says lets the next prompt through");
 		await pi.idle();
 	} finally {
 		await pi.stop();
 	}
 });
 
-void test("the Managers' instructions say how to set each model role", () => {
-	const instructions = fs.readFileSync(path.join(repoRoot, "project-manager", "shared.md"), "utf8");
-	const heading = instructions.indexOf("## Setting the model roles");
-	assert.ok(heading >= 0, "the shared Managers' instructions have a section on setting the model roles");
-	const after = instructions.slice(heading + 1);
-	const nextHeading = after.indexOf("\n## ");
-	const section = nextHeading >= 0 ? after.slice(0, nextHeading) : after;
+void test("a placeholder on a pane Chains file names that file and how to add its role there, and leaves out the Mac-wide setup command", async (t) => {
+	const machine = makeMachine([]);
+	const paneFile = path.join(machine.agentDir, "chains", "pm-calc.json");
+	writeChains(machine, ["pm"], paneFile);
+	const pi = startSession(machine, "pm-calc", t, { PI_CHAINS_FILE: paneFile }, { model: "chain/pm", withTriggerTurn: true });
 
-	for (const role of allRoles) {
-		assert.ok(section.includes(`\`${role}\``), `the section names the ${role} role`);
-	}
+	try {
+		await pi.ready();
+		assert.equal(await pi.selectedModel(), "chain/pm", "the Manager opens on the placeholder for the role its pane file lacks");
 
-	const installedSetupFile = "scripts/setup";
-	const installedSetup = `~/.local/share/factory/release/${installedSetupFile} models --yes`;
+		const shown = await messagesOncePlaceholderThrew(pi);
 
-	for (const way of [installedSetup, "pi-chains-config", "/chains"]) {
-		assert.ok(section.includes(way), `the section names setting the roles with ${way}`);
-	}
-
-	assert.ok(section.includes("`/chains` does not work while the block stands"), "the section says /chains does not work while the block stands, because it is a prompt the Manager's model follows and the block refuses it");
-	const gm = fs.readFileSync(path.join(repoRoot, "project-manager", "shared.md"), "utf8");
-	const gmHeading = gm.indexOf("## Setting the model roles");
-	assert.ok(gmHeading >= 0, "the GM's shared instructions have a section on setting the model roles");
-	const gmSection = gm.slice(gmHeading);
-	assert.ok(gmSection.includes("`/chains` does not work while the block stands"), "the GM's section says the same of /chains while the block stands");
-
-	// The commands the warning points to must run from a terminal as written (fac-as77.29.4):
-	// the guided setup by its installed path, as skills/setup/SKILL.md names it, never a bare
-	// `scripts/setup` from whatever folder the person stands in, and pi-chains-config stated
-	// plainly as for scripts, since it is not on PATH and reads a document on stdin. Each named
-	// installed path is checked against the repo file install syncs into the release tree.
-	for (const [name, named] of [["the Managers' instructions", section], ["the GM's instructions", gmSection]] as const) {
-		assert.ok(named.includes(`\`${installedSetup}\``), `${name} give scripts/setup by its installed path`);
-		assert.ok(!named.includes("`scripts/setup"), `${name} never give a bare scripts/setup a person cannot run as written`);
-		assert.ok(named.includes("pi-chains-config` is for scripts"), `${name} say plainly that pi-chains-config is for scripts`);
-		assert.ok(fs.existsSync(path.join(repoRoot, installedSetupFile)), `${name}: the installed ${installedSetupFile} the section names is this repo's file, which install syncs into the release tree`);
+		assert.ok(shown.includes("chain/pm has no model in the Chains file"), "the placeholder's error reaches the session when a turn routes on it");
+		assert.ok(shown.includes(paneFile), "the placeholder's error names the pane's own Chains file");
+		assert.ok(shown.includes(`Add each missing role to ${paneFile}`), "the placeholder's error says how that file gains the missing role");
+		assert.ok(shown.includes("Copy another role's entry in that file and change its key to the missing role's name"), "the placeholder's error gives the same editor step as the warning");
+		assert.ok(shown.includes("send the prompt again"), "the placeholder's error says to send the prompt again once the role is added to that file");
+		assert.ok(!shown.includes(setupModelsCommand), "the placeholder's error leaves out the Mac-wide setup command, which sets a different file");
+		assert.ok(!shown.includes("press Enter at a role"), "the placeholder's error leaves out the setup command's Enter step");
+		assert.ok(!shown.includes("instructions.md"), "the placeholder's error never sends the person to the Managers' instructions file");
+	} finally {
+		await pi.stop();
 	}
 });
 
@@ -781,7 +836,9 @@ function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
 	const pmAgent = path.join(factory, "pm-agent");
 	const homeChains = path.join(home, ".config", "factory", "chains.json");
 
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/herdr-default-guard", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/skill-args.sh", "project-manager/start", "project-manager/status-check.md"]) {
+	fs.cpSync(path.join(repoRoot, "bin", "factory_core"), path.join(factory, "bin", "factory_core"), { recursive: true });
+
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/herdr-default-guard", "bin/pm-find-manager", "bin/record", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/who.ts", "project-manager/skill-args.sh", "project-manager/start", "project-manager/status-check.md"]) {
 		copyInto(path.join(repoRoot, file), path.join(factory, file));
 	}
 

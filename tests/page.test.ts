@@ -1,0 +1,481 @@
+/**
+ * The status page's server and the facts it serves (bin/factory_core/page/): what each project's
+ * section says, how it stays right while bd or Archon is slow or broken, what the person may do from
+ * it, and who counts as the person. What the browser draws from the facts is tests/page-view.test.ts.
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { factoryHome, root } from "./fixtures/factory-home.ts";
+import type { ArchonRun, Bead, Home } from "./fixtures/factory-home.ts";
+import { asksOf, pause, servePage } from "./fixtures/page-server.ts";
+import type { Ask, PageData } from "./fixtures/page-server.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
+
+const notices = (mac: Home, pane: string): string => {
+	try {
+		return readFileSync(join(mac.factory, "notices", `${pane}.md`), "utf8");
+	} catch {
+		return "";
+	}
+};
+
+const bead = (mac: Home, project: string, id: string): Bead => {
+	const found = mac.beads(project).find((each) => each.id === id);
+	assert.ok(found, `${project} holds ${id}`);
+
+	return found;
+};
+
+const epic = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Epic ${id}`, issue_type: "epic", parent: `${id.split("-")[0]}-root`, ...more });
+const task = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Bead ${id}`, issue_type: "task", ...more });
+
+/** Puts an Ask as a Manager does. */
+const ask = (mac: Home, folder: string, id: string, kind: string, question: string, pane = ""): void => {
+	const asked = mac.run("factory", ["ask", id, kind, question], { cwd: folder, env: pane ? { FACTORY_PM_AGENT: pane } : {} });
+	assert.equal(asked.status, 0, asked.stderr);
+};
+
+const run = (id: string, project: string, more: Partial<ArchonRun> = {}): ArchonRun => ({
+	id, status: "running", workflow_name: "factory-build", codebase_name: `someone/${project}`, started_at: "2026-12-25T10:00:00Z", ...more,
+});
+
+/** Makes calls to a project's bd take this many seconds, or answer at once again. */
+const slow = (folder: string, calls: Record<string, number>): void => { writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify(calls)); };
+
+const askOn = (data: PageData, project: string, id: string): Ask | undefined => asksOf(data, project).find((each) => each.bead === id);
+
+void test("each project with something open or going has a section, in the person's order, its Runs and questions under the Manager they belong to", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { priority: 2, beads: [epic("alpha-1", { title: "The mobile page" }), task("alpha-1.1", { parent: "alpha-1" })] });
+	mac.project("Zulu", { priority: 0, beads: [epic("Zulu-1")] });
+	mac.project("beta", { priority: 0, due: "2099-01-01", beads: [epic("beta-1"), epic("beta-2", { status: "closed" })] });
+	const gamma = mac.project("gamma", { priority: 1, beads: [task("gamma-1")] });
+	mac.project("quiet", { priority: 0, beads: [epic("quiet-1", { status: "closed" })] });
+	mac.manager("pm-alpha", { role: "pm", folder: alpha, state: "idle", session: "/a/session" });
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder: alpha, state: "working" });
+	mac.runs([
+		run("run-build", "alpha", { user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["work"] }),
+		run("run-question", "alpha", { user_message: "pm-alpha · Which feed is best?", workflow_name: "factory-research" }),
+		run("run-elsewhere", "not-listed", { user_message: "pm-not-listed · other-1" }),
+		run("run-gate", "gamma", { status: "paused", user_message: "pm-gamma · gamma-1", working_path: gamma, question: "Does it look right?" }),
+	]);
+	const session = ["s-1", "run-step", "", "alpha", "work", "alpha-1", "alpha-1.1", "run-build", "factory-build", "work", "codex-a", "gpt-6.1-lumen", "high", "1", "x", "2026-12-25T10:00:00Z", "", "", ""];
+	assert.equal(mac.run("record", ["session", ...session]).status, 0);
+	ask(mac, alpha, "alpha-1", "decision", "Should the second Bead start today?", "em-alpha-alpha-1");
+
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.deepEqual(data.counts, { projects: 2, ems: 1, runs: 3 }, "a Run of a project this Mac does not list counts nowhere");
+	assert.deepEqual(
+		data.projects.map((each) => [each.project, each.priority, each.due ?? null, each.open_epics, each.em_count, each.run_count]),
+		[["beta", 0, "2099-01-01", 1, 0, 0], ["Zulu", 0, null, 1, 0, 0], ["gamma", 1, null, 0, 0, 1], ["alpha", 2, null, 1, 1, 2]],
+	);
+
+	const [first] = data.projects.slice(-1);
+	assert.deepEqual(first.runs?.map((each) => each.id), ["run-question"], "a Run its Project Manager started stands at the project's own level");
+	const [manager] = first.epic_managers;
+	assert.deepEqual([manager.epic_title, manager.run_count, manager.asks.map((each) => each.question)], ["The mobile page", 1, ["Should the second Bead start today?"]]);
+	assert.deepEqual(manager.runs?.map((each) => [each.id, each.waiting, each.title, each.detail]), [["run-build", false, "factory-build · alpha-1 · alpha-1.1", "work · codex-a/gpt-6.1-lumen/high"]]);
+	assert.deepEqual(asksOf(data, "gamma").map((each) => [each.kind, each.run, each.question]), [["gate", "run-gate", "Does it look right?"]]);
+});
+
+void test("while Archon cannot be read the page still shows the Managers and the questions, and the Runs page says so", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	ask(mac, folder, "alpha-1", "decision", "Which one?", "em-alpha-alpha-1");
+	mac.stand("archon-broken", "");
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.deepEqual([data.counts, asksOf(data, "alpha").length], [{ projects: 1, ems: 1, runs: 0 }, 1]);
+	assert.match((await page.ask("/runs/data.json")).body, /Archon could not be read/);
+});
+
+void test("the project's priority is its root Bead's, never that of another Bead carrying the label", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { priority: 3, beads: [task("alpha-1", { labels: ["project-root"], priority: 0, parent: "alpha-2" }), epic("alpha-2")] });
+	const page = await servePage(mac);
+	assert.equal((await page.data()).projects[0].priority, 3);
+	const changed = await page.act("/priority", { project: "alpha", priority: 1 });
+	assert.deepEqual([changed.status, bead(mac, "alpha", "alpha-root").priority, bead(mac, "alpha", "alpha-1").priority], [200, 1, 0]);
+	assert.equal((await page.data()).projects[0].priority, 1, "the next poll shows it");
+});
+
+void test("a spec-review question brings its Spec and a landing question its closed Beads and branch", async () => {
+	const mac = factoryHome();
+
+	const folder = mac.project("alpha", { beads: [
+		epic("alpha-1", { description: "# The page\n\nWhat it does." }),
+		epic("alpha-2", { labels: ["epic-branch:alpha-2-the-list"] }),
+		task("alpha-2.2", { parent: "alpha-2", status: "closed", title: "Second" }), task("alpha-2.1", { parent: "alpha-2", status: "closed", title: "First" }),
+		task("alpha-2.3", { parent: "alpha-2" }), task("alpha-2.1.1", { parent: "alpha-2.1", status: "closed" }),
+	] });
+
+	ask(mac, folder, "alpha-1", "spec-review", "Approve this Spec?");
+	ask(mac, folder, "alpha-2", "landing", "Land it?");
+	ask(mac, folder, "alpha-root", "landing", "Move develop onto main?");
+	const data = await (await servePage(mac)).data();
+	assert.equal(askOn(data, "alpha", "alpha-1")?.spec, "# The page\n\nWhat it does.");
+	const landing = askOn(data, "alpha", "alpha-2");
+	assert.deepEqual([landing?.closed_beads?.map((each) => each.title).sort(), landing?.change_branch], [["First", "Second"], "alpha-2-the-list"]);
+	assert.equal(askOn(data, "alpha", "alpha-root")?.change_branch, "develop");
+});
+
+void test("the server reads nothing until the page asks, and builds at most once in its cache's length", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	mac.runs([]);
+	const page = await servePage(mac, { HUB_CACHE_SECONDS: "60" });
+	const reads = () => mac.log("archon").split("\n").filter((line) => line.includes("--status")).length;
+	assert.equal(reads(), 0);
+	await page.data();
+	const once = reads();
+	await Promise.all([page.data(), page.data(), page.data()]);
+	assert.ok(once > 0);
+	assert.equal(reads(), once);
+});
+
+void test("a new question shows at once though a build waits on slow gates, and stays when that older build ends", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-2")] });
+	const page = await servePage(mac);
+	await page.data();
+	mac.stand("archon-slow", "3");
+	await pause(0.6);
+	await page.data();
+	const began = Date.now();
+	ask(mac, folder, "alpha-2", "decision", "Now?");
+	await page.until("the new question", (data) => askOn(data, "alpha", "alpha-2"));
+	assert.ok(Date.now() - began < 3000, "it did not wait for the build");
+
+	while (Date.now() - began < 5000) {
+		assert.ok(askOn(await page.data(), "alpha", "alpha-2"), "and it stays");
+		await pause(0.2);
+	}
+});
+
+void test("one project's slow Beads hold up neither the page nor another project's question", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1")] });
+	const beta = mac.project("beta", { beads: [epic("beta-1")] });
+	const page = await servePage(mac);
+	await page.data();
+	slow(alpha, { comments: 6 });
+	ask(mac, alpha, "alpha-1", "decision", "Slow?");
+	ask(mac, beta, "beta-1", "decision", "Quick?");
+	const began = Date.now();
+	const first = await page.data();
+	assert.ok(Date.now() - began < 4000, "a poll waits two seconds at most");
+	assert.ok(askOn(first, "beta", "beta-1") ?? await page.until("the quick project's question", (data) => askOn(data, "beta", "beta-1"), 3));
+});
+
+void test("a project whose Beads cannot be listed keeps its place, its questions and what each is judged by, and an answered one leaves", async () => {
+	const mac = factoryHome();
+
+	const folder = mac.project("alpha", { priority: 1, due: "2099-01-01", beads: [
+		epic("alpha-1", { description: "The Spec." }), epic("alpha-2", { labels: ["epic-branch:the-branch"] }), task("alpha-2.1", { parent: "alpha-2", status: "closed", title: "Done" }),
+	] });
+
+	ask(mac, folder, "alpha-1", "spec-review", "Approve?");
+	ask(mac, folder, "alpha-2", "landing", "Land?");
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "1" });
+	await page.data();
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	slow(folder, { list: 4, show: 4 });
+	ask(mac, folder, "alpha-2.1", "decision", "And this?");
+	const data = await page.until("the question asked while the list is cut off", (each) => (askOn(each, "alpha", "alpha-2.1") ? each : false));
+	assert.deepEqual([data.projects[0].priority, data.projects[0].due, data.projects[0].open_epics], [1, "2099-01-01", 2]);
+	assert.equal(askOn(data, "alpha", "alpha-1")?.spec, "The Spec.");
+	assert.deepEqual([askOn(data, "alpha", "alpha-2")?.closed_beads, askOn(data, "alpha", "alpha-2")?.change_branch], [[{ id: "alpha-2.1", title: "Done" }], "the-branch"]);
+	assert.equal(mac.run("factory", ["answer", "--yes", "alpha-2", "Yes"], { cwd: folder }).status, 0);
+	await page.until("the answered question gone", (each) => !askOn(each, "alpha", "alpha-2") && askOn(each, "alpha", "alpha-1"));
+});
+
+void test("what a question is judged by is said to be unread when no read of it ever ended", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1", { description: "The Spec." }), epic("alpha-2", { labels: ["epic-branch:the-branch"] })] });
+	ask(mac, folder, "alpha-1", "spec-review", "Approve?");
+	ask(mac, folder, "alpha-2", "landing", "Land?");
+	slow(folder, { list: 4, show: 4 });
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "1" });
+	const data = await page.data();
+	assert.match(askOn(data, "alpha", "alpha-1")?.spec ?? "", /could not be read/);
+	assert.equal(askOn(data, "alpha", "alpha-2")?.landing_context_unread, true);
+	slow(folder, {});
+	const read = await page.until("the branch once it can be read", (each) => (askOn(each, "alpha", "alpha-2")?.change_branch ? each : false));
+	assert.deepEqual([askOn(read, "alpha", "alpha-1")?.spec, askOn(read, "alpha", "alpha-2")?.landing_context_unread], ["The Spec.", false]);
+});
+
+void test("a question whose words cannot be read again stays as it was shown, while another's answer takes that one away", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	ask(mac, folder, "alpha-1", "decision", "The slow one?");
+	ask(mac, folder, "alpha-2", "decision", "The other?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "1" });
+	await page.data();
+	slow(folder, { "comments alpha-1": 4 });
+	assert.equal((await page.act("/answer", { project: "alpha", bead: "alpha-2", run: null, answer: "Yes." })).status, 200);
+	await page.until("the answered question gone", (data) => !askOn(data, "alpha", "alpha-2") && askOn(data, "alpha", "alpha-1")?.question === "The slow one?");
+	const again = await page.act("/answer", { project: "alpha", bead: "alpha-2", run: null, answer: "Yes." });
+	assert.deepEqual([again.status, /no longer open/.test(again.message)], [404, true]);
+	const unread = await page.act("/answer", { project: "alpha", bead: "alpha-1", run: null, answer: "Yes." });
+	assert.deepEqual([unread.status, /could not be read/.test(unread.message)], [502, true]);
+	assert.ok(bead(mac, "alpha", "alpha-1").labels?.includes("waiting-on-human"), "nothing was answered");
+});
+
+void test("gates Archon cannot list stay as they were shown, for that project alone", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [task("alpha-1")] });
+	const beta = mac.project("beta", { beads: [task("beta-1")] });
+	mac.runs([
+		run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: alpha, question: "Alpha?" }),
+		run("gate-b", "beta", { status: "paused", user_message: "pm-beta · beta-1", working_path: beta, question: "Beta?" }),
+	]);
+	const page = await servePage(mac);
+	assert.equal(asksOf(await page.data(), "beta").length, 1);
+	mac.stand("archon-broken", "alpha");
+	mac.runs([]);
+	const data = await page.until("beta's answered gate gone", (each) => (asksOf(each, "beta").length === 0 ? each : false));
+	assert.deepEqual(asksOf(data, "alpha").map((each) => each.question), ["Alpha?"]);
+});
+
+void test("a change of priority bd does not finish is refused in time, and says so", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { priority: 2, beads: [epic("alpha-1")] });
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "1" });
+	await page.data();
+
+	for (const [call, words] of [["update", /did not answer in time/], ["list", /could not be read/]] as const) {
+		// A comment moves the store on, so the server has to list the Beads again.
+		mac.run("factory", ["ask", "alpha-1", "decision", `While ${call} is slow?`], { cwd: folder });
+		slow(folder, { [call]: 5 });
+		const refused = await page.act("/priority", { project: "alpha", priority: 1 });
+		assert.deepEqual([refused.status, words.test(refused.message)], [502, true], refused.message);
+	}
+});
+
+void test("a build that began before a change does not put the old order back", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { priority: 2, beads: [epic("alpha-1")] });
+	const page = await servePage(mac);
+	await page.data();
+	mac.stand("archon-slow", "2");
+	await pause(0.6);
+	await page.data();
+	const began = Date.now();
+	assert.equal((await page.act("/priority", { project: "alpha", priority: 0 })).status, 200);
+
+	while (Date.now() - began < 4000) {
+		assert.equal((await page.data()).projects[0].priority, 0);
+		await pause(0.2);
+	}
+});
+
+void test("an answer reaches the Bead word for word, with the yes or no that was tapped, and its Manager is told", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	ask(mac, folder, "alpha-1", "decision", "Which one?", "em-alpha-alpha-1");
+	ask(mac, folder, "alpha-2", "spec-review", "Approve?", "eo-alpha-alpha-2");
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	mac.manager("eo-alpha-alpha-2", { role: "eo", epic: "alpha-2", folder, state: "idle" });
+	const page = await servePage(mac);
+	const words = "The second one.\n\nIt can't wait: \"now\" is fine.";
+	assert.equal((await page.act("/answer", { project: "alpha", bead: "alpha-1", run: null, answer: words })).status, 200);
+	assert.equal((await page.act("/answer", { project: "alpha", bead: "alpha-2", run: null, answer: "Yes", decision: "yes" })).status, 200);
+	const answered = bead(mac, "alpha", "alpha-1");
+	assert.ok(answered.labels?.includes("answered") && answered.comments?.at(-1)?.text.includes(words));
+	assert.match(bead(mac, "alpha", "alpha-2").comments?.at(-1)?.text ?? "", /yes/i);
+	assert.match(notices(mac, "em-alpha-alpha-1"), /The second one\./);
+	assert.equal(asksOf(await page.data(), "alpha").length, 0, "the next poll shows neither");
+});
+
+void test("a gate takes a tap: yes approves it, no sends it back with the words, and words alone are refused", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2")] });
+	const gate = (id: string, on: string) => run(id, "alpha", { status: "paused", user_message: `em-alpha-alpha-9 · ${on}`, working_path: folder, question: "Does it look right?" });
+	mac.runs([gate("gate-1", "alpha-1"), gate("gate-2", "alpha-2")]);
+	mac.manager("em-alpha-alpha-9", { role: "em", epic: "alpha-9", folder, state: "idle" });
+	const page = await servePage(mac);
+	const words = await page.act("/answer", { project: "alpha", bead: "alpha-1", run: "gate-1", answer: "Looks good, ship it" });
+	assert.equal(words.status, 400);
+	assert.equal(asksOf(await page.data(), "alpha").length, 2);
+	assert.equal((await page.act("/answer", { project: "alpha", bead: "alpha-1", run: "gate-1", answer: "Yes", decision: "yes" })).status, 200);
+	assert.equal((await page.act("/answer", { project: "alpha", bead: "alpha-2", run: "gate-2", answer: "Make it blue", decision: "no" })).status, 200);
+	const calls = mac.log("archon");
+	assert.match(calls, /"approve", "gate-1"/);
+	assert.match(calls, /"reject", "gate-2", "--reason", "Make it blue"/);
+	assert.match(notices(mac, "em-alpha-alpha-9"), /gate-1/);
+});
+
+void test("only the person acts: the page's key, at this Mac's own address or over Tailscale as the login install recorded", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { priority: 2, beads: [epic("alpha-1")] });
+	mac.profile("HUB_TAILSCALE_LOGIN=person@example.com\nHUB_TAILSCALE_NAME=mac.tailnet.ts.net\n");
+	ask(mac, folder, "alpha-1", "decision", "Which?");
+	const page = await servePage(mac);
+	const serve = { Host: "mac.tailnet.ts.net", "X-Forwarded-For": "100.64.0.1", "Tailscale-User-Login": "person@example.com" };
+	const change = { project: "alpha", priority: 0 };
+
+	for (const [who, headers] of Object.entries<Record<string, string>>({
+		"no key": { "X-Hub-Key": "" },
+		"another name for the loopback address": { Host: "evil.example" },
+		"the loopback name at another port": { Host: "127.0.0.1:1" },
+		"another person on the tailnet": { ...serve, "Tailscale-User-Login": "other@example.com" },
+		"a tagged device, which has no login": { ...serve, "Tailscale-User-Login": "", Host: `127.0.0.1:${page.port}` },
+		"the login under another name": { ...serve, Host: "evil.example" },
+	})) {
+		for (const [path, payload] of [["/priority", change], ["/floor", { floor: 0 }], ["/go", { project: "alpha" }], ["/go-all", {}], ["/answer", { project: "alpha", bead: "alpha-1", run: null, answer: "Yes" }]] as const) {
+			assert.equal((await page.act(path, payload, headers)).status, 403, `${path} from ${who}`);
+		}
+	}
+
+	assert.equal(bead(mac, "alpha", "alpha-root").priority, 2);
+	assert.equal((await page.act("/priority", change, serve)).status, 200, "the person's own phone");
+	assert.equal((await page.ask("/data.json", { method: "POST" })).status, 405);
+});
+
+void test("a request that names nothing real is refused in words", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac);
+
+	for (const [path, payload, status] of [
+		["/priority", { project: "alpha", priority: 5 }, 400], ["/priority", { project: "alpha", priority: true }, 400], ["/priority", { project: "nobody", priority: 1 }, 404],
+		["/floor", { floor: "P1" }, 400], ["/floor", {}, 400], ["/go", {}, 400], ["/go", { project: "nobody" }, 404],
+		["/answer", { project: "alpha", bead: "alpha-1", run: null, answer: "Yes" }, 404], ["/answer", { project: "alpha", bead: "alpha-1", run: null, answer: "  " }, 400],
+	] as const) {
+		const refused = await page.act(path, payload);
+		assert.equal(refused.status, status, `${path} ${JSON.stringify(payload)}: ${refused.message}`);
+	}
+});
+
+void test("go sets the named project going, the go for all fills the free places in order, and neither goes below the floor", async () => {
+	const mac = factoryHome();
+	const folders = ["first", "second", "third", "low"].map((name, place) => mac.project(name, { priority: place, beads: [epic(`${name}-1`), task(`${name}-2`)] }));
+	mac.profile("PRIORITY_FLOOR=P2\nMAX_PROJECTS=2\n");
+	mac.runs([]);
+
+	for (const [place, name] of ["first", "second", "third", "low"].entries()) {mac.manager(`pm-${name}`, { role: "pm", folder: folders[place], state: "idle" });}
+
+	const page = await servePage(mac);
+	assert.equal((await page.data()).priority_floor, 2);
+	const low = await page.act("/go", { project: "low" });
+	assert.deepEqual([low.status, /below the priority floor P2/.test(low.message), notices(mac, "pm-low")], [409, true, ""]);
+	writeFileSync(join(folders[3], ".beads", "broken"), "");
+	const unread = await page.act("/go", { project: "low" });
+	assert.deepEqual([unread.status, /could not be read/.test(unread.message), notices(mac, "pm-low")], [502, true, ""], "nor does one whose place cannot be read");
+	rmSync(join(folders[3], ".beads", "broken"));
+	const all = await page.act("/go-all", {});
+	assert.equal(all.status, 200, all.message);
+	assert.deepEqual(["first", "second", "third"].map((name) => /Get to work/.test(notices(mac, `pm-${name}`))), [true, true, false]);
+	assert.equal((await page.act("/go", { project: "third" })).status, 200, "a project named goes whatever the limit");
+	assert.match(notices(mac, "pm-third"), /Get to work/);
+	assert.equal((await page.act("/floor", { floor: null })).status, 200);
+	assert.equal((await page.data()).priority_floor, null);
+});
+
+void test("a demo video plays from the demos folder, with the part a player asks for, and nothing outside it is served", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2"), epic("alpha-3"), epic("alpha-4")] });
+	const demos = join(mac.factory, "demos");
+	mkdirSync(join(demos, "sub"), { recursive: true });
+	writeFileSync(join(demos, "gate-1.mp4"), "0123456789");
+	writeFileSync(join(demos, "sub", "land.mp4"), "video");
+	writeFileSync(join(mac.factory, "secret.mp4"), "secret");
+	mac.runs(["1", "2"].map((n) => run(`gate-${n}`, "alpha", { status: "paused", user_message: `pm-alpha · alpha-${n}`, working_path: folder, question: "Right?" })));
+	ask(mac, folder, "alpha-3", "landing", `Land it? See ${join(demos, "sub", "land.mp4")}`);
+	ask(mac, folder, "alpha-4", "landing", `Land it? See ${join(demos, "never-made.mp4")}`);
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.deepEqual(["alpha-1", "alpha-2", "alpha-3", "alpha-4"].map((id) => [askOn(data, "alpha", id)?.video, askOn(data, "alpha", id)?.video_gone]), [
+		["demos/gate-1.mp4", false], [null, true], ["demos/sub/land.mp4", false], [null, true],
+	]);
+	assert.equal((await page.ask("/demos/sub/land.mp4")).body, "video");
+	const part = await page.ask("/demos/gate-1.mp4", { headers: { Range: "bytes=2-5" } });
+	assert.deepEqual([part.status, part.body, part.headers["content-range"]], [206, "2345", "bytes 2-5/10"]);
+	assert.equal((await page.ask("/demos/gate-1.mp4", { headers: { Range: "bytes=-4" } })).body, "6789");
+	assert.equal((await page.ask("/demos/gate-1.mp4", { headers: { Range: "bytes=20-" } })).status, 416);
+
+	for (const path of ["/demos/../secret.mp4", "/demos/%2e%2e/secret.mp4", "/demos/", "/demos/none.mp4"]) {assert.equal((await page.ask(path)).status, 404, path);}
+});
+
+void test("a server whose files an install has changed starts again on them, once they stand still", async () => {
+	const folder = scratchDir("factory-page-files-");
+	const ran = join(folder, "ran");
+	const server = join(folder, "hub-serve");
+	writeFileSync(join(folder, "screen.py"), "one\n");
+	writeFileSync(server, `#!/usr/bin/env python3
+import sys
+sys.path.insert(0, ${JSON.stringify(join(root, "bin"))})
+from factory_core.page.server import start_again_when_replaced
+print("up", file=open(${JSON.stringify(ran)}, "a"))
+start_again_when_replaced(${JSON.stringify(folder)}, 0.2)
+`, { mode: 0o755 });
+	const up = spawn(server, ["8000"], { stdio: "ignore" });
+	after(() => { up.kill("SIGKILL"); });
+	const times = (): number => (existsSync(ran) ? readFileSync(ran, "utf8").trim().split("\n").length : 0);
+
+	const reaches = async (wanted: number): Promise<void> => {
+		for (let tries = 0; times() < wanted; tries++) {
+			assert.ok(tries < 100, `it started ${times()} times, not ${wanted}`);
+			await pause(0.1);
+		}
+	};
+
+	await reaches(1);
+	await pause(0.8);
+	assert.equal(times(), 1, "nothing changed, so it stays");
+	writeFileSync(join(folder, "screen.py"), "another\n");
+	await reaches(2);
+	assert.equal(up.exitCode, null, "in the same process, which its login job goes on watching");
+});
+
+void test("a linked checkout listed beside its main checkout shows the main checkout's gate", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+	const linked = join(mac.home, "projects", "alpha-linked");
+	mac.git(folder, "worktree", "add", "-q", "--detach", linked);
+	writeFileSync(join(mac.home, ".config", "factory", "projects"), `${folder}\n${linked}\n`);
+	mac.runs([run("gate-1", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Right?" })]);
+	const data = await (await servePage(mac)).data();
+	assert.deepEqual(data.projects.flatMap((each) => asksOf(data, each.project).map((one) => one.question)).slice(0, 1), ["Right?"]);
+});
+
+void test("the page is served on this Mac alone, each screen with the one stylesheet, and names no other host", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac);
+
+	for (const path of ["/", "/runs/", "/memory/", "/usage/"]) {
+		const shown = await page.ask(path);
+		assert.equal(shown.status, 200, path);
+		const sheet = /<link rel="stylesheet" href="([^"]+)"/.exec(shown.body)?.[1];
+		assert.ok(sheet, `${path} links a stylesheet`);
+		assert.equal((await page.ask(new URL(sheet, `http://x${path}`).pathname)).status, 200, `${path} finds it at ${sheet}`);
+		assert.doesNotMatch(shown.body, /<style|(?:src|href)="https?:/, `${path} asks nothing of another host`);
+		assert.doesNotMatch(shown.body, /__[A-Z_]+__/, `${path} has every place filled in`);
+	}
+
+	const bare = await page.ask("/runs?project=alpha");
+	assert.deepEqual([bare.status, bare.headers.location], [301, "runs/?project=alpha"], "a relative address, so it also holds under Tailscale's /hub/");
+	const other = Object.values(networkInterfaces()).flat().find((each) => each !== undefined && each.family === "IPv4" && !each.internal);
+
+	if (other !== undefined) {
+		const reached = await new Promise<boolean>((resolve) => {
+			const socket = connect({ host: other.address, port: page.port, timeout: 1000 }, () => { resolve(true); socket.destroy(); });
+			socket.on("error", () => { resolve(false); });
+			socket.on("timeout", () => { resolve(false); socket.destroy(); });
+		});
+
+		assert.equal(reached, false);
+	}
+
+	rmSync(join(mac.home, ".config", "factory", "projects"));
+	assert.equal((await page.ask("/")).status, 200);
+});

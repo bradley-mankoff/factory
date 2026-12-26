@@ -1,40 +1,15 @@
 #!/bin/sh
-# Starts the GM: the Factory's own pi in the Profile's projects folder, with the
-# shared file, the GM's file and the glossary appended to its system prompt. One GM
-# per Mac, in a pane named gm, over the Project Managers.
+# Starts the GM: the Factory's own pi in the folder that holds the person's projects, told in its
+# system prompt what every Manager follows (shared.md), what the GM does (gm.md) and what the words
+# mean (GLOSSARY.md). There is one GM on a Mac, in a pane named gm.
 #
 #   project-manager/gm [pi arguments...]
 #
-# The person types gm in any folder and lands in the GM's pane. The command
-# always starts in the folder the Profile names as PROJECTS_DIR, never inside a project:
-# pi loads the AGENTS.md of the folder it starts in and of every folder above, and the
-# Beads context of the repo it is in, so a GM started inside a project would read
-# that project's rules and work as its own and lean toward it (the Human, 2026-12-08).
-# In the projects folder it reads only the person's rules for all projects.
+# It always starts in PROJECTS_DIR and never inside a project: pi loads the AGENTS.md of the folder
+# it starts in and the Beads of its repo, so a GM started in a project would lean toward that one
+# (the Human, 2026-12-08). A second start finds the running GM's pane and jumps to it. Otherwise it
+# starts as project-manager/start starts a Project Manager, on the gm role's Chain.
 #
-# It starts the Factory's own pi the way a Project Manager is started
-# (project-manager/start is the model): in the Managers' pi folder and on GM_MODEL,
-# with the shared file, the GM's file and the glossary appended, in place of a
-# Manager's role file. Pi is started with --no-skills and a --skill for each skill
-# the GM loads, so it loads only gm-council, setup and report-factory-fault from
-# that folder; names in the person's shared skills folder that no Factory skill
-# owns, the working folder's own skills and the skills a pi package ships (only from a
-# local path, an npm: source or a git:github.com/<owner>/<repo> source) still load beside
-# them, named below the way pi's discovery would have found them
-# (fac-as77.31.2). A second start finds that pane and jumps to
-# it, as a second pm does. It loads the Managers' Notice reader on its own Notice file
-# (~/.local/share/factory/notices/gm.md), so a real-time project event sent to that file
-# reaches it between the person's messages, never inside a turn the person is in; it still
-# reads the board fresh each time it answers, rather than acting on the Notice line alone
-# (fac-as77.31.4).
-# Work reaching main and requests between Project Managers wait in a second file beside
-# that one (gm.accumulated, exported as FACTORY_ACCUMULATED_FILE) only while their settings
-# are on — GM_REACHING_MAIN for work reaching main, off by default, and GM_PM_REQUEST for
-# requests between Project Managers, on by default — and in the kept-for-catch-up store
-# (gm.kept) while their setting is off: no Notice reader delivers either file's lines, and
-# the Notices extension hands the accumulated file's lines to the turn the person's next
-# message starts and empties that file as it does so, so they wake nothing, while kept
-# lines wait only for bin/gm-catchup on a catch-up (fac-as77.31.5, fac-as77.125.1, fac-as77.125.3).
 # readlink -f resolves the ~/.local/bin/gm link install makes, as pm does, so the
 # Factory folder is the checkout's, never the link's folder, when gm is typed on PATH.
 here=$(dirname "$(readlink -f "$0")")
@@ -52,49 +27,34 @@ profile=$HOME/.config/factory/profile
 [ -f "$profile" ] || { echo "gm: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
 # PM_MODEL, GM_MODEL, CHAINS and PROJECTS_DIR belong to the Mac, so nothing inherited
 # chooses any of them.
-unset PM_MODEL GM_MODEL CHAINS WORKSPACE PROJECTS_DIR
+unset PM_MODEL GM_MODEL CHAINS PROJECTS_DIR
 # shellcheck source=/dev/null
 . "$profile"
-# The Mac-wide workspace setting is gone (fac-as77.1.6), so a Profile that still names
-# it changes nothing here either.
-unset WORKSPACE
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
-# The GM's model, the gm role's Chain (named by bin/archon-roles, fac-as77.29.1) unless
-# the Profile names another (fac-as77.1.7). While any role has no model the GM still
-# starts on it and the model-roles block in its session warns and refuses prompts
-# (fac-as77.29.3): there is no fallback to another role's model. When the gm role itself
-# has no model, pi-chains registers no chain/gm model for it -- and no chain provider
-# at all while no role has one, a blank file or all empty lists -- so the model-roles
-# extension registers a placeholder chain/gm model that routes nowhere for pi to open
-# on; once the roles are set pi-chains' re-read registers the real model in its place
-# and the next prompt runs on it, with no restart (fac-as77.29.5).
+LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
+ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
+# The gm role's Chain, unless the Profile names a model. A role with no model is handled as start says.
 GM_MODEL=${GM_MODEL:-$("$factory/bin/archon-roles" --chain gm)}
 
 # The project's settings and the parent shell's Run state never reach a GM: the projects
 # folder carries no .archon/.env to read, and an inherited Notices file, branch, check
 # or demos folder would point it at one project's inbox. Its own Notice file is named
 # below, after this clearing, so only that file reaches it.
-unset FACTORY_NOTICES_FILE FACTORY_ACCUMULATED_FILE FACTORY_PM_BRANCH FACTORY_CHECK FACTORY_DEMOS
+unset FACTORY_NOTICES_FILE FACTORY_PM_BRANCH FACTORY_CHECK FACTORY_DEMOS FACTORY_EM_EPIC FACTORY_EO_EPIC
 
 mkdir -p "$PROJECTS_DIR" || exit 2
 cd "$PROJECTS_DIR" || exit 2
 
 pane=gm
 
-# One GM per Mac (fac-3s1x): before renaming this pane, look for a GM that is
-# already running under this name. bin/pm-find-manager makes the one test, the pane's
-# name plus an agent in it; this pane never counts as another, so restarting in its own
-# pane starts as today. On a jump the launcher focuses the running GM's workspace
-# and tab, then closes its own pane last, because that ends its own shell, and says
-# nothing about which pane holds the GM. Outside herdr there is no pane to close,
-# so it prints one line and exits nonzero. When herdr is missing or answers nothing
-# usable, the helper exits 2 and the start goes on as today, so a failed herdr never
-# blocks the GM.
+# One GM per Mac (fac-3s1x). When one already runs, this pane jumps to it and closes, last,
+# because that ends its own shell; outside herdr it says so and exits nonzero. This pane never
+# counts as another, so a GM starts again in its own.
 own_pane=
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	own_pane=$HERDR_PANE_ID
 fi
-if gm_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); then
+if gm_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" "$$" 2>/dev/null); then
 	gm_workspace=${gm_target%% *}
 	gm_tab=${gm_target#* }
 	if [ -z "$own_pane" ]; then
@@ -122,22 +82,10 @@ export FACTORY_PM_AGENT="$pane"
 # pane starts on the shared routing and diverges alone after its first scoped save.
 PI_CHAINS_FILE=$PI_CODING_AGENT_DIR/chains/$pane.json
 export PI_CHAINS_FILE
-# The GM's own Notice file, which real-time senders write with bin/tell-pm --known gm: factory
-# ask while GM_NEW_QUESTION is on and factory stuck while GM_STUCK is on (each line waits in
-# gm.kept while its setting is off, the shipped default), and, with no setting, the out of work
-# event (a copy of its line also waits in gm.kept for the catch-up) and the peer Mac's lines.
-# The Notices extension the Managers' folder loads delivers each line as a follow-up message,
-# so it waits until the person's current turn with the GM ends and never lands
-# inside it. pi-links still makes each Bead id a link to the board on the
-# port the Profile names.
+# The GM's own Notice file. Project news never goes there: it waits in the news
+# (factory_core/news.py) until the person asks. What does is a line from the other Mac's GM and
+# one a Manager is asked to send.
 FACTORY_NOTICES_FILE=$HOME/.local/share/factory/notices/$pane.md
-# The GM's second file, the accumulated one: bin/factory and bin/report-pm keep work reaching
-# main there through bin/tell-pm --accumulated while GM_REACHING_MAIN is on, and requests
-# between Project Managers there while GM_PM_REQUEST is on, and the Notices extension hands
-# its lines to the turn the person's next message starts, emptying it as it does, so neither
-# kind wakes the GM; while a kind's setting is off its line waits in gm.kept for the catch-up
-# instead (fac-as77.31.5, fac-as77.125.2, fac-as77.125.3).
-FACTORY_ACCUMULATED_FILE=$HOME/.local/share/factory/notices/$pane.accumulated
 # The GM's grants list, in its state folder beside its councils (fac-as77.31.7): the
 # kinds of decision the person has granted it, one a line, which it changes only on
 # the person's word. Install makes the file empty on a new install; starting the GM
@@ -147,7 +95,7 @@ FACTORY_ACCUMULATED_FILE=$HOME/.local/share/factory/notices/$pane.accumulated
 mkdir -p "$HOME/.local/state/factory/gm" 2>/dev/null || true
 touch "$HOME/.local/state/factory/gm/grants" 2>/dev/null || true
 BEADS_BOARD_PORT=${BOARD_PORT:-3917}
-export FACTORY_NOTICES_FILE FACTORY_ACCUMULATED_FILE BEADS_BOARD_PORT
+export FACTORY_NOTICES_FILE BEADS_BOARD_PORT
 
 # Like every Manager start, the GM names pi-herdr-ding's hold command from its own
 # folder, unless the environment already names one, so a person's own choice wins
@@ -166,18 +114,12 @@ fi
 skill_role=gm
 . "$factory/project-manager/skill-args.sh"
 
-# The pid record an install reads before removing a bundled Claude Code copy from this
-# folder (fac-as77.68.1): named by this launcher's pid and written just before the exec
-# below, which keeps the pid, so the running pi is the pid the record names. Real pi
-# sets its process title to "pi", hiding its environment from the process list, so no
-# process list can say which folder a Manager runs in; the record can. A record stays
-# after its Manager stops, naming a pid nothing holds, and the next install deletes it.
-# A folder that cannot be written leaves no record, and an install that finds no records
-# folder keeps the copy rather than guess.
-if [ -d "$PI_CODING_AGENT_DIR" ]; then
-	mkdir -p "$PI_CODING_AGENT_DIR/pids" 2>/dev/null || true
-	printf '%s\n' "$$" >"$PI_CODING_AGENT_DIR/pids/$$" 2>/dev/null || true
-fi
+# This Manager's row in the Factory's own record (factory_core/record.py). The exec below keeps this
+# process's number, so the row names pi itself from its first moment, and FACTORY_MANAGER_PID is how
+# pi's extensions tell this Manager from an agent it sends (project-manager/who.ts).
+FACTORY_MANAGER_PID=$$
+export FACTORY_MANAGER_PID
+"$factory/bin/record" manager-started "$pane" gm "" "" "$PWD" "$$" || true
 
 exec "$pi" \
 	--model "$GM_MODEL" \

@@ -1,0 +1,150 @@
+/** The status page's own server over a person's home, and the facts it answers with. */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { request } from "node:http";
+import type { IncomingHttpHeaders } from "node:http";
+import { connect, createServer } from "node:net";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { after } from "node:test";
+import { promised } from "./factory-home.ts";
+import type { Home, Json } from "./factory-home.ts";
+
+export type Run = { id: string; pane: string | null; waiting: boolean; bead: string | null; node: string | null; model: string | null; title: string; detail: string };
+
+export type Ask = {
+	bead: string;
+	run: string | null;
+	kind: string;
+	question: string;
+	video: string | null;
+	video_gone?: boolean;
+	asking_pane: string | null;
+	/** What the person judges by: a spec-review Ask's Spec, a landing Ask's closed Beads and branch, and whether those could not be read. */
+	spec?: string;
+	closed_beads?: Array<{ id: string; title: string }>;
+	change_branch?: string;
+	landing_context_unread?: boolean;
+};
+
+export type Window = { left: number; resets_at: string | null };
+
+export type ManagerFacts = { pane: string; model: string; at: string; usage?: { five_hour?: Window; weekly?: Window } };
+
+export type EpicManager = { epic: string; epic_title: string | null; label: string; run_count: number; asks: Array<Ask>; runs?: Array<Run>; manager?: ManagerFacts | null };
+
+export type Project = {
+	project: string;
+	priority: number | null;
+	due?: string | null;
+	open_epics?: number;
+	open_asks?: number;
+	em_count: number;
+	run_count: number;
+	asks: Array<Ask>;
+	runs?: Array<Run>;
+	manager?: ManagerFacts | null;
+	epic_managers: Array<EpicManager>;
+};
+
+export type PageData = {
+	counts: { projects: number; ems: number; runs: number };
+	pages?: Array<{ title: string; href: string; current: boolean }>;
+	priority_floor?: number | null;
+	projects: Array<Project>;
+};
+
+export type Reply = { status: number; headers: IncomingHttpHeaders; body: string };
+
+export type PageServer = {
+	port: number;
+	ask: (path: string, options?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<Reply>;
+	/** What the page's next poll is answered with. */
+	data: () => Promise<PageData>;
+	/** Polls until the facts hold something, and gives it; fails the test naming what never came. */
+	until: <Found>(what: string, find: (data: PageData) => Found | false | null | undefined, seconds?: number) => Promise<Found>;
+	/** An act of the person's own from this Mac's browser: the key the page carries, at the loopback address. */
+	act: (path: string, payload: Json, headers?: Record<string, string>) => Promise<{ status: number; message: string }>;
+};
+
+/** Every Ask a project's section shows, at its own level and under its Epic Managers. */
+export const asksOf = (data: PageData, project: string): Array<Ask> => {
+	const entry = data.projects.find((each) => each.project === project);
+
+	return [...(entry?.asks ?? []), ...(entry?.epic_managers.flatMap((manager) => manager.asks) ?? [])];
+};
+
+function isAddress(value: AddressInfo | string | null): value is AddressInfo {
+	return value !== null && typeof value !== "string";
+}
+
+const freePort = (): Promise<number> =>
+	new Promise((resolve, reject) => {
+		const listener = createServer();
+		listener.on("error", reject);
+		listener.listen(0, "127.0.0.1", () => {
+			const address = listener.address();
+			listener.close(() => { if (isAddress(address)) {resolve(address.port);} else {reject(new Error("no port was given"));} });
+		});
+	});
+
+const answers = (port: number): Promise<boolean> =>
+	new Promise((resolve) => {
+		const socket = connect({ host: "127.0.0.1", port }, () => { socket.destroy(); resolve(true); });
+		socket.on("error", () => { resolve(false); });
+	});
+
+export const pause = (seconds: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, seconds * 1000); });
+
+export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}): Promise<PageServer> => {
+	const port = await freePort();
+	const server = spawn("python3", [join(import.meta.dirname, "page-server.py"), String(port)], { env: { ...mac.env, HUB_CACHE_SECONDS: "0.5", ...env }, stdio: ["pipe", "ignore", "pipe"] });
+	let said = "";
+	server.stderr.on("data", (chunk: Buffer) => { said = `${said}${chunk.toString()}`.slice(-4000); });
+	after(() => { server.kill("SIGKILL"); });
+
+	for (let tries = 0; !(await answers(port)); tries++) {
+		assert.ok(server.exitCode === null && tries < 600, `the page's server did not start: ${said}`);
+		await pause(0.1);
+	}
+
+	const ask: PageServer["ask"] = (path, options = {}) =>
+		new Promise((resolve, reject) => {
+			const headers = { ...options.headers };
+
+			if (options.body !== undefined) {headers["Content-Length"] = String(Buffer.byteLength(options.body));}
+
+			const call = request({ host: "127.0.0.1", port, path, method: options.method ?? "GET", headers }, (answer) => {
+				const chunks: Array<Buffer> = [];
+				answer.on("data", (chunk: Buffer) => chunks.push(chunk));
+				answer.on("end", () => { resolve({ status: answer.statusCode ?? 0, headers: answer.headers, body: Buffer.concat(chunks).toString("utf8") }); });
+			});
+
+			call.on("error", reject);
+			call.end(options.body);
+		});
+
+	const data: PageServer["data"] = async () => promised<PageData>((await ask("/data.json")).body);
+	let key: string | undefined;
+
+	return {
+		port,
+		ask,
+		data,
+		until: async (what, find, seconds = 30) => {
+			for (const end = Date.now() + seconds * 1000; ; await pause(0.1)) {
+				const found = find(await data());
+
+				if (found) {return found;}
+
+				assert.ok(Date.now() < end, `the page never showed ${what}`);
+			}
+		},
+		act: async (path, payload, headers = {}) => {
+			key ??= /const ACTION_KEY = "([^"]+)"/.exec((await ask("/")).body)?.[1] ?? "";
+			const reply = await ask(path, { method: "POST", body: JSON.stringify(payload), headers: { "Content-Type": "application/json", "X-Hub-Key": key, ...headers } });
+
+			return { status: reply.status, message: promised<{ message: string }>(reply.body).message };
+		},
+	};
+};

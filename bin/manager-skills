@@ -24,7 +24,7 @@ skills here, as pi finds none there. An entry in any other form -- an object
 entry, a pattern, an https or scp git source -- names no skills: install
 never writes one, and the branches that would read it are gone.
 
-    manager-skills <agent dir> <cwd> <home> <pm|em|gm>
+    manager-skills <agent dir> <cwd> <home> <pm|eo|em|gm>
 
 A package that is not installed, or a settings file that cannot be read,
 prints nothing for that package: a Manager start must go on, and pi reports
@@ -46,33 +46,17 @@ def read_json(path):
     return data if isinstance(data, dict) else None
 
 
-# Every skill a Manager can load from the Managers' folder, by the name it is
-# linked under there: the Factory's ten and Archon's archon-cli. A name in
-# this set is never taken from the person's shared folder or a project's own
-# folder, so another role's Factory skill cannot arrive from either place.
-every_manager_skill = {
-    "archon-cli",
-    "codebase-design",
-    "gm-council",
-    "grilling",
-    "record-demo",
-    "report-factory-fault",
-    "setup",
-    "tdd",
-    "to-beads",
-    "to-spec",
-    "wayfinder",
-}
-
-# The skills each role loads from the Managers' folder, report-factory-fault
-# in every role. The names a role does not load are every_manager_skill less
-# its own, so a skill added to the set joins every role's excluded list
-# until its name is added to a role here.
+# The skills each role loads from the Managers' folder.
 role_skills = {
-    "pm": {"codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"},
-    "em": {"archon-cli", "record-demo", "report-factory-fault", "tdd"},
+    "pm": {"report-factory-fault"},
+    "eo": {"codebase-design", "grilling", "report-factory-fault", "tdd", "to-beads", "to-spec", "wayfinder"},
+    "em": {"archon-cli", "record-demo", "report-factory-fault", "tdd", "write-workflow"},
     "gm": {"gm-council", "report-factory-fault", "setup"},
 }
+
+# A name any role owns is never taken from the person's shared folder or a project's own, so
+# another role's skill cannot arrive from there.
+every_manager_skill = set().union(*role_skills.values())
 
 
 def packages_in(settings):
@@ -283,7 +267,7 @@ def manager_skill_files(agent_dir, cwd, home, role):
 
 def main(argv):
     if len(argv) != 5 or argv[4] not in role_skills:
-        print("usage: manager-skills <agent dir> <cwd> <home> <pm|em|gm>", file=sys.stderr)
+        print("usage: manager-skills <agent dir> <cwd> <home> <pm|eo|em|gm>", file=sys.stderr)
         return 2
     agent_dir = os.path.abspath(os.path.expanduser(argv[1]))
     cwd = os.path.abspath(os.path.expanduser(argv[2]))

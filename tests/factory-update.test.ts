@@ -1,27 +1,19 @@
 /**
- * factory update brings a Mac to the newest release, and refuses while a Run is in
- * flight (fac-y6zb.4). The seam is the command, run against a local release source in
- * place of GitHub: a temporary Mac installed from an unpacked copy at one version, a
- * folder of versioned release trees as the source, and a stand-in archon on PATH that
- * answers `workflow runs --all` from a fixture the test owns. A test reads back what the
- * command prints, its exit status and the files it leaves, and the network is never
- * reached. Prior art: tests/install-noclone.test.ts for the unpacked install. The
- * extensions refresh tests moved here from the pm launcher seam when
- * `factory update --extensions` took ownership of the refresh (fac-as77.66.1);
- * tests/pm-update.test.ts now proves only that the old pm spelling points to this
- * command and refreshes nothing. A decoy pi
- * first on PATH logs to its own file, apart from the Factory's pi log, so a refresh
- * that fell back to the person's pi is seen instead of passing as the Factory's pi.
+ * `factory update`: a Mac installed from one release brought to a newer one, and its extensions
+ * refreshed, at once when nothing builds and in the upkeep turn (factory_core/upkeep.py) when
+ * something does. A temporary Mac is installed from an unpacked copy, a folder of release trees
+ * stands for GitHub, and a stand-in Archon answers with the Runs a test names. A decoy pi first on
+ * PATH shows whether a refresh reached for the person's own pi.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, pinnedValue, projectRepo, repoRoot, stub } from "./fixtures/install-mac.ts";
+import { setTimeout as pause } from "node:timers/promises";
+import { makeMac, pinnedValue, projectRepo, stub, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
-import { herdrStandIn } from "./fixtures/herdr-stand-in.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 /** The Factory root on the stand-in Mac, where install keeps its copies. */
@@ -54,19 +46,6 @@ const factoryCommand = (mac: Mac): string => join(factoryRoot(mac), "bin", "fact
 /** The bytes of the version record install left. */
 const versionRecord = (mac: Mac): string => readFileSync(join(factoryRoot(mac), "version.json"), "utf8");
 
-/**
- * A copy of the Factory's tree with no .git folder, as a release archive unpacks: the
- * working tree's files, minus the git folder, the Beads database, the live project
- * environment and the build tooling a release never ships.
- */
-const unpackedCopy = (): string => {
-	const copy = scratchDir("factory-release-");
-	mkdirSync(copy, { recursive: true });
-	execFileSync("rsync", ["-a", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${repoRoot}/`, copy]);
-
-	return copy;
-};
-
 /** Installs from an unpacked copy with the release's version and source, then deletes it. */
 const installRelease = (mac: Mac, version: string, source: string): void => {
 	const copy = unpackedCopy();
@@ -92,6 +71,29 @@ const releaseTree = (releases: string, version: string, marker: string): void =>
 	const copy = unpackedCopy();
 	writeFileSync(join(copy, "RELEASE_MARKER"), marker);
 	execFileSync("mv", [copy, join(releases, version)]);
+};
+
+/** The command an update names when a Factory role has no model on this Mac. */
+const setupModelsCommand = "~/.local/share/factory/release/scripts/setup models --yes";
+
+/** Every role the Factory uses, written out as a literal, so a test does not agree with the code by construction. */
+const allFactoryRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+
+/** Writes the stand-in Mac's Chains file — the file its Profile names — holding one model for every role but the ones given. */
+const writeMacChains = (mac: Mac, missing: Array<string>): void => {
+	const setRoles = allFactoryRoles.filter((role) => !missing.includes(role));
+	const chains = Object.fromEntries(setRoles.map((role) => [role, [{ model: "reply-test/reply", thinking: "medium" }]]));
+
+	const file = join(mac.home, ".config", "factory", "chains.json");
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, `${JSON.stringify(chains, null, 2)}\n`);
+};
+
+/** The last non-empty line a command printed. */
+const lastPrintedLine = (stdout: string): string => {
+	const lines = stdout.split("\n").filter(Boolean);
+
+	return lines.at(-1) ?? "";
 };
 
 /** Adds a version to the local source as an empty folder, for a test that never installs it. */
@@ -144,29 +146,6 @@ const runUpdate = (
 	);
 	writeFileSync(join(root, "decoy-pi.log"), "");
 
-	// A stand-in herdr for the stale-Manager restart the update makes
-	// (fac-as77.127.1): the one shared stand-in in tests/fixtures/herdr-stand-in.ts
-	// (fac-as77.127.4), answering pane listings, reads and process-info from fixture
-	// files beside the temporary HOME a test owns through the HERDR_* environment
-	// variables below, a `/quit` taking pi out of a pane's foreground and a Manager
-	// start putting it back, every call logged, so a test reads the quit and the
-	// start command the update typed. Any other call (install's herdr integration
-	// among them) simply succeeds.
-	const herdrPanesFile = join(root, "herdr-panes.json");
-	const herdrForegroundFile = join(root, "herdr-foreground.json");
-	const herdrReadsDir = join(root, "herdr-reads");
-	mkdirSync(herdrReadsDir, { recursive: true });
-
-	if (!existsSync(herdrPanesFile)) {
-		writeFileSync(herdrPanesFile, "[]");
-	}
-
-	if (!existsSync(herdrForegroundFile)) {
-		writeFileSync(herdrForegroundFile, "{}");
-	}
-
-	writeFileSync(join(root, "herdr.log"), "");
-	stub(join(dir, "herdr"), herdrStandIn, "/usr/bin/env python3");
 	// The pi log holds every call install made; clear it so a test reads only the
 	// calls the refresh itself made.
 	writeFileSync(mac.logs.pi, "");
@@ -178,86 +157,12 @@ const runUpdate = (
 			...mac.env,
 			PATH: `${dir}:${mac.env.PATH}`,
 			FACTORY_UPDATE_RUNS: fixture,
-			HERDR_LOG: join(root, "herdr.log"),
-			HERDR_PANES_FILE: herdrPanesFile,
-			HERDR_READS_DIR: herdrReadsDir,
-			HERDR_FOREGROUND_FILE: herdrForegroundFile,
-			HERDR_LIST_FAIL_FILE: join(root, "herdr-list-fails"),
-			HERDR_FAIL_RUN_FILE: join(root, "herdr-fail-run.txt"),
+			FACTORY_UPKEEP_LOOK_SECONDS: "0.1",
 			...extraEnv,
 		},
 	});
 };
 
-
-/** The herdr calls the update's stand-in recorded since the last runUpdate cleared the log. */
-const herdrCalls = (mac: Mac): Array<string> => {
-	const log = join(dirname(mac.home), "herdr.log");
-
-	return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
-};
-
-/** One Manager pane fixture for the update's herdr stand-in, with pi in its foreground. */
-type UpdatePane = {
-	pane_id: string;
-	label: string;
-	cwd: string;
-	focused: boolean;
-	agent: string;
-	agent_status: string;
-	agent_session?: { value: string };
-};
-
-/**
- * Names the panes and foreground processes the update's herdr stand-in answers with,
- * so the stale-Manager restart sees exactly the panes a test means. A pane's pi
- * pid is 1, whose pid record the fixture ages: pid 1 always lives, so the install
- * the update runs keeps that record instead of deleting a dead Manager's.
- */
-const setUpdatePanes = (mac: Mac, panes: Array<UpdatePane>): void => {
-	const root = dirname(mac.home);
-	writeFileSync(join(root, "herdr-panes.json"), JSON.stringify(panes));
-	const foreground: Record<string, { argv0: string; pid: number }> = {};
-
-	for (const pane of panes) {
-		foreground[pane.pane_id] = { argv0: "pi", pid: 1 };
-	}
-
-	writeFileSync(join(root, "herdr-foreground.json"), JSON.stringify(foreground));
-};
-
-/** A session file in the Managers' folder for cwd, aged two hours, as pi left it. */
-const updateSession = (mac: Mac, cwd: string, name: string): string => {
-	const encoded = `--${cwd.replace(/^\//, "").replaceAll(/[/\\:]/g, "-")}--`;
-	const dir = join(managersFolder(mac), "sessions", encoded);
-	mkdirSync(dir, { recursive: true });
-	const file = join(dir, name);
-	writeFileSync(file, `${JSON.stringify({ type: "session", version: 3, id: name.replace(".jsonl", ""), cwd })}\n`);
-	const then = Date.now() / 1000 - 7200;
-	utimesSync(file, then, then);
-
-	return file;
-};
-
-/** Ages pid 1's launcher pid record to two hours ago, so a Manager on it started before any update the test runs. */
-const ageUpdatePidRecord = (mac: Mac): void => {
-	const dir = join(managersFolder(mac), "pids");
-	mkdirSync(dir, { recursive: true });
-	const file = join(dir, "1");
-	writeFileSync(file, "1\n");
-	const then = Date.now() / 1000 - 7200;
-	utimesSync(file, then, then);
-};
-
-/** Makes the update's herdr stand-in refuse its pane list, as a herdr that cannot be read does. */
-const failHerdrList = (mac: Mac): void => {
-	writeFileSync(join(dirname(mac.home), "herdr-list-fails"), "fail\n");
-};
-
-/** Makes the update's herdr stand-in refuse a start command typed into one pane. */
-const failHerdrStart = (mac: Mac, paneId: string): void => {
-	writeFileSync(join(dirname(mac.home), "herdr-fail-run.txt"), `${paneId}\n`);
-};
 
 /** The Managers' pi folder install made, the one folder every Manager starts from. */
 const managersFolder = (mac: Mac): string => join(factoryRoot(mac), "pm-agent");
@@ -325,138 +230,6 @@ void test("against a local source holding a newer release, factory update instal
 		assert.equal(readFileSync(join(releaseDir(mac), "RELEASE_MARKER"), "utf8"), "release 1.1\n", "the release folder carries the newer tree");
 		assert.equal(existsSync(join(releaseDir(mac), "STALE")), false, "the release folder is replaced whole, so a stale file is gone");
 		assert.doesNotMatch(result.stdout, /pick the change up at their next start/, "the update no longer leaves running Managers to pick the change up at their next start");
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-
-void test("against a local source holding a newer release, factory update installs it and restarts a stale idle Manager on its own conversation, naming the restart", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		const repo = projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-		releaseTree(releases, "1.1", "release 1.1\n");
-		const session = updateSession(mac, repo, "2026-12-20T01-00-00-000Z_pm-session.jsonl");
-		ageUpdatePidRecord(mac);
-		setUpdatePanes(mac, [
-			{ pane_id: "w1:p1", label: "pm-repo", cwd: repo, focused: false, agent: "pi", agent_status: "idle", agent_session: { value: session } },
-		]);
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.deepEqual(JSON.parse(versionRecord(mac)), { version: "1.1", source: releases });
-		assert.match(result.stdout, /factory: updated from 1\.0 to 1\.1/, "the update names the release it installed");
-		assert.doesNotMatch(result.stdout, /pick the change up at their next start/, "the update no longer leaves running Managers to their next start");
-		assert.match(result.stdout, /restarted pm-repo \(pm\) on its own conversation/, "the output names the stale Manager the update restarted");
-		const runs = herdrCalls(mac).filter((call) => call.startsWith("pane run "));
-		assert.equal(runs.length, 2, `the restart is a quit and then a start: ${runs.join("; ")}`);
-		assert.match(runs[0], /^pane run w1:p1 \/quit$/, "the Manager is quit first");
-		assert.ok(runs[1].includes("project-manager/pm"), `the start runs the Project Manager launcher: ${runs[1]}`);
-		assert.ok(runs[1].includes(`--session ${session}`), `the start resumes its own conversation by its full session path: ${runs[1]}`);
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-void test("factory update --extensions restarts a stale idle Manager the same way and no longer tells the person to restart panes by hand", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		const repo = projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-		const session = updateSession(mac, repo, "2026-12-20T01-00-00-000Z_pm-session.jsonl");
-		ageUpdatePidRecord(mac);
-		setUpdatePanes(mac, [
-			{ pane_id: "w1:p1", label: "pm-repo", cwd: repo, focused: false, agent: "pi", agent_status: "idle", agent_session: { value: session } },
-		]);
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(result.stdout, /restarted pm-repo \(pm\) on its own conversation/, "the refresh restarted the stale Manager and names it");
-		assert.doesNotMatch(result.stdout, /restart each Manager pane with pm/, "the refresh no longer tells the person to restart panes by hand");
-		const runs = herdrCalls(mac).filter((call) => call.startsWith("pane run "));
-		assert.equal(runs.length, 2, `the restart is a quit and then a start: ${runs.join("; ")}`);
-		assert.ok(runs[1].includes(`--session ${session}`), `the start resumes its own conversation: ${runs[1]}`);
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-void test("with herdr unreadable, factory update still installs and succeeds and says in one line that no Manager was restarted", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		const repo = projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-		releaseTree(releases, "1.1", "release 1.1\n");
-		const session = updateSession(mac, repo, "2026-12-20T01-00-00-000Z_pm-session.jsonl");
-		ageUpdatePidRecord(mac);
-		setUpdatePanes(mac, [
-			{ pane_id: "w1:p1", label: "pm-repo", cwd: repo, focused: false, agent: "pi", agent_status: "idle", agent_session: { value: session } },
-		]);
-		failHerdrList(mac);
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.deepEqual(JSON.parse(versionRecord(mac)), { version: "1.1", source: releases }, "the update installed despite herdr");
-		const saying = result.stdout.split("\n").filter((line) => line.includes("no Manager was restarted because herdr could not be read"));
-		assert.equal(saying.length, 1, `one line says no Manager was restarted because herdr could not be read: ${result.stdout}`);
-		assert.equal(herdrCalls(mac).filter((call) => call.startsWith("pane run ")).length, 0, "nothing was restarted");
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-void test("with the stale Manager restart helper missing, factory update --extensions still succeeds and names the helper, not herdr, as what could not run", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		installRelease(mac, "1.0", releases);
-		rmSync(join(factoryRoot(mac), "bin", "restart-stale-managers"));
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(result.stdout, /stale Manager restart helper/, `the output names the helper that could not run: ${result.stdout}`);
-		assert.doesNotMatch(result.stdout, /no Manager was restarted because herdr could not be read/, "a missing helper is never blamed on herdr");
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-void test("one pane whose restart fails first is named by factory update, does not fail the update, and does not stop the other restart", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		const repo = projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-		releaseTree(releases, "1.1", "release 1.1\n");
-		const first = updateSession(mac, repo, "2026-12-20T01-00-00-000Z_pm-session.jsonl");
-		const second = updateSession(mac, repo, "2026-12-20T02-00-00-000Z_pm-other-session.jsonl");
-		ageUpdatePidRecord(mac);
-		// The refused pane stands first, so the other Manager restarting after it proves the update goes on past a failure.
-		setUpdatePanes(mac, [
-			{ pane_id: "w1:p2", label: "pm-other", cwd: repo, focused: false, agent: "pi", agent_status: "idle", agent_session: { value: second } },
-			{ pane_id: "w1:p1", label: "pm-repo", cwd: repo, focused: false, agent: "pi", agent_status: "idle", agent_session: { value: first } },
-		]);
-		failHerdrStart(mac, "w1:p2");
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.deepEqual(JSON.parse(versionRecord(mac)), { version: "1.1", source: releases }, "the update installed despite the failed restart");
-		assert.match(result.stdout, /restarted pm-repo \(pm\)/, "the other Manager still restarted");
-		assert.match(result.stdout, /could not restart pm-other/, "the failed pane is named in the output");
 	} finally {
 		cleanUp(mac, releases);
 	}
@@ -556,60 +329,100 @@ void test("an update leaves the Profile, the Chains file, the person's Workflow 
 	}
 });
 
-void test("with a Run running, factory update refuses, names the Run, and changes nothing", () => {
+/** The Runs the stand-in Archon answers with from now on. */
+const setRuns = (mac: Mac, runs: Array<{ id: string; status: string }>): void => writeFileSync(join(dirname(mac.home), "update-runs.json"), JSON.stringify({ runs }));
+
+const until = async (holds: () => boolean, what: string): Promise<void> => {
+	for (let tries = 0; tries < 600; tries += 1) {
+		if (holds()) {return;}
+
+		await pause(50);
+	}
+
+	throw new Error(`never ${what}`);
+};
+
+const upkeep = (mac: Mac): string => spawnSync(factoryCommand(mac), ["upkeep"], { encoding: "utf8", env: mac.env }).stdout;
+
+const queueIsHeld = (mac: Mac): boolean => existsSync(join(factoryRoot(mac), "run-queue.held"));
+
+void test("with Runs going an update takes its turn: it holds new builds back while one builds, waits for the person where one is paused, and then installs", async () => {
 	const mac = makeMac({});
 	const releases = releasesRoot();
 
 	try {
 		projectRepo(mac);
 		installRelease(mac, "1.0", releases);
+		releaseTree(releases, "1.1", "release 1.1\n");
 		const before = versionRecord(mac);
-		const glossary = join(releaseDir(mac), "GLOSSARY.md");
-		const glossaryBefore = readFileSync(glossary, "utf8");
+		const stampBefore = readFileSync(join(factoryRoot(mac), "managers-stamp"), "utf8");
+		writeFileSync(join(releases, "1.1", "project-manager", "em.md"), "# Another way to work\n");
 
-		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "abc123", status: "running" }] }));
-		assert.notEqual(result.status, 0, "a Run in flight refuses");
-		assert.match(`${result.stdout}${result.stderr}`, /abc123/, "the refusal names the Run it waits for");
-		assert.equal(versionRecord(mac), before, "the version record is unchanged");
-		assert.equal(readFileSync(glossary, "utf8"), glossaryBefore, "the release folder is unchanged");
+		const asked = runUpdate(mac, JSON.stringify({ runs: [{ id: "abc123", status: "running" }] }));
+		assert.equal(asked.status, 0, asked.stderr);
+		assert.match(asked.stdout, /release 1\.1 takes its turn when they have ended/);
+		await until(() => queueIsHeld(mac), "held new builds back");
+		assert.equal(versionRecord(mac), before, "nothing changes under a build");
+		assert.match(upkeep(mac), /waiting: update/);
+
+		setRuns(mac, [{ id: "def456", status: "paused" }]);
+		await until(() => !queueIsHeld(mac), "let new builds go while only a question of the person's is in the way");
+		assert.equal(versionRecord(mac), before, "a paused Run will finish on these files");
+
+		setRuns(mac, []);
+		await until(() => versionRecord(mac) !== before, "installed the release");
+		await until(() => !queueIsHeld(mac), "let the queue go");
+		assert.match(upkeep(mac), /update done/);
+		assert.notEqual(readFileSync(join(factoryRoot(mac), "managers-stamp"), "utf8"), stampBefore, "each Manager sees that what it runs on has changed");
 	} finally {
 		cleanUp(mac, releases);
 	}
 });
 
-void test("with a Run paused, factory update refuses, names the Run, and changes nothing", () => {
+void test("an install that changes nothing a Manager loads tells no Manager to restart", () => {
 	const mac = makeMac({});
 	const releases = releasesRoot();
 
 	try {
 		projectRepo(mac);
 		installRelease(mac, "1.0", releases);
-		const before = versionRecord(mac);
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "def456", status: "paused" }] }));
-		assert.notEqual(result.status, 0, "a paused Run refuses");
-		assert.match(`${result.stdout}${result.stderr}`, /def456/, "the refusal names the Run it waits for");
-		assert.equal(versionRecord(mac), before, "the version record is unchanged");
+		const stamp = readFileSync(join(factoryRoot(mac), "managers-stamp"), "utf8");
+		installRelease(mac, "1.1", releases);
+		assert.equal(readFileSync(join(factoryRoot(mac), "managers-stamp"), "utf8"), stamp);
 	} finally {
 		cleanUp(mac, releases);
 	}
 });
 
-void test("with a Run pending, factory update refuses, names the Run, and changes nothing", () => {
-	// A pending Run is about to start on a busy checkout, so an update under
-	// it breaks it exactly as an update under a running Run does.
+void test("the Runs' extensions wait while something builds or Archon cannot say, and the Managers' and both catalogs do not", async () => {
 	const mac = makeMac({});
 	const releases = releasesRoot();
 
 	try {
 		projectRepo(mac);
 		installRelease(mac, "1.0", releases);
-		const before = versionRecord(mac);
 
-		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "ghi789", status: "pending" }] }));
-		assert.notEqual(result.status, 0, "a pending Run refuses");
-		assert.match(`${result.stdout}${result.stderr}`, /ghi789 \(pending\)/, "the refusal names the pending Run it waits for");
-		assert.equal(versionRecord(mac), before, "the version record is unchanged");
+		const refreshed = [
+			{ folder: managersFolder(mac), args: "update --extensions" },
+			{ folder: managersFolder(mac), args: "update --models" },
+			{ folder: runsFolder(mac), args: "update --models" },
+		];
+
+		for (const [runs, why] of [[JSON.stringify({ runs: [{ id: "abc123", status: "running" }] }), /Runs are building/], ["this is not JSON", /Archon could not be read/]] as const) {
+			const result = runUpdate(mac, runs, ["update", "--extensions"]);
+			assert.equal(result.status, 0, result.stderr);
+			assert.match(result.stdout, why);
+			assert.deepEqual(piCalls(mac), refreshed);
+
+			setRuns(mac, []);
+			await until(() => piCalls(mac).some(({ folder, args }) => folder === runsFolder(mac) && args === "update --extensions"), "refreshed the Runs' extensions in their turn");
+			await until(() => /extensions done/.test(upkeep(mac)) && !/running|waiting/.test(upkeep(mac)), "ended the turn");
+		}
+
+		assertDecoyPiNeverRan(mac);
+
+		const paused = runUpdate(mac, JSON.stringify({ runs: [{ id: "def456", status: "paused" }] }), ["update", "--extensions"]);
+		assert.match(paused.stdout, patternFor(`Runs' extensions (${runsFolder(mac)})`), "a Run that waits for the person builds nothing");
 	} finally {
 		cleanUp(mac, releases);
 	}
@@ -652,26 +465,6 @@ void test("on a Mac with no registered project, factory update rules out Runs in
 		assert.match(result.stdout, /already at the newest release/, "it rules out Runs in flight and reaches the newest-release check");
 		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
 		assert.equal(versionRecord(mac), before, "it changes nothing");
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-void test("on a Mac with no registered project, a Run in flight still refuses factory update, naming the Run", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		installRelease(mac, "1.0", releases);
-		// No project is registered either, as in the test above: the projects file is emptied.
-		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
-		const before = versionRecord(mac);
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "unregistered1", status: "running" }] }));
-		assert.notEqual(result.status, 0, "a Run in flight refuses even with no project registered");
-		assert.match(`${result.stdout}${result.stderr}`, /unregistered1 \(running\)/, "the refusal names the Run it waits for");
-		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
-		assert.equal(versionRecord(mac), before, "the version record is unchanged");
 	} finally {
 		cleanUp(mac, releases);
 	}
@@ -723,34 +516,6 @@ void test("factory update --extensions refreshes the Managers' folder and, with 
 		assertDecoyPiNeverRan(mac);
 		assert.doesNotMatch(result.stdout, /restart each Manager pane with pm/, "the refresh no longer tells the person to restart each Manager pane by hand");
 		assert.equal(versionRecord(mac), before, "an extensions refresh installs no release");
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-void test("with a Run in flight, factory update --extensions refreshes the Managers, leaves the Runs' extensions alone saying so, and still refreshes the model catalogs", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "abc123", status: "running" }] }), ["update", "--extensions"]);
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		assert.deepEqual(
-			piCalls(mac),
-			[
-				{ folder: managersFolder(mac), args: "update --extensions" },
-				{ folder: managersFolder(mac), args: "update --models" },
-				{ folder: runsFolder(mac), args: "update --models" },
-			],
-			"the Managers' folder is refreshed, the Runs' extensions are never touched while a Run is in flight, and both model catalogs still refresh because that rewrite interrupts no session",
-		);
-		assertDecoyPiNeverRan(mac);
-		assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
-		assert.match(result.stdout, /abc123/, "the output names the Run in flight");
 	} finally {
 		cleanUp(mac, releases);
 	}
@@ -853,86 +618,6 @@ void test("factory update --extensions with extra arguments is refused before an
 	}
 });
 
-void test("with a paused Run, factory update --extensions leaves the Runs' extensions alone and still refreshes the model catalogs", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "def456", status: "paused" }] }), ["update", "--extensions"]);
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		assert.deepEqual(
-			piCalls(mac),
-			[
-				{ folder: managersFolder(mac), args: "update --extensions" },
-				{ folder: managersFolder(mac), args: "update --models" },
-				{ folder: runsFolder(mac), args: "update --models" },
-			],
-			"a Run waiting at a Human gate resumes onto the same helpers, so its extensions are left alone while its model catalog still refreshes",
-		);
-		assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
-		assert.match(result.stdout, /def456/, "the output names the paused Run in flight");
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-void test("with a pending Run, factory update --extensions leaves the Runs' extensions alone and still refreshes the model catalogs", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-
-		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "ghi789", status: "pending" }] }), ["update", "--extensions"]);
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		assert.deepEqual(
-			piCalls(mac),
-			[
-				{ folder: managersFolder(mac), args: "update --extensions" },
-				{ folder: managersFolder(mac), args: "update --models" },
-				{ folder: runsFolder(mac), args: "update --models" },
-			],
-			"a pending Run is about to start, so refreshing its helpers under it is never safe, while its model catalog still refreshes",
-		);
-		assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
-		assert.match(result.stdout, /ghi789 \(pending\)/, "the output names the pending Run it waited for");
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-void test("when Archon cannot be read, factory update --extensions leaves the Runs' extensions alone and still refreshes the model catalogs", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		projectRepo(mac);
-		installRelease(mac, "1.0", releases);
-
-		const result = runUpdate(mac, "this is not JSON", ["update", "--extensions"]);
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		assert.deepEqual(
-			piCalls(mac),
-			[
-				{ folder: managersFolder(mac), args: "update --extensions" },
-				{ folder: managersFolder(mac), args: "update --models" },
-				{ folder: runsFolder(mac), args: "update --models" },
-			],
-			"a check that cannot see the state treats a Run as in flight for extensions, while the model catalogs still refresh",
-		);
-		assert.match(result.stdout, /Runs' extensions: skipped, because Archon could not be read/, "the output says Archon could not be read");
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
 void test("on a Mac with no registered project, factory update --extensions still reads Archon's Runs and refreshes the Runs' folder", () => {
 	const mac = makeMac({});
 	const releases = releasesRoot();
@@ -959,43 +644,6 @@ void test("on a Mac with no registered project, factory update --extensions stil
 			],
 			"with no project registered and no Run in flight, both folders' extensions and model catalogs are refreshed",
 		);
-		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
-	} finally {
-		cleanUp(mac, releases);
-	}
-});
-
-void test("on a Mac with no registered project, a Run in flight still holds factory update --extensions back from the Runs' folder, naming the Run", () => {
-	const mac = makeMac({});
-	const releases = releasesRoot();
-
-	try {
-		installRelease(mac, "1.0", releases);
-		// No project is registered either, as in the test above: the projects file is emptied.
-		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
-		const outside = join(dirname(mac.home), "outside");
-		mkdirSync(outside, { recursive: true });
-
-		const result = runUpdate(
-			mac,
-			JSON.stringify({ runs: [{ id: "unregistered1", status: "running" }] }),
-			["update", "--extensions"],
-			outside,
-		);
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		assert.deepEqual(
-			piCalls(mac),
-			[
-				{ folder: managersFolder(mac), args: "update --extensions" },
-				{ folder: managersFolder(mac), args: "update --models" },
-				{ folder: runsFolder(mac), args: "update --models" },
-			],
-			"the fallback folder reads Archon's Runs, so a Run in flight holds the Runs' extensions back while its model catalog still refreshes",
-		);
-		assert.match(result.stdout, /Runs' extensions: skipped, because a Run is still in flight/, "the output says a Run is still in flight");
-		assert.match(result.stdout, /unregistered1/, "the output names the Run in flight");
 		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
 	} finally {
 		cleanUp(mac, releases);
@@ -1076,6 +724,102 @@ void test("a wrong argument to factory update prints usage: factory update [--ex
 		assert.notEqual(result.status, 0, "a wrong argument refuses");
 		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory command's own usage line");
 		assert.deepEqual(piCalls(mac), [], "nothing is refreshed on a wrong argument");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update names a role the new release adds with no model as its last output, and still succeeds", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		releaseTree(releases, "1.1", "release 1.1\n");
+
+		// The new release adds a role only its own helper knows: every role this
+		// release knows has a model in the Mac's Chains file, the new one has none,
+		// so only the installed copy of the helper can name it.
+		const newRolesFile = join(releases, "1.1", "bin", "archon-roles");
+		const knownRoles = allFactoryRoles.join(" ");
+		const newRoles = readFileSync(newRolesFile, "utf8");
+		assert.ok(newRoles.includes(`all_roles="${knownRoles}"`), "the new release's helper starts from the roles this release knows");
+		writeFileSync(newRolesFile, newRoles.replace(`all_roles="${knownRoles}"`, `all_roles="${knownRoles} newrole"`));
+		writeMacChains(mac, []);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(JSON.parse(versionRecord(mac)), { version: "1.1", source: releases }, "the update installed the new release");
+		const last = lastPrintedLine(result.stdout);
+		assert.ok(last.includes("newrole"), `the last output names the role only the new release's helper knows: ${result.stdout}`);
+		assert.ok(last.includes(setupModelsCommand), "the last output gives the command that sets the missing role");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions names each role with no model as its last output, and still succeeds", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		writeMacChains(mac, ["demo", "scout"]);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const last = lastPrintedLine(result.stdout);
+		assert.ok(last.includes("demo"), `the last output names the demo role: ${result.stdout}`);
+		assert.ok(last.includes("scout"), "the last output names the scout role");
+		assert.ok(last.includes(setupModelsCommand), "the last output gives the command that sets the missing roles");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions with every role set prints nothing about roles", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		writeMacChains(mac, []);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.doesNotMatch(result.stdout, /model roles|roles have no model|could not be checked/, `no line about model roles at all, the could-not-be-checked line included: ${result.stdout}`);
+		assert.ok(!result.stdout.includes(setupModelsCommand), "no line gives the command that sets the model roles");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("when the missing-roles check cannot run, factory update still succeeds and says so in one line", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		releaseTree(releases, "1.1", "release 1.1\n");
+		// The new release installs no copy of the check, so the check cannot run
+		// against the release the update just installed.
+		rmSync(join(releases, "1.1", "bin", "missing-model-roles"));
+		writeMacChains(mac, []);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(JSON.parse(versionRecord(mac)), { version: "1.1", source: releases }, "the update installed despite the check that cannot run");
+		const saying = result.stdout.split("\n").filter((line) => line.includes("could not be checked"));
+		assert.equal(saying.length, 1, `one line says the missing model roles could not be checked: ${result.stdout}`);
+		assert.equal(lastPrintedLine(result.stdout), saying[0], "that line is the last thing the update prints");
 	} finally {
 		cleanUp(mac, releases);
 	}

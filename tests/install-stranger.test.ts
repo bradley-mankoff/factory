@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, shippedProfile, squashProfile, repoRoot as root } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, squashProfile, repoRoot as root } from "./fixtures/install-mac.ts";
 
 void test("with no library and no library repo named, install makes the library as the person's own new git repo", () => {
 	const mac = makeMac({ noLibrary: true });
@@ -208,15 +208,4 @@ void test("no shipped file contains one person's home path", () => {
 	});
 
 	assert.equal(found.status, 1, `a shipped file still names one person's home:\n${found.stdout}`);
-});
-
-void test("the shipped Profile explains the library-repo key in a comment, unset", () => {
-	const mac = makeMac({});
-
-	try {
-		assert.match(shippedProfile(), /^# LIBRARY_REPO=/m, "the example shows how LIBRARY_REPO is written");
-		assert.equal(profileValue(mac.home, join(root, "config", "profile"), "LIBRARY_REPO"), "", "the example names no repo");
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
 });

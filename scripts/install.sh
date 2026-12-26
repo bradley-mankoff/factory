@@ -20,21 +20,7 @@
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
 # that start the herdr server and the board at login, refresh both pi folders' model
-# catalogs hourly (fac-as77.52) and run the watchdog every 2 minutes, which
-# restarts a Manager whose pi has exited with work it can act on, nudges an
-# idle Manager with a Notice that has waited, restarts a Manager whose turns
-# all failed with work it can act on or a Notice that has waited, cancels a
-# dialog no Ask shows the person, restarts a Manager marked working whose
-# session stood still 35 minutes, hands a fault no rule names — a Manager
-# pane in a state no rule names or a Run in a state no rule names — to one
-# short-lived triage agent on the watchdog Chain, the pass's only model call, which
-# sends exactly one Notice to whoever owns it, leaves alone, logged, a
-# project below this Mac's priority floor or paused or retired, and reports a
-# fault kind it has fixed three times in 24 hours — or one needing a Factory
-# machinery change at its first instance — once to the Factory's Project
-# Manager until the Bead filed for it closes (fac-as77.104.1, fac-as77.104.2,
-# fac-as77.104.4, fac-as77.104.3, fac-as77.104.5, fac-as77.104.7,
-# fac-as77.104.8), and
+# catalogs hourly (fac-as77.52) and run bin/watchdog every 2 minutes.
 # `archon-web` writes the launchd job that starts Archon's web page at login, and
 # `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
@@ -108,22 +94,15 @@ profile=$config/profile
 archon_version=0.19.0
 build_pi_version=1.9.0
 manager_pi_version=1.11.0
-# One bridge for both Factory pi folders and the Managers' settings: the Factory's fork of
-# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.4-factory.2,
-# which is upstream 0.13.4 plus five commits: one making bundledClaudeExecutable() find the
-# Claude Agent SDK by walking up from its own folder, one putting the original maintainer's
-# name at the top of the fork README, one giving a bash call that names no timeout 1800
-# seconds under a Claude model instead of Claude Code's 120 (fac-as77.100.2), one correcting
-# the fork README's bash-timeout sentence to 1800 seconds, and one adding the bridge's two
-# GATED_MODELS 5.6 clones, Opus 5.6 cloned from Opus 5.5 and Sonnet 5.6 from Sonnet 5.5, so
-# Run agents on the build set's pi 1.9.0 list both beside the Managers' pi 1.11.0, whose
-# catalog lists them itself. The fork exists because Archon 0.19.0 runs Run nodes inside
-# its compiled program, where the stock lookup by bare name fails and every Claude call
-# falls to the next model. Drop the fork for upstream when upstream fixes it
-# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.4 needs pi
-# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.9.0 and the
-# Managers' 1.11.0.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.2
+# One Claude bridge for both Factory pi folders: the Factory's fork of pi-claude-bridge, upstream
+# 0.13.4 with what Runs and Managers need of it. It finds the Claude Agent SDK from its own folder,
+# because Archon runs Run nodes inside its compiled program, where the stock lookup by bare name
+# fails and every Claude call falls to the next model. It lists Opus 5.6 and Sonnet 5.6, which the
+# build set's pi does not. It gives a bash call that names no timeout 1800 seconds, not Claude Code's
+# 120 (fac-as77.100.2). And it keeps Claude's prompt cache when a section of the prompt changes
+# mid-conversation, so the conversation is not paid for again. Drop the fork once upstream has these
+# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). It runs under the pi of both sets.
+bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3
 # The Gemini bridge a Manager Chain's antigravity/ entries need (fac-as77.98):
 # @estebanforge/pi-antigravity-bridge, which reaches the person's Google AI plan
 # through Google's own agy program. It goes into the Managers' pi folder only:
@@ -174,12 +153,7 @@ hub_port=8794
 # the hour instead of never. Loading the job refreshes at once as well (RunAtLoad).
 models_refresh_interval=3600
 
-# How often the launchd job factory.watchdog runs bin/watchdog after it runs at load, in
-# seconds (fac-as77.104.1): every 2 minutes, the Human's choice for the watchdog in Epic
-# fac-as77.104, so a Manager whose pi has exited is set going again within minutes while
-# each pass stays a short script, with no model call except when it hands a fault no
-# rule names to the triage agent. Loading the job runs it at once as
-# well (RunAtLoad).
+# How often the launchd job factory.watchdog runs bin/watchdog, in seconds.
 watchdog_interval=120
 
 # How often the login job factory.tmp-sweep runs bin/tmp-sweep after it runs at load, in
@@ -274,18 +248,16 @@ ship_profile() {
 # settings.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
-	# Clear the old key before reading, so only the Profile itself can trigger the notice
-	# below, never a shell that still carries it from an earlier Manager (fac-as77.1.6).
-	# CLAUDE is cleared the same way, so only the Profile, never the calling shell, says
-	# whether this Mac chose Claude.
-	unset WORKSPACE CLAUDE
+	# Cleared first, so only the Profile, never the calling shell, says whether this Mac chose Claude.
+	unset CLAUDE
 	# shellcheck source=/dev/null
 	. "$profile"
-	# The Mac-wide workspace setting is gone (fac-as77.1.6): every Mac runs one Project
-	# Manager per project, so a Profile that still names the old key is ignored, said once
-	# here however often this read runs.
-	[ -z "${WORKSPACE+x}" ] || [ -n "${WORKSPACE_NOTED-}" ] || { echo "note: WORKSPACE in $profile is no longer read and is ignored."; WORKSPACE_NOTED=1; }
-	unset WORKSPACE
+	# The folders install cannot run without take the settings list's defaults when the
+	# Profile names none — returning one to its default removes its line, and install
+	# runs under set -u (fac-as77.145.1).
+	ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
+	LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
+	CHAINS=${CHAINS:-$HOME/.config/factory/chains.json}
 	# bin/archon-roles reads Archon's home from the environment.
 	export ARCHON_HOME
 }
@@ -511,129 +483,6 @@ open(path, "a").write("\n")
 EOF
 }
 
-# Whether the Managers' folder is in use by a running Manager (fac-as77.68.1): 0 when
-# a pid record in $1, the Managers' folder's pids/ folder, names a live pid; 1 when
-# none does; and 2 when install cannot tell from the records, so the caller keeps
-# the bundled copy rather than guess.
-# Every Manager launcher (project-manager/start for a Project Manager and an Epic
-# Manager, project-manager/gm for the GM) writes its record just before exec'ing pi,
-# and exec keeps the pid, so a live record is a running Manager. Real pi sets its
-# process title to "pi", hiding its environment from ps, so the process list cannot
-# say this; the records can. Records whose pid is gone are deleted here, for the next
-# reader. No records folder at all cannot tell: a Manager started before launchers
-# wrote records looks exactly like none running, so the copy stays until a Manager
-# start with records has happened and stopped. A quick script, no model call.
-manager_running() {
-	python3 - "$1" <<'EOF'
-import os, sys
-pids_folder = sys.argv[1]
-try:
-    names = os.listdir(pids_folder)
-except OSError:
-    sys.exit(2)
-live = cannot_tell = False
-for name in sorted(names):
-    try:
-        pid = int(name)
-    except ValueError:
-        cannot_tell = True
-        continue
-    if pid <= 0:
-        cannot_tell = True
-        continue
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        try:
-            os.unlink(os.path.join(pids_folder, name))
-        except OSError:
-            cannot_tell = True
-        continue
-    except PermissionError:
-        live = True
-        continue
-    except OverflowError:
-        cannot_tell = True
-        continue
-    except OSError:
-        cannot_tell = True
-        continue
-    live = True
-if live:
-    sys.exit(0)
-if cannot_tell:
-    sys.exit(2)
-sys.exit(1)
-EOF
-}
-
-# The Runs still in flight, one `id (status)` a line, or nothing when none is, and a
-# nonzero exit when Archon cannot be read: the same check bin/factory makes
-# before refreshing the Runs' folder, mirrored here because install.sh stands
-# alone. A preset archon_bin naming an executable program wins, because
-# install_manager_archon_skill has already found the pinned Archon by the time
-# the Runs' folder is asked about, and that program is the one whose runs list
-# this Mac reads. `workflow runs --all` lists
-# across all projects, whatever folder it runs in; Archon still needs a git repo to
-# run from, so outside any repo it runs from the first project that is one, and a Mac
-# with no registered project gets a throwaway empty repository instead.
-runs_in_flight() {
-	if [ -n "${archon_bin:-}" ] && [ -x "$archon_bin" ]; then
-		:
-	elif command -v archon >/dev/null 2>&1; then archon_bin=archon;
-	elif [ -x "$HOME/.local/bin/archon" ]; then archon_bin="$HOME/.local/bin/archon";
-	else return 1; fi
-	archon_cwd=$PWD
-	archon_tmp=
-	if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
-		archon_cwd=
-		if [ -f "$HOME/.config/factory/projects" ]; then
-			while IFS= read -r project; do
-				if [ -n "$project" ] && git -C "$project" rev-parse --show-toplevel >/dev/null 2>&1; then archon_cwd=$project; break; fi
-			done < "$HOME/.config/factory/projects"
-		fi
-		if [ -z "$archon_cwd" ]; then
-			archon_tmp=$(mktemp -d "${TMPDIR:-/tmp}/factory-runs.XXXXXX") || return 1
-			git init -q "$archon_tmp" >/dev/null 2>&1 || { rm -rf "$archon_tmp"; return 1; }
-			archon_cwd=$archon_tmp
-		fi
-	fi
-	(cd "$archon_cwd" && "$archon_bin" workflow runs --all --json 2>/dev/null) | python3 -c '
-import json, sys
-try:
-    runs = json.load(sys.stdin).get("runs", [])
-except Exception:
-    sys.exit(1)
-if not isinstance(runs, list):
-    sys.exit(1)
-for r in runs:
-    if isinstance(r, dict) and r.get("status") in ("running", "paused", "pending"):
-        print(str(r.get("id", "?")) + " (" + str(r.get("status", "?")) + ")")
-'
-	runs_status=$?
-	[ -z "$archon_tmp" ] || rm -rf "$archon_tmp"
-	return $runs_status
-}
-
-# Whether a Factory pi folder ($1) is in use by a running session, each folder told
-# its own way (fac-as77.68.1): 0 when one is, 1 when none is, and 2 when install
-# cannot tell, so the caller keeps the bundled copy rather than guess. The Managers'
-# folder is told by its pid records (manager_running above); the Runs' folder is in
-# use while any Run is in flight (runs_in_flight above), because a Run's pi sessions
-# run from that folder and Archon's runs list is the one record of them. A folder
-# that is neither is never asked about by install_bridge, and answers 2 here so a
-# future caller keeps the copy too. A quick script, no model call.
-folder_in_use() {
-	if [ "$1" = "$pm_dir" ]; then
-		manager_running "$1/pids"
-	elif [ "$1" = "$pi_dir" ]; then
-		in_flight=$(runs_in_flight) || return 2
-		if [ -z "$in_flight" ]; then return 1; else return 0; fi
-	else
-		return 2
-	fi
-}
-
 # The bridge is installed without its optional bundled copy (fac-as77.19.2): pi installs a
 # git package's dependencies by running its npmCommand setting (plain npm by default) as
 # `npm install --omit=dev ...` in the package's folder, and an --omit on that command
@@ -641,10 +490,8 @@ folder_in_use() {
 # optional platform package that carries the bundled Claude Code (about 321 MB). The
 # setting above therefore adds --omit=optional to the command line for this one install
 # (repeated --omit flags add up, leaving pi's own --omit=dev in place) and is restored
-# afterwards, so no later install in the folder inherits it. Any bundled copy an earlier
-# install already put in the folder is removed as well when no session is running there
-# (fac-as77.68.1, below), so the folder's bridge runs the Mac's one Claude Code through
-# the path its settings name. The caller installs the
+# afterwards, so no later install in the folder inherits it. The folder's bridge then runs the
+# Mac's one Claude Code through the path its settings name. The caller installs the
 # bridge only with a Claude Code found (after Anthropic's installer when the Mac had
 # none, fac-as77.19.3), so a folder never loads a bridge with no program behind it.
 install_bridge() {
@@ -657,25 +504,6 @@ install_bridge() {
 		[ -n "$bridge_installed" ] || return 1
 	fi
 	rm -rf "$folder/npm/node_modules/pi-claude-bridge"
-	# An earlier install's bundled copy comes out only when no session is running in this
-	# folder (fac-as77.68.1): a session read the copy's path when it started and would
-	# keep calling a program that was gone, which is how the 0.11.0 update broke every
-	# running Manager at once. Kept, it is named in one line here and a later install
-	# removes it once no session uses the folder; sessions started after this install
-	# read the new bridge settings and use this Mac's own Claude Code instead. When
-	# folder_in_use cannot tell (2), the copy stays too.
-	bundled_copy_present=
-	for platform_package in "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*; do
-		if [ -e "$platform_package" ]; then bundled_copy_present=1; fi
-	done
-	[ -n "$bundled_copy_present" ] || return 0
-	in_use_status=0
-	folder_in_use "$folder" || in_use_status=$?
-	if [ "$in_use_status" -eq 1 ]; then
-		rm -rf "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
-	else
-		echo "Kept the Claude bridge's bundled Claude Code copy in $folder because a session may be running there; a later install removes it once no session uses the folder."
-	fi
 }
 
 # The Managers' folder's Gemini bridge settings ($1/antigravity-bridge/config.json),
@@ -851,6 +679,26 @@ if new != original:
 EOF
 }
 
+# link_factory_extensions <pi folder> <name>...: links the Factory's own pi extensions into one pi
+# folder and takes away every other link there to a file of project-manager/, so an extension that
+# was renamed or dropped leaves none behind.
+link_factory_extensions() {
+	agent_dir=$1
+	shift
+	mkdir -p "$agent_dir/extensions"
+	for link in "$agent_dir/extensions"/*.ts; do
+		if [ -L "$link" ]; then
+			case "$(readlink "$link")" in "$factory/project-manager/"*) rm -f "$link" ;; esac
+		fi
+	done
+	for extension in "$@"; do
+		rm -f "$agent_dir/extensions/$extension.ts"
+		ln -s "$factory/project-manager/$extension.ts" "$agent_dir/extensions/$extension.ts"
+	done
+	# Copies an older install made of the same files.
+	rm -f "$agent_dir/extensions/activity.ts"
+}
+
 # The extension files a Profile names for one pi folder's extensions/, as a Mac's Chains may
 # need a registration this public repo must not hold (fac-pbg). $1 is the pi folder, $2 the
 # Profile's list and $3 the key it came from, which the note for a missing path names. Each
@@ -894,7 +742,7 @@ link_profile_extensions() {
 sync_release() {
 	mkdir -p "$release_dir"
 	if [ "$(cd "$src" && pwd -P)" = "$(cd "$release_dir" && pwd -P)" ]; then return 0; fi
-	rsync -a --delete --exclude .git --exclude .beads --exclude .archon --exclude node_modules "$src/" "$release_dir/"
+	rsync -a --delete --exclude .git --exclude .beads --exclude .archon --exclude node_modules --exclude .code-review-graph --exclude __pycache__ "$src/" "$release_dir/"
 	src=$release_dir
 }
 
@@ -971,17 +819,12 @@ ensure_commands_on_login_path() {
 # person's own. Install therefore links ~/.local/bin/gm only when no other gm is on the
 # PATH and no file already sits at that link; otherwise it links nothing there and prints
 # one line naming the other gm and giving the full path that starts the GM. A link an
-# earlier install made for the GM is replaced as usual. The link this command had before
-# the rename is removed when it points into the Factory; a person's own link there stays.
+# earlier install made for the GM is replaced as usual.
 link_gm() {
 	addon_on commands || return 0
 	gm_link=$HOME/.local/bin/gm
 	gm_target=$factory/project-manager/gm
 	mkdir -p "$(dirname "$gm_link")"
-	old_foreman_link=$HOME/.local/bin/foreman
-	if [ -L "$old_foreman_link" ]; then
-		case "$(readlink "$old_foreman_link")" in "$factory"/*) rm -f "$old_foreman_link" ;; esac
-	fi
 	other_gm=
 	if [ -L "$gm_link" ] && [ "$(readlink "$gm_link")" = "$gm_target" ]; then
 		# A link an earlier install made for the GM: replaced as usual below.
@@ -1001,17 +844,6 @@ link_gm() {
 
 install_factory() {
 	capture_version
-	# Install builds the Factory map below only from a clone of the Factory's repo. This
-	# is read before the release sync moves src into the installed tree, which keeps no
-	# git folder. The map is the maintainer's tool for keeping the Factory's own paths
-	# straight, so an install from an unpacked release never names them (fac-y6zb.9).
-	# The clone's own path is kept (fac-mre8.22): the map step below renders from it,
-	# because scripts/size counts the clone's git tree and the release copy has no git
-	# folder to count. Copying .git into the release tree was passed over: a release
-	# never ships it, and the copy would become a second checkout. Every other step
-	# after the sync still reads the release copy in $src, and an empty clone_src says
-	# install ran from no clone.
-	if [ -e "$src/.git" ]; then clone_src=$src; else clone_src=; fi
 	sync_release
 	ship_profile
 	read_profile
@@ -1091,119 +923,13 @@ export ARCHON_HOME="\${ARCHON_HOME:-$ARCHON_HOME}"
 export LIBRARY="\${LIBRARY:-$LIBRARY}"
 export DEFAULT_AI_ASSISTANT="\${DEFAULT_AI_ASSISTANT:-pi}"
 export ARCHON_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 PI_SKIP_VERSION_CHECK=1
-# An EM's shell also exports FACTORY_EM_EPIC with its Epic, and an EM starts Runs only for
-# its own Epic's Beads (fac-as77.9.1). So when the Run's message ends in a Bead id -- the
-# "<pane> · <bead id>" form every build and task Run uses, fresh or adopting -- this wrapper
-# asks bd whether that Bead is the Epic or sits under it at any depth, walking parents with
-# \`bd show --json\`, and refuses before Archon starts anything otherwise. A message whose
-# last field is not a Bead id (a factory-research question) passes as today, and outside an
-# EM's shell nothing changes. A bd that cannot answer refuses, saying so, rather than guess.
-if [ -n "\${FACTORY_EM_EPIC:-}" ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" = run ]; then
-	em_named_bead=
-	for arg in "\$@"; do
-		case \$arg in
-		*" · "*)
-			em_message_tail=\${arg##* · }
-			case \$em_message_tail in
-			*[!a-zA-Z0-9.-]* | -* | .* | *- | *.) ;;
-			*-*) em_named_bead=\$em_message_tail ;;
-			esac
-			;;
-		esac
-	done
-	if [ -n "\$em_named_bead" ]; then
-		em_current_bead=\$em_named_bead
-		em_found_epic=
-		em_could_not_answer=
-		em_parent_steps=0
-		while [ -n "\$em_current_bead" ]; do
-			if [ "\$em_current_bead" = "\$FACTORY_EM_EPIC" ]; then em_found_epic=1; break; fi
-			em_parent_steps=\$((em_parent_steps + 1))
-			if [ "\$em_parent_steps" -gt 100 ]; then em_could_not_answer=1; break; fi
-			em_bead_json=\$(bd show "\$em_current_bead" --json 2>/dev/null) || { em_could_not_answer=1; break; }
-			em_parent_bead=\$(printf '%s' "\$em_bead_json" | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    bead = data[0] if isinstance(data, list) and data else data
-    parent = bead.get("parent", "") if isinstance(bead, dict) else ""
-except Exception:
-    sys.exit(1)
-print(parent or "")
-') || { em_could_not_answer=1; break; }
-			em_current_bead=\$em_parent_bead
-		done
-		if [ -n "\$em_could_not_answer" ]; then
-			echo "archon: bd could not answer whether Bead \$em_named_bead is under Epic \$FACTORY_EM_EPIC, so this Run is refused rather than guessed." >&2
-			exit 1
-		fi
-		if [ -z "\$em_found_epic" ]; then
-			echo "archon: Bead \$em_named_bead is outside Epic \$FACTORY_EM_EPIC, so this Run is refused; the Project Manager plans other work." >&2
-			exit 1
-		fi
-	fi
-fi
-# An EM's shell exports FACTORY_PM_BRANCH with its Epic's branch, and every Run that shell
-# starts must start from and land on that branch, but Archon cuts a fresh Run from the
-# project's default branch unless --base says otherwise, and refuses --base on an adopting
-# Run (fac-02k). So a fresh Run gets --base with FACTORY_PM_BRANCH alone; an adopting Run, a
-# lane or base the caller chose, and every other shell pass through unchanged.
-if [ -n "\${FACTORY_PM_BRANCH:-}" ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" = run ] && [ "\$#" -ge 3 ]; then
-	chosen=
-	for arg in "\$@"; do
-		case \$arg in
-		--base | --base=* | --adopt | --adopt=* | --resume | --branch | --branch=* | -b | -b=* | --from | --from=* | --from-branch | --from-branch=* | --no-worktree | --folder | --container) chosen=1 ;;
-		esac
-	done
-	if [ -z "\$chosen" ]; then
-		branch=\$FACTORY_PM_BRANCH
-		name=\$3
-		shift 3
-		set -- workflow run "\$name" --base "\$branch" "\$@"
-	fi
-fi
-# The Mac builds at most the Profile's MAX_RUNS Runs at once (fac-as77.105.1, four when it
-# names none): every fresh or adopting start and every resume goes through bin/run-slots,
-# which leaves a background holder holding one slot lock, starts the Run under Archon's
-# own detached owner so \`archon workflow cancel\` can stop it, and waits on it in the
-# foreground for the Run's whole life. Once Archon accepted the Run, the holder ignores
-# SIGTERM, SIGINT and SIGHUP, so a logout or restart never cancels a Run that could have
-# been resumed: the Run's process dies with the session and the SIGKILL that follows
-# frees the slot then. \`archon workflow cancel\` is the way to stop a Run; a SIGKILL
-# cannot be caught, so its slot frees at once and its Run keeps building uncounted. A
-# call is accepted only on Archon's own output (a
-# start's transcript or Run id line naming its Run id, or a detached resume's acceptance
-# line); the call returns after its holder reports that Archon accepted it, refused it,
-# or its place in the queue, saying started with the Run's id only when accepted, queued
-# with its place otherwise, and refusing with Archon's error and a nonzero exit; a queued
-# line names which starts hold the slots and where the holder's log is. A queued holder
-# starts the Run by itself when a slot frees, through the same Archon call below, and
-# leaves the starting pane a line naming the Run id once it does. The holder removes its
-# log once Archon accepted the call, even when the Run later fails, and keeps it only when Archon
-# refused it; a refusal of a start already reported queued leaves a Notice in the
-# starting pane naming the refusal and that log (an accepted call sends nothing else
-# from the holder). A Run paused at a Human gate holds no slot, and its resume takes one
-# like any start; a gate answer (approve/reject, with which factory answer resumes a
-# gated Run) goes straight to Archon and takes no slot, so an answer is never queued. A
-# dry run starts nothing and a registration Run takes moments beside a held checkout, so
-# neither waits; when the helper is not there, the call passes through as it did before
-# the cap.
-if [ "\${1:-}" = workflow ] && [ "\${2:-}" = resume ] && [ "\$#" -ge 3 ]; then
-	if [ -x "$factory/bin/run-slots" ]; then
-		exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"
-	fi
-fi
-if [ "\${1:-}" = workflow ] && [ "\${2:-}" = run ] && [ "\$#" -ge 3 ] && [ "\$3" != factory-register ]; then
-	dry_run=
-	for arg in "\$@"; do
-		case \$arg in
-		--dry-run | --dry-run=*) dry_run=1 ;;
-		esac
-	done
-	if [ -z "\$dry_run" ] && [ -x "$factory/bin/run-slots" ]; then
-		exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"
-	fi
-fi
+# Starting or resuming a Run goes through the Factory's queue, which holds the rules for it
+# (bin/run-slots, factory_core/starting.py). Everything else is Archon's own.
+case "\${1:-} \${2:-}" in
+"workflow run" | "workflow resume")
+	if [ -x "$factory/bin/run-slots" ]; then exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"; fi
+	;;
+esac
 exec "$ARCHON_HOME/bin/archon" "\$@"
 WRAPPER
 	chmod +x "$archon_wrapper"
@@ -1222,17 +948,22 @@ WRAPPER
 	# linked only where no other gm already answers to that name (link_gm, fac-mre8.14).
 	link_gm
 	# The helpers, for project-manager/start, the Workflows and the board's login job.
-	rsync -a --delete "$src/bin/" "$factory/bin/"
+	rsync -a --delete --exclude __pycache__ "$src/bin/" "$factory/bin/"
 	# The per-project step, install.sh <repo> <check>, which `factory new` runs for a project it
 	# makes: the repo is not on this Mac's installed path, so the copy here runs the same code
 	# as the repo's own (fac-amz.4).
 	mkdir -p "$factory/scripts"
 	cp "$src/scripts/install.sh" "$factory/scripts/install.sh"
-	# factory: the one command that puts an Ask and lists the Mac's Asks, which screens and
-	# Project Managers call (fac-3mz.1), and its sessions verb, the read-only timeline over
-	# the session activity store (fac-0r6.5).
-	if addon_on commands; then ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"; fi
-	if addon_on commands; then ln -sfn "$factory/bin/activity" "$HOME/.local/bin/activity"; fi
+	# factory: the one command every screen, person and Manager asks the Factory through.
+	if addon_on commands; then
+		ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"
+		# A command this release renamed or dropped has left a link into it that now leads nowhere.
+		for link in "$HOME/.local/bin"/*; do
+			if [ -L "$link" ] && [ ! -e "$link" ]; then
+				case "$(readlink "$link")" in "$factory"/*) rm -f "$link" ;; esac
+			fi
+		done
+	fi
 	# The login shell's PATH, so a new terminal finds the commands above (fac-y6zb.10).
 	ensure_commands_on_login_path
 	# The node prompts that bin/node-prompts reads into every build Workflow.
@@ -1245,10 +976,10 @@ WRAPPER
 	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills" "$pm_dir/chains"
 	# The Chains link, so a Manager starts on its Chain (fac-qpv.1.4): pi-chains reads
 	# <agent dir>/chains.json, with PI_CHAINS_FILE naming the pane's own file when one
-	# exists. A real file is a scoped edit (fac-tue.2) and is kept as it is, so the next
-	# install never silently wipes it; a missing file or a link is pointed at the
-	# Profile's Chains (fac-tue.1). Real files under chains/ are each pane's own routing
-	# and are never linked or removed.
+	# exists. A real chains.json is kept as it is, so the next install never silently wipes
+	# it; a missing file or a link is pointed at the Profile's Chains (fac-tue.1). Real
+	# files under chains/ are each pane's own routing, created only when a scoped /chains
+	# edit is saved (fac-as77.139.2), and are never linked or removed.
 	if [ ! -e "$pm_dir/chains.json" ] || [ -L "$pm_dir/chains.json" ]; then
 		ln -sfn "$CHAINS" "$pm_dir/chains.json"
 	fi
@@ -1308,25 +1039,10 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The eleven extensions that make a Manager a Manager: the status check (fac-k10), the
-	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2),
-	# the Scout's lookup gate (fac-60v.20.6), the recorder that appends each turn to the
-	# session activity store (fac-0r6.5), the check that ends a Project Manager's turn
-	# by telling the GM when its project runs out of work (fac-as77.31.6), the
-	# model-roles block that warns at a Manager's start and refuses its prompts while
-	# a Factory role has no model (fac-as77.29.3), the Ask reminder that sends a
-	# Manager back to put a question-only ending in as an Ask (fac-mre8.36), and the
-	# generic tool-result cap that lets a file or diff an agent opens pass whole to
-	# pi's own 50KB limit, stores any other text tool result over 16KB whole and shows
-	# a preview inside 16KB (fac-as77.130.1, fac-as77.130.2, fac-as77.154.1), and the placeholder tool
-	# declaration a tool-less muse-sdk Ember request carries, direct or routed through
-	# a Chain to Ember, so the Muse host serves it under contributor mode
-	# (fac-as77.132.4, fac-as77.132.6),
-	# linked from the installed project-manager/ folder so this one folder holds them and
-	# start passes no extension paths of its own.
-	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles ask-reminder tool-result-cap tool-less-ember; do
-		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
-	done
+	# The extensions that make a Manager a Manager, linked from the installed project-manager/, so
+	# each file's own header says what it is for and this folder holds no copy. who.ts and
+	# missing-roles-query.ts are shared by them and are no extension themselves.
+	link_factory_extensions "$pm_dir" status-check blocked-mark notices factory-manager record scout-lookups out-of-work model-roles ask-reminder tool-result-cap tool-less-ember
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
 	# the words for pm --status-check, /status-check and /new-and-status-check.
 	ln -sfn "$factory/project-manager/status-check.md" "$pm_dir/extensions/status-check.md"
@@ -1340,15 +1056,10 @@ WRAPPER
 	ln -sfn "$factory/project-manager/chains.md" "$pm_dir/prompts/chains.md"
 	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
 	# and starts factory-research for a question that can wait. The extension is linked from
-	# the Factory's own pi, not copied, so it moves with pi's pinned version and adds nothing
-	# to the Factory's size; the agents folder is the one that extension reads. The watchdog
-	# triage definition is not copied here: install puts it in the Run folder's agents/
-	# alone, the one folder at the Factory root bin/watchdog reads it from, so no Manager's
-	# subagent tool offers a triage agent whose tell_pm, report_pm and look tools do not
-	# exist in a Manager's session; an earlier install's copy here is removed.
+	# the Factory's own pi, not copied, so it moves with pi's pinned version; the agents folder
+	# is the one that extension reads.
 	ln -sfn "$pi_root/node_modules/@earendil-works/pi-coding-agent/examples/extensions/subagent" "$pm_dir/extensions/subagent"
-	rsync -a --delete --exclude triage.md "$src/pi-agent/agents/" "$pm_dir/agents/"
-	rm -f "$pm_dir/agents/triage.md"
+	rsync -a --delete "$src/pi-agent/agents/" "$pm_dir/agents/"
 	# herdr's pi integration, which forwards a pane's agent state and the blocked mark that
 	# project-manager/blocked-mark.ts raises. herdr installs it into the folder
 	# PI_CODING_AGENT_DIR names, so it lands here rather than in the person's pi. A Mac
@@ -1468,31 +1179,8 @@ WRAPPER
 	# The bridge is put back into the settings list after the merge below, which replaces the
 	# list with the shipped one naming no bridge.
 	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir"; fi
-	# The session activity recorder, the Factory's one extension loaded in both a Project
-	# Manager's session and every Run node's, so each Manager turn and each Run's nodes land
-	# in the local store beside the Notices (fac-0r6.5). It is a real file, not a Profile's
-	# link, so install replaces it on every run and a dropped RUN_EXTENSIONS entry does not
-	# remove it.
-	mkdir -p "$pi_dir/extensions"
-	cp "$src/project-manager/activity.ts" "$pi_dir/extensions/activity.ts"
-	# The Flow-check heartbeat (fac-as77.95): while a checked node's checks run at settle,
-	# it reports them as activity, which Archon counts only on a node that opted into
-	# interactive per node. A real file like the recorder above, so install replaces it on
-	# every run; it lives beside activity.ts in this repo because install's Run folder is
-	# the only place it loads -- a Manager's session never runs Flow checks.
-	cp "$src/project-manager/flow-check-heartbeat.ts" "$pi_dir/extensions/flow-check-heartbeat.ts"
-	# The generic tool-result cap (fac-as77.130.1, fac-as77.130.2, fac-as77.154.1): a file
-	# or diff an agent opens passes whole to pi's own 50KB limit, and any other text
-	# tool result over 16KB is stored whole in scratch space and shown as a preview
-	# inside 16KB, in every Run node as in a Manager's session. A real file like the
-	# recorder above, linked into the Managers' folder and copied here, so install
-	# replaces it on every run and no Profile key names it.
-	cp "$src/project-manager/tool-result-cap.ts" "$pi_dir/extensions/tool-result-cap.ts"
-	# The placeholder tool declaration for a tool-less muse-sdk Ember request, direct
-	# or routed through a Chain to Ember (fac-as77.132.4, fac-as77.132.6): a real file
-	# like the cap above, linked into the Managers' folder and copied here, so a Run's
-	# tool-less Ember request carries it as a Manager's does.
-	cp "$src/project-manager/tool-less-ember.ts" "$pi_dir/extensions/tool-less-ember.ts"
+	# What every AI step of a Run loads of the Factory's own, linked the same way.
+	link_factory_extensions "$pi_dir" record flow-check-heartbeat tool-result-cap tool-less-ember
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
 	# gets the bridge in its Run folder's list here, after the merge above replaced any
@@ -1513,20 +1201,15 @@ WRAPPER
 	for package in ${RUN_PACKAGES-}; do
 		pi_install "$pi_dir" "$package"
 	done
-	# Extra pi extensions this Mac's Runs load, which the core cannot ship: the work Mac's
-	# Chains reach GPT through two ChatGPT logins, registered by an extension that names work
-	# accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files,
+	# Extra pi extensions this Mac's Runs load, which the core cannot ship, such as one that
+	# registers a person's own logins and names their accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files,
 	# each linked into this folder's extensions/ alone.
 	link_profile_extensions "$pi_dir" "${RUN_EXTENSIONS-}" RUN_EXTENSIONS
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
-	# The watchdog triage agent's one extension (fac-as77.104.5): bin/watchdog loads it
-	# with -e from this folder, beside the agents folder holding its definition in the Run
-	# folder alone, when it starts that agent detached with the Managers' pi folder as it
-	# is, plus -e its own extension and the --tools allowlist naming its seven tools; it is
-	# a real file, not a link into extensions/, so no Run or Manager session loads it.
-	cp "$src/pi-agent/triage-tools.ts" "$pi_dir/triage-tools.ts"
+	# What earlier releases kept here and nothing reads now.
+	rm -f "$pi_dir/triage-tools.ts" "$factory/map.html"
 	# This folder borrows the person's login too. On a computer with no personal pi, log in
 	# once with PI_CODING_AGENT_DIR set to this folder instead (the Human, 2026-10-21); the
 	# Manager folder's notice above already says it for a Mac with neither.
@@ -1537,8 +1220,7 @@ WRAPPER
 	mkdir -p "$factory/demos"
 	publish_demos
 	# The login jobs that start the herdr server and the board, refresh both pi
-	# folders' model catalogs and run the watchdog every 2 minutes (with no model call
-	# except its triage handoff), only where the
+	# folders' model catalogs and run the watchdog every 2 minutes, only where the
 	# Profile names the login-jobs add-on, so a neutral install writes no LaunchAgent
 	# (fac-amz.5, fac-as77.104.1).
 	if addon_on login-jobs; then herdr_job; fi
@@ -1552,7 +1234,7 @@ WRAPPER
 	# clog the watchdog Epic exists to end.
 	if addon_on login-jobs; then watchdog_job; fi
 	# Archon's web page at login, only where the Profile names the archon-web add-on: a
-	# Mac that does not name it, such as the work Mac, gets no such job (fac-mre8.16).
+	# Mac that does not name it gets no such job (fac-mre8.16).
 	if addon_on archon-web; then archon_web_job; fi
 	# The hub page's server at login, only where the Profile names the hub add-on, with
 	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
@@ -1568,12 +1250,6 @@ WRAPPER
 	# can name it. Written after every other step, so a failed install never claims its
 	# version (fac-y6zb.1).
 	write_version
-	# The Factory map, a page of every Factory path, built from map/paths.txt; it names
-	# any listed path that is missing, so a stale entry shows up on every install. Last,
-	# so paths the steps above create are not reported missing on a first install. Only
-	# a clone builds it: from an unpacked release every listed path is missing and the
-	# size view has no git repo to count, so the map is skipped entirely (fac-y6zb.9).
-	if [ -n "$clone_src" ]; then "$clone_src/map/render"; fi
 	# With Claude chosen, the closing word on what a running Manager keeps (fac-as77.68.1):
 	# it already read its bridge settings at its start, so it keeps the Claude Code copy
 	# it started with -- kept above when one was there for it to keep -- and reads the
@@ -1650,7 +1326,11 @@ PLIST
 # One launchd job at login, $1 the job's label and $2 the plist body. The file is written
 # only when its text changes and the job loaded only when this Mac has not loaded it, so a
 # second install changes nothing and leaves a running job alone rather than starting it
-# again.
+# again. factory.herdr is the exception, for any change to that job: booting it out would
+# close every pane, the one this install runs in included, so where it is loaded install
+# writes the new file, leaves the job alone, and says the change counts from the next
+# login or herdr restart (fac-as77.139.16). A herdr job that is not loaded is loaded as
+# any other job is.
 login_job() {
 	plist=$HOME/Library/LaunchAgents/$1.plist
 	new=$2
@@ -1659,6 +1339,10 @@ login_job() {
 	mkdir -p "$(dirname "$plist")"
 	if [ ! -f "$plist" ] || [ "$(cat "$plist")" != "$new" ]; then
 		printf '%s\n' "$new" > "$plist"
+		if [ "$1" = "factory.herdr" ] && launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1; then
+			echo "note: the factory.herdr job changed, but herdr is running, so it was left running; the change counts from the next login or herdr restart" >&2
+			return 0
+		fi
 		launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
 		# bootout returns before the job is gone; bootstrapping too early fails with 5.
 		for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -1679,11 +1363,13 @@ standard_path=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 # the same panes his Project Managers run in (fac-6l8).
 # launchd hands the job a bare PATH, and herdr-sidebar draws Markdown by running glow by
 # name (fac-0se), so the plist carries the folders glow is installed in, Homebrew's and the
-# person's own, ahead of the standard ones. login_job writes the file again and reloads the
-# job only when the text differs, so the install that first writes this PATH restarts herdr
-# with it, and a later install that writes the same text leaves the running server alone. A shell
-# that cannot find herdr would otherwise write a job with no program, and reloading that job
-# stops the running server (fac-i5vd).
+# person's own, ahead of the standard ones. The plist also names ProcessType Interactive,
+# so herdr and the panes in it run ahead of builds started under the utility clamp
+# (fac-as77.139.16). Installing never restarts herdr: login_job writes a changed file but
+# leaves a loaded factory.herdr job alone, saying the change counts from the next login or
+# herdr restart, so a new PATH or ProcessType arrives only then, while a later install that
+# writes the same text changes nothing. A shell that cannot find herdr would otherwise
+# write a job with no program, and loading that job stops the running server (fac-i5vd).
 herdr_job() {
 	command -v herdr >/dev/null 2>&1 || {
 		echo "skipped the herdr login job: herdr is not on this shell's PATH, so the job was left as it was" >&2
@@ -1700,6 +1386,7 @@ herdr_job() {
 	<key>EnvironmentVariables</key>
 	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
 	<key>RunAtLoad</key><true/>
+	<key>ProcessType</key><string>Interactive</string>
 </dict>
 </plist>
 PLIST
@@ -1788,7 +1475,7 @@ PLIST
 
 # The sweep of stale scratch in /tmp (fac-as77.76.1). Agents put scratch files and throwaway
 # clones there, are told to delete them when done, and sometimes do not; macOS clears /tmp
-# only at boot, which a Mac may not reach for weeks, so on 2026-12-18 a work Mac's disk
+# only at boot, which a Mac may not reach for weeks, so on 2026-12-18 one Mac's disk
 # filled. bin/tmp-sweep deletes each folder untouched for two days that nothing has open.
 # It runs at load and then every tmp_sweep_interval seconds. login_job writes the file
 # again and reloads the job only when its text changes, so a second install leaves the
@@ -1886,10 +1573,8 @@ import sys
 
 path, login, name = sys.argv[1], sys.argv[2], sys.argv[3]
 
-
 def quoted(key, value):
     return key + "='" + value.replace("'", "'\\''") + "'"
-
 
 try:
     with open(path) as handle:
@@ -1918,11 +1603,12 @@ EOF
 # (record_hub_tailscale above), which the hub server checks answers over
 # Tailscale against.
 # login_job writes the file again and reloads the job only when its text changes, so a
-# second install leaves it running. The job's PATH carries the Factory's commands
-# folder first, ahead of ~/.local/bin: bin/hub-serve calls a bare `archon`, which is
-# the wrapper install keeps in that folder, and without the commands add-on no
-# ~/.local/bin/archon link exists — with only the usual folders every Archon read
-# would fail and the page would silently show no Runs at all (fac-ook.2).
+# second install leaves it running, and the server itself starts again when the files it runs on
+# have changed (factory_core/page/server.py). One that dies is brought back. The job's PATH carries the Factory's commands
+# folder first, ahead of ~/.local/bin: bin/hub-serve runs `factory asks` for the open
+# Human gates, and that command calls a bare `archon`, which is the wrapper install keeps
+# in that folder. Without the commands add-on no ~/.local/bin/archon link exists, so with
+# only the usual folders the page would lose its open Human gates (fac-ook.2).
 hub_job() {
 	new=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1935,6 +1621,7 @@ hub_job() {
 	<key>EnvironmentVariables</key>
 	<dict><key>PATH</key><string>$factory/commands:/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
 	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
 </dict>
 </plist>
 PLIST
@@ -1971,32 +1658,8 @@ PLIST
 	login_job factory.models "$new"
 }
 
-# The watchdog, every 2 minutes (fac-as77.104.1): bin/watchdog reads herdr's
-# panes, Archon's Runs and each Manager's Beads, and restarts a Manager whose
-# pi has exited with work it can act on, nudges a Manager idle with a Notice
-# that has waited longer than one pass, restarts a Manager whose last turns
-# all failed with work it can act on or a Notice that has waited, cancels a
-# dialog no Ask shows the person with Escape, restarts a Manager marked
-# working whose session stood still 35 minutes — each restart on its own
-# conversation — hands a fault no rule names, a Manager pane in a state no
-# rule names or a Run in a state no rule names (a transcript unstirred 60
-# minutes, a gate no Ask names, an ended Run named in no Notice file), to one
-# short-lived triage agent on the watchdog Chain, the pass's only model call, which
-# sends exactly one Notice to whoever owns it, leaves alone, logged, a
-# project below this Mac's priority floor or paused or retired, and reports a
-# fault kind three times in 24 hours, or one needing a Factory machinery
-# change at its first instance, once to the Factory's Project Manager until
-# the Bead filed for it closes (fac-as77.104.2, fac-as77.104.4,
-# fac-as77.104.3, fac-as77.104.5, fac-as77.104.7, fac-as77.104.8). It starts
-# at load and then every
-# watchdog_interval seconds; loading the job runs a pass at
-# once, so an exited Manager is set going at login too. login_job writes the file
-# again and reloads the job only
-# when its text changes, so a second install leaves the schedule standing. The job's
-# PATH carries the Factory's commands folder first, ahead of Homebrew's and the person's
-# own bin folder, the way the hub job's does: bin/watchdog asks a bare `archon` about
-# Runs through bin/factory, which finds the wrapper install keeps in that folder with
-# no commands add-on needed, and herdr and bd by name in the folders after it.
+# The watchdog's login job: bin/watchdog at load and every watchdog_interval seconds. Its PATH has the
+# Factory's commands folder first, so it finds the Archon wrapper install keeps there.
 watchdog_job() {
 	new=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -2816,6 +2479,9 @@ if [ $# -eq 0 ]; then
 		fi
 		setup_project "$repo"
 	done < "$config/projects"
+	# Last of all: Managers restart themselves, once quiet, when what they run on has changed
+	# (factory_core/managers.py). An install that changed none of it moves no stamp.
+	"$factory/bin/factory" managers --stamp || true
 else
 	setup_project "$@"
 fi

@@ -1,0 +1,163 @@
+"""Where this Mac keeps the Factory: its folders, its settings module, and the words each command is used with."""
+import os
+import pwd
+import subprocess
+
+
+# The folder the Factory's commands stand in, beside this package.
+BIN = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+# Every Profile value comes through factory_core/settings.py, which also names the
+# Profile's path; no other reader of the Profile stands anywhere (fac-as77.145.2).
+
+
+
+# The Factory root install puts this Mac's copies under. It holds the copy of scripts/install.sh
+# that sets up one project, which `factory new` runs for the project it makes (fac-amz.4).
+FACTORY_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "factory")
+
+
+# The demo folder install makes for the videos a Human gate shows, named in every
+# project's .archon/.env as FACTORY_DEMOS. It stands in for a project set up before that
+# key existed, so a gate's video is still found (fac-3mz.7).
+FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
+
+
+# The guided setup's command on a Mac with no clone: the setup step in the installed
+# release tree, which install keeps (fac-y6zb.1). Refusals that need the person to
+# connect GitHub name this command, never a path in a repo the Mac does not keep.
+SETUP_COMMAND = os.path.join(FACTORY_ROOT, "release", "scripts", "setup")
+
+
+# The guided setup's model step, as the person types it: the command a Manager's warning
+# and a finished update name when a Factory role has no model on this Mac, so the next
+# step is words for the person, never a file written for Managers (fac-as77.139.5).
+SETUP_MODELS_COMMAND = "~/.local/share/factory/release/scripts/setup models --yes"
+
+
+USAGE = (
+    "usage: factory ask <bead id> <kind> <question> | factory answer [--gm [--reason <why>]] <ask> <words> "
+    "| factory acted [--all] <bead id> [--close \"<reason>\"] "
+    "| factory asks [--json] [--open] [--gates] [--project <repo>] "
+    "| factory quiet --project <repo> "
+    "| factory out-of-work --project <repo> | factory stuck <words> "
+    "| factory roadmap [--json] "
+    "| factory floor [<priority>|none] "
+    "| factory motion [--json] "
+    "| factory settings [--json] [<key> [<value>|--default]] "
+    "| factory spaces [--close] "
+    "| factory land <epic id> [--onto <branch>] | factory land --promote "
+    "| factory sessions [--source manager|run] [--json] | factory new <name> | factory develop [<name>] | factory publish [<name>]"
+    " | factory gm-send \"<line>\" [files...] | factory version | factory update [--extensions]"
+)
+
+
+NEW_USAGE = "usage: factory new <name>"
+
+
+DEVELOP_USAGE = "usage: factory develop [<name>]"
+
+
+UPDATE_USAGE = "usage: factory update [--extensions]"
+
+
+PUBLISH_USAGE = "usage: factory publish [<name>]"
+
+
+def file_value(path, key):
+    """One value from a project's KEY=value file, such as its .archon/.env.
+
+    The Profile is not read here: its values come through the settings module
+    (fac-as77.145.2), which reads the file as a shell sourcing it would leave
+    it. The answer is None when the file or the key is absent, and "" when the
+    key is there but empty, while an empty pane or session names nothing
+    and its caller says so. The value is unquoted, because install quotes one that carries
+    a space or a quote.
+    """
+    try:
+        with open(path) as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        line = line.strip()
+        if line.startswith(key + "="):
+            value = line[len(key) + 1 :]
+            if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            return value
+    return None
+
+
+def login_shell_path():
+    """The PATH the person's login shell prints, or None when it cannot be asked or prints none.
+
+    The shell is the caller's SHELL, or the one the person's account names when the caller
+    has none (a screen started by launchd may carry neither a full PATH nor a SHELL). It is
+    asked as a login shell, interactive as well, because most people put Homebrew on PATH in
+    the file only an interactive shell reads. Its answer is read only from the line the
+    question marks, so anything the shell prints while starting cannot be mistaken for the
+    PATH; a shell that prints no marked line answers nothing, because an unmarked last line
+    is any text the shell printed, not a PATH anyone asked for. Fish joins its PATH list
+    itself, so it is asked in its own words. Undecodable bytes in what the shell prints are
+    replaced rather than raising, so stray rc output cannot crash the gate answer.
+    """
+    shell = os.environ.get("SHELL")
+    if not shell:
+        try:
+            shell = pwd.getpwuid(os.getuid()).pw_shell or None
+        except (KeyError, OSError):
+            shell = None
+    if not shell or not os.path.isabs(shell) or not os.path.exists(shell):
+        return None
+    marker = "FACTORY-PATH:"
+    path_question = (
+        f"echo {marker}(string join : $PATH)"
+        if os.path.basename(shell) == "fish"
+        else f'printf "\\n{marker}%s\\n" "$PATH"'
+    )
+    try:
+        shell_answer = subprocess.run(
+            [shell, "-ilc", path_question],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if shell_answer.returncode != 0:
+        return None
+    for line in shell_answer.stdout.splitlines():
+        line = line.strip()
+        if line.startswith(marker):
+            return line[len(marker) :] or None
+    return None
+
+
+def adopt_person_path():
+    """Puts the person's full PATH on this process, so a gate answer starts Archon with it.
+
+    A resumed Run inherits the PATH of the process that answered its gate, and a screen
+    started by launchd carries only the bare PATH launchd gives, which holds no Homebrew
+    folder: the landing then dies on `npm: command not found` for a check that never ran
+    (fac-mre8.40). When the login shell answers, its PATH comes first in its own order, so
+    the person's tools win over the system's: a launchd screen's /usr/bin holds Apple's own
+    python3, git and make, which would shadow the Homebrew ones the person's shell uses.
+    Behind it come any folders the caller had that the login shell lacks. When the login
+    shell cannot be asked, the caller's PATH stands as it was. Each folder appears once.
+    """
+    folders = []
+    from_login_shell = login_shell_path()
+    if from_login_shell:
+        folders.extend(from_login_shell.split(":"))
+    folders.extend(os.environ.get("PATH", "").split(":"))
+    seen = set()
+    ordered = []
+    for folder in folders:
+        if folder and folder not in seen:
+            seen.add(folder)
+            ordered.append(folder)
+    os.environ["PATH"] = ":".join(ordered)

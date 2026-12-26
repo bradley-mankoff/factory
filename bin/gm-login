@@ -1,94 +1,61 @@
-#!/bin/sh
-# Starts the GM's pane at login: the launchd job factory.gm that scripts/install.sh
-# writes on every Mac, with no setting naming it, runs this at login (fac-as77.31.4).
-#
-#   gm-login
-#
-# Running project-manager/gm itself under launchd would exec pi with no pane and no
-# terminal, so this opens the pane first, the way bin/report-pm and factory new open a
-# Project Manager: a new herdr workspace labelled gm in the Profile's projects folder,
-# taking no focus, with project-manager/gm run in its root pane. That launcher names
-# the pane gm as it starts. When a GM already runs — bin/pm-find-manager, the one test
-# the launchers make, finds its pane with an agent in it — this opens nothing, so a
-# second login job load beside a running GM starts no second GM.
-#
-# The herdr server may not be running when this runs, and on many Macs nothing starts it
-# at login but this helper: factory.herdr, the server's own login job, is written only
-# where the Profile names the login-jobs add-on, so a neutral Profile's Mac has no such
-# job and a helper that only waits for herdr to answer would wait in vain, silently,
-# while launchd swallows its one line. The factory.gm plist carries
-# AbandonProcessGroup for this: launchd kills every process left in a dead job's
-# process group, so the server started below would die with this helper — taking
-# the GM's pane with it — the moment the helper exits. So when bin/pm-find-manager
-# cannot get an answer (it exits 2 while herdr is missing or answers nothing usable),
-# this starts the default server itself, once, in the background the way
-# factory.herdr runs `herdr server`, and then waits a little and asks again: half a
-# minute of polls before giving up with one line. Once herdr answers that no GM
-# runs, the workspace is opened at once. Starting it only on the first unanswered
-# poll matters where factory.herdr does run: the two jobs load together at login,
-# and a second server started beside the first, still starting, would race it for
-# the same socket.
-set -u
+#!/usr/bin/env python3
+"""Opens the GM's pane at login: the login job factory.gm runs it on every Mac.
 
-here=$(cd "$(dirname "$0")" && pwd)
-factory=$(cd "$here/.." && pwd)
+    gm-login
 
-command -v herdr >/dev/null 2>&1 || {
-	echo "gm-login: herdr is not on PATH, so the GM's pane was not started" >&2
-	exit 1
-}
+The GM needs a pane, so this opens a herdr space for it in the folder of the person's projects,
+taking no focus, and runs project-manager/gm there. It opens nothing when a GM already runs, or when
+herdr is bringing the GM's own pane back after a restart.
 
-# The folder the GM starts in, from the Profile the same way project-manager/gm reads
-# it: an inherited value never chooses it.
-unset PROJECTS_DIR
-profile=$HOME/.config/factory/profile
-if [ -f "$profile" ]; then
-	# shellcheck source=/dev/null
-	. "$profile"
-fi
-PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
-mkdir -p "$PROJECTS_DIR" || exit 1
+On many Macs nothing else starts herdr at login: its own login job is written only where the Profile
+names the login-jobs add-on. So when herdr does not answer, this starts its server, once, and waits
+up to half a minute for it. The job's plist carries AbandonProcessGroup, or launchd would end that
+server together with this helper.
 
-attempt=0
-server_started=0
-while [ "$attempt" -lt 30 ]; do
-	"$here/pm-find-manager" gm >/dev/null 2>&1
-	status=$?
-	[ "$status" -eq 0 ] && exit 0
-	[ "$status" -eq 1 ] && break
-	# No answer yet: on a Mac with no factory.herdr job none is coming on its own, so
-	# start the default server here, in the background, exactly once. Its output goes
-	# nowhere: launchd would swallow it anyway, and a start that loses a race with
-	# factory.herdr's server simply ends while the polls below find that server.
-	if [ "$server_started" -eq 0 ]; then
-		herdr server >/dev/null 2>&1 &
-		server_started=1
-	fi
-	attempt=$((attempt + 1))
-	sleep 1
-done
-if [ "$attempt" -ge 30 ]; then
-	echo "gm-login: herdr did not answer within 30 seconds, so the GM's pane was not started" >&2
-	exit 1
-fi
+A restart of the Mac also ends an upkeep turn (factory_core/upkeep.py) and leaves its jobs waiting,
+so this first starts a turn for any that wait.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
 
-created=$(herdr workspace create --cwd "$PROJECTS_DIR" --label gm --no-focus) || {
-	echo "gm-login: herdr could not open a workspace for the GM in $PROJECTS_DIR" >&2
-	exit 1
-}
-pane_id=$(printf '%s' "$created" | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    print(str(data["result"]["root_pane"]["pane_id"]))
-except Exception:
-    sys.exit(1)
-') || {
-	echo "gm-login: herdr opened a workspace for the GM but named no pane in it" >&2
-	exit 1
-}
+from factory_core import managers, settings, upkeep
+from factory_core.reads import find_herdr
 
-herdr pane run "$pane_id" "$factory/project-manager/gm" || {
-	echo "gm-login: the GM's pane opened in $PROJECTS_DIR but the GM could not start in it" >&2
-	exit 1
-}
+WAIT_SECONDS = 30
+
+
+def main():
+    upkeep.go_on()
+    herdr = find_herdr()
+    if not herdr:
+        sys.exit("gm-login: herdr is not installed, so the GM's pane was not opened")
+    if managers.find("gm"):
+        return
+    started = False
+    for _second in range(WAIT_SECONDS):
+        panes = managers.herdr_list("panes", "pane", "list")
+        if panes is not None:
+            break
+        if not started:
+            subprocess.Popen([herdr, "server"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            started = True
+        time.sleep(1)
+    else:
+        sys.exit(f"gm-login: herdr did not answer within {WAIT_SECONDS} seconds, so the GM's pane was not opened")
+    if any(isinstance(pane, dict) and pane.get("label") == "gm" for pane in panes):
+        return
+    folder = settings.get_value("PROJECTS_DIR")
+    os.makedirs(folder, exist_ok=True)
+    made = subprocess.run([herdr, "workspace", "create", "--cwd", folder, "--label", "gm", "--no-focus"], capture_output=True, text=True)
+    try:
+        pane = json.loads(made.stdout)["result"]["root_pane"]["pane_id"]
+    except (ValueError, KeyError, TypeError):
+        sys.exit(f"gm-login: herdr opened no space for the GM in {folder}: {(made.stderr or made.stdout).strip()}")
+    if subprocess.run([herdr, "pane", "run", str(pane), managers.START_GM], capture_output=True).returncode != 0:
+        sys.exit(f"gm-login: the GM's pane opened in {folder}, but the GM could not be started in it")
+
+
+main()

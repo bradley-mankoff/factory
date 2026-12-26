@@ -1,336 +1,73 @@
 #!/usr/bin/env python3
-"""Hands a report to another project's Project Manager, starting that Project Manager first when no
-pi runs in its pane (fac-61f).
+"""Leaves a line for another project's Project Manager, starting that Manager first when none runs.
 
     report-pm <project folder> "<one line>"
 
-A Notice that reaches a Project Manager's file before its session starts is lost: the first
-session a pane has records the Notices already in the file as acted on (project-manager/
-notices.ts, markExistingActedOn), so the Project Manager never reads it. This command resolves the
-given folder to its repo top folder, the folder project-manager/start runs in, names the pane from
-that top folder with bin/pm-pane, and refuses a folder that is in no git repo. When no pi runs in the pane,
-it opens the Project Manager in a new herdr space that takes no focus, waits until pi's footer shows
-pm and then until the Project Manager's session has taken its pane's Notices, and only then leaves
-the Notice with bin/tell-pm. Only a status file written after the open counts, so one an earlier
-session left never ends the wait. pi draws the footer before its session_start runs, so the footer
-alone is not enough. When the Project Manager does not start, nothing is left and the command says
-so, so a report is never recorded as delivered when it was not.
+The line reaches it as a Notice. When no Project Manager runs there, one is opened in a new herdr
+space that takes no focus, and the line is left only once its session has taken its pane's Notices,
+because an earlier one would be recorded as already acted on. Three cases start nothing: a project
+below this Mac's priority floor, one that is paused or retired, and any project when the caller is
+inside a Run, which opens nothing in the person's own herdr. The line is then kept beside the Notice
+file and delivered when that Manager next starts.
 
-The line is one line, as bin/tell-pm takes it: a longer report goes in a file whose path the
-line names. bin/factory's open_manager makes the same herdr calls for a new project; it
-stays there because `factory new` reports its own failure in its own words.
-
-A request one Project Manager sends another also saves a copy for the GM, once the report
-itself is left or kept. GM_PM_REQUEST in this Mac's Profile decides where the copy goes:
-while it is on -- the shipped default, so a Profile naming no key counts as on
-(fac-as77.125.3) -- the copy goes in the GM's second file beside its Notice file
-(bin/tell-pm --known --accumulated gm), so the GM meets it with the person's next message
-rather than being woken for it (fac-as77.31.5); while it is off, the copy waits in the
-kept-for-catch-up store (bin/tell-pm --known --kept gm), where it wakes nothing and rides
-no ordinary message (fac-as77.125.3). A report the GM itself sends saves no copy: the GM
-passed the person's words on in the turn the person spoke, and a copy would only repeat
-its own errand back to it. A report that was not left saves no copy either, so the GM never
-reads of a request that never reached its Manager. The copy names the sending pane
-(FACTORY_PM_AGENT) and the project asked, so the GM can weigh the request between those two
-projects when it orders a new question. When the copy cannot be saved the report still
-stands, and the command warns on stderr rather than failing over a copy it could not keep.
-
-A project below this Mac's priority floor whose Manager is not running is not woken for a
-report: the report is kept beside the pane's Notice file instead (bin/tell-pm --held), and
-the command says it waits until that project is next woken. The Manager's next session moves
-each kept report into its Notice file only after it has taken the pane's Notices
-(project-manager/notices.ts), so the report is delivered and read rather than recorded as
-acted on. A Manager already running gets the report at once whatever the project's
-priority, and a project at or above the floor, or on a Mac with no floor, is opened and
-answered exactly as before
-(fac-as77.22.2). Whether the project is below the floor is decided by bin/factory's own
-reading, loaded as a module from the bin/factory beside this command: its priority_floor
-reads the PRIORITY_FLOOR line of the Profile, and its project_roadmap reads the project's
-root Bead's priority (P2 when the root Bead names none), the reading `factory floor` and
-the roadmap make, so the three cannot disagree about where the floor stands or which
-Bead is the root; a project with no root Bead, or whose Beads bd cannot read, counts as
-at or above the floor, so the floor never hides a project the roadmap cannot place.
+A line one Manager sends another also goes into the news, for the person's catch-up. When the line
+cannot be left the command says why and exits nonzero. --woken marks the Factory's own waking
+(factory_core/waking.py), which is no news and has chosen the project already.
 """
-import contextlib
-import importlib.machinery
-import importlib.util
-import io
-import json
 import os
 import subprocess
 import sys
-import time
 
-BIN = os.path.dirname(os.path.realpath(__file__))
-FACTORY_ROOT = os.path.dirname(BIN)
-START = os.path.join(FACTORY_ROOT, "project-manager", "start")
-NOTICES = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "notices")
-SESSION_TIMEOUT = 60
-USAGE = 'usage: report-pm <project folder> "<one line>"'
+from factory_core import news
+from factory_core.managers import START, ManagerNotStarted, find, label_for, open_in_new_space, refusal_inside_a_run
+from factory_core.place import BIN
+from factory_core.projects import priority_floor, project_name, project_roadmap
 
 
-class NotStarted(Exception):
-    """A Project Manager that could not be found or started, with the reason in words."""
+def why_it_waits(folder):
+    """Why a project is not to be opened for a report, or ""."""
+    if refusal_inside_a_run("report-pm"):
+        return "is not opened from inside a Run"
+    entry = project_roadmap(folder)
+    if entry.get("state") in ("paused", "retired"):
+        return f"is {entry['state']}"
+    floor, priority = priority_floor(), entry.get("priority")
+    return f"is below the priority floor P{floor}" if floor is not None and isinstance(priority, int) and priority > floor else ""
 
 
-def herdr(*args):
-    """Runs one herdr command and returns its output, or raises NotStarted with its error."""
-    try:
-        done = subprocess.run(["herdr", *args], capture_output=True, text=True)
-    except OSError as failure:
-        raise NotStarted(str(failure))
-    if done.returncode != 0:
-        raise NotStarted((done.stderr or done.stdout).strip() or f"herdr {' '.join(args[:2])} exited {done.returncode}")
-    return done.stdout
-
-
-def herdr_json(*args):
-    """Runs one herdr command that prints JSON and returns the parsed answer."""
-    try:
-        return json.loads(herdr(*args))
-    except ValueError:
-        raise NotStarted(f"herdr {' '.join(args[:2])} did not print JSON")
-
-
-def project_top(folder):
-    """The repo top folder start would run in, or None when the folder is no project."""
-    done = subprocess.run(
-        ["git", "-C", folder, "rev-parse", "--show-toplevel"],
-        capture_output=True,
-        text=True,
-    )
-    if done.returncode != 0:
-        return None
-    return done.stdout.strip()
-
-
-def pane_name(folder):
-    """The project's pane name, from the one rule in bin/pm-pane."""
-    done = subprocess.run([os.path.join(BIN, "pm-pane"), folder], capture_output=True, text=True)
-    if done.returncode != 0:
-        sys.exit(f"report-pm: bin/pm-pane could not name {folder}: {(done.stderr or done.stdout).strip()}")
-    return done.stdout.strip()
-
-
-_factory_command = None
-
-
-def factory_command():
-    """bin/factory loaded as a module, or None when it cannot be loaded.
-
-    bin/factory guards its main, so loading it runs only its definitions. It stands beside
-    this command in the one bin folder install puts both in, and loading it gives this
-    command the factory command's own priority_floor, project_roadmap and gm_kind_on: the
-    one reading of the Profile's floor and governed-kind keys and of a project's root Bead,
-    so report-pm, the roadmap and `factory floor` cannot drift apart (fac-as77.22.2). None
-    when the sibling cannot be loaded, so each caller takes its own fallback: the floor
-    caller counts the project as at or above the floor and opens its Manager as this
-    command did before the floor existed, and the GM-kind caller counts the kind as on
-    (see gm_request_on below).
-    """
-    global _factory_command
-    if _factory_command is None:
-        try:
-            # Loading the sibling factory command must write no bytecode: the loader
-            # would otherwise leave a __pycache__ folder beside bin/factory, dirtying
-            # every checkout, Run worktree and installed copy that runs this command.
-            sys.dont_write_bytecode = True
-            loader = importlib.machinery.SourceFileLoader("factory-command", os.path.join(BIN, "factory"))
-            spec = importlib.util.spec_from_loader(loader.name, loader)
-            loaded = importlib.util.module_from_spec(spec)
-            loader.exec_module(loaded)
-        except Exception:
-            return None
-        _factory_command = loaded
-    return _factory_command
-
-
-def below_priority_floor(folder):
-    """The Mac's priority floor when the project stands below it, or None when it does not.
-
-    bin/factory's own helpers decide: its priority_floor reads the Profile, and its
-    project_roadmap reads the project's priority from its root Bead (P2 when the root Bead
-    names none), the reading the roadmap makes, so this command holds no second copy of
-    which Bead is the root or of that default. No floor means every project is at or above
-    it, and the project's Beads are never read: a Mac with no floor behaves exactly as it
-    did before the floor existed. A project with no root Bead, whose Beads bd cannot read,
-    or whose sibling factory command cannot be loaded counts as at or above the floor, so
-    the floor never hides a project the roadmap cannot place. bin/factory reports a Beads
-    it could not read on stderr for its own readers; that report is set aside here, because
-    this command answers unreadable Beads by counting the project at or above the floor.
-    """
-    factory = factory_command()
-    if factory is None:
-        return None
-    floor = factory.priority_floor()
-    if floor is None:
-        return None
-    try:
-        with contextlib.redirect_stderr(io.StringIO()):
-            entry = factory.project_roadmap(folder)
-    except OSError:
-        return None
-    priority = entry.get("priority")
-    if isinstance(priority, bool) or not isinstance(priority, int):
-        return None
-    if priority <= floor:
-        return None
-    return floor
-
-
-def manager_running(pane):
-    """Whether a Project Manager runs under the pane's name, the one test the launcher makes
-    through bin/pm-find-manager, so the two cannot drift: another pane with the name and an
-    agent in it, the test the panes skill makes."""
-    try:
-        done = subprocess.run(
-            [os.path.join(BIN, "pm-find-manager"), pane],
-            capture_output=True,
-            text=True,
-        )
-    except OSError as failure:
-        raise NotStarted(str(failure))
-    if done.returncode == 0:
-        return True
-    if done.returncode == 1:
-        return False
-    raise NotStarted((done.stderr or done.stdout).strip() or "herdr pane list did not answer")
-
-
-def wait_for_session(pane, opened_at):
-    """Waits until the Project Manager's session has taken its pane's Notices. project-manager/notices.ts
-    records the Notices already in the file as acted on, then refreshes the status file beside the
-    Notice file; a Notice left before that is one it marks acted on. Only a status file written
-    after the open counts, so one an earlier session left never ends the wait. Raises NotStarted
-    on timeout."""
-    status = os.path.join(NOTICES, f"{pane}.status")
-    deadline = time.monotonic() + SESSION_TIMEOUT
-    while True:
-        try:
-            if os.path.getmtime(status) > opened_at:
-                return
-        except OSError:
-            pass
-        if time.monotonic() > deadline:
-            raise NotStarted(f"its session did not take its Notices within {SESSION_TIMEOUT} seconds")
-        time.sleep(0.2)
-
-
-def open_manager(folder, pane):
-    """Opens the Project Manager in a new herdr space that takes no focus, waits until pi's footer
-    shows the Project Manager's model and then until its session has taken the pane's Notices. Returns
-    once the Project Manager is ready, and raises NotStarted if not."""
-    opened_at = time.time()
-    created = herdr_json("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus")
-    try:
-        pane_id = created["result"]["root_pane"]["pane_id"]
-    except (KeyError, TypeError):
-        raise NotStarted(f"herdr workspace create named no pane for {pane}")
-    herdr("pane", "run", pane_id, START)
-    herdr("pane", "wait-output", pane_id, "--match", "(chain) pm", "--timeout", "60000")
-    wait_for_session(pane, opened_at)
-
-
-def gm_request_on():
-    """Whether requests between Project Managers take the handed-with-next-message route.
-
-    GM_PM_REQUEST in this Mac's Profile decides through bin/factory's own reader, so this
-    command and factory's other tellers cannot drift apart on what on means. A key the
-    Profile does not name, an empty key, or a bin/factory that cannot be loaded counts as
-    on, the kind's shipped default (fac-as77.125.3), so a copy takes the handed route as it
-    did before the setting existed.
-    """
-    factory = factory_command()
-    return factory is None or factory.gm_kind_on("GM_PM_REQUEST", missing_on=True)
-
-
-def keep_copy_for_gm(folder, report):
-    """Saves the GM's copy of a request between Project Managers in its second file while
-    GM_PM_REQUEST is on (the shipped default), or in its kept-for-catch-up store while it is off.
-
-    The line names the sending pane when the caller names one (FACTORY_PM_AGENT, exported by
-    every Manager start) and the project asked, taken from the folder's own name the way
-    factory land names a project, so the GM reads which two projects the request stands
-    between. The GM's own errands save no copy (see the module docstring). A copy that
-    cannot be saved warns on stderr: the report itself was already left or kept, so failing
-    would invite a retry that delivers it twice.
-    """
-    sender = os.environ.get("FACTORY_PM_AGENT") or ""
-    if sender == "gm":
-        return
-    who_asked = f"{sender} asked" if sender else "A Project Manager asked"
-    project = os.path.basename(folder)
-    event = f"{who_asked} {project}: {report}"
-    copy_flag = "--accumulated" if gm_request_on() else "--kept"
-    stored = subprocess.run(
-        [os.path.join(BIN, "tell-pm"), "--known", copy_flag, "gm", event],
-        capture_output=True,
-        text=True,
-    )
-    if stored.returncode != 0:
-        sys.stderr.write(
-            f"report-pm: the report to {project} stands, but its copy for the GM could not be kept: "
-            f"{(stored.stderr or stored.stdout).strip()}\n"
-        )
-
-
-def keep_report_below_floor(pane, report, floor):
-    """Keeps a report for a Manager below the priority floor's next start, in tell-pm's held
-    file beside its Notice file, and says it waits until the project is next woken. Exits
-    naming tell-pm's failure when it does not keep the report, so nothing reads as kept
-    that was not."""
-    # --held keeps the line beside the pane's Notice file for its next session, which
-    # moves it into the file only after it has taken the pane's Notices: a Notice in the
-    # file before a first session is recorded as acted on.
-    kept = subprocess.run(
-        [os.path.join(BIN, "tell-pm"), "--known", "--held", pane, report],
-        capture_output=True,
-        text=True,
-    )
-    if kept.returncode != 0:
-        sys.exit(
-            f"report-pm: {pane} is below the priority floor P{floor} and no Project Manager is running there, "
-            f"but bin/tell-pm did not keep the report: {(kept.stderr or kept.stdout).strip()}"
-        )
-    print(
-        f"report-pm: {pane} is below the priority floor P{floor} and no Project Manager is running there, "
-        "so the report waits unread until that project is next woken. "
-        "It will be delivered as a Notice when its Project Manager next starts."
-    )
+def leave(label, line, *how):
+    told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", *how, label, line], capture_output=True, text=True)
+    if told.returncode != 0:
+        sys.exit(f"report-pm: the line was not left for {label}: {(told.stderr or told.stdout).strip()}")
 
 
 def main(argv):
+    woken = argv[:1] == ["--woken"]
+    argv = argv[1:] if woken else argv
     if len(argv) != 2 or not argv[1].strip():
-        sys.exit(USAGE)
-    folder = os.path.abspath(os.path.expanduser(argv[0]))
-    if not os.path.isdir(folder):
-        sys.exit(f"report-pm: {folder} is not a folder")
-    top = project_top(folder)
-    if top is None:
-        sys.exit(f"report-pm: {folder} is not a project (no git repo top folder found for it)")
-    folder = top
-    pane = pane_name(folder)
-    try:
-        running = manager_running(pane)
-        if not running:
-            floor = below_priority_floor(folder)
-            if floor is not None:
-                keep_report_below_floor(pane, argv[1], floor)
-                keep_copy_for_gm(folder, argv[1])
-                return
-            open_manager(folder, pane)
-    except NotStarted as failure:
-        sys.exit(
-            f"report-pm: {pane} is not running and did not start ({failure}), so the report was not left.\n"
-            f"Start it by hand: cd {folder} && {START}, then send the report again."
-        )
-    # --known: pane came from bin/pm-pane and this Manager was found running and waited
-    # for above, so tell-pm leaves the report without re-checking it by hand.
-    told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", pane, argv[1]], capture_output=True, text=True)
-    if told.returncode != 0:
-        sys.exit(f"report-pm: {pane} is ready, but bin/tell-pm did not leave the report: {(told.stderr or told.stdout).strip()}")
-    keep_copy_for_gm(folder, argv[1])
+        sys.exit('usage: report-pm <project folder> "<one line>"')
+    folder, line = os.path.abspath(os.path.expanduser(argv[0])), argv[1]
+    top = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True, text=True) if os.path.isdir(folder) else None
+    if top is None or top.returncode != 0:
+        sys.exit(f"report-pm: {folder} is not a project")
+    folder = top.stdout.strip()
+    label, name = label_for(folder), project_name(folder)
+    if find(label) is None:
+        waits = "" if woken else why_it_waits(folder)
+        if waits:
+            leave(label, line, "--held")
+            print(f"report-pm: {name} {waits} and no Project Manager runs there, so the line waits until that Manager next starts.")
+        else:
+            try:
+                open_in_new_space(folder, label, START, "report-pm")
+            except ManagerNotStarted as failure:
+                sys.exit(f"report-pm: {label} is not running and did not start ({failure}), so the line was not left.\nStart it by hand: cd {folder} && {START}, then send it again.")
+            leave(label, line)
+    else:
+        leave(label, line)
+    sender = os.environ.get("FACTORY_PM_AGENT") or ""
+    if not woken and sender != "gm":
+        news.happened(news.REQUEST, name, f"{sender or 'A Project Manager'} asked {name}: {line}")
 
 
-if __name__ == "__main__":
-    main(sys.argv[1:])
+main(sys.argv[1:])

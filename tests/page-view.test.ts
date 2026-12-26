@@ -1,0 +1,381 @@
+/**
+ * What the status page's main screen shows and sends (main.js on main.html in bin/factory_core/page/),
+ * opened in a stand-in browser on facts written here. The facts themselves, and what the server does
+ * with an act, are tests/page.test.ts.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { all, box, button, keyIn, openScreen, section, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
+import type { PageElement, Screen } from "./fixtures/page-browser.ts";
+import type { Ask, EpicManager, ManagerFacts, PageData, Project, Run } from "./fixtures/page-server.ts";
+
+const ask = (more: Partial<Ask> = {}): Ask => ({ bead: "alpha-1", run: null, kind: "decision", question: "Which one?", video: null, asking_pane: "pm-alpha", ...more });
+const manager = (epic: string, title: string, more: Partial<EpicManager> = {}): EpicManager => ({ epic, epic_title: title, label: `em-alpha-${epic}`, run_count: 0, asks: [], runs: [], ...more });
+const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, em_count: 0, run_count: 0, asks: [], runs: [], epic_managers: [], ...more });
+const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, ems: 0, runs: 0 }, projects, ...more });
+const run = (id: string, title: string, detail: string, waiting = false): Run => ({ id, pane: null, waiting, bead: null, node: null, model: null, title, detail });
+
+/** One project with an Epic Manager up, holding these questions, and those at the Manager's own level. */
+const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([project("alpha", { asks, epic_managers: [manager("alpha-1", "The page", { asks: below })] })]);
+const withRuns = (runs: Array<Run>): PageData => facts([project("alpha", { epic_managers: [manager("alpha-1", "The page", { runs })] })]);
+const answeredNow = (more: Partial<ManagerFacts>): ManagerFacts => ({ pane: "pm-alpha", model: "claude-bridge/claude-opus-5-6", at: new Date().toISOString(), ...more });
+
+/** The main screen on facts the test can change, with what the server answers to an act. */
+const open = async (first: PageData, said: { status?: number; message: string } = { message: "done" }, address?: string) => {
+	let now = first;
+	const answer = () => ({ status: said.status ?? 200, message: said.message });
+	const screen: Screen = await openScreen("main", { "data.json": () => now, answer, "priority": answer, "floor": answer, "go": answer, "go-all": answer }, address);
+
+	const show = async (data: PageData): Promise<void> => {
+		now = data;
+		await screen.refresh();
+	};
+
+	return { ...screen, show };
+};
+
+const askOn = (screen: { body: PageElement }, question: string): PageElement => the(screen.body, `the question ${question}`, (each) => each.className === "ask" && each.textContent.includes(question));
+const headings = (root: PageElement): Array<string> => root.kids.filter((each) => each.tagName === "DETAILS").map((each) => (each.kids[0]?.textContent ?? "").split(" ·")[0]);
+const words = (root: PageElement): string => seen(root).join(" ");
+
+void test("the page counts what is going and gives each project and Epic a heading, one or many in words that agree", async () => {
+	const one = manager("alpha-1", "The page", { run_count: 1, runs: [run("r1", "factory-build · alpha-1.1", "work · gpt high")] });
+	const screen = await open(facts([project("alpha", { em_count: 1, run_count: 1, epic_managers: [one] })], { counts: { projects: 1, ems: 1, runs: 1 } }));
+	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic Manager · 1 Run in motion");
+	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /1 EM · 1 Run$/);
+	assert.match(section(screen.body, "The page").kids[0].textContent, /^The page · 1 Run$/);
+	const two = [one, manager("alpha-2", "Two", { run_count: 1 })];
+	await screen.show(facts([project("alpha", { em_count: 2, run_count: 2, epic_managers: two })], { counts: { projects: 2, ems: 2, runs: 2 } }));
+	assert.equal(screen.document.getElementById("counts")?.textContent, "2 projects · 2 Epic Managers · 2 Runs in motion");
+	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /2 EMs · 2 Runs$/);
+});
+
+void test("each Run is a line under its Manager, one that waits marked, and the lines follow the facts", async () => {
+	const screen = await open(withRuns([run("r1", "factory-build · alpha-1.1", "ask · gpt high", true), run("r2", "factory-research", "")]));
+	const lines = () => withClass(section(screen.body, "The page"), "run-line").map((line) => line.kids.map((part) => part.textContent));
+	assert.deepEqual(lines(), [["factory-build · alpha-1.1", "ask · gpt high"], ["factory-research"]]);
+	assert.equal(withClass(screen.body, "run-line-waiting").length, 1);
+	section(screen.body, "The page").open = true;
+	await screen.show(withRuns([run("r2", "factory-research", "write")]));
+	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["factory-research", "write"]], true]);
+	await screen.show(withRuns([]));
+	assert.equal(withClass(screen.body, "run-lines").length, 0);
+});
+
+void test("a Manager's row says what it last answered on, when, and what is left of its login, and is redrawn when that changes", async () => {
+	const resets = new Date(Date.now() + 3 * 3_600_000 + 12 * 60_000 + 30_000).toISOString();
+	const screen = await open(facts([project("alpha", { manager: answeredNow({ usage: { five_hour: { left: 88, resets_at: resets }, weekly: { left: 20, resets_at: null } } }) })]));
+	const row = () => withClass(screen.body, "manager-facts")[0];
+	const shown = seen(row());
+	assert.deepEqual([shown[0], ...shown.slice(2)], ["claude-opus-5-6", "5h", "88% left", "resets in 3h12m", "week", "20% left"]);
+	assert.match(shown[1], /^answered \d\d:\d\d$/);
+	assert.deepEqual(withClass(row(), "manager-window-fill").map((each) => [each.attributes.get("style"), each.className.split("-").at(-1)]), [["width:88%", "green"], ["width:20%", "orange"]]);
+	await screen.show(facts([project("alpha", { manager: answeredNow({ model: "codex-a/gpt-6.1-lumen", usage: { weekly: { left: 5, resets_at: null } } }) })]));
+	assert.deepEqual([seen(row())[0], withClass(row(), "snapshot-color-red").length], ["gpt-6.1-lumen", 1]);
+	await screen.show(facts([project("alpha", { manager: null })]));
+	assert.equal(row(), undefined);
+});
+
+void test("a section stays as the person left it, and opens by itself for a question new to it, at any level", async () => {
+	const screen = await open(withAsks([], []));
+	const [outer, inner] = [section(screen.body, "alpha ·"), section(screen.body, "The page")];
+	assert.deepEqual([outer.open, inner.open], [false, false]);
+	outer.open = true;
+	await screen.refresh();
+	assert.equal(section(screen.body, "alpha ·"), outer, "the section itself is kept");
+	assert.equal(outer.open, true);
+	outer.open = false;
+	await screen.show(withAsks([], [ask({ question: "Below?" })]));
+	assert.deepEqual([outer.open, inner.open], [true, true]);
+	outer.open = false;
+	await screen.refresh();
+	assert.equal(outer.open, false, "the same question does not open it again");
+	await screen.show(withAsks([ask({ bead: "alpha-9", question: "Its own?" })], [ask({ question: "Below?" })]));
+	assert.equal(outer.open, true);
+	assert.ok(askOn(screen, "Its own?").parentNode === outer && askOn(screen, "Below?").parentNode === inner, "each question stands open at the level it belongs to");
+});
+
+void test("sections follow the facts' order, and a box being typed in keeps its words and the keyboard", async () => {
+	const two = [manager("a-1", "First"), manager("a-2", "Second")];
+	const screen = await open(facts([project("alpha", { asks: [ask()], epic_managers: two }), project("beta")]));
+	const typed = box(askOn(screen, "Which one?"));
+	typed.value = "half an answer";
+	typed.focus();
+	await screen.show(facts([project("gamma"), project("beta"), project("alpha", { asks: [ask()], epic_managers: two.toReversed() })]));
+	const projects = screen.document.getElementById("projects");
+	assert.ok(projects);
+	assert.deepEqual([headings(projects), headings(section(screen.body, "alpha ·"))], [["gamma", "beta", "alpha"], ["Second", "First"]]);
+	assert.deepEqual([typed.value, screen.document.activeElement === typed], ["half an answer", true]);
+	await screen.show(facts([project("beta")]));
+	assert.deepEqual(headings(projects), ["beta"]);
+});
+
+void test("a question shows whole, and one tap or typed words answer it with the page's key", async () => {
+	const question = "Which one?\n\n<b>First</b> or second";
+	const screen = await open(facts([project("alpha", { asks: [ask({ question })] })]));
+	const block = askOn(screen, "Which one?");
+	assert.ok(seen(block).includes(question.trim()), "word for word, its markup as text");
+	assert.ok(box(block).rows > 2, "a long answer has room");
+	await tap(button(block, "Yes"));
+	box(block).value = "  The second.\nFor now. ";
+	await tap(button(block, "Answer"));
+	box(block).value = "   ";
+	await tap(button(block, "Answer"));
+	assert.deepEqual(screen.sent, [
+		{ path: "answer", key: keyIn("main"), body: { project: "alpha", bead: "alpha-1", run: null, answer: "yes", decision: "yes" } },
+		{ path: "answer", key: keyIn("main"), body: { project: "alpha", bead: "alpha-1", run: null, answer: "The second.\nFor now.", decision: "" } },
+	]);
+});
+
+void test("words typed at a gate send the work back", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "gate", run: "run-1", question: "Right?" })] })]));
+	const block = askOn(screen, "Right?");
+	box(block).value = "Make it blue";
+	await tap(button(block, "Send back"));
+	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: "run-1", answer: "Make it blue", decision: "no" }]);
+});
+
+void test("a refused answer says why beside its question and keeps the words, and so does a question whose own words change", async () => {
+	const screen = await open(withAsks([ask()]), { status: 403, message: "only the person can answer" });
+	const block = askOn(screen, "Which one?");
+	box(block).value = "This one";
+	box(block).focus();
+	await tap(button(block, "Answer"));
+	await screen.refresh();
+	assert.ok(seen(block).includes("only the person can answer"));
+	assert.deepEqual([box(block).value, screen.document.activeElement === box(block)], ["This one", true]);
+	await screen.show(withAsks([ask({ question: "Which one, then?" })]));
+	assert.equal(box(askOn(screen, "Which one, then?")).value, "This one");
+	await screen.show(facts([project("alpha")]));
+	assert.equal(withClass(screen.body, "ask").length, 0, "an answered question leaves");
+});
+
+void test("a demo video plays under its question, is not started again by a refresh, and says when it is gone", async () => {
+	const gate = ask({ kind: "gate", run: "run-1", question: "Right?" });
+	const screen = await open(withAsks([{ ...gate, video: "demos/run-1.mp4" }]));
+	const block = askOn(screen, "Right?");
+	const player = the(block, "a player", (each) => each.tagName === "VIDEO");
+	assert.deepEqual([player.src, player.controls, player.playsInline, player.attributes.has("playsinline"), player.autoplay], ["http://mac.test/demos/run-1.mp4", true, true, true, false]);
+	assert.equal(the(block, "its link", (each) => each.tagName === "A").href, player.src);
+	assert.deepEqual(all(block).filter((each) => ["P", "VIDEO", "TEXTAREA"].includes(each.tagName) && !each.className).map((each) => each.tagName), ["P", "VIDEO", "TEXTAREA"], "the question, then the video, then the answer");
+	await screen.refresh();
+	assert.equal(player.loads, 1);
+	assert.doesNotMatch(words(block), /gone/);
+	player.onerror?.();
+	await screen.refresh();
+	assert.match(words(block), /This demo video is gone\./);
+	const gone = await open(withAsks([{ ...gate, video_gone: true }]));
+	assert.match(words(askOn(gone, "Right?")), /This demo video is gone\./);
+	assert.ok(the(gone.body, "the player", (each) => each.tagName === "VIDEO").hidden);
+});
+
+void test("a spec-review question shows its Spec under it, the first part open and the rest a tap away", async () => {
+	const spec = "## Problem\n\nIt needs **one** place, <script>.\n\n```\n## not a heading\n```\n\n## Solution\n\n- Show `it`\n- [Here](https://example.test/x)";
+	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "spec-review", question: "Approve?", spec })] })]));
+	const block = askOn(screen, "Approve?");
+	const [first, rest] = withClass(block, "spec-review")[0].kids;
+	assert.match(first.innerHTML, /^<h2>Problem<\/h2><p>It needs <strong>one<\/strong> place, &lt;script&gt;\.<\/p><pre><code>## not a heading<\/code><\/pre>$/);
+	assert.deepEqual([rest.tagName, rest.open], ["DETAILS", false]);
+	assert.match(rest.kids[1].innerHTML, /<h2>Solution<\/h2><ul><li>Show <code>it<\/code><\/li><li><a href="https:\/\/example\.test\/x">Here<\/a><\/li><\/ul>/);
+	const short = await open(facts([project("alpha", { asks: [ask({ kind: "spec-review", question: "Approve?", spec: "The Spec could not be read." })] })]));
+	assert.match(words(askOn(short, "Approve?")), /could not be read/);
+});
+
+void test("a landing question shows the closed work and the change it names, by its address or its branch", async () => {
+	const cases: Array<[string, string, string]> = [
+		["Land it? See https://example.test/pull/42. The demo is https://example.test/a.mp4", "alpha-1-page", "https://example.test/pull/42"],
+		["Land it? The change is on branch alpha-1-page.", "alpha-1-page", "alpha-1-page"],
+		["Move develop onto main?", "develop", "develop"],
+		["Land it? The change is on branch alpha-9-other. Land?", "", "alpha-9-other"],
+		["Land the alpha-9-other branch?", "", "alpha-9-other"],
+		["Land the development work?", "develop", ""],
+		["Land it? A demo video of the branch is at /x/run.mp4", "", ""],
+	];
+
+	for (const [question, change_branch, change] of cases) {
+		const screen = await open(facts([project("alpha", { asks: [ask({ kind: "landing", question, change_branch, closed_beads: [{ id: "alpha-1.1", title: "The list" }] })] })]));
+		const context = withClass(screen.body, "landing-context")[0];
+		assert.deepEqual(seen(context), ["The list · alpha-1.1", ...(change ? ["Change:", change] : [])], question);
+		const link = all(context).find((each) => each.tagName === "A");
+		assert.equal(link?.href, change.startsWith("https") ? change : undefined, question);
+	}
+
+	const unread = await open(facts([project("alpha", { asks: [ask({ kind: "landing", question: "Land?", landing_context_unread: true, closed_beads: [] })] })]));
+	assert.match(words(unread.body), /Its closed Beads and branch could not be read\./);
+});
+
+void test("a question of another kind shows no Spec and no closed work, whatever its facts hold", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask({ spec: "## A Spec", closed_beads: [{ id: "x", title: "Closed" }], change_branch: "alpha-1" })] })]));
+	assert.doesNotMatch(words(screen.body), /A Spec|Closed|Change/);
+});
+
+const round = [
+	"**Round 2**", "",
+	"❓ **Q1** - **Which feed ships first?**", "", "The archive has `fast` set.", "", "➡️ **Ship** the archive first", "", "---", "",
+	"❓ **Q2** - **What is it called?**", "", "There is room for one name.", "", "➡️ Keep the plain name", "", "---", "",
+	"❓ **Q3** - **When do phones get it?**", "", "➡️ From the first day", "", "---", "",
+	"**For your information**: The key arrives on Tuesday.",
+].join("\n");
+
+const grilling = async (question = round) => {
+	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "grilling", question })] })]));
+	const block = withClass(screen.body, "ask")[0];
+
+	return { screen, block, cards: withClass(block, "grilling-question") };
+};
+
+void test("a round of questions shows one card each with its recommendation, and nothing that is only for information", async () => {
+	const { block, cards } = await grilling();
+	assert.deepEqual(cards.map((card) => all(card).filter((each) => each.innerHTML).map((each) => each.innerHTML)), [
+		["<p><strong>Q1</strong> - <strong>Which feed ships first?</strong></p>", "<p>The archive has <code>fast</code> set.</p>", "<p>➡️ <strong>Ship</strong> the archive first</p>"],
+		["<p><strong>Q2</strong> - <strong>What is it called?</strong></p>", "<p>There is room for one name.</p>", "<p>➡️ Keep the plain name</p>"],
+		["<p><strong>Q3</strong> - <strong>When do phones get it?</strong></p>", "<p>➡️ From the first day</p>"],
+	]);
+	assert.match(block.textContent, /Round 2/);
+	assert.doesNotMatch(block.textContent, /For your information|Tuesday/);
+});
+
+void test("a round's answers go as one, a skipped question left open", async () => {
+	const cases: Array<[string, Array<string>, unknown]> = [
+		["the first accepted, the second in words, the third skipped", ["yes", "use the live name", ""], "Q1: yes. Q2: no, use the live name."],
+		["every recommendation taken", ["yes", "yes", "yes"], "yes"],
+		["words that open with yes or no stand as typed", ["Yes, both", "No way, use X.", "no"], "Q1: Yes, both. Q2: No way, use X. Q3: no."],
+	];
+
+	for (const [what, given, expected] of cases) {
+		const { screen, block, cards } = await grilling();
+
+		for (const [place, answer] of given.entries()) {
+			if (answer === "yes") {await tap(button(cards[place], "Yes"));} else {box(cards[place]).value = answer;}
+		}
+
+		await tap(button(block, "Submit answers"));
+		assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, answer: expected }], what);
+	}
+
+	const whole = await grilling();
+	await tap(button(whole.block, "Submit answers"));
+	assert.match(words(whole.block), /Answer at least one question/);
+	await tap(button(whole.block, "Yes to all"));
+	assert.deepEqual(whole.screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, answer: "yes", decision: "yes" }]);
+});
+
+void test("a half-answered round survives a refresh, and one that cannot be split shows as it was written", async () => {
+	const { screen, block, cards } = await grilling();
+	await tap(button(cards[0], "Yes"));
+	box(cards[1]).value = "half";
+	box(cards[1]).focus();
+	await screen.refresh();
+	assert.deepEqual([withClass(block, "grilling-question"), box(cards[1]).value, screen.document.activeElement === box(cards[1]), button(cards[0], "Yes").className], [cards, "half", true, "grilling-yes selected"]);
+	await screen.show(facts([project("alpha", { asks: [ask({ kind: "grilling", question: round.replace("Round 2", "Round 2, again") })] })]));
+	const again = withClass(block, "grilling-question");
+	assert.deepEqual([box(again[1]).value, button(again[0], "Yes").className], ["half", "grilling-yes selected"], "and a change of the round's words");
+
+	for (const broken of [round.replace("➡️ Keep the plain name", ""), round.replace("**Q3**", "**Q1**"), "Which feed ships first?"]) {
+		const shown = await grilling(broken);
+		assert.equal(shown.cards.length, 0);
+		assert.ok(seen(shown.block).includes(broken.trim()));
+		button(shown.block, "Answer");
+	}
+});
+
+void test("the page loads one time at a time, and an act taken meanwhile loads again after it", async () => {
+	const answers: Array<() => void> = [];
+	let held = false;
+	let now = facts([project("alpha"), project("beta")]);
+
+	const screen = await openScreen("main", {
+		"data.json": async () => {
+			const then = now;
+
+			if (held) {await new Promise<void>((resolve) => { answers.push(resolve); });}
+
+			return then;
+		},
+		"go": () => {
+			now = facts([project("alpha")]);
+
+			return { message: "set going" };
+		},
+	});
+
+	const loads = () => screen.asked.filter((each) => each.endsWith("data.json")).length;
+	const before = loads();
+	held = true;
+	screen.tick();
+	screen.tick();
+	assert.equal(loads(), before + 1);
+	const acting = tap(button(section(screen.body, "alpha ·"), "go"));
+	held = false;
+
+	while (screen.asked.at(-1) !== "/go") {await new Promise((resolve) => { setImmediate(resolve); });}
+
+	answers.shift()?.();
+	await acting;
+	await screen.settled();
+	assert.equal(loads(), before + 2);
+	const projects = screen.document.getElementById("projects");
+	assert.ok(projects);
+	assert.deepEqual(headings(projects), ["alpha"], "what the act changed shows, not what the older answer held");
+});
+
+void test("a project's heading changes its priority and sets it going, and the top of the page does so for all", async () => {
+	const screen = await open(facts([project("alpha", { priority: 2 }), project("rootless", { priority: null })], { priority_floor: 1 }), { message: "alpha was set going" });
+	const heading = section(screen.body, "alpha ·").kids[0];
+	const choice = the(heading, "its priority", (each) => each.tagName === "SELECT");
+	assert.deepEqual([choice.value, choice.disabled, choice.kids.map((each) => each.textContent)], ["2", false, ["P0", "P1", "P2", "P3", "P4"]]);
+	choice.value = "0";
+	await choice.onchange?.();
+	await tap(button(heading, "go"));
+	assert.ok(seen(heading).includes("alpha was set going"), "the server's words stand beside it");
+	const none = the(section(screen.body, "rootless ·").kids[0], "its priority", (each) => each.tagName === "SELECT");
+	assert.deepEqual([none.disabled, none.kids.map((each) => each.textContent)], [true, ["P—"]], "a project with no root Bead has none to change");
+	const top = screen.document.getElementById("global");
+	assert.ok(top);
+	const floor = the(top, "the floor", (each) => each.tagName === "SELECT");
+	assert.equal(floor.value, "1");
+	floor.value = "";
+	await floor.onchange?.();
+	await tap(button(top, "go"));
+	assert.deepEqual(screen.sent.map((each) => [each.path, each.body, each.key === keyIn("main")]), [
+		["priority", { project: "alpha", priority: 0 }, true], ["go", { project: "alpha" }, true], ["floor", { floor: null }, true], ["go-all", {}, true],
+	]);
+	await screen.refresh();
+	assert.equal(the(section(screen.body, "alpha ·").kids[0], "its priority", (each) => each.tagName === "SELECT"), choice, "a choice open in it is not taken away by a refresh");
+});
+
+void test("each heading opens its own Runs, where this Mac has the Runs page", async () => {
+	const pages = [{ title: "Main", href: "./", current: true }, { title: "Runs", href: "runs/", current: false }];
+	const screen = await open({ ...withAsks([]), pages }, undefined, "http://mac.test/hub/");
+	assert.deepEqual(withClass(screen.body, "runs-info-icon").map((each) => each.href.replace("http://mac.test/hub/", "")), ["runs/", "runs/?project=alpha", "runs/?project=alpha&pane=em-alpha-alpha-1"]);
+	const sidebar = screen.document.getElementById("sidebar");
+	assert.ok(sidebar);
+	assert.deepEqual(sidebar.kids.map((each) => [each.textContent, each.href, each.attributes.get("aria-current")]), [["Main", "http://mac.test/hub/", "page"], ["Runs", "http://mac.test/hub/runs/", undefined]]);
+	assert.deepEqual([...new Set(screen.asked)], ["/hub/data.json"], "every address stays under the one the page was opened at");
+	const menu = the(screen.body, "the menu button", (each) => each.attributes.get("id") === "menu-button");
+	await tap(menu);
+	assert.equal(sidebar.className, "open");
+	await tap(menu);
+	assert.equal(sidebar.className, "");
+	await screen.show(withAsks([]));
+	assert.equal(withClass(screen.body, "runs-info-icon").length, 0);
+});
+
+void test("the page opened at a gate's own address goes to that question once it is there, and never again", async () => {
+	const gate = ask({ kind: "gate", run: "run-1", question: "Right?" });
+	const screen = await open(withAsks([]), undefined, "http://mac.test/#ask-run-1");
+	await screen.show(withAsks([], [gate, ask({ question: "Another on the same Bead?" })]));
+	const block = askOn(screen, "Right?");
+	assert.deepEqual([block.scrolls, section(screen.body, "alpha ·").open, section(screen.body, "The page").open], [1, true, true]);
+	await screen.refresh();
+	assert.equal(block.scrolls, 1);
+	assert.equal(all(screen.body).filter((each) => each.attributes.get("id") === "ask-run-1").length, 1);
+});
+
+void test("facts that cannot be loaded are said to be missing, and what was shown stays", async () => {
+	const answers = [facts([project("alpha")])];
+	const screen = await openScreen("main", { "data.json": () => answers.shift() ?? Promise.reject(new Error("the server is down")) });
+	await screen.refresh();
+	assert.match(screen.document.getElementById("counts")?.textContent ?? "", /Could not load/);
+	section(screen.body, "alpha ·");
+});

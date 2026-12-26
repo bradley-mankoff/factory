@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { MANAGER_LAUNCH_ENV, stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -83,9 +84,10 @@ function standInHerdr(bin: string): void {
  * that pane's HERDR_PANE_ID, which start would otherwise rename the live Manager's pane
  * with through the real herdr (fac-v8yg). The Archon home is a scratch one inside the
  * test's temporary HOME, and the Manager launch variables are cleared: a shell in a live
- * Epic Manager pane exports the live ARCHON_HOME with its FACTORY_EM_EPIC and
- * FACTORY_PM_BRANCH, and start would take the throwaway repo for that Epic and register
- * it in the live Archon through bin/archon-register (fac-as77.41.1). A test that means
+ * Epic Manager or Epic Owner pane exports the live ARCHON_HOME with its FACTORY_EM_EPIC
+ * or FACTORY_EO_EPIC and its FACTORY_PM_BRANCH, and start would take the throwaway repo
+ * for that Epic and register it in the live Archon through bin/archon-register
+ * (fac-as77.41.1). A test that means
  * to start an Epic Manager names those variables itself, over this environment, exactly
  * as project-manager/em names them in its pane.
  */
@@ -96,8 +98,7 @@ function startEnv(home: string, bin: string, capture: string, herdrLog: string):
 		if (key.startsWith("HERDR_")) {delete base[key];}
 	}
 
-	delete base.FACTORY_EM_EPIC;
-	delete base.FACTORY_PM_BRANCH;
+	stripManagerLaunchEnv(base);
 	delete base.FACTORY_NOTICES_FILE;
 	// A Run's shell names its Run, where start refuses the default herdr server (fac-as77.54).
 	delete base.ARTIFACTS_DIR;
@@ -284,7 +285,7 @@ void test("a Profile without the key starts a Manager as before", () => {
 
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
-		assert.deepEqual(existsSync(herdrLog) ? readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : [], ["pane list"], "the guard lists panes but no inherited pane id is renamed");
+		assert.deepEqual(existsSync(herdrLog) ? readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : [], [], "no inherited pane id reaches herdr");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -318,7 +319,7 @@ void test("an empty PM_SKILLS_DIR starts a Manager as before", () => {
 
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
-		assert.deepEqual(existsSync(emptyHerdrLog) ? readFileSync(emptyHerdrLog, "utf8").split("\n").filter(Boolean) : [], ["pane list"], "the guard lists panes but no inherited pane id is renamed");
+		assert.deepEqual(existsSync(emptyHerdrLog) ? readFileSync(emptyHerdrLog, "utf8").split("\n").filter(Boolean) : [], [], "no inherited pane id reaches herdr");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -352,7 +353,7 @@ void test("a missing PM_SKILLS_DIR starts a Manager as before", () => {
 
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
-		assert.deepEqual(existsSync(missingHerdrLog) ? readFileSync(missingHerdrLog, "utf8").split("\n").filter(Boolean) : [], ["pane list"], "the guard lists panes but no inherited pane id is renamed");
+		assert.deepEqual(existsSync(missingHerdrLog) ? readFileSync(missingHerdrLog, "utf8").split("\n").filter(Boolean) : [], [], "no inherited pane id reaches herdr");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -390,6 +391,7 @@ function managerStartFixture(prefix: string) {
 			"{",
 			"printf 'archon_home=%s\\n' \"${ARCHON_HOME-<unset>}\"",
 			"printf 'em_epic=%s\\n' \"${FACTORY_EM_EPIC-<unset>}\"",
+			"printf 'eo_epic=%s\\n' \"${FACTORY_EO_EPIC-<unset>}\"",
 			"printf 'pm_branch=%s\\n' \"${FACTORY_PM_BRANCH-<unset>}\"",
 			"printf 'notices_file=%s\\n' \"${FACTORY_NOTICES_FILE-<unset>}\"",
 			"} > \"$CAPTURE\"",
@@ -431,17 +433,14 @@ const readStartCapture = (capture: string) =>
  * test run. Returns the restore that puts the saved values back.
  */
 function setLiveManagerEnv(fixture: ReturnType<typeof managerStartFixture>): () => void {
-	const saved = {
-		HOME: process.env.HOME,
-		ARCHON_HOME: process.env.ARCHON_HOME,
-		FACTORY_EM_EPIC: process.env.FACTORY_EM_EPIC,
-		FACTORY_PM_BRANCH: process.env.FACTORY_PM_BRANCH,
-		FACTORY_NOTICES_FILE: process.env.FACTORY_NOTICES_FILE,
-	};
+	const saved = Object.fromEntries(
+		["HOME", "ARCHON_HOME", "FACTORY_NOTICES_FILE", ...MANAGER_LAUNCH_ENV].map((key) => [key, process.env[key]]),
+	);
 
 	process.env.HOME = fixture.liveHome;
 	process.env.ARCHON_HOME = fixture.liveArchonHome;
 	process.env.FACTORY_EM_EPIC = "fac-live-canary";
+	process.env.FACTORY_EO_EPIC = "fac-live-canary-owner";
 	process.env.FACTORY_PM_BRANCH = "live-canary-branch";
 	process.env.FACTORY_NOTICES_FILE = join(fixture.liveHome, "live-notices.md");
 
@@ -476,7 +475,7 @@ function runManagerStart(fixture: ReturnType<typeof managerStartFixture>, extraE
 void test("a Manager start through startEnv carries no live Archon home or Manager launch variables from the calling shell", () => {
 	// The seam is the fixture's child environment and the archon-register call a
 	// start makes (fac-as77.41.1): run from a shell naming the live Archon home and
-	// an Epic Manager's launch variables, start must run as a plain Project Manager
+	// an Epic Manager's or Owner's launch variables, start must run as a plain Project Manager
 	// against a scratch Archon home, or it registers the throwaway repo in the live
 	// Archon. The Profile names no Archon home, so only startEnv can name the scratch
 	// one. This fails before the fixture change: the child inherits the canary home
@@ -491,6 +490,7 @@ void test("a Manager start through startEnv carries no live Archon home or Manag
 		const env = readStartCapture(fixture.capture);
 		assert.equal(env["archon_home"], fixture.scratchArchonHome, "the child carries the scratch Archon home, never the calling shell's live one");
 		assert.equal(env["em_epic"], "<unset>", "no inherited Epic Manager identity reaches the child");
+		assert.equal(env["eo_epic"], "<unset>", "no inherited Epic Owner identity reaches the child");
 		assert.equal(env["pm_branch"], "<unset>", "no inherited branch reaches the child");
 		assert.equal(
 			env["notices_file"],

@@ -40,10 +40,9 @@ Install ships no models: the Chains file it leaves, `~/.config/factory/chains.js
 blank, with no roles. So once a sign-in reaches this session, this step asks for each
 role's models, offering only the models this Mac is signed in to, and writes each answer
 through pi-chains-config, the settings program the pi-chains package ships. Ask the person
-in this conversation which models, in order, each of the ten Factory roles should run
-on — the Project Manager, the Epic Manager, the Epic Owner, the GM, the work agent, the spec
-review, the standards review, the demo, the Scout and the watchdog triage agent — one answer per role
-in that order, naming that role's models separated by commas, each a model name with a
+in this conversation which models, in order, each of the Factory's nine roles should run
+on (the Project Manager, the Epic Manager, the Epic Owner, the GM, the work agent, the spec
+review, the standards review, the demo and the Scout), one answer per role in that order, naming that role's models separated by commas, each a model name with a
 thinking level after it when they want one other than the role's current first level, and
 pass their answers to the command on its standard input. Or let them run the command in a
 terminal and answer each prompt there, where the step lists the signed-in models to choose
@@ -94,9 +93,9 @@ Every project stays on this Mac until they connect later with `~/.local/share/fa
 
 Say: "Install ships no models, and setup asks for each role's models: the models you chose
 in step 1, offered only among the models this Mac is signed in to, are written to
-`~/.config/factory/chains.json`. The ten roles are the Project Manager, the Epic Manager,
-the Epic Owner, the GM, the work agent, the spec review, the standards review, the demo, the Scout
-and the watchdog triage agent."
+`~/.config/factory/chains.json`. The nine roles are the Project Manager, the Epic Manager,
+the Epic Owner, the GM, the work agent, the spec review, the standards review, the demo and
+the Scout."
 At each prompt, an answer names that role's whole Chain in order, its models separated by
 commas, and replaces its Chain with the models typed; a blank answer keeps its whole
 Chain, fallbacks included. So a person who wants to change only a role's first model and
@@ -116,7 +115,7 @@ On a yes, run:
 
 which asks each role again, then opens the Chains file when they asked for that, and then
 refreshes both Factory pi folders' model catalogs so a model named there reaches the Runs'
-catalog at once; or tell them to edit the Chains file by hand and run
+catalog at once; or tell them to edit the shared Chains file by hand and run
 `~/.local/share/factory/bin/refresh-models` afterwards for the same refresh. Say before they answer that what they type for a role replaces its whole
 Chain, and that a blank keeps it as it is.
 

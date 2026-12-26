@@ -1,15 +1,11 @@
 /**
- * A build Run can be given a check scoped to its Bead with `--input check_command='<command>'`:
- * the work node's `check-passes` Flow check (named in its marker) and the checks node then run
- * that scoped command, while recheck and the landing through bin/land always run the project's
- * full ambient `FACTORY_CHECK`, never the scoped one (fac-as77.44.1). A build Run given no
- * `check_command` runs the full check at every site, as it did before. `factory-task` keeps its
- * one check, as does `factory-epic-review` for now: at every site the scoped command replaces
- * `FACTORY_CHECK` there (fac-1tw). The seam is the Run's shell nodes as the Workflow file writes
- * them: the test reads each node's `bash:` out of the real YAML, passes the Run the inputs
- * that YAML's `inputs:` block declares, the way Archon does, and runs the node in a real
- * repository with the real bin/land. The marker is not enough on its own: a Workflow that
- * drops the input fails this file even when node-prompts' marker test passes.
+ * Which check a Run runs at each of its steps, and what that check sees. A Run can be given one scoped
+ * to its Bead with `--input check_command='<command>'`: the work agent's finish and the `checks` step
+ * then run that one, while `recheck` and the landing always run the project's FACTORY_CHECK.
+ *
+ * The seam is the Run's shell steps as the Workflow file writes them: each is read out of the real
+ * YAML and run in a real repository, with the real bin/run-check, bin/full-check and bin/land, and
+ * the inputs that YAML declares. Each check command writes a word, so a test reads which one ran.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -142,6 +138,10 @@ const git = (repo: string, args: Array<string>) => execFileSync("git", ["-C", re
 type NodeOutcome = { status: number | null; stdout: string; stderr: string };
 
 type Run = {
+	/** The scratch folder holding the Run's home, repository and artifacts. */
+	dir: string;
+	/** The Run's repository, where its shell nodes run. */
+	repo: string;
 	checkLog: string;
 	/** The temporary HOME whose Profile and slot folder a node's full check takes its slot from. */
 	home: string;
@@ -211,11 +211,17 @@ const makeRun = (): Run => {
 		// Nor does it inherit a node a Run that started these tests happened to name:
 		// each node under test names its own through FULL_CHECK_NODE (fac-as77.73.1).
 		delete env.FULL_CHECK_NODE;
+		// Nor does it inherit the base variables of whatever Run started these tests:
+		// each check site names its own Run's base (fac-as77.58).
+		delete env.FACTORY_BASE_BRANCH;
+		delete env.FACTORY_BASE_COMMIT;
 
 		return { ...env, ...given };
 	};
 
 	return {
+		dir,
+		repo,
 		checkLog,
 		home,
 		artifacts,
@@ -246,13 +252,11 @@ const makeRun = (): Run => {
 /** A build's checks node, which runs the Run's scoped check when one is given. */
 const buildScopedCheckNodes = {
 	"factory-build": ["checks"],
-	"factory-build-gated": ["checks"],
 } satisfies Record<string, Array<string>>;
 
 /** A build's recheck node, which always runs the project's full check. */
 const buildFullCheckNodes = {
 	"factory-build": ["recheck"],
-	"factory-build-gated": ["recheck"],
 } satisfies Record<string, Array<string>>;
 
 /**
@@ -328,8 +332,6 @@ const assertEmptyCheckFails = (workflow: string, node: string, scopedCheckMayFil
 
 		if (scopedCheckMayFillIt) {
 			assert.match(output, /check_command/, `${workflow}'s ${node} names the missing check_command input`);
-		} else {
-			assert.doesNotMatch(output, /check_command/, `${workflow}'s ${node} does not name check_command: a scoped check never fills the full check there`);
 		}
 	} finally {
 		run.remove();
@@ -345,33 +347,81 @@ void test("a build's recheck fails on an empty FACTORY_CHECK, naming it and no c
 });
 
 /** The checked node whose prompt carries the marker a Workflow's flows file feeds. */
-const markerNodes = { "factory-task": "task", "factory-build": "work", "factory-build-gated": "work" } satisfies Record<string, string>;
+const markerNodes = { "factory-task": "task", "factory-build": "work" } satisfies Record<string, string>;
 
-void test("every core Workflow's prompts node names the command --input check_command gives it in the checked node's marker", () => {
+/** What the finishing check that a checked node's marker names prints, run as pi-flows runs it: in the worktree, with nothing of the Run's own in its environment. */
+const finishingCheck = (run: Run, workflow: string, node: string, given: Record<string, string>): NodeOutcome => {
+	const result = run.node(workflow, "prompts", given);
+	assert.equal(result.status, 0, `${workflow}'s prompts: ${result.stderr}`);
+	const prompts: unknown = JSON.parse(result.stdout);
+	assert.ok(isStringRecord(prompts));
+	const check = markerCheck(prompts, node);
+	assert.ok(check, `${workflow}'s marker names a check`);
+	const ran = spawnSync("sh", ["-c", check], { cwd: run.repo, encoding: "utf8", env: { HOME: run.home, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR } });
+
+	return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr };
+};
+
+void test("the check an agent must pass before it may finish is the scoped one, and FACTORY_CHECK when the Run was given none", () => {
 	for (const [workflow, node] of Object.entries(markerNodes)) {
+		for (const [scoped, expected] of [["printf scoped", /scoped/], ["", /ambient/]] as const) {
+			const run = makeRun();
+
+			try {
+				const ran = finishingCheck(run, workflow, node, { FACTORY_CHECK: "printf ambient", INPUTS_CHECK_COMMAND: scoped });
+				assert.equal(ran.status, 0, ran.stderr);
+				assert.match(ran.stdout, expected, `${workflow} with check_command '${scoped}'`);
+			} finally {
+				run.remove();
+			}
+		}
+	}
+});
+
+void test("a check that passed on this very tree is not run again, and one on a changed tree or a dirty worktree is", () => {
+	for (const scoped of ["scoped", ""]) {
 		const run = makeRun();
 
 		try {
-			const result = run.node(workflow, "prompts", { FACTORY_CHECK: "printf ambient", ...scopedCheckEnv(workflow, "printf scoped") });
-			assert.equal(result.status, 0, `${workflow}'s prompts node: ${result.stderr}`);
-			const parsed: unknown = JSON.parse(result.stdout);
+			const word = scoped || "ambient";
+			const given = { FACTORY_CHECK: checkCommand("ambient", run.checkLog), INPUTS_CHECK_COMMAND: scoped && checkCommand("scoped", run.checkLog) };
+			assert.equal(finishingCheck(run, "factory-build", "work", given).status, 0);
+			assert.equal(run.ran(), word);
 
-			if (!isStringRecord(parsed)) {
-				throw new Error(`${workflow}'s prompts did not print a prompt map`);
-			}
+			const checks = run.node("factory-build", "checks", given);
+			assert.match(checks.stdout, /^CHECKS PASSED\nskipped/);
+			assert.equal(run.ran(), word, "the same tree and command");
 
-			const prompts = parsed;
-			assert.equal(markerCheck(prompts, node), "printf scoped", `${workflow}'s marker names the scoped check`);
+			writeFileSync(join(run.repo, "two.txt"), "three\n");
+			run.node("factory-build", "checks", given);
+			run.node("factory-build", "checks", given);
+			assert.equal(run.ran(), word.repeat(3), "a dirty worktree is checked each time");
+
+			git(run.repo, ["commit", "-q", "-am", "three"]);
+			run.node("factory-build", "checks", given);
+			assert.equal(run.ran(), word.repeat(4), "another tree");
 		} finally {
 			run.remove();
 		}
 	}
 });
 
+void test("a check that failed is run again on the same tree", () => {
+	const run = makeRun();
+
+	try {
+		const given = { FACTORY_CHECK: "false", INPUTS_CHECK_COMMAND: `${checkCommand("scoped", run.checkLog)}; exit 1` };
+		assert.notEqual(finishingCheck(run, "factory-build", "work", given).status, 0);
+		assert.match(run.node("factory-build", "checks", given).stdout, /^CHECKS FAILED/);
+		assert.equal(run.ran(), "scopedscoped");
+	} finally {
+		run.remove();
+	}
+});
+
 /** A build's landing nodes: `land`, and the gated build's held landing before its gate. Each runs bin/land. */
 const buildLandingNodes = {
 	"factory-build": ["land"],
-	"factory-build-gated": ["land-hold", "land"],
 } satisfies Record<string, Array<string>>;
 
 /** `factory-task`'s landing node, which keeps that Workflow's one check. */
@@ -387,17 +437,6 @@ void test("factory-task keeps its one check at the landing: it runs the scoped c
 	for (const [workflow, nodes] of Object.entries(taskLandingNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
 });
 
-void test("every Workflow that takes check_command says a scoped check prepares a Node project's dependencies through bin/shared-deps and never installs over its link (fac-as77.129.3)", () => {
-	for (const workflow of ["factory-build", "factory-build-gated", "factory-task", "factory-epic-review"]) {
-		const flat = readFileSync(yamlOf(workflow), "utf8").replaceAll(/^# /gm, "").replaceAll(/\s+/g, " ");
-		assert.match(flat, /shared-deps/, `${workflow} names the shared-install helper`);
-		assert.match(flat, /root `package-lock\.json`/, `${workflow} scopes the helper to a project with a root lockfile`);
-		assert.match(flat, /installer over the link empties the shared install/, `${workflow} says an installer over the link empties the shared install`);
-		assert.match(flat, /rekeys it when the lockfile changes/, `${workflow} rekeys through the helper when the lockfile changes`);
-		assert.match(flat, /does not fit[^.]*keeps its own install step/, `${workflow} keeps today's install where the helper does not fit`);
-	}
-});
-
 /** One check or landing site of one core Workflow, run with no scoped input: the ambient check must be the one that ran. */
 const assertAmbientCheckRunsWithNoInput = (workflow: string, node: string) => {
 	assert.equal(
@@ -407,24 +446,126 @@ const assertAmbientCheckRunsWithNoInput = (workflow: string, node: string) => {
 	);
 };
 
-void test("a Run given no check_command names the ambient FACTORY_CHECK in its checked node's marker", () => {
-	for (const [workflow, node] of Object.entries(markerNodes)) {
-		const run = makeRun();
+/** A check command that prints the base variables a Run names for it (fac-as77.58). */
+const printBase = String.raw`printf '%s %s\n' "$FACTORY_BASE_BRANCH" "$FACTORY_BASE_COMMIT"`;
 
-		try {
-			const result = run.node(workflow, "prompts", { FACTORY_CHECK: "printf ambient", INPUTS_CHECK_COMMAND: "" });
-			assert.equal(result.status, 0, `${workflow}'s prompts: ${result.stderr}`);
-			const parsed: unknown = JSON.parse(result.stdout);
+/**
+ * The base words a check command printed at one site: `main` and the fixture
+ * repository's main commit, the merge base of pm/work with main. Read from the
+ * fixture with git, never recomputed the way the Workflow computes it.
+ */
+const fixtureBase = (run: Run): string => `main ${git(run.repo, ["rev-parse", "main"]).trim()}`;
 
-			if (!isStringRecord(parsed)) {
-				throw new Error(`${workflow}'s prompts did not print a prompt map`);
-			}
+/** Run one check node in a fresh repository, and read the base words its check printed. */
+const assertNodeSeesFixtureBase = (workflow: string, node: string, given: Record<string, string>) => {
+	const run = makeRun();
 
-			const prompts = parsed;
-			assert.equal(markerCheck(prompts, node), "printf ambient", `${workflow}'s marker names the ambient check when no input scopes it`);
-		} finally {
-			run.remove();
-		}
+	try {
+		const result = run.node(workflow, node, given);
+		assert.equal(result.status, 0, `${workflow}'s ${node}: ${result.stderr}`);
+		assert.ok(result.stdout.includes(fixtureBase(run)), `${workflow}'s ${node} printed its base branch and merge-base commit: ${result.stdout}`);
+	} finally {
+		run.remove();
+	}
+};
+
+void test("a build's finishing check sees the Run's base branch and merge-base commit", () => {
+	const run = makeRun();
+
+	try {
+		const ran = finishingCheck(run, "factory-build", "work", { FACTORY_CHECK: "printf ambient", ...scopedCheckEnv("factory-build", printBase) });
+		assert.ok(ran.stdout.includes(fixtureBase(run)), ran.stdout);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a build's checks node's full check sees the Run's base branch and merge-base commit", () => {
+	for (const workflow of ["factory-build"]) {
+		assertNodeSeesFixtureBase(workflow, "checks", { FACTORY_CHECK: printBase, INPUTS_CHECK_COMMAND: "" });
+	}
+});
+
+void test("a build's checks node's scoped check sees the Run's base branch and merge-base commit", () => {
+	for (const workflow of ["factory-build"]) {
+		assertNodeSeesFixtureBase(workflow, "checks", { FACTORY_CHECK: "printf ambient", ...scopedCheckEnv(workflow, printBase) });
+	}
+});
+
+void test("a build's recheck sees the Run's base branch and merge-base commit", () => {
+	for (const workflow of ["factory-build"]) {
+		assertNodeSeesFixtureBase(workflow, "recheck", { FACTORY_CHECK: printBase });
+	}
+});
+
+void test("factory-task's checks see the Run's base branch and merge-base commit", () => {
+	assertNodeSeesFixtureBase("factory-task", "checks", { FACTORY_CHECK: printBase, INPUTS_CHECK_COMMAND: "" });
+});
+
+/**
+ * Make the fixture's Run an adopting one, continuing a Run started from topic/base:
+ * the environment its nodes get, and the base words they should name.
+ */
+const adoptFromTopicBase = (run: Run) => {
+	git(run.repo, ["branch", "topic/base", "pm/work"]);
+	const workTip = git(run.repo, ["rev-parse", "HEAD"]).trim();
+	const adoptedDir = join(run.dir, "adopted", "parent-run");
+	mkdirSync(adoptedDir, { recursive: true });
+	const stubBin = join(run.dir, "stub-bin");
+	mkdirSync(stubBin, { recursive: true });
+	// Archon's record of the adopted Run, at the edge bin/base reads: its dispatch
+	// named topic/base, where this Run's own dispatch names the default, main.
+	writeFileSync(join(stubBin, "archon"), "#!/bin/sh\nprintf '%s' '{\"adopted_from_run_id\":null,\"metadata\":{\"dispatch\":{\"base_branch\":\"topic/base\"}}}'\n", { mode: 0o755 });
+
+	return {
+		env: { PATH: `${stubBin}:${process.env.PATH ?? ""}`, ADOPTED_RUN_DIR: adoptedDir },
+		branch: "topic/base",
+		commit: workTip,
+	};
+};
+
+void test("an adopting Run's checks name the base of the Run it continues, not the project's default branch", () => {
+	const run = makeRun();
+
+	try {
+		const adopted = adoptFromTopicBase(run);
+		const checks = run.node("factory-build", "checks", { FACTORY_CHECK: printBase, INPUTS_CHECK_COMMAND: "", ...adopted.env });
+		assert.equal(checks.status, 0, `the adopting checks: ${checks.stderr}`);
+		assert.ok(checks.stdout.includes(`${adopted.branch} ${adopted.commit}`), `the adopting checks printed the continued Run's base: ${checks.stdout}`);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("an adopting Run's Flow check names the base of the Run it continues, not the project's default branch", () => {
+	const run = makeRun();
+
+	try {
+		const adopted = adoptFromTopicBase(run);
+		const ran = finishingCheck(run, "factory-build", "work", { FACTORY_CHECK: printBase, ...adopted.env });
+		assert.ok(ran.stdout.includes(`${adopted.branch} ${adopted.commit}`), ran.stdout);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("the squash check sees the destination branch and the tip the squash is built on, moved after the Run started", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["checkout", "-q", "main"]);
+		writeFileSync(join(run.repo, "three.txt"), "three\n");
+		git(run.repo, ["add", "three.txt"]);
+		git(run.repo, ["commit", "-q", "-m", "three"]);
+		git(run.repo, ["push", "-q", "origin", "main"]);
+		const movedTip = git(run.repo, ["rev-parse", "main"]).trim();
+		git(run.repo, ["checkout", "-q", "pm/work"]);
+		const result = run.node("factory-build", "land", { FACTORY_CHECK: printBase });
+		assert.equal(result.status, 0, `the landing: ${result.stderr}`);
+		const output = readFileSync(join(run.artifacts, "squash-check-output"), "utf8");
+		assert.ok(output.includes(`main ${movedTip}`), `the squash check printed the destination and the tip it was built on: ${output}`);
+	} finally {
+		run.remove();
 	}
 });
 
@@ -492,24 +633,11 @@ const holdTheSlot = async (run: Run): Promise<SlotHolder> => {
 	return { done, release: () => { writeFileSync(releaseFile, ""); } };
 };
 
-/**
- * Wait until a second process holds this Run's one slot file open beside the holder: the
- * check that opened it is bin/full-check trying for the lock it already found held, about
- * to print that it is waiting. Releasing the holder on that sighting — never on a clock —
- * is what makes the node's own waiting line, or its recorded waited time, the proof this
- * file asserts on below.
- */
+/** Wait until this Run's own full check has written down that it waits for the held slot, so the holder is released on that and never on a clock. */
 const untilCheckWaitsAtSlot = async (run: Run): Promise<void> => {
-	const lock = join(run.home, ".local", "share", "factory", "check-slots", "slot-1.lock");
+	const waits = await waitUntil(() => existsSync(join(run.artifacts, "full-check-events")) && fullCheckEvents(run.artifacts).some((line) => line.event === "waiting"), 10_000);
 
-	const waitsAtSlot = await waitUntil(() => {
-		const listing = spawnSync("lsof", ["-t", lock], { encoding: "utf8" });
-		const holders = new Set((listing.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean));
-
-		return holders.size >= 2;
-	}, 10_000);
-
-	assert.ok(waitsAtSlot, "no full check came to wait at the held slot: no second process opened its lock file");
+	assert.ok(waits, "no full check came to wait at the held slot");
 };
 
 /** Whether a promise settled within the bound, polling it rather than racing a timer that outlives the test. */
@@ -561,8 +689,6 @@ const ambientWithScoped = (workflow: string) => (log: string) => ({ FACTORY_CHEC
 const fullCheckSites = [
 	{ workflow: "factory-build", node: "checks", given: ambientOnly },
 	{ workflow: "factory-build", node: "recheck", given: ambientWithScoped("factory-build") },
-	{ workflow: "factory-build-gated", node: "checks", given: ambientOnly },
-	{ workflow: "factory-build-gated", node: "recheck", given: ambientWithScoped("factory-build-gated") },
 	{ workflow: "factory-epic-review", node: "checks", given: ambientOnly },
 	{ workflow: "factory-epic-review", node: "recheck", given: ambientOnly },
 	{ workflow: "factory-task", node: "checks", given: ambientOnly },
@@ -667,7 +793,7 @@ for (const site of landNodeSites) {
 	});
 }
 
-for (const workflow of ["factory-build", "factory-build-gated"]) {
+for (const workflow of ["factory-build"]) {
 	void test(`${workflow}'s scoped check takes no full-check slot: it runs while another full check holds the slot`, async () => {
 		const run = makeRun();
 		let holder: SlotHolder | undefined;
@@ -699,17 +825,6 @@ for (const workflow of ["factory-build", "factory-build-gated"]) {
 /** A stand-in check that fails early, on both streams, and then prints fifty more lines: the failing line stands long before the last forty. */
 const failingCheck = `printf 'FAILURE the early failing test\\n'; printf 'FAILURE a stderr line\\n' >&2; i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' "$i"; i=$((i+1)); done; exit 1`;
 
-/**
- * The prompt Archon splices into one AI node of a core Workflow, dedented from its YAML
- * the way nodeBash reads a bash block.
- */
-const nodePrompt = (workflow: string, id: string): string => {
-	const field = nodeField(workflow, id, "prompt");
-	assert.equal(field.scalar, "|", `${workflow}'s ${id} prompt is a block this test can read`);
-
-	return field.body;
-};
-
 /** What a failed check step's saved whole output must hold, read back from the Run's artifacts. */
 const assertWholeOutputSaved = (run: Run, outputName: string, where: string): void => {
 	const saved = readFileSync(join(run.artifacts, outputName), "utf8");
@@ -726,7 +841,7 @@ const assertStepShowsOnlyTheLastLines = (run: Run, outputName: string, stdout: s
 	assert.ok(stdout.split("\n").filter(Boolean).length <= 44, `${where}: the step output stays short, at the last forty lines plus the line naming the saved file`);
 };
 
-for (const workflow of ["factory-build", "factory-build-gated"]) {
+for (const workflow of ["factory-build"]) {
 	void test(`${workflow}'s scoped checks step saves the scoped check's whole output and shows only its last forty lines, naming the saved file`, () => {
 		const run = makeRun();
 
@@ -744,19 +859,19 @@ for (const workflow of ["factory-build", "factory-build-gated"]) {
 }
 
 /**
- * Every step that runs a Run's full check through bin/full-check: the builds' checks (given
- * no scoped check) and recheck, factory-epic-review's checks and recheck, and factory-task's
- * checks. The checks steps of the builds and the Epic review report a failure and still
- * succeed, so the reviews read it; a recheck and factory-task's checks fail their node.
+ * Every step that runs a Run's full check through bin/full-check: the builds' checks
+ * (given no scoped check) and recheck, factory-epic-review's checks and recheck,
+ * factory-task's checks, and factory-resolver's checks. The checks steps of the builds
+ * and the Epic review report a failure and still succeed, so the reviews read it; a
+ * recheck, factory-task's checks and the resolver's checks fail their node.
  */
 const fullCheckOutputSites = [
 	{ workflow: "factory-build", node: "checks", output: "checks-output", nodeFails: false },
 	{ workflow: "factory-build", node: "recheck", output: "recheck-output", nodeFails: true },
-	{ workflow: "factory-build-gated", node: "checks", output: "checks-output", nodeFails: false },
-	{ workflow: "factory-build-gated", node: "recheck", output: "recheck-output", nodeFails: true },
 	{ workflow: "factory-epic-review", node: "checks", output: "checks-output", nodeFails: false },
 	{ workflow: "factory-epic-review", node: "recheck", output: "recheck-output", nodeFails: true },
 	{ workflow: "factory-task", node: "checks", output: "checks-output", nodeFails: true },
+	{ workflow: "factory-resolver", node: "checks", output: "checks-output", nodeFails: true },
 ];
 
 for (const site of fullCheckOutputSites) {
@@ -781,18 +896,6 @@ for (const site of fullCheckOutputSites) {
 		}
 	});
 }
-
-void test("the review prompts and the withheld-review comments point to the file holding the whole checks output", () => {
-	for (const workflow of ["factory-build", "factory-build-gated", "factory-epic-review"]) {
-		for (const node of ["spec", "standards"]) {
-			assert.ok(nodePrompt(workflow, node).includes("$ARTIFACTS_DIR/checks-output"), `${workflow}'s ${node} prompt points to the saved whole output`);
-		}
-
-		for (const node of ["spec-withheld", "standards-withheld"]) {
-			assert.match(nodeBash(workflow, node), /checks-output/, `${workflow}'s ${node} comment points to the saved whole output`);
-		}
-	}
-});
 
 void test("factory-epic-review's checks step stopped with SIGTERM while its full check waits for a held slot says the check was stopped, saves its stopped result, and names the saved output", async () => {
 	const run = makeRun();

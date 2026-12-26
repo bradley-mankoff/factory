@@ -28,6 +28,8 @@ import os
 import subprocess
 import sys
 
+from factory_core.epics import epic_branch_of
+
 AFTER_LANDING = "after-landing"
 
 # The folder this script sits in, where bin/epic-branch-fetch stands beside it.
@@ -53,13 +55,8 @@ def git_tip(ref):
 
 
 def epic_branch_name(epic_bead):
-    """The Epic branch the Epic's `epic-branch:` label names, or nothing when it names none."""
-    labels = epic_bead.get("labels") if isinstance(epic_bead, dict) else None
-    if isinstance(labels, list):
-        for label in labels:
-            if isinstance(label, str) and label.startswith("epic-branch:"):
-                return label[len("epic-branch:"):]
-    return ""
+    """The Epic's branch, or nothing when it has none."""
+    return epic_branch_of(epic_bead) or "" if isinstance(epic_bead, dict) else ""
 
 
 def fetch_epic_branch_from_origin(branch):
@@ -69,9 +66,10 @@ def fetch_epic_branch_from_origin(branch):
     such branch, or no origin remote at all each stand, so the caller compares
     the two tips as they stand. Origin that could not be fetched does not stand,
     and no remote-tracking tip left behind by an earlier fetch may then be
-    compared as if it were fresh. This is the one fetch this check and
-    factory-epic-review's epic-target node share, so the two cannot disagree
-    about it (fac-as77.75.2).
+    compared as if it were fresh. This is the one fetch this check,
+    factory-epic-review's epic-target node and factory-resolver's
+    resolver-target node share, so the three cannot disagree about it
+    (fac-as77.75.2).
     """
     try:
         done = subprocess.run(

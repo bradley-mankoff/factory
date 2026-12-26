@@ -54,6 +54,7 @@
  */
 import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { whoAmI } from "./who.ts";
 
 /** The one follow-up a question-ending turn with no Ask earns. */
 const REMINDER =
@@ -293,11 +294,13 @@ function listedAsks(repo: string): Promise<Array<ListedAsk> | undefined> {
 const closeNotice = (ask: ListedAsk): string =>
 	`${ask.bead} still carries an answered ${ask.kind} Ask: once you have acted on that answer, run factory acted ${ask.bead}; until you act and run that command, factory asks keeps listing it.`;
 
-/** Whether this session is a Manager's: a Run node inherits the Manager's name but carries
- * `WORKFLOW_ID`, a plain pi session has no Manager name at all, and the GM's name is
- * `gm`, because the GM sits over the Managers and is not one of them. */
-const isManager = (): boolean =>
-	!process.env.WORKFLOW_ID && Boolean(process.env.FACTORY_PM_AGENT) && process.env.FACTORY_PM_AGENT !== "gm";
+/** Whether this session is a Manager's that asks for a project: the GM is not one, because it
+ * sits over them and puts no Ask. */
+const isManager = (): boolean => {
+	const who = whoAmI();
+
+	return who.kind === "manager" && who.role !== "gm";
+};
 
 export default function askReminder(pi: ExtensionAPI): void {
 	/** Whether the run going on ran `factory ask`, from its bash tool calls. */

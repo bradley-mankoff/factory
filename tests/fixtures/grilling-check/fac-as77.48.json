@@ -1,0 +1,5 @@
+{
+  "id": "fac-as77.48",
+  "idea": "Idea from the person, 2026-12-15: an easy, simple, fast and consistent connection between this Mac's GM and the other Mac's GM, and vice versa, so a handoff does not need the person or typing into a pane.",
+  "facts": "Today a handoff goes by scp and then typing a line into the other Mac's GM pane over ssh, which races with the person typing there and needs each GM to know the other Mac's herdr path, projects folder and pane id. The standing rule says the link moves files only between the two Macs' projects folders, never into a git repo or anything published. A Notice written before a GM session has taken its Notice file can be marked acted on and lost, and the GM Notice reader is on the unlanded fac-as77.31 work. The two Macs also run different Factory versions, and the other Mac can lag this Mac by many commits. The peer GM may be idle, in which case a Notice arrives quickly, or busy in a turn, in which case it reads the Notice after that turn ends."
+}

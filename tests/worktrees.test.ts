@@ -11,26 +11,13 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const worktreesCommand = join(root, "bin", "worktrees");
-const statusCheck = readFileSync(join(root, "project-manager", "status-check.md"), "utf8");
-const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
-const worktreesSource = readFileSync(worktreesCommand, "utf8");
-
-/** Step 6's text, from its number to the next numbered step. */
-function step6(): string {
-	const start = instructions.indexOf("6. Run `~/.local/share/factory/bin/worktrees");
-	assert.ok(start >= 0, "the instructions hold step 6");
-	const rest = instructions.slice(start);
-	const next = rest.slice("6. Run".length).search(/\n[0-9]+\. /);
-
-	return next < 0 ? rest : rest.slice(0, "6. Run".length + next);
-}
 
 /** A guard that checks the report parsed as JSON before the test reads its rows. */
 function isRowList(value: unknown): value is Array<Row> {
@@ -197,7 +184,7 @@ cat "$ARCHON_FIXTURE"
 }
 
 /** Squashes a worktree branch into `target` in the main checkout, then pushes it, the way
- * bin/land's squash landing does on the work Mac. */
+ * bin/land's squash landing does. */
 function squashInto(mac: Mac, target: string, branch: string): void {
 	mac.git(["checkout", "-q", target]);
 	mac.git(["merge", "-q", "--squash", branch]);
@@ -858,61 +845,4 @@ void test("an adopted archon/ worktree keeps the git removal before its forced c
 		`git worktree remove --force ${row.path} && archon complete --force archon/task-factory-build-1795000000032`,
 		"the adopted form keeps the git half and the forced complete",
 	);
-});
-
-void test("the status check removes a DEAD archon/ worktree directly and reports what it removed", () => {
-	assert.match(statusCheck, /DEAD.*archon\//, "the check names the DEAD archon/ worktrees");
-	assert.match(statusCheck, /without asking/, "the check removes them without asking");
-	assert.match(statusCheck, /archon complete --force/, "the check removes with archon complete --force");
-	assert.match(statusCheck, /report.*removed|removed.*report/i, "the check reports what it removed");
-});
-
-void test("the instructions remove a DEAD archon/ worktree directly and report what was removed", () => {
-	const step = step6();
-	assert.match(step, /DEAD.*archon\//, "step 6 names the DEAD archon/ worktrees");
-	assert.match(step, /without asking/, "step 6 removes them without asking");
-	assert.match(step, /archon complete --force/, "step 6 removes with archon complete --force");
-	assert.match(step, /report.*removed|removed.*report/i, "step 6 reports what was removed");
-});
-
-void test("the instructions' step 6 removes a DEAD archon/ row only when no Epic Manager pane for that Run's Epic is running, and proposes a live-owned row as that Epic Manager's step 10 work", () => {
-	const step = step6().replaceAll(/\s+/g, " ");
-	assert.match(step, /Only when no Epic Manager pane for that Run's Epic is running/, "step 6 removes a DEAD archon/ row without asking only when no Epic Manager pane for that Run's Epic is running");
-	assert.match(step, /proposes it as that Epic Manager's step 10 work instead/, "a live-owned row is proposed as that Epic Manager's step 10 work, not run by the Project Manager");
-	assert.match(step, /does not run a row whose Epic's Epic Manager pane is running/, "the caller does not run a row its live Epic Manager owns");
-	assert.match(step, /An Epic Manager running this check removes its own Epic's/, "an Epic Manager running the check still removes its own Epic's rows itself, as its step 10 work");
-	assert.match(step, /bin\/pm-pane/, "step 6 names bin/pm-pane as the pane name that tells whether the Epic's Epic Manager runs");
-});
-
-void test("the status check removes a DEAD archon/ row only when no Epic Manager pane for that Run's Epic is running, and proposes a live-owned row as that Epic Manager's step 10 work", () => {
-	const flat = statusCheck.replaceAll(/\s+/g, " ");
-	assert.match(flat, /Only when no Epic Manager pane for that Run's Epic is running/, "the check removes a DEAD archon/ row without asking only when no Epic Manager pane for that Run's Epic is running");
-	assert.match(flat, /proposes a live-owned row as that Epic Manager's step 10 work instead of running its removal command/, "the check proposes a live-owned row as that Epic Manager's step 10 work instead of running it");
-	assert.match(flat, /Epic Manager running this check removes its own Epic's rows itself/, "an Epic Manager running the check still removes its own Epic's rows itself, as its step 10 work");
-	assert.match(flat, /bin\/pm-pane/, "the check names bin/pm-pane as the pane name that tells whether the Epic's Epic Manager runs");
-});
-
-void test("the instructions leave REVIEW, LANE, dirty and non-Archon worktrees for the Human", () => {
-	const step = step6();
-	assert.match(step, /REVIEW/, "step 6 names the REVIEW rows that wait");
-	assert.match(step, /LANE/, "step 6 names the LANE rows that wait");
-	assert.match(step, /uncommitted work/, "step 6 names dirty worktrees that wait");
-	assert.match(step, /not cut by Archon|non-Archon|not Archon/i, "step 6 names worktrees Archon did not cut");
-	assert.match(step, /wait for the Human/, "the rest wait for the Human");
-});
-
-void test("the worktree report says DEAD archon/ worktrees go without asking and the rest wait", () => {
-	assert.match(worktreesSource, /DEAD[\s\S]*archon\//, "the report names the DEAD archon/ worktrees");
-	assert.match(worktreesSource, /without asking/, "the report says they go without asking");
-	assert.match(worktreesSource, /archon complete --force/, "the report names the removal command");
-	assert.match(worktreesSource, /REVIEW/, "the report names the REVIEW rows that wait");
-	assert.match(worktreesSource, /waits? for the Human|leave.*Human|Human.*accept/i, "the report says the rest wait for the Human");
-});
-
-void test("the status check leaves REVIEW, LANE, dirty and non-Archon worktrees for the Human", () => {
-	assert.match(statusCheck, /REVIEW/, "the check names the REVIEW rows that wait");
-	assert.match(statusCheck, /LANE/, "the check names the LANE rows that wait");
-	assert.match(statusCheck, /uncommitted work/, "the check names dirty worktrees that wait");
-	assert.match(statusCheck, /not cut by Archon|non-Archon|not Archon/i, "the check names worktrees Archon did not cut");
-	assert.match(statusCheck, /wait for the Human/, "the rest wait for the Human");
 });

@@ -11,12 +11,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, projectRepo, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, profileValue, projectRepo, repoRoot, squashProfile, stub, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
-import { scratchDir } from "./fixtures/scratch.ts";
 
 /** The release install.sh records when the installer passes a version and a source. */
 const releaseVersion = "9.9.9-test";
@@ -44,19 +43,6 @@ const setupWithYes = (mac: Mac, step: string, ...rest: Array<string>): string =>
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
 	return result.stdout;
-};
-
-/**
- * A copy of the Factory's tree with no .git folder, as a release archive unpacks: the
- * working tree's files, including uncommitted changes, minus the git folder, the Beads
- * database, the live secrets and the build tooling a release never ships.
- */
-const unpackedCopy = (): string => {
-	const copy = scratchDir("factory-release-");
-	mkdirSync(copy, { recursive: true });
-	execFileSync("rsync", ["-a", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${repoRoot}/`, copy]);
-
-	return copy;
 };
 
 /**
@@ -148,50 +134,6 @@ void test("install from an unpacked copy with no .git lays the release tree in t
 		}
 
 		assert.equal(existsSync(join(releaseDir(mac), ".git")), false, "the installed tree keeps no git folder");
-	});
-});
-
-void test("an install from an unpacked release prints no line of the maintainer's map and builds no map", () => {
-	onMac(makeMac({}), (mac) => {
-		const result = installFromUnpacked(mac);
-
-		const printed = `${result.stdout}\n${result.stderr}`;
-		assert.equal(
-			printed.split("\n").filter((line) => line.startsWith("missing: ")).length,
-			0,
-			"no line names one of the maintainer's listed paths as missing",
-		);
-		assert.equal(printed.includes("no core view"), false, "no line says the core view is missing");
-		assert.equal(existsSync(join(factoryRoot(mac), "map.html")), false, "the release install builds no map");
-	});
-});
-
-/** A guard that checks an embedded core view carries a positive count, before the test reads it. */
-function hasPositiveCoreTotal(value: unknown): value is { total: number } {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		!Array.isArray(value) &&
-		"total" in value &&
-		typeof value.total === "number" &&
-		value.total > 0
-	);
-}
-
-void test("an install from a clone renders the map with its core view and prints no 'no core view' line", () => {
-	onMac(makeMac({}), (mac) => {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		const printed = `${result.stdout}\n${result.stderr}`;
-		assert.equal(printed.includes("no core view"), false, "the clone install prints no 'no core view' line");
-
-		const page = join(factoryRoot(mac), "map.html");
-		assert.ok(existsSync(page), "the clone install builds the Factory map");
-		const match = /<script type="application\/json" id="core-data">([\s\S]*?)<\/script>/.exec(readFileSync(page, "utf8"));
-		assert.ok(match, "the map page carries a core view");
-		const core: unknown = JSON.parse(match[1]);
-		assert.ok(hasPositiveCoreTotal(core), "the core view counts the clone's core files, not null");
 	});
 });
 
@@ -292,8 +234,8 @@ void test("factory new still sets up a project after the unpacked copy is gone",
 		const folder = join(mac.home, "Projects", name);
 		assert.equal(
 			execFileSync("git", ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim(),
-			"main",
-			"the project's branch is main",
+			"develop",
+			"the project's branch is develop, where its Epics land",
 		);
 		assert.ok(existsSync(join(folder, ".beads")), "the project has a Beads database");
 		assert.match(

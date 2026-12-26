@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Brings the Manager of this herdr pane back on its own conversation, role, Epic and branch.
+
+    manager-resume
+
+herdr runs it in a pane after its server restarts, in place of the plain pi it would start: each
+Manager reports this command at its start (project-manager/factory-manager.ts). It takes the newest
+Manager the Factory's record names for the pane, and becomes that Manager's launcher.
+"""
+import os
+import sys
+
+from factory_core.managers import command_to_bring_back, every
+
+pane = os.environ.get("HERDR_PANE_ID", "")
+held = [manager for manager in every() if pane and manager.pane == pane]
+if not held:
+    sys.exit(f"manager-resume: the Factory's record names no Manager for pane {pane or '(none: run it in a herdr pane)'}, so none was started.")
+manager = max(held, key=lambda each: each.started_at)
+if not os.path.isdir(manager.folder):
+    sys.exit(f"manager-resume: {manager.label} led {manager.folder}, which is gone, so it was not started.")
+os.chdir(manager.folder)
+os.execv("/bin/sh", ["sh", "-c", "exec env " + command_to_bring_back(manager)])

@@ -9,7 +9,7 @@
  * to the bridge's GATED_MODELS list, Opus 5.6 and Sonnet 5.6, so a Run on pi 1.9.0 lists them;
  * on the Managers' pi 1.11.0 the clones stay inert because its catalog lists the real models.
  * The pinned source is therefore the fork's tag,
- * git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.2, which pi keeps pinned.
+ * git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3, which pi keeps pinned.
  * A Mac that still holds the old npm bridge loses its settings
  * entry and its npm copy when install adds the git one, so the two never load together
  * and register the claude-bridge provider twice. The seam is installation:
@@ -26,7 +26,7 @@ import { logOf, makeMac, piCalls, pinnedValue } from "./fixtures/install-mac.ts"
 const repoRoot = join(import.meta.dirname, "..");
 
 /** The fork source install pins for both Factory pi folders. */
-const forkBridge = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.2";
+const forkBridge = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3";
 
 /** The old npm source a Mac installed before fac-mre8.20 still names, seeded here as that Mac's state. */
 const oldNpmBridge = "npm:pi-claude-bridge@0.13.2";
@@ -83,7 +83,7 @@ const removeMac = (mac: ReturnType<typeof makeMac>): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
 };
 
-void test("install pins the Factory's fork of the bridge at v0.13.4-factory.2", () => {
+void test("install pins the Factory's fork of the bridge at v0.13.4-factory.3", () => {
 	assert.equal(pinnedValue("bridge"), forkBridge);
 });
 
@@ -148,11 +148,4 @@ void test("the patch file is gone and install applies no bridge patch", () => {
 	);
 	const install = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8");
 	assert.doesNotMatch(install, /patch_claude_bridge/, "install has no step that applies a bridge patch");
-});
-
-void test("install's version comment names the fork, upstream issue 308 and the recheck Bead", () => {
-	const install = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8");
-	assert.match(install, /bradley-mankoff\/pi-claude-bridge@v0\.13\.4-factory\.2/, "the version comment names the fork");
-	assert.match(install, /#308/, "the version comment names when the fork can go away");
-	assert.match(install, /fac-mre8\.9/, "the version comment names the recheck Bead");
 });

@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { recordManager } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -153,15 +154,7 @@ HOME="$PEER_HOME" PATH="$PEER_PATH" eval "$*"
 	const herdrStub = `#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
 if [ "$1 $2" = "pane list" ]; then
-	if [ "$HERDR_GM_STOPS_AFTER_CHECK" = 1 ]; then
-		count_file="$HERDR_LOG.count"
-		count=0
-		if [ -f "$count_file" ]; then count=$(cat "$count_file"); fi
-		count=$((count + 1))
-		printf '%s\\n' "$count" >"$count_file"
-		if [ "$count" -gt 1 ]; then printf '{"result":{"panes":[]}}\\n'; exit 0; fi
-	fi
-	printf '{"result":{"panes":%s}}\\n' "$HERDR_PANES"
+	printf '{"result":{"panes":[]}}\\n'
 fi
 exit 0
 `;
@@ -183,7 +176,14 @@ exit 0
 	// Notice in the file below is the real tell-pm's dated line, as a GM would find it.
 	fs.copyFileSync(tellPmSource, path.join(peerInstalledBin, "tell-pm"));
 	fs.chmodSync(path.join(peerInstalledBin, "tell-pm"), 0o755);
+	fs.cpSync(path.join(path.dirname(tellPmSource), "factory_core"), path.join(peerInstalledBin, "factory_core"), { recursive: true });
 	fs.copyFileSync(findManagerSource, path.join(peerInstalledBin, "pm-find-manager"));
+
+	if (options.gmStopsAfterCheck) {
+		// The GM is there when the peer is asked whether it is ready, and gone when the line arrives.
+		fs.writeFileSync(path.join(peerInstalledBin, "pm-find-manager"), '#!/bin/sh\n[ ! -e "$HERDR_LOG.asked" ] || exit 1\n: > "$HERDR_LOG.asked"\n');
+	}
+
 	fs.chmodSync(path.join(peerInstalledBin, "pm-find-manager"), 0o755);
 	fs.copyFileSync(epicOwnerPaneSource, path.join(peerInstalledBin, "epic-owner-pane"));
 	fs.chmodSync(path.join(peerInstalledBin, "epic-owner-pane"), 0o755);
@@ -237,8 +237,7 @@ exit 0
 		assert.equal(init.status, 0, `git init of the scratch peer home failed: ${init.stderr}`);
 	}
 
-	const gmRunning = options.gmRunning !== false;
-	const panes = gmRunning ? [{ label: "gm", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" }] : [];
+	if (options.gmRunning !== false) {recordManager(peerHome, "gm", { role: "gm", folder: peerHome });}
 
 	// The peer shell's PATH: the stub bin ahead of the test Mac's PATH ordinarily, so no
 	// call reaches a real herdr; under a bare ssh PATH, only the standard folders a
@@ -257,8 +256,6 @@ exit 0
 			PEER_HOME: peerHome,
 			PEER_PATH: peerPath,
 			HERDR_LOG: herdrLog,
-			HERDR_PANES: JSON.stringify(panes),
-			HERDR_GM_STOPS_AFTER_CHECK: options.gmStopsAfterCheck ? "1" : "0",
 			...extraEnv,
 		};
 
@@ -501,20 +498,6 @@ void test("the receiving helper on a different Factory version still leaves the 
 	assert.equal(h.noticeLines().length, 1);
 });
 
-void test("the receiving helper finds its own Mac's herdr under a bare ssh PATH and leaves the Notice", () => {
-	// A non-interactive ssh shell reads only ~/.zshenv, so its PATH holds none of the
-	// folders a Mac installs herdr in; the helper must find this Mac's herdr on its own.
-	const h = makeHarness({ bareSshPath: true });
-
-	const result = h.receive("sender-mac", "sent over a bare ssh shell");
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(h.noticeLines().length, 1, "one Notice line is left");
-	assert.match(h.noticeLines()[0], /sender-mac/);
-	assert.match(h.noticeLines()[0], /sent over a bare ssh shell/);
-	assert.equal(h.logShowsTyping(h.herdrLog()), false, "herdr prompt and send-keys were never called");
-});
-
 void test("factory gm-send reaches a peer whose ssh shell has a bare PATH, as a real non-interactive ssh shell does", () => {
 	const h = makeHarness({ bareSshPath: true });
 
@@ -526,39 +509,6 @@ void test("factory gm-send reaches a peer whose ssh shell has a bare PATH, as a 
 	assert.match(h.noticeLines()[0], /the other Mac is on a bare PATH/);
 	assert.equal(h.logShowsTyping(h.sshLog()), false, "the ssh call never asks herdr to type");
 	assert.equal(h.logShowsTyping(h.herdrLog()), false, "herdr prompt and send-keys were never called");
-});
-
-void test("the README advertises the two-computer GM link as a feature that comes with the Factory", () => {
-	const readme = fs.readFileSync(path.join(repoRoot, "README.md"), "utf8");
-
-	assert.match(readme, /gm-send/, "the README names the command a GM uses to reach the other Mac's GM");
-	assert.match(readme, /other Mac/, "the README advertises the link between two computers");
-	assert.match(readme, /comes with the Factory/, "the README offers the link as a feature that comes with the Factory");
-});
-
-void test("the core spec stays single-user, naming the two-computer link only as an optional feature beside it", () => {
-	const coreSpec = fs.readFileSync(path.join(repoRoot, "2026-10-16-factory-stack.md"), "utf8");
-
-	// The core description stays worded for one person on one computer: the Goal still
-	// opens with the one Human and no link, and the spec itself says the core is worded
-	// that way because most people who install the Factory have one computer.
-	const goal = coreSpec.slice(0, coreSpec.indexOf("## Words"));
-	assert.match(goal, /one person on one computer/, "the spec states the core is worded for one person on one computer");
-	assert.match(goal, /most people who install the Factory have one computer/, "the spec says why the core stays single-computer");
-	const optionalAt = goal.indexOf("An optional second Mac");
-	assert.ok(optionalAt > 0, "the spec names the link as an optional second Mac beside the core");
-	const core = goal.slice(0, optionalAt);
-	assert.match(core, /The Human gives an Idea/, "the core description still opens with one Human giving an Idea");
-	assert.doesNotMatch(core, /gm-send|GM_PEER/, "the core description does not make the two-computer link part of the core");
-	// Wherever the spec names the link at all, it names it only as an optional feature
-	// beside that core, one a Mac with no peer named does not have.
-	const linkParagraphs = coreSpec.split(/\n\n+/).filter((paragraph) => /gm-send|GM_PEER/.test(paragraph));
-	assert.ok(linkParagraphs.length >= 1, "the spec names the link somewhere beside the core");
-
-	for (const paragraph of linkParagraphs) {
-		assert.match(paragraph, /optional/i, "every paragraph naming the link calls it optional");
-		assert.match(paragraph, /works unchanged/, "every paragraph naming the link says a Mac with no peer named works unchanged");
-	}
 });
 
 void test("factory gm-send with a file and a folder copies both into the peer's Downloads, creating it when missing, prints their exact paths and lists them in the Notice", () => {
@@ -728,7 +678,7 @@ void test("factory gm-send with files to a peer whose GM is not running copies n
 	const errorLine = oneErrorLine(result.stderr);
 	assert.equal(
 		errorLine,
-		"factory: gm-send: the GM at peer-mac did not take the line and files (the peer is not ready): gm-receive: no running GM on this Mac (no gm pane with an agent in it), so no Notice was left",
+		"factory: gm-send: the GM at peer-mac did not take the line and files (the peer is not ready): gm-receive: no running GM on this Mac, so no Notice was left",
 		"the one error is clean: no doubled period and the peer's 'no Notice was left' is not repeated as 'nothing was sent'",
 	);
 	assert.equal(fs.existsSync(h.downloadsDir), false, "no Downloads folder was created on the peer");

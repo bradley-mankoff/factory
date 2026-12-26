@@ -4,7 +4,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { recordManager } from "./fixtures/factory-home.ts";
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -39,7 +41,7 @@ function readLaunch(capture: string): Launch {
   return launch;
 }
 
-function makeHarness(options: { gmModel?: string | null; chains?: Record<string, Array<{ model: string; thinking: string }>> } = {}) {
+function makeHarness(options: { gmModel?: string | null; omitFolderLines?: boolean; chains?: Record<string, Array<{ model: string; thinking: string }>> } = {}) {
   const root = scratchDir("factory-gm-");
   const home = path.join(root, "home");
   const repo = path.join(root, "repo");
@@ -63,8 +65,7 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
       "PM_MODEL=test-provider/chosen-model",
       ...(gmModel ? [`GM_MODEL=${gmModel}`] : []),
       `PROJECTS_DIR=${projects}`,
-      "LIBRARY=$HOME/.local/share/factory/archon/workflows",
-      "ARCHON_HOME=$HOME/.local/share/factory/archon",
+      ...(options.omitFolderLines ? [] : ["LIBRARY=$HOME/.local/share/factory/archon/workflows", "ARCHON_HOME=$HOME/.local/share/factory/archon"]),
     ].join("\n") + "\n",
   );
 
@@ -87,10 +88,10 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
   printf 'env.PI_CHAINS_FILE=%s\\n' "\${PI_CHAINS_FILE-<unset>}"
   printf 'env.PI_SKIP_VERSION_CHECK=%s\\n' "\${PI_SKIP_VERSION_CHECK-<unset>}"
   printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
+  printf 'env.LIBRARY=%s\\n' "\${LIBRARY-<unset>}"
   printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
   printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
   printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
-  printf 'env.FACTORY_ACCUMULATED_FILE=%s\\n' "\${FACTORY_ACCUMULATED_FILE-<unset>}"
   printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
   printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
   for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
@@ -124,14 +125,11 @@ exit 0
   }
 
   delete baseEnv.FACTORY_CHECK;
-  delete baseEnv.WORKSPACE;
-  delete baseEnv.FACTORY_PM_BRANCH;
   delete baseEnv.FACTORY_NOTICES_FILE;
-  delete baseEnv.FACTORY_ACCUMULATED_FILE;
-  // The calling shell's live Archon home and Epic Manager identity are a
+  // The calling shell's live Archon home and Manager launch identity are a
   // Manager's launch settings, not this test's: the child carries the scratch
   // Archon home below and no inherited Epic (fac-as77.41.1).
-  delete baseEnv.FACTORY_EM_EPIC;
+  stripManagerLaunchEnv(baseEnv);
   delete baseEnv.ARCHON_HOME;
   delete baseEnv.PM_MODEL;
   delete baseEnv.GM_MODEL;
@@ -152,7 +150,6 @@ exit 0
       PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
       FACTORY_DEMOS: "/inherited/demos",
       FACTORY_NOTICES_FILE: "/inherited/notices.md",
-      FACTORY_ACCUMULATED_FILE: "/inherited/accumulated",
       GM_MODEL: "/inherited/gm-model",
       ...extraEnv,
     };
@@ -243,6 +240,13 @@ function linkGm(h: { bin: string }): void {
   fs.symlinkSync(path.join(repoRoot, "project-manager", "gm"), path.join(h.bin, "gm"));
 }
 
+/** A GM the Factory's record names as running, and herdr's list with the pane it is in. */
+const runningGm = (h: { home: string; projects: string }, pane = "w9:p7"): string => {
+  recordManager(h.home, "gm", { role: "gm", folder: h.projects, pane });
+
+  return JSON.stringify([{ label: "gm", agent: "pi", pane_id: pane, workspace_id: "w9", tab_id: "w9:t2" }]);
+};
+
 void test("gm typed inside a scratch project starts pi in the Profile's projects folder, not the project", () => {
   const h = makeHarness();
 
@@ -259,25 +263,28 @@ void test("gm typed inside a scratch project starts pi in the Profile's projects
   );
 });
 
-void test("a GM start leaves a pid record naming its pid in the Managers' folder, for an install to read (fac-as77.68.1)", () => {
-  const h = makeHarness();
-  // Gm names the Managers' folder beside itself, so this test runs a copy of the
-  // Factory tree in the harness's scratch folder, the one place its pm-agent folder
-  // can stand without other tests' starts writing into the real checkout's.
-  const factory = path.join(h.root, "factory");
-  const excludedNames = new Set([".git", ".beads", ".code-review-graph", "node_modules", "pm-agent"]);
-  fs.cpSync(repoRoot, factory, { recursive: true, filter: (source) => !excludedNames.has(path.basename(source)) });
-  fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
+void test("a GM start exports the default library and Archon home when the Profile names neither", () => {
+  const h = makeHarness({ omitFolderLines: true });
 
-  const result = h.run(path.join(factory, "project-manager", "gm"));
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
+    cwd: h.repo,
+    env: { LIBRARY: "", ARCHON_HOME: "" },
+  });
 
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+
   const launch = h.readLaunch(result.capture);
-  const record = path.join(factory, "pm-agent", "pids", launch.pid);
+
   assert.equal(
-    fs.readFileSync(record, "utf8").trim(),
-    launch.pid,
-    "the record names the pid pi runs under, the pid the launcher exec'd with",
+    launch.env.LIBRARY,
+    path.join(h.home, ".local", "share", "factory", "archon", "workflows"),
+    "the library pi is pointed at is the settings list's default, not nothing",
+  );
+  assert.equal(
+    launch.env.ARCHON_HOME,
+    path.join(h.home, ".local", "share", "factory", "archon"),
+    "Archon's home pi is pointed at is the settings list's default, not nothing",
   );
 });
 
@@ -309,9 +316,7 @@ void test("a second gm through a link jumps to the running pane and starts no se
   const h = makeHarness();
   linkGm(h);
 
-  const panes = JSON.stringify([
-    { label: "gm", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-  ]);
+  const panes = runningGm(h);
 
   const result = h.run("gm", {
     env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
@@ -347,11 +352,6 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
     launch.env.FACTORY_NOTICES_FILE,
     path.join(h.home, ".local", "share", "factory", "notices", "gm.md"),
     "the Notice reader the Managers' folder loads reads the GM's Notice file",
-  );
-  assert.equal(
-    launch.env.FACTORY_ACCUMULATED_FILE,
-    path.join(h.home, ".local", "share", "factory", "notices", "gm.accumulated"),
-    "the GM's second, accumulated file reaches its session, and an inherited one does not",
   );
   assert.equal(
     launch.env.ARCHON_HOME,
@@ -545,9 +545,7 @@ void test("gm starts on chain/gm with no fallback when the Chains file names no 
 void test("a second gm jumps to the running pane and starts no second pi", () => {
   const h = makeHarness();
 
-  const panes = JSON.stringify([
-    { label: "gm", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-  ]);
+  const panes = runningGm(h);
 
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
@@ -566,9 +564,7 @@ void test("a second gm jumps to the running pane and starts no second pi", () =>
 void test("gm outside herdr prints one line and exits nonzero while the GM runs in herdr", () => {
   const h = makeHarness();
 
-  const panes = JSON.stringify([
-    { label: "gm", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
-  ]);
+  const panes = runningGm(h);
 
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     env: { HERDR_PANES: panes },
@@ -593,18 +589,13 @@ void test("the GM's start does not rename its tab PM", () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_AGENT, "gm");
-  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
-    "pane list",
-    "pane rename w1:p1 gm",
-  ]);
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane rename w1:p1 gm"]);
 });
 
 void test("gm restarts in its own pane as today when the name is on its own pane", () => {
   const h = makeHarness();
 
-  const panes = JSON.stringify([
-    { label: "gm", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-  ]);
+  const panes = runningGm(h, "w1:p1");
 
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
@@ -612,10 +603,7 @@ void test("gm restarts in its own pane as today when the name is on its own pane
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_AGENT, "gm", "pi starts in the restarted pane");
-  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
-    "pane list",
-    "pane rename w1:p1 gm",
-  ]);
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane rename w1:p1 gm"]);
 });
 
 /** A herdr stand-in, logging every call the way the harness's own stand-in does, whose
@@ -837,7 +825,7 @@ void test("on a neutral Profile the job's installed gm-login starts the GM when 
       "server",
       "pane list",
       `workspace create --cwd ${path.join(mac.home, "Projects")} --label gm --no-focus`,
-      `pane run w9:p1 ${path.join(mac.home, ".local", "share", "factory", "project-manager", "gm")}`,
+      `pane run w9:p1 ${path.join(fs.realpathSync(mac.home), ".local", "share", "factory", "project-manager", "gm")}`,
     ]);
   } finally {
     fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
@@ -1000,18 +988,27 @@ void test("with a file already at ~/.local/bin/gm install leaves it and prints o
   }
 });
 
-void test("install removes an old ~/.local/bin/foreman link into the Factory", () => {
+void test("an install over an earlier release takes away the command links and files that release no longer has", () => {
   const mac = makeMac({ profile: addonsProfile("commands") });
   pathWithNoGm(mac);
   const factory = path.join(mac.home, ".local", "share", "factory");
-  const oldLink = path.join(mac.home, ".local", "bin", "foreman");
-  fs.mkdirSync(path.dirname(oldLink), { recursive: true });
-  fs.symlinkSync(path.join(factory, "project-manager", "foreman"), oldLink);
+  const bin = path.join(mac.home, ".local", "bin");
+  const dropped = [["foreman", path.join(factory, "project-manager", "foreman")], ["activity", path.join(factory, "bin", "activity")]];
+  fs.mkdirSync(bin, { recursive: true });
+
+  for (const [name, program] of dropped) {
+    fs.mkdirSync(path.dirname(program), { recursive: true });
+    fs.writeFileSync(program, "#!/bin/sh\n");
+    fs.symlinkSync(program, path.join(bin, name));
+  }
+
+  fs.writeFileSync(path.join(factory, "map.html"), "the map page of an earlier release");
 
   try {
     const result = mac.install();
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(fs.existsSync(oldLink), false, "the old Factory link at ~/.local/bin/foreman is removed");
+    assert.deepEqual(dropped.filter(([name]) => fs.lstatSync(path.join(bin, name), { throwIfNoEntry: false })), []);
+    assert.equal(fs.existsSync(path.join(factory, "map.html")), false);
   } finally {
     fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
   }

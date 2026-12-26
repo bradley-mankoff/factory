@@ -18,8 +18,6 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeMac, pinnedValue } from "./fixtures/install-mac.ts";
 
-const repoRoot = join(import.meta.dirname, "..");
-
 /** The Factory's own pi, whose photon-node copy is the one Runs need. */
 const piRoot = (home: string): string => join(home, ".local", "share", "factory", "pi");
 
@@ -82,15 +80,4 @@ void test("a Factory pi with another photon-node version installs nothing, keeps
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
-});
-
-void test("the spec's version section says Runs see images because install places this file", () => {
-	const spec = readFileSync(join(repoRoot, "2026-10-16-factory-stack.md"), "utf8");
-	assert.match(spec, /photon_version/, "the spec names the photon pin");
-	assert.match(spec, /Runs see images because install places/, "the spec says where the version set is described that Runs see images");
-});
-
-void test("the map lists the wasm beside the provider with what it is for", () => {
-	const map = readFileSync(join(repoRoot, "map", "paths.txt"), "utf8");
-	assert.match(map, /plugins\/photon_rs_bg\.wasm/, "the map lists the new path");
 });

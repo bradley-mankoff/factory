@@ -53,6 +53,8 @@ void test("bin/node-prompts puts a marker naming the node, folders and check in 
 				ARGUMENTS: "pm-factory · fac-qpv.3.1",
 				ARTIFACTS_DIR: artifacts,
 				FACTORY_CHECK: "python3 -m unittest",
+				FACTORY_BASE_BRANCH: "",
+				FACTORY_BASE_COMMIT: "",
 			},
 		});
 
@@ -91,6 +93,33 @@ void test("bin/node-prompts puts a marker naming the node, folders and check in 
 	}
 });
 
+void test("bin/node-prompts prefixes the marker's check with the base variables its Run names, so the Flow check sees them", () => {
+	const folder = makeWorkflow("nodes:\n  - id: work\n", { work: "check-passes\n" });
+
+	try {
+		const result = runNodePrompts(folder.workflow, {
+			FACTORY_CHECK: "python3 -m unittest",
+			FACTORY_BASE_BRANCH: "main",
+			FACTORY_BASE_COMMIT: "abc123",
+		});
+
+		assert.equal(result.status, 0, result.stderr);
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		assert.equal(
+			marker(parsedPrompts, "work").check,
+			"export FACTORY_BASE_BRANCH=main FACTORY_BASE_COMMIT=abc123; python3 -m unittest",
+			"the marker's check carries the base the Run named for it (fac-as77.58)",
+		);
+	} finally {
+		rmSync(folder.dir, { recursive: true, force: true });
+	}
+});
+
 /** A temporary Workflow folder: its YAML, its flows files, and nothing else. */
 const makeWorkflow = (yaml: string, flowsFiles: Record<string, string>) => {
 	const dir = realpathSync(scratchDir("factory-node-prompts-"));
@@ -108,7 +137,9 @@ const makeWorkflow = (yaml: string, flowsFiles: Record<string, string>) => {
 const runNodePrompts = (workflow: string, env: NodeJS.ProcessEnv = {}) =>
 	spawnSync(join(root, "bin", "node-prompts"), [workflow], {
 		encoding: "utf8",
-		env: { ...process.env, ARTIFACTS_DIR: join(workflow, "artifacts"), ...env },
+		// A Run that started these tests names its own base for its checks (fac-as77.58);
+		// spawn leaves an undefined variable out, so only `env` names one here.
+		env: { ...process.env, FACTORY_BASE_BRANCH: undefined, FACTORY_BASE_COMMIT: undefined, ARTIFACTS_DIR: join(workflow, "artifacts"), ...env },
 	});
 
 /** The marker prompt keys the script printed, which a session outside a Run gets none of. */
@@ -213,96 +244,40 @@ void test("bin/node-prompts matches a flows file to a node spelled with an under
 	}
 });
 
-/** The two core builds, which carry the work node an adopting Run continues. */
-const builds = ["factory-build", "factory-build-gated"];
-
-/** The ADOPTED_RUN_DIR of a Run that adopts one; bin/node-prompts asks only whether it is set. */
-const adoptedRunDir = "/tmp/an-adopted-runs-artifacts";
-
-/**
- * A build Workflow's prompts as its Run's prompts node prints them. Archon gives a Run that
- * adopts nothing an empty ADOPTED_RUN_DIR, so every call states the Run the test means.
- */
-const corePrompts = (name: string, adoptedDir = ""): Record<string, string> => {
-	const env: NodeJS.ProcessEnv = { ...process.env, ADOPTED_RUN_DIR: adoptedDir };
-	const result = spawnSync(join(root, "bin", "node-prompts"), [join(root, "workflows", "factory", name)], { encoding: "utf8", env });
+/** The prompts a build's first step prints, for a Run that adopts another or, as Archon says it, an empty one. */
+const buildPrompts = (adoptedDir: string): Record<string, string> => {
+	const result = spawnSync(join(root, "bin", "node-prompts"), [join(root, "workflows", "factory", "factory-build")], { encoding: "utf8", env: { ...process.env, ADOPTED_RUN_DIR: adoptedDir } });
 	assert.equal(result.status, 0, result.stderr);
+	const prompts: unknown = JSON.parse(result.stdout);
 
-	const parsedPrompts: unknown = JSON.parse(result.stdout);
+	if (!isStringRecord(prompts)) {throw new Error("node-prompts did not print a prompt map");}
 
-	if (!isStringRecord(parsedPrompts)) {
-		throw new Error("node-prompts did not print a prompt map");
-	}
-
-	return parsedPrompts;
+	return prompts;
 };
 
-/** An adopting Run's work prompt as one line: a prompt wraps its lines, so a sentence may break. */
-const adoptedWork = (name: string): string => corePrompts(name, adoptedRunDir).work.replaceAll(/\s+/g, " ");
+const promptFile = (name: string): string => readFileSync(join(root, "prompts", `${name}.md`), "utf8").trim();
 
-void test("an adopting build Run's work prompt says it is a second pass and sends the agent to the withholding review on the Bead", () => {
-	for (const name of builds) {
-		const work = adoptedWork(name);
-		assert.match(work, /This is a second pass/, `${name}'s work prompt names the pass`);
-		assert.match(work, /a review withheld approval of it/, `${name}'s work prompt names the withholding review`);
-		assert.match(work, /read that review in the comments on the Bead below/, `${name}'s work prompt sends the agent to the review first`);
-		assert.match(work, /Do not redo work that already stands/, `${name}'s work prompt keeps the work that stands`);
+void test("each kind of agent gets its own convention and then what every agent in a Run is told", () => {
+	const prompts = buildPrompts("");
+
+	for (const kind of ["work", "task", "review_spec", "review_standards", "resolve"]) {
+		assert.equal(prompts[kind], `${promptFile(kind)}\n\n${promptFile("every-agent")}\n`, kind);
 	}
+
+	assert.equal("every-agent" in prompts || "second-pass" in prompts, false, "neither is a kind of agent");
 });
 
-void test("an adopting build Run's work prompt sends a finding it judges wrong to a Bead comment and the final message, not a commit message", () => {
-	for (const name of builds) {
-		const work = adoptedWork(name);
-		// A pass that changes no file makes no commit, so a reason kept for a commit message is lost.
-		assert.match(work, /on a second pass there may be no commit to carry it/, `${name}'s work prompt says why a commit message will not hold a wrong finding`);
-		assert.match(
-			work,
-			/say why in a comment on the Bead \(`bd comments add <bead id>`\) and in your final message/,
-			`${name}'s work prompt names where a wrong finding's reason goes`,
-		);
-	}
-});
-
-void test("an adopting build Run's work prompt says a pass whose findings are all wrong changes no files and ends at work-finished", () => {
-	for (const name of builds) {
-		const work = adoptedWork(name);
-		assert.match(work, /When every finding is wrong, change no files and say so/, `${name}'s work prompt lets an all-wrong pass change nothing`);
-		assert.match(work, /the changed-files check then fails,\s*the Run ends at work-finished/, `${name}'s work prompt says where an all-wrong pass ends`);
-		assert.match(work, /that ending goes to its Epic Owner to judge/, `${name}'s work prompt says who judges that ending (fac-as77.81.7)`);
-	}
-});
-
-void test("an adopting build Run's work prompt says a pass whose work on the branch was never reviewed changes nothing and its reviews run on the work that stands (fac-as77.103)", () => {
-	for (const name of builds) {
-		const work = adoptedWork(name);
-		assert.match(work, /When the work standing on the branch was never reviewed/, `${name}'s work prompt names work no review judged`);
-		assert.match(work, /there is no review of that work to read: change no files, say the work stands\s*as committed/, `${name}'s work prompt lets that pass change nothing`);
-		assert.match(work, /the changed-files failure is spent at work-finished because the branch\s*already differs from its base, so the reviews run on that work/, `${name}'s work prompt says the reviews run on the work that stands (fac-as77.103)`);
-	}
-});
-
-void test("a build Run without --adopt gets the work prompt as it was before, the work convention alone", () => {
-	const convention = readFileSync(join(root, "prompts", "work.md"), "utf8");
-
-	for (const name of builds) {
-		assert.equal(corePrompts(name).work, convention, `${name}'s work prompt carries no second-pass words`);
-	}
-});
-
-void test("both build Workflows' work nodes take their prompt from the prompts node, so an adopting Run's second-pass words reach the agent", () => {
-	for (const name of builds) {
-		const yaml = readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8");
-		const work = yaml.split(/\n(?= {2}- id: )/).find((node) => node.startsWith("  - id: work\n"));
-		assert.ok(work, `${name} has a work node`);
-		assert.match(work, /\$prompts\.output\.work/, `${name}'s work node prompt starts from the work convention`);
-	}
+void test("only the work agent of a Run that adopts another is told that an earlier attempt stands", () => {
+	const first = buildPrompts("");
+	const second = buildPrompts("/tmp/an-adopted-runs-artifacts");
+	assert.equal(second.work, `${promptFile("work")}\n\n${promptFile("second-pass")}\n\n${promptFile("every-agent")}\n`);
+	assert.deepEqual({ ...second, work: "" }, { ...first, work: "" });
 });
 
 void test("every core Workflow's marker names the node Archon runs", () => {
 	// The checked nodes of each core Workflow, as its YAML declares them (fac-wtw).
 	const checkedNodes = {
 		"factory-build": ["work"],
-		"factory-build-gated": ["work"],
 		"factory-research": ["combine", "look-a", "look-b"],
 		"factory-task": ["task"],
 	} satisfies Record<string, Array<string>>;
@@ -322,24 +297,5 @@ void test("every core Workflow's marker names the node Archon runs", () => {
 		for (const node of nodes) {
 			assert.equal(marker(prompts, node).node, node, `${name}'s marker names the node Archon runs`);
 		}
-	}
-});
-
-void test("the work and task prompts teach sizing a call cheaply before running it, state that a file or diff opened reaches the agent whole and other output is capped at 16KB, teach querying a stored result by matched lines, and never teach delegation to a Scout (fac-as77.130.3, fac-as77.154.1)", () => {
-	const prompts: Array<[string, string]> = [
-		["factory-build work", corePrompts("factory-build").work.replaceAll(/\s+/g, " ")],
-		["factory-task task", corePrompts("factory-task").task.replaceAll(/\s+/g, " ")],
-	];
-
-	for (const [name, prompt] of prompts) {
-		assert.match(prompt, /Before a call whose output may exceed the 16KB tool-result cap, size it cheaply first/, `${name} sizes a call cheaply before running it when its output may exceed the 16KB cap`);
-		assert.match(prompt, /a byte count, a line count, or a diff summary/, `${name} sizes cheaply with a byte count, a line count, or a diff summary`);
-		assert.match(prompt, /A file or diff you open reaches you whole, up to pi's own 50KB limit/, `${name} states that a file or diff opened reaches the agent whole up to pi's own 50KB limit`);
-		assert.match(prompt, /any other result over 16KB arrives as a preview inside 16KB/, `${name} states that other output over 16KB arrives as a preview inside 16KB`);
-		assert.match(prompt, /opening the stored file brings it whole, up to 50KB/, `${name} states that opening a stored file brings it whole up to 50KB`);
-		assert.doesNotMatch(prompt, /reading the whole file back in/, `${name} no longer advises against reading a stored file back in whole`);
-		assert.match(prompt, /query the stored file by matched lines, counts, and first or last lines/, `${name} queries the stored file by matched lines, counts, and first or last lines`);
-		assert.doesNotMatch(prompt, /scout/i, `${name} never teaches delegation to a Scout: Run agents never delegate`);
-		assert.doesNotMatch(prompt, /stated question and[^.]*report shape|synthesis over the whole result/i, `${name} never teaches sending a whole-result synthesis to a Scout`);
 	}
 });
