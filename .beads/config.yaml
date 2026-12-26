@@ -71,6 +71,6 @@
 # - linear.api_key  → use LINEAR_API_KEY env var instead
 # - github.token    → use GITHUB_TOKEN env var instead
 
-sync.remote: "https://github.com/bradley-mankoff/factory-beads.git"
+# sync.remote: "https://github.com/bradley-mankoff/factory-beads.git"
 prime:
     max-memory-chars: 20000
