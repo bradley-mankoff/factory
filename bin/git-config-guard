@@ -29,10 +29,18 @@ changed="$artifacts/git-config-changed.txt"
 common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
 shared_config="$common_dir/config"
 
-# The keys of a config listing (one `key=value` or bare `key` per line), deduplicated:
+# The sed commands that drop the two sections left alone, for both readers below.
+drop_unguarded='/^branch\./d; /^remote\./d'
+
+# The guarded keys of a config listing (one `key=value` or bare `key` per line), deduplicated:
 # the key itself never contains the first `=`, which separates it from its value.
 keys_of() {
-	git config --no-includes "$@" --list 2>/dev/null | sed 's/=.*$//' | sort -u
+	git config --no-includes "$@" --list 2>/dev/null | sed "s/=.*\$//; $drop_unguarded" | sort -u
+}
+
+# guarded <where>: every guarded key with its values, one line each, a value's own line ends made \001.
+guarded() {
+	git config --no-includes "$@" --list -z 2>/dev/null | LC_ALL=C tr '\n\000' '\001\n' | LC_ALL=C sed "$drop_unguarded"
 }
 
 # format_values <present 0|1> <values>: how a key's values read in the report —
@@ -59,6 +67,12 @@ restore)
 		printf 'git-config-guard: no recorded shared git config in %s; the record node did not run or could not write it.\n' "$artifacts" >&2
 		exit 1
 	}
+	# Both files are read once first, because key by key takes two git processes a key, and hardly
+	# any Run changes one.
+	if cmp -s "$recorded" "$shared_config" || [ "$(guarded --file "$recorded")" = "$(guarded --local)" ]; then
+		printf 'git-config-guard: no guarded shared git config key changed.\n'
+		exit 0
+	fi
 	keys_file=$(mktemp "${TMPDIR:-/tmp}/git-config-guard-keys.XXXXXX")
 	lines_file=$(mktemp "${TMPDIR:-/tmp}/git-config-guard-lines.XXXXXX")
 	trap 'rm -f "$keys_file" "$lines_file"' EXIT INT TERM HUP
@@ -66,9 +80,6 @@ restore)
 	: >"$lines_file"
 	while IFS= read -r key; do
 		[ -n "$key" ] || continue
-		case $key in
-		branch.* | remote.*) continue ;;
-		esac
 		recorded_values=$(git config --no-includes --file "$recorded" --get-all "$key" 2>/dev/null) && recorded_present=1 || recorded_present=0
 		current_values=$(git config --no-includes --local --get-all "$key" 2>/dev/null) && current_present=1 || current_present=0
 		if [ "$recorded_present" = "$current_present" ] && [ "$recorded_values" = "$current_values" ]; then

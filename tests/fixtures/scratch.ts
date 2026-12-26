@@ -162,10 +162,11 @@ if (ownParent) {process.env.TMPDIR = ownParent;}
  * scripts/check strikes the same names. */
 const inheritedEnv = new Set(["WORKFLOW_ID", "ARCHON_NODE_EXECUTION", "FACTORY_RUN_PID", "ARTIFACTS_DIR", "FACTORY_BASE_BRANCH", "FACTORY_BASE_COMMIT", "FACTORY_MANAGER_PID", "FACTORY_PM_AGENT", "FACTORY_EM_EPIC", "FACTORY_EO_EPIC", "FACTORY_PM_BRANCH", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_CONFIG_COUNT"]);
 
-/** The global git config read in place of the person's. */
+/** The global git config read in place of the person's. Git's upkeep is off: every commit, fetch and push
+ * otherwise starts a detached `git maintenance` process over a repo that lives for one test. */
 const gitConfig = join(tmpdir(), `factory-gitconfig-${process.pid}`);
 
-writeFileSync(gitConfig, "[user]\n\tname = Factory Test\n\temail = factory-test@example.invalid\n[core]\n\texcludesFile = /dev/null\n[init]\n\tdefaultBranch = main\n");
+writeFileSync(gitConfig, "[user]\n\tname = Factory Test\n\temail = factory-test@example.invalid\n[core]\n\texcludesFile = /dev/null\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n[receive]\n\tautogc = false\n");
 
 made.push(gitConfig);
 

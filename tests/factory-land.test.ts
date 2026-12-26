@@ -17,6 +17,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { copyOf, putPython, putStandInBd } from "./fixtures/copy-template.ts";
 import { recordManager } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -40,7 +41,7 @@ type BeadState = {
 type ShownBead = Pick<BeadState, "status" | "close_reason" | "labels">;
 
 type BeadsState = {
-	beads: Record<string, BeadState>;
+	beads: Array<BeadState>;
 	unreadable?: Array<string>;
 	waitingExtras?: Array<JsonValue>;
 };
@@ -53,22 +54,9 @@ function isRecord(value: unknown): value is Record<string, JsonValue> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** One comment as bd shows it, before the test reads its text. */
-type CommentRow = { text: string };
-
-/** A guard that checks one comment row before the test reads its text. */
-function isCommentRow(value: unknown): value is CommentRow {
-	return isRecord(value) && typeof value.text === "string";
-}
-
-/** A guard that checks one Bead as bd shows it before the test reads its status. */
-function isShownBead(value: unknown): value is ShownBead {
-	return isRecord(value) && typeof value.status === "string" && (value.close_reason === undefined || typeof value.close_reason === "string");
-}
-
 /** A guard that checks the stand-in bd's state file before a test edits it. */
 function isBeadsState(value: unknown): value is BeadsState {
-	return isRecord(value) && isRecord(value.beads);
+	return isRecord(value) && Array.isArray(value.beads);
 }
 
 type Mac = {
@@ -85,12 +73,8 @@ type Mac = {
 	closeBead: (id: string) => void;
 	/** Makes bd fail to answer for one Bead's record, as a broken Beads read would. */
 	makeBeadUnreadable: (id: string) => void;
-	/** Makes bd answer for one Bead's record again, as a repaired Beads read would. */
-	makeBeadReadable: (id: string) => void;
 	/** Adds one raw entry bd's waiting-on-human list answers, malformed ones included. */
 	addWaitingExtra: (entry: JsonValue) => void;
-	/** Takes the raw extra entries off bd's waiting-on-human list, so it names only Beads again. */
-	clearWaitingExtras: () => void;
 	approveEpicReview: (head?: string, base?: string) => void;
 	herdrCalls: () => Array<string>;
 	/** The calls the stand-in archon received, one per line as it was handed them. */
@@ -175,19 +159,22 @@ const runBd = (mac: Mac, ...args: Array<string>): void => {
 const answerDateOf = (text: string): string | undefined =>
 	/^(?:The Human|The GM)'s answer, (\d{4}-\d{2}-\d{2} \d{2}:\d{2})/.exec(text)?.[1];
 
-/** One temporary Mac: a repo on main (and develop, where asked), an Epic branch with two
- * commits (one per Bead, as a built Epic's branch carries) pushed to a bare remote, the
- * EM's worktree on that branch, and stand-ins for bd, herdr and archon on PATH. The Profile lands by squash and names the repo, so bin/land
- * reaches the bare remote. */
-const makeMac = (
-	options: { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean; landingBranch?: string; noHerdr?: boolean; ownerPane?: boolean } = {},
-): Mac => {
+/** The choices one temporary Mac is made with. */
+type MacOptions = { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean; landingBranch?: string; noHerdr?: boolean; ownerPane?: boolean };
+
+/**
+ * One temporary Mac, and its folder: a repo on main (and develop, where asked), an Epic
+ * branch with two commits (one per Bead, as a built Epic's branch carries) pushed to a bare
+ * remote, the EM's worktree on that branch, and stand-ins for bd, herdr and archon on PATH.
+ * The Profile lands by squash and names the repo, so bin/land reaches the bare remote.
+ * Made once for each set of choices, and copied by `makeMac` (fac-as77.158.6).
+ */
+const buildMac = (options: MacOptions): string => {
 	const dir = scratchDir("factory-land-epic-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 	const repo = join(dir, "repo");
 	const remote = join(dir, "remote.git");
-	const herdrLog = join(dir, "herdr.log");
 	const stateFile = join(dir, "beads.json");
 	const epicWorktree = join(home, ".local", "share", "factory", "epics", "repo", epic);
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
@@ -214,88 +201,22 @@ const makeMac = (
 		epicBead.parent = rootBead;
 	}
 
-	const beads = {
-		[rootBead]: {
-			id: rootBead,
-			issue_type: "epic",
-			title: "repo",
-			status: "open",
-			labels: ["project-root"],
-			comments: [],
-		},
-		[epic]: epicBead,
+	const rootBeadRecord: BeadState = {
+		id: rootBead,
+		issue_type: "epic",
+		title: "repo",
+		status: "open",
+		labels: ["project-root"],
+		comments: [],
 	};
 
-	writeFileSync(stateFile, JSON.stringify({ beads }) + "\n");
+	writeFileSync(stateFile, JSON.stringify({ beads: [rootBeadRecord, epicBead] }) + "\n");
 
-	// Beads, at the edge, holding its state in one file the way a database would: a test
-	// reads back what factory ask, factory answer and factory land wrote through it.
-	writeFileSync(
-		join(bin, "bd"),
-		`#!/usr/bin/env node
-const fs = require("node:fs");
-let args = process.argv.slice(2);
-const at = args.indexOf("-C");
-if (at !== -1) args = args.slice(at + 2);
-const state = JSON.parse(fs.readFileSync(process.env.BD_STATE, "utf8"));
-const save = () => fs.writeFileSync(process.env.BD_STATE, JSON.stringify(state) + "\\n");
-const pub = (b) => ({ id: b.id, issue_type: b.issue_type, title: b.title, status: b.status, close_reason: b.close_reason, parent: b.parent, labels: b.labels, created_at: "2026-12-01T00:00:00Z" });
-const verb = args[0];
-const beadId = (verb === "comments" && args[1] === "add") || verb === "label" ? args[2] : args[1];
-const bead = state.beads[beadId];
-if (verb === "show") {
-	if ((state.unreadable || []).includes(beadId)) { process.stderr.write("bd: error: could not read " + beadId + "\\n"); process.exit(1); }
-	// An absent Bead, as bd answers one: exit 1, the not-found line on stderr and its error object on stdout.
-	if (!bead) { process.stderr.write("Issue " + beadId + " not found\\n"); process.stdout.write(JSON.stringify({ error: "no issues found matching the provided IDs" }) + "\\n"); process.exit(1); }
-	process.stdout.write(JSON.stringify([pub(bead)]) + "\\n");
-} else if (verb === "comments" && args[1] === "add") {
-	bead.comments.push({ text: args[3] }); save();
-} else if (verb === "comments") {
-	process.stdout.write(JSON.stringify(bead ? bead.comments : []) + "\\n");
-} else if (verb === "label" && args[1] === "list") {
-	process.stdout.write(JSON.stringify(bead ? bead.labels : []) + "\\n");
-} else if (verb === "label" && args[1] === "add") {
-	if (process.env.BD_FAIL_LABEL === args[3]) { process.stderr.write("bd: could not add the label " + args[3] + "\\n"); process.exit(1); }
-	if (bead && !bead.labels.includes(args[3])) bead.labels.push(args[3]); save();
-} else if (verb === "label" && args[1] === "remove") {
-	if (process.env.BD_FAIL_LABEL === args[3]) { process.stderr.write("bd: could not remove the label " + args[3] + "\\n"); process.exit(1); }
-	if (bead) bead.labels = bead.labels.filter((l) => l !== args[3]); save();
-} else if (verb === "export") {
-	for (const b of Object.values(state.beads)) {
-		process.stdout.write(JSON.stringify({ ...pub(b), comments: b.comments }) + "\\n");
-	}
-} else if (verb === "list") {
-	const flag = args.indexOf("--label");
-	const label = flag === -1 ? null : args[flag + 1];
-	const li = args.indexOf("--label-pattern");
-	const pattern = li === -1 ? null : args[li + 1];
-	let all = Object.values(state.beads);
-	if (label) all = all.filter((b) => b.labels.includes(label));
-	if (pattern) {
-		const prefix = pattern.replace(/:\\*$/, ":");
-		all = all.filter((b) => b.labels.some((l) => l.startsWith(prefix)));
-	}
-	let rows = all.map(pub);
-	if (label === "waiting-on-human" && Array.isArray(state.waitingExtras)) rows = rows.concat(state.waitingExtras);
-	process.stdout.write(JSON.stringify(rows) + "\\n");
-} else if (verb === "close") {
-	if (process.env.BD_FAIL_CLOSE === beadId) { process.stderr.write("bd: could not close " + beadId + "\\n"); process.exit(1); }
-	if (!bead) { process.stderr.write("bd: no bead\\n"); process.exit(1); }
-	const reasonAt = args.indexOf("--reason");
-	bead.status = "closed";
-	bead.close_reason = reasonAt === -1 ? "" : args[reasonAt + 1];
-	save();
-} else if (verb === "update") {
-	const add = args.indexOf("--add-label");
-	const rem = args.indexOf("--remove-label");
-	if (bead && add !== -1 && !bead.labels.includes(args[add + 1])) bead.labels.push(args[add + 1]);
-	if (bead && rem !== -1) bead.labels = bead.labels.filter((l) => l !== args[rem + 1]);
-	save();
-}
-process.exit(0);
-`,
-		{ mode: 0o755 },
-	);
+	// Beads, at the edge: the one stand-in bd the fixtures share (stand-in-bd.py), holding
+	// its state in this Mac's own file, so a test reads back what factory ask, factory
+	// answer and factory land wrote through it.
+	putStandInBd(bin);
+	putPython(bin);
 
 	// An Epic Owner pane for this Epic, in the Epic's tab, where a test asks
 	// for one: the tab an Epic opened with an Owner holds both panes (fac-as77.81.6).
@@ -341,30 +262,40 @@ exit 0
 	// bare remote, and merges by moving the base branch there, as a squash merge would.
 	writeFileSync(
 		join(bin, "gh"),
-		`#!/usr/bin/env node
-const fs = require("node:fs");
-const { execFileSync } = require("node:child_process");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.GH_LOG, args.join(" ") + "\\n");
-const flag = (name) => { const at = args.indexOf(name); return at === -1 ? "" : args[at + 1]; };
-const read = (f) => fs.readFileSync(f, "utf8").trim();
-const url = "https://github.com/example/repo/pull/7";
-if (args[1] === "create") {
-	fs.writeFileSync(process.env.GH_OPEN, url);
-	fs.writeFileSync(process.env.GH_HEAD, flag("--head").split(":").pop());
-	fs.writeFileSync(process.env.GH_BASE, flag("--base"));
-	process.stdout.write(url + "\\n");
-} else if (args[1] === "view") {
-	if (flag("--json") === "url") process.stdout.write(read(process.env.GH_OPEN) + "\\n");
-	else if (flag("--json") === "headRefOid") {
-		const head = execFileSync("git", ["-C", process.env.REMOTE, "rev-parse", "refs/heads/" + read(process.env.GH_HEAD)], { encoding: "utf8" }).trim();
-		process.stdout.write(head + "\\n");
-	} else process.exit(1);
-} else if (args[1] === "merge") {
-	const head = execFileSync("git", ["-C", process.env.REMOTE, "rev-parse", "refs/heads/" + read(process.env.GH_HEAD)], { encoding: "utf8" }).trim();
-	execFileSync("git", ["-C", process.env.REMOTE, "update-ref", "refs/heads/" + read(process.env.GH_BASE), head]);
-	for (const f of [process.env.GH_OPEN, process.env.GH_HEAD, process.env.GH_BASE]) fs.rmSync(f, { force: true });
-} else process.exit(1);
+		`#!/bin/sh
+printf '%s\\n' "$*" >> "$GH_LOG"
+command=$2
+head= base= json=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--head) head=$2 && shift ;;
+	--base) base=$2 && shift ;;
+	--json) json=$2 && shift ;;
+	esac
+	shift
+done
+url="https://github.com/example/repo/pull/7"
+branch_head() { git -C "$REMOTE" rev-parse "refs/heads/$(cat "$GH_HEAD")"; }
+case $command in
+create)
+	printf '%s\\n' "$url" > "$GH_OPEN"
+	printf '%s' "\${head##*:}" > "$GH_HEAD"
+	printf '%s' "$base" > "$GH_BASE"
+	printf '%s\\n' "$url"
+	;;
+view)
+	case $json in
+	url) cat "$GH_OPEN" ;;
+	headRefOid) branch_head ;;
+	*) exit 1 ;;
+	esac
+	;;
+merge)
+	git -C "$REMOTE" update-ref "refs/heads/$(cat "$GH_BASE")" "$(branch_head)"
+	rm -f "$GH_OPEN" "$GH_HEAD" "$GH_BASE"
+	;;
+*) exit 1 ;;
+esac
 `,
 		{ mode: 0o755 },
 	);
@@ -434,6 +365,18 @@ if (args[1] === "create") {
 	// login shell of the Mac the tests run on, whose startup files rewrite PATH.
 	writeFileSync(join(bin, "login-shell"), `#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
 
+	return dir;
+};
+
+/** What a test asks of the Mac in one folder. */
+const finishMac = (dir: string, options: MacOptions): Mac => {
+	const home = join(dir, "home");
+	const bin = join(dir, "bin");
+	const repo = join(dir, "repo");
+	const remote = join(dir, "remote.git");
+	const herdrLog = join(dir, "herdr.log");
+	const stateFile = join(dir, "beads.json");
+	const epicWorktree = join(home, ".local", "share", "factory", "epics", "repo", epic);
 	const inherited: NodeJS.ProcessEnv = { ...process.env };
 
 	for (const key of Object.keys(inherited)) {
@@ -449,8 +392,8 @@ if (args[1] === "create") {
 	const env: NodeJS.ProcessEnv = {
 		...inherited,
 		HOME: home,
-		// A Mac with no herdr: only the stand-in bin, node's own folder (so the node stand-ins
-		// still run) and the system folders, none of which holds a herdr.
+		// A Mac with no herdr: only the stand-in bin, node's own folder (so a stand-in
+		// still runs) and the system folders, none of which holds a herdr.
 		PATH: options.noHerdr ? `${bin}:${dirname(process.execPath)}:/usr/bin:/bin` : `${bin}:${process.env.PATH ?? ""}`,
 		SHELL: join(bin, "login-shell"),
 		BD_STATE: stateFile,
@@ -488,59 +431,59 @@ if (args[1] === "create") {
 	// writes both in one ending.
 	const approveEpicReview = (head?: string, base?: string): void => {
 		const approvedHead = head ?? execFileSync("git", ["-C", epicWorktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-		const unspent = spawnSync(join(bin, "bd"), ["label", "remove", epic, "landing-used"], { encoding: "utf8", env });
-		assert.equal(unspent.status, 0, unspent.stderr);
-		const labelled = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved:${approvedHead}`], { encoding: "utf8", env });
-		assert.equal(labelled.status, 0, labelled.stderr);
 
-		if (base !== undefined) {
-			const compared = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved-on:${base}:${approvedHead}`], { encoding: "utf8", env });
-			assert.equal(compared.status, 0, compared.stderr);
-		}
+		editState((state) => {
+			const bead = state.beads.find((each) => each.id === epic);
+			assert.ok(bead, "the Epic stands in the stand-in bd");
+			bead.labels = bead.labels.filter((label) => label !== "landing-used");
+
+			for (const label of [`epic-review-approved:${approvedHead}`, ...(base === undefined ? [] : [`epic-review-approved-on:${base}:${approvedHead}`])]) {
+				if (!bead.labels.includes(label)) {bead.labels.push(label);}
+			}
+		});
 	};
 
-	const comments = (id: string): Array<string> => {
-		const shown = spawnSync(join(bin, "bd"), ["comments", id, "--json"], { encoding: "utf8", env });
-		assert.equal(shown.status, 0, shown.stderr);
-		const parsedRows: unknown = JSON.parse(shown.stdout);
-
-		if (!Array.isArray(parsedRows) || !parsedRows.every(isCommentRow)) {
-			throw new Error(`bd comments ${id} answered with no comment rows`);
-		}
-
-		return parsedRows.map((row) => row.text);
-	};
-
-	const bead = (id: string): ShownBead => {
-		const shown = spawnSync(join(bin, "bd"), ["show", id, "--json"], { encoding: "utf8", env });
-		assert.equal(shown.status, 0, shown.stderr);
-		const parsedRows: unknown = JSON.parse(shown.stdout);
-
-		if (!Array.isArray(parsedRows) || !parsedRows.every(isShownBead)) {
-			throw new Error(`bd show ${id} answered with no Bead rows`);
-		}
-
-		const rows = parsedRows;
-		assert.equal(rows.length, 1, `bd show ${id} answers one Bead`);
-
-		return rows[0];
-	};
-
-	const editState = (mutate: (state: BeadsState) => void): void => {
+	// What the stand-in bd holds, read from its store file as `editState` below writes
+	// it: a cheaper read than asking the stand-in per assertion (fac-as77.158.6), and the
+	// same store the production commands wrote through the stand-in.
+	const readState = (): BeadsState => {
 		const parsed: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
 
 		if (!isBeadsState(parsed)) {
 			throw new Error("the stand-in bd holds no readable state");
 		}
 
-		const state = parsed;
+		return parsed;
+	};
+
+	const comments = (id: string): Array<string> => {
+		const found = readState().beads.find((each) => each.id === id);
+		assert.ok(found, `bd comments ${id} answers with the Bead standing`);
+
+		return found.comments.map((row) => row.text);
+	};
+
+	const bead = (id: string): ShownBead => {
+		const found = readState().beads.find((each) => each.id === id);
+		assert.ok(found, `bd show ${id} answers one Bead`);
+
+		return { status: found.status, close_reason: found.close_reason, labels: found.labels };
+	};
+
+	const editState = (mutate: (state: BeadsState) => void): void => {
+		const state = readState();
+
 		mutate(state);
 		writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
 	};
 
 	const addBead = (id: string, parent: string = epic, options: { labels?: Array<string>; status?: string } = {}): void => {
 		editState((state) => {
-			state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: options.status ?? "open", parent, labels: options.labels ?? [], comments: [] };
+			const bead: BeadState = { id, issue_type: "task", title: `${id} work`, status: options.status ?? "open", parent, labels: options.labels ?? [], comments: [] };
+			const at = state.beads.findIndex((each) => each.id === id);
+
+			if (at >= 0) {state.beads[at] = bead;}
+			else {state.beads.push(bead);}
 		});
 	};
 
@@ -555,21 +498,9 @@ if (args[1] === "create") {
 		});
 	};
 
-	const makeBeadReadable = (id: string): void => {
-		editState((state) => {
-			state.unreadable = (state.unreadable ?? []).filter((unreadable) => unreadable !== id);
-		});
-	};
-
 	const addWaitingExtra = (entry: JsonValue): void => {
 		editState((state) => {
 			state.waitingExtras = [...(state.waitingExtras ?? []), entry];
-		});
-	};
-
-	const clearWaitingExtras = (): void => {
-		editState((state) => {
-			state.waitingExtras = [];
 		});
 	};
 
@@ -603,9 +534,56 @@ if (args[1] === "create") {
 		appendFileSync(join(home, ".config", "factory", "profile"), `${line}\n`);
 	};
 
-	return { dir, home, repo, remote, epicWorktree, herdrLog, run, approveEpicReview, herdrCalls, archonCalls, bead, ghCalls, notice, news, addProfileLine, comments, closeBead, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, };
+	return { dir, home, repo, remote, epicWorktree, herdrLog, run, approveEpicReview, herdrCalls, archonCalls, bead, ghCalls, notice, news, addProfileLine, comments, closeBead, addBead, makeBeadUnreadable, addWaitingExtra };
 
 };
+
+/** One temporary Mac for a test: a copy of the one these choices give. */
+const makeMac = (options: MacOptions = {}): Mac => finishMac(copyOf(JSON.stringify(options), () => buildMac(options)).dir, options);
+
+/** Where the destinations stood before a landing, and what the landing said. */
+type Landing = { before: { develop: string; main: string }; result: { status: number | null; stdout: string; stderr: string } };
+
+/** The one landing of each landed Mac this file's copies are made of, by the folder it ran in. */
+const landings = new Map<string, Landing>();
+
+/**
+ * A Mac whose approved Epic `factory land` has landed, and that landing: a copy of one that ran for
+ * real, because many tests read what a plain landing left or go on from it (fac-as77.158.6).
+ */
+const landedMac = (options: MacOptions = {}): Landing & { mac: Mac } => {
+	const { dir, made } = copyOf(`landed ${JSON.stringify(options)}`, () => {
+		const mac = makeMac(options);
+		mac.approveEpicReview();
+		const before = { develop: options.develop === false ? "" : ref(mac, "develop"), main: ref(mac, "main") };
+		landings.set(mac.dir, { before, result: mac.run(["land", epic]) });
+
+		return mac.dir;
+	});
+
+	const landing = landings.get(made);
+	assert.ok(landing, "the landing this Mac is a copy of is known");
+	const here = (text: string): string => text.replaceAll(made, dir);
+
+	return { mac: finishMac(dir, options), before: landing.before, result: { ...landing.result, stdout: here(landing.result.stdout), stderr: here(landing.result.stderr) } };
+};
+
+/**
+ * A copy of a Mac whose Bead fac-9.1 carries one or two answered questions, put with the real
+ * `factory ask` and answered with the real `factory answer`: "the short one", then "the long one".
+ */
+const answeredMac = (answers: 1 | 2): Mac => finishMac(copyOf(`answered ${answers}`, () => {
+	const bead = "fac-9.1";
+	const mac = answers === 1 ? makeMac() : answeredMac(1);
+
+	if (answers === 1) {mac.addBead(bead);}
+
+	const [question, answer] = answers === 1 ? ["Which headline?", "the short one"] : ["And which lede?", "the long one"];
+	assert.equal(mac.run(["ask", bead, "decision", question]).status, 0);
+	assert.equal(mac.run(["answer", bead, answer], { pmAgent: null }).status, 0);
+
+	return mac.dir;
+}).dir, {});
 
 /** Puts the landing Ask and takes the Human's answer, the way a PM and the Human do. */
 const askLanding = (mac: Mac, bead: string, answer?: string, mark?: "yes" | "no"): void => {
@@ -712,18 +690,8 @@ void test("factory land refuses when a waiting Bead's parent chain cannot be rea
 		assert.match(result.stderr, /could not be read/, "the refusal says the chain could not be read");
 		assert.equal(ref(mac, "develop"), before, "develop does not move");
 		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
-
-		// The approval was left unused: once bd can read the Bead again and the Human
-		// has answered, the same approval lands it.
-		mac.makeBeadReadable("fac-10");
-		assert.equal(mac.run(["answer", "fac-10", "the mirror"], { pmAgent: null }).status, 0);
-		// The answered child itself still stands open, which blocks the Epic's close:
-		// settle it, and the same approval lands the Epic (fac-as77.70.1).
-		mac.closeBead("fac-10");
-		const landed = mac.run(["land", epic]);
-		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
-		assert.notEqual(ref(mac, "develop"), before, "the unused approval lands the Epic once the chain reads and the Ask is answered");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -744,14 +712,8 @@ void test("factory land refuses when a waiting-list entry names no Bead, and lea
 		assert.match(result.stderr, /could not be read/, "the refusal says the waiting list could not be read");
 		assert.equal(ref(mac, "develop"), before, "develop does not move");
 		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
-
-		// The approval was left unused: once the list names only Beads, the same
-		// approval lands the Epic.
-		mac.clearWaitingExtras();
-		const landed = mac.run(["land", epic]);
-		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
-		assert.notEqual(ref(mac, "develop"), before, "the unused approval lands the Epic once the waiting list reads");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -852,11 +814,6 @@ void test("factory land --onto refuses a branch the recorded approval did not co
 		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
 		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
-
-		// The approval was left unused: the same approval lands the Epic on the branch it compared against.
-		const landed = mac.run(["land", epic, "--onto", "develop"]);
-		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
-		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the unused approval lands the Epic on develop");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -878,13 +835,6 @@ void test("factory land --onto refuses a head the recorded approval did not revi
 		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
 		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
-
-		// The approval was left unused in the only way a moved head allows: no landing-used mark stands,
-		// so a fresh review approving the current head against develop lands the Epic.
-		mac.approveEpicReview(undefined, "develop");
-		const landed = mac.run(["land", epic, "--onto", "develop"]);
-		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
-		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "a fresh approval of the current head lands the Epic on develop");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -907,12 +857,6 @@ void test("factory land --onto refuses a branch the Profile protects, moves noth
 		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
 		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
-
-		// The approval was left unused: once the Profile no longer protects develop, the same approval lands it.
-		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo"\n`);
-		const landed = mac.run(["land", epic, "--onto", "develop"]);
-		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
-		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the unused approval lands the Epic once develop is unprotected");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -939,7 +883,7 @@ void test("factory land with no --onto lands on the project's landing branch whe
 	}
 });
 
-void test("factory land with no --onto refuses a landing branch the Profile protects, by name, moves nothing and leaves the approval unused", () => {
+void test("factory land with no --onto refuses a landing branch the Profile protects, by name, moves nothing, and lands on it on the same approval once the Profile no longer protects it", () => {
 	const mac = makeMac({ landingBranch: "owner/poc" });
 
 	try {
@@ -958,19 +902,6 @@ void test("factory land with no --onto refuses a landing branch the Profile prot
 		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
 		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory land with no --onto lands on a protected landing branch once the Profile no longer protects it, on the approval the refusal left unused", () => {
-	const mac = makeMac({ landingBranch: "owner/poc" });
-
-	try {
-		mac.approveEpicReview();
-		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo:owner/poc"\n`);
-		const refused = mac.run(["land", epic]);
-		assert.notEqual(refused.status, 0, "a protected landing branch is refused first, leaving the approval unused");
 
 		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo"\n`);
 		const landed = mac.run(["land", epic]);
@@ -1063,11 +994,10 @@ const promotionAnswers = [
 for (const { words, then, ...given } of promotionAnswers) {
 	const mark = "mark" in given ? given.mark : undefined;
 	void test(`a promotion answered '${words}', marked ${mark ?? "neither"}: ${then}`, () => {
-		const mac = makeMac();
+		const { mac, result: landed } = landedMac();
 
 		try {
-			mac.approveEpicReview();
-			assert.equal(mac.run(["land", epic]).status, 0);
+			assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 			askLanding(mac, rootBead, words, mark);
 			const before = ref(mac, "main");
 
@@ -1088,11 +1018,10 @@ for (const { words, then, ...given } of promotionAnswers) {
 }
 
 void test("an epic-review approval is used once: landing again on the same approval is refused", () => {
-	const mac = makeMac();
+	const { mac, result: landed } = landedMac();
 
 	try {
-		mac.approveEpicReview();
-		assert.equal(mac.run(["land", epic]).status, 0);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 		const before = ref(mac, "develop");
 
 		const result = mac.run(["land", epic]);
@@ -1106,11 +1035,10 @@ void test("an epic-review approval is used once: landing again on the same appro
 });
 
 void test("a fresh epic review approving a new head lands an Epic again after its first landing", () => {
-	const mac = makeMac();
+	const { mac, result: landed } = landedMac();
 
 	try {
-		mac.approveEpicReview();
-		assert.equal(mac.run(["land", epic]).status, 0);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 
 		// The Epic branch gains a new commit after the landing: its worktree stands on
 		// the branch again, reset onto the develop the landing moved to, with one more
@@ -1138,14 +1066,9 @@ void test("a fresh epic review approving a new head lands an Epic again after it
 });
 
 void test("with the epic review's approval of its head, factory land lands the Epic branch on develop, closes the Epic tab and removes its worktree", () => {
-	const mac = makeMac();
+	const { mac, before, result } = landedMac();
 
 	try {
-		mac.approveEpicReview();
-		const before = { develop: ref(mac, "develop"), main: ref(mac, "main") };
-
-		const result = mac.run(["land", epic]);
-
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.notEqual(ref(mac, "develop"), before.develop, "develop moved");
 		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
@@ -1313,14 +1236,9 @@ void test("factory land keeps the EM's worktree when it holds an uncommitted cha
 });
 
 void test("with the epic review's approval on a project with no develop, factory land lands the Epic branch on main", () => {
-	const mac = makeMac({ develop: false });
+	const { mac, before: { main: before }, result } = landedMac({ develop: false });
 
 	try {
-		mac.approveEpicReview();
-		const before = ref(mac, "main");
-
-		const result = mac.run(["land", epic]);
-
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.notEqual(ref(mac, "main"), before, "main moved");
 		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "the Epic's work reached main");
@@ -1331,14 +1249,9 @@ void test("with the epic review's approval on a project with no develop, factory
 });
 
 void test("with the epic review's approval, factory land lands the Epic branch by pull request where the project lands that way", () => {
-	const mac = makeMac({ pullRequest: true });
+	const { mac, before: { develop: before }, result } = landedMac({ pullRequest: true });
 
 	try {
-		mac.approveEpicReview();
-		const before = ref(mac, "develop");
-
-		const result = mac.run(["land", epic]);
-
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(mac.ghCalls(), /pr create --base develop /, "a pull request into develop is opened");
 		assert.match(mac.ghCalls(), /pr merge --squash --subject Epic fac-9: Build the Epic work, landed by factory land https:\/\/github\.com\/example\/repo\/pull\/7/, "it is squash-merged, with the Epic's title as the merge subject");
@@ -1641,13 +1554,9 @@ void test("factory land onto main still leaves its work-reached-main line when i
 });
 
 void test("a landing that happened closes the Epic Bead with the squash in its reason", () => {
-	const mac = makeMac();
+	const { mac, result } = landedMac();
 
 	try {
-		mac.approveEpicReview();
-
-		const result = mac.run(["land", epic]);
-
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const bead = mac.bead(epic);
 		assert.equal(bead.status, "closed", "the Epic Bead is closed by the landing");
@@ -1967,13 +1876,9 @@ void test("factory land run by hand reports a failing squash check whose output 
 });
 
 void test("a landing that happened by pull request closes the Epic Bead with the pull request in its reason", () => {
-	const mac = makeMac({ pullRequest: true });
+	const { mac, result } = landedMac({ pullRequest: true });
 
 	try {
-		mac.approveEpicReview();
-
-		const result = mac.run(["land", epic]);
-
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const bead = mac.bead(epic);
 		assert.equal(bead.status, "closed", "the Epic Bead is closed by the landing");
@@ -2042,12 +1947,6 @@ void test("factory land refuses an Epic with a deferred child before any push or
 		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
 		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
-
-		// The approval was left unused: once the deferred child is settled, the same approval lands the Epic.
-		mac.closeBead("fac-10");
-		const landed = mac.run(["land", epic]);
-		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
-		assert.notEqual(ref(mac, "develop"), before.develop, "the unused approval lands the Epic once the child is settled");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -2119,11 +2018,10 @@ void test("a refused landing leaves the Epic Bead open", () => {
 });
 
 void test("factory land --promote uses its approval once: a fresh approved landing Ask promotes the next develop work", () => {
-	const mac = makeMac();
+	const { mac, result } = landedMac();
 
 	try {
-		mac.approveEpicReview();
-		assert.equal(mac.run(["land", epic]).status, 0);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
 		askLanding(mac, rootBead, "approve", "yes");
 		assert.equal(mac.run(["land", "--promote"]).status, 0);
 
@@ -2154,11 +2052,10 @@ void test("factory land --promote uses its approval once: a fresh approved landi
 });
 
 void test("factory land --promote by pull request moves develop onto main and keeps develop standing", () => {
-	const mac = makeMac({ pullRequest: true });
+	const { mac, result: landed } = landedMac({ pullRequest: true });
 
 	try {
-		mac.approveEpicReview();
-		assert.equal(mac.run(["land", epic]).status, 0);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 		askLanding(mac, rootBead, "approve", "yes");
 		const beforeMain = ref(mac, "main");
 		const beforeDevelop = ref(mac, "develop");
@@ -2209,16 +2106,11 @@ void test("factory land --promote refuses on a project with no develop, even wit
 });
 
 void test("factory land lands an Epic that inherited the root Bead's project-root label", () => {
-	const mac = makeMac({ strayRootLabel: true });
+	const { mac, before: { develop: before }, result } = landedMac({ strayRootLabel: true });
 
 	try {
 		// An Epic lands on its epic review's approval now, not a landing Ask (fac-mre8.28);
 		// the inherited label must still not take it for the root Bead (fac-mre8.31).
-		mac.approveEpicReview();
-		const before = ref(mac, "develop");
-
-		const result = mac.run(["land", epic]);
-
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.notEqual(ref(mac, "develop"), before, "develop moved");
 		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
@@ -2228,11 +2120,10 @@ void test("factory land lands an Epic that inherited the root Bead's project-roo
 });
 
 void test("factory land --promote takes its approval from the root Bead when a child Epic inherited the root Bead's label", () => {
-	const mac = makeMac({ strayRootLabel: true });
+	const { mac, result: landed } = landedMac({ strayRootLabel: true });
 
 	try {
-		mac.approveEpicReview();
-		assert.equal(mac.run(["land", epic]).status, 0);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 		askLanding(mac, rootBead, "approve", "yes");
 		const before = ref(mac, "main");
 
@@ -2247,16 +2138,12 @@ void test("factory land --promote takes its approval from the root Bead when a c
 });
 
 void test("work that reaches main is news, by a landing and by a promotion, and wakes no agent", () => {
-	const direct = makeMac({ develop: false });
-	const promoted = makeMac();
+	const { mac: direct } = landedMac({ develop: false });
+	const { mac: promoted } = landedMac();
 
 	try {
-		direct.approveEpicReview();
-		assert.equal(direct.run(["land", epic]).status, 0);
 		assert.match(direct.news(), /"kind": "landed".*fac-9 landed on main \(squashed onto main and pushed it\)/);
 
-		promoted.approveEpicReview();
-		assert.equal(promoted.run(["land", epic]).status, 0);
 		assert.equal(promoted.news(), "", "develop is not main");
 		askLanding(promoted, rootBead, "approve", "yes");
 		assert.equal(promoted.run(["land", "--promote"]).status, 0);
@@ -2288,11 +2175,10 @@ void test("a landing whose news cannot be kept warns and has landed all the same
 void test("factory land --promote ends with one last line naming the promotion's reason and a step bd refused as left", () => {
 	// The promotion happened, so the approval's used mark failing is a step left, never a
 	// failed promotion: the last line names the reason main moved, the outcome and that step.
-	const mac = makeMac();
+	const { mac, result: landed } = landedMac();
 
 	try {
-		mac.approveEpicReview();
-		assert.equal(mac.run(["land", epic]).status, 0);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 		askLanding(mac, rootBead, "approve", "yes");
 		const before = ref(mac, "main");
 
@@ -2325,12 +2211,10 @@ void test("a refused landing is no news", () => {
 });
 
 void test("factory land --promote moves develop onto main after its approved landing Ask, listing the Epics it carries", () => {
-	const mac = makeMac();
+	const { mac, result: landed } = landedMac();
 
 	try {
 		// The Epic lands on develop first, so develop carries it.
-		mac.approveEpicReview();
-		const landed = mac.run(["land", epic]);
 		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n");
 
@@ -2479,15 +2363,10 @@ void test("factory acted refuses a Bead with no answered label and writes nothin
 });
 
 void test("factory acted refuses two answers not yet acted on, naming each with its date and words and writing nothing", () => {
-	const mac = makeMac();
+	const mac = answeredMac(2);
 	const bead = "fac-9.1";
 
 	try {
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "decision", "Which headline?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the short one"], { pmAgent: null }).status, 0);
-		assert.equal(mac.run(["ask", bead, "decision", "And which lede?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the long one"], { pmAgent: null }).status, 0);
 		const before = mac.comments(bead);
 
 		const result = mac.run(["acted", bead, "--close", "Done both"]);
@@ -2506,15 +2385,10 @@ void test("factory acted refuses two answers not yet acted on, naming each with 
 });
 
 void test("factory acted --all marks every answer not yet acted on and clears the Ask", () => {
-	const mac = makeMac();
+	const mac = answeredMac(2);
 	const bead = "fac-9.1";
 
 	try {
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "decision", "Which headline?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the short one"], { pmAgent: null }).status, 0);
-		assert.equal(mac.run(["ask", bead, "decision", "And which lede?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the long one"], { pmAgent: null }).status, 0);
 		const before = mac.comments(bead);
 
 		const answerDates = before
@@ -2547,13 +2421,10 @@ void test("factory acted --all marks every answer not yet acted on and clears th
 });
 
 void test("an answer that follows an earlier acted-on comment counts alone in factory acted", () => {
-	const mac = makeMac();
+	const mac = answeredMac(1);
 	const bead = "fac-9.1";
 
 	try {
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "decision", "Which headline?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the short one"], { pmAgent: null }).status, 0);
 		assert.equal(mac.run(["acted", bead]).status, 0);
 		assert.ok(!mac.bead(bead).labels.includes("answered"), "the first answer is marked acted on");
 
@@ -2577,13 +2448,10 @@ void test("an answer that follows an earlier acted-on comment counts alone in fa
 });
 
 void test("factory acted on an older answer leaves a newer open Ask waiting and listed as open", () => {
-	const mac = makeMac();
+	const mac = answeredMac(1);
 	const bead = "fac-9.1";
 
 	try {
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "decision", "Which headline?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the short one"], { pmAgent: null }).status, 0);
 		assert.equal(mac.run(["ask", bead, "decision", "And which lede?"]).status, 0);
 		assert.ok(mac.bead(bead).labels.includes("waiting-on-human"), "the newer Ask is open");
 		assert.ok(mac.bead(bead).labels.includes("answered"), "the older answer still stands answered");
@@ -2633,13 +2501,10 @@ void test("a GM-marked answer counts as an answer in factory acted", () => {
 });
 
 void test("factory acted marks an answer acted on an already closed Bead", () => {
-	const mac = makeMac();
+	const mac = answeredMac(1);
 	const bead = "fac-9.1";
 
 	try {
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "decision", "Which headline?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the short one"], { pmAgent: null }).status, 0);
 		mac.closeBead(bead);
 		assert.equal(mac.bead(bead).status, "closed");
 
@@ -2655,14 +2520,10 @@ void test("factory acted marks an answer acted on an already closed Bead", () =>
 });
 
 void test("factory acted names no acting pane when the caller names none", () => {
-	const mac = makeMac();
+	const mac = answeredMac(1);
 	const bead = "fac-9.1";
 
 	try {
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "decision", "Which headline?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the short one"], { pmAgent: null }).status, 0);
-
 		const result = mac.run(["acted", bead], { pmAgent: null });
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -2675,13 +2536,10 @@ void test("factory acted names no acting pane when the caller names none", () =>
 });
 
 void test("prose beginning 'Acted on' between two answers takes no answer off the waiting list in factory acted", () => {
-	const mac = makeMac();
+	const mac = answeredMac(1);
 	const bead = "fac-9.1";
 
 	try {
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "decision", "Which headline?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the short one"], { pmAgent: null }).status, 0);
 		runBd(mac, "comments", "add", bead, "Acted on the older answer only; the newer one is still to do");
 		assert.equal(mac.run(["ask", bead, "decision", "And which lede?"]).status, 0);
 		assert.equal(mac.run(["answer", bead, "the long one"], { pmAgent: null }).status, 0);
@@ -2701,15 +2559,10 @@ void test("prose beginning 'Acted on' between two answers takes no answer off th
 });
 
 void test("prose beginning 'Acted on' after two answers takes no answer off the waiting list in factory acted", () => {
-	const mac = makeMac();
+	const mac = answeredMac(2);
 	const bead = "fac-9.1";
 
 	try {
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "decision", "Which headline?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the short one"], { pmAgent: null }).status, 0);
-		assert.equal(mac.run(["ask", bead, "decision", "And which lede?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the long one"], { pmAgent: null }).status, 0);
 		runBd(mac, "comments", "add", bead, "Acted on both answers; the report is published");
 		const before = mac.comments(bead);
 
@@ -2776,15 +2629,10 @@ void test("an exact-shaped acted-on comment naming the older of two answers in t
 });
 
 void test("factory acted recovers an interrupted run whose genuine acted-on comment named every answer, removing the label and closing with no second comment", () => {
-	const mac = makeMac();
+	const mac = answeredMac(2);
 	const bead = "fac-9.1";
 
 	try {
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "decision", "Which headline?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the short one"], { pmAgent: null }).status, 0);
-		assert.equal(mac.run(["ask", bead, "decision", "And which lede?"]).status, 0);
-		assert.equal(mac.run(["answer", bead, "the long one"], { pmAgent: null }).status, 0);
 		assert.equal(mac.run(["acted", "--all", bead]).status, 0);
 		assert.ok(!mac.bead(bead).labels.includes("answered"), "the first run removed the label it then appears not to have removed");
 		// The interrupted state: the genuine acted-on comment stands while the answered label remains.

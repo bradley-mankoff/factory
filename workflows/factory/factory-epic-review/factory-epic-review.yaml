@@ -370,8 +370,8 @@ nodes:
       rm -f "$ARTIFACTS_DIR/refused"
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       artifact=$HOME/.local/share/factory/bin/epic-review-artifact
-      epic_branch=$("$artifact" epic-branch)
-      reviewed_head=$("$artifact" epic-head)
+      saved=$("$artifact" epic-branch epic-head recheck-passed-commit fix-commit epic-joined-commit epic-target)
+      { IFS= read -r epic_branch; IFS= read -r reviewed_head; IFS= read -r passed_commit; IFS= read -r fix_commit; IFS= read -r joined_commit; IFS= read -r base_branch; } <<<"$saved"
       [ -n "$reviewed_head" ] || { echo "factory-epic-review: no Epic branch head was saved for the reviews to approve, so nothing is labelled" >&2; exit 1; }
       approved_head=$reviewed_head
       # refuse <sentence>: leave the reason for record-verdict and fail this node.
@@ -380,12 +380,9 @@ nodes:
         echo "factory-epic-review: $1" >&2
         exit 1
       }
-      # The commit the recheck stood on when its check passed, or when it skipped
+      # passed_commit is the commit the recheck stood on when its check passed, or when it skipped
       # on a matching pass record; empty when this pass's recheck wrote no note.
-      passed_commit=$("$artifact" recheck-passed-commit)
-      fix_commit=$("$artifact" fix-commit)
       if [ -n "$fix_commit" ] && [ "$fix_commit" != "$reviewed_head" ]; then
-        joined_commit=$("$artifact" epic-joined-commit)
         if [ -z "$joined_commit" ] || ! git merge-base --is-ancestor "$joined_commit" "$fix_commit" 2>/dev/null; then
           refuse "Fix commit $fix_commit does not descend from the joined commit $joined_commit, so it was not pushed to Epic branch $epic_branch and nothing was labelled or landed."
         fi
@@ -396,10 +393,8 @@ nodes:
         moved_info=$("$HOME/.local/share/factory/bin/epic-review-moved-head" "$epic_branch" "$reviewed_head")
         moved=$(printf '%s\n' "$moved_info" | sed -n 's/^moved=//p')
         [ "$moved" != moved ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
-        joined_commit=$("$artifact" epic-joined-commit)
         [ -n "$passed_commit" ] && [ "$passed_commit" = "$joined_commit" ] || refuse "The check has not passed on the joined commit in this Run, so nothing was labelled or landed."
       fi
-      base_branch=$("$artifact" epic-target)
       "$HOME/.local/share/factory/bin/factory" epic "$epic_id" approve "$approved_head" --on "$base_branch" || exit $?
       printf '%s\n' "$approved_head" >"$ARTIFACTS_DIR/approved"
       printf 'epic-review-approved:%s\n' "$approved_head"
@@ -433,10 +428,8 @@ nodes:
       if [ -s "$ARTIFACTS_DIR/withheld" ]; then exit 0; fi
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       artifact=$HOME/.local/share/factory/bin/epic-review-artifact
-      epic_branch=$("$artifact" epic-branch)
-      reviewed_head=$("$artifact" epic-head)
-      recheck_result=$("$artifact" recheck-result)
-      fix_commit=$("$artifact" fix-commit)
+      saved=$("$artifact" epic-branch epic-head recheck-result fix-commit epic-joined-commit)
+      { IFS= read -r epic_branch; IFS= read -r reviewed_head; IFS= read -r recheck_result; IFS= read -r fix_commit; IFS= read -r joined_commit; } <<<"$saved"
       refused=$("$artifact" refused)
       # A commit of the standards review that is not on the Epic branch yet is named in every ending, with
       # the command that brings it there.
@@ -469,7 +462,6 @@ nodes:
       elif [ -s "$ARTIFACTS_DIR/approved" ]; then
         if [ -n "$kept_fix" ]; then
           conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at fix commit $fix_commit against this base; the reviewed head was $reviewed_head."
-          joined_commit=$("$artifact" epic-joined-commit)
           fix_detail=
           if [ -n "$joined_commit" ]; then
             for commit in $(git rev-list --reverse "$joined_commit..$fix_commit" 2>/dev/null); do

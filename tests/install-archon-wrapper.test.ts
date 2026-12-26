@@ -8,9 +8,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { copyOf } from "./fixtures/copy-template.ts";
+import { promised } from "./fixtures/factory-home.ts";
 import { logOf, makeMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
@@ -187,13 +189,32 @@ const lastQueuedLog = (mac: Mac): (() => string) => {
 	return () => readFileSync(join(queueDirOf(mac), name), "utf8");
 };
 
-/** A test Mac installed with the squash Profile and the given extra lines, with
- * the install's success asserted. */
-const installedMac = (profileExtra = ""): Mac => {
-	const mac = makeMac({ profile: squashProfile, profileExtra });
-	const result = mac.install();
+/** The one Mac an install ran on. */
+let installed: Mac | undefined;
 
-	assert.equal(result.status, 0, result.stderr || result.stdout);
+/**
+ * A test Mac with the Factory installed and the given lines added to its Profile: a copy of one
+ * install, because these tests ask what the installed wrapper does and not how it got there
+ * (fac-as77.158.6). Install reads none of the lines, so they join the Profile after it.
+ */
+const installedMac = (profileExtra = ""): Mac => {
+	const { dir, made } = copyOf("installed", () => {
+		const mac = makeMac({ profile: squashProfile });
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		// Install's own copy of the source it installed from: half the files, and none the wrapper reads.
+		rmSync(join(mac.home, ".local", "share", "factory", "release"), { recursive: true });
+		installed = mac;
+
+		return dirname(mac.home);
+	});
+
+	const mac: Mac = {
+		...promised<Omit<Mac, "install">>(JSON.stringify(installed).replaceAll(made, dir)),
+		install: () => {throw new Error("this Mac is a copy of an installed one; use makeMac to test an install");},
+	};
+
+	appendFileSync(mac.profile, profileExtra);
 
 	return mac;
 };
@@ -436,12 +457,9 @@ void test("the wrapper adds --base from FACTORY_PM_BRANCH alone, with no old wor
 	// An EM's shell exports FACTORY_PM_BRANCH with its Epic's branch, and Archon would cut
 	// the Run from the project's default branch instead, landing it there; the Epic branch
 	// is the right base (fac-02k, fac-as77.1.6).
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(
 			await wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "em-repo-fac-1 · fac-1"], {
 				FACTORY_PM_BRANCH: "fac-1-build-the-epic",
@@ -455,12 +473,9 @@ void test("the wrapper adds --base from FACTORY_PM_BRANCH alone, with no old wor
 });
 
 void test("the wrapper leaves an adopting Run alone when FACTORY_PM_BRANCH is set, because Archon refuses --base with --adopt", async () => {
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(
 			await wrapperArgs(mac, ["workflow", "run", "factory-build", "--adopt", "withheld-1", "--detach", "pm-build-1 · fac-1"], {
 				FACTORY_PM_BRANCH: "pm/build-1",
@@ -474,12 +489,9 @@ void test("the wrapper leaves an adopting Run alone when FACTORY_PM_BRANCH is se
 });
 
 void test("a --base the caller passed is kept, not doubled, when FACTORY_PM_BRANCH is set", async () => {
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(
 			await wrapperArgs(mac, ["workflow", "run", "factory-research", "--base", "release", "--detach", "pm-build-1 · why"], {
 				FACTORY_PM_BRANCH: "pm/build-1",
@@ -495,12 +507,9 @@ void test("a --base the caller passed is kept, not doubled, when FACTORY_PM_BRAN
 void test("a shell with no FACTORY_PM_BRANCH gets the wrapper's command unchanged", async () => {
 	// FactoryClaw and the Human's own shells call the same archon; only an EM's shell names
 	// FACTORY_PM_BRANCH, so only its Runs take the branch default.
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(
 			await wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "pm-build-1 · fac-1"]),
 			"workflow run factory-build pm-build-1 · fac-1 --detach",
@@ -514,12 +523,9 @@ void test("a shell with no FACTORY_PM_BRANCH gets the wrapper's command unchange
 void test("in an EM's shell the wrapper starts a Run for a Bead two levels under its Epic", async () => {
 	// fac-epic.1.1 sits under fac-epic.1 under fac-epic, so the wrapper asks bd up the parent
 	// chain and lets the Run start, with its Epic branch as --base as before (fac-as77.9.1).
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(
 			await wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-epic.1.1"], emEnv(mac)),
 			"workflow run factory-build --base fac-epic-build-the-epic em-repo-fac-epic · fac-epic.1.1 --detach",
@@ -531,12 +537,9 @@ void test("in an EM's shell the wrapper starts a Run for a Bead two levels under
 });
 
 void test("in an EM's shell the wrapper starts a Run for the Epic itself", async () => {
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(
 			await wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-epic"], emEnv(mac)),
 			"workflow run factory-build --base fac-epic-build-the-epic em-repo-fac-epic · fac-epic --detach",
@@ -550,11 +553,9 @@ void test("in an EM's shell the wrapper starts a Run for the Epic itself", async
 void test("in an EM's shell the wrapper refuses a Run for a Bead outside its Epic before calling Archon", () => {
 	// fac-other.1 sits under fac-other, not under fac-epic: the wrapper refuses before Archon
 	// starts anything, naming the Bead, the Epic and that the Project Manager plans other work.
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const refused = refusedRun(mac, ["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-other.1"], emEnv(mac));
 		assert.match(refused.stderr, /fac-other\.1/, "the refusal names the Bead");
 		assert.match(refused.stderr, /fac-epic/, "the refusal names the Epic");
@@ -566,12 +567,9 @@ void test("in an EM's shell the wrapper refuses a Run for a Bead outside its Epi
 
 void test("in an EM's shell the wrapper refuses an adopting Run for a Bead outside its Epic", () => {
 	// An adopting Run names its Bead the same way, so the same refusal reaches it (fac-as77.9.1).
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		const refused = refusedRun(
 			mac,
 			["workflow", "run", "factory-build", "--adopt", "withheld-1", "--detach", "em-repo-fac-epic · fac-other.1"],
@@ -587,12 +585,9 @@ void test("in an EM's shell the wrapper refuses an adopting Run for a Bead outsi
 void test("in an EM's shell the wrapper starts a research Run, whose message ends in a question", async () => {
 	// A factory-research message ends in its question, not a Bead id, so it passes as today
 	// even though the question names a Bead of another Epic (fac-as77.9.1).
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(
 			await wrapperArgs(
 				mac,
@@ -610,12 +605,9 @@ void test("in an EM's shell the wrapper starts a research Run, whose message end
 void test("outside an EM's shell the wrapper refuses nothing, even for another Epic's Bead when bd cannot answer", async () => {
 	// No FACTORY_EM_EPIC, so nothing changes: bd is not asked at all, which BD_FAILS proves,
 	// because a bd that could not answer would have refused an EM's Run.
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(
 			await wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-other.1"], {
 				PATH: bdOnPath(mac),
@@ -632,12 +624,9 @@ void test("outside an EM's shell the wrapper refuses nothing, even for another E
 void test("in an EM's shell the wrapper refuses rather than guess when bd cannot answer", () => {
 	// The message names a Bead, but bd cannot say where it sits: refusing, saying bd could
 	// not answer, replaces a guess one way or the other (fac-as77.9.1).
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		const refused = refusedRun(
 			mac,
 			["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-epic.1"],

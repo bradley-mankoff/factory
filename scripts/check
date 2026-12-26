@@ -127,7 +127,8 @@ export TMPDIR=$factory_check_tmp
 export DO_NOT_TRACK=1
 # Git's global config is the check's own, in the parent the trap below removes: a test identity,
 # so no Mac has to carry one; no excludes file, so neither core.excludesFile nor the XDG ignore
-# file can keep a test's file out of its repo; and one default branch on every Mac.
+# file can keep a test's file out of its repo; one default branch on every Mac; and none of git's
+# upkeep, which every commit, fetch and push otherwise starts as one more process.
 cat > "$factory_check_tmp/gitconfig" <<'GITCONFIG'
 [user]
 	name = Factory Test
@@ -136,6 +137,10 @@ cat > "$factory_check_tmp/gitconfig" <<'GITCONFIG'
 	excludesFile = /dev/null
 [init]
 	defaultBranch = main
+[maintenance]
+	auto = false
+[receive]
+	autogc = false
 GITCONFIG
 export GIT_CONFIG_GLOBAL="$factory_check_tmp/gitconfig"
 export GIT_CONFIG_SYSTEM=/dev/null

@@ -102,7 +102,6 @@ refused or cleared there, and `factory asks` keeps listing the Ask until the Man
 `factory acted` (fac-as77.126.2).
 """
 from collections import namedtuple
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 import json
 import os
@@ -607,6 +606,8 @@ def asks(argv):
             reader, group = job
             return asks_for(reader, group, limits.for_parallel_project())
 
+        from concurrent.futures import ThreadPoolExecutor  # here, because loading it slows every other command
+
         with ThreadPoolExecutor(max_workers=16) as pool:
             results = list(pool.map(gates_for, jobs))
     else:
@@ -833,6 +834,8 @@ def gate_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
         bead, started_pane, _answered = run_details(repo, run, hard_deadline=read_deadline)
         return key, bead, started_pane
 
+    if pending:
+        from concurrent.futures import ThreadPoolExecutor, as_completed  # loaded only when needed, as above
     pending_at = 0
     while pending_at < len(pending):
         may_start, read_deadline = budget.claim_new_read()
