@@ -70,7 +70,7 @@ export type Home = {
 	stand: (name: string, text: string) => void;
 	profile: (text: string) => void;
 	/** Runs one program of `bin/`, or one named by its path in this repo, in a folder of the home. */
-	run: (program: string, args?: Array<string>, options?: { cwd?: string; env?: NodeJS.ProcessEnv }) => Answer;
+	run: (program: string, args?: Array<string>, options?: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string }) => Answer;
 	/** Starts a process that stands for a Manager and records it, as its launcher does. */
 	manager: (label: string, options: Recorded) => ChildProcess;
 	/** The rows of one table of the Factory's record. */
@@ -170,6 +170,7 @@ export const factoryHome = (): Home => {
 		const done = spawnSync(program.includes("/") ? join(root, program) : join(root, "bin", program), args, {
 			cwd: options.cwd ?? home,
 			env: { ...env, ...options.env },
+			input: options.input,
 			encoding: "utf8",
 		});
 

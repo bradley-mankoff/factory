@@ -78,7 +78,7 @@ type Mac = {
 	remote: string;
 	epicWorktree: string;
 	herdrLog: string;
-	run: (args: Array<string>, options?: { pmAgent?: string | null; env?: Record<string, string> }) => { status: number | null; stdout: string; stderr: string };
+	run: (args: Array<string>, options?: { pmAgent?: string | null; env?: Record<string, string>; input?: string }) => { status: number | null; stdout: string; stderr: string };
 	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic, or another parent where one is named, carrying the labels named where given, at the status named where given. */
 	addBead: (id: string, parent?: string, options?: { labels?: Array<string>; status?: string }) => void;
 	/** Closes a Bead through the stand-in bd, as a Manager settling it would. */
@@ -467,7 +467,7 @@ if (args[1] === "create") {
 		TZ: "UTC",
 	};
 
-	const run = (args: Array<string>, runOptions: { pmAgent?: string | null; env?: Record<string, string> } = {}) => {
+	const run = (args: Array<string>, runOptions: { pmAgent?: string | null; env?: Record<string, string>; input?: string } = {}) => {
 		const childEnv = { ...env };
 
 		if (runOptions.pmAgent === null) {delete childEnv.FACTORY_PM_AGENT;}
@@ -475,7 +475,7 @@ if (args[1] === "create") {
 
 		if (runOptions.env) {Object.assign(childEnv, runOptions.env);}
 
-		const result = spawnSync(factoryCommand, args, { cwd: repo, encoding: "utf8", env: childEnv });
+		const result = spawnSync(factoryCommand, args, { cwd: repo, encoding: "utf8", env: childEnv, input: runOptions.input });
 
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	};
@@ -669,7 +669,7 @@ void test("factory land refuses an Epic with an open Ask on a child Bead, naming
 
 	try {
 		mac.addBead("fac-10");
-		assert.equal(mac.run(["ask", "fac-10", "grilling", "Which feed?"]).status, 0);
+		assert.equal(mac.run(["ask", "fac-10", "grilling", "--round"], { input: JSON.stringify({ questions: [{ number: 1, title: "Which feed?", recommended: "The mirror" }] }) }).status, 0);
 		mac.approveEpicReview();
 		const before = ref(mac, "develop");
 

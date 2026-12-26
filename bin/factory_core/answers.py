@@ -14,6 +14,12 @@ the person's sentence, because reading a sentence is a model's work and no list 
 does it. The mark stands in the comment beside the words. Only the bare words yes and no need no
 flag. A promotion moves main on a marked yes and on nothing else.
 
+A grilling round's answers come back by number: `factory answer <bead id> --answers` reads a
+JSON list on standard input, each entry a question's number with `yes` true or with the
+person's `words` (the words are the answer where a card holds both). The comment and the Notice
+then say each question by number — `Q4: yes. Q5: left open. Q6: Call it Archive.` — his words
+as he typed them, and a number the round does not hold is refused with nothing written.
+
 A gate waits in Archon's queue, which is its state, so Archon gets the answer first and the Run
 goes on in the background; the Bead's comment is the record. The Run inherits the PATH of whatever
 answered it, and a screen started by launchd has only the bare one, so the person's login PATH is
@@ -30,6 +36,7 @@ The GM's form stands only on a grant the person has written in ~/.local/state/fa
 records the answer as the GM's, and adds the decision with its reason and its undo to `decided`
 beside the grants.
 """
+import json
 import os
 import subprocess
 import sys
@@ -45,7 +52,15 @@ from factory_core.projects import main_checkout, project_name
 from factory_core.reads import archon_json, bd_json, bd_write
 from factory_core.runs import run_details
 
-USAGE = "usage: factory answer [--yes|--no] [--gm [--reason <why>]] <ask> <words> | factory answer <run id> approve|reject <words>"
+USAGE = "usage: factory answer [--yes|--no] [--gm [--reason <why>]] <ask> <words> | factory answer <bead id> --answers | factory answer <run id> approve|reject <words>"
+
+
+# The one sentence answers given in any other shape are refused with, showing the
+# JSON list `factory answer <bead id> --answers` wants on standard input.
+ANSWERS_REFUSAL = (
+    'factory: answers are a JSON list on standard input like '
+    '[{"number": 4, "yes": true}, {"number": 6, "words": "words"}].'
+)
 
 
 def landing_state(repo, bead):
@@ -133,7 +148,66 @@ def _answer_gate(run, decision, words):
         epic = epic_of_bead(repo, bead)
         owner = managers.owner_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
         label = owner.label if owner else starter
+    _tell_answered(bead, said, label, repo)
+
+
+def _tell_answered(bead, said, label, repo):
+    """Tells the Manager named what the Human answered."""
     _tell(bead, f"The Human answered Ask {bead} in {project_name(repo)}: {said}", f"recorded the Human's answer on {bead}", label, repo)
+
+
+def _open_ask_fields(repo, ask):
+    """The latest Ask's fields on a Bead that carries an open one; otherwise ends with nothing recorded."""
+    labels = bd_json("label", "list", ask, "--json")
+    if not isinstance(labels, list):
+        sys.exit(f"factory: could not read the labels on {ask}, so nothing was recorded")
+    if LABEL not in labels:
+        sys.exit(f"factory: {ask} carries no open Ask, so nothing was recorded")
+    return latest_ask_fields(repo, ask) or {}
+
+
+def _answer_by_number(ask):
+    """Records a round's answers by number, from the JSON list on standard input.
+
+    Every question the round holds is named in the comment and the Notice: with its
+    typed words as he typed them where it has words, `yes` where its recommendation
+    was taken, and `left open` where it has neither. A number the round does not
+    hold, and answers in any other shape, are refused with nothing written.
+    """
+    try:
+        entries = json.loads(sys.stdin.read())
+    except ValueError:
+        sys.exit(ANSWERS_REFUSAL)
+    if not isinstance(entries, list) or not entries:
+        sys.exit(ANSWERS_REFUSAL)
+    by_number = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            sys.exit(ANSWERS_REFUSAL)
+        number, yes, words = entry.get("number"), entry.get("yes", False), entry.get("words", "")
+        if type(number) is not int or number in by_number or not isinstance(yes, bool) or not isinstance(words, str):
+            sys.exit(ANSWERS_REFUSAL)
+        by_number[number] = (yes, words.strip())
+    if not any(yes or words for yes, words in by_number.values()):
+        sys.exit(ANSWERS_REFUSAL)
+    repo = os.getcwd()
+    fields = _open_ask_fields(repo, ask)
+    round_parts = fields.get("round")
+    if round_parts is None:
+        sys.exit(f"factory: {ask} carries no grilling round, so nothing was recorded")
+    held = {question["number"] for question in round_parts["questions"]}
+    for number in by_number:
+        if number not in held:
+            sys.exit(f"factory: Ask {ask} holds no Q{number}, so nothing was recorded")
+    segments = []
+    for question in round_parts["questions"]:
+        number = question["number"]
+        yes, words = by_number.get(number, (False, ""))
+        segment = f"Q{number}: {words}" if words else f"Q{number}: yes" if yes else f"Q{number}: left open"
+        segments.append(segment if segment.endswith((".", "?", "!")) else segment + ".")
+    said = " ".join(segments)
+    record_answer(ask, said)
+    _tell_answered(ask, said, fields.get("asking_pane") or "", repo)
 
 
 def answer(argv):
@@ -149,6 +223,13 @@ def answer(argv):
             gm, why, argv = True, argv[0].strip() or None, argv[1:]
         else:
             sys.exit(f"factory: --reason needs the why after it\n{USAGE}")
+    if argv[1:2] == ["--answers"]:
+        if mark or gm:
+            sys.exit(f"factory: --answers takes no --yes, --no or --gm, because each answer carries its own yes or words\n{USAGE}")
+        if len(argv) != 2:
+            sys.exit(f"factory: answer --answers needs a Bead id and the answers on standard input\n{USAGE}")
+        _answer_by_number(argv[0])
+        return
     if len(argv) < 2 and not (argv and mark):
         sys.exit(f"factory: answer needs an Ask and the Human's answer\n{USAGE}")
     ask, words = argv[0], " ".join(argv[1:]).strip() or mark
@@ -170,12 +251,7 @@ def answer(argv):
     if not mark and words.strip(" .!").lower() in ("yes", "no"):
         mark = words.strip(" .!").lower()
     repo = os.getcwd()
-    labels = bd_json("label", "list", ask, "--json")
-    if not isinstance(labels, list):
-        sys.exit(f"factory: could not read the labels on {ask}, so nothing was recorded")
-    if LABEL not in labels:
-        sys.exit(f"factory: {ask} carries no open Ask, so nothing was recorded")
-    fields = latest_ask_fields(repo, ask) or {}
+    fields = _open_ask_fields(repo, ask)
     grant = None
     if gm:
         kind = fields.get("kind")
@@ -184,11 +260,11 @@ def answer(argv):
             sys.exit(f"factory: the GM has no standing grant for {grant or f'a question of the kind {kind}'}, so nothing was recorded for {ask}")
     record_answer(ask, words, grant, mark)
     said = f'{mark}: {words}' if mark and words.strip(" .!").lower() != mark else words
+    label = fields.get("asking_pane") or ""
     if grant:
         record_gm_decision(ask, fields.get("kind"), words, grant, why)
         notice = f"The GM answered Ask {ask} in {project_name(repo)} {on_the_standing_grant(grant)}: {said}"
         recorded = f"recorded the GM's answer on {ask} {on_the_standing_grant(grant)}"
+        _tell(ask, notice, recorded, label, repo)
     else:
-        notice = f"The Human answered Ask {ask} in {project_name(repo)}: {said}"
-        recorded = f"recorded the Human's answer on {ask}"
-    _tell(ask, notice, recorded, fields.get("asking_pane") or "", repo)
+        _tell_answered(ask, said, label, repo)
