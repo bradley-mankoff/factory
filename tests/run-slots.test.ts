@@ -5,10 +5,11 @@
  * the installed wrapper, is in tests/install-archon-wrapper.test.ts.
  */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import { factoryHome, promised, root } from "./fixtures/factory-home.ts";
 import type { Home } from "./fixtures/factory-home.ts";
 
 const archon = `#!/usr/bin/env python3
@@ -69,7 +70,7 @@ const until = async (holds: () => boolean, what: string): Promise<void> => {
 	assert.ok(holds(), what);
 };
 
-const aWhile = (): Promise<void> => new Promise((resolve) => {setTimeout(resolve, 600);});
+const aWhile = (milliseconds = 600): Promise<void> => new Promise((resolve) => {setTimeout(resolve, milliseconds);});
 
 /** A start made in a project's folder, so its holder's stand-in bd answers for that project's Beads. */
 const startInWith = (mac: Home, archonAt: string, folder: string, extra: NodeJS.ProcessEnv, ...args: Array<string>): string =>
@@ -151,6 +152,36 @@ const untilAnswered = async (mac: Home): Promise<void> => {
 		return waitingEntries.length > 0 && waitingEntries.every((entry) => entry.project_known && entry.epic_known && entry.piece_known);
 	}, "every waiting start's project, Epic and piece were answered for");
 };
+
+/** A Bead's priority in a project's stand-in Beads, set as bd would store it, so a holder's next reading sees the change. */
+const setPriority = (folder: string, id: string, priority: number): void => {
+	const path = join(folder, ".beads", "stand-in.json");
+	const beads = promised<Array<{ id: string; priority?: number }>>(readFileSync(path, "utf8"));
+
+	for (const bead of beads) {
+		if (bead.id === id) {bead.priority = priority;}
+	}
+
+	writeFileSync(path, JSON.stringify(beads));
+};
+
+type LevelsHeld = { project?: number; epic?: number; piece?: number; known: Array<boolean | undefined> };
+
+/** The three levels a queue entry holds, and whether each was answered for. */
+const levelsOf = (entry: QueueEntry | undefined): LevelsHeld =>
+	({ project: entry?.project_priority, epic: entry?.epic_priority, piece: entry?.piece_priority, known: [entry?.project_known, entry?.epic_known, entry?.piece_known] });
+
+/** Every bd call logged at `path`, or none when nothing was ever asked. */
+const bdCallsIn = (path: string): Array<string> =>
+	existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
+
+/** How often the bd calls logged at `path` asked for a project's root Bead. */
+const rootAsksIn = (path: string): number =>
+	bdCallsIn(path).filter((line) => line.includes("list --all --label project-root")).length;
+
+/** How many of the bd calls logged at `path` asked to show one Bead. */
+const bdShowsIn = (path: string, bead: string): number =>
+	bdCallsIn(path).filter((line) => line === `show ${bead} --json`).length;
 
 /** Free the built Runs one by one until `count` Runs were started in all, and every holder has given its place back. */
 const freeRunsInTurn = async (mac: Home, count: number): Promise<void> => {
@@ -327,7 +358,7 @@ void test("a start bd cannot answer for counts as P2 at every level until bd ans
 	writeFileSync(join(appb, ".beads", "broken"), "");
 	const unanswered = startIn(mac, archonAt, appb, "workflow", "run", "factory-build", "pm-appb · appb-epic1.1");
 	assert.match(unanswered, /place 2 of 2 in the queue/, "unanswered, the later start counts as P2 and waits behind");
-	assert.match(unanswered, /counts as P2 until Beads answers for it/, "the queued line says the unanswered levels count as P2");
+	assert.match(unanswered, /counts as P2 until it is answered for/, "the queued line says the unanswered levels count as P2");
 
 	rmSync(join(appb, ".beads", "broken"));
 	await untilAnswered(mac);
@@ -532,7 +563,7 @@ void test("a start with no piece and no Epic named stands by its project's level
 	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
 	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["approot-epic1.1", "", "appother-epic1.1"], "the research start stands behind its own project's P1 Epic piece and ahead of the P2 project's piece");
 	assert.equal(listed.waiting[1]?.why, "Its project is P1, its Epic is P2 and the piece is P2.", "the research start's why names P1 for its project and a settled P2 for Epic and piece");
-	assert.doesNotMatch(listed.waiting[1]?.why ?? "", /until Beads answers/, "nobody is waiting for an answer Beads will never be asked for");
+	assert.doesNotMatch(listed.waiting[1]?.why ?? "", /until it is answered for/, "nobody is waiting for an answer that will never be asked for");
 
 	await freeRunsInTurn(mac, 4);
 	assert.deepEqual(startedBeads(mac).slice(1), ["approot-epic1.1", "which cache lasts longer?", "appother-epic1.1"], "the starts went in the order their projects, then Epics, then pieces rank them");
@@ -602,17 +633,20 @@ void test("a start with no piece asked for from an Epic Owner's Epic stands wher
 	assert.deepEqual(startedBeads(mac).slice(1), ["which of the two is faster?", "appb-epic1.1"], "the research start went before the ordinary piece");
 });
 
-void test("a resume Archon cannot name yet keeps an unanswered piece at P2 until Archon names its P3 piece", async () => {
+void test("a resume Archon cannot name yet keeps an unanswered Epic and piece at P2 until Archon names its P3 piece", async () => {
 	// One place held in a P2 project. A known P2 piece of the P1 Epic waits first, then a resume
-	// whose Run Archon cannot name yet, asked for from that P1 Epic, then another known P2 piece
-	// of the same Epic and a P1 piece of the P2 Epic. While Archon has not answered, the resume's
-	// piece level is unanswered and counts as P2 — its Epic's and project's levels from the session
-	// stand — so it ties the known P2 pieces and waits behind the earlier one. Once Archon answers
-	// that the resume builds a P3 piece of the P1 Epic, the resume falls behind both P2 pieces and
-	// ahead of the P2 Epic's piece, by its own level (fac-as77.168.1, rework after Run d8bfecb0).
+	// whose Run Archon cannot name yet, asked for from a session naming a P0 Epic, then another
+	// known P2 piece of the same Epic and a P1 piece of the P2 Epic. While Archon has not answered,
+	// the resume's Epic and piece levels are unanswered and count as P2 — the Epic the session
+	// names never stands in for a resume's own, though its project's level is read from the root
+	// Bead — so it waits behind both P2 pieces of the P1 Epic and behind the P1 piece of the P2
+	// Epic. Once Archon answers that the resume builds a P3 piece of the P1 Epic, the resume falls
+	// behind both P2 pieces and ahead of the P2 Epic's piece, by its own level (fac-as77.168.1,
+	// reworked for fac-as77.168.2).
 	const { mac, archonAt } = withArchon(1);
 
 	const appc = mac.project("appc", { priority: 2, beads: [
+		{ id: "appc-epic0", issue_type: "epic", priority: 0, parent: "appc-root" },
 		{ id: "appc-epic1", issue_type: "epic", priority: 1, parent: "appc-root" },
 		{ id: "appc-epic1.1", issue_type: "task", priority: 2, parent: "appc-epic1" },
 		{ id: "appc-epic1.2", issue_type: "task", priority: 3, parent: "appc-epic1" },
@@ -627,7 +661,7 @@ void test("a resume Archon cannot name yet keeps an unanswered piece at P2 until
 	assert.match(startIn(mac, archonAt, appc, "workflow", "run", "factory-build", "pm-appc · appc-epic2"), /started/, "the holding start took the one place");
 	startIn(mac, archonAt, appc, "workflow", "run", "factory-build", "pm-appc · appc-epic1.1");
 	mac.stand("get-broken", "");
-	assert.match(startInWith(mac, archonAt, appc, { FACTORY_EM_EPIC: "appc-epic1", STUB_GET_MESSAGE: "pm-appc · appc-epic1.2" }, "workflow", "resume", resumedRun), /resume of Run 22222222/, "the resume waits for a place");
+	assert.match(startInWith(mac, archonAt, appc, { FACTORY_EM_EPIC: "appc-epic0", STUB_GET_MESSAGE: "pm-appc · appc-epic1.2" }, "workflow", "resume", resumedRun), /resume of Run 22222222/, "the resume waits for a place");
 	startIn(mac, archonAt, appc, "workflow", "run", "factory-build", "pm-appc · appc-epic1.3");
 	startIn(mac, archonAt, appc, "workflow", "run", "factory-build", "pm-appc · appc-epic2.1");
 	assert.equal(startedRuns(mac), 1, "only the holding Run is building");
@@ -636,11 +670,14 @@ void test("a resume Archon cannot name yet keeps an unanswered piece at P2 until
 		const resume = resumeEntry();
 		const others = queueEntries(mac).filter((entry) => entry.state === "waiting" && !(entry.description ?? "").includes("resume of Run"));
 
-		return resume?.project_known === true && resume?.epic_known === true && resume?.piece_known !== true && others.length === 3 && others.every((entry) => entry.project_known && entry.epic_known && entry.piece_known);
-	}, "the resume's session Epic and project answered while its piece stayed unanswered");
+		return resume?.project_known === true && resume?.epic_known !== true && resume?.piece_known !== true && others.length === 3 && others.every((entry) => entry.project_known && entry.epic_known && entry.piece_known);
+	}, "the resume's project answered from the root Bead while its Epic and piece stayed unanswered");
 	const whileUnanswered = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(whileUnanswered.waiting.map((entry) => entry.bead), ["appc-epic1.1", "", "appc-epic1.3", "appc-epic2.1"], "counting its piece as P2, the resume waits behind the earlier P2 piece of its Epic and ahead of the later one");
-	assert.equal(whileUnanswered.waiting[1]?.why, "Its project is P2, its Epic is P1 and the piece counts as P2 until Beads answers for it.", "the resume's why gives its piece no level nobody answered for");
+	assert.deepEqual(whileUnanswered.waiting.map((entry) => entry.bead), ["appc-epic1.1", "appc-epic1.3", "appc-epic2.1", ""], "counting its Epic and piece as P2, the resume waits behind the P1 Epic's P2 pieces and the P2 Epic's P1 piece");
+	assert.equal(whileUnanswered.waiting[3]?.why, "Its project is P2, its Epic counts as P2 until it is answered for and the piece counts as P2 until it is answered for.", "the resume's why gives its Epic and piece no level nobody answered for, though the session names a P0 Epic");
+	const resumeLines = queueLogsText(mac).split("\n").filter((line) => line.includes("resume of Run 22222222"));
+	assert.ok(resumeLines.some((line) => line.includes("the piece counts as P2 until it is answered for")), "the resume's queued line says its piece counts as P2 until it is answered for");
+	assert.ok(!resumeLines.some((line) => line.includes("Beads answers")), "the resume's queued line does not say Beads will answer for its piece, when the answer awaited is Archon's");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "get-broken"));
 	await until(() => resumeEntry()?.piece_known === true && resumeEntry()?.piece_priority === 3, "Archon named the resume's P3 piece");
@@ -660,4 +697,548 @@ void test("a resume Archon cannot name yet keeps an unanswered piece at P2 until
 	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
 
 	assert.deepEqual(startedBeads(mac).slice(1), ["appc-epic1.1", "appc-epic1.3", "resume", "appc-epic2.1"], "the starts went in the order their levels rank them once Archon answered");
+});
+
+void test("a piece raised to P0 while its start waits moves it ahead in the line, and it starts first", async () => {
+	// One place held in a P2 project. Two starts wait there, both answered for: a P2 piece asked
+	// for first, then a P3 piece of the same P1 Epic behind it. Raising the later piece to P0 in
+	// Beads moves its start ahead at once, and it is the one that starts when the place is given
+	// back (fac-as77.168.2). The time between readings is shortened through the environment.
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.1", issue_type: "task", priority: 2, parent: "appa-epic1" },
+		{ id: "appa-epic1.2", issue_type: "task", priority: 3, parent: "appa-epic1" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1.1");
+	assert.match(startInWith(mac, archonAt, appa, { FACTORY_RUN_PRIORITY_REREAD_SECONDS: "0.2" }, "workflow", "run", "factory-build", "pm-appa · appa-epic1.2"), /queued/, "the later start waits");
+	assert.equal(startedRuns(mac), 1, "only the holding Run is building");
+
+	await untilAnswered(mac);
+	const before = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.deepEqual(before.waiting.map((entry) => entry.bead), ["appa-epic1.1", "appa-epic1.2"], "answered for, the P3 piece waits behind the P2 piece of its Epic");
+
+	setPriority(appa, "appa-epic1.2", 0);
+	await until(() => promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout).waiting[0]?.bead === "appa-epic1.2", "raising the piece to P0 moved its start ahead in the line");
+
+	await freeRunsInTurn(mac, 3);
+	assert.deepEqual(startedBeads(mac).slice(1), ["appa-epic1.2", "appa-epic1.1"], "the raised piece started first when the place was given back");
+});
+
+void test("a root Bead raised while starts of two projects wait moves its project's start ahead, and it starts first", async () => {
+	// One place held. A P1 piece of a P1 Epic in a P2 project waits first, then a parentless P1
+	// piece in a P3 project, whose project level is read from its root Bead because its walk
+	// does not end there. Raising that root Bead to P0 moves the later start ahead of the
+	// earlier one, and it starts first when the place is given back (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.1", issue_type: "task", priority: 1, parent: "appa-epic1" },
+	] });
+
+	const appb = mac.project("appb", { priority: 3, beads: [
+		{ id: "appb-1", issue_type: "task", priority: 1 },
+	] });
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1.1");
+	assert.match(startInWith(mac, archonAt, appb, { FACTORY_RUN_PRIORITY_REREAD_SECONDS: "0.2" }, "workflow", "run", "factory-build", "pm-appb · appb-1"), /queued/, "the later project's start waits");
+	assert.equal(startedRuns(mac), 1, "only the holding Run is building");
+
+	await untilAnswered(mac);
+	const before = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.deepEqual(before.waiting.map((entry) => entry.bead), ["appa-epic1.1", "appb-1"], "the P3 project's start waits behind the P2 project's");
+
+	setPriority(appb, "appb-root", 0);
+	await until(() => promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout).waiting[0]?.bead === "appb-1", "raising the root Bead to P0 moved its project's start ahead in the line");
+
+	await freeRunsInTurn(mac, 3);
+	assert.deepEqual(startedBeads(mac).slice(1), ["appb-1", "appa-epic1.1"], "the P0 project's start went first when the place was given back");
+});
+
+void test("an Epic named by the session and raised while a start with no piece waits moves that start ahead", async () => {
+	// One place held in a P2 project. A P2 piece of a P1 Epic waits first, then a research start
+	// with no piece of its own, asked for from a P2 Epic, so its Epic and piece levels are that
+	// Epic's. Raising that Epic to P0 in Beads moves the research start ahead, and it starts
+	// first when the place is given back (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.1", issue_type: "task", priority: 2, parent: "appa-epic1" },
+		{ id: "appa-epic2", issue_type: "epic", priority: 2, parent: "appa-root" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1.1");
+	assert.match(startInWith(mac, archonAt, appa, { FACTORY_RUN_PRIORITY_REREAD_SECONDS: "0.2", FACTORY_EM_EPIC: "appa-epic2" }, "workflow", "run", "factory-research", "pm-appa · which cache lasts longer?"), /queued/, "the research start waits");
+	assert.equal(startedRuns(mac), 1, "only the holding Run is building");
+
+	await untilAnswered(mac);
+	const before = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.deepEqual(before.waiting.map((entry) => entry.bead), ["appa-epic1.1", ""], "at its Epic's P2 the research start ties the P2 piece and waits behind it");
+
+	setPriority(appa, "appa-epic2", 0);
+	await until(() => promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout).waiting[0]?.bead === "", "raising the session Epic to P0 moved the research start ahead in the line");
+
+	await freeRunsInTurn(mac, 3);
+	assert.deepEqual(startedBeads(mac).slice(1), ["which cache lasts longer?", "appa-epic1.1"], "the research start went first when the place was given back");
+});
+
+void test("a start whose later reading bd cannot answer keeps the levels it had", async () => {
+	// One place held. A P2 piece waits first, then a P3 piece of the same P1 Epic in the same P2
+	// project, both answered for. Beads then cannot answer at all, and the piece's stored level
+	// is changed underneath it: past several later readings — counted in bd's call log after the
+	// break, so the readings are known to have been made — the start still stands at the levels
+	// it had, behind the earlier piece (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.1", issue_type: "task", priority: 2, parent: "appa-epic1" },
+		{ id: "appa-epic1.2", issue_type: "task", priority: 3, parent: "appa-epic1" },
+	] });
+
+	const bdCalls = join(mac.env.STAND_INS ?? "", "bd-calls.log");
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1.1");
+	startInWith(mac, archonAt, appa, { FACTORY_RUN_PRIORITY_REREAD_SECONDS: "0.2", BD_CALLS_LOG: bdCalls }, "workflow", "run", "factory-build", "pm-appa · appa-epic1.2");
+
+	await untilAnswered(mac);
+	const answered = queueEntries(mac).find((entry) => entry.bead === "appa-epic1.2");
+	assert.equal(answered?.piece_priority, 3, "the later start was answered for at P3");
+
+	const callsBeforeBreak = bdCallsIn(bdCalls).length;
+	writeFileSync(join(appa, ".beads", "broken"), "");
+	setPriority(appa, "appa-epic1.2", 0);
+	await until(() => bdCallsIn(bdCalls).length > callsBeforeBreak, "bd was asked again after it broke, so a later reading bd cannot answer was made");
+	await aWhile(1000);
+
+	const kept = queueEntries(mac).find((entry) => entry.bead === "appa-epic1.2");
+	assert.deepEqual(
+		levelsOf(kept),
+		{ project: 2, epic: 1, piece: 3, known: [true, true, true] },
+		"a reading bd cannot answer changes none of the levels the start had",
+	);
+	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["appa-epic1.1", "appa-epic1.2"], "the start kept its place behind the earlier piece");
+
+	await freeRunsInTurn(mac, 3);
+	assert.deepEqual(startedBeads(mac).slice(1), ["appa-epic1.1", "appa-epic1.2"], "the starts went in the order their kept levels rank them");
+});
+
+void test("a start whose project is not yet answered has no sorted place, so a P4 project's piece does not pass an earlier P3 project's", async () => {
+	// One place held. A piece of a P3 project waits, answered for. A piece of a P4 project is asked
+	// for next, and its root Bead's record takes eight seconds, well inside the fifteen seconds a
+	// start waits for its sorted place. Its piece and Epic are answered at once, and until its project
+	// is too it stands behind the earlier start, though a project counted as P2 would rank it first.
+	// The place is given back in that time, and the earlier start takes it (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appc = mac.project("appc", { priority: 3, beads: [
+		{ id: "appc-epic1", issue_type: "epic", priority: 1, parent: "appc-root" },
+		{ id: "appc-epic1.1", issue_type: "task", priority: 1, parent: "appc-epic1" },
+	] });
+
+	const appd = mac.project("appd", { priority: 4, beads: [
+		{ id: "appd-epic1", issue_type: "epic", priority: 1, parent: "appd-root" },
+		{ id: "appd-epic1.1", issue_type: "task", priority: 1, parent: "appd-epic1" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appc, "workflow", "run", "factory-build", "pm-appc · appc-epic1"), /started/, "the holding start took the one place");
+	assert.match(startIn(mac, archonAt, appc, "workflow", "run", "factory-build", "pm-appc · appc-epic1.1"), /place 1 of 1/, "the P3 project's piece waits");
+	await untilAnswered(mac);
+
+	writeFileSync(join(appd, ".beads", "slow.json"), JSON.stringify({ "show appd-root": 8 }));
+	// Left to run beside the test, because the call returns only once its start has a sorted place.
+	spawn(join(root, "bin", "run-slots"), ["--", archonAt, "workflow", "run", "factory-build", "pm-appd · appd-epic1.1"], {
+		cwd: appd,
+		env: { ...mac.env, FACTORY_RUN_POLL_SECONDS: "0.05", FACTORY_RUN_SPACING_SECONDS: "0" },
+		stdio: "ignore",
+	});
+
+	const later = (): QueueEntry | undefined => queueEntries(mac).find((entry) => entry.bead === "appd-epic1.1");
+	await until(() => later()?.piece_known === true && later()?.epic_known === true, "the later start's piece and Epic were answered");
+
+	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["appc-epic1.1", "appd-epic1.1"], "the P4 project's piece stands behind the earlier one");
+
+	ends(mac, 0);
+	await until(() => startedRuns(mac) === 2, "a start took the freed place");
+	assert.equal(later()?.project_known, false, "the place was given back while the root Bead's record was still slow");
+	ends(mac, 1);
+	await until(() => startedRuns(mac) === 3, "the other start took the next place");
+	assert.deepEqual(startedBeads(mac).slice(1), ["appc-epic1.1", "appd-epic1.1"], "the earlier start went first");
+	ends(mac, 2);
+	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+});
+
+void test("a start in a folder with no Beads returns its queued line without waiting for the priority wait to pass", async () => {
+	// One place held, and the priority wait left at its fifteen seconds. Nothing is asked for a start
+	// in a folder with no Beads, so it has its sorted place at once (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+	const nowhere = join(mac.home, "nowhere");
+	mkdirSync(nowhere);
+	assert.match(startIn(mac, archonAt, nowhere, "workflow", "run", "factory-research", "pm-nowhere · which cache?"), /started/, "the holding start took the one place");
+
+	const askedAt = Date.now();
+	assert.match(startIn(mac, archonAt, nowhere, "workflow", "run", "factory-research", "pm-nowhere · which cache lasts longer?"), /place 1 of 1/, "the second start waits");
+	assert.ok(Date.now() - askedAt < 7500, "the call returned well before the fifteen seconds had passed");
+
+	await freeRunsInTurn(mac, 2);
+});
+
+void test("a start with no piece in a project bd cannot read keeps asking bd for the root Bead", async () => {
+	// One place held. A research start with no piece and no Epic named, made in a real project
+	// whose Beads cannot be read, is not settled: its holder keeps asking bd for the root Bead,
+	// and its words still promise an answer for its project (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appb = mac.project("appb", { priority: 1, beads: [
+		{ id: "appb-epic1", issue_type: "epic", priority: 1, parent: "appb-root" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appb, "workflow", "run", "factory-build", "pm-appb · appb-epic1"), /started/, "the holding start took the one place");
+	writeFileSync(join(appb, ".beads", "broken"), "");
+	const bdCalls = join(mac.env.STAND_INS ?? "", "bd-calls.log");
+	assert.match(startInWith(mac, archonAt, appb, { FACTORY_RUN_PRIORITY_REREAD_SECONDS: "0.2", BD_CALLS_LOG: bdCalls }, "workflow", "run", "factory-research", "pm-appb · which cache lasts longer?"), /queued/, "the research start waits");
+
+	await until(() => rootAsksIn(bdCalls) >= 3, "bd was asked for the root Bead again and again while it could not answer");
+
+	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	const unanswered = listed.waiting.find((entry) => entry.bead === "");
+	assert.equal(unanswered?.why, "Its project counts as P2 until it is answered for, its Epic is P2 and the piece is P2.", "its words still promise an answer for its project while bd is down in a real project");
+
+	rmSync(join(appb, ".beads", "broken"));
+	await freeRunsInTurn(mac, 2);
+});
+
+void test("a piece of a P1 Epic keeps its own Epic when only its record cannot be read on a later reading, though the session names a P0 Epic", async () => {
+	// One place held. A P3 piece of a P1 Epic waits, asked for from a session whose
+	// FACTORY_EO_EPIC names a P0 Epic of the same project. All three levels answer, with its
+	// own Epic at P1. Then only bd's answer for the piece itself runs past the ask's time
+	// limit on later readings — counted in bd's call log, past that limit, so a failed later
+	// reading is known to have completed — and the start keeps its own Epic's P1: the Epic the
+	// session names counts only for a start with no piece, never for this one (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ id: "appa-epic0", issue_type: "epic", priority: 0, parent: "appa-root" },
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.2", issue_type: "task", priority: 3, parent: "appa-epic1" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	const bdCalls = join(mac.env.STAND_INS ?? "", "bd-calls.log");
+	startInWith(
+		mac,
+		archonAt,
+		appa,
+		{
+			FACTORY_EO_EPIC: "appa-epic0",
+			FACTORY_RUN_PRIORITY_REREAD_SECONDS: "0.2",
+			FACTORY_RUN_PRIORITY_RETRY_SECONDS: "0.2",
+			FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "0.5",
+			BD_CALLS_LOG: bdCalls,
+		},
+		"workflow", "run", "factory-build", "pm-appa · appa-epic1.2",
+	);
+
+	await untilAnswered(mac);
+	const answered = queueEntries(mac).find((entry) => entry.bead === "appa-epic1.2");
+	assert.deepEqual(
+		levelsOf(answered),
+		{ project: 2, epic: 1, piece: 3, known: [true, true, true] },
+		"answered for, the piece stands by its own P1 Epic, not the session's P0 Epic",
+	);
+
+	const showsBefore = bdShowsIn(bdCalls, "appa-epic1.2");
+	writeFileSync(join(appa, ".beads", "slow.json"), JSON.stringify({ "show appa-epic1.2": 2 }));
+	await until(() => bdShowsIn(bdCalls, "appa-epic1.2") > showsBefore, "bd was asked for the piece again on a later reading");
+	// Past the half-second limit one ask is given, so that failed reading has completed.
+	await aWhile(900);
+
+	const kept = queueEntries(mac).find((entry) => entry.bead === "appa-epic1.2");
+	assert.deepEqual(
+		levelsOf(kept),
+		{ project: 2, epic: 1, piece: 3, known: [true, true, true] },
+		"when only the piece's record cannot be read, the start keeps its own Epic's P1",
+	);
+	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.equal(listed.waiting[0]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "its words keep its own Epic's P1 and name no P0 lift");
+
+	rmSync(join(appa, ".beads", "slow.json"));
+	await freeRunsInTurn(mac, 2);
+});
+
+void test("in a folder with no Beads, a no-piece start with or without a session Epic, a piece start and a resume ask bd nothing and promise no answer", async () => {
+	// One place held in a real project. Four starts wait from a folder holding no Beads at
+	// all: a research start with no piece whose session names no Epic, one whose session names
+	// an Epic, a start naming a piece, and a resume whose piece Archon names. The folder is looked at at the start of every round,
+	// before any question to bd, so past several retry spacings bd was asked nothing for any of
+	// them, and every start's words settle its three levels at P2 without promising an answer
+	// (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appb = mac.project("appb", { priority: 1, beads: [
+		{ id: "appb-epic1", issue_type: "epic", priority: 1, parent: "appb-root" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appb, "workflow", "run", "factory-build", "pm-appb · appb-epic1"), /started/, "the holding start took the one place");
+
+	const nowhere = join(mac.home, "nowhere");
+	mkdirSync(nowhere, { recursive: true });
+	const bdCalls = join(mac.env.STAND_INS ?? "", "bd-calls.log");
+	const spacings = { FACTORY_RUN_PRIORITY_RETRY_SECONDS: "0.2", FACTORY_RUN_PRIORITY_REREAD_SECONDS: "0.2", BD_CALLS_LOG: bdCalls };
+	startInWith(mac, archonAt, nowhere, spacings, "workflow", "run", "factory-research", "pm-nowhere · which cache is smaller?");
+	startInWith(mac, archonAt, nowhere, { ...spacings, FACTORY_EO_EPIC: "appb-epic1" }, "workflow", "run", "factory-research", "pm-nowhere · which cache lasts longer?");
+	startInWith(mac, archonAt, nowhere, spacings, "workflow", "run", "factory-build", "pm-nowhere · nowhere-1");
+	startInWith(mac, archonAt, nowhere, { ...spacings, STUB_GET_MESSAGE: "pm-nowhere · nowhere-1" }, "workflow", "resume", "22222222-2222-2222-2222-222222222222");
+
+	await untilAnswered(mac);
+	await aWhile(800);
+	assert.equal(bdCallsIn(bdCalls).length, 0, "bd was asked nothing for the no-piece starts, the piece start or the resume");
+
+	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.equal(listed.waiting.length, 4, "all four starts wait");
+	assert.deepEqual(
+		listed.waiting.map((entry) => entry.why),
+		[
+			"Its project is P2, its Epic is P2 and the piece is P2.",
+			"Its project is P2, its Epic is P2 and the piece is P2.",
+			"Its project is P2, its Epic is P2 and the piece is P2.",
+			"Its project is P2, its Epic is P2 and the piece is P2.",
+		],
+		"every start's words settle its levels at P2 and promise no answer",
+	);
+
+	ends(mac, 0);
+	await until(() => startedRuns(mac) === 2, "the first settled start took the freed place");
+	ends(mac, 1);
+	await until(() => startedRuns(mac) === 3, "the second settled start took the next place");
+	ends(mac, 2);
+	await until(() => startedRuns(mac) === 4, "the third settled start took the next place");
+	ends(mac, 3);
+	await until(() => startedRuns(mac) === 5, "the resumed Run took the last place");
+	mac.stand("ended-22222222", "");
+	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+});
+
+void test("after every level was answered, a bd that stops answering is asked at the reread spacing, not the retry spacing", async () => {
+	// One place held. A P3 piece of a P1 Epic in a P2 project waits, answered for at every
+	// level, with the time between readings shortened to three seconds and the time between
+	// retries for an unanswered level to a fifth of a second. Beads then stops answering:
+	// the first failed later reading is counted in bd's call log, and in the second that
+	// follows it bd is not asked again — the five-minute spacing, remembered from when every
+	// level had been answered, still governs, not the thirty-second retry (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.2", issue_type: "task", priority: 3, parent: "appa-epic1" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	const bdCalls = join(mac.env.STAND_INS ?? "", "bd-calls.log");
+	startInWith(mac, archonAt, appa, { FACTORY_RUN_PRIORITY_REREAD_SECONDS: "3", FACTORY_RUN_PRIORITY_RETRY_SECONDS: "0.2", BD_CALLS_LOG: bdCalls }, "workflow", "run", "factory-build", "pm-appa · appa-epic1.2");
+
+	await untilAnswered(mac);
+	const answered = queueEntries(mac).find((entry) => entry.bead === "appa-epic1.2");
+	assert.equal(answered?.piece_priority, 3, "the waiting start was answered for at P3");
+
+	const callsBeforeBreak = bdCallsIn(bdCalls).length;
+	writeFileSync(join(appa, ".beads", "broken"), "");
+	await until(() => bdCallsIn(bdCalls).length > callsBeforeBreak, "bd was asked for a later reading after it stopped answering");
+	const callsAtFirstFailedReading = bdCallsIn(bdCalls).length;
+	await aWhile(1000);
+	// One more call is allowed for the second ask of the same failed reading, which may not
+	// have been logged yet when the first was counted; a retry-spaced holder would have made
+	// several failed readings in that second.
+	assert.ok(
+		bdCallsIn(bdCalls).length <= callsAtFirstFailedReading + 1,
+		"bd was asked at the reread spacing after it broke, not at the retry spacing",
+	);
+	const kept = queueEntries(mac).find((entry) => entry.bead === "appa-epic1.2");
+	assert.deepEqual(
+		levelsOf(kept),
+		{ project: 2, epic: 1, piece: 3, known: [true, true, true] },
+		"the start kept the levels it had when bd stopped answering",
+	);
+
+	rmSync(join(appa, ".beads", "broken"));
+	await freeRunsInTurn(mac, 2);
+});
+
+void test("a piece bd cannot read yet keeps an unanswered Epic at P2 though the session names a P0 Epic, then takes its own P1", async () => {
+	// One place held. A P3 piece of a P1 Epic waits, asked for from a session whose
+	// FACTORY_EO_EPIC names a P0 Epic, while bd cannot answer for the piece at all: counted in
+	// bd's call log over several rounds, its Epic and piece levels stay unanswered and count as
+	// P2 — the session Epic never stands in for a piece's own — though its project's level is
+	// read from the root Bead. When bd can answer for the piece again, it takes its own Epic's
+	// P1 at once (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ id: "appa-epic0", issue_type: "epic", priority: 0, parent: "appa-root" },
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.2", issue_type: "task", priority: 3, parent: "appa-epic1" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	const bdCalls = join(mac.env.STAND_INS ?? "", "bd-calls.log");
+	writeFileSync(join(appa, ".beads", "slow.json"), JSON.stringify({ "show appa-epic1.2": 2 }));
+	startInWith(
+		mac,
+		archonAt,
+		appa,
+		{
+			FACTORY_EO_EPIC: "appa-epic0",
+			FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "0.5",
+			BD_CALLS_LOG: bdCalls,
+		},
+		"workflow", "run", "factory-build", "pm-appa · appa-epic1.2",
+	);
+
+	await until(() => {
+		const entry = queueEntries(mac).find((each) => each.bead === "appa-epic1.2");
+
+		return entry?.project_known === true && entry?.epic_known !== true && entry?.piece_known !== true && bdShowsIn(bdCalls, "appa-epic1.2") >= 2;
+	}, "the project was read from the root Bead over several rounds bd cannot answer for the piece");
+	const whileUnread = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.equal(
+		whileUnread.waiting[0]?.why,
+		"Its project is P2, its Epic counts as P2 until it is answered for and the piece counts as P2 until it is answered for.",
+		"the words give the piece no Epic level the session named, while its piece has never been read",
+	);
+
+	rmSync(join(appa, ".beads", "slow.json"));
+	await until(() => {
+		const entry = queueEntries(mac).find((each) => each.bead === "appa-epic1.2");
+
+		return entry?.epic_known === true && entry?.epic_priority === 1 && entry?.piece_known === true && entry?.piece_priority === 3;
+	}, "the piece took its own Epic's P1 once bd could answer for it");
+	const onceRead = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.equal(onceRead.waiting[0]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "its words now name its own Epic's P1");
+
+	await freeRunsInTurn(mac, 2);
+});
+
+void test("a resume of a Run with no piece takes its session Epic's level, or P2 with none, and is then asked about at the reread spacing", async () => {
+	// One place held in a P3 project. Two resumes wait whose Runs' messages end in a question: the
+	// first from a session naming no Epic, the second from one naming a P1 Epic. Archon has
+	// answered that neither builds a piece, so each is a start with no piece: nothing is left
+	// unanswered, and the time between readings, not between retries, governs both the calls to
+	// Archon and those to bd (fac-as77.168.2).
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 3, beads: [
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+
+	const resumes = [
+		{ run: "22222222-2222-2222-2222-222222222222", session: {}, words: "Its project is P3, its Epic is P2 and the piece is P2." },
+		{ run: "33333333-3333-3333-3333-333333333333", session: { FACTORY_EO_EPIC: "appa-epic1" }, words: "Its project is P3, its Epic is P1 and the piece is P1." },
+	];
+
+	const bdLogOf = (run: string): string => join(mac.env.STAND_INS ?? "", `bd-calls-${run}.log`);
+	const askedArchon = (run: string): number => archonCalls(mac).filter((args) => args[1] === "get" && args[2] === run).length;
+
+	for (const { run, session } of resumes) {
+		startInWith(mac, archonAt, appa, { ...session, FACTORY_RUN_PRIORITY_REREAD_SECONDS: "4", BD_CALLS_LOG: bdLogOf(run), STUB_GET_MESSAGE: "pm-appa · which cache lasts longer?" }, "workflow", "resume", run);
+	}
+
+	await untilAnswered(mac);
+
+	await Promise.all(resumes.map(async ({ run, words }) => {
+		await until(() => queueLogsText(mac).split("\n").some((line) => line.includes(`resume of Run ${run.slice(0, 8)}`) && line.includes(words)), `the queued line of ${run} says: ${words}`);
+		const asked = askedArchon(run);
+		await until(() => askedArchon(run) > asked, "Archon was asked again for a later reading");
+		const askedAtReading = askedArchon(run);
+		const bdCallsAtReading = bdCallsIn(bdLogOf(run)).length;
+		await aWhile(1500);
+		assert.equal(askedArchon(run), askedAtReading, "Archon was asked at the reread spacing, not the retry spacing");
+		// The reading just begun may still ask bd for the Epic and the root Bead.
+		assert.ok(bdCallsIn(bdLogOf(run)).length <= bdCallsAtReading + 2, "bd was asked at the reread spacing, not the retry spacing");
+	}));
+
+	ends(mac, 0);
+	await until(() => startedRuns(mac) === 2, "a resume took the freed place");
+	mac.stand("ended-33333333", "");
+	await until(() => startedRuns(mac) === 3, "the other resume took the next place");
+	mac.stand("ended-22222222", "");
+	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+	assert.deepEqual(archonCalls(mac).filter((args) => args[1] === "resume").map((args) => args[2]), resumes.map(({ run }) => run).toReversed(), "the resume asked for from the P1 Epic went first");
+});
+
+/**
+ * One place held. A P3 piece of a P1 Epic in a P2 project waits while bd answers its levels over
+ * two rounds: first the root Bead's record runs past the ask's time limit, so the Epic and piece
+ * are answered and the project is not; then the piece's record does too, so the project is read
+ * by looking up the root Bead while the piece's reading fails. Once each level has been answered
+ * in some round, the start keeps its own Epic's P1 through later failed readings of the piece and
+ * is asked about at the reread spacing, not the retry spacing (fac-as77.168.2).
+ */
+const splitAnsweredStart = async (session: NodeJS.ProcessEnv): Promise<void> => {
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ id: "appa-epic0", issue_type: "epic", priority: 0, parent: "appa-root" },
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.2", issue_type: "task", priority: 3, parent: "appa-epic1" },
+	] });
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	const bdCalls = join(mac.env.STAND_INS ?? "", "bd-calls.log");
+	writeFileSync(join(appa, ".beads", "slow.json"), JSON.stringify({ "show appa-root": 2 }));
+
+	const env: NodeJS.ProcessEnv = {
+		...session,
+		FACTORY_RUN_PRIORITY_REREAD_SECONDS: "3",
+		FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "0.5",
+		BD_CALLS_LOG: bdCalls,
+	};
+
+	startInWith(mac, archonAt, appa, env, "workflow", "run", "factory-build", "pm-appa · appa-epic1.2");
+
+	const entry = (): QueueEntry | undefined => queueEntries(mac).find((each) => each.bead === "appa-epic1.2");
+	await until(() => entry()?.piece_known === true && entry()?.epic_known === true && entry()?.project_known !== true, "the first rounds answered the Epic and piece while the root Bead's record could not be read");
+
+	// The root Bead's record stays slow, so the round under way cannot still answer the project and
+	// so answer all three levels at once; the later rounds find the root Bead through bd list.
+	writeFileSync(join(appa, ".beads", "slow.json"), JSON.stringify({ "show appa-epic1.2": 2, "show appa-root": 2 }));
+	const showsAtSwitch = bdShowsIn(bdCalls, "appa-epic1.2");
+	await until(() => entry()?.project_known === true && entry()?.epic_known === true && entry()?.piece_known === true && bdShowsIn(bdCalls, "appa-epic1.2") > showsAtSwitch, "a later round answered the project from the root Bead while the piece's record failed");
+	const callsWhenAllAnswered = bdCallsIn(bdCalls).length;
+	await aWhile(1200);
+	// One more call is allowed for a call logged just as the count was taken; a retry-spaced
+	// holder would have made several failed readings in that time, each asking for the piece
+	// and then for the root Bead.
+	assert.ok(
+		bdCallsIn(bdCalls).length <= callsWhenAllAnswered + 1,
+		"bd was asked at the reread spacing once every level had been answered, in whatever rounds, not at the retry spacing",
+	);
+	assert.deepEqual(
+		levelsOf(entry()),
+		{ project: 2, epic: 1, piece: 3, known: [true, true, true] },
+		"the start keeps its own Epic's P1 while only the piece's record cannot be read",
+	);
+	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.equal(listed.waiting[0]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "its words keep its own Epic's P1 and name no P0 lift");
+
+	rmSync(join(appa, ".beads", "slow.json"));
+	await freeRunsInTurn(mac, 2);
+};
+
+void test("levels answered over two rounds are all answered and reread at the five-minute spacing, with no session Epic", async () => {
+	await splitAnsweredStart({});
+});
+
+void test("levels answered over two rounds are all answered and reread at the five-minute spacing, though the session names a P0 Epic", async () => {
+	await splitAnsweredStart({ FACTORY_EO_EPIC: "appa-epic0" });
 });

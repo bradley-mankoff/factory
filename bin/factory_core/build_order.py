@@ -129,13 +129,20 @@ def queue_key(entry):
     return (1, (behind_sorted_places, project, epic, piece, _order(entry)))
 
 
+def every_level_known(entry):
+    """True once a waiting entry's project, Epic and piece levels have each been answered for."""
+    levels = _levels(entry)
+    return levels.project_known and levels.epic_known and levels.piece_known
+
+
 def why(entry):
     """Why a waiting entry stands where it does, in plain words naming its three levels.
 
-    A level Beads has not answered for is said to count as P2 until it does. A P0 Epic or a P0
-    piece that lifted the start is said plainly, with what the lift does and does not do. An entry
-    the old program wrote is said to go ahead because it was queued before the update, naming only
-    the Epic and piece levels that program sorted by.
+    An unanswered level is said to count as P2 until it is answered for, without saying by whom,
+    because a resumed Run's piece is Archon's to name and every other answer is Beads's. A P0 Epic
+    or a P0 piece that lifted the start is said plainly, with what the lift does and does not do.
+    An entry the old program wrote is said to go ahead because it was queued before the update,
+    naming only the Epic and piece levels that program sorted by.
     """
     levels = _levels(entry)
     if not levels.new_program:
@@ -145,14 +152,14 @@ def why(entry):
         )
 
     def named(label, known, value):
-        return f"{label} is P{value}" if known else f"{label} counts as P{DEFAULT_PRIORITY} until Beads answers for it"
+        return f"{label} is P{value}" if known else f"{label} counts as P{DEFAULT_PRIORITY} until it is answered for"
 
     parts = [named("project", levels.project_known, levels.project)]
     if levels.own_epic:
         parts.append(
             f"the piece is its own Epic at P{levels.piece}"
             if levels.piece_known
-            else "the piece counts as its own Epic and counts as P2 until Beads answers for it"
+            else "the piece counts as its own Epic and counts as P2 until it is answered for"
         )
     else:
         parts.append(named("its Epic", levels.epic_known, levels.epic))

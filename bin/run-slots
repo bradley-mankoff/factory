@@ -60,27 +60,41 @@ rule, the words for it, and how starts that the old program still holds stand in
 same queue.
 
 A start asks bd for its three levels only when it must wait. While it waits, its holder
-asks beside the wait, so the head still takes a freed slot while an ask is running. It
-asks again every thirty seconds, each ask given sixty seconds, until every lookup it
-needs has answered, and then stops. One round reads no record twice: a resumed Run's
-Bead from Archon, then up the Bead's parent chain through bd to the nearest Epic above
-it. The project's level is the root Bead's: the topmost Bead of the chain when that is
-the root, otherwise the root Bead looked up by its project-root label. A start with no
-piece takes its Epic and piece levels from the Epic the environment names
-(FACTORY_EM_EPIC in an Epic Manager's session, FACTORY_EO_EPIC in an Epic Owner's),
-settled at P2 where neither names one.
+asks beside the wait, so the head still takes a freed slot while an ask is running. Each
+ask is given sixty seconds. The holder asks in rounds, thirty seconds apart while a level
+has never been answered. Once each level has been answered, in whichever rounds, it reads
+all three again every five minutes for as long as the start waits, so a priority raised
+meanwhile moves the start in the line. Five minutes was chosen because one reading of
+Beads costs most of a second of processor time and several starts can wait at once.
+
+One round reads no record twice and keeps none for the next: a resumed Run's Bead from
+Archon, then up the Bead's parent chain through bd to the nearest Epic above it. The
+project's level is the root Bead's: the topmost Bead of the chain when that is the root,
+otherwise the root Bead looked up by its project-root label. A start with no piece takes
+its Epic and piece levels from the Epic the environment names (FACTORY_EM_EPIC in an Epic
+Manager's session, FACTORY_EO_EPIC in an Epic Owner's), settled at P2 where neither names
+one. A resume whose Run's message names no piece, as for research, is such a start once
+Archon has answered. A start that builds a piece never uses that Epic: while its piece
+cannot be read, or Archon has not answered for a resume, only its project's level is
+read, from the root Bead.
+
+Each round looks at the folder before it asks anything. A folder that holds no Beads is no
+project: every start made there is settled at P2 for its three levels and takes its sorted
+place at once, bd is never asked, and the rounds end. A project whose Beads cannot be
+read keeps being asked.
 
 Each answer is written to the queue entry at once. A start takes its sorted place at the
-first of these moments, and keeps it from then on: its piece's own priority is known,
-the first round of asks has ended, or fifteen seconds have passed since it began to
-wait. Before that moment it waits behind every start with a sorted place, so a
-newcomer never sorts ahead of a known waiter. Whatever is still unknown at that
-moment counts as P2 — the P2 a root Bead with no priority counts as elsewhere — and
-is said to count as P2 in the queued line until it is answered for; each later answer
-moves the start at once, an answered priority replaced only by another answer, so a
-Bead bd can never answer for does not wait behind everyone forever. The starting call
-returns its queued line at that same moment, while the asks run on, and the holder
-prints the line again as its place or its levels change.
+first of these moments, and keeps it from then on: the first round of asks has ended, or
+fifteen seconds have passed since it began to wait. The piece's own priority alone gives
+no place: the project's level counts first and is answered last, so until then the start
+would stand too far forward or back. Before that moment it waits behind every start with
+a sorted place, so a newcomer never sorts ahead of a known waiter. Whatever is still
+unknown at that moment counts as P2 — the P2 a root Bead with no priority counts as
+elsewhere — and is said to count as P2 in the queued line until it is answered for; each
+later answer moves the start at once, an answered priority replaced only by another
+answer, so a Bead bd can never answer for does not wait behind everyone forever. The
+starting call returns its queued line at that same moment, while the asks run on, and the
+holder prints the line again as its place or its levels change.
 A resumed Run's Bead is read from the message it was started with. An entry whose
 holder has died is removed by the next holder or start that reads the queue, so
 nothing waits forever behind the dead. Decisions about the queue are taken under one
@@ -90,7 +104,9 @@ FACTORY_RUN_POLL_SECONDS names how often a waiting holder re-reads the queue (tw
 seconds), and how long an interrupted wait sleeps before it retries;
 FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS names how long one ask for a waiting start's
 priorities may take (sixty seconds), FACTORY_RUN_PRIORITY_RETRY_SECONDS how long
-its holder waits between rounds of asks (thirty seconds), and
+its holder waits between rounds while a level is still unanswered (thirty seconds),
+FACTORY_RUN_PRIORITY_REREAD_SECONDS how long it waits between rounds once every
+level has been answered (five minutes), and
 FACTORY_RUN_PRIORITY_WAIT_SECONDS how long a waiting start waits with unread
 priorities before it takes its sorted place as P2 (fifteen seconds); all exist only
 for tests. `FACTORY_TASKPOLICY` names another taskpolicy program, as tests use
@@ -128,7 +144,18 @@ DEFAULT_SPACING_SECONDS = 20.0
 DEFAULT_POLL_SECONDS = 2.0
 DEFAULT_PRIORITY_TIMEOUT_SECONDS = 60.0
 DEFAULT_PRIORITY_RETRY_SECONDS = 30.0
+DEFAULT_PRIORITY_REREAD_SECONDS = 300.0
 DEFAULT_PRIORITY_WAIT_SECONDS = 15.0
+# What a start made in a folder with no Beads stands at: settled, since nobody can answer for it.
+LEVELS_OUTSIDE_EVERY_PROJECT = {
+    "project_priority": build_order.DEFAULT_PRIORITY,
+    "project_known": True,
+    "epic_priority": build_order.DEFAULT_PRIORITY,
+    "epic_known": True,
+    "own_epic": False,
+    "piece_priority": build_order.DEFAULT_PRIORITY,
+    "piece_known": True,
+}
 HOLDER_ENV = "FACTORY_RUN_HOLDER"
 BEAD_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
 # Archon's own acceptance: a start names its new Run in the transcript path or Run id line,
@@ -195,31 +222,28 @@ def seconds_from_environment(name, default, zero=False):
 
 
 class PriorityTimings(NamedTuple):
-    """The seconds that pace a waiting start's asks about its priorities."""
+    """The seconds that pace a waiting start's asks, as the top of this program says."""
 
     ask_timeout: float
     retry_spacing: float
+    reread_spacing: float
     wait_for_a_sorted_place: float
 
 
 def ask_about_a_waiting_start(
-    archon, resumed_run_id, bead_id, records_by_id, timeout_seconds, report, should_stop
+    archon, resumed_run_id, bead_id, timeout_seconds, report, should_stop,
 ):
     """One round of asks for a waiting start's project, Epic and piece levels.
 
-    The top of this program says what is asked where. report(changes) is called as
-    each answer arrives, so the queue entry takes each answer at once, and records bd
-    answered for are kept in records_by_id, so a later round asks only for what is
-    missing. Returns (bead_id, every_lookup_answered), the second saying whether
-    every lookup this round needed answered. A lookup still unanswered reports
-    nothing, so an answer written in an earlier round stands and only another answer
-    replaces it; whatever is still unknown keeps the P2 the entry was written with.
-    While Archon has not named a resumed Run's Bead, or bd has not answered for the
-    Bead, its piece stays unknown and only the environment Epic's levels are asked.
+    The top of this program says what is asked where. report(changes) is called as each
+    answer arrives, so the queue entry takes each answer at once. A lookup still
+    unanswered reports nothing, so what the entry holds stands. Returns the Bead the
+    start builds, "" while none is known, for the next round to begin from.
     """
+    records_by_id = {}
 
     def record_for(item_id):
-        """bd's record for an item, kept from an earlier round or freshly asked; None when unanswered."""
+        """bd's record for an item, kept from earlier in this round or freshly asked; None when unanswered."""
         if item_id in records_by_id:
             return records_by_id[item_id]
         if should_stop():
@@ -247,17 +271,16 @@ def ask_about_a_waiting_start(
         report({"project_priority": priority, "project_known": True})
 
     def report_project_from_root():
-        """Report the level of this folder's project from its root Bead; False when bd left it unanswered.
+        """Report the level of this folder's project from its root Bead.
 
-        A project holding no root Bead is a settled P2.
+        A project holding no root Bead is a settled P2. A project bd cannot read is
+        simply unanswered and asked again later.
         """
         if should_stop():
-            return False
+            return
         roots = projects.root_beads(os.getcwd(), hard_deadline=time.monotonic() + timeout_seconds)
-        if roots is None:
-            return False
-        report_project(priority_of(roots[0]) if roots else build_order.DEFAULT_PRIORITY)
-        return True
+        if roots is not None:
+            report_project(priority_of(roots[0]) if roots else build_order.DEFAULT_PRIORITY)
 
     def climb_from(start_id, start_record, piece_priority):
         """Report a chain's Epic and project levels, walking parents to the topmost Bead.
@@ -265,9 +288,8 @@ def ask_about_a_waiting_start(
         The first Epic met on the way is the piece's Epic, reported as soon as it is
         met. The root Bead standing above the piece is not its Epic, so a piece
         with no other counts as its own. The topmost Bead supplies the project's level only
-        when it is the root Bead. True only when the walk reached the topmost Bead
-        and the project lookup answered; a parent bd could not answer for reports
-        nothing more, so answers already written stand.
+        when it is the root Bead. A parent bd could not answer for reports nothing
+        more, so answers already written stand.
         """
         current_id, current = start_id, start_record
         epic_found = False
@@ -285,61 +307,59 @@ def ask_about_a_waiting_start(
                     report_epic(piece_priority, own_epic=True)
                 if projects.is_root_bead(current):
                     report_project(priority_of(current))
-                    return True
-                return report_project_from_root()
+                else:
+                    report_project_from_root()
+                return
             parent_record = record_for(parent_id)
             if parent_record is None:
-                return False
+                return
             current_id, current = parent_id, parent_record
-        return False
 
-    def report_environment_chain(also_piece):
-        """Report the environment Epic's level and its project's; False when bd left one unanswered.
+    def report_environment_chain():
+        """Report the environment Epic's level and its project's, for a start with no piece.
 
-        With `also_piece` the start has no piece of its own, so the Epic's level is
-        its piece level too.
+        Such a start has no piece of its own, so the Epic's level is its piece level
+        too.
         """
         epic_id = os.environ.get("FACTORY_EO_EPIC", "") or os.environ.get("FACTORY_EM_EPIC", "")
         record = record_for(epic_id) if epic_id else {}
         if record is None:
-            return False
+            return
         is_epic = record.get("issue_type") == "epic"
         priority = priority_of(record) if is_epic else build_order.DEFAULT_PRIORITY
-        # The Epic before the piece: the piece's answer gives the start its sorted place, and the
-        # line printed then must not promise an answer for an Epic that nobody will ask about.
-        if not is_epic and (epic_id or also_piece):
-            report_epic(priority)
-        if also_piece:
-            report_piece(priority)
+        report_piece(priority)
         if is_epic:
-            return climb_from(epic_id, record, priority)
-        return report_project_from_root()
+            climb_from(epic_id, record, priority)
+        else:
+            report_epic(priority)
+            report_project_from_root()
 
     if resumed_run_id and not bead_id:
         if should_stop():
-            return bead_id, False
+            return bead_id
         record = json_from_command(
             [archon, "workflow", "get", resumed_run_id, "--json"], timeout=timeout_seconds
         )
         if not isinstance(record, dict):
-            # Archon has not named the piece this resume builds, so its piece level stays
-            # unanswered at P2; only the session Epic's and project's levels may stand.
-            report_environment_chain(also_piece=False)
-            return bead_id, False
+            # Archon is asked again next round, bead_id still being empty.
+            report_project_from_root()
+            return bead_id
         bead_id = bead_id_ending(record.get("user_message", ""))
         report({"bead": bead_id})
 
     if not bead_id:
-        return bead_id, report_environment_chain(also_piece=True)
+        report_environment_chain()
+        return bead_id
 
     bead_record = record_for(bead_id)
     if bead_record is None:
-        report_environment_chain(also_piece=False)
-        return bead_id, False
+        report_project_from_root()
+        return bead_id
     bead_priority = priority_of(bead_record)
     report({"bead": bead_id})
     report_piece(bead_priority)
-    return bead_id, climb_from(bead_id, bead_record, bead_priority)
+    climb_from(bead_id, bead_record, bead_priority)
+    return bead_id
 
 
 def start_details(arguments):
@@ -642,6 +662,7 @@ def environment_without_holder_variables():
         "FACTORY_RUN_POLL_SECONDS",
         "FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS",
         "FACTORY_RUN_PRIORITY_RETRY_SECONDS",
+        "FACTORY_RUN_PRIORITY_REREAD_SECONDS",
         "FACTORY_RUN_PRIORITY_WAIT_SECONDS",
     )
     return {
@@ -678,52 +699,52 @@ def wait_for_a_free_slot(
 ):
     """Queueing: wait as the queue's head for a free slot, asking about priorities beside the wait.
 
-    A thread beside this wait asks, round by round spaced by the timings' retry
-    spacing, until every lookup this start needs has answered, writing each answer to
-    the queue entry as it arrives; an answer still missing reports nothing, so an
-    answer written earlier stands. The start takes its sorted place — the entry's
-    sorted_place, the mark the starting call waits for before it returns the queued
-    line — at the first of its piece's own priority known (the asker marks it as that
-    answer is written), the first round ended (the asker marks it then), or
-    the timings' wait for a sorted place passed since the asking began (this wait
-    wakes for that moment and marks it, rather than sleeping a whole poll past it).
-    Whatever is still unknown then keeps the entry's P2, and each later answer
-    moves the start at once. Asking beside the wait, never inside it, lets the head
-    take a freed slot while an ask is still running. Prints the queued line as it
-    changes. Returns the slot files; the caller keeps them open until the holder
-    ends, so the slot is held for the Run's life.
+    A thread beside this wait asks, round by round, as the top of this program says,
+    writing each answer to the queue entry as it arrives. The start takes its sorted
+    place — the entry's sorted_place, the mark the starting call waits for before it
+    returns the queued line — when its first round of asks has ended (the asker marks
+    it then) or when the timings' wait for a sorted place has passed since the asking
+    began (this wait wakes for that moment and marks it, rather than sleeping a whole
+    poll past it), whichever is first. Whatever is still unknown then keeps the
+    entry's P2, and each later answer moves the start at once. Asking beside the wait,
+    never inside it, lets the head take a freed slot while an ask is still running.
+    Prints the queued line as it changes. Returns the slot files; the caller keeps
+    them open until the holder ends, so the slot is held for the Run's life.
     """
     stop_asking = threading.Event()
-    records_by_id = {}
 
     def write_lookup_changes(changes):
         if stop_asking.is_set():
             return
-        if "piece_priority" in changes:
-            changes = {**changes, "sorted_place": True}
         with queue_locked(queue_folder):
             update_entry(queue_folder, entry_path, **changes)
 
-    def ask_until_every_lookup_answers():
+    def keep_asking_while_it_waits():
         asked_bead_id = bead_id
         first_round = True
         while not stop_asking.is_set():
-            asked_bead_id, every_lookup_answered = ask_about_a_waiting_start(
-                archon, resumed_run_id, asked_bead_id, records_by_id,
+            if projects.not_a_project(os.getcwd()):
+                write_lookup_changes({**LEVELS_OUTSIDE_EVERY_PROJECT, "sorted_place": True})
+                break
+            asked_bead_id = ask_about_a_waiting_start(
+                archon, resumed_run_id, asked_bead_id,
                 priority_timings.ask_timeout, write_lookup_changes,
                 stop_asking.is_set,
             )
             if first_round:
                 write_lookup_changes({"sorted_place": True})
                 first_round = False
-            if every_lookup_answered or stop_asking.is_set():
-                break
-            stop_asking.wait(priority_timings.retry_spacing)
+            # The entry keeps every answer of every round, so it says what was ever answered.
+            stop_asking.wait(
+                priority_timings.reread_spacing
+                if build_order.every_level_known(read_entry(entry_path))
+                else priority_timings.retry_spacing
+            )
 
     # The asker starts only once a check shows this start must wait: a start that
     # takes a free slot at its first check never asks, as it never did when the
     # priorities were read in this wait.
-    asker = threading.Thread(target=ask_until_every_lookup_answers, daemon=True)
+    asker = threading.Thread(target=keep_asking_while_it_waits, daemon=True)
     sorted_place_deadline = None  # set when the asker starts
     spacing = seconds_from_environment("FACTORY_RUN_SPACING_SECONDS", DEFAULT_SPACING_SECONDS, zero=True)
     slot_number = None
@@ -1006,9 +1027,8 @@ def wait_for_holder_outcome(
     Says started with the Run id only when Archon accepted the call, queued with its
     place otherwise, and refuses with Archon's error and a nonzero exit when Archon
     refused it, so no Manager's bash tool blocks on the queue. The queued line is
-    returned when the holder marks the entry's sorted place — its piece's priority
-    known, its first round ended, or its priority wait passed — while later asks
-    run on in the holder.
+    returned when the holder marks the entry's sorted place — its first round of asks
+    ended, or its priority wait passed — while later asks run on in the holder.
     """
     while True:
         current_entry = read_entry(entry_path)
@@ -1070,6 +1090,9 @@ def main(argv):
         ),
         retry_spacing=seconds_from_environment(
             "FACTORY_RUN_PRIORITY_RETRY_SECONDS", DEFAULT_PRIORITY_RETRY_SECONDS
+        ),
+        reread_spacing=seconds_from_environment(
+            "FACTORY_RUN_PRIORITY_REREAD_SECONDS", DEFAULT_PRIORITY_REREAD_SECONDS
         ),
         wait_for_a_sorted_place=seconds_from_environment(
             "FACTORY_RUN_PRIORITY_WAIT_SECONDS", DEFAULT_PRIORITY_WAIT_SECONDS
