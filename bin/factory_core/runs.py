@@ -28,9 +28,7 @@ import functools
 import json
 import os
 import re
-import shutil
 import sys
-import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 
@@ -76,6 +74,8 @@ def find_archon():
     The wrapper install keeps in ~/.local/bin answers with the Profile's Archon home, so a
     copy on PATH is asked first and that wrapper second.
     """
+    import shutil  # loaded where it is used, because every factory command would pay for it
+
     found = shutil.which("archon")
     if found:
         return found
@@ -86,6 +86,9 @@ def find_archon():
 def _folder_to_ask_from():
     """A git repo to run Archon in, which it needs even to list every project's Runs, and
     whether it was made for this one question."""
+    import shutil
+    import tempfile
+
     for folder in [os.getcwd(), *listed_repos()]:
         if os.path.exists(os.path.join(folder, ".git")):
             return folder, False
@@ -99,6 +102,8 @@ def _folder_to_ask_from():
 
 def _rows(*arguments, limits=None):
     """The rows `archon workflow runs --all --json` prints, or None when it does not answer."""
+    import shutil
+
     archon = find_archon()
     if archon is None:
         return None

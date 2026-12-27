@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, pinnedValue, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
@@ -88,12 +88,9 @@ const bootCalls = (mac: Mac): Array<string> =>
 		.filter((line) => (line.startsWith("bootstrap ") || line.startsWith("bootout ")) && line.includes("factory.archon-web"));
 
 void test("with archon-web named, install writes a login job that runs Archon's web server through the Factory's wrapper", () => {
-	const mac = makeMac({ profile: addonsProfile("archon-web") });
+	const mac = installedMac({ profile: addonsProfile("archon-web") });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		const job = jobAt(mac);
 		assert.equal(job.Label, "factory.archon-web");
 		assert.equal(job.RunAtLoad, true, "Archon's web page starts at login");
@@ -119,13 +116,12 @@ void test("with archon-web named, install writes a login job that runs Archon's 
 });
 
 void test("a second install changes nothing for the archon-web job", () => {
-	const mac = makeMac({ profile: addonsProfile("archon-web") });
+	const mac = installedMac({ profile: addonsProfile("archon-web") });
 
 	try {
-		assert.equal(mac.install().status, 0);
 		const before = { job: readFileSync(jobPath(mac), "utf8"), bootCalls: bootCalls(mac) };
 
-		const again = mac.install();
+		const again = mac.step("archon_web_job");
 		assert.equal(again.status, 0, again.stderr || again.stdout);
 
 		assert.equal(readFileSync(jobPath(mac), "utf8"), before.job, "the job file is the one already there");
