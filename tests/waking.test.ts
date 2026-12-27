@@ -13,6 +13,9 @@ import type { Bead, Home } from './fixtures/factory-home.ts';
 
 const ready: Array<Bead> = [{ id: "a-1", title: "something to build" }];
 
+/** An open Epic at P0 with ready work under it. */
+const emergency = (id: string): Array<Bead> => [{ id, issue_type: "epic", priority: 0 }, { id: `${id}-work`, title: "something to build" }];
+
 /** A project whose Project Manager runs and is idle, so a line sent to it is left at once. */
 const withManager = (mac: Home, name: string, options: Parameters<Home["project"]>[1] = {}): string => {
 	const folder = mac.project(name, { beads: ready, ...options });
@@ -80,6 +83,41 @@ void test("a wake fills the free places in the person's order, and leaves out wh
 
 	assert.equal(mac.run("factory", ["wake"]).stdout, "nothing to set going: no place is free, or no project has anything ready\n");
 });
+
+void test("a P4 project with an open P0 Epic goes next ahead of a P1 project, though the floor is P2", () => {
+	const mac = factoryHome();
+	mac.profile("PRIORITY_FLOOR=P2\nMAX_PROJECTS=1\n");
+	withManager(mac, "urgent", { priority: 4, beads: emergency("urgent-1") });
+	withManager(mac, "ordinary", { priority: 1 });
+
+	assert.equal(mac.run("factory", ["wake", "--dry-run"]).stdout, "urgent would go next: ready work\n");
+});
+
+void test("among projects with an open P0 Epic the earlier due date goes first", () => {
+	const mac = factoryHome();
+	mac.profile("PRIORITY_FLOOR=P2\nMAX_PROJECTS=1\n");
+	withManager(mac, "zeta", { priority: 4, due: "2027-01-01T00:00:00Z", beads: emergency("zeta-1") });
+	withManager(mac, "alpha", { priority: 3, due: "2027-02-01T00:00:00Z", beads: emergency("alpha-1") });
+
+	assert.equal(mac.run("factory", ["wake", "--dry-run"]).stdout, "zeta would go next: ready work\n");
+});
+
+const noEmergency: Array<[string, Bead]> = [
+	["its P0 Epic is closed", { id: "urgent-1", issue_type: "epic", priority: 0, status: "closed" }],
+	["its P0 Epic is deferred", { id: "urgent-1", issue_type: "epic", priority: 0, status: "deferred" }],
+	["its P0 Bead is a piece and no Epic", { id: "urgent-1", issue_type: "task", priority: 0 }],
+];
+
+for (const [why, p0Bead] of noEmergency) {
+	void test(`a P4 project is not set going under a floor of P2 when ${why}`, () => {
+		const mac = factoryHome();
+		mac.profile("PRIORITY_FLOOR=P2\nMAX_PROJECTS=1\n");
+		withManager(mac, "urgent", { priority: 4, beads: [p0Bead, { id: "urgent-2", title: "something to build" }] });
+		withManager(mac, "ordinary", { priority: 1 });
+
+		assert.equal(mac.run("factory", ["wake", "--dry-run"]).stdout, "ordinary would go next: ready work\n");
+	});
+}
 
 void test("with no limit every project that has work goes, and the settings list says so", () => {
 	const mac = factoryHome();
