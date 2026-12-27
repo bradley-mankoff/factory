@@ -4,8 +4,8 @@
  * `git config user.name ...` in a work node rewrote the Project Manager's Beads actor and
  * broke a Bead's closing. The first shell node records the shared config, the node after
  * the work or task node restores the keys that changed and writes their names to the Run's
- * artifacts, and nothing is written when no guarded key changed. Only keys outside the
- * `branch.*` and `remote.*` sections are guarded: landing (`git push -u`) and cleanup
+ * artifacts, and when no guarded key changed it clears the file an earlier restore wrote.
+ * Only keys outside the `branch.*` and `remote.*` sections are guarded: landing (`git push -u`) and cleanup
  * own those sections, and a parallel Run's `branch.*` write during this Run's window must
  * survive its restore, never be blamed on this Run or undone by it (fac-as77.3 review).
  * The seam is the script run in a linked worktree of a scratch repo, read back through
@@ -17,6 +17,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "n
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { nodeBlock } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
 const guard = join(root, "bin", "git-config-guard");
@@ -121,6 +122,23 @@ void test("restore writes nothing and changes nothing when the shared config did
 	}
 });
 
+void test("a second restore that changes nothing clears the file the first restore wrote, so a later round does not report it again", () => {
+	const scratch = makeScratch();
+
+	try {
+		assert.equal(runGuard(scratch, "record").status, 0);
+		git(scratch.worktree, ["config", "user.name", "bradley-mankoff"]);
+		assert.equal(runGuard(scratch, "restore").status, 0);
+		const changed = join(scratch.artifacts, "git-config-changed.txt");
+		assert.equal(existsSync(changed), true, "the first restore wrote what it changed");
+
+		assert.equal(runGuard(scratch, "restore").status, 0);
+		assert.equal(existsSync(changed), false, "the second restore changed nothing, so the first restore's file does not stand for it to be reported again");
+	} finally {
+		rmSync(scratch.dir, { recursive: true, force: true });
+	}
+});
+
 void test("restore leaves a concurrent git push -u from a second worktree alone and does not resurrect a deleted branch section", () => {
 	const scratch = makeScratch();
 
@@ -195,16 +213,8 @@ void test("restore brings back every value of a multi-valued key the work node r
 	}
 });
 
-/** One node's block of a core Workflow's YAML, from its id line to the next node's. */
-const workflowNode = (name: string, id: string): string => {
-	const node = readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8")
-		.split(/\n(?= {2}- id: )/)
-		.find((candidate) => candidate.startsWith(`  - id: ${id}\n`));
-
-	assert.ok(node, `${name} has a ${id} node`);
-
-	return node;
-};
+/** One node of a core Workflow's YAML, as written. */
+const workflowNode = (name: string, id: string): string => nodeBlock(join(root, "workflows", "factory", name, `${name}.yaml`), id);
 
 void test("the core build Workflows and factory-task record the shared config before work and restore it after", () => {
 	for (const [name, agent] of [

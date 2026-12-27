@@ -1,11 +1,14 @@
 bead: "fac-1 · Add subtraction [P2 · OPEN]"
 prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}"}'
-work: "Added test_subtract and subtract(); tests pass; committed."
-git-config: "git-config-guard: no guarded shared git config key changed."
-checks: "CHECKS PASSED"
-work-finished: "work-finished: the work node left no failed checks."
+fixture:
+  iteration-stubs:
+    work: ["Added test_subtract and subtract(); tests pass; committed."]
+    git-config: ["git-config-guard: no guarded shared git config key changed."]
+    checks: ["CHECKS PASSED"]
+    work-finished: ["work-finished: the work node left no failed checks."]
+    spec: [{approved: true, feedback: "Does what the Bead asks; the test checks subtract at the module's interface.", findings: []}]
+    verdict: [{next: done, approved: true, feedback: "Does what the Bead asks; the test checks subtract at the module's interface.", findings: [], rework_brief: "", earlier_findings: ""}]
 code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
-spec: {approved: true, feedback: "Does what the Bead asks.", findings: []}
 document-findings: ""
 spec-notes: ""
 standards: {approved: false, feedback: "subtract() writes to a shared module global that other modules read; fixing it needs a change outside the diff."}

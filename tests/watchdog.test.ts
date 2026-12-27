@@ -156,7 +156,7 @@ void test("a Run in which nothing moved for an hour is named to the Manager that
 	const mac = factoryHome();
 	mac.project("app");
 	mac.runs([
-		{ id: "55555555-eeee", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.5", codebase_name: "p/app", last_activity_at: hoursAgo(1.5), active_nodes: ["work"] },
+		{ id: "55555555-eeee", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.5", codebase_name: "p/app", last_activity_at: hoursAgo(1.5), active_nodes: ["rounds", "rounds.work"] },
 		{ id: "66666666-ffff", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.6", codebase_name: "p/app", last_activity_at: hoursAgo(0.5) },
 	]);
 	mac.run("watchdog");
@@ -164,6 +164,7 @@ void test("a Run in which nothing moved for an hour is named to the Manager that
 	assert.match(noticesOf(mac, "em-app-app-1"), /Run 55555555-eeee .* has not moved for 90 minutes at step work/);
 	assert.doesNotMatch(noticesOf(mac, "em-app-app-1"), /66666666/);
 	assert.doesNotMatch(mac.log("archon"), /cancel|resume/);
+	assert.doesNotMatch(mac.log("archon"), /--verbose/, "the watchdog asks without --verbose, as it does every two minutes");
 });
 
 void test("in record mode it writes down what it would do and does nothing, and off looks at nothing", async () => {

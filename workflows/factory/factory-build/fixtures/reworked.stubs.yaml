@@ -1,0 +1,27 @@
+exec-code: true
+bead: "fac-1 · Add subtraction [P2 · OPEN]"
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}"}'
+fixture:
+  reached: [land, rounds]
+  resolved-text-contains:
+    work: "fix1-marker"
+  iteration-stubs:
+    work: ["Added subtract() without a test.", "Added test_subtract; tests pass; committed."]
+    git-config: ["git-config-guard: no guarded shared git config key changed.", "git-config-guard: no guarded shared git config key changed."]
+    checks: ["CHECKS PASSED", "CHECKS PASSED"]
+    work-finished: ["work-finished: the work node left no failed checks.", "work-finished: the work node left no failed checks."]
+    spec:
+      - {approved: false, feedback: "No test at the module's interface.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix1-marker: no test at the module's interface"}]}
+      - {approved: true, feedback: "Does what the Bead asks.", findings: []}
+    verdict:
+      - {next: rework, approved: false, feedback: "No test at the module's interface.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix1-marker: no test at the module's interface"}], rework_brief: "The spec review withheld approval of your last round: No test at the module's interface.\n\n- unmet_criterion (needs_manager=false): fix1-marker: no test at the module's interface\n\nBefore you finish, run the narrow check for this Bead: npm test", earlier_findings: "This is a later round. The spec review said: No test at the module's interface.\n\n- unmet_criterion (needs_manager=false): fix1-marker: no test at the module's interface"}
+      - {next: done, approved: true, feedback: "Does what the Bead asks.", findings: [], rework_brief: "", earlier_findings: ""}
+code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
+document-findings: ""
+spec-notes: ""
+standards: {approved: true, feedback: "Renamed one variable and committed the fix."}
+recheck: "CHECKS PASSED"
+wants-demo: "no"
+land: "merged pull request https://github.com/example/calc/pull/7 into main"
+close-bead: "closed the Bead with its Run record"
+tell-project-manager: ""
