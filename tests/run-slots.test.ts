@@ -5,12 +5,13 @@
  * the installed wrapper, is in tests/install-archon-wrapper.test.ts.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised, root } from "./fixtures/factory-home.ts";
 import type { Home } from "./fixtures/factory-home.ts";
+import { putStandInBd } from "./fixtures/copy-template.ts";
 
 const archon = `#!/usr/bin/env python3
 import json, os, sys, time
@@ -1221,4 +1222,83 @@ void test("levels answered over two rounds are all answered and asked about at t
 
 void test("levels answered over two rounds are all answered and asked about at the reread spacing, though the session names a P0 Epic", async () => {
 	await splitAnsweredStart({ FACTORY_EO_EPIC: "appa-epic0" });
+});
+
+/**
+ * A PATH for one holder whose only bd is a stand-in the test can take away and put back, as Homebrew
+ * does while it replaces the program. The PATH of the tests' own process is left out, because this
+ * Mac's real bd stands on it and would answer in the stand-in's place.
+ */
+const pathWithRemovableBd = (mac: Home) => {
+	const bin = join(mac.home, "holder-bin");
+	mkdirSync(bin);
+	putStandInBd(bin);
+	// The python3 the tests run on: the system's own is another version, for which nothing is compiled.
+	symlinkSync(execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim(), join(bin, "python3"));
+
+	return {
+		PATH: `${bin}:/usr/bin:/bin`,
+		takeBdAway: (): void => {renameSync(join(bin, "bd"), join(bin, "bd-away"));},
+		putBdBack: (): void => {renameSync(join(bin, "bd-away"), join(bin, "bd"));},
+	};
+};
+
+void test("a start that waits keeps its levels and place while bd cannot be launched, and moves ahead when its piece is raised to P0 after bd is back", async () => {
+	// One place held. A P2 piece waits first, then a P3 piece of the same P1 Epic, answered for at
+	// every level. The later start's bd is then missing for several rereads (fac-as77.168.5).
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.1", issue_type: "task", priority: 2, parent: "appa-epic1" },
+		{ id: "appa-epic1.2", issue_type: "task", priority: 3, parent: "appa-epic1" },
+	] });
+
+	const { PATH, takeBdAway, putBdBack } = pathWithRemovableBd(mac);
+	const later = (): QueueEntry | undefined => queueEntries(mac).find((entry) => entry.bead === "appa-epic1.2");
+	const line = (): Array<string> => promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout).waiting.map((entry) => entry.bead);
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1.1");
+	startInWith(mac, archonAt, appa, { PATH, FACTORY_RUN_PRIORITY_REREAD_SECONDS: "0.2" }, "workflow", "run", "factory-build", "pm-appa · appa-epic1.2");
+	await untilAnswered(mac);
+
+	takeBdAway();
+	await aWhile(1500);
+	assert.deepEqual(levelsOf(later()), { project: 2, epic: 1, piece: 3, known: [true, true, true] }, "the levels already answered stay while bd is missing");
+	assert.deepEqual(line(), ["appa-epic1.1", "appa-epic1.2"], "the start keeps its place in the line while bd is missing");
+	assert.doesNotMatch(queueLogsText(mac), /Traceback/, "the holder's log holds no Python traceback");
+
+	putBdBack();
+	setPriority(appa, "appa-epic1.2", 0);
+	await until(() => later()?.piece_priority === 0, "the start's queue entry took P0 once bd was back");
+	assert.deepEqual(line(), ["appa-epic1.2", "appa-epic1.1"], "the raised piece's start moved ahead of the one it stood behind");
+
+	await freeRunsInTurn(mac, 3);
+});
+
+void test("a start that begins to wait while bd cannot be launched takes its three levels once bd is back", async () => {
+	// One place held. A P3 piece of a P1 Epic in a P0 project begins to wait with no bd on its
+	// holder's PATH, so no level is P2, the level an unanswered one counts as (fac-as77.168.5).
+	const { mac, archonAt } = withArchon(1);
+
+	const appa = mac.project("appa", { priority: 0, beads: [
+		{ id: "appa-epic1", issue_type: "epic", priority: 1, parent: "appa-root" },
+		{ id: "appa-epic1.1", issue_type: "task", priority: 3, parent: "appa-epic1" },
+	] });
+
+	const { PATH, takeBdAway, putBdBack } = pathWithRemovableBd(mac);
+	const waits = (): QueueEntry | undefined => queueEntries(mac).find((entry) => entry.bead === "appa-epic1.1");
+
+	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
+	takeBdAway();
+	startInWith(mac, archonAt, appa, { PATH }, "workflow", "run", "factory-build", "pm-appa · appa-epic1.1");
+	await aWhile();
+	assert.deepEqual(levelsOf(waits()).known, [false, false, false], "no level is answered while bd is missing");
+
+	putBdBack();
+	await untilAnswered(mac);
+	assert.deepEqual(levelsOf(waits()), { project: 0, epic: 1, piece: 3, known: [true, true, true] }, "the start took its three levels once bd was back");
+
+	await freeRunsInTurn(mac, 2);
 });

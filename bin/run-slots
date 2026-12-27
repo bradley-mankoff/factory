@@ -81,7 +81,8 @@ read, from the root Bead.
 Each round looks at the folder before it asks anything. A folder that holds no Beads is no
 project: every start made there is settled at P2 for its three levels and takes its sorted
 place at once, bd is never asked, and the rounds end. A project whose Beads cannot be
-read keeps being asked.
+read keeps being asked, and so does one whose bd cannot be launched, as while Homebrew
+replaces it: that round changes nothing the entry holds.
 
 Each answer is written to the queue entry at once. A start takes its sorted place at the
 first of these moments, and keeps it from then on: the first round of asks has ended, or
@@ -268,7 +269,11 @@ def ask_about_a_waiting_start(
         """
         if should_stop():
             return
-        roots = projects.root_beads(os.getcwd(), hard_deadline=time.monotonic() + timeout_seconds)
+        try:
+            roots = projects.root_beads(os.getcwd(), hard_deadline=time.monotonic() + timeout_seconds)
+        except OSError:
+            # Let through, it would end the thread that asks, and no later round would be asked.
+            return
         if roots is not None:
             report_project(priority_of(roots[0]) if roots else build_order.DEFAULT_PRIORITY)
 
