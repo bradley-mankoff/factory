@@ -513,12 +513,16 @@ const listedValue = (harness: Harness, key: string): string | undefined => {
 /** The person's own pi folder on a scratch Mac: `~/.pi/agent` under its HOME. */
 const personPiDir = (harness: Harness): string => join(harness.home, ".pi", "agent");
 
-/** A scratch person's own pi holding the packages its settings name, and an extensions folder. */
+/** The one shipped add-on the list marks for the person's own pi. */
+const toolResultCap = "git:github.com/bradley-mankoff/pi-tool-result-cap";
+
+/** A scratch person's own pi with an extensions folder and settings naming the shipped add-on
+ * marked for it, so only what a test adds can differ, and the packages the test gives. */
 const makePersonPi = (harness: Harness, packages: Array<unknown>): string => {
 	const dir = personPiDir(harness);
 
 	mkdirSync(join(dir, "extensions"), { recursive: true });
-	writeFileSync(join(dir, "settings.json"), `${JSON.stringify({ packages }, null, 2)}\n`);
+	writeFileSync(join(dir, "settings.json"), `${JSON.stringify({ packages: [toolResultCap, ...packages] }, null, 2)}\n`);
 
 	return dir;
 };
@@ -1144,6 +1148,20 @@ void test("the ADDONS entry shows the shipped and this Mac's own add-ons with th
 			"both differences are said, one line each",
 		);
 		assert.deepEqual(personPiSnapshot(personDir), before, "his pi's files are byte for byte untouched");
+	});
+});
+
+void test("the ADDONS entry marks the shipped tool-result cap for all three pis and says so where the person's own pi does not load it", () => {
+	onMac((harness) => {
+		mkdirSync(personPiDir(harness), { recursive: true });
+		writeFileSync(join(personPiDir(harness), "settings.json"), '{"packages": []}\n');
+
+		const result = harness.run(["settings", "ADDONS"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const block = blockFor(result.stdout, "ADDONS");
+		assert.ok(block.split("\n").includes(`    ${toolResultCap} (managers, runs, person) (shipped)`), "the list marks it for all three");
+		assert.deepEqual(differenceLines(block), [`    The person's own pi does not load ${toolResultCap}.`], "the lack is said in one line");
 	});
 });
 

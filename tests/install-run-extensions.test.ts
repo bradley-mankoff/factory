@@ -47,26 +47,6 @@ const extensionsBefore = (mac: Mac): ExtensionsBefore => {
 	return { own, target, link };
 };
 
-void test("install loads the tool-result cap in the Runs' pi folder", () => {
-	// The cap is generic and loads in every Run node like the activity recorder
-	// (fac-as77.130.2): linked into the Runs' folder's extensions/,
-	// which pi discovers at start, needing no Profile key.
-	const mac = makeMac({ profile: squashProfile });
-
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		const installed = join(extensionsFolder(mac), "tool-result-cap.ts");
-		assert.equal(
-			readFileSync(installed, "utf8"),
-			readFileSync(join(import.meta.dirname, "..", "project-manager", "tool-result-cap.ts"), "utf8"),
-			"the Runs' pi folder holds the tool-result cap this repo ships",
-		);
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-});
-
 void test("install loads the tool-less Ember placeholder in the Runs' pi folder", () => {
 	// The placeholder declaration is generic to a tool-less muse-sdk Ember request,
 	// direct or routed through a Chain to Ember (fac-as77.132.4, fac-as77.132.6): a real

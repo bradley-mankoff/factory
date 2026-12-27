@@ -71,15 +71,14 @@ const settings = (folder: string): { packages: Array<string>; cacheWarming?: str
 const geminiBridge = "npm:@estebanforge/pi-antigravity-bridge@1.23.12";
 
 /** The Needed group a Manager loads, in the order pi records it (fac-qpv.8.1), on a Mac
- * without agy: the bridge a Chain's claude-bridge entries reach Claude through, then the
- * Chains, the Flows checks, the bash timeout, the Beads context, the Bead links and the web
- * search the agents research with, pinned to one version so pi update --extensions cannot
- * move it (fac-691, fac-as77.98). The Gemini bridge joins them only where agy is. */
+ * without agy. The web search is pinned to one version so pi update --extensions cannot
+ * move it (fac-691). The Gemini bridge joins them only where agy is (fac-as77.98). */
 const neededManagerPackages = [
 	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
+	"git:github.com/bradley-mankoff/pi-tool-result-cap",
 	"git:github.com/bradley-mankoff/pi-beads",
 	"git:github.com/bradley-mankoff/pi-links",
 	"npm:pi-web-access@0.48.0",
@@ -117,6 +116,7 @@ const neededRunPackages = [
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
+	"git:github.com/bradley-mankoff/pi-tool-result-cap",
 	"npm:pi-web-access@0.48.0",
 ];
 
@@ -140,17 +140,45 @@ void test("a Mac whose Profile names no extra packages installs each Factory pac
 		// The Manager's folder gets the Needed group, on the bridge the Chains reach Claude
 		// through.
 		assert.deepEqual(commandsFor(log, managerPiFolder(mac.home)), installCommands(neededManagerPackages));
-		// The Run folder gets the Chains, Flows checks, bash timeout and web search its nodes
-		// need, and no Gemini bridge: inside a Run every agy command would run twice
-		// (fac-as77.98, fac-as77.99.1).
+		// The Run folder gets what its nodes need, and no Gemini bridge: inside a Run every
+		// agy command would run twice (fac-as77.98, fac-as77.99.1).
 		assert.deepEqual(commandsFor(log, runPiFolder(mac.home)), [
 			"install git:github.com/bradley-mankoff/pi-chains",
 			"install git:github.com/bradley-mankoff/pi-flows",
 			"install git:github.com/bradley-mankoff/pi-bash-timeout",
+			"install git:github.com/bradley-mankoff/pi-tool-result-cap",
 			"install npm:pi-web-access@0.48.0",
 		]);
 		// The person's own pi folder is not the Factory's to write.
 		assert.deepEqual(commandsFor(log, join(mac.home, ".pi", "agent")), []);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("the Managers and the Runs load the tool-result cap as a package, and an update takes away the links to the Factory's old copy", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const folders = [managerPiFolder(mac.home), runPiFolder(mac.home)];
+		const oldCopy = join(mac.home, ".local", "share", "factory", "project-manager", "tool-result-cap.ts");
+		mkdirSync(dirname(oldCopy), { recursive: true });
+		writeFileSync(oldCopy, "// the copy an earlier install left\n");
+
+		for (const folder of folders) {
+			mkdirSync(join(folder, "extensions"), { recursive: true });
+			symlinkSync(oldCopy, join(folder, "extensions", "tool-result-cap.ts"));
+		}
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		for (const folder of folders) {
+			assert.ok(settings(folder).packages.includes("git:github.com/bradley-mankoff/pi-tool-result-cap"), `${folder} loads the package`);
+			assert.equal(readdirSync(join(folder, "extensions")).includes("tool-result-cap.ts"), false, `${folder} links no Factory copy`);
+		}
+
+		assert.equal(existsSync(oldCopy), false, "the installed Factory holds no copy");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -296,7 +324,7 @@ void test("a personal extension in the person's pi folder is not in the folder a
 
 		assert.deepEqual(
 			readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
-			["ask-reminder.ts", "blocked-mark.ts", "factory-manager.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "out-of-work.ts", "record.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent", "tool-less-ember.ts", "tool-result-cap.ts"],
+			["ask-reminder.ts", "blocked-mark.ts", "factory-manager.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "out-of-work.ts", "record.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent", "tool-less-ember.ts"],
 			"only the extensions install puts there load for a Manager",
 		);
 	} finally {
@@ -311,7 +339,7 @@ void test("the Manager folder holds the extensions that make a Manager a Manager
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		for (const name of ["status-check", "blocked-mark", "notices", "factory-manager", "record", "scout-lookups", "out-of-work", "model-roles", "ask-reminder", "tool-result-cap", "tool-less-ember"]) {
+		for (const name of ["status-check", "blocked-mark", "notices", "factory-manager", "record", "scout-lookups", "out-of-work", "model-roles", "ask-reminder", "tool-less-ember"]) {
 			const link = join(managerPiFolder(mac.home), "extensions", `${name}.ts`);
 			assert.equal(
 				readlinkSync(link),
@@ -379,6 +407,7 @@ void test("the shipped example installs no extra package into the Run pi folder"
 				"install git:github.com/bradley-mankoff/pi-chains",
 				"install git:github.com/bradley-mankoff/pi-flows",
 				"install git:github.com/bradley-mankoff/pi-bash-timeout",
+				"install git:github.com/bradley-mankoff/pi-tool-result-cap",
 				"install npm:pi-web-access@0.48.0",
 			],
 			"the Run pi folder gets the Factory's own packages and no extra one",
@@ -406,6 +435,7 @@ void test("ADDONS naming a package for the Runs installs it into the Run pi fold
 				"install git:github.com/bradley-mankoff/pi-chains",
 				"install git:github.com/bradley-mankoff/pi-flows",
 				"install git:github.com/bradley-mankoff/pi-bash-timeout",
+				"install git:github.com/bradley-mankoff/pi-tool-result-cap",
 				"install npm:pi-web-access@0.48.0",
 				"install git:github.com/bradley-mankoff/pi-soft-delete",
 				"install git:github.com/example/pi-extra",
@@ -566,7 +596,7 @@ void test("dropping an extension line from ADDONS removes that link and no other
 		assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
 		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), kept, "the kept extension stays linked");
 
-		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "factory-manager.ts", "record.ts", "scout-lookups.ts", "out-of-work.ts", "model-roles.ts", "ask-reminder.ts", "tool-result-cap.ts", "tool-less-ember.ts", "subagent"]) {
+		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "factory-manager.ts", "record.ts", "scout-lookups.ts", "out-of-work.ts", "model-roles.ts", "ask-reminder.ts", "tool-less-ember.ts", "subagent"]) {
 			assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
 		}
 	} finally {
@@ -882,7 +912,7 @@ void test("an agent in a Run loads the extensions the Factory wrote for Runs, an
 		symlinkSync(join(shipped, "renamed-since.ts"), join(extensions, "renamed-since.ts"));
 
 		assert.equal(mac.install().status, 0);
-		assert.deepEqual(readdirSync(extensions).sort(), ["flow-check-heartbeat.ts", "record.ts", "tool-less-ember.ts", "tool-result-cap.ts"]);
+		assert.deepEqual(readdirSync(extensions).sort(), ["flow-check-heartbeat.ts", "record.ts", "tool-less-ember.ts"]);
 
 		for (const name of readdirSync(extensions)) {assert.equal(readlinkSync(join(extensions, name)), join(shipped, name));}
 	} finally {

@@ -95,13 +95,17 @@ _BRADLEY = "git:github.com/bradley-mankoff"
 # The shipped part of the list, in the order each pi folder loads them: the two conditional
 # bridges first, then the Needed group in its own repos (fac-qpv.8.1) and the web search.
 # Each entry is (name, source, pis, condition), the condition naming the program this Mac
-# must have for the entry to load, or None for one it always loads.
+# must have for the entry to load, or None for one it always loads. The Flows checks send an
+# agent back before it stops short (fac-qpv.3.1), the bash timeout keeps a command that never
+# returns from holding a session, or a Run past Archon's idle timeout (fac-rh9), and the
+# tool-result cap keeps a large result from filling a session's context.
 SHIPPED = [
     ("pi-claude-bridge", CLAUDE_BRIDGE, ("managers", "runs"), "claude"),
     ("pi-antigravity-bridge", GEMINI_BRIDGE, ("managers",), "agy"),
     ("pi-chains", f"{_BRADLEY}/pi-chains", ("managers", "runs"), None),
     ("pi-flows", f"{_BRADLEY}/pi-flows", ("managers", "runs"), None),
     ("pi-bash-timeout", f"{_BRADLEY}/pi-bash-timeout", ("managers", "runs"), None),
+    ("pi-tool-result-cap", f"{_BRADLEY}/pi-tool-result-cap", ("managers", "runs", "person"), None),
     ("pi-beads", f"{_BRADLEY}/pi-beads", ("managers",), None),
     ("pi-links", f"{_BRADLEY}/pi-links", ("managers",), None),
     ("pi-web-access", PI_WEB_ACCESS, ("managers", "runs"), None),

@@ -970,10 +970,8 @@ WRAPPER
 	# antigravity-bridge/config.json, before the final package list is written below;
 	# the list puts it back in (fac-as77.98).
 	install_antigravity_bridge "$pm_dir" "$(addons_py source pi-antigravity-bridge)"
-	# The shipped packages a Manager loads (fac-qpv.8.1, fac-691): the Chains, the Flows
-	# checks, the bash timeout that keeps a hung command from holding the session, the
-	# Beads context, the Bead links and the web search, each from the one list in
-	# factory_core/addons.py, the bridges above apart. The ding and soft delete stay the
+	# The shipped packages the one list in factory_core/addons.py marks for the Managers
+	# (fac-qpv.8.1, fac-691), the bridges above apart. The ding and soft delete stay the
 	# person's own packages, added only where ADDONS names them for the Managers (fac-iaw.3).
 	pi_packages_for "$pm_dir" managers shipped
 	# The Factory skills, linked from their one installed copy, so each Manager reads its
@@ -1017,7 +1015,7 @@ WRAPPER
 	# The extensions that make a Manager a Manager, linked from the installed project-manager/, so
 	# each file's own header says what it is for and this folder holds no copy. who.ts and
 	# missing-roles-query.ts are shared by them and are no extension themselves.
-	link_factory_extensions "$pm_dir" status-check blocked-mark notices factory-manager record scout-lookups out-of-work model-roles ask-reminder tool-result-cap tool-less-ember
+	link_factory_extensions "$pm_dir" status-check blocked-mark notices factory-manager record scout-lookups out-of-work model-roles ask-reminder tool-less-ember
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
 	# the words for pm --status-check, /status-check and /new-and-status-check.
 	ln -sfn "$factory/project-manager/status-check.md" "$pm_dir/extensions/status-check.md"
@@ -1135,13 +1133,10 @@ WRAPPER
 	# The Factory's pi folder. Both files are merged, not copied: pi adds its own
 	# settings as it runs, and project setup adds each project's repo to trust.json.
 	mkdir -p "$pi_dir"
-	# The Chains, Flows and bash timeout, so an AI node of a Run registers a model per role
-	# (fac-qpv.1.1), is sent back before it stops short (fac-qpv.3.1), and a command that
-	# never returns cannot hold a Run open past Archon's idle timeout (fac-rh9). pi install
-	# records them in this folder's settings.json, and every session here loads them.
+	# The Chains link, so an AI node of a Run registers a model per role (fac-qpv.1.1).
 	ln -sfn "$CHAINS" "$pi_dir/chains.json"
-	# The shipped packages a Run loads, from the one list: the Chains, Flows checks, bash
-	# timeout and web search above, the bridge apart.
+	# The shipped packages the same list marks for the Runs, the bridge apart. pi install
+	# records them in this folder's settings.json, and every session here loads them.
 	pi_packages_for "$pi_dir" runs shipped
 	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, on a Mac
 	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
@@ -1158,7 +1153,7 @@ WRAPPER
 		install_antigravity_bridge "$pi_dir" "$gemini_bridge"
 	fi
 	# What every AI step of a Run loads of the Factory's own, linked the same way.
-	link_factory_extensions "$pi_dir" record flow-check-heartbeat tool-result-cap tool-less-ember
+	link_factory_extensions "$pi_dir" record flow-check-heartbeat tool-less-ember
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	# The folders a Run trusts, written for the Mac install runs on the same way: that
 	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.

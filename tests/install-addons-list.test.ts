@@ -85,6 +85,7 @@ const neededManagerPackages = [
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
+	"git:github.com/bradley-mankoff/pi-tool-result-cap",
 	"git:github.com/bradley-mankoff/pi-beads",
 	"git:github.com/bradley-mankoff/pi-links",
 	"npm:pi-web-access@0.48.0",
@@ -96,6 +97,7 @@ const neededRunPackages = [
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
+	"git:github.com/bradley-mankoff/pi-tool-result-cap",
 	"npm:pi-web-access@0.48.0",
 ];
 
@@ -714,6 +716,8 @@ void test("a shipped add-on his pi loads only through a checkout linked into his
 	const extensions = join(mac.home, ".pi", "agent", "extensions");
 	mkdirSync(extensions, { recursive: true });
 	symlinkSync(checkout, join(extensions, "chains"));
+	// The one shipped add-on the list marks for his pi without a carry-over.
+	writeFileSync(join(mac.home, ".pi", "agent", "settings.json"), '{"packages": ["git:github.com/bradley-mankoff/pi-tool-result-cap"]}\n');
 	writeFileSync(mac.profile, squashProfile + 'PM_PACKAGES="git:github.com/example/pi-mine"\n');
 
 	try {
