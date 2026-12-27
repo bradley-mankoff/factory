@@ -48,8 +48,8 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 ## What runs with nobody asking
 
 - **The status page** (`bin/hub-serve`) shows what is going and what waits on the Human, and takes his answers.
-- **The Run queue** (`bin/run-slots`) starts a Run when one of this Mac's slots is free, most important Bead first.
-- **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order.
+- **The Run queue** (`bin/run-slots`) starts a Run when one of this Mac's slots is free, in the build order (`bin/factory_core/build_order.py`).
+- **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order, counting one with an open Epic at P0 as P0.
 - **Upkeep** (`factory upkeep`): an update, or a change to what Runs use, waits for its turn in the Run queue and is made while nothing builds.
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
 - **The watchdog** (`bin/watchdog`) looks every two minutes for a Manager or Run that stopped with work left. It is a plain script, because it must work when every model is out of reach.
