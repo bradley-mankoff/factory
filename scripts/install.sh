@@ -30,7 +30,8 @@
 # it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
 # deletes scratch left in /tmp for two days at login and every six hours; and the GM grants file
 # (`~/.local/state/factory/gm/grants`), which every install touches with no setting
-# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). Project Managers
+# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). An install
+# into any home but the account's own leaves every login job out (may_change_login_jobs). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and run through the commands/pi script; the person's pi is left as it is
@@ -161,6 +162,13 @@ watchdog_interval=120
 # plus six hours, and a Mac that sleeps through a tick loses nothing the next one does not
 # catch.
 tmp_sweep_interval=21600
+
+# Python for the short steps below. They need the standard library alone, so it starts without the
+# person's settings and packages: a broken one cannot stop an install, and each of some twenty starts
+# takes half the time.
+py() {
+	python3 -E -S "$@"
+}
 
 # Each entry of a colon-separated list ($1) in order, printed one per line with the
 # suffix ($2) appended when the caller gives one, so a list of folders and a list of
@@ -342,7 +350,7 @@ install_claude_code() {
 # shipped block simply replaced it. The saved copy ($3) of the folder's earlier
 # settings is folded in and left for the caller to remove.
 write_bridge_provider() {
-	python3 - "$1" "${2-}" "${3-}" <<'EOF'
+	py - "$1" "${2-}" "${3-}" <<'EOF'
 import json, sys
 path, executable, previous_path = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -392,7 +400,7 @@ write_claude_bridge_settings() {
 # where the shipped example put it, or appended to a Profile written before the key existed.
 # No other line changes, so a Mac's own Profile stays its own.
 record_claude_choice() {
-	python3 - "$1" <<'EOF'
+	py - "$1" <<'EOF'
 import sys
 path = sys.argv[1]
 lines = open(path).read().splitlines()
@@ -409,7 +417,7 @@ EOF
 # wrote from a Mac's own model lists (fac-as77.19.1). A file that is not a JSON object with
 # at least one role counts as naming none.
 chains_has_roles() {
-	python3 - "$1" <<'EOF'
+	py - "$1" <<'EOF'
 import json, sys
 try:
     chains = json.load(open(sys.argv[1]))
@@ -425,7 +433,7 @@ EOF
 # installed into the folder; this puts it in the list the sessions there load. Nothing
 # else in the file changes.
 add_bridge_to_settings() {
-	python3 - "$1" "$2" <<'EOF'
+	py - "$1" "$2" <<'EOF'
 import json, os, sys
 path, source = sys.argv[1], sys.argv[2]
 data = json.load(open(path)) if os.path.exists(path) else {}
@@ -454,7 +462,7 @@ EOF
 # prints the npmCommand it replaces (empty when the folder had none), and
 # restore_bridge_npm_command puts that one back or takes the key out.
 set_bridge_npm_command() {
-	python3 - "$1" <<'EOF'
+	py - "$1" <<'EOF'
 import json, os, sys
 path = sys.argv[1]
 data = json.load(open(path)) if os.path.exists(path) else {}
@@ -470,7 +478,7 @@ EOF
 }
 
 restore_bridge_npm_command() {
-	python3 - "$1" "${2-}" <<'EOF'
+	py - "$1" "${2-}" <<'EOF'
 import json, sys
 path, previous = sys.argv[1], sys.argv[2]
 data = json.load(open(path))
@@ -514,7 +522,7 @@ install_bridge() {
 # PI_CODING_AGENT_DIR, so it must be in the Managers' folder, not only in the
 # person's ~/.pi/agent.
 write_antigravity_bridge_settings() {
-	python3 - "$1/antigravity-bridge/config.json" "$src/pi-agent/antigravity-bridge.json" <<'EOF'
+	py - "$1/antigravity-bridge/config.json" "$src/pi-agent/antigravity-bridge.json" <<'EOF'
 import copy, json, os, sys
 live_path, shipped_path = sys.argv[1], sys.argv[2]
 shipped = json.load(open(shipped_path))
@@ -649,7 +657,7 @@ install_manager_archon_skill() {
 	# reads frontmatter only at the top of the file, so a stamp on top loads the skill
 	# with no name (fac-2oty). The stamp is the reminder where the wrong verb would
 	# otherwise be read first.
-	python3 - "$pm_dir/skills/archon-cli/SKILL.md" <<'EOF'
+	py - "$pm_dir/skills/archon-cli/SKILL.md" <<'EOF'
 import re, sys
 path = sys.argv[1]
 original = open(path).read()
@@ -712,9 +720,10 @@ link_factory_extensions() {
 		fi
 	done
 	for extension in "$@"; do
-		rm -f "$agent_dir/extensions/$extension.ts"
-		ln -s "$factory/project-manager/$extension.ts" "$agent_dir/extensions/$extension.ts"
+		set -- "$@" "$factory/project-manager/$extension.ts"
+		shift
 	done
+	ln -sfn "$@" "$agent_dir/extensions/"
 	# Copies an older install made of the same files.
 	rm -f "$agent_dir/extensions/activity.ts"
 }
@@ -736,7 +745,7 @@ link_profile_extensions() {
 	[ -n "$listed" ] || return 0
 	mkdir -p "$agent_dir/extensions"
 	for extension in $listed; do
-		link=$agent_dir/extensions/$(basename "$extension")
+		link=$agent_dir/extensions/${extension##*/}
 		if [ -f "$extension" ]; then
 			ln -sfn "$extension" "$link"
 			continue
@@ -750,6 +759,30 @@ link_profile_extensions() {
 		case " $listed " in *" $target "*) continue ;; esac
 		case "$target" in "$factory"/*) continue ;; esac
 		rm -f "$link"
+	done
+}
+
+# The Mac's own Factory skills, from the folder the Profile's PM_SKILLS_DIR names.
+# Each skill there is linked into the Managers' pi folder alone, so a Manager loads
+# it and nothing else does: no Run, no screen and no other Mac. A Mac's own skill of
+# the same name as a Factory one wins, because that Mac's file is the one its Human
+# edits. A Profile that names none, or a folder this Mac does not have, leaves the
+# Managers as they are, so a one-Mac Profile loses nothing. A link into a skill the
+# folder no longer holds is removed, so dropping one undoes it at the next install.
+link_profile_skills() {
+	[ -n "${PM_SKILLS_DIR-}" ] || return 0
+	if [ ! -d "$PM_SKILLS_DIR" ]; then
+		echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
+		return 0
+	fi
+	for skill in "$PM_SKILLS_DIR"/*; do
+		[ -d "$skill" ] || continue
+		ln -sfn "$skill" "$pm_dir/skills/${skill##*/}"
+	done
+	for link in "$pm_dir/skills"/*; do
+		[ -L "$link" ] || continue
+		target=$(readlink "$link")
+		case "$target" in "$PM_SKILLS_DIR"/*) [ -e "$target" ] || rm -f "$link" ;; esac
 	done
 }
 
@@ -770,7 +803,7 @@ sync_release() {
 # is missing or unusable (fac-y6zb.1). A reinstall from the installed tree itself carries
 # no new version and no git folder, so it keeps what the earlier install left.
 saved_field() {
-	python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],"unknown"))' "$factory/version.json" "$1" 2>/dev/null || echo unknown
+	py -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],"unknown"))' "$factory/version.json" "$1" 2>/dev/null || echo unknown
 }
 
 # Which version this install records in the Factory's root (fac-y6zb.1): the release's
@@ -804,7 +837,7 @@ capture_version() {
 # Factory's root: `factory version` prints it and `factory update` reads it to decide
 # what to do. Written last, so a failed install never claims its version.
 write_version() {
-	python3 - "$factory/version.json" "$record_version" "$record_source" <<'EOF'
+	py - "$factory/version.json" "$record_version" "$record_source" <<'EOF'
 import json, sys
 with open(sys.argv[1], "w") as handle:
     json.dump({"version": sys.argv[2], "source": sys.argv[3]}, handle, indent=2)
@@ -844,7 +877,7 @@ link_gm() {
 	addon_on commands || return 0
 	gm_link=$HOME/.local/bin/gm
 	gm_target=$factory/project-manager/gm
-	mkdir -p "$(dirname "$gm_link")"
+	mkdir -p "${gm_link%/*}"
 	other_gm=
 	if [ -L "$gm_link" ] && [ "$(readlink "$gm_link")" = "$gm_target" ]; then
 		# A link an earlier install made for the GM: replaced as usual below.
@@ -957,8 +990,11 @@ WRAPPER
 	# Archon's small, medium and large tiers and its @aliases name the Mac's Chain roles, so
 	# a Workflow names a role and never a model or a seat (fac-qpv.1.4).
 	"$src/bin/archon-roles"
-	# project-manager/start finds its instructions and GLOSSARY.md beside its own folder.
-	rsync -a --delete "$src/project-manager/" "$factory/project-manager/"
+	# The Managers' folder, whose start finds its instructions and GLOSSARY.md beside it; the helpers,
+	# for project-manager/start, the Workflows and the login jobs; the node prompts that
+	# bin/node-prompts reads into every build Workflow; and the skills. One call for the four,
+	# because each rsync waits a tenth of a second on its own processes. --delete stays inside them.
+	rsync -a --delete --exclude __pycache__ "$src/project-manager" "$src/bin" "$src/prompts" "$src/skills" "$factory/"
 	# pm: the shorthand a session starts with, in the project folder it is in. The link
 	# goes in only where the Profile names the commands add-on (fac-amz.5).
 	if addon_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
@@ -967,8 +1003,6 @@ WRAPPER
 	# gm: the one pane over the Project Managers, beside pm on PATH under the same add-on,
 	# linked only where no other gm already answers to that name (link_gm, fac-mre8.14).
 	link_gm
-	# The helpers, for project-manager/start, the Workflows and the board's login job.
-	rsync -a --delete --exclude __pycache__ "$src/bin/" "$factory/bin/"
 	# The per-project step, install.sh <repo> <check>, which `factory new` runs for a project it
 	# makes: the repo is not on this Mac's installed path, so the copy here runs the same code
 	# as the repo's own (fac-amz.4).
@@ -986,9 +1020,6 @@ WRAPPER
 	fi
 	# The login shell's PATH, so a new terminal finds the commands above (fac-y6zb.10).
 	ensure_commands_on_login_path
-	# The node prompts that bin/node-prompts reads into every build Workflow.
-	rsync -a --delete "$src/prompts/" "$factory/prompts/"
-	rsync -a --delete "$src/skills/" "$factory/skills/"
 	# The Project Managers' pi folder, the Factory's own beside the Run folder, so a Manager
 	# loads only what its role needs and install writes nothing into the person's own pi
 	# folder or shared skills folder (fac-0r6.1). project-manager/start names this folder as
@@ -1031,34 +1062,12 @@ WRAPPER
 		if [ -L "$link" ] && [ ! -e "$link" ]; then rm -f "$link"; fi
 	done
 	for skill in "$src/skills"/*; do
-		ln -sfn "$factory/skills/$(basename "$skill")" "$pm_dir/skills/$(basename "$skill")"
+		ln -sfn "$factory/skills/${skill##*/}" "$pm_dir/skills/${skill##*/}"
 	done
 	# Archon's own skill for Managers, from the pinned Archon with the Factory's gate
 	# stamp, so a Manager's archon-cli always matches the installed Archon (fac-w58).
 	install_manager_archon_skill
-	# The Mac's own Factory skills, from the folder the Profile's PM_SKILLS_DIR names.
-	# Each skill there is linked into the Managers' pi folder alone, so a Manager loads
-	# it and nothing else does: no Run, no screen and no other Mac. A Mac's own skill of
-	# the same name as a Factory one wins, because that Mac's file is the one its Human
-	# edits. A Profile that names none, or a folder this Mac does not have, leaves the
-	# Managers as they are, so a one-Mac Profile loses nothing. A link into a skill the
-	# folder no longer holds is removed, so dropping one undoes it at the next install.
-	if [ -n "${PM_SKILLS_DIR-}" ]; then
-		if [ -d "$PM_SKILLS_DIR" ]; then
-			for skill in "$PM_SKILLS_DIR"/*; do
-				[ -d "$skill" ] || continue
-				ln -sfn "$skill" "$pm_dir/skills/$(basename "$skill")"
-			done
-			for link in "$pm_dir/skills"/*; do
-				[ -L "$link" ] || continue
-				target=$(readlink "$link")
-				case "$target" in "$PM_SKILLS_DIR"/*)
-					[ -e "$target" ] || rm -f "$link" ;; esac
-				done
-		else
-			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
-		fi
-	fi
+	link_profile_skills
 	# The extensions that make a Manager a Manager, linked from the installed project-manager/, so
 	# each file's own header says what it is for and this folder holds no copy. who.ts and
 	# missing-roles-query.ts are shared by them and are no extension themselves.
@@ -1205,7 +1214,7 @@ WRAPPER
 	# list with the shipped one naming no bridge.
 	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir"; fi
 	# What every AI step of a Run loads of the Factory's own, linked the same way.
-	link_factory_extensions "$pi_dir" record flow-check-heartbeat tool-result-cap tool-less-ember
+	link_factory_extensions "$pi_dir" record flow-check-heartbeat end-leftovers tool-result-cap tool-less-ember
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
 	# gets the bridge in its Run folder's list here, after the merge above replaced any
@@ -1349,6 +1358,27 @@ PLIST
 	login_job factory.demos "$new"
 }
 
+# Whether this install may change login jobs, and through which launchctl, left in $launchctl.
+# macOS keeps login jobs for the account, not for the folder HOME names, so an install into
+# any other home writes and loads none: a test's install once replaced this Mac's real jobs
+# (fac-as77.176.1). A test names its stand-in launchctl by absolute path with
+# FACTORY_LAUNCHCTL, and when that program is gone install fails and looks for no other.
+may_change_login_jobs() {
+	launchctl=${FACTORY_LAUNCHCTL:-launchctl}
+	if [ -n "${FACTORY_LAUNCHCTL-}" ]; then
+		[ -x "$launchctl" ] || { echo "error: FACTORY_LAUNCHCTL names no program at $launchctl" >&2; exit 1; }
+		return 0
+	fi
+	# ~name asks the account database, where a bare ~ would only repeat HOME.
+	account_home=$(eval "printf '%s' ~$(id -un)")
+	[ "$HOME" -ef "$account_home" ] && return 0
+	# Every login job asks, and the person is told once.
+	[ -n "${login_jobs_left_out-}" ] ||
+		echo "left out the login jobs: $HOME is not this account's own home folder, and macOS keeps one set of login jobs for the account" >&2
+	login_jobs_left_out=1
+	return 1
+}
+
 # One launchd job at login, $1 the job's label and $2 the plist body. The file is written
 # only when its text changes and the job loaded only when this Mac has not loaded it, so a
 # second install changes nothing and leaves a running job alone rather than starting it
@@ -1358,25 +1388,27 @@ PLIST
 # login or herdr restart (fac-as77.139.16). A herdr job that is not loaded is loaded as
 # any other job is.
 login_job() {
+	may_change_login_jobs || return 0
+	domain=gui/${user_id:=$(id -u)}
 	plist=$HOME/Library/LaunchAgents/$1.plist
 	new=$2
 	# A blank Mac has no LaunchAgents folder, so the first write would fail with
 	# "No such file or directory" and stop the guided setup's second install (fac-y6zb.10).
-	mkdir -p "$(dirname "$plist")"
+	mkdir -p "${plist%/*}"
 	if [ ! -f "$plist" ] || [ "$(cat "$plist")" != "$new" ]; then
 		printf '%s\n' "$new" > "$plist"
-		if [ "$1" = "factory.herdr" ] && launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1; then
+		if [ "$1" = "factory.herdr" ] && "$launchctl" print "$domain/$1" >/dev/null 2>&1; then
 			echo "note: the factory.herdr job changed, but herdr is running, so it was left running; the change counts from the next login or herdr restart" >&2
 			return 0
 		fi
-		launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
+		"$launchctl" bootout "$domain/$1" 2>/dev/null || true
 		# bootout returns before the job is gone; bootstrapping too early fails with 5.
 		for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-			launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1 || break
+			"$launchctl" print "$domain/$1" >/dev/null 2>&1 || break
 			sleep 0.1
 		done
 	fi
-	launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$plist"
+	"$launchctl" print "$domain/$1" >/dev/null 2>&1 || "$launchctl" bootstrap "$domain" "$plist"
 }
 
 # The folders every login job's PATH ends with, after the ones that job needs itself:
@@ -1583,7 +1615,7 @@ record_hub_tailscale() {
 	[ -x "$tailscale_bin" ] || return 0
 	identity=$(
 		"$tailscale_bin" status --json 2>/dev/null |
-			python3 -c 'import json, sys
+			py -c 'import json, sys
 try:
     status = json.load(sys.stdin)
     print(status["User"][str(status["Self"]["UserID"])]["LoginName"])
@@ -1594,7 +1626,7 @@ except Exception:
 	login=$(printf '%s\n' "$identity" | sed -n '1p')
 	name=$(printf '%s\n' "$identity" | sed -n '2p')
 	[ -n "$login" ] || return 0
-	python3 - "$profile" "$login" "$name" <<'EOF'
+	py - "$profile" "$login" "$name" <<'EOF'
 import sys
 
 path, login, name = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -1715,7 +1747,7 @@ PLIST
 # after it is invalid YAML that every later Archon command would fail to load: the switch
 # goes inside the mapping instead. Standard library only, so install needs no YAML package.
 write_archon_retention() {
-	python3 - "$ARCHON_HOME/config.yaml" <<'EOF'
+	py - "$ARCHON_HOME/config.yaml" <<'EOF'
 import os, re, sys
 path = sys.argv[1]
 if os.path.exists(path):
@@ -1795,7 +1827,7 @@ EOF
 # assistants: section loses the same two entries with their nested lines. Standard
 # library only, like the retention edit beside it.
 remove_dropped_archon_providers() {
-	python3 - "$ARCHON_HOME/config.yaml" <<'EOF'
+	py - "$ARCHON_HOME/config.yaml" <<'EOF'
 import os, re, sys
 path = sys.argv[1]
 if not os.path.isfile(path):
@@ -1902,7 +1934,7 @@ EOF
 # archon wrapper's output was passed over: it would stream a run's output through a
 # filter and miss the direct binary calls bin/archon-register makes.
 seed_archon_update_check() {
-	python3 - "$ARCHON_HOME/update-check.json" "$archon_version" <<'EOF'
+	py - "$ARCHON_HOME/update-check.json" "$archon_version" <<'EOF'
 import json, os, sys, time
 path, version = sys.argv[1], sys.argv[2]
 ms_in_36_500_days = 36_500 * 24 * 60 * 60 * 1000
@@ -1936,7 +1968,7 @@ install_photon_wasm() {
 	dest=$ARCHON_HOME/plugins/photon_rs_bg.wasm
 	installed_version=""
 	if [ -f "$src_pkg" ]; then
-		installed_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version",""))' "$src_pkg" 2>/dev/null || true)
+		installed_version=$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version",""))' "$src_pkg" 2>/dev/null || true)
 	fi
 	if [ "$installed_version" = "$photon_version" ] && [ -f "$src_wasm" ]; then
 		mkdir -p "$(dirname "$dest")"
@@ -1976,7 +2008,7 @@ install_photon_wasm() {
 # grace, so Archon can remove its own partial staging file instead of leaving up to
 # 97 MB behind in $ARCHON_HOME/plugins.
 add_pi_provider() {
-	python3 -c '
+	py -c '
 import subprocess, sys
 with open(sys.argv[3], "wb") as error_output:
     proc = subprocess.Popen([sys.argv[1], "provider", "add", "pi"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=error_output)
@@ -2005,7 +2037,7 @@ with open(sys.argv[3], "wb") as error_output:
 # string mentioning a plugin command is no plugin command itself, and a live plugin
 # command is never install's ancestor (fac-mre8.50).
 archon_plugin_command_running() {
-	python3 - <<'EOF'
+	py - <<'EOF'
 import os, subprocess, sys
 try:
     listing = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10)
@@ -2273,7 +2305,7 @@ write_pi_launcher() {
 # itself is bin/merge-json's, the one implementation a Manager's start trusts its
 # checkout through too (fac-uf8d.3), so install and the launcher cannot drift apart.
 merge_json() {
-	"$src/bin/merge-json" "$1" "$2"
+	py "$src/bin/merge-json" "$1" "$2"
 }
 
 # The project's root Bead (fac-3s1x.1): one Epic in the project's own Beads standing for
@@ -2293,7 +2325,7 @@ merge_json() {
 ensure_root_bead() {
 	repo=$1
 	command -v bd >/dev/null 2>&1 || { echo "note: bd is not installed, so $repo keeps no root Bead" >&2; return 0; }
-	python3 - "$repo" "$(basename "$repo")" <<'EOF'
+	py - "$repo" "$(basename "$repo")" <<'EOF'
 import json, subprocess, sys
 repo, name = sys.argv[1], sys.argv[2]
 label = "project-root"
@@ -2394,7 +2426,7 @@ setup_project() {
 	if [ -L "$repo/.archon/.env" ]; then
 		pane=
 	fi
-	python3 - "$repo/.archon/.env" "$pi_dir" "$pane" "$demos" "${2-}" "$git_name" "$git_email" <<'EOF'
+	py - "$repo/.archon/.env" "$pi_dir" "$pane" "$demos" "${2-}" "$git_name" "$git_email" <<'EOF'
 import os, sys
 path, pi_dir, pane, demos, check, git_name, git_email = sys.argv[1:]
 lines = open(path).read().splitlines() if os.path.exists(path) else []

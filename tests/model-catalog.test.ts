@@ -18,7 +18,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { installedMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
 import { isModelCatalog } from "./fixtures/model-catalog.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -176,12 +176,9 @@ void test("the /chains instructions run the model catalog refresh before the /re
 const jobPath = (home: string): string => join(home, "Library", "LaunchAgents", "factory.models.plist");
 
 void test("install writes an hourly job that refreshes the model catalogs, where login-jobs is named", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", jobPath(mac.home)], { encoding: "utf8" }));
 
 		if (!isModelsJob(parsed)) {
@@ -206,12 +203,9 @@ void test("install writes an hourly job that refreshes the model catalogs, where
 });
 
 void test("with no login-jobs add-on install writes no model catalog job", () => {
-	const mac = makeMac({});
+	const mac = installedMac({});
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(existsSync(jobPath(mac.home)), false, "a neutral install writes nothing outside the Factory's folders");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

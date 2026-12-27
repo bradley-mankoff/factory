@@ -10,7 +10,8 @@
  * forwards a path of the Mac's Tailscale address to it (fac-ook.2). A neutral Profile
  * names none of them, so its install writes nothing outside the Factory's folders but
  * the GM's login job and the /tmp sweep's, which every Mac gets with no setting naming
- * them (fac-as77.31.4, fac-as77.76.1). The seam is installation:
+ * them (fac-as77.31.4, fac-as77.76.1). An install into a home that is not the account's own
+ * writes no login job at all (fac-as77.176.1). The seam is installation:
  * scripts/install.sh runs on a temporary Mac with stand-ins at the system's edges, and the
  * test reads back what it left outside those folders. Nothing here looks inside install.sh.
  */
@@ -19,7 +20,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, pinnedValue, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** squashProfile names both outside add-ons; this names only the ones the test lists. */
@@ -140,6 +141,39 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 	}
 });
 
+void test("an install into a home that is not the account's own leaves the login jobs out and says so", () => {
+	const mac = makeMac({ profile: addonsProfile("login-jobs") });
+	delete mac.env.FACTORY_LAUNCHCTL;
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(logOf(mac.logs.launchctl), "", "the launchctl on PATH is never asked");
+		assert.deepEqual(readdirSync(join(mac.home, "Library", "LaunchAgents")), [], "no login job is written");
+		const said = result.stderr.split("\n").filter((line) => line.includes("left out the login jobs"));
+		assert.equal(said.length, 1, `one line says so: ${result.stderr}`);
+		assert.match(said.join(""), /not this account's own home folder/, "the line says why");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("an install whose named launchctl is gone fails and asks no other", () => {
+	const mac = makeMac({ profile: addonsProfile("login-jobs") });
+	const gone = join(dirname(mac.home), "gone", "launchctl");
+	mac.env.FACTORY_LAUNCHCTL = gone;
+
+	try {
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install fails");
+		assert.ok(result.stderr.includes(gone), `install names the missing program: ${result.stderr}`);
+		assert.equal(logOf(mac.logs.launchctl), "", "the launchctl on PATH is never asked");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("naming only commands links the Factory's commands and drops its retired link, with no login-jobs job", () => {
 	const mac = makeMac({ profile: addonsProfile("commands") });
 
@@ -169,13 +203,13 @@ void test("naming only commands links the Factory's commands and drops its retir
 	}
 });
 
+/** A Mac whose Profile names the login jobs and Tailscale serving, and no other add-on. */
+const loginJobsMac = (): Mac => installedMac({ profile: addonsProfile("login-jobs"), profileExtra: "DEMOS_SERVE=tailscale\n" });
+
 void test("naming only login-jobs writes the herdr, board, model-refresh and watchdog jobs, with no command link", () => {
-	const mac = makeMac({ profile: addonsProfile("login-jobs") });
+	const mac = loginJobsMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		for (const job of loginJobs(mac)) {
 			assert.ok(existsSync(job), `the login job is written at ${job}`);
 		}
@@ -238,7 +272,7 @@ void test("with hub named and no Tailscale serving, install writes the hub job a
 	const mac = makeMac({ profile: addonsProfile("hub") });
 
 	try {
-		const result = mac.install();
+		const result = mac.step("publish_hub");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.ok(existsSync(hubJobPath(mac)), "the hub page's login job is written");
@@ -249,12 +283,9 @@ void test("with hub named and no Tailscale serving, install writes the hub job a
 });
 
 void test("without hub, install writes neither the hub job nor its tailnet forwarding, even where Tailscale serving is named", () => {
-	const mac = makeMac({ profile: addonsProfile("login-jobs"), profileExtra: "DEMOS_SERVE=tailscale\n" });
+	const mac = loginJobsMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(existsSync(hubJobPath(mac)), false, "no hub login job is written");
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.hub/, "no hub job is loaded");
 		assert.match(logOf(mac.logs.tailscale), /--set-path \/demos/, "the demo folder is still published as before");
@@ -268,7 +299,7 @@ void test("the demo job needs the login-jobs add-on as well as DEMOS_SERVE", () 
 	const mac = makeMac({ profile: addonsProfile(""), profileExtra: "DEMOS_SERVE=tailscale\n" });
 
 	try {
-		const result = mac.install();
+		const result = mac.step("publish_demos");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(
