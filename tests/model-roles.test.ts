@@ -258,11 +258,16 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 
 	// The session is a Manager's, never a Run node inheriting a Run's folder, and its
 	// Chains file is the scratch folder's: whatever this test process inherited goes.
+	// The pid variables go with it: a check run inside a Manager's or a Run's shell inherits
+	// that launcher's FACTORY_MANAGER_PID, and whoAmI would take the spawned session for its
+	// helper instead of the Manager this test starts.
 	delete env.WORKFLOW_ID;
 	delete env.ARTIFACTS_DIR;
 	delete env.PI_CHAINS_FILE;
 	delete env.NODE_OPTIONS;
 	delete env.FACTORY_NOTICES_FILE;
+	delete env.FACTORY_MANAGER_PID;
+	delete env.FACTORY_RUN_PID;
 	Object.assign(env, extraEnv);
 
 	// A session with the Notices extension reads the machine's Notice file, as a Manager's
