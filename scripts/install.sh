@@ -30,7 +30,8 @@
 # it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
 # deletes scratch left in /tmp for two days at login and every six hours; and the GM grants file
 # (`~/.local/state/factory/gm/grants`), which every install touches with no setting
-# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). Project Managers
+# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). An install
+# into any home but the account's own leaves every login job out (may_change_login_jobs). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and run through the commands/pi script; the person's pi is left as it is
@@ -1323,6 +1324,27 @@ PLIST
 	login_job factory.demos "$new"
 }
 
+# Whether this install may change login jobs, and through which launchctl, left in $launchctl.
+# macOS keeps login jobs for the account, not for the folder HOME names, so an install into
+# any other home writes and loads none: a test's install once replaced this Mac's real jobs
+# (fac-as77.176.1). A test names its stand-in launchctl by absolute path with
+# FACTORY_LAUNCHCTL, and when that program is gone install fails and looks for no other.
+may_change_login_jobs() {
+	launchctl=${FACTORY_LAUNCHCTL:-launchctl}
+	if [ -n "${FACTORY_LAUNCHCTL-}" ]; then
+		[ -x "$launchctl" ] || { echo "error: FACTORY_LAUNCHCTL names no program at $launchctl" >&2; exit 1; }
+		return 0
+	fi
+	# ~name asks the account database, where a bare ~ would only repeat HOME.
+	account_home=$(eval "printf '%s' ~$(id -un)")
+	[ "$HOME" -ef "$account_home" ] && return 0
+	# Every login job asks, and the person is told once.
+	[ -n "${login_jobs_left_out-}" ] ||
+		echo "left out the login jobs: $HOME is not this account's own home folder, and macOS keeps one set of login jobs for the account" >&2
+	login_jobs_left_out=1
+	return 1
+}
+
 # One launchd job at login, $1 the job's label and $2 the plist body. The file is written
 # only when its text changes and the job loaded only when this Mac has not loaded it, so a
 # second install changes nothing and leaves a running job alone rather than starting it
@@ -1332,6 +1354,7 @@ PLIST
 # login or herdr restart (fac-as77.139.16). A herdr job that is not loaded is loaded as
 # any other job is.
 login_job() {
+	may_change_login_jobs || return 0
 	plist=$HOME/Library/LaunchAgents/$1.plist
 	new=$2
 	# A blank Mac has no LaunchAgents folder, so the first write would fail with
@@ -1339,18 +1362,18 @@ login_job() {
 	mkdir -p "$(dirname "$plist")"
 	if [ ! -f "$plist" ] || [ "$(cat "$plist")" != "$new" ]; then
 		printf '%s\n' "$new" > "$plist"
-		if [ "$1" = "factory.herdr" ] && launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1; then
+		if [ "$1" = "factory.herdr" ] && "$launchctl" print "gui/$(id -u)/$1" >/dev/null 2>&1; then
 			echo "note: the factory.herdr job changed, but herdr is running, so it was left running; the change counts from the next login or herdr restart" >&2
 			return 0
 		fi
-		launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
+		"$launchctl" bootout "gui/$(id -u)/$1" 2>/dev/null || true
 		# bootout returns before the job is gone; bootstrapping too early fails with 5.
 		for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-			launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1 || break
+			"$launchctl" print "gui/$(id -u)/$1" >/dev/null 2>&1 || break
 			sleep 0.1
 		done
 	fi
-	launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$plist"
+	"$launchctl" print "gui/$(id -u)/$1" >/dev/null 2>&1 || "$launchctl" bootstrap "gui/$(id -u)" "$plist"
 }
 
 # The folders every login job's PATH ends with, after the ones that job needs itself:
