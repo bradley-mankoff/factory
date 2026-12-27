@@ -6,11 +6,11 @@ import os
 import secrets
 import subprocess
 from factory_core.page.freshness import invalidate_cache
-from factory_core.page.main_screen import entry_below_floor, roadmap_entry
+from factory_core.page.main_screen import roadmap_entry
 from factory_core.page.questions import open_asks
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
 from factory_core.place import BIN
-from factory_core.projects import priority_floor
+from factory_core.projects import below_priority_floor, priority_floor
 from factory_core.reads import text_or_none
 
 
@@ -346,7 +346,7 @@ def set_project_going(payload):
     if floor is not None and (entry is None or entry.get("state") == "unreadable"):
         # Where the project stands is not known, and a guess once set one below the floor going.
         return 502, f"{project}'s Beads could not be read, so it was not set going"
-    if entry_below_floor(entry, floor):
+    if below_priority_floor(entry, floor):
         return 409, f"{project} is below the priority floor P{floor}, so it was not set going"
     return _woken([project])
 

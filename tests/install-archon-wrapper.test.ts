@@ -22,6 +22,20 @@ const onPath = (mac: Mac): string => join(mac.home, ".local", "bin", "archon");
 const installedWrapper = (mac: Mac): string => join(mac.home, ".local", "share", "factory", "commands", "archon");
 
 /**
+ * The folder a start runs in on a test Mac: a scratch project of its own, holding a
+ * Beads folder, beside the Mac's home. A start made in a folder with no Beads is no
+ * project and its holder asks bd nothing (fac-as77.168.2), so a test that expects bd
+ * to be asked for a waiting start's levels stands its wrapper in this folder rather
+ * than in whichever folder the test runner was started from.
+ */
+const wrapperProject = (mac: Mac): string => {
+	const folder = join(dirname(mac.home), "wrapper-project");
+	mkdirSync(join(folder, ".beads"), { recursive: true });
+
+	return folder;
+};
+
+/**
  * Run the installed wrapper as a shell runs it and read back the whole result, so a test
  * for a refused Run can see a non-zero status and what the wrapper said, not only the
  * arguments a started Run handed Archon.
@@ -32,7 +46,7 @@ const runWrapper = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv 
 	// Starts are spaced on a real Mac; a test that is about the spacing names its own.
 	Object.assign(env, { FACTORY_RUN_SPACING_SECONDS: "0" }, overrides);
 
-	return spawnSync(installedWrapper(mac), args, { encoding: "utf8", env });
+	return spawnSync(installedWrapper(mac), args, { cwd: wrapperProject(mac), encoding: "utf8", env });
 };
 
 /**
@@ -83,13 +97,15 @@ const archonCalls = (mac: Mac): number => logOf(mac.logs.archon).split("\n").fil
 
 /**
  * A stand-in `bd` on this Mac's PATH, answering `bd show <id> --json` with the parent of
- * each Bead in one small tree: fac-epic and fac-other both under fac-root, fac-epic.1 and
+ * each Bead in one small tree (fac-root labelled `project-root`, as a root Bead is, and
+ * answered to `bd list --label project-root` too): fac-epic and fac-other both under
+ * fac-root, fac-epic.1 and
  * fac-epic.1.1 under the Epic, fac-other.1 under the other Epic, and fac-mid.1 (P2) under
  * fac-mid, an Epic of P2. `BD_FAILS=1` makes it unable to answer, as a broken bd is.
  * `BD_STATE_DIR` names a folder counting the shows of each Bead, so a test makes bd
  * fail the first show of each Bead in `BD_FAIL_FIRST_FOR` (separated by spaces), or
- * answer late for the first (or `BD_SLOW_ON_CALL`th) show of `BD_SLOW_FOR`, and
- * answer well after. It sits first on the PATH the wrapper runs with, so the
+ * answer late for the first (or `BD_SLOW_ON_CALL`th) show of each Bead in `BD_SLOW_FOR`
+ * (separated by spaces), and answer well after. It sits first on the PATH the wrapper runs with, so the
  * real bd never answers for a test Mac.
  */
 const bdOnPath = (mac: Mac): string => {
@@ -107,12 +123,15 @@ if [ "$1" = show ] && [ -n "\${BD_STATE_DIR-}" ]; then
   case " \${BD_FAIL_FIRST_FOR-} " in *" $2 "*)
     [ "$bd_count" -eq 1 ] && { echo "bd: cannot answer yet" >&2; exit 1; } ;;
   esac
-  [ "\${BD_SLOW_FOR-}" = "$2" ] && [ "$bd_count" -eq "\${BD_SLOW_ON_CALL:-1}" ] && sleep "\${BD_SLOW_SECONDS:-2}"
+  case " \${BD_SLOW_FOR-} " in *" $2 "*)
+    [ "$bd_count" -eq "\${BD_SLOW_ON_CALL:-1}" ] && sleep "\${BD_SLOW_SECONDS:-2}" ;;
+  esac
 fi
 [ "$2" = "fac-epic.1.1" ] && [ -z "\${BD_SLOW_FOR-}" ] && [ -n "\${BD_SLOW_SECONDS-}" ] && sleep "$BD_SLOW_SECONDS"
+[ "$1" = list ] && { printf '[{"id":"fac-root","priority":1,"issue_type":"epic","labels":["project-root"]}]\\n'; exit 0; }
 [ "$1" = show ] || exit 1
 case "$2" in
-fac-root) printf '[{"id":"fac-root","priority":1,"issue_type":"epic"}]\\n' ;;
+fac-root) printf '[{"id":"fac-root","priority":1,"issue_type":"epic","labels":["project-root"]}]\\n' ;;
 fac-epic) printf '[{"id":"fac-epic","parent":"fac-root","priority":1,"issue_type":"epic"}]\\n' ;;
 fac-epic.1) printf '[{"id":"fac-epic.1","parent":"fac-epic","priority":2,"issue_type":"task"}]\\n' ;;
 fac-epic.1.1) printf '[{"id":"fac-epic.1.1","parent":"fac-epic.1","priority":0,"issue_type":"task"}]\\n' ;;
@@ -698,6 +717,8 @@ void test("a P0 start overtakes an earlier P2 one in the queue", async () => {
 	// MAX_RUNS=1 with the slot held by a running holder: the P2 start asks first and is
 	// queued, then the P0 start asks. When the slot frees the P0 start goes first, though
 	// it asked second, and the P2 start goes only when the next slot frees (fac-as77.105.1).
+	// bd takes half a second each over the P0 start's Epic and root Bead, as on a busy Mac: its
+	// call returns once its project is answered too, so the line names its real place (fac-as77.168.2).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
@@ -711,7 +732,14 @@ void test("a P0 start overtakes an earlier P2 one in the queue", async () => {
 		const low = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
 		assert.equal(low.status, 0, "the P2 start returns queued");
 		assert.match(low.stderr, /place 1 of 1 in the queue/, "the P2 start leads the queue alone at first");
-		const high = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], env);
+
+		const high = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], {
+			...env,
+			BD_STATE_DIR: bdStateDirOf(mac),
+			BD_SLOW_FOR: "fac-epic fac-root",
+			BD_SLOW_SECONDS: "0.5",
+		});
+
 		assert.equal(high.status, 0, "the P0 start returns queued");
 		assert.match(high.stderr, /place 1 of 2 in the queue/, "the P0 start stands ahead of the earlier P2 start");
 
@@ -1373,7 +1401,7 @@ void test("a starter killed mid-lookup loses no start and blocks nobody behind i
 
 		const victimEnv = { ...mac.env, ...env, BD_SLOW_SECONDS: "5" };
 		stripManagerLaunchEnv(victimEnv);
-		const victim = spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { env: victimEnv });
+		const victim = spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { cwd: wrapperProject(mac), env: victimEnv });
 
 		// The victim's holder stands in the queue (its own pid on its entry) while its
 		// slow bd lookup runs; kill the starter in that window.
@@ -1538,7 +1566,7 @@ void test("a newcomer with unread priorities does not sort ahead of a known wait
 
 		const newcomerEnv = { ...mac.env, ...env, BD_SLOW_SECONDS: "2" };
 		stripManagerLaunchEnv(newcomerEnv);
-		spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { env: newcomerEnv });
+		spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { cwd: wrapperProject(mac), env: newcomerEnv });
 
 		await waitFor(() => entryCount(mac) === 3, "the newcomer's holder stands in the queue");
 
@@ -1582,38 +1610,40 @@ void test("a waiting start whose Bead bd cannot answer at first takes its real p
 	}
 });
 
-void test("once every lookup has answered, a waiting start's holder asks bd no more", async () => {
-	// bd fails this start's Bead (fac-epic.1.1) on its first show, so a later ask is
-	// needed. That ask walks the Bead, its parent (fac-epic.1) and its Epic (fac-epic),
-	// and nothing is asked after it (fac-as77.139.3).
+void test("a waiting start whose levels are all known asks bd again no sooner than five minutes later", async () => {
+	// One round walks this start's Bead, its parent (fac-epic.1), its Epic (fac-epic) and
+	// the root above it (fac-root, whose priority is its project's), each record once.
+	// With no variable shortening the time between readings set, no second round follows
+	// within three retry spacings, though the retry spacing here is shortened: readings
+	// whose levels are all known wait the five minutes the default names (fac-as77.168.2).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
-		const env = await holdTheSlotWithAStartWaiting(mac);
+		await holdTheSlotWithAStartWaiting(mac);
 		const bdLog = join(dirname(mac.home), "bd-asks.log");
 
 		runWrapper(
 			mac,
 			["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"],
-			{
-				...env,
+			queueEnv(mac, {
+				FACTORY_RUN_POLL_SECONDS: "0.05",
+				FACTORY_RUN_PRIORITY_RETRY_SECONDS: "0.2",
 				BD_LOG: bdLog,
 				BD_STATE_DIR: bdStateDirOf(mac),
-				BD_FAIL_FIRST_FOR: "fac-epic.1.1",
-				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "2",
-			},
+			}),
 		);
 
-		await waitFor(() => bdShowsOf(bdLog, "fac-epic") >= 1, "bd answered the Epic on the later ask");
-		// Three retry spacings: a holder still asking would have asked again by now.
+		await waitFor(() => bdShowsOf(bdLog, "fac-root") >= 1, "bd answered every level of the start");
+		// Three retry spacings: a holder reading again on the retry spacing would have asked by now.
 		await new Promise<void>((resolve) => {
 			setTimeout(resolve, 600);
 		});
 
 		assert.deepEqual(
-			["fac-epic.1.1", "fac-epic.1", "fac-epic"].map((bead) => bdShowsOf(bdLog, bead)),
-			[2, 1, 1],
+			["fac-epic.1.1", "fac-epic.1", "fac-epic", "fac-root"].map((bead) => bdShowsOf(bdLog, bead)),
+			[1, 1, 1, 1],
 		);
+		assert.match(readFileSync(join(repoRoot, "bin", "run-slots"), "utf8"), /DEFAULT_PRIORITY_REREAD_SECONDS = 300\.0/, "the default time between readings of a start whose levels are all known is five minutes");
 	} finally {
 		await clearMac(mac);
 	}
@@ -1836,13 +1866,13 @@ void test("a waiting start returns queued while its first ask is still running a
 	}
 });
 
-void test("a waiting start whose Bead answers at once sorts ahead of a waiting P2 start while its Epic ask is still running", async () => {
-	// An earlier P2-under-a-P2-Epic start waits (fac-mid.1). This start's Bead
-	// (fac-epic.1.1, P0) answers at once while its Epic (fac-epic) sleeps five
-	// seconds on its first show, under a ten-second ask and a ten-second priority
-	// wait: the Bead's own known priority gives the start its sorted place, and
-	// the call returns queued ahead of the P2 start before the Epic answers
-	// (fac-as77.139.3).
+void test("a waiting start whose project is unanswered counts as P2 until its Epic ask lands, then sorts ahead", async () => {
+	// An earlier P2-under-a-P2-Epic start waits (fac-mid.1, in the P1 project under fac-root).
+	// This start's Bead (fac-epic.1.1, P0) answers at once while its Epic (fac-epic) sleeps five
+	// seconds on its first show, under a ten-second ask. The priority wait, shortened to half a
+	// second, passes first and gives the start its sorted place: its project is still unanswered and
+	// counts as P2, behind the P1 project, so the call returns queued behind — until the Epic and
+	// root answers land and the holder moves it ahead by itself (fac-as77.139.3, fac-as77.168.2).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
@@ -1860,26 +1890,29 @@ void test("a waiting start whose Bead answers at once sorts ahead of a waiting P
 				BD_SLOW_ON_CALL: "1",
 				BD_SLOW_SECONDS: "5",
 				FACTORY_RUN_PRIORITY_TIMEOUT_SECONDS: "10",
-				FACTORY_RUN_PRIORITY_WAIT_SECONDS: "10",
+				FACTORY_RUN_PRIORITY_WAIT_SECONDS: "0.5",
 			},
 		);
 
-		assert.match(waiting.stderr, /place 1 of 2 in the queue/, "the P0 start sorted ahead of the earlier P2 start on its Bead's answer alone");
+		assert.match(waiting.stderr, /place 2 of 2 in the queue/, "the P0 start is first queued behind the P1 project's start, its own project counting as P2");
+		assert.match(waiting.stderr, /Its project counts as P2 until it is answered for/, "the queued line says the unanswered project counts as P2");
 		assert.ok(Date.now() - waitingStartedAt < 2500, "the call returned before the five-second Epic ask ended");
 		assert.equal(startedRuns(mac), 1, "nobody started the waiting start again");
+
+		const waitingText = lastQueuedLog(mac);
+		await waitFor(() => /place 1 of 2/.test(waitingText()), "the P0 start sorted ahead once its Epic and root were answered", 1500);
 	} finally {
 		await clearMac(mac);
 	}
 });
 
-void test("an answered Epic priority stands when a later ask answers the Bead but not its parent", async () => {
+void test("a resume whose Bead bd cannot show does not take its session Epic's level", async () => {
 	// A resumed start's first round: Archon names its Bead (fac-other.1, P2) but bd
-	// cannot show that Bead, so the start takes the queue from its shell's Epic
-	// (fac-epic, P1, named by FACTORY_EM_EPIC) and sorts ahead of an earlier
-	// P2-under-a-P2-Epic start (fac-mid.1). On the next round bd shows the Bead
-	// but cannot show its parent (fac-other): the Epic priority bd already
-	// answered stands, and the start does not fall back to place 2 behind that
-	// P2 start between the rounds (fac-as77.139.3).
+	// cannot show that Bead. The Epic its shell names (fac-epic, P1, by FACTORY_EM_EPIC)
+	// never stands in for a resume's own Epic, so its Epic and piece count as P2 unanswered
+	// and it waits behind an earlier P2-under-a-P2-Epic start (fac-mid.1) at the same levels.
+	// On the next round bd shows the Bead but cannot show its parent (fac-other): its Epic
+	// still counts as unanswered P2, and it still waits behind that start (fac-as77.168.2).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
@@ -1902,7 +1935,7 @@ void test("an answered Epic priority stands when a later ask answers the Bead bu
 			},
 		);
 
-		assert.match(resumed.stderr, /place 1 of 2 in the queue/, "the resume sorted ahead on the Epic bd answered in its first round");
+		assert.match(resumed.stderr, /place 2 of 2 in the queue/, "the resume waits behind the earlier start counting its Epic as P2, though its shell names a P1 Epic");
 		const resumedText = lastQueuedLog(mac);
 
 		await waitFor(
@@ -1915,7 +1948,8 @@ void test("an answered Epic priority stands when a later ask answers the Bead bu
 		await new Promise<void>((resolve) => {
 			setTimeout(resolve, 800);
 		});
-		assert.doesNotMatch(resumedText(), /place 2 of 2/, "the answered Epic priority was not replaced by the P2 standing for unknown");
+		assert.doesNotMatch(resumedText(), /place 1 of 2/, "the resume still waits behind the earlier start while bd cannot show its parent");
+		assert.doesNotMatch(resumedText(), /its Epic is P1/, "the resume took no Epic level from its shell");
 		assert.equal(resumedRuns(mac), 0, "nobody resumed the waiting Run again");
 	} finally {
 		await clearMac(mac);

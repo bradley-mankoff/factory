@@ -451,6 +451,95 @@ void test("roadmap --json says for each project whether it is at or above the fl
 	});
 });
 
+/** An open Epic at P0 under a project's root Bead. */
+const emergencyEpic = (repo: string, rootId: string): void => {
+	const id = runOrFail(repo, ["create", "--silent", "--type=epic", "--title=Emergency", "-p=0"]);
+	runOrFail(repo, ["update", id, "--parent", rootId]);
+};
+
+/** Floor P2: bravo at P1, charlie at P3, and alpha at P4 with a P0 Epic, so alpha sorts under charlie's floor line. */
+const emergencyUnderTheLine = (harness: Harness): void => {
+	harness.setProfile("PRIORITY_FLOOR=P2\n");
+	const alpha = harness.scratch("alpha");
+	emergencyEpic(alpha, harness.rootBead(alpha, { priority: 4 }));
+	const bravo = harness.scratch("bravo");
+	harness.rootBead(bravo, { priority: 1 });
+	const charlie = harness.scratch("charlie");
+	harness.rootBead(charlie, { priority: 3 });
+	harness.setProjects([alpha, charlie, bravo]);
+};
+
+void test("roadmap says under another project's floor line that the floor does not hold a project with a P0 Epic", () => {
+	onMac((harness) => {
+		emergencyUnderTheLine(harness);
+
+		const result = harness.run(["roadmap"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(result.stdout, [
+			"Active:",
+			"bravo  P1",
+			"--- priority floor P2: projects below this line wait ---",
+			"charlie  P3",
+			"alpha  P4  has a P0 Epic, so the floor does not hold it",
+			"",
+		].join("\n"));
+	});
+});
+
+void test("roadmap --json counts a project with an open P0 Epic as at or above the floor", () => {
+	onMac((harness) => {
+		emergencyUnderTheLine(harness);
+
+		const result = harness.run(["roadmap", "--json"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const parsed: unknown = JSON.parse(result.stdout);
+		assert.ok(isRecordList(parsed), "roadmap --json prints a list of entries");
+		assert.deepEqual(
+			parsed.map((entry) => [entry["project"], entry["at_or_above_floor"], entry["has_open_p0_epic"]]),
+			[["bravo", true, undefined], ["charlie", false, undefined], ["alpha", true, true]],
+		);
+	});
+});
+
+void test("with no floor roadmap says only that a project has a P0 Epic", () => {
+	onMac((harness) => {
+		emergencyUnderTheLine(harness);
+		harness.setProfile("PM_MODEL=chain/pm\n");
+
+		const result = harness.run(["roadmap"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(result.stdout, "Active:\nbravo  P1\ncharlie  P3\nalpha  P4  has a P0 Epic\n");
+	});
+});
+
+void test("roadmap says a project with a P0 Epic above the floor line has a P0 Epic alone", () => {
+	onMac((harness) => {
+		harness.setProfile("PRIORITY_FLOOR=P2\n");
+		const alpha = harness.scratch("alpha");
+		emergencyEpic(alpha, harness.rootBead(alpha, { priority: 3 }));
+		const bravo = harness.scratch("bravo");
+		harness.rootBead(bravo, { priority: 1 });
+		const charlie = harness.scratch("charlie");
+		harness.rootBead(charlie, { priority: 4 });
+		harness.setProjects([charlie, alpha, bravo]);
+
+		const result = harness.run(["roadmap"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(result.stdout, [
+			"Active:",
+			"bravo  P1",
+			"alpha  P3  has a P0 Epic",
+			"--- priority floor P2: projects below this line wait ---",
+			"charlie  P4",
+			"",
+		].join("\n"));
+	});
+});
+
 void test("roadmap --json carries no floor answer when there is no floor", () => {
 	onMac((harness) => {
 		harness.setProfile("PRIORITY_FLOOR=\n");

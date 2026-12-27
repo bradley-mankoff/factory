@@ -233,7 +233,7 @@ SETTINGS = [
     ),
     _entry(
         "PRIORITY_FLOOR", "Priority floor",
-        "The lowest project priority this Mac wakes and sets to work: only projects at or above the floor are woken, and `factory roadmap` draws a line at the floor. Changed with `factory floor` or through this list.",
+        "The lowest project priority this Mac wakes and sets to work: only projects at or above the floor are woken, and `factory roadmap` draws a line at the floor. A project with an open Epic at P0 counts as P0, however low its own priority stands. Changed with `factory floor` or through this list.",
         "priority", "", "Runs and checks", "at once",
         allows_none=True,
         none_means="every project is woken, at any priority",

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { factoryHome, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
 
-type Listed = { runs: Array<Record<"id" | "status" | "project" | "step" | "bead" | "pane", string>>; waiting: Array<{ bead: string }> };
+type Listed = { runs: Array<Record<"id" | "status" | "project" | "step" | "bead" | "pane", string>>; waiting: Array<{ bead: string; pane: string; workflow: string; what: string; why: string }> };
 
 const listed = (mac: Home): Listed => promised<Listed>(mac.run("factory", ["runs", "--json"]).stdout);
 
@@ -44,8 +44,15 @@ void test("starts that wait are listed best first, and one whose holder has gone
 	entry(3, "gone", 0, 2 ** 30);
 	entry(4, "started", 0, process.pid, "started");
 
-	assert.deepEqual(listed(mac).waiting.map((each) => each.bead), ["first", "later"]);
-	assert.equal(mac.run("factory", ["runs"]).stdout, "waiting 1  first\nwaiting 2  later\n");
+	// These entries are in the old program's form, with no project level: they keep the old order,
+	// ahead of every start queued since, and their why says that is because they were queued before
+	// the update — the old program never asks for a project, so no answer about it is waited for.
+	// Their other fields are unchanged (fac-as77.168.1, rework after Run d8bfecb0).
+	assert.deepEqual(listed(mac).waiting, [
+		{ bead: "first", pane: "em-app-app-1", workflow: "factory-build", what: "first", why: "It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P1." },
+		{ bead: "later", pane: "em-app-app-1", workflow: "factory-build", what: "later", why: "It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P2." },
+	]);
+	assert.equal(mac.run("factory", ["runs"]).stdout, "waiting 1  first: It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P1.\nwaiting 2  later: It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P2.\n");
 });
 
 void test("an Archon that does not answer is not a Mac where nothing builds", () => {

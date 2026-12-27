@@ -166,7 +166,7 @@ void test("the Runs page names the builds that wait for their turn, and what hol
 	assert.deepEqual(await waits("/runs/"), [["Waiting to start", "", [["factory-build · alpha-1.1", "em-alpha-alpha-1"], ["resume Run", "pm-beta"]]]]);
 	mac.run("factory", ["pause", "the Mac is needed"]);
 	assert.deepEqual(await waits("/runs/?project=alpha"), [["Waiting to start", "the Factory is paused: the Mac is needed", [["factory-build · alpha-1.1", "em-alpha-alpha-1"]]]]);
-	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 2 {2}resume Run\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
+	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 2 {2}resume Run: It was queued before the update, so it goes ahead of every start queued since\. Its Epic is P2 and the piece is P2\.\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
 });
 
 void test("the filter a Runs page was opened with is shown, and one tap takes it away", async () => {

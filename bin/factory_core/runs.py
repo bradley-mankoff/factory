@@ -14,7 +14,8 @@ A read Archon could not answer is None and never an empty list, so nothing takes
 down" for "nothing is building".
 
     factory runs          one line a Run: its state, Workflow, step, Bead and who started it,
-                          then the starts waiting for a slot, and why none may take one now
+                          then the starts waiting for a slot, why each stands where it does,
+                          and why none may take one now
     factory runs --json   {"runs": [...], "waiting": [...], "held_back": "<why>" or ""}
 """
 import json
@@ -25,6 +26,7 @@ import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 
+from factory_core.build_order import queue_key, why as build_order_why
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import listed_repos, project_name
 from factory_core.reads import archon_json, run_bounded, text_or_none
@@ -207,9 +209,9 @@ def waiting():
             continue
         if entry.get("state") == "waiting":
             entries.append(entry)
-    entries.sort(key=lambda each: (each.get("bead_priority", 2), each.get("epic_priority", 2), each.get("order", 0)))
+    entries.sort(key=queue_key)
     return [
-        {"bead": each.get("bead", ""), "pane": each.get("pane", ""), "workflow": each.get("workflow", ""), "what": each.get("description", "")}
+        {"bead": each.get("bead", ""), "pane": each.get("pane", ""), "workflow": each.get("workflow", ""), "what": each.get("description", ""), "why": build_order_why(each)}
         for each in entries
     ]
 
@@ -282,7 +284,7 @@ def runs(argv):
     for one in found:
         print(f"{one.status}  {one.project}  {one.workflow}  {one.step or '-'}  {one.bead or '-'}  {one.pane or '-'}  {one.id[:8]}")
     for place, entry in enumerate(queued, start=1):
-        print(f"waiting {place}  {entry['what']}")
+        print(f"waiting {place}  {entry['what']}: {entry['why']}")
     if why:
         print(f"nothing that waits may start now: {why}")
     if not found and not queued:
