@@ -1000,6 +1000,9 @@ exit 0`;
 		// is not the stand-in Mac's, so a stand-in Mac with no claude truly has none
 		// anywhere install looks (fac-as77.19.3).
 		FACTORY_CLAUDE_CANDIDATES: join(dir, "no-claude-here", "claude"),
+		// The stand-in by its path, so an install still running after this folder is deleted
+		// fails instead of finding the real launchctl on PATH (fac-as77.176.1).
+		FACTORY_LAUNCHCTL: join(bin, "launchctl"),
 	};
 
 	if (options.claudeInstallerFails) {env.CLAUDE_INSTALLER_FAILS = "1";}
