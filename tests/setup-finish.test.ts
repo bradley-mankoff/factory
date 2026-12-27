@@ -608,6 +608,58 @@ void test("the add-ons step records the ticks and unticks the person asks for", 
 	});
 });
 
+/** Puts one PARTS line on a Mac before setup runs. */
+const withParts = (mac: Mac, line: string): void => {
+	mkdirSync(dirname(mac.profile), { recursive: true });
+	writeFileSync(mac.profile, `${line}\n`);
+};
+
+void test("the add-ons step starts from the parts this Mac has saved, and changing a vetted package leaves them", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, "PARTS='commands login-jobs'");
+
+		const listed = setup(mac, "addons").stdout;
+		assert.match(listed, /\[x\] commands/);
+		assert.match(listed, /\[x\] login-jobs/);
+		assert.match(listed, /\[ \] archon-web/, "a part this Mac left out is not ticked");
+		assert.match(listed, /\[ \] hub/);
+
+		setupWithYes(mac, "addons");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs", "a run that changes nothing leaves PARTS as it was");
+		setupWithYes(mac, "addons", "--on", "pi-soft-delete");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs", "and so does a change to a vetted package");
+		setupWithYes(mac, "addons", "--on", "hub", "--off", "commands");
+		assert.equal(profile(mac, "PARTS"), "login-jobs hub", "a change to a part changes that part alone");
+	});
+});
+
+void test("the add-ons step keeps a name in PARTS that it does not offer", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, "PARTS='commands of-a-later-factory'");
+		setupWithYes(mac, "addons", "--on", "hub");
+		assert.equal(profile(mac, "PARTS"), "commands of-a-later-factory hub");
+	});
+});
+
+void test("the add-ons step reads a PARTS value that runs over lines, and leaves it as it was until a part changes", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, 'PARTS="commands\nlogin-jobs"\nPHONE=heeler');
+		assert.match(setupWithYes(mac, "addons"), /\[x\] login-jobs/);
+		assert.equal(profile(mac, "PARTS"), "commands\nlogin-jobs");
+		setupWithYes(mac, "addons", "--on", "hub");
+		assert.equal(readFileSync(mac.profile, "utf8"), "PARTS='commands login-jobs hub'\nPHONE=heeler\n", "the whole value is replaced, and nothing else");
+	});
+});
+
+void test("a Mac whose person unticked every part is not offered them ticked again", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		setupWithYes(mac, "addons", "--off", "commands", "--off", "login-jobs", "--off", "archon-web", "--off", "hub");
+		assert.doesNotMatch(setup(mac, "addons").stdout, /\[x\]/, "no part is ticked");
+		setupWithYes(mac, "addons", "--on", "hub");
+		assert.equal(profile(mac, "PARTS"), "hub", "one ticked later is the only one on");
+	});
+});
+
 void test("the add-ons step keeps what ADDONS already holds, and a tick adds only the pis a package's own line lacks", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const own = "git:github.com/example/pi-mine managers\ngit:github.com/bradley-mankoff/pi-soft-delete@v1 runs";

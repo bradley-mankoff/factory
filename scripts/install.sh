@@ -30,7 +30,8 @@
 # it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
 # deletes scratch left in /tmp for two days at login and every six hours; and the GM grants file
 # (`~/.local/state/factory/gm/grants`), which every install touches with no setting
-# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). Project Managers
+# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). A part
+# taken out of PARTS loses its launchd jobs at the next install. Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and run through the commands/pi script; the person's pi is left as it is
@@ -1206,6 +1207,7 @@ WRAPPER
 	# The hub page's server at login, only where the Profile names the hub part, with
 	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
 	if part_on hub; then publish_hub; fi
+	drop_unasked_jobs
 	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
 	# the Mac is on, so unlike the jobs above this one is no part to tick (fac-as77.31.4).
 	gm_job
@@ -1259,12 +1261,15 @@ serve_on_tailnet() {
 # restrictions"), but both forward a path to a local server, which is how this Mac already
 # serves its other services (fac-3mz.10).
 publish_demos() {
-	[ "${DEMOS_SERVE-}" = tailscale ] || return 0
-	# The demo job is a login job too, so it needs the login-jobs part as well as the
-	# serve key (fac-amz.5).
-	part_on login-jobs || return 0
+	demos_served || return 0
 	demos_job
 	serve_on_tailnet /demos "$demos_port" "the demo videos"
+}
+
+# Whether this Mac serves the demo videos. The demo job is a login job too, so it needs the
+# login-jobs part as well as the serve key (fac-amz.5).
+demos_served() {
+	[ "${DEMOS_SERVE-}" = tailscale ] && part_on login-jobs
 }
 
 # The local web server for the demo folder, as its own launchd job started at login.
@@ -1290,6 +1295,63 @@ PLIST
 	login_job factory.demos "$new"
 }
 
+# The file launchd loaded the job labelled $1 from, or a failure when it has no such job.
+# launchd keeps one list of jobs for the account, whatever home an install writes to, so
+# only this path tells this home's job from another's. The job's own lines start with one
+# tab, and those of its parts with more.
+job_loaded_from() {
+	job_state=$(launchctl print "gui/$(id -u)/$1" 2>/dev/null) || return 1
+	printf '%s\n' "$job_state" | sed -n "s/^$(printf '\t')path = //p"
+}
+
+# Whether $2, a file job_loaded_from named, is this home's own file for the job labelled $1.
+# The folders are compared too, because a link can give one folder two spellings.
+own_job_file() {
+	[ "$2" = "$HOME/Library/LaunchAgents/$1.plist" ] && return 0
+	[ "${2##*/}" = "$1.plist" ] && [ "${2%/*}" -ef "$HOME/Library/LaunchAgents" ]
+}
+
+# Stops one job and waits for it to go: bootout returns before the job is gone, and
+# bootstrapping too early fails with 5.
+stop_job() {
+	launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+		launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1 || break
+		sleep 0.1
+	done
+}
+
+# Takes away the login jobs no setting asks for any more (fac-as77.30.6): those this home
+# loaded are stopped, and their files go. A job another home loaded runs on, because an
+# install into a second home once stopped this Mac's real ones (fac-as77.176). A loaded
+# factory.herdr runs on too, for the reason login_job gives. factory.gm and
+# factory.tmp-sweep belong to no part, so they are never named here.
+drop_unasked_jobs() {
+	unasked=
+	part_on login-jobs || unasked="factory.herdr factory.bdui factory.models factory.watchdog"
+	demos_served || unasked="$unasked factory.demos"
+	part_on archon-web || unasked="$unasked factory.archon-web"
+	part_on hub || unasked="$unasked factory.hub"
+	dropped=
+	for label in $unasked; do
+		plist=$HOME/Library/LaunchAgents/$label.plist
+		loaded=
+		if from=$(job_loaded_from "$label"); then loaded=1; fi
+		if [ -n "$loaded" ] && [ "$label" != factory.herdr ] && own_job_file "$label" "$from"; then
+			stop_job "$label"
+		elif [ ! -f "$plist" ]; then
+			continue
+		fi
+		rm -f "$plist"
+		if [ -n "$loaded" ] && [ "$label" = factory.herdr ]; then
+			echo "note: factory.herdr no longer starts at login, but herdr is running, so it was left running; the change counts from the next login" >&2
+		else
+			dropped="$dropped $label"
+		fi
+	done
+	[ -z "$dropped" ] || echo "removed the login jobs no setting asks for any more:$dropped"
+}
+
 # One launchd job at login, $1 the job's label and $2 the plist body. The file is written
 # only when its text changes and the job loaded only when this Mac has not loaded it, so a
 # second install changes nothing and leaves a running job alone rather than starting it
@@ -1297,25 +1359,29 @@ PLIST
 # close every pane, the one this install runs in included, so where it is loaded install
 # writes the new file, leaves the job alone, and says the change counts from the next
 # login or herdr restart (fac-as77.139.16). A herdr job that is not loaded is loaded as
-# any other job is.
+# any other job is. A job of the same name that launchd loaded from another home's folder
+# is never replaced: this home's file is written, and install says where the other is from.
 login_job() {
 	plist=$HOME/Library/LaunchAgents/$1.plist
 	new=$2
 	# A blank Mac has no LaunchAgents folder, so the first write would fail with
 	# "No such file or directory" and stop the guided setup's second install (fac-y6zb.10).
 	mkdir -p "$(dirname "$plist")"
+	changed=
 	if [ ! -f "$plist" ] || [ "$(cat "$plist")" != "$new" ]; then
 		printf '%s\n' "$new" > "$plist"
+		changed=1
+	fi
+	if from=$(job_loaded_from "$1") && ! own_job_file "$1" "$from"; then
+		echo "note: a $1 job is already loaded from $from, so it was left as it is; this install's own counts from the next login" >&2
+		return 0
+	fi
+	if [ -n "$changed" ]; then
 		if [ "$1" = "factory.herdr" ] && launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1; then
 			echo "note: the factory.herdr job changed, but herdr is running, so it was left running; the change counts from the next login or herdr restart" >&2
 			return 0
 		fi
-		launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
-		# bootout returns before the job is gone; bootstrapping too early fails with 5.
-		for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-			launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1 || break
-			sleep 0.1
-		done
+		stop_job "$1"
 	fi
 	launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$plist"
 }

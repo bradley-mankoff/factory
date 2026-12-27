@@ -839,7 +839,10 @@ esac`,
 
 	// launchd, as far as install can tell: a job it bootstraps is loaded until it is
 	// booted out, so a second install leaves a loaded job alone instead of starting it
-	// again. The log is what install asked; the state file is what the Mac has loaded.
+	// again. The log is what install asked; the state file is what the Mac has loaded, one
+	// job a line: a label alone was loaded from this home's Library/LaunchAgents, and a
+	// label, a tab and a path from that file. print answers with the path line real
+	// launchd gives, which is one tab, then path = <file>.
 	stub(
 		join(bin, "launchctl"),
 		`printf '%s\\n' "$*" >> "$LAUNCHCTL_LOG"
@@ -848,18 +851,21 @@ touch "$loaded"
 case "$1" in
 print)
 	label=$(printf '%s' "$2" | sed 's|.*/||')
-	grep -qxF "$label" "$loaded"
+	awk -F '\\t' -v label="$label" -v own="$HOME/Library/LaunchAgents/$label.plist" -v target="$2" '
+		$1 == label { printf "%s = {\\n\\tactive count = 1\\n\\tpath = %s\\n\\tstate = running\\n}\\n", target, ($2 == "" ? own : $2); found = 1; exit }
+		END { exit !found }
+	' "$loaded"
 	exit
 	;;
 bootstrap)
 	label=$(basename "$3" .plist)
-	grep -qxF "$label" "$loaded" && exit 0
+	cut -f 1 "$loaded" | grep -qxF "$label" && exit 0
 	printf '%s\\n' "$label" >> "$loaded"
 	exit
 	;;
 bootout)
 	label=$(printf '%s' "$2" | sed 's|.*/||')
-	grep -vxF "$label" "$loaded" > "$loaded.new" || true
+	awk -F '\\t' -v label="$label" '$1 != label' "$loaded" > "$loaded.new"
 	mv "$loaded.new" "$loaded"
 	;;
 esac

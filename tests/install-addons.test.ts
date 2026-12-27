@@ -253,7 +253,7 @@ void test("without hub, install writes neither the hub job nor its tailnet forwa
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(existsSync(hubJobPath(mac)), false, "no hub login job is written");
-		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.hub/, "no hub job is loaded");
+		assert.doesNotMatch(logOf(mac.logs.launchctl), /(bootout|bootstrap) .*factory\.hub/, "no hub job is loaded");
 		assert.match(logOf(mac.logs.tailscale), /--set-path \/demos/, "the demo folder is still published as before");
 		assert.doesNotMatch(logOf(mac.logs.tailscale), /--set-path \/hub/, "the hub page is forwarded nowhere");
 	} finally {

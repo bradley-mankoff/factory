@@ -339,7 +339,7 @@ void test("without DEMOS_SERVE install starts no demo job and publishes nothing"
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(existsSync(join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")), false, "no demo job is written");
-		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.demos/, "no demo job is loaded");
+		assert.doesNotMatch(logOf(mac.logs.launchctl), /(bootout|bootstrap) .*factory\.demos/, "no demo job is loaded");
 		assert.equal(logOf(mac.logs.tailscale), "", "tailscale is never called");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

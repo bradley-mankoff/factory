@@ -142,7 +142,7 @@ void test("with archon-web unnamed, install writes no archon-web job", () => {
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(existsSync(jobPath(mac)), false, "no archon-web login job is written");
-		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.archon-web/, "no archon-web job is loaded");
+		assert.doesNotMatch(logOf(mac.logs.launchctl), /(bootout|bootstrap) .*factory\.archon-web/, "no archon-web job is loaded");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

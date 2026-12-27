@@ -162,8 +162,9 @@ Show the two lists by running:
 ~/.local/share/factory/release/scripts/setup addons
 ```
 
-The first list is the Factory's own add-ons, all ticked: the commands, login jobs,
-Archon's web page and the hub page install.sh writes outside the Factory's folders.
+The first list is the Factory's own add-ons: the commands, login jobs, Archon's web page
+and the hub page install.sh writes outside the Factory's folders. They are all ticked on a
+Mac that has not chosen yet; after that the list shows what this Mac has saved.
 The second is two vetted packages, all unticked: pi-herdr-ding, which the Managers would
 load, and pi-soft-delete, which the Managers and the Runs would. Ask which ones to change,
 then run:
@@ -175,7 +176,8 @@ then run:
 with `--on <name>` and `--off <name>` for each change they asked for.
 
 The first list is saved in the Profile as PARTS, and a ticked package goes into ADDONS.
-Both take effect the next time install runs, so run the installed install again now:
+Both take effect the next time install runs, which also stops the login jobs of an add-on
+that is now off, so run the installed install again now:
 
 ```bash
 ~/.local/share/factory/release/scripts/install.sh
