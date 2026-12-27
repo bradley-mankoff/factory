@@ -4,9 +4,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { putProgram } from "./fixtures/copy-template.ts";
 import { recordManager } from "./fixtures/factory-home.ts";
-import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
-import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
+import { installedMac, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
+import { once } from "./fixtures/once.ts";
 import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -77,7 +79,7 @@ function makeHarness(options: { gmModel?: string | null; omitFolderLines?: boole
   }
 
   const pi = path.join(bin, "pi");
-  fs.writeFileSync(
+  putProgram(
     pi,
     `#!/bin/sh
 {
@@ -100,7 +102,7 @@ exit 0
 `,
   );
   const herdr = path.join(bin, "herdr");
-  fs.writeFileSync(
+  putProgram(
     herdr,
     `#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
@@ -113,8 +115,6 @@ esac
 exit 0
 `,
   );
-  fs.chmodSync(pi, 0o755);
-  fs.chmodSync(herdr, 0o755);
 
   const baseEnv: NodeJS.ProcessEnv = { ...process.env };
 
@@ -126,10 +126,8 @@ exit 0
 
   delete baseEnv.FACTORY_CHECK;
   delete baseEnv.FACTORY_NOTICES_FILE;
-  // The calling shell's live Archon home and Manager launch identity are a
-  // Manager's launch settings, not this test's: the child carries the scratch
-  // Archon home below and no inherited Epic (fac-as77.41.1).
-  stripManagerLaunchEnv(baseEnv);
+  // The calling shell's live Archon home is a Manager launch setting, not this
+  // test's: the child carries the scratch Archon home below (fac-as77.41.1).
   delete baseEnv.ARCHON_HOME;
   delete baseEnv.PM_MODEL;
   delete baseEnv.GM_MODEL;
@@ -619,7 +617,7 @@ void test("gm restarts in its own pane as today when the name is on its own pane
  * usable for a few polls. The test reads the calls at the herdr seam and nothing else. */
 function herdrWithServerState(bin: string, state: string): void {
   fs.mkdirSync(state, { recursive: true });
-  fs.writeFileSync(
+  putProgram(
     path.join(bin, "herdr"),
     `#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
@@ -645,7 +643,6 @@ esac
 exit 0
 `,
   );
-  fs.chmodSync(path.join(bin, "herdr"), 0o755);
 }
 
 void test("at login the GM helper opens the GM's pane in the projects folder when no GM runs", () => {
@@ -764,11 +761,9 @@ function isJob(value: unknown): value is {
 }
 
 void test("install writes the GM login job on a neutral Profile, with no setting naming it", () => {
-  const mac = makeMac();
+  const mac = installedMac();
 
   try {
-    const result = mac.install();
-    assert.equal(result.status, 0, result.stderr || result.stdout);
     const jobPath = path.join(mac.home, "Library", "LaunchAgents", "factory.gm.plist");
     const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", jobPath], { encoding: "utf8" }));
     assert.ok(isJob(parsed), "plutil read the GM login job");
@@ -793,12 +788,9 @@ void test("install writes the GM login job on a neutral Profile, with no setting
 });
 
 void test("on a neutral Profile the job's installed gm-login starts the GM when no herdr server runs", () => {
-  const mac = makeMac();
+  const mac = installedMac();
 
   try {
-    const result = mac.install();
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-
     // A neutral Profile names no login-jobs add-on, so no factory.herdr job starts the
     // herdr server at login there. The plist alone would pass while the GM never starts:
     // run the installed gm-login the job runs, against a herdr stand-in whose server is
@@ -841,7 +833,7 @@ const addonsProfile = (addons: string): string =>
  * leaves the PATH whole; a shim holding only node keeps the stand-ins' `env node` shebang
  * working when node's own folder was the one holding gm.
  */
-function pathWithNoGm(mac: ReturnType<typeof makeMac>): void {
+function pathWithNoGm(mac: Mac): void {
   const shim = path.join(path.dirname(mac.home), "node-shim");
   fs.mkdirSync(shim, { recursive: true });
   const nodeShim = path.join(shim, "node");
@@ -886,149 +878,105 @@ function assertGmDisclosure(
   );
 }
 
-void test("install links gm beside pm when the commands add-on is on and no other gm is on PATH, and neither when it is off", () => {
-  // With the add-on on, both links resolve into the installed Factory.
-  {
-    const mac = makeMac({ profile: addonsProfile("commands") });
-    pathWithNoGm(mac);
+const grantsIn = (home: string): string => path.join(home, ".local", "state", "factory", "gm", "grants");
 
-    try {
-      const result = mac.install();
-      assert.equal(result.status, 0, result.stderr || result.stdout);
-      const factory = path.join(mac.home, ".local", "share", "factory");
-
-      for (const name of ["pm", "gm"]) {
-        const link = path.join(mac.home, ".local", "bin", name);
-        assert.ok(fs.lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
-        assert.equal(
-          fs.realpathSync(link),
-          fs.realpathSync(path.join(factory, "project-manager", name)),
-          `~/.local/bin/${name} resolves to the Factory's own file`,
-        );
-      }
-
-      assert.ok(fs.existsSync(path.join(factory, "project-manager", "gm.md")), "the GM's instructions are installed");
-    } finally {
-      fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
-    }
-  }
-
-  // With a neutral Profile, neither link is made.
-  {
-    const mac = makeMac();
-
-    try {
-      const result = mac.install();
-      assert.equal(result.status, 0, result.stderr || result.stdout);
-      assert.equal(fs.existsSync(path.join(mac.home, ".local", "bin")), false, "no command folder is made on PATH");
-    } finally {
-      fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
-    }
-  }
-});
-
-void test("install replaces a gm link an earlier install made for the GM", () => {
-  const mac = makeMac({ profile: addonsProfile("commands") });
-  pathWithNoGm(mac);
-  const factory = path.join(mac.home, ".local", "share", "factory");
-  const gmLink = path.join(mac.home, ".local", "bin", "gm");
-  fs.mkdirSync(path.dirname(gmLink), { recursive: true });
-  fs.symlinkSync(path.join(factory, "project-manager", "gm"), gmLink);
-
-  try {
-    const result = mac.install();
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(
-      fs.realpathSync(gmLink),
-      fs.realpathSync(path.join(factory, "project-manager", "gm")),
-      "the earlier GM link is replaced as usual, resolving to the GM launcher",
-    );
-  } finally {
-    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
-  }
-});
-
-void test("with another gm on PATH install links nothing at ~/.local/bin/gm and prints one line naming it and the full path to the GM", () => {
-  const mac = makeMac({ profile: addonsProfile("commands") });
-  const factory = path.join(mac.home, ".local", "share", "factory");
-  const stubBin = (mac.env.PATH ?? "").split(":")[0];
-  const otherGm = path.join(stubBin, "gm");
-  fs.writeFileSync(otherGm, "#!/bin/sh\nexit 0\n");
-  fs.chmodSync(otherGm, 0o755);
-
-  try {
-    const result = mac.install();
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(
-      fs.existsSync(path.join(mac.home, ".local", "bin", "gm")),
-      false,
-      "nothing is linked at ~/.local/bin/gm over the other gm",
-    );
-    assertGmDisclosure(result, otherGm, factory);
-  } finally {
-    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
-  }
-});
-
-void test("with a file already at ~/.local/bin/gm install leaves it and prints one line naming it and the full path to the GM", () => {
-  const mac = makeMac({ profile: addonsProfile("commands") });
-  pathWithNoGm(mac);
-  const factory = path.join(mac.home, ".local", "share", "factory");
-  const gmLink = path.join(mac.home, ".local", "bin", "gm");
-  fs.mkdirSync(path.dirname(gmLink), { recursive: true });
-  fs.writeFileSync(gmLink, "mine\n");
-
-  try {
-    const result = mac.install();
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(fs.readFileSync(gmLink, "utf8"), "mine\n", "the person's own file at ~/.local/bin/gm is left alone");
-    assertGmDisclosure(result, gmLink, factory);
-  } finally {
-    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
-  }
-});
-
-void test("an install over an earlier release takes away the command links and files that release no longer has", () => {
+/** A Mac without another gm, installed with the commands on PATH over an earlier release: that release left
+ * commands and a page this one no longer has, and the person a link and grants of his own. */
+const commandsInstall = once(() => {
   const mac = makeMac({ profile: addonsProfile("commands") });
   pathWithNoGm(mac);
   const factory = path.join(mac.home, ".local", "share", "factory");
   const bin = path.join(mac.home, ".local", "bin");
-  const dropped = [["foreman", path.join(factory, "project-manager", "foreman")], ["activity", path.join(factory, "bin", "activity")]];
   fs.mkdirSync(bin, { recursive: true });
 
-  for (const [name, program] of dropped) {
+  for (const [name, program] of [["foreman", path.join(factory, "project-manager", "foreman")], ["activity", path.join(factory, "bin", "activity")]]) {
     fs.mkdirSync(path.dirname(program), { recursive: true });
     fs.writeFileSync(program, "#!/bin/sh\n");
     fs.symlinkSync(program, path.join(bin, name));
   }
 
   fs.writeFileSync(path.join(factory, "map.html"), "the map page of an earlier release");
+  fs.symlinkSync("/elsewhere/their-own-command", path.join(bin, "their-own"));
+  fs.mkdirSync(path.dirname(grantsIn(mac.home)), { recursive: true });
+  fs.writeFileSync(grantsIn(mac.home), "spec approval\n");
 
-  try {
-    const result = mac.install();
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.deepEqual(dropped.filter(([name]) => fs.lstatSync(path.join(bin, name), { throwIfNoEntry: false })), []);
-    assert.equal(fs.existsSync(path.join(factory, "map.html")), false);
-  } finally {
-    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
-  }
+  const result = mac.install();
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+
+  return { mac, factory, bin };
 });
 
-void test("install leaves a person's own ~/.local/bin/foreman link alone", () => {
+/** Runs the step of install.sh that links gm, alone. */
+const linkGmStep = (mac: Mac): { stdout: string; stderr: string } => {
+  const result = mac.step("link_gm");
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+
+  return result;
+};
+
+void test("install links gm beside pm when the commands add-on is on and no other gm is on PATH, and neither when it is off", () => {
+  const { factory, bin } = commandsInstall();
+
+  for (const name of ["pm", "gm"]) {
+    const link = path.join(bin, name);
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
+    assert.equal(
+      fs.realpathSync(link),
+      fs.realpathSync(path.join(factory, "project-manager", name)),
+      `~/.local/bin/${name} resolves to the Factory's own file`,
+    );
+  }
+
+  assert.ok(fs.existsSync(path.join(factory, "project-manager", "gm.md")), "the GM's instructions are installed");
+  assert.equal(fs.existsSync(path.join(installedMac().home, ".local", "bin")), false, "with a neutral Profile no command folder is made on PATH");
+});
+
+void test("install replaces a gm link an earlier install made for the GM", () => {
+  const { mac, factory, bin } = commandsInstall();
+  linkGmStep(mac);
+
+  assert.equal(
+    fs.realpathSync(path.join(bin, "gm")),
+    fs.realpathSync(path.join(factory, "project-manager", "gm")),
+    "the earlier GM link is replaced as usual, resolving to the GM launcher",
+  );
+});
+
+void test("with another gm on PATH install links nothing at ~/.local/bin/gm and prints one line naming it and the full path to the GM", () => {
+  const mac = makeMac({ profile: addonsProfile("commands") });
+  const factory = path.join(mac.home, ".local", "share", "factory");
+  const otherGm = path.join((mac.env.PATH ?? "").split(":")[0], "gm");
+  fs.writeFileSync(otherGm, "#!/bin/sh\nexit 0\n");
+  fs.chmodSync(otherGm, 0o755);
+
+  const result = linkGmStep(mac);
+
+  assert.equal(fs.existsSync(path.join(mac.home, ".local", "bin", "gm")), false, "nothing is linked at ~/.local/bin/gm over the other gm");
+  assertGmDisclosure(result, otherGm, factory);
+});
+
+void test("with a file already at ~/.local/bin/gm install leaves it and prints one line naming it and the full path to the GM", () => {
   const mac = makeMac({ profile: addonsProfile("commands") });
   pathWithNoGm(mac);
-  const oldLink = path.join(mac.home, ".local", "bin", "foreman");
-  fs.mkdirSync(path.dirname(oldLink), { recursive: true });
-  fs.symlinkSync("/elsewhere/their-own-command", oldLink);
+  const gmLink = path.join(mac.home, ".local", "bin", "gm");
+  fs.mkdirSync(path.dirname(gmLink), { recursive: true });
+  fs.writeFileSync(gmLink, "mine\n");
 
-  try {
-    const result = mac.install();
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.ok(fs.lstatSync(oldLink).isSymbolicLink(), "a link not into the Factory is left alone");
-    assert.equal(fs.readlinkSync(oldLink), "/elsewhere/their-own-command");
-  } finally {
-    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
-  }
+  const result = linkGmStep(mac);
+
+  assert.equal(fs.readFileSync(gmLink, "utf8"), "mine\n", "the person's own file at ~/.local/bin/gm is left alone");
+  assertGmDisclosure(result, gmLink, path.join(mac.home, ".local", "share", "factory"));
+});
+
+void test("an install over an earlier release takes away the command links and files that release no longer has", () => {
+  const { factory, bin } = commandsInstall();
+
+  assert.deepEqual(["foreman", "activity"].filter((name) => fs.lstatSync(path.join(bin, name), { throwIfNoEntry: false })), []);
+  assert.equal(fs.existsSync(path.join(factory, "map.html")), false);
+});
+
+void test("install leaves a person's own link in ~/.local/bin alone", () => {
+  assert.equal(fs.readlinkSync(path.join(commandsInstall().bin, "their-own")), "/elsewhere/their-own-command", "a link not into the Factory is left alone");
 });
 
 void test("starting the GM makes its grants list stand empty when missing and leaves a granted list as it was", () => {
@@ -1048,31 +996,10 @@ void test("starting the GM makes its grants list stand empty when missing and le
   assert.equal(fs.readFileSync(grants, "utf8"), "spec approval\n", "a list the person granted stands as it was");
 });
 
-const grantsIn = (home: string): string => path.join(home, ".local", "state", "factory", "gm", "grants");
-
 void test("install makes a new Mac's GM grants list empty and leaves a granted list as it was", () => {
   // A new install grants the GM nothing: install makes the grants file empty, and
-  // a later install over a Mac whose person already granted a kind leaves that
+  // an install over a Mac whose person already granted a kind leaves that
   // line standing (fac-as77.31.7).
-  const fresh = makeMac();
-
-  try {
-    const result = fresh.install();
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(fs.readFileSync(grantsIn(fresh.home), "utf8"), "", "a new install's grants list is empty");
-  } finally {
-    fs.rmSync(path.dirname(fresh.home), { recursive: true, force: true });
-  }
-
-  const granted = makeMac();
-
-  try {
-    fs.mkdirSync(path.dirname(grantsIn(granted.home)), { recursive: true });
-    fs.writeFileSync(grantsIn(granted.home), "spec approval\n");
-    const result = granted.install();
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(fs.readFileSync(grantsIn(granted.home), "utf8"), "spec approval\n", "install never overwrites a granted list");
-  } finally {
-    fs.rmSync(path.dirname(granted.home), { recursive: true, force: true });
-  }
+  assert.equal(fs.readFileSync(grantsIn(installedMac().home), "utf8"), "", "a new install's grants list is empty");
+  assert.equal(fs.readFileSync(grantsIn(commandsInstall().mac.home), "utf8"), "spec approval\n", "install never overwrites a granted list");
 });

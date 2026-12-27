@@ -9,19 +9,20 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { once } from "./fixtures/once.ts";
 
 /** squashProfile names both outside add-ons; this names only the ones the test lists. */
 const addonsProfile = (addons: string): string => squashProfile.replace(/^FACTORY_ADDONS=.*$/m, `FACTORY_ADDONS="${addons}"`);
 
 void test("on a Mac with no LaunchAgents folder install writes its login jobs and exits 0", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	rmSync(join(mac.home, "Library", "LaunchAgents"), { recursive: true, force: true });
 	assert.equal(existsSync(join(mac.home, "Library", "LaunchAgents")), false);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("herdr_job; board_job");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.ok(existsSync(join(mac.home, "Library", "LaunchAgents", "factory.herdr.plist")), "the herdr login job is written");
 		assert.ok(existsSync(join(mac.home, "Library", "LaunchAgents", "factory.bdui.plist")), "the board login job is written");
@@ -30,62 +31,47 @@ void test("on a Mac with no LaunchAgents folder install writes its login jobs an
 	}
 });
 
-void test("with commands ticked and ~/.local/bin off PATH install adds one marked line to ~/.zprofile", () => {
+/** A Mac installed with the commands on PATH, and what the install printed. */
+const commandsInstall = once(() => {
 	const mac = makeMac({ profile: addonsProfile("commands") });
+	const result = mac.install();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
 
-	try {
-		// The stand-in Mac's PATH holds its own bin and Homebrew's, never the person's
-		// ~/.local/bin, the way a blank Mac's terminal PATH reads.
-		assert.equal((mac.env.PATH ?? "").split(":").includes(join(mac.home, ".local", "bin")), false);
+	return { mac, output: `${result.stdout}\n${result.stderr}` };
+});
 
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+void test("with commands ticked and ~/.local/bin off PATH install adds one marked line to ~/.zprofile", () => {
+	const { mac } = commandsInstall();
 
-		const zprofile = join(mac.home, ".zprofile");
-		assert.ok(existsSync(zprofile), "~/.zprofile is written");
-		const text = readFileSync(zprofile, "utf8");
-		const marked = text.split("\n").filter((line) => line.includes(".local/bin") && line.includes("factory"));
-		assert.equal(marked.length, 1, `one marked line puts ~/.local/bin on PATH: ${JSON.stringify(text)}`);
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
+	// The stand-in Mac's PATH holds its own bin and Homebrew's, never the person's
+	// ~/.local/bin, the way a blank Mac's terminal PATH reads.
+	assert.equal((mac.env.PATH ?? "").split(":").includes(join(mac.home, ".local", "bin")), false);
+
+	const zprofile = join(mac.home, ".zprofile");
+	assert.ok(existsSync(zprofile), "~/.zprofile is written");
+	const text = readFileSync(zprofile, "utf8");
+	const marked = text.split("\n").filter((line) => line.includes(".local/bin") && line.includes("factory"));
+	assert.equal(marked.length, 1, `one marked line puts ~/.local/bin on PATH: ${JSON.stringify(text)}`);
 });
 
 void test("a second install adds no second marked line", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const { mac } = commandsInstall();
 
-	try {
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
+	const zprofile = join(mac.home, ".zprofile");
+	const afterFirst = readFileSync(zprofile, "utf8");
 
-		const zprofile = join(mac.home, ".zprofile");
-		const once = readFileSync(zprofile, "utf8");
+	const second = mac.step("ensure_commands_on_login_path");
+	assert.equal(second.status, 0, second.stderr || second.stdout);
 
-		const second = mac.install();
-		assert.equal(second.status, 0, second.stderr || second.stdout);
-
-		assert.equal(readFileSync(zprofile, "utf8"), once, "a second install leaves ~/.zprofile as it was");
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
+	assert.equal(readFileSync(zprofile, "utf8"), afterFirst, "a second install leaves ~/.zprofile as it was");
 });
 
 void test("install's closing lines say to open a new terminal to use pm, factory and gm", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const tail = commandsInstall().output.split("\n").slice(-15).join("\n");
+	assert.match(tail, /open a new terminal/i, "the closing lines say to open a new terminal");
 
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		const output = `${result.stdout}\n${result.stderr}`;
-		const tail = output.split("\n").slice(-15).join("\n");
-		assert.match(tail, /open a new terminal/i, "the closing lines say to open a new terminal");
-
-		for (const name of ["pm", "factory", "gm"]) {
-			assert.ok(tail.includes(name), `the closing lines name ${name}`);
-		}
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+	for (const name of ["pm", "factory", "gm"]) {
+		assert.ok(tail.includes(name), `the closing lines name ${name}`);
 	}
 });
 
@@ -98,7 +84,7 @@ void test("with ~/.local/bin already on PATH ~/.zprofile is left byte for byte u
 	try {
 		const before = existsSync(zprofile) ? readFileSync(zprofile) : null;
 
-		const result = mac.install();
+		const result = mac.step("ensure_commands_on_login_path");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const after = existsSync(zprofile) ? readFileSync(zprofile) : null;
@@ -116,7 +102,7 @@ void test("with the commands add-on unticked ~/.zprofile is left byte for byte u
 	try {
 		const before = existsSync(zprofile) ? readFileSync(zprofile) : null;
 
-		const result = mac.install();
+		const result = mac.step("ensure_commands_on_login_path");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const after = existsSync(zprofile) ? readFileSync(zprofile) : null;

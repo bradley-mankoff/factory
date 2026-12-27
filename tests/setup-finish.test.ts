@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, repoRoot, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, preparedMac, profileValue, repoRoot, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The Chains a test writes, with models and levels that are not any Mac's shipped example's. */
@@ -67,13 +67,12 @@ const setupWithYes = (mac: Mac, step: string, ...rest: Array<string>): string =>
 	return result.stdout;
 };
 
-/** A fresh Mac after the Factory's core is installed, as the guided run leaves it before its choices. */
-const installFactory = (mac: Mac): void => {
-	setupWithYes(mac, "factory");
-};
-
 /** The Profile's value for a key, read the way the scripts read it. */
 const profile = (mac: Mac, key: string): string => profileValue(mac.home, mac.profile, key);
+
+/** A Mac after the guided run's factory step, as setup leaves it before the person's choices:
+ * a copy of the one template this file built with that step. */
+const setupMac = (): Mac => preparedMac("factory-step", (template) => {setupWithYes(template, "factory");}, () => makeMac({ bare: true }));
 
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
 const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
@@ -101,39 +100,42 @@ const makeChainsConfigStandin = (mac: Mac, initial: ChainsConfigState): ChainsCo
 	const calls = join(mac.home, "pi-chains-config-calls.log");
 	writeFileSync(statePath, JSON.stringify(initial));
 
-	const body = [
-		`const fs = require("node:fs");`,
-		`const statePath = ${JSON.stringify(statePath)};`,
-		`const logPath = ${JSON.stringify(log)};`,
-		`const callsPath = ${JSON.stringify(calls)};`,
-		`fs.appendFileSync(callsPath, process.argv.slice(2).join(" ") + " PI_CHAINS_FILE=" + (process.env.PI_CHAINS_FILE || "") + "\\n");`,
-		`const choices = ${JSON.stringify(offeredModels)};`,
-		`const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];`,
-		`const state = JSON.parse(fs.readFileSync(statePath, "utf8"));`,
-		`const doc = (s) => {`,
-		`  const fields = [{ id: "roles", name: "Roles", kind: "entries", group: "Chains", entryFields: [{ id: "name", name: "Name", kind: "text" }], value: s.roles.map((name) => ({ name })) }];`,
-		`  for (const role of s.roles) {`,
-		`    fields.push({ id: "chain." + role, name: role, kind: "entries", group: "Chains", entryFields: [`,
-		`      { id: "model", name: "Model", kind: "choice", choices: choices.map((id) => ({ id, text: id })) },`,
-		`      { id: "thinking", name: "Thinking", kind: "choice", choices: levels.map((id) => ({ id, text: id })) },`,
-		`      { id: "seats", name: "Seats", kind: "choices", choices: [] },`,
-		`      { id: "fast", name: "Fast", kind: "toggle" }], value: s.chains[role] || [] });`,
-		`  }`,
-		`  return { schema: "bar-config/1", source: "pi-chains", title: "Chains", fields };`,
-		`};`,
-		`const command = process.argv.slice(2).find((a) => a === "get" || a === "set");`,
-		`if (command === "set") {`,
-		`  const input = fs.readFileSync(0, "utf8");`,
-		`  fs.appendFileSync(logPath, input + "\\n---\\n");`,
-		`  const values = JSON.parse(input).values || {};`,
-		`  if (Array.isArray(values.roles)) { state.roles = values.roles.map((r) => r.name); for (const role of state.roles) { if (!state.chains[role]) state.chains[role] = []; } }`,
-		`  for (const key of Object.keys(values)) { if (key.startsWith("chain.")) state.chains[key.slice(6)] = values[key]; }`,
-		`  fs.writeFileSync(statePath, JSON.stringify(state));`,
-		`}`,
-		`process.stdout.write(JSON.stringify(doc(state), null, 2) + "\\n");`,
-	].join("\n");
+	const body = `import json, os, sys
 
-	stub(program, body, "/usr/bin/env node");
+state_path = ${JSON.stringify(statePath)}
+with open(${JSON.stringify(calls)}, "a") as calls:
+    calls.write(" ".join(sys.argv[1:]) + " PI_CHAINS_FILE=" + os.environ.get("PI_CHAINS_FILE", "") + "\\n")
+state = json.load(open(state_path))
+roles, chains = state["roles"], state["chains"]
+if next((each for each in sys.argv[1:] if each in ("get", "set")), "") == "set":
+    given = sys.stdin.read()
+    with open(${JSON.stringify(log)}, "a") as log:
+        log.write(given + "\\n---\\n")
+    values = json.loads(given).get("values", {})
+    if isinstance(values.get("roles"), list):
+        roles = [role["name"] for role in values["roles"]]
+        for role in roles:
+            chains.setdefault(role, [])
+    chains.update({key[6:]: value for key, value in values.items() if key.startswith("chain.")})
+    with open(state_path, "w") as kept:
+        json.dump({"roles": roles, "chains": chains}, kept)
+
+
+def choices(names):
+    return [{"id": name, "text": name} for name in names]
+
+
+entry_fields = [
+    {"id": "model", "name": "Model", "kind": "choice", "choices": choices(${JSON.stringify(offeredModels)})},
+    {"id": "thinking", "name": "Thinking", "kind": "choice", "choices": choices(["off", "minimal", "low", "medium", "high", "xhigh", "max"])},
+    {"id": "seats", "name": "Seats", "kind": "choices", "choices": []},
+    {"id": "fast", "name": "Fast", "kind": "toggle"},
+]
+fields = [{"id": "roles", "name": "Roles", "kind": "entries", "group": "Chains", "entryFields": [{"id": "name", "name": "Name", "kind": "text"}], "value": [{"name": role} for role in roles]}]
+fields += [{"id": "chain." + role, "name": role, "kind": "entries", "group": "Chains", "entryFields": entry_fields, "value": chains.get(role, [])} for role in roles]
+print(json.dumps({"schema": "bar-config/1", "source": "pi-chains", "title": "Chains", "fields": fields}, indent=2, ensure_ascii=False))`;
+
+	stub(program, body, "/usr/bin/env -S python3 -E -S");
 
 	// The installed model catalog refresh, where install puts it on a Mac whose Factory is
 	// installed: the stand-in only records that the walk ran it after writing the Chains file.
@@ -473,15 +475,13 @@ void test("the models step says Claude is used only on a Mac installed with --cl
 });
 
 void test("a fresh setup's install ships no models, so the Chains file it leaves is blank", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "the Chains file a fresh Mac gets has no roles");
 	});
 });
 
 void test("a sign-in made after the Factory installed reaches its Managers and Runs", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		signIn(mac);
 		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
 		runModelsAsking(mac, standin, Array(factoryRoles.length).fill("1 high").join("\n") + "\n");
@@ -497,8 +497,7 @@ void test("a sign-in made after the Factory installed reaches its Managers and R
 });
 
 void test("a sign-in made inside the Factory's own pi reaches its Runs", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const factory = join(mac.home, ".local", "share", "factory");
 		const pmAuth = join(factory, "pm-agent", "auth.json");
 		mkdirSync(dirname(pmAuth), { recursive: true });
@@ -610,8 +609,7 @@ void test("the add-ons step records the ticks and unticks the person asks for", 
 });
 
 void test("a fresh setup's install ships a Profile with no phone, so none is inherited from the example", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile the install shipped says no phone");
 		assert.ok(
 			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("OUTER_LAYER=")),
@@ -625,8 +623,7 @@ void test("a fresh setup's install ships a Profile with no phone, so none is inh
 });
 
 void test("the phone step after a fresh setup leaves the phone off by default and names the command for later", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const printed = setupWithYes(mac, "phone");
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile says no phone");
 		assert.ok(
@@ -639,8 +636,7 @@ void test("the phone step after a fresh setup leaves the phone off by default an
 });
 
 void test("the phone step without a yes offers Heeler with its reason and changes nothing", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const result = setup(mac, "phone");
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
 		assert.match(result.stdout, /Heeler shows each Project Manager on your phone/, "Heeler is offered with its reason");
@@ -701,8 +697,7 @@ void test("the phone step prints the Heeler guide for Heeler", () => {
 });
 
 void test("the phone step refuses --telegram with the usage line", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const result = setup(mac, "phone", "--yes", "--telegram");
 		assert.notEqual(result.status, 0, "Telegram is gone, so the step refuses it");
 		assert.match(result.stderr, /scripts\/setup phone --yes \[--heeler\|--none\]/, "the usage line names the remaining choices");
@@ -710,8 +705,7 @@ void test("the phone step refuses --telegram with the usage line", () => {
 });
 
 void test("the phone step refuses --both with the usage line", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const result = setup(mac, "phone", "--yes", "--both");
 		assert.notEqual(result.status, 0, "Telegram is gone, so the step refuses both too");
 		assert.match(result.stderr, /scripts\/setup phone --yes \[--heeler\|--none\]/, "the usage line names the remaining choices");

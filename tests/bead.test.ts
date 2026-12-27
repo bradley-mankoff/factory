@@ -10,8 +10,8 @@ import { test } from "node:test";
 import { factoryHome } from "./fixtures/factory-home.ts";
 import type { Answer, Bead } from "./fixtures/factory-home.ts";
 
-const theBead = "○ app-1.1 · Save a draft\n\nDESCRIPTION\n\n  Drafts save – without a prompt.\n\n";
-const theEpic = "○ app-1 · Drafts\n\nDESCRIPTION\n\n  The Spec of drafts.\n\n";
+const theBead = "○ app-1.1 · Save a draft – no prompt   [P2 · OPEN]\n";
+const theEpic = "○ app-1 [EPIC] · Drafts   [P2 · OPEN]\n";
 const sentence = "The Bead decides what to build, the page decides how, and only the Spec may allow a departure.";
 
 /** What bin/bead answers in a project whose Epic app-1 has this metadata and description, with these files under the home. */
@@ -20,8 +20,8 @@ const shown = (epic: Pick<Bead, "metadata" | "description">, files: Record<strin
 
 	const app = mac.project("app", {
 		beads: [
-			{ id: "app-1", title: "Drafts", issue_type: "epic", parent: "app-root", description: "The Spec of drafts.", ...epic },
-			{ id: "app-1.1", title: "Save a draft", issue_type: "task", parent: "app-1", description: "Drafts save – without a prompt." },
+			{ id: "app-1", title: "Drafts", issue_type: "epic", parent: "app-root", ...epic },
+			{ id: "app-1.1", title: "Save a draft – no prompt", issue_type: "task", parent: "app-1" },
 		],
 	});
 
@@ -85,7 +85,8 @@ void test("an Epic in place of a Bead is followed by its own pages", () => {
 });
 
 void test("a Bead whose Epic cannot be read fails, so no agent starts as if it named no pages", () => {
-	const { status, stderr } = shown({ metadata: { pages: "docs/conventions/tools.md" } }, { ...tools, "projects/app/.beads/broken": "app-1" });
+	const beads = [{ id: "app-1", title: "Drafts", issue_type: "epic" }, { id: "app-1.1", title: "Save a draft", parent: "app-1" }];
+	const { status, stderr } = shown({}, { "projects/app/.beads/stand-in.json": JSON.stringify({ beads, unreadable: ["app-1"] }) });
 
 	assert.notEqual(status, 0);
 	assert.match(stderr, /could not read app-1/);
@@ -117,7 +118,7 @@ void test("the shared design comes after the pages", () => {
 });
 
 void test("an Epic that only mentions the shared design adds nothing to what bd printed", () => {
-	const description = "## Solution\n\nA Spec gets a part headed ## Shared design.\n\n## Out of Scope\n\nSharing.\n";
+	const description = "## Solution\n\nA Spec gets a part headed ## Shared design\n\n## Out of Scope\n\nSharing.\n";
 
 	assert.deepEqual(shown({ description }), { status: 0, stdout: theBead, stderr: "" });
 });
@@ -125,5 +126,5 @@ void test("an Epic that only mentions the shared design adds nothing to what bd 
 void test("an Epic in place of a Bead does not have its shared design printed a second time", () => {
 	const { stdout } = shown({ description: design }, {}, "eo-app-app-1 · app-1");
 
-	assert.equal(stdout, `○ app-1 · Drafts\n\nDESCRIPTION\n\n  ${design}\n\n`);
+	assert.equal(stdout, theEpic);
 });
