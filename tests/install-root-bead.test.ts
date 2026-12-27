@@ -10,8 +10,8 @@
  * new one) makes the root Bead when the project has none, and moves every open top-level
  * Epic under it keeping their ids. It is safe to run again, and never resets a root Bead
  * the person or the GM already set. The seam is the installed setup step and the
- * installed factory new, run on the stand-in Mac with scratch projects: git and bd are
- * the real ones, herdr and GitHub are stand-ins at the system's edge. The test misses
+ * installed factory new, run on the stand-in Mac with scratch projects: git is
+ * the real one, bd, herdr and GitHub are stand-ins at the system's edge. The test misses
  * what the real herdr does with the Manager, which a live run proves.
  */
 import assert from "node:assert/strict";
@@ -19,8 +19,17 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { putStandInBd } from "./fixtures/copy-template.ts";
 import { installedMac, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
+
+// The bd this file calls itself is the stand-in too, as on each Mac it makes.
+const bin = scratchDir("factory-root-bead-bin-");
+
+putStandInBd(bin);
+
+process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
 
 /** The label the root Bead carries, which names it as its project's root. */
 const rootLabel = "project-root";
@@ -44,14 +53,14 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
  * the one template home install built for this Profile, not a fresh install per test. */
 const signedInMac = (): Mac => installedMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true });
 
-/** One scratch project on the Mac: git, a commit identity, and a real Beads database. */
+/** One scratch project on the Mac: git, a commit identity, and its Beads. */
 const scratchProject = (mac: Mac, name: string): string => {
 	const repo = join(mac.home, "projects", name);
 	mkdirSync(repo, { recursive: true });
 	execFileSync("git", ["init", "-q", "-b", "main", repo]);
 	execFileSync("git", ["-C", repo, "config", "user.name", "Test Newcomer"]);
 	execFileSync("git", ["-C", repo, "config", "user.email", "4242+test-newcomer@users.noreply.github.com"]);
-	execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: repo });
+	execFileSync("bd", ["init", "--non-interactive", "--quiet"], { cwd: repo });
 
 	return repo;
 };

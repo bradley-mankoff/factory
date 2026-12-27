@@ -26,6 +26,7 @@ import { test } from "node:test";
 // the scratch helper's file-end removal: sessions stop before their folders are removed.
 import { isRecord, isString, sleep, startPi } from "./fixtures/notices-pi.ts";
 import type { PiMachine } from "./fixtures/notices-pi.ts";
+import { putStandInBd } from "./fixtures/copy-template.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 /** One model request the test provider answered: the text of each message it was sent. */
@@ -208,10 +209,13 @@ void test("a report kept for a project below the priority floor arrives at its n
 	execFileSync("git", ["init", "-q", "-b", "main", project]);
 	execFileSync("git", ["-C", project, "config", "user.name", "Factory Test"]);
 	execFileSync("git", ["-C", project, "config", "user.email", "factory-test@example.com"]);
-	execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: project });
+	const stubBin = path.join(machine.dir, "bin");
+	fs.mkdirSync(stubBin, { recursive: true });
+	putStandInBd(stubBin);
+	execFileSync(path.join(stubBin, "bd"), ["init", "--non-interactive", "--quiet"], { cwd: project });
 
 	const created = spawnSync(
-		"bd",
+		path.join(stubBin, "bd"),
 		["create", "--silent", "--type=epic", "--title=calc", "--labels=project-root", "-p=3"],
 		{ cwd: project, encoding: "utf8" },
 	);
@@ -220,8 +224,6 @@ void test("a report kept for a project below the priority floor arrives at its n
 	const profileDir = path.join(machine.home, ".config", "factory");
 	fs.mkdirSync(profileDir, { recursive: true });
 	fs.writeFileSync(path.join(profileDir, "profile"), "PRIORITY_FLOOR=P2\n");
-	const stubBin = path.join(machine.dir, "bin");
-	fs.mkdirSync(stubBin, { recursive: true });
 	const herdrLog = path.join(machine.dir, "herdr.log");
 	const stubHerdr = path.join(stubBin, "herdr");
 	// The stand-in answers only the pane list report-pm makes before it decides to keep

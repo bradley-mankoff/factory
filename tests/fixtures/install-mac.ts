@@ -2,9 +2,9 @@
  * One temporary Mac, for the tests whose seam is installation: a HOME with the files a Mac
  * already has, and stand-ins on PATH for the commands scripts/install.sh calls outside the
  * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew, uv and
- * bdui). A test reads back the files install leaves on that Mac and the log each stand-in
- * wrote; nothing looks inside install.sh. `bare` gives a Mac before the Factory's core is
- * on it, which setup must bring up.
+ * bdui) and for bd, whose database costs seconds to make. A test reads back the files install
+ * leaves on that Mac and the log each stand-in wrote; nothing looks inside install.sh. `bare`
+ * gives a Mac before the Factory's core is on it, which setup must bring up.
  *
  * `installedMac` and `preparedMac` give a Mac with the Factory already installed, copied
  * from a template home installed once (fac-as77.158.1): running the whole of install.sh
@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { putStandInBd } from "./copy-template.ts";
 import { cleanStart, scratchDir, trackScratch } from "./scratch.ts";
 
 export const repoRoot = join(import.meta.dirname, "..", "..");
@@ -792,7 +793,11 @@ esac
 exit 0`,
 	);
 
-	if (!withoutCore) {symlinkSync(herdrStandin, join(bin, "herdr"));}
+	if (!withoutCore) {
+		symlinkSync(herdrStandin, join(bin, "herdr"));
+		putStandInBd(bin);
+	}
+
 	// brew, as far as setup can tell: each install is logged, and each formula puts
 	// its command in Homebrew's folder, which the fake Mac's PATH holds. A Mac with
 	// `noBrew` gets no brew at all, which the one-command installer refuses (fac-y6zb.2).

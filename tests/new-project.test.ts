@@ -7,8 +7,9 @@
  * later moves a local project to GitHub and switches its landing.
  * The seam is the installed command, run on a temporary Mac with the Factory installed, so
  * the test reads what the command left on disk and what it asked GitHub and herdr to do.
- * GitHub and herdr are stand-ins at the system's edge; git and bd are the real ones. The test
- * misses what a real GitHub repo and a real pi session do, which a live run proves.
+ * GitHub, herdr and bd are stand-ins at the system's edge; git is the real one. The test
+ * misses what a real GitHub repo and a real pi session do, which a live run proves, and what
+ * the git hooks do that a real bd init hangs in the project.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";

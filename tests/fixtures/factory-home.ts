@@ -25,6 +25,7 @@ export type Bead = {
 	parent?: string;
 	description?: string;
 	due_at?: string;
+	created_at?: string;
 	waits_for?: Array<string>;
 	metadata?: Record<string, string>;
 	comments?: Array<{ text: string; created_at: string }>;
@@ -52,8 +53,8 @@ export type Home = {
 	home: string;
 	factory: string;
 	env: NodeJS.ProcessEnv;
-	/** Makes a project on this Mac's list, with a root Bead of the priority named and the Beads given. */
-	project: (name: string, options?: { priority?: number; state?: string; beads?: Array<Bead>; due?: string }) => string;
+	/** Makes a project on this Mac's list, with a root Bead of the priority named, unless it is to have none, and the Beads given. */
+	project: (name: string, options?: { priority?: number; state?: string; beads?: Array<Bead>; due?: string; rootless?: boolean }) => string;
 	/** The Beads a project holds now. */
 	beads: (name: string) => Array<Bead>;
 	runs: (runs: Array<ArchonRun>) => void;
@@ -147,6 +148,7 @@ export const factoryHome = (): Home => {
 
 	for (const folder of [bin, factory, standIns, config]) {mkdirSync(folder, { recursive: true });}
 
+	// Not compiled as putStandInBd does it: a home's few calls to bd do not win back what compiling costs.
 	copyFileSync(join(import.meta.dirname, "stand-in-bd.py"), join(bin, "bd"));
 	copyFileSync(join(import.meta.dirname, "stand-in-archon.py"), join(bin, "archon"));
 	writeFileSync(join(bin, "herdr"), herdr);
@@ -197,7 +199,7 @@ export const factoryHome = (): Home => {
 
 			const rootBead: Bead = { id: `${name}-root`, title: name, issue_type: "epic", status, priority: options.priority ?? 2, labels: ["project-root"], due_at: options.due };
 
-			writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify([rootBead, ...(options.beads ?? [])]));
+			writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify([...(options.rootless ? [] : [rootBead]), ...(options.beads ?? [])]));
 			const list = join(config, "projects");
 			const listed = readFileSync(list, "utf8").split("\n").filter(Boolean);
 
