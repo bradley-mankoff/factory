@@ -143,6 +143,13 @@ const sameHeading = (name: string): void => {
 	assert.equal(ours, bds, `bd show ${name}`);
 };
 
+/** Shows a Bead on both by its id without the project's name before it. */
+const sameShortened = (name: string): void => {
+	const [ours, bds] = [standIn, real].map((side) => answer(side, side.project, ["show", withIds(side, `$${name}`).replace(/^alpha-/, ""), "--json"]));
+
+	assert.deepEqual(ours, bds, `bd show ${name}, shortened`);
+};
+
 /** Every reading call, so that what a write left is compared in each shape it is read in. */
 const sameReads = (): void => {
 	same("export");
@@ -151,7 +158,7 @@ const sameReads = (): void => {
 };
 
 /** What beginning a project left in its repo. */
-const begun = ({ git, project }: Side) => ({
+const begun = ({ git, project }: Pick<Side, "git" | "project">) => ({
 	commits: git(project, "log", "--format=%an %s"),
 	files: git(project, "ls-files"),
 	uncommitted: git(project, "status", "--short"),
@@ -203,6 +210,8 @@ void test("the stand-in bd answers every read and write as bd does", () => {
 	for (const name of ["root", "plain", "needy", "loose"]) {same("show", `$${name}`, "--json");}
 
 	same("show", "$plain", "$loose", "--json");
+	sameShortened("loose");
+	sameShortened("plain");
 	sameHeading("root");
 	sameHeading("plain");
 	sameReads();
@@ -262,8 +271,17 @@ void test("the stand-in bd reads a project from elsewhere as bd does", () => {
 
 	// bd sends a contributor's lists to a store of their own, where the project names one.
 	const planning = join(real.dir, "planning");
-	real.git(real.dir, "init", "-q", planning);
-	assert.equal(real.bd(planning, "init", "--non-interactive", "--quiet").status, 0);
+
+	const plannings = [standIn, real].map(({ dir, bd, git }) => {
+		const project = join(dir, "planning");
+		git(dir, "init", "-q", project);
+		// The first commit of its repo, and with the role named, as the tests of `factory live` begin a project.
+		assert.equal(bd(project, "init", "--role", "maintainer", "--quiet").status, 0);
+
+		return begun({ git, project });
+	});
+
+	assert.deepEqual(plannings[0], plannings[1], "a project begun with a role");
 	assert.equal(real.bd(real.project, "config", "set", "routing.mode", "auto").status, 0);
 	assert.equal(real.bd(real.project, "config", "set", "routing.contributor", planning).status, 0);
 

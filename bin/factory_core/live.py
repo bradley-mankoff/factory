@@ -59,7 +59,6 @@ read and the other Mac's reading, so an empty list is told apart from an unread 
 is asked every morning, so git is asked once for each branch, tag or installed commit what it
 holds, not once for each landing and tag.
 """
-import importlib.util
 import json
 import os
 import re
@@ -70,12 +69,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from functools import cached_property
-from importlib.machinery import SourceFileLoader
 
 from factory_core import settings
 from factory_core.epics import bead_record, epic_branch_of, epic_of_bead
-from factory_core.place import BIN, FACTORY_ROOT, USAGE
-from factory_core.projects import has_beads_project, listed_repos, main_checkout, project_name, repo_groups
+from factory_core.place import FACTORY_ROOT, USAGE
+from factory_core.projects import has_beads_project, landing_branch, listed_repos, main_checkout, project_name, repo_groups
 from factory_core.reads import git_at
 from factory_core.release import normalize_version, read_version_record, version_key
 
@@ -248,18 +246,6 @@ def read_beside_peer(repos, read_here):
         return here, reading.result() if reading else None
 
 
-def landing_branch_of(repo):
-    """The project's landing branch, as bin/landing-branch chooses it.
-
-    Its function is called rather than its command: the command also refuses a protected
-    branch, since no landing may move one, and `factory live` only reads.
-    """
-    loader = SourceFileLoader("factory_landing_branch", os.path.join(BIN, "landing-branch"))
-    reader = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(reader)
-    return reader.landing_branch(repo)
-
-
 def ref_of_branch(repo, branch):
     """The ref a branch is read through: origin's where origin's stands, else the local branch.
 
@@ -328,7 +314,8 @@ class RepoView:
     def __init__(self, repo):
         self.repo = repo
         self.project = project_name(repo)
-        self.landing_branch = landing_branch_of(repo)
+        # Not the command bin/landing-branch, which also refuses a protected branch: this only reads.
+        self.landing_branch = landing_branch(repo)
         landing_ref, main_ref = ref_of_branch(repo, self.landing_branch), ref_of_branch(repo, "main")
         histories = {ref: commits_on(repo, ref) for ref in (landing_ref, main_ref) if ref}
         self.landing_branch_commits = {sha for sha, _moment, _subject in histories.get(landing_ref, [])}

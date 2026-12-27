@@ -31,7 +31,7 @@ import time
 
 # The options each call takes: those with a value, and those without.
 OPTIONS = {
-    "init": ("", "--quiet --non-interactive"),
+    "init": ("--role", "--quiet --non-interactive"),
     "create": ("--title --type --labels --parent --description -d --due --priority -p", "--silent --no-inherit-labels"),
     "list": ("--status --type -t --label --parent --limit -n", "--all --json --flat --brief --no-parent"),
     "ready": ("--exclude-type --limit", "--json"),
@@ -104,6 +104,8 @@ def main_checkout(folder):
 if verb == "init":
     import subprocess  # here, because loading it slows every other call
 
+    if option("--role", default="maintainer") != "maintainer":
+        sys.exit(f"stand-in bd: no answer for {' '.join(args)}")
     for name in INIT_FILES:
         replace(os.path.join(repo, name), "Written by the stand-in bd.\n")
     replace(os.path.join(repo, ".beads", ".gitignore"), "stand-in.json*\nlock\ndolt/\n")
@@ -310,6 +312,9 @@ elif verb == "create":
     save()
     print(made["id"])
 elif verb == "show":
+    # bd also takes an id without the project's name before it.
+    prefix = os.path.basename(repo) + "-"
+    words = [prefix + word if not bead_called(word) and bead_called(prefix + word) else word for word in words]
     for bead_id in words:
         if bead_id in unreadable:
             sys.stderr.write(f"bd: error: could not read {bead_id}\n")
