@@ -26,7 +26,8 @@ const stubborn = "trap '' TERM; i=0; while [ $i -lt 60 ]; do sleep 1; i=$((i+1))
  * go once its agent had settled. */
 type Ending = { code: number | null; left: Array<string>; tookMs: number };
 
-/** How one pi is started. `command` is what leads the process group, pi itself unless said. */
+/** How one pi is started. `ps` is the shell script pi finds as ps, the real one unless said.
+ * `command` is what leads the process group, pi itself unless said. */
 type Start = {
 	extensions?: Array<string>;
 	failingReply?: boolean;
@@ -44,21 +45,21 @@ function runningIn(group: number): Array<string> {
 }
 
 /** Runs pi for one prompt in a process group of its own, with a stubborn child beside it. */
-async function runPi(start: Start): Promise<Ending> {
+async function runPi({
+	extensions = [],
+	failingReply = false,
+	ps = 'exec /bin/ps "$@"',
+	command = (pi) => pi,
+}: Start): Promise<Ending> {
 	const dir = realpathSync(scratchDir("factory-end-leftovers-"));
 	const settled = join(dir, "settled");
 	const childStarted = join(dir, "child-started");
-	const fail = join(dir, "fail");
 	const bin = join(dir, "bin");
 
 	for (const folder of ["home", "repo", "pi-agent", "bin"]) {mkdirSync(join(dir, folder));}
 
-	if (start.failingReply) {writeFileSync(fail, "");}
-
-	if (start.ps !== undefined) {
-		writeFileSync(join(bin, "ps"), `#!/bin/sh\n${start.ps}\n`);
-		chmodSync(join(bin, "ps"), 0o755);
-	}
+	writeFileSync(join(bin, "ps"), `#!/bin/sh\n${ps}\n`);
+	chmodSync(join(bin, "ps"), 0o755);
 
 	// Stands in for Claude Code: a child pi starts in its own group and does not wait for.
 	const starter = join(dir, "starter.ts");
@@ -76,13 +77,13 @@ export default function (pi) {
 
 	const pi = ["pi", "-p", "-ne", "-ns", "-np", "-nc", "--no-mcp", "--no-session"];
 
-	for (const extension of [starter, testProvider, ...(start.extensions ?? [])]) {pi.push("-e", extension);}
+	for (const extension of [starter, testProvider, ...extensions]) {pi.push("-e", extension);}
 
 	pi.push("--model", "reply-test/reply", "hello");
 
-	const [command = "", ...args] = start.command ? start.command(pi) : pi;
+	const [program = "", ...args] = command(pi);
 
-	const leader = spawn(command, args, {
+	const leader = spawn(program, args, {
 		cwd: join(dir, "repo"),
 		detached: true,
 		// A pi that never ends fails its test here, where it would otherwise hold up the whole file.
@@ -97,7 +98,8 @@ export default function (pi) {
 			PI_SKIP_VERSION_CHECK: "1",
 			PI_OFFLINE: "1",
 			PI_TELEMETRY: "0",
-			REPLY_TEST_FAIL: fail,
+			// The provider fails its reply when this names a file that exists.
+			REPLY_TEST_FAIL: failingReply ? testProvider : "",
 		},
 	});
 
