@@ -39,6 +39,7 @@ import { copyOf, putStandInBd } from "./fixtures/copy-template.ts";
 import { promised } from "./fixtures/factory-home.ts";
 import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { nodeBody } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
 const epic = "fac-9";
@@ -61,28 +62,7 @@ const yamlBlock = (
 	id: string,
 	key: "bash" | "prompt",
 	workflow = join(root, "workflows", "factory", "factory-epic-review", "factory-epic-review.yaml"),
-): string => {
-	const lines = readFileSync(workflow, "utf8").split("\n");
-	const start = lines.indexOf(`  - id: ${id}`);
-	assert.ok(start >= 0, `factory-epic-review has a ${id} node`);
-	let keyLine = start + 1;
-
-	while (keyLine < lines.length && !lines[keyLine].startsWith("  - id: ") && !lines[keyLine].startsWith(`    ${key}:`)) {keyLine++;}
-
-	assert.ok(lines[keyLine]?.startsWith(`    ${key}:`), `factory-epic-review's ${id} node carries a ${key}`);
-	const scalar = lines[keyLine].slice(`    ${key}:`.length).trim();
-	assert.equal(scalar, "|", `factory-epic-review's ${id} node is a ${key} block this test can read`);
-
-	const body: Array<string> = [];
-
-	for (const line of lines.slice(keyLine + 1)) {
-		if (line.trim() !== "" && !line.startsWith("      ")) {break;}
-
-		body.push(line.slice(6));
-	}
-
-	return body.join("\n");
-};
+): string => nodeBody(workflow, id, key);
 
 type EpicReviewNode = {
 	id: string;

@@ -614,7 +614,7 @@ void test("an agent in a Run loads the extensions the Factory wrote for Runs, an
 	const { mac } = secondInstall();
 	const extensions = join(runPiFolder(mac.home), "extensions");
 
-	assert.deepEqual(readdirSync(extensions).sort(), ["flow-check-heartbeat.ts", "record.ts", "tool-less-ember.ts", "tool-result-cap.ts"]);
+	assert.deepEqual(readdirSync(extensions).sort(), ["end-leftovers.ts", "flow-check-heartbeat.ts", "record.ts", "tool-less-ember.ts", "tool-result-cap.ts"]);
 
 	for (const name of readdirSync(extensions)) {assert.equal(readlinkSync(join(extensions, name)), join(mac.home, ".local", "share", "factory", "project-manager", name));}
 });

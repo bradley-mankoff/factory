@@ -207,7 +207,7 @@ nodes:
         exit 0
       fi
       bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review notes in Run $WORKFLOW_ID; the spec review approved the Run, and these notes do not withhold approval:
-      $lines" || exit $?
+      $lines" >&2 || exit $?
       count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count note) || exit $?
       printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
 

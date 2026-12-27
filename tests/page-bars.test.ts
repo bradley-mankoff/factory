@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import { factoryHome, loopStep, promised } from "./fixtures/factory-home.ts";
 import type { Home, Json } from "./fixtures/factory-home.ts";
 import { all, button, keyIn, openScreen, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
 import type { PageElement } from "./fixtures/page-browser.ts";
@@ -16,7 +16,7 @@ import type { PageServer } from "./fixtures/page-server.ts";
 
 type Snapshot = { title: string; label?: { text: string }; sections: Array<{ kind: string; title?: string; subtitle?: string; items?: Array<Item> }> };
 
-type Item = { id: string; title: string; detail?: string; children?: Array<{ title: string; detail?: string; value?: { text: string } }>; actions?: Array<{ url: string; serverLink?: boolean }> };
+type Item = { id: string; title: string; detail?: string; children?: Array<{ title: string; detail?: string; value?: { text: string; since?: string } }>; actions?: Array<{ url: string; serverLink?: boolean }> };
 
 type BarData = { title: string; pages: Array<{ title: string; href: string; current: boolean }>; snapshot: Snapshot | null; message: string | null; filter: { project?: string; pane?: string } | null };
 
@@ -147,6 +147,67 @@ void test("the Runs page groups every Run under its project and Manager, waiting
 	const one = await barData(page, "/runs/?project=alpha&pane=pm-alpha");
 	assert.deepEqual([one.filter, one.snapshot?.label?.text, one.snapshot?.sections.map((each) => each.subtitle)], [{ project: "alpha", pane: "pm-alpha" }, "▶ 1", ["pm-alpha"]]);
 	assert.deepEqual([(await barData(page, "/runs/?project=nothing")).snapshot].map((each) => [each?.label?.text, each?.sections]), [["Nothing is building", []]]);
+});
+
+/** A Mac with one build Run on a step inside its loop, and `session` to record what one of its AI steps runs on. */
+function loopRun(step: string, nodes: Array<ReturnType<typeof loopStep>>) {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [{ id: "alpha-1.1" }] });
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	mac.runs([{
+		id: "run-1", status: "running", workflow_name: "factory-build", codebase_name: "x/alpha", working_path: folder, started_at: "2026-12-25T10:00:00Z",
+		user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["rounds", `rounds.${step}`], nodes,
+		metadata: { terminal_graph: { node_ids: ["bead", "prompts", "rounds", "standards", "land"] }, workflow_source: { root: mac.capturedWorkflow() }, dispatch: { source: "global", pack: "factory", pack_workflow: "factory-build" } },
+	}]);
+	const session = (node: string, model: string, started: string) => mac.run("record", ["session", `s-${node}`, "run-step", "", "alpha", "work", "", "alpha-1.1", "run-1", "factory-build", node, "codex-a", model, "high", "1", "x", started, "", "", ""]);
+
+	return { mac, session };
+}
+
+void test("the Runs page lists a loop Run's steps inside it in their order, marks done and now, and shows each AI step's model", async () => {
+	const { mac, session } = loopRun("spec", [loopStep("work", 2), loopStep("git-config", 2), loopStep("checks", 2), loopStep("work-finished", 2), loopStep("spec", 2, "running", "2026-12-25T11:00:00Z"), loopStep("verdict", 1)]);
+
+	session("rounds.work", "gpt-6.1-lumen", "2026-12-25T09:00:00Z");
+	session("rounds.spec", "claude-opus-5-6", "2026-12-25T09:30:00Z");
+	const page = await servePage(mac);
+	const every = await barData(page, "/runs/");
+	const [building] = every.snapshot?.sections[0].items ?? [];
+	assert.equal(building.detail, "spec, round 2 · codex-a/claude-opus-5-6/high");
+	assert.deepEqual(building.children?.map((each) => [each.title, each.detail, each.value?.text]), [
+		["bead", undefined, "done"],
+		["prompts", undefined, "done"],
+		["work", "· codex-a/gpt-6.1-lumen/high", "done"],
+		["git-config", undefined, "done"],
+		["checks", undefined, "done"],
+		["work-finished", undefined, "done"],
+		["spec", "· codex-a/claude-opus-5-6/high", "now"],
+		["verdict", undefined, undefined],
+		["standards", undefined, undefined],
+		["land", undefined, undefined],
+	]);
+	assert.deepEqual(building.children?.find((each) => each.title === "spec")?.value, { text: "now", since: "2026-12-25T11:00:00Z" }, "now counts from this round's step, not its first round's session");
+});
+
+void test("the Runs page lists every loop step from a first round still on its work, the ones ahead unmarked", async () => {
+	const { mac, session } = loopRun("work", [loopStep("work", 1, "running", "2026-12-25T10:05:00Z")]);
+	session("rounds.work", "gpt-6.1-lumen", "2026-12-25T10:00:00Z");
+
+	const page = await servePage(mac);
+	const every = await barData(page, "/runs/");
+	const [building] = every.snapshot?.sections[0].items ?? [];
+	assert.equal(building.detail, "work · codex-a/gpt-6.1-lumen/high");
+	assert.deepEqual(building.children?.map((each) => [each.title, each.detail, each.value?.text]), [
+		["bead", undefined, "done"],
+		["prompts", undefined, "done"],
+		["work", "· codex-a/gpt-6.1-lumen/high", "now"],
+		["git-config", undefined, undefined],
+		["checks", undefined, undefined],
+		["work-finished", undefined, undefined],
+		["spec", undefined, undefined],
+		["verdict", undefined, undefined],
+		["standards", undefined, undefined],
+		["land", undefined, undefined],
+	]);
 });
 
 void test("the Runs page names the builds that wait for their turn, and what holds them back", async () => {

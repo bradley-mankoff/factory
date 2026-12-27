@@ -1,0 +1,17 @@
+exec-code: true
+bead: "fac-1 · Add subtraction [P2 · OPEN]"
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}"}'
+fixture:
+  reached: [rounds, verdict, tell-project-manager]
+  iteration-stubs:
+    work: ["Added subtract() with a test."]
+    git-config: ["git-config-guard: no guarded shared git config key changed."]
+    checks: ["CHECKS PASSED"]
+    work-finished: ["work-finished: the work node left no failed checks."]
+    spec:
+      - {approved: false, feedback: "The Bead asks for the old flag, which the Spec dropped.", findings: [{class: unmet_criterion, needs_manager: true, text: "the flag the Bead asks for is not in the Spec"}]}
+    verdict:
+      - {next: withheld, approved: false, feedback: "The Bead asks for the old flag, which the Spec dropped.", findings: [{class: unmet_criterion, needs_manager: true, text: "the flag the Bead asks for is not in the Spec"}], rework_brief: "", earlier_findings: ""}
+      # A second round must never run: if the loop ran one, this verdict ends it approved, and the approved path reaches steps this fixture leaves unstubbed, so the fixture fails.
+      - {next: done, approved: true, feedback: "Does what the Bead asks.", findings: [], rework_brief: "", earlier_findings: ""}
+tell-project-manager: ""
