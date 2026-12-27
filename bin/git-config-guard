@@ -16,10 +16,12 @@
 # reader (bin/work-finished, bin/finish) frames the lines as its own output needs —
 # naming the key and its changed and restored values, and puts the recorded values
 # back with `git config` set or unset — never by copying the whole file back, so
-# concurrent writes to unguarded sections survive. When no guarded key changed it writes
-# nothing. A build's bin/work-finished names the changed keys on the Bead, and bin/finish
-# names them in every Workflow's Notice, so the Project Manager hears of a leak
-# (fac-as77.3).
+# concurrent writes to unguarded sections survive. The file holds only the latest
+# restore's changes: a build's restore runs once a round, so a restore that finds
+# nothing changed removes the file an earlier round's restore wrote, and no reader
+# reports that earlier round's keys again. A build's bin/work-finished names each
+# round's changed keys on the Bead, and bin/finish names the last restore's in every
+# Workflow's Notice, so the Project Manager hears of a leak (fac-as77.3).
 set -eu
 mode=${1:?git-config-guard: give record or restore}
 artifacts=${ARTIFACTS_DIR:?git-config-guard: a Run gives this node $ARTIFACTS_DIR}
@@ -84,6 +86,9 @@ restore)
 		fi
 	done <"$keys_file"
 	if [ ! -s "$lines_file" ]; then
+		# This restore changed nothing, so an earlier round's file here would name keys
+		# this round did not change; take it away with the nothing.
+		rm -f "$changed"
 		printf 'git-config-guard: no guarded shared git config key changed.\n'
 		exit 0
 	fi

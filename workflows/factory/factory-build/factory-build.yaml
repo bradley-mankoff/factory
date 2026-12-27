@@ -1,10 +1,12 @@
 name: factory-build
 description: |
-  Builds one Bead: work, checks, a spec review that only reads, a standards review that fixes what it
-  finds, the full check, and the landing this Mac's Profile chooses. A Bead that carries the `demo`
-  label also records a video and waits for the Human's yes before it lands. A withheld review ends
-  the Run with its findings on the Bead. Start it with "<pane> · <bead id>". Needs FACTORY_CHECK in
-  the project's .archon/.env.
+  Builds one Bead in up to three rounds: work, checks, a spec review that only reads, and a
+  verdict read from the review's classes. A refusal for something inside the Bead reworks in the
+  next round of the same Run; a standards review then fixes what it finds, the full check runs,
+  and the work lands the way this Mac's Profile chooses. A Bead that carries the `demo` label also records a
+  video and waits for the Human's yes before it lands. A withheld review ends the Run with its
+  findings on the Bead. Start it with "<pane> · <bead id>". Needs FACTORY_CHECK in the project's
+  .archon/.env.
 provider: pi
 inputs:
   check_command:
@@ -24,99 +26,217 @@ nodes:
       check=$("$HOME/.local/share/factory/bin/run-check" command)
       FACTORY_CHECK="$check" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"
 
-  - id: work
+  # One round is one pass of the work, the checks and the spec review. A refusal for something
+  # inside the Bead sends its findings to the work agent in the next round of this same Run,
+  # instead of ending the Run and paying for a fresh start; at most three rounds run. The loop
+  # ends when the review approved, or when a finding that withholds approval has needs_manager
+  # true, because that finding would change what the Bead asks and is the Epic Owner's to
+  # decide. Running out of rounds approves nothing: the loop completes with the last review's
+  # refusal standing, and the steps after it treat the Run as withheld. The work agent keeps
+  # its session between rounds, so it does not read the Bead and the code again; the reviewer
+  # starts fresh each round. Steps after the loop cannot read a step inside it, so they read
+  # the verdict the last step of a round declares, as $rounds.output.
+  - id: rounds
     depends_on: [bead, prompts]
-    model: ["@work", medium]
-    # interactive lets the flow-check-heartbeat extension tell Archon the node is alive while its
-    # finish runs the check, so a long check is not taken for a hung agent.
-    pi:
-      interactive: true
-    idle_timeout: 1200000
-    prompt: |
-      $prompts.output.marker_work
-      $prompts.output.work
+    loop_group:
+      max_iterations: 3
+      on_exhausted: complete
+      until_bash: 'next=$verdict.output.next; [ "$next" != rework ]'
+      nodes:
+        - id: work
+          context: same
+          model: ["@work", medium]
+          # interactive lets the flow-check-heartbeat extension tell Archon the node is alive while its
+          # finish runs the check, so a long check is not taken for a hung agent.
+          pi:
+            interactive: true
+          idle_timeout: 1200000
+          prompt: |
+            $prompts.output.marker_work
+            $prompts.output.work
 
-      $bead.output
+            $LOOP_PREV.verdict.output.rework_brief
+            $bead.output
 
-  - id: git-config
-    depends_on: [work]
-    bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
+        - id: git-config
+          depends_on: [work]
+          bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
 
-  - id: checks
-    depends_on: [git-config]
-    bash: '"$HOME/.local/share/factory/bin/run-check" checks'
+        - id: checks
+          depends_on: [git-config]
+          bash: '"$HOME/.local/share/factory/bin/run-check" checks'
 
-  # An agent that finished with its checks failing is not reviewed: this says so on the Bead and fails.
-  - id: work-finished
-    depends_on: [checks]
-    bash: '"$HOME/.local/share/factory/bin/work-finished" "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")"'
+        # An agent that finished with its checks failing is not reviewed: this says so on the Bead and fails.
+        - id: work-finished
+          depends_on: [checks]
+          bash: '"$HOME/.local/share/factory/bin/work-finished" "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")"'
 
-  - id: code-map
-    depends_on: [work-finished]
-    bash: '"$HOME/.local/share/factory/bin/code-map"'
+        - id: spec
+          depends_on: [work-finished]
+          # Fresh, or Archon would go on in the work agent's own session, and that is no review.
+          context: fresh
+          model: ["@spec-review", large]
+          idle_timeout: 300000
+          allowed_tools: [read, bash]
+          prompt: |
+            $prompts.output.review_spec
 
-  - id: spec
-    depends_on: [work-finished, code-map]
-    # Fresh, or Archon would go on in the work agent's own session, and that is no review.
-    context: fresh
-    model: ["@spec-review", large]
-    idle_timeout: 300000
-    allowed_tools: [read, bash]
-    prompt: |
-      $prompts.output.review_spec
+            $LOOP_PREV.verdict.output.earlier_findings
 
-      The diff is `git diff $BASE_BRANCH...HEAD`; the commits are `git log --oneline $BASE_BRANCH..HEAD`.
+            The diff is `git diff $BASE_BRANCH...HEAD`; the commits are `git log --oneline $BASE_BRANCH..HEAD`.
 
-      $bead.output
+            $bead.output
 
-      $checks.output
+            $checks.output
 
-      The checks output above shows only the check's last forty lines: its whole output is
-      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
-      when a failing test you need to name is not in the lines shown.
-    output_format:
-      type: object
-      properties:
-        approved: {type: boolean}
-        feedback: {type: string}
-        findings:
-          type: array
-          items:
+            The checks output above shows only the check's last forty lines: its whole output is
+            saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
+            when a failing test you need to name is not in the lines shown.
+          output_format:
             type: object
             properties:
-              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, document, note]}
-              needs_manager: {type: boolean}
-              text: {type: string}
-            required: [class, needs_manager, text]
-      required: [approved, feedback, findings]
+              approved: {type: boolean}
+              feedback: {type: string}
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    class: {type: string, enum: [unmet_criterion, reachable_error, false_test, document, note]}
+                    needs_manager: {type: boolean}
+                    text: {type: string}
+                  required: [class, needs_manager, text]
+            required: [approved, feedback, findings]
+
+        # How a round closes, and what the steps after the loop read: this step finishes
+        # last, so its output is the loop's output. A shell step, not a model: it reads only
+        # approved, each finding's class and its needs_manager value, never a finding's
+        # words, and it passes the review's feedback and findings on untouched, because a
+        # model copying them could mangle a character the Bead must keep. In one pass it
+        # sets next for the loop's end condition, records a refusal, and briefs the next
+        # round, because each of those reads the same verdict and splitting them would
+        # leave this step finishing before them, with the loop's output in their hands.
+        #
+        # A refusal is recorded when it happens, in every round: its findings go on the Bead
+        # with the words a refusal's comment has always opened with, because the attempts on
+        # a Bead are counted from those comments. bd confirms a comment on its stdout, so
+        # that goes to stderr here: this step declares an output_format, and Archon requires
+        # its whole stdout to be one JSON document. When another round follows, the start tree
+        # pi-flows kept for this round goes too, so the next round's work is judged from its
+        # own start; the file is removed here and not at a round's start, because a resume
+        # runs an unfinished round again from its start, and a removal there would make the
+        # round's own commit its baseline. The withheld note bin/finish reads is written only
+        # when no round follows: the verdict ended the loop, or this was the third refusal and
+        # the loop's rounds are spent. A Run refused once and then landed must not carry it.
+        #
+        # It also leaves the mark spec-reviewed, after a refusal's comment on the Bead has
+        # succeeded, so a resume after a failed comment does not take the round for one
+        # already refused. bin/work-finished then knows a later round of this same Run was
+        # already reviewed and never excuses its rework for the adopted Run's sake.
+        #
+        # The briefs travel in this output, read next round as $LOOP_PREV.verdict.output:
+        # empty in the first round, so neither prompt says anything of an earlier review
+        # there, and afterwards the work prompt holds the findings and the narrow check's
+        # command when the Run was given one. The first review is the full one, because a
+        # later round takes no new small findings; what still stands travels on with its
+        # class, because only the last review's findings reach the standards review and the
+        # Epic Owner.
+        - id: verdict
+          depends_on: [spec]
+          bash: |
+            approved=$spec.output.approved
+            feedback=$spec.output.feedback
+            findings=$spec.output.findings
+            lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
+            next=$(python3 - "$approved" "$findings" <<'PYEOF'
+            import json, sys
+            approved = sys.argv[1] == "true"
+            findings = json.loads(sys.argv[2] or "[]")
+            withholding = {"unmet_criterion", "reachable_error", "false_test"}
+            if approved:
+                print("done")
+            elif any(f.get("class") in withholding and f.get("needs_manager") for f in findings):
+                print("withheld")
+            else:
+                print("rework")
+            PYEOF
+            ) || exit $?
+            if [ "$approved" = false ]; then
+              bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
+            $feedback
+            $lines
+            The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." >&2 || exit $?
+              count_file="$ARTIFACTS_DIR/spec-refusal-count"
+              count=0
+              if [ -f "$count_file" ]; then count=$(cat "$count_file"); fi
+              count=$((count + 1))
+              printf '%s\n' "$count" >"$count_file"
+              if [ "$next" = rework ] && [ "$count" -lt 3 ]; then
+                rm -f "$ARTIFACTS_DIR/flows-start-tree"
+              else
+                printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
+              fi
+            fi
+            : >"$ARTIFACTS_DIR/spec-reviewed"
+            rework_brief=
+            earlier_findings=
+            if [ "$next" = rework ]; then
+              rework_brief=$(printf 'The spec review withheld approval of your last round: %s\n\n%s' "$feedback" "$lines")
+              if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
+                rework_brief=$(printf '%s\n\nBefore you finish, run the narrow check for this Bead: %s' "$rework_brief" "$INPUTS_CHECK_COMMAND")
+              fi
+              rework_brief=$(printf '%s\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Owner judges your reasons from the last message.' "$rework_brief")
+              earlier_findings=$(printf 'This is a later round. The spec review said: %s\n\nCheck each earlier finding below and what its fix broke. Carry forward, with its class, every earlier finding that still stands, documents and notes included. Refuse for a new finding only when it is a reachable_error: the change loses a person work, or a person would meet it as a crash. Every other new finding is a note.\n\n%s' "$feedback" "$lines")
+            fi
+            python3 - "$next" "$approved" "$feedback" "$findings" "$rework_brief" "$earlier_findings" <<'PYEOF'
+            import json, sys
+            print(json.dumps({"next": sys.argv[1], "approved": sys.argv[2] == "true", "feedback": sys.argv[3], "findings": json.loads(sys.argv[4] or "[]"), "rework_brief": sys.argv[5], "earlier_findings": sys.argv[6]}))
+            PYEOF
+          output_format:
+            type: object
+            properties:
+              next: {type: string, enum: [rework, done, withheld]}
+              approved: {type: boolean}
+              feedback: {type: string}
+              findings: {type: array}
+              rework_brief: {type: string}
+              earlier_findings: {type: string}
+            required: [next, approved, feedback, findings, rework_brief, earlier_findings]
+
+  # Built once, on the tree the last round left, for the standards review alone: the spec
+  # review never read it, so no round waits for it.
+  - id: code-map
+    depends_on: [rounds]
+    when: "$rounds.output.approved == true"
+    bash: '"$HOME/.local/share/factory/bin/code-map"'
 
   # Wrong sentences the spec review found, for the standards review to correct.
   - id: document-findings
-    depends_on: [spec]
-    when: "$spec.output.approved == true"
+    depends_on: [rounds]
+    when: "$rounds.output.approved == true"
     bash: |
-      findings=$spec.output.findings
+      findings=$rounds.output.findings
       printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
 
   # The rest an approved spec review noticed goes on the Bead, for the Epic Owner to decide on.
   - id: spec-notes
-    depends_on: [spec]
-    when: "$spec.output.approved == true"
+    depends_on: [rounds]
+    when: "$rounds.output.approved == true"
     bash: |
-      findings=$spec.output.findings
+      findings=$rounds.output.findings
       lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" note) || exit $?
       if [ -z "$lines" ]; then
         rm -f "$ARTIFACTS_DIR/spec-notes"
         exit 0
       fi
       bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review notes in Run $WORKFLOW_ID; the spec review approved the Run, and these notes do not withhold approval:
-      $lines" || exit $?
+      $lines" >&2 || exit $?
       count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count note) || exit $?
       printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
 
   - id: standards
-    depends_on: [spec, code-map, document-findings, spec-notes]
-    when: "$spec.output.approved == true"
+    depends_on: [rounds, code-map, document-findings, spec-notes]
+    when: "$rounds.output.approved == true"
     context: fresh
     model: ["@standards-review", large]
     idle_timeout: 300000
@@ -139,11 +259,8 @@ nodes:
 
       $bead.output
 
-      $checks.output
-
-      The checks output above shows only the check's last forty lines: its whole output is
-      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
-      when a failing test you need to name is not in the lines shown.
+      The checks step's whole output is saved at $ARTIFACTS_DIR/checks-output. Open
+      that file when you need to name a failing test.
     output_format:
       type: object
       properties:
@@ -155,19 +272,6 @@ nodes:
     depends_on: [standards]
     when: "$standards.output.approved == true"
     bash: '"$HOME/.local/share/factory/bin/run-check" recheck'
-
-  - id: spec-withheld
-    depends_on: [spec]
-    when: "$spec.output.approved == false"
-    bash: |
-      feedback=$spec.output.feedback
-      findings=$spec.output.findings
-      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
-      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
-      $feedback
-      $lines
-      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
-      printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
   - id: standards-withheld
     depends_on: [standards]
@@ -256,7 +360,7 @@ nodes:
   # Every ending reaches the Manager that started the Run. It reads the Run's own notes and never a
   # node's output, which Archon refuses to give for a node that failed, and runs on every resume.
   - id: tell-project-manager
-    depends_on: [land, close-bead, rejected, work-finished, spec-withheld, standards-withheld, ask-human]
+    depends_on: [land, close-bead, rejected, rounds, standards-withheld, ask-human]
     trigger_rule: all_done
     always_run: true
     bash: '"$HOME/.local/share/factory/bin/finish" factory-build'

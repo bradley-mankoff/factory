@@ -14,48 +14,16 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { nodeField } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
 
 const yamlOf = (workflow: string) => join(root, "workflows", "factory", workflow, `${workflow}.yaml`);
 
 /** One field of one node of a core Workflow: its one-line scalar, and its dedented block when it has one. */
-type NodeField = { scalar: string; body: string };
-
-/**
- * One field of one node of a core Workflow, dedented from its YAML: a `<field>: |` block
- * runs to the next line the Workflow writes at its own level, and a one-line field is a
- * single-quoted scalar, which `body` leaves empty.
- */
-const nodeField = (workflow: string, id: string, field: string): NodeField => {
-	const lines = readFileSync(yamlOf(workflow), "utf8").split("\n");
-	const start = lines.indexOf(`  - id: ${id}`);
-	assert.ok(start >= 0, `${workflow} has a ${id} node`);
-	let at = start + 1;
-
-	while (at < lines.length && !lines[at].startsWith("  - id: ") && !lines[at].startsWith(`    ${field}:`)) {at++;}
-
-	assert.ok(lines[at]?.startsWith(`    ${field}:`), `${workflow}'s ${id} node carries a ${field}`);
-	const scalar = lines[at].slice(`    ${field}:`.length).trim();
-
-	if (scalar !== "|") {return { scalar, body: "" };}
-
-	const body: Array<string> = [];
-
-	// A block's blank lines are empty rather than indented, so only a line with text at or
-	// left of the Workflow's own level ends it.
-	for (const line of lines.slice(at + 1)) {
-		if (line.trim() !== "" && !line.startsWith("      ")) {break;}
-
-		body.push(line.slice(6));
-	}
-
-	return { scalar, body: body.join("\n") };
-};
-
 /** The shell Archon runs for one node of a core Workflow, dedented from its YAML. */
 const nodeBash = (workflow: string, id: string): string => {
-	const field = nodeField(workflow, id, "bash");
+	const field = nodeField(yamlOf(workflow), id, "bash");
 
 	return field.scalar !== "|" ? field.scalar.replace(/^'/, "").replace(/'$/, "") : field.body;
 };
