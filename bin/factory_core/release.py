@@ -7,7 +7,8 @@ Runs are going it does not refuse: it takes its turn as upkeep (factory_core/upk
 installed from a clone it says so and changes nothing.
 
 `factory update --extensions` refreshes the pi extensions Managers and Runs load, and the models
-both know. Pinned versions move only through a Factory change.
+both know, at once however many Runs are going (factory_core/run_packages.py). Pinned versions move
+only through a Factory change.
 
 Either ends by naming each Factory role with no model in the Chains file, with the command that
 sets it, so a release that brings a new role says so at once.
@@ -21,7 +22,7 @@ import sys
 import tempfile
 
 from factory_core.place import BIN, FACTORY_ROOT, SETUP_MODELS_COMMAND, UPDATE_USAGE, USAGE
-from factory_core import managers, settings, upkeep
+from factory_core import managers, run_packages, settings, upkeep
 
 
 def read_version_record():
@@ -317,33 +318,26 @@ def report_missing_model_roles():
     print("factory: the missing model roles could not be checked, so this update does not say whether every role has a model.", flush=True)
 
 
-def update_extensions(now):
+def update_extensions():
     """Refreshes the extensions Managers and Runs load, and the models both know.
 
-    The Managers' folder is refreshed at once, because a running session keeps what it loaded.
-    A Run loads the live folder at each step, so the Runs' folder waits for a moment when nothing
-    builds, in the upkeep turn (factory_core/upkeep.py), unless this is that turn. The model
-    lists are rewritten either way: that interrupts no session.
+    The Managers' folder is refreshed in place, because a running session keeps what it loaded.
+    A Run loads its packages anew at each step, so those are refreshed in a copy that then takes
+    their place (factory_core/run_packages.py). Rewriting the model lists interrupts no session.
     """
     managers_folder = os.path.join(FACTORY_ROOT, "pm-agent")
-    runs_folder = os.path.join(FACTORY_ROOT, "pi-agent")
+    runs_folder = run_packages.RUNS_FOLDER
     if not os.path.isdir(managers_folder):
         sys.exit(f"update: no Managers' folder at {managers_folder}; run scripts/install.sh")
     pi = factory_pi()
-    if not now:
-        print(f"Managers' extensions ({managers_folder}):", flush=True)
-        refresh_extensions_folder(pi, managers_folder)
-        managers.stamp()
-    quiet = True if now else upkeep.quiet_for("extensions")
+    print(f"Managers' extensions ({managers_folder}):", flush=True)
+    refresh_extensions_folder(pi, managers_folder)
+    managers.stamp()
     if not os.path.isdir(runs_folder):
         print(f"Runs' extensions: skipped, because there is no Runs' folder at {runs_folder}; run scripts/install.sh.", flush=True)
-    elif quiet:
-        print(f"Runs' extensions ({runs_folder}):", flush=True)
-        refresh_extensions_folder(pi, runs_folder)
     else:
-        upkeep.ask_for("extensions")
-        why = "Archon could not be read" if quiet is None else "Runs are building"
-        print(f"Runs' extensions: {why}, so they take their turn once nothing builds; see: factory upkeep", flush=True)
+        print(f"Runs' extensions ({runs_folder}):", flush=True)
+        run_packages.refresh(lambda folder: refresh_extensions_folder(pi, folder))
     refresh_models = os.path.join(FACTORY_ROOT, "bin", "refresh-models")
     if not (os.path.isfile(refresh_models) and os.access(refresh_models, os.X_OK)):
         sys.exit(f"update: no model catalog refresh at {refresh_models}; run scripts/install.sh")
@@ -362,8 +356,9 @@ def update(argv):
     """
     now = "--now" in argv
     rest = [word for word in argv if word != "--now"]
+    # With --now too: a turn begun by an earlier version asks for a refresh so, once this one is in.
     if rest == ["--extensions"]:
-        update_extensions(now)
+        update_extensions()
         return
     if rest:
         sys.exit(f"factory: update takes no arguments, or --extensions alone\n{UPDATE_USAGE}")

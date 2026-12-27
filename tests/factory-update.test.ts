@@ -1,18 +1,19 @@
 /**
- * `factory update`: a Mac installed from one release brought to a newer one, and its extensions
- * refreshed, at once when nothing builds and in the upkeep turn (factory_core/upkeep.py) when
- * something does. A temporary Mac is installed from an unpacked copy, a folder of release trees
- * stands for GitHub, and a stand-in Archon answers with the Runs a test names. A decoy pi first on
- * PATH shows whether a refresh reached for the person's own pi.
+ * `factory update`: a Mac installed from one release brought to a newer one, at once when nothing
+ * builds and in the upkeep turn (factory_core/upkeep.py) when something does, and its extensions
+ * refreshed, at once in either case (factory_core/run_packages.py). A temporary Mac is installed
+ * from an unpacked copy, a folder of release trees stands for GitHub, and a stand-in Archon answers
+ * with the Runs a test names. A decoy pi first on PATH shows whether a refresh reached for the
+ * person's own pi.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { makeMac, pinnedValue, projectRepo, stub, unpackedCopy } from "./fixtures/install-mac.ts";
+import { makeMac, pinnedValue, projectRepo, stub, treeContents, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -170,6 +171,9 @@ const managersFolder = (mac: Mac): string => join(factoryRoot(mac), "pm-agent");
 /** The Runs' pi folder install made. */
 const runsFolder = (mac: Mac): string => join(factoryRoot(mac), "pi-agent");
 
+/** What piCalls names the pi folder made for one refresh, which leads to a copy of the Runs' packages and is gone afterwards. */
+const copyOfRuns = "a copy of the Runs' folder";
+
 /** The pi calls the installed pi stand-in recorded, as the folder each ran for and its arguments. */
 const piCalls = (mac: Mac): Array<{ folder: string; args: string }> =>
 	readFileSync(mac.logs.pi, "utf8")
@@ -178,7 +182,9 @@ const piCalls = (mac: Mac): Array<{ folder: string; args: string }> =>
 		.map((line) => {
 			const tab = line.indexOf("\t");
 
-			return { folder: line.slice(0, tab), args: line.slice(tab + 1) };
+			const folder = line.slice(0, tab);
+
+			return { folder: [managersFolder(mac), runsFolder(mac)].includes(folder) ? folder : copyOfRuns, args: line.slice(tab + 1) };
 		});
 
 /** The calls the decoy pi on PATH recorded, each as its folder and arguments. */
@@ -394,7 +400,34 @@ void test("an install that changes nothing a Manager loads tells no Manager to r
 	}
 });
 
-void test("the Runs' extensions wait while something builds or Archon cannot say, and the Managers' and both catalogs do not", async () => {
+/** The set of packages the Runs' pi folder leads to. */
+const setInUse = (mac: Mac): string => {
+	const set = dirname(realpathSync(join(runsFolder(mac), "npm")));
+	assert.equal(dirname(realpathSync(join(runsFolder(mac), "git"))), set, "npm and git lead into one set");
+
+	return set;
+};
+
+/** Every set on the Mac, the one in use and the ones replaced. */
+const setsOn = (mac: Mac): Array<string> => {
+	const folder = dirname(setInUse(mac));
+
+	return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(folder, entry.name)).sort();
+};
+
+/** Which version of pi-chains a Run's next step loads, as the stand-in pi counts them. */
+const chainsVersion = (mac: Mac): string => readFileSync(join(runsFolder(mac), "git", "github.com", "bradley-mankoff", "pi-chains", "package.json"), "utf8");
+
+const building = (...ids: Array<string>): string => JSON.stringify({ runs: ids.map((id) => ({ id, status: "running" })) });
+
+const archonSilent = "this is not JSON";
+
+const refresh = (mac: Mac, runs: string): void => {
+	const result = runUpdate(mac, runs, ["update", "--extensions"]);
+	assert.equal(result.status, 0, result.stderr);
+};
+
+void test("the Runs' extensions are refreshed at once while a Run builds or Archon cannot say, in a copy of the set in use", () => {
 	const mac = makeMac({});
 	const releases = releasesRoot();
 
@@ -402,27 +435,99 @@ void test("the Runs' extensions wait while something builds or Archon cannot say
 		projectRepo(mac);
 		installRelease(mac, "1.0", releases);
 
-		const refreshed = [
-			{ folder: managersFolder(mac), args: "update --extensions" },
-			{ folder: managersFolder(mac), args: "update --models" },
-			{ folder: runsFolder(mac), args: "update --models" },
-		];
+		for (const [runs, version] of [[building("abc123"), 2], [archonSilent, 3]] as const) {
+			const before = setInUse(mac);
+			const held = treeContents(before);
 
-		for (const [runs, why] of [[JSON.stringify({ runs: [{ id: "abc123", status: "running" }] }), /Runs are building/], ["this is not JSON", /Archon could not be read/]] as const) {
-			const result = runUpdate(mac, runs, ["update", "--extensions"]);
-			assert.equal(result.status, 0, result.stderr);
-			assert.match(result.stdout, why);
-			assert.deepEqual(piCalls(mac), refreshed);
-
-			setRuns(mac, []);
-			await until(() => piCalls(mac).some(({ folder, args }) => folder === runsFolder(mac) && args === "update --extensions"), "refreshed the Runs' extensions in their turn");
-			await until(() => /extensions done/.test(upkeep(mac)) && !/running|waiting/.test(upkeep(mac)), "ended the turn");
+			refresh(mac, runs);
+			assert.equal(chainsVersion(mac), JSON.stringify({ version }), "the next step of a Run loads the refreshed packages");
+			assert.notEqual(setInUse(mac), before);
+			assert.deepEqual(treeContents(before), held, "a step that has begun keeps what it loaded");
+			assert.equal(queueIsHeld(mac), false, "no build is held back");
+			assert.equal(upkeep(mac), "no upkeep waits\n");
 		}
 
 		assertDecoyPiNeverRan(mac);
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
 
-		const paused = runUpdate(mac, JSON.stringify({ runs: [{ id: "def456", status: "paused" }] }), ["update", "--extensions"]);
-		assert.match(paused.stdout, patternFor(`Runs' extensions (${runsFolder(mac)})`), "a Run that waits for the person builds nothing");
+void test("two refreshes of the Runs' extensions at the same moment go one after the other, and neither is lost", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		installRelease(mac, "1.0", releases);
+
+		// The module itself, because the command refreshes the Managers' folder first, in place.
+		const slowRefresh = `import os, sys, time
+sys.path.insert(0, ${JSON.stringify(join(factoryRoot(mac), "bin"))})
+from factory_core import run_packages
+def update(folder):
+    names = os.listdir(os.path.join(folder, "npm"))
+    time.sleep(0.5)
+    open(os.path.join(folder, "npm", f"refresh-{sum(name.startswith('refresh-') for name in names) + 1}"), "w").close()
+run_packages.refresh(update)`;
+
+		const both = spawnSync("sh", ["-c", 'python3 -c "$1" & first=$!; python3 -c "$1" && wait $first', "sh", slowRefresh], { encoding: "utf8", env: mac.env });
+		assert.equal(both.status, 0, both.stderr);
+		assert.deepEqual(readdirSync(join(runsFolder(mac), "npm")).filter((name) => name.startsWith("refresh-")).sort(), ["refresh-1", "refresh-2"]);
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("a refresh of the Runs' extensions that fails ends with an error and leaves the set in use", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		const settings = join(runsFolder(mac), "settings.json");
+		const parsed: unknown = JSON.parse(readFileSync(settings, "utf8"));
+		assert.ok(isPackageList(parsed), "install left a package list");
+		writeFileSync(settings, JSON.stringify({ ...parsed, packages: [...parsed.packages, "npm:gone-from-npm"] }));
+		const before = setInUse(mac);
+		const held = treeContents(before);
+
+		const result = runUpdate(mac, building(), ["update", "--extensions"]);
+		assert.notEqual(result.status, 0);
+		assert.match(result.stderr, /404 gone-from-npm/);
+		assert.equal(setInUse(mac), before);
+		assert.deepEqual(treeContents(before), held);
+		assert.deepEqual(setsOn(mac), [before], "the copy that could not be refreshed is gone");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("a replaced set is deleted by a later refresh once every Run it was in use for has ended, and never while Archon cannot say", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+
+		const first = setInUse(mac);
+		refresh(mac, building("early"));
+		const second = setInUse(mac);
+		refresh(mac, building("early", "late"));
+		const third = setInUse(mac);
+		assert.deepEqual(setsOn(mac), [first, second, third], "the Run that began on the first set still goes");
+
+		refresh(mac, archonSilent);
+		const fourth = setInUse(mac);
+		assert.deepEqual(setsOn(mac), [first, second, third, fourth], "nothing is deleted on a guess");
+
+		refresh(mac, building("late"));
+		const fifth = setInUse(mac);
+		assert.deepEqual(setsOn(mac), [second, third, fourth, fifth], "only the first set's Runs have all ended");
+
+		refresh(mac, building());
+		assert.deepEqual(setsOn(mac), [fifth, setInUse(mac)], "a set replaced while Archon was silent goes too, and the one replaced now stays");
 	} finally {
 		cleanUp(mac, releases);
 	}
@@ -505,7 +610,7 @@ void test("factory update --extensions refreshes the Managers' folder and, with 
 			piCalls(mac),
 			[
 				{ folder: managersFolder(mac), args: "update --extensions" },
-				{ folder: runsFolder(mac), args: "update --extensions" },
+				{ folder: copyOfRuns, args: "update --extensions" },
 				{ folder: managersFolder(mac), args: "update --models" },
 				{ folder: runsFolder(mac), args: "update --models" },
 			],
@@ -560,7 +665,7 @@ void test("factory update --extensions works from any folder", () => {
 			piCalls(mac).map((call) => `${call.folder} ${call.args}`),
 			[
 				`${managersFolder(mac)} update --extensions`,
-				`${runsFolder(mac)} update --extensions`,
+				`${copyOfRuns} update --extensions`,
 				`${managersFolder(mac)} update --models`,
 				`${runsFolder(mac)} update --models`,
 			],
@@ -638,7 +743,7 @@ void test("on a Mac with no registered project, factory update --extensions stil
 			piCalls(mac),
 			[
 				{ folder: managersFolder(mac), args: "update --extensions" },
-				{ folder: runsFolder(mac), args: "update --extensions" },
+				{ folder: copyOfRuns, args: "update --extensions" },
 				{ folder: managersFolder(mac), args: "update --models" },
 				{ folder: runsFolder(mac), args: "update --models" },
 			],
@@ -670,7 +775,7 @@ void test("factory update --extensions refreshes the Factory's folders whatever 
 			piCalls(mac),
 			[
 				{ folder: managersFolder(mac), args: "update --extensions" },
-				{ folder: runsFolder(mac), args: "update --extensions" },
+				{ folder: copyOfRuns, args: "update --extensions" },
 				{ folder: managersFolder(mac), args: "update --models" },
 				{ folder: runsFolder(mac), args: "update --models" },
 			],

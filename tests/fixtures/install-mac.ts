@@ -7,7 +7,7 @@
  * on it, which setup must bring up.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { scratchDir, trackScratch } from "./scratch.ts";
@@ -229,7 +229,35 @@ if (args[0] === "install") {
 		const at = spec.indexOf("@", 1);
 		fs.mkdirSync(path.join(dir, "npm", "node_modules", at >= 0 ? spec.slice(0, at) : spec), { recursive: true });
 	}
+}
+// pi update --extensions takes each unpinned package away and puts its next version in the same
+// folder, and ends with an error at the first it cannot fetch, the ones before it already moved.
+if (args.join(" ") === "update --extensions") {
+	const dir = process.env.PI_CODING_AGENT_DIR;
+	for (const source of JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).packages ?? []) {
+		const name = source.replace(/^(npm|git):/, "");
+		if (!/^(npm|git):/.test(source) || name.indexOf("@", 1) > 0) continue;
+		if (name === "gone-from-npm") {
+			process.stderr.write("npm error 404 " + name + "\\n");
+			process.exit(1);
+		}
+		const folder = path.join(dir, ...(source.startsWith("npm:") ? ["npm", "node_modules"] : ["git"]), name);
+		const file = path.join(folder, "package.json");
+		const version = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).version : 1;
+		fs.rmSync(folder, { recursive: true, force: true });
+		fs.mkdirSync(folder, { recursive: true });
+		fs.writeFileSync(file, JSON.stringify({ version: version + 1 }));
+	}
 }`;
+
+/** Every path under a folder with the file's contents, so a test says a whole tree is
+ * untouched, not just its top; a link or a folder carries no contents. */
+export const treeContents = (folder: string): Array<string> =>
+	existsSync(folder)
+		? readdirSync(folder, { recursive: true, encoding: "utf8" })
+			.map((path) => `${path}:${lstatSync(join(folder, path)).isFile() ? readFileSync(join(folder, path), "utf8") : ""}`)
+			.sort()
+		: [];
 
 export const makeMac = (options: {
 	profile?: string;

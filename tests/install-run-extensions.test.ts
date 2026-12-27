@@ -7,10 +7,10 @@
  * links install leaves in the Factory's pi folder. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { makeMac, squashProfile, treeContents } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** A pi extension file on the Mac, outside the Factory, as a Mac's own extension is. */
@@ -168,3 +168,43 @@ void test("with RUN_EXTENSIONS empty, install leaves the extensions folder as it
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
+
+/** Each kind of Mac, with the package files that stand in plain folders there before the install. */
+const macsBefore = [
+	{ kind: "a Mac whose packages stand in plain folders", bare: false, had: ["npm/node_modules/one/index.js", "git/github.com/someone/two/index.ts"] },
+	{ kind: "a new Mac", bare: true, had: [] },
+];
+
+for (const { kind, bare, had } of macsBefore) {
+	void test(`install puts the Runs' packages in a set of their own on ${kind}, and a second install changes nothing there`, () => {
+		const mac = makeMac({ profile: squashProfile, bare });
+		const runsFolder = dirname(extensionsFolder(mac));
+
+		try {
+			for (const file of had) {
+				mkdirSync(dirname(join(runsFolder, file)), { recursive: true });
+				writeFileSync(join(runsFolder, file), file);
+			}
+
+			/** Where the two folders lead, and all they hold. */
+			const packages = () => ["npm", "git"].map((folder) => ({ leadsTo: realpathSync(join(runsFolder, folder)), holds: treeContents(realpathSync(join(runsFolder, folder))) }));
+
+			const first = mac.install();
+			assert.equal(first.status, 0, first.stderr || first.stdout);
+
+			const installed = packages();
+			const [npm, git] = installed;
+			assert.equal(dirname(npm.leadsTo), dirname(git.leadsTo), "both folders lead into one set");
+			assert.ok(!npm.leadsTo.startsWith(realpathSync(runsFolder)), "the set stands outside the pi folder");
+			assert.ok(git.holds.some((path) => path.startsWith("github.com/bradley-mankoff/pi-chains:")), "the packages install adds are in the set");
+
+			for (const file of had) {assert.equal(readFileSync(join(runsFolder, file), "utf8"), file, "what the plain folder held is in the set");}
+
+			const second = mac.install();
+			assert.equal(second.status, 0, second.stderr || second.stdout);
+			assert.deepEqual(packages(), installed);
+		} finally {
+			rmSync(dirname(mac.home), { recursive: true, force: true });
+		}
+	});
+}

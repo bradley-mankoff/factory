@@ -679,6 +679,26 @@ if new != original:
 EOF
 }
 
+# The Runs' packages in a set of their own, with one link naming the set in use
+# (bin/factory_core/run_packages.py says why). Plain folders of an earlier install move into
+# the first set.
+lay_out_run_packages() {
+	sets=$factory/run-packages
+	if [ ! -L "$sets/in-use" ]; then
+		mkdir -p "$sets/1"
+		ln -s 1 "$sets/in-use"
+	fi
+	for kind in npm git; do
+		if [ -L "$pi_dir/$kind" ]; then continue; fi
+		if [ -d "$pi_dir/$kind" ]; then
+			rm -rf "$sets/in-use/$kind"
+			mv "$pi_dir/$kind" "$sets/in-use/$kind"
+		fi
+		mkdir -p "$sets/in-use/$kind"
+		ln -s "../run-packages/in-use/$kind" "$pi_dir/$kind"
+	done
+}
+
 # link_factory_extensions <pi folder> <name>...: links the Factory's own pi extensions into one pi
 # folder and takes away every other link there to a file of project-manager/, so an extension that
 # was renamed or dropped leaves none behind.
@@ -1164,7 +1184,12 @@ WRAPPER
 
 	# The Factory's pi folder. Both files are merged, not copied: pi adds its own
 	# settings as it runs, and project setup adds each project's repo to trust.json.
-	mkdir -p "$pi_dir"
+	mkdir -p "$pi_dir" "$factory/run-packages"
+	# Descriptor 9 holds the lock a refresh takes too, until it is closed below, so no refresh
+	# copies the set in use while install writes to it.
+	exec 9>>"$factory/run-packages/lock"
+	python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+	lay_out_run_packages
 	# The Chains, Flows and bash timeout, so an AI node of a Run registers a model per role
 	# (fac-qpv.1.1), is sent back before it stops short (fac-qpv.3.1), and a command that
 	# never returns cannot hold a Run open past Archon's idle timeout (fac-rh9). pi install
@@ -1201,6 +1226,7 @@ WRAPPER
 	for package in ${RUN_PACKAGES-}; do
 		pi_install "$pi_dir" "$package"
 	done
+	exec 9>&-
 	# Extra pi extensions this Mac's Runs load, which the core cannot ship, such as one that
 	# registers a person's own logins and names their accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files,
 	# each linked into this folder's extensions/ alone.

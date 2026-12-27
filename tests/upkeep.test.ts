@@ -31,7 +31,7 @@ const upkeep = (mac: Home): string => mac.run("factory", ["upkeep"]).stdout;
 void test("upkeep that a restart of the Mac cut short is done at the next login", async () => {
 	const mac = factoryHome();
 	installerDoes(mac, "exit 0");
-	writeFileSync(join(mac.factory, "upkeep.json"), JSON.stringify({ waiting: ["apply"], running: "extensions", ended: {} }));
+	writeFileSync(join(mac.factory, "upkeep.json"), JSON.stringify({ waiting: ["apply"], running: "update", ended: {} }));
 
 	mac.run("gm-login");
 	await until(() => /apply done/.test(existsSync(join(mac.factory, "upkeep.json")) ? upkeep(mac) : ""), "did what waited");
@@ -63,4 +63,23 @@ void test("upkeep that waits for a build can be dropped, and then never runs", a
 	await until(() => !existsSync(join(mac.factory, "run-queue.held")), "let new builds start again");
 	assert.match(upkeep(mac), /no upkeep waits/);
 	assert.equal(timesInstalled(mac), 0);
+});
+
+void test("a refresh of extensions an earlier version left waiting is dropped, with no failure in the news", () => {
+	const mac = factoryHome();
+	const failed = { at: "2026-12-26 17:00", worked: false, last_lines: ["an earlier failure"] };
+	writeFileSync(join(mac.factory, "upkeep.json"), JSON.stringify({ waiting: ["extensions"], running: "extensions", ended: { extensions: failed } }));
+
+	assert.equal(mac.run("factory", ["upkeep", "--turn"]).status, 0);
+	assert.equal(upkeep(mac), "no upkeep waits\n");
+	assert.equal(existsSync(join(mac.factory, "news.jsonl")), false, "no failure in the news");
+});
+
+void test("a refresh of extensions is no upkeep, so asking for one is refused with the usage", () => {
+	const mac = factoryHome();
+
+	const asked = mac.run("factory", ["upkeep", "extensions"]);
+	assert.notEqual(asked.status, 0);
+	assert.equal(asked.stderr, "usage: factory upkeep [update|apply|cancel]\n");
+	assert.equal(upkeep(mac), "no upkeep waits\n");
 });

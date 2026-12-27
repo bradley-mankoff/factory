@@ -24,7 +24,7 @@ VERBS = {
     "wake": ("waking", "wake", "[--dry-run | <project>...]", "set the next projects going, or the ones named"),
     "pause": ("upkeep", "pause", '["<why>"]', "start no new Run and wake no project"),
     "resume": ("upkeep", "resume", "", "let Runs start and projects wake again"),
-    "upkeep": ("upkeep", "upkeep", "[update|extensions|apply|cancel]", "installs and refreshes, done when nothing builds"),
+    "upkeep": ("upkeep", "upkeep", "[update|apply|cancel]", "installs, done when nothing builds"),
     "news": ("news", "news", "[--reader <name>] [--peek] [--json]", "what happened since you were last caught up"),
     "motion": ("waking", "motion", "[--json]", "which projects are going, and how many places are free"),
     "roadmap": ("projects", "roadmap", "[--json]", "the projects in the person's order"),

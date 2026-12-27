@@ -1,26 +1,26 @@
-"""Upkeep: every change to what Runs and Managers run on takes one turn in the Run queue.
+"""Upkeep: a change to the programs Runs and Managers run on takes one turn in the Run queue.
 
-A new release, a refresh of the Runs' extensions and an install that applies a changed setting all
-need a moment when nothing builds, because a build calls the live files an install replaces. Each
-used to wait for that moment by a rule of its own, and on a busy Mac it never came. Here they wait
-together: the turn holds new starts back, lets the builds that are going finish, does all the
-upkeep that waits, and lets the starts go again, one at a time (bin/run-slots spaces them).
+A new release and an install that applies a changed setting both need a moment when nothing builds,
+because a build calls the live files an install replaces. Each used to wait for that moment by a
+rule of its own, and on a busy Mac it never came. Here they wait together: the turn holds new
+starts back, lets the builds that are going finish, does all the upkeep that waits, and lets the
+starts go again, one at a time (bin/run-slots spaces them).
 
 A Run paused at a question of the person's builds nothing, so it holds nothing up, with one
 exception: a new release changes the programs that Run will finish on. So a release also waits
 until no Run is paused, and holds no start back while it waits for the person.
 
     factory upkeep                         what waits, what runs, and how the last ones ended
-    factory upkeep update|extensions|apply add one and return; the turn runs by itself
+    factory upkeep update|apply            add one and return; the turn runs by itself
     factory upkeep cancel                  drop what still waits; a job that has begun finishes
     factory pause ["<why>"]                start no new Run and wake no project
     factory resume                         let them go again
 
-`update` brings the newest release, `extensions` refreshes the Runs' extensions, and `apply` runs
-the installed release's own installer again, which is what a changed setting needs. The turn runs
-apart from whatever asked for it, so closing that pane stops nothing. One turn runs at a time; a
-job asked for while it runs joins it. A job that fails says why here and in the news, and the
-queue goes on.
+`update` brings the newest release, and `apply` runs the installed release's own installer again,
+which is what a changed setting needs. A refresh of the Runs' extensions waits for nothing, so it
+is no job here (factory_core/run_packages.py). The turn runs apart from whatever asked for it, so
+closing that pane stops nothing. One turn runs at a time; a job asked for while it runs joins it.
+A job that fails says why here and in the news, and the queue goes on.
 
 Managers are not restarted here. Each one sees by itself that what it runs on has changed and
 restarts once it is quiet (project-manager/factory-manager.ts), so an install that changes no file
@@ -45,11 +45,10 @@ LOG = os.path.join(FACTORY_ROOT, "upkeep.log")
 HOLD = os.path.join(FACTORY_ROOT, "run-queue.held")
 JOBS = {
     "update": [os.path.join(BIN, "factory"), "update", "--now"],
-    "extensions": [os.path.join(BIN, "factory"), "update", "--extensions", "--now"],
     "apply": [os.path.join(FACTORY_ROOT, "release", "scripts", "install.sh")],
 }
 LOOK_EVERY = float(os.environ.get("FACTORY_UPKEEP_LOOK_SECONDS") or 10)
-USAGE = "usage: factory upkeep [update|extensions|apply|cancel]"
+USAGE = "usage: factory upkeep [update|apply|cancel]"
 
 
 def _state(change=None):
@@ -63,7 +62,12 @@ def _state(change=None):
                 state = json.load(handle)
         except (OSError, ValueError):
             state = {}
-        state = {"waiting": state.get("waiting", []), "running": state.get("running", ""), "ended": state.get("ended", {})}
+        # An earlier version may have left the name of a job that is none any more.
+        state = {
+            "waiting": [job for job in state.get("waiting", []) if job in JOBS],
+            "running": state.get("running", "") if state.get("running") in JOBS else "",
+            "ended": {job: end for job, end in state.get("ended", {}).items() if job in JOBS},
+        }
         if change is not None:
             change(state)
             with open(STATE + ".new", "w", encoding="utf8") as handle:
