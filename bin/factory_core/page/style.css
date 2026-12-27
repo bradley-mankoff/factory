@@ -192,6 +192,39 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 /* The filter a filtered Runs page shows (fac-as77.24.2): what it keeps only, and the tap that removes it, on one line under the heading. */
 .runs-filter { margin: var(--size-2) 0 var(--size-3); }
 .runs-filter-clear { margin-left: var(--size-2); }
+/* The Runs page. Its levels differ in kind: a project is a large heading under a line, an Epic a small grey one, a Run a card with an edge in the colour of how it stands (--run), its steps plain lines. That colour is the only one on the page. It is capped, so the eye follows a row from its name to its time. */
+#runs { max-width: 36rem; }
+#runs h2, #runs h3 { margin: 0; }
+.fold { display: flex; align-items: baseline; gap: var(--size-2); width: 100%; padding: var(--size-1) 0; border: 0; text-align: left; }
+.fold, .fold:hover { background: none; }
+.fold::before { content: "▸"; flex: none; width: .75em; color: var(--muted); font-size: var(--font-size-1); font-weight: 400; }
+.fold[aria-expanded="true"]::before { content: "▾"; }
+.fold-words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fold-count, .waits-for-you, .run-time { flex: none; font-size: var(--font-size-fluid-0); font-variant-numeric: tabular-nums; }
+.fold-count, .run-time, .run-on, .run-note, .runs-held-back { color: var(--muted); font-weight: 400; }
+.waits-for-you { color: var(--failed); font-weight: var(--font-weight-6); }
+.runs-project { border-top: var(--border-size-1) solid var(--line); padding: var(--size-1) 0 var(--size-2); }
+.runs-project h2 .fold { font-size: var(--font-size-3); font-weight: var(--font-weight-7); }
+.runs-epic h3 .fold { color: var(--muted); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-7); padding: var(--size-2) 0 var(--size-1); }
+.runs-held-back { margin: 0 0 var(--size-1); }
+.run { border-left: 4px solid var(--run); margin: 0 0 var(--size-2); padding-left: var(--size-2); }
+.run-asks { --run: var(--failed); }
+.run-building { --run: var(--ok); }
+.run-paused { --run: var(--caution); }
+.run-queued { --run: color-mix(in srgb, var(--muted) 45%, var(--bg)); }
+.run .fold { font-weight: var(--font-weight-6); }
+.run-now, .run .folded { margin-left: calc(.75rem + var(--size-2)); }
+.run-now, .run .folded, .runs-held-back { font-size: var(--font-size-fluid-0); overflow-wrap: anywhere; }
+.run-now > * + *::before { content: "·"; display: inline-block; margin: 0 var(--size-1); color: var(--muted); font-weight: 400; }
+.run-says, .run-step, .step-now .step-name { color: var(--run); font-weight: var(--font-weight-6); }
+.step { display: flex; align-items: baseline; column-gap: var(--size-2); padding: 1px 0; }
+.step::before { content: ""; flex: none; width: 1em; color: var(--muted); }
+.step-done::before { content: "✓"; }
+.step-name { min-width: 0; }
+.step-next .step-name { color: var(--muted); }
+.step .run-on { flex: 1; min-width: 0; }
+.step .run-time { margin-left: auto; }
+.run-note { margin-top: var(--size-1); }
 .snapshot-section { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
 .snapshot-section-title { font-weight: var(--font-weight-7); font-size: var(--font-size-fluid-1); }
 .snapshot-section-subtitle { color: var(--muted); margin-top: var(--size-1); }
@@ -208,20 +241,6 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .snapshot-align-right { text-align: right; }
 .snapshot-align-center { text-align: center; }
 .snapshot-search { font-size: var(--font-size-1); width: 100%; box-sizing: border-box; margin: var(--size-1) 0; padding: var(--size-2); }
-/* A row kept within an eye's follow from its left column to its right: capped at 36rem and standing at the left of a wide page, never stretched. Every group row on every Bar page carries it, because the one renderer gives it to each group item it draws; the main page's Manager rows can share it later. */
-.capped-row { max-width: 36rem; }
-.snapshot-group-item { padding: var(--size-1) 0; }
-.snapshot-group-head { display: flex; justify-content: space-between; gap: var(--size-3); }
-/* The title keeps its width first, and one wider than the line breaks between its words, so the detail is what gives way: the titles line wraps, and the detail shrinks far sooner than the title — dropped below the title when the two do not fit together, and cut with an ellipsis only when it is too wide even on a line of its own. */
-.snapshot-group-titles { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--size-2); min-width: 0; flex: 1; }
-.snapshot-group-title { font-weight: var(--font-weight-6); flex: 0 1 auto; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
-.snapshot-group-title-struck { color: var(--muted); text-decoration-line: line-through; text-decoration-color: var(--ink); }
-.snapshot-group-detail { color: var(--muted); font-size: var(--font-size-fluid-0); flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.snapshot-group-values { flex: none; }
-.snapshot-group-subtitle { color: var(--muted); font-size: var(--font-size-fluid-0); }
-.snapshot-group-value { font-variant-numeric: tabular-nums; }
-.snapshot-waiting { display: block; text-align: right; color: var(--muted); font-size: var(--font-size-fluid-0); }
-.snapshot-group-children { margin-left: var(--size-3); border-left: var(--border-size-1) solid var(--line-soft); padding-left: var(--size-2); }
 .snapshot-link { display: block; padding: var(--size-1) 0; }
 .snapshot-link-subtitle { display: block; color: var(--muted); font-size: var(--font-size-fluid-0); }
 .snapshot-note, .snapshot-updated { color: var(--muted); font-size: var(--font-size-fluid-0); margin-top: var(--size-1); }

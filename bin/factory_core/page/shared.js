@@ -5,9 +5,19 @@ function pagePrefix() {
   return location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
 }
 
+function makeElement(tag, className, text) {
+  const element = document.createElement(tag);
+
+  if (className) {element.className = className;}
+
+  if (text !== undefined) {element.textContent = text;}
+
+  return element;
+}
+
 // The sidebar's pages, drawn fresh with each data arrival so a page this
 // Mac gains or loses appears and goes without a reload: Main itself, and
-// each bar page it can serve, each address relative to this page (the
+// each other page it can serve, each address relative to this page (the
 // server names them so), with the open page marked. The menu button at
 // the top opens and closes it on a narrow screen; a wide screen shows it
 // always, by CSS, and the button hidden.

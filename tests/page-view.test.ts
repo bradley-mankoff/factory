@@ -1,7 +1,7 @@
 /**
  * What the status page's main screen shows and sends (main.js on main.html in bin/factory_core/page/),
- * opened in a stand-in browser on facts written here, and when it and the bar pages' script ask for
- * their data. The facts themselves, and what the server does with an act, are tests/page.test.ts.
+ * opened in a stand-in browser on facts written here, and when every screen's script asks for
+ * its data. The facts themselves, and what the server does with an act, are tests/page.test.ts.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -361,7 +361,7 @@ const heldScreen = async (name: string, address: string, answer: () => object) =
 	return { screen, answered };
 };
 
-for (const [name, address, answer] of [["main", "http://mac.test/", facts([])], ["bar", "http://mac.test/runs/", { pages: [], snapshot: null, message: null, filter: null }]] as const) {
+for (const [name, address, answer] of [["main", "http://mac.test/", facts([])], ["bar", "http://mac.test/usage/", { pages: [], snapshot: null, message: null }], ["runs", "http://mac.test/runs/", { pages: [], projects: [], starts: [], held_back: "", message: null, filter: null }]] as const) {
 	void test(`the ${name} script sends no request while one is unanswered`, async () => {
 		const { screen, answered } = await heldScreen(name, address, () => answer);
 		screen.show();

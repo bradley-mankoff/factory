@@ -84,38 +84,36 @@ def _by_project_and_id(beads):
 
 
 def _facts(going, by_project):
-    """Each Run going as both screens show it, the ones that wait on the person first."""
+    """Each Run going, with what both screens show of it."""
     known = _steps_known(going)
     found = []
     for run in going:
         steps = known.get(run.id, {})
         done = run.steps.index(run.step) if run.step in run.steps else 0
-        children = []
+        shown = []
         for place, name in enumerate(run.steps):
             step = steps.get(name, {})
-            child = {"id": name, "title": name}
-            if _on(step):
-                child["detail"] = f"· {_on(step)}"
+            entry = {"name": name, "on": _on(step), "state": "now" if name == run.step else "done" if place < done else "next"}
             if name == run.step:
-                child["value"] = {"text": "now", "since": step.get("started_at") or run.started_at}
-            elif place < done:
-                child["value"] = {"text": "done"}
-            children.append(child)
+                entry["since"] = step.get("started_at") or run.started_at
+            shown.append(entry)
         found.append({
             **name_of(run.bead, run.workflow, run.asked, by_project.get(run.project, {}))._asdict(),
-            "id": run.id, "project": run.project, "waiting": run.status == "paused", "since": run.started_at,
-            "detail": " · ".join(part for part in (run.step, _on(steps.get(run.step, {}))) if part),
-            "steps": children,
+            "id": run.id, "project": run.project, "paused": run.status == "paused", "since": run.started_at,
+            "step": run.step, "on": _on(steps.get(run.step, {})), "steps": shown,
         })
-    return sorted(found, key=lambda run: not run["waiting"])
+    return found
 
 
 def run_lines_by_project(going, beads):
-    """The main page's Run lines, by project, named from each project's `beads`. None show while Archon
-    cannot say which Runs are `going`."""
+    """The main page's Run lines, by project, named from each project's `beads`, the paused ones first.
+    None show while Archon cannot say which Runs are `going`."""
     lines = {}
-    for run in _facts(going or [], _by_project_and_id(beads)):
-        lines.setdefault(run["project"], []).append({name: run[name] for name in ("id", "epic_id", "epic", "waiting", "title", "detail", "note")})
+    for run in sorted(_facts(going or [], _by_project_and_id(beads)), key=lambda run: not run["paused"]):
+        lines.setdefault(run["project"], []).append({
+            **{name: run[name] for name in ("id", "epic_id", "epic", "title", "note")},
+            "waiting": run["paused"], "detail": " · ".join(part for part in (run["step"], run["on"]) if part),
+        })
     return lines
 
 
@@ -125,43 +123,39 @@ def _keeps(kept, project, epic_id):
 
 
 def _starts_waiting(starts, kept, by_project):
-    """The section naming the builds that wait for their turn, in order, and why none may start now
-    where something holds them back; none when nothing waits."""
-    items = []
+    """The builds that wait for their turn, in order, each with its place among all of them."""
+    found = []
     for place, start in enumerate(starts, start=1):
         # Until Archon has said what a resumed Run is, or where it cannot, only what the queue calls the start names it.
         name = name_of(start["bead"], start["workflow"], start["asked"] or start["what"], by_project.get(start["project"], {}))
         if _keeps(kept, start["project"], name.epic_id):
-            items.append({
-                "id": f"waiting-{place}", "title": name.title, "note": name.note,
-                "subtitle": " · ".join(part for part in (start["project"], name.epic) if part),
-            })
-    return [{"kind": "groups", "id": "waiting", "title": "Waiting to start", "subtitle": runs.held_back(), "items": items}] if items else []
+            found.append({"place": place, "project": start["project"], "epic": name.epic, "title": name.title, "note": name.note})
+    return found
 
 
-def _run_item(run, asked):
-    """One Run as the page's renderer draws it. `asked` holds the Runs an open question waits for."""
-    item = {"id": run["id"], "title": run["title"], "note": run["note"], "value": {"text": "", "since": run["since"]}, "children": run["steps"]}
-    if run["detail"]:
-        item["detail"] = run["detail"]
-    if run["waiting"] and run["id"] in asked:
-        item["actions"] = [{"id": "open-ask", "label": "Answer its question on the main page", "kind": "link", "serverLink": True, "url": f"../#ask-{run['id']}"}]
-    return item
+def _run_shown(run, asked):
+    """One Run as the page gets it. It `asks` while an open question waits for it, and `asked` holds those Runs."""
+    state = "building" if not run["paused"] else "asks" if run["id"] in asked else "paused"
+    return {"state": state, **{name: run[name] for name in ("id", "title", "note", "since", "step", "on", "steps")}}
 
 
-def _project_section(place, project, going, asked):
-    """One project's Runs: those of no Epic first, then each Epic by name with its Runs inside it."""
-    items = [_run_item(run, asked) for run in going if not run["epic_id"]]
+def _project_shown(project, going, asked):
+    """One project's Runs: those of no Epic, and each Epic by name with its own."""
     held = {run["epic_id"]: run["epic"] for run in going if run["epic_id"]}
-    for epic_id in sorted(held, key=lambda each: (name_order(held[each]), each)):
-        items.append({"id": f"epic-{epic_id}", "title": held[epic_id], "children": [_run_item(run, asked) for run in going if run["epic_id"] == epic_id]})
-    return {"kind": "groups", "id": f"runs-{place}", "title": project or "Unknown project", "items": items}
+    return {
+        "name": project or "Unknown project", "runs": [_run_shown(run, asked) for run in going if not run["epic_id"]],
+        "epics": [
+            {"id": epic_id, "name": held[epic_id], "runs": [_run_shown(run, asked) for run in going if run["epic_id"] == epic_id]}
+            for epic_id in sorted(held, key=lambda each: (name_order(held[each]), each))
+        ],
+    }
 
 
 def runs_page(query, questions):
-    """The Runs page as the one renderer draws it, or None when Archon cannot say, and the filter its
-    address names, in the words a person reads, or None. `questions` gives the Runs an open question on
-    the main page waits for, each of which links to it."""
+    """The Runs page's facts: each project's Runs, the builds that wait for their turn and why none of them may
+    start now, and the filter the page's address names, in the words a person reads, or None. Where Archon
+    cannot say what is going, `projects` is None and `message` says so. `questions` gives the Runs an open
+    question on the main page waits for."""
     named = parse_qs(query or "")
     kept = {name: named[name][0] for name in FILTERS if named.get(name)}
     going, starts = runs.going(), runs.waiting()
@@ -172,13 +166,14 @@ def runs_page(query, questions):
         _id, epic = _epic_named(kept["epic"], by_project.get(kept.get("project"), {}))
         shown["epic"] = epic or kept["epic"]
     if going is None:
-        return None, shown or None
+        return {"projects": None, "message": "Archon could not be read, so which Runs are going is not known right now.", "filter": shown or None}
     facts = [run for run in _facts(going, by_project) if _keeps(kept, run["project"], run["epic_id"])]
-    asked = questions() if any(run["waiting"] for run in facts) else set()
-    projects = sorted({run["project"] for run in facts}, key=name_order)
+    asked = questions() if any(run["paused"] for run in facts) else set()
+    waiting = _starts_waiting(starts, kept, by_project)
     return {
-        "title": "Runs", "generatedAt": record.now(), "label": {"text": f"▶ {len(facts)}" if facts else "Nothing is building"},
-        "sections": [
-            _project_section(place, project, [run for run in facts if run["project"] == project], asked) for place, project in enumerate(projects)
-        ] + _starts_waiting(starts, kept, by_project),
-    }, shown or None
+        "projects": [
+            _project_shown(project, [run for run in facts if run["project"] == project], asked)
+            for project in sorted({run["project"] for run in facts}, key=name_order)
+        ],
+        "starts": waiting, "held_back": runs.held_back() if waiting else "", "message": None, "filter": shown or None,
+    }

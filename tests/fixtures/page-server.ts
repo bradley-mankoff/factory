@@ -68,6 +68,30 @@ export type PageData = {
 	projects: Array<Project>;
 };
 
+/** A Run as the Runs page's facts give it. `asks` waits for the person's answer. */
+export type RunFacts = {
+	id: string;
+	title: string;
+	/** Its Bead's id and its Workflow. */
+	note: string;
+	state: "asks" | "building" | "paused";
+	since: string;
+	step: string;
+	/** The login, model and thinking level its step runs on. */
+	on: string;
+	steps: Array<{ name: string; on: string; state: "done" | "now" | "next"; since?: string }>;
+};
+
+export type RunsData = {
+	pages: Array<{ title: string; href: string; current: boolean }>;
+	/** null while Archon cannot say what is going, with the reason as `message`. */
+	projects: Array<{ name: string; runs: Array<RunFacts>; epics: Array<{ id: string; name: string; runs: Array<RunFacts> }> }> | null;
+	starts?: Array<{ place: number; project: string; epic: string; title: string; note: string }>;
+	held_back?: string;
+	message: string | null;
+	filter: { project?: string; epic?: string } | null;
+};
+
 export type Reply = { status: number; headers: IncomingHttpHeaders; body: string };
 
 export type PageServer = {

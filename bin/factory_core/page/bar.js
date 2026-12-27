@@ -32,31 +32,13 @@ function valueClass(value) {
   return value && (value.value === null || value.value === undefined) ? ' snapshot-unavailable' : '';
 }
 
-function makeElement(tag, className, text) {
-  const element = document.createElement(tag);
-
-  if (className) {element.className = className;}
-
-  if (text !== undefined) {element.textContent = text;}
-
-  return element;
-}
-
 function valueSpan(value, baseClass) {
   return makeElement('span', baseClass + valueClass(value), displayedText(value));
 }
 
-function openableLink(url, className, serverLink) {
-  // A bars' https address opens, as it always has. A relative address inside
-  // this server's own paths opens only on a link this server itself joined
-  // into the snapshot and marked serverLink (a waiting Run's link to its Ask
-  // on the main page, fac-as77.24.5): the server takes that mark out of every
-  // snapshot it serves before adding its own, so a marked link in what a page
-  // receives is the server's own, and a relative address a snapshot itself
-  // wrote stays plain text. A protocol-relative //host address is another
-  // host's, and opens nothing, marked or not.
-  const relative = typeof url === 'string' && (url.startsWith('../') || url.startsWith('./') || url.startsWith('#') || /^\/(?!\/)/.test(url));
-  const safe = typeof url === 'string' && (/^https?:\/\//i.test(url) || (serverLink === true && relative));
+function openableLink(url, className) {
+  // Only a full web address opens: any other one an app writes stays plain text.
+  const safe = typeof url === 'string' && /^https?:\/\//i.test(url);
   const element = document.createElement(safe ? 'a' : 'span');
   element.className = className;
 
@@ -165,67 +147,6 @@ function renderList(section, container, sectionIndex) {
   if (section.note) {container.append(makeElement('div', 'snapshot-note', section.note));}
 }
 
-function groupItem(item, container) {
-  // Every group row carries capped-row (style.css): its title and its values
-  // stay within 36rem at the left of a wide page, so the eye follows a row
-  // from its left column to its right instead of crossing the whole page.
-  const box = makeElement('div', 'snapshot-group-item capped-row');
-  const head = makeElement('div', 'snapshot-group-head');
-  const titles = makeElement('span', 'snapshot-group-titles');
-  // A struck item's title alone is struck through and greyed (bar-kit v0.3.0,
-  // its line in the primary colour from v0.4.0); a missing struck means not
-  // struck, and the mark never reaches the item's children below.
-  const title = makeElement('span', 'snapshot-group-title' + (item.struck === true ? ' snapshot-group-title-struck' : ''));
-  title.textContent = String(item.title || '');
-  titles.append(title);
-
-  // A detail stands on the title line right after the title, in the subtitle's
-  // small secondary style on one truncated line (bar-kit v0.4.0); the title
-  // keeps its full width first, so the detail is what gives way: it stands
-  // beside the title when both fit together, drops below the title when
-  // they do not (the titles line wraps), and is cut with an ellipsis only
-  // when it is too wide even on a line of its own (style.css's group rules).
-  if (typeof item.detail === 'string' && item.detail) {titles.append(makeElement('span', 'snapshot-group-detail', item.detail));}
-
-  head.append(titles);
-  const values = makeElement('span', 'snapshot-group-values');
-
-  if (item.value) {values.append(valueSpan(item.value, 'snapshot-group-value'));}
-
-  if (item.waiting) {
-    const waitingWord = colorWordClass(item.waiting.color) || ' snapshot-color-orange';
-    values.append(makeElement('span', 'snapshot-waiting' + waitingWord, 'waiting ' + displayedText(item.waiting)));
-  }
-
-  head.append(values);
-  box.append(head);
-
-  // A subtitle keeps its own line under the title line (bar-kit v0.4.0), so a
-  // detail on the title line never crowds it; both stand as written.
-  if (item.subtitle) {box.append(makeElement('div', 'snapshot-group-subtitle', item.subtitle));}
-
-  for (const action of item.actions || []) {
-    if (action.kind === 'link' && action.url) {
-      const link = openableLink(action.url, 'snapshot-link snapshot-action', action.serverLink === true);
-      link.textContent = action.label || '';
-      box.append(link);
-    }
-  }
-
-  if (item.children && item.children.length) {
-    const children = makeElement('div', 'snapshot-group-children');
-
-    for (const child of item.children) {groupItem(child, children);}
-
-    box.append(children);
-  }
-
-  // The server's own Runs carry their Bead's id and Workflow here, last and small.
-  if (item.note) {box.append(makeElement('div', 'snapshot-note', item.note));}
-
-  container.append(box);
-}
-
 function renderLinks(section, container) {
   for (const item of section.items || []) {
     const link = openableLink(item.url, 'snapshot-link');
@@ -278,8 +199,6 @@ function renderSnapshot(snapshot) {
       renderMeters(section, box);
     } else if (section.kind === 'list') {
       renderList(section, box, sectionIndex);
-    } else if (section.kind === 'groups') {
-      for (const item of section.items || []) {groupItem(item, box);}
     } else if (section.kind === 'links') {
       renderLinks(section, box);
     } else if (section.kind === 'notice') {
@@ -309,33 +228,8 @@ function unavailableLine() {
   return PAGE_TITLE + ' is not available right now.';
 }
 
-// The filter the Runs page's address named (fac-as77.24.2), shown where the
-// person opened it from: the project and Epic it keeps only those
-// Runs for, with a tap that removes it and opens every Run again. No filter
-// — every other Bar page, and the Runs page opened plain — shows nothing.
-// The removal names this page itself (../runs/), so it stays inside
-// whatever mount the page was reached through.
-function renderRunsFilter(filter) {
-  const container = document.getElementById('runs-filter');
-
-  if (!container) {return;}
-
-  container.textContent = '';
-  container.className = '';
-
-  if (!filter || (!filter.project && !filter.epic)) {return;}
-
-  const shown = [filter.project, filter.epic].filter(Boolean).join(' \u00b7 ');
-  container.className = 'runs-filter';
-  container.append(makeElement('span', 'runs-filter-label', 'Showing only ' + shown + ' Runs'));
-  const clear = makeElement('a', 'runs-filter-clear', 'Show all Runs');
-  clear.href = '../runs/';
-  container.append(clear);
-}
-
 function renderBarData(data) {
   renderSidebar(data.pages);
-  renderRunsFilter(data.filter);
 
   if (!data.snapshot) {
     const container = document.getElementById('snapshot');
@@ -353,10 +247,7 @@ function renderBarData(data) {
 
 async function loadBar() {
   try {
-    // The page's own query rides along, so a filtered Runs page asks for
-    // its filtered snapshot (fac-as77.24.2); a page opened plain asks as it
-    // always did, location.search being empty there.
-    const answer = await fetch(pagePrefix() + 'data.json' + (location.search || ''));
+    const answer = await fetch(pagePrefix() + 'data.json');
     renderBarData(await answer.json());
   } catch {
     const container = document.getElementById('snapshot');
