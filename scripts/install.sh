@@ -31,7 +31,9 @@
 # deletes scratch left in /tmp for two days at login and every six hours; and the GM grants file
 # (`~/.local/state/factory/gm/grants`), which every install touches with no setting
 # naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). A part
-# taken out of PARTS loses its launchd jobs at the next install. Project Managers
+# taken out of PARTS loses its launchd jobs at the next install. `usage-app` and `memory-app`
+# turn the login jobs of two menu bar apps on, and install turns them off without those names;
+# it writes neither app nor its job file, which belong to repos of their own. Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and run through the commands/pi script; the person's pi is left as it is
@@ -196,13 +198,15 @@ ensure_homebrew_env() {
 	exit 1
 }
 
-# Whether the Profile's PARTS names one part. Every step install takes outside the Factory's
-# folders runs only when PARTS names it, except the GM's login job, the /tmp sweep's login
-# job and the GM's grants file, which every install writes with no setting naming them, so a
-# neutral Profile's install writes nothing else outside them (fac-amz.5, fac-0r6.2,
-# fac-as77.31.4, fac-as77.31.7, fac-as77.76.1). PARTS ships empty and setup records the
-# person's ticks there. install_factory has refused any name no step here asks about. A
-# value may run over lines or end in a carriage return, so it is read word by word.
+# Whether the Profile's PARTS names one part. Install writes outside the Factory's folders
+# only for a part PARTS names, except the GM's login job, the /tmp sweep's login job and the
+# GM's grants file, which every install writes with no setting naming them (fac-amz.5,
+# fac-0r6.2, fac-as77.31.4, fac-as77.31.7, fac-as77.76.1). A part PARTS does not name is
+# switched off: drop_unasked_jobs takes its login jobs away, and switch_app_jobs turns an
+# app's job off. PARTS ships empty and setup records the person's ticks there.
+# install_factory has refused any name the settings list does not know; usage-page and
+# memory-page are known there but asked about only by the status page. A value may run over
+# lines or end in a carriage return, so it is read word by word.
 part_on() {
 	for part in $(printf '%s' "${PARTS-}" | tr '\r' ' '); do
 		[ "$part" != "$1" ] || return 0
@@ -1208,6 +1212,7 @@ WRAPPER
 	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
 	if part_on hub; then publish_hub; fi
 	drop_unasked_jobs
+	switch_app_jobs
 	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
 	# the Mac is on, so unlike the jobs above this one is no part to tick (fac-as77.31.4).
 	gm_job
@@ -1350,6 +1355,47 @@ drop_unasked_jobs() {
 		fi
 	done
 	[ -z "$dropped" ] || echo "removed the login jobs no setting asks for any more:$dropped"
+}
+
+# Turns the login jobs of the usage and memory apps on or off in launchd, as PARTS says
+# (fac-as77.30.4). The app and its job file belong to a repo of its own and are never written.
+# launchctl enable and disable act on a job's name for the whole account, whatever home this
+# install runs in, so a job is touched only where its file is in this home and launchd has not
+# loaded one of that name from elsewhere. A failure is a note: no part of the Factory needs
+# either app.
+switch_app_jobs() {
+	app_switches=$(addons_py apps)
+	for app in $app_switches; do
+		app_switch=${app%%=*}
+		label=${app#*=}
+		plist=$HOME/Library/LaunchAgents/$label.plist
+		if [ ! -f "$plist" ]; then
+			if part_on "$app_switch"; then
+				echo "note: PARTS names $app_switch, but this Mac has no login job $label, so the switch did nothing" >&2
+			fi
+			continue
+		fi
+		loaded=
+		if from=$(job_loaded_from "$label"); then
+			own_job_file "$label" "$from" || {
+				echo "note: a $label job is already loaded from $from, so $app_switch left it as it is" >&2
+				continue
+			}
+			loaded=1
+		fi
+		if part_on "$app_switch"; then
+			# Enabled first: launchd refuses to load a disabled job.
+			if ! launchctl enable "gui/$(id -u)/$label" ||
+				{ [ -z "$loaded" ] && ! launchctl bootstrap "gui/$(id -u)" "$plist"; }; then
+				echo "note: launchctl could not turn $label on" >&2
+			fi
+		elif ! launchctl disable "gui/$(id -u)/$label"; then
+			echo "note: launchctl could not turn $label off" >&2
+		elif [ -n "$loaded" ]; then
+			stop_job "$label"
+			echo "stopped $label, which no longer opens at login; to have it back, add $app_switch to PARTS and install again"
+		fi
+	done
 }
 
 # One launchd job at login, $1 the job's label and $2 the plist body. The file is written

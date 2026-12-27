@@ -155,11 +155,11 @@ SETTINGS = [
     ),
     _entry(
         "PARTS", "What install does beside packages",
-        "What install does on this Mac beside installing packages: commands links the Factory's commands into ~/.local/bin, login-jobs starts the herdr server and the Beads board at login, refreshes the model catalogs hourly and runs the watchdog, archon-web starts Archon's web page at login, and hub starts the status page at login.",
+        "What install does on this Mac beside installing packages: commands links the Factory's commands into ~/.local/bin, login-jobs starts the herdr server and the Beads board at login, refreshes the model catalogs hourly and runs the watchdog, archon-web starts Archon's web page at login, and hub starts the status page at login. usage-app and memory-app open the usage and memory menu bar apps at login on a Mac that has them, and usage-page and memory-page show their pages on the status page, where a change counts at once.",
         "list of words", "", "Add-ons and packages", "after Apply",
-        choices=["commands", "login-jobs", "archon-web", "hub"],
+        choices=["commands", "login-jobs", "archon-web", "hub", "usage-app", "usage-page", "memory-app", "memory-page"],
         allows_none=True,
-        none_means="install links no command and starts none of these at login",
+        none_means="install links no command, starts none of these at login, and the status page shows neither app's page",
     ),
     _entry(
         "ADDONS", "Add-ons each pi loads",

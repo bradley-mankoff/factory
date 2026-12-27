@@ -842,11 +842,14 @@ esac`,
 	// again. The log is what install asked; the state file is what the Mac has loaded, one
 	// job a line: a label alone was loaded from this home's Library/LaunchAgents, and a
 	// label, a tab and a path from that file. print answers with the path line real
-	// launchd gives, which is one tab, then path = <file>.
+	// launchd gives, which is one tab, then path = <file>. A label disable was called for is
+	// a line of a second file until enable takes it out, and bootstrap refuses it, with the
+	// status real launchd gives.
 	stub(
 		join(bin, "launchctl"),
 		`printf '%s\\n' "$*" >> "$LAUNCHCTL_LOG"
 loaded=$HOME/.launchctl-loaded
+disabled=$HOME/.launchctl-disabled
 touch "$loaded"
 case "$1" in
 print)
@@ -857,8 +860,16 @@ print)
 	' "$loaded"
 	exit
 	;;
+enable | disable)
+	label=$(printf '%s' "$2" | sed 's|.*/||')
+	touch "$disabled"
+	grep -vxF "$label" "$disabled" > "$disabled.new"
+	[ "$1" = enable ] || printf '%s\\n' "$label" >> "$disabled.new"
+	mv "$disabled.new" "$disabled"
+	;;
 bootstrap)
 	label=$(basename "$3" .plist)
+	! grep -qsxF "$label" "$disabled" || { echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; }
 	cut -f 1 "$loaded" | grep -qxF "$label" && exit 0
 	printf '%s\\n' "$label" >> "$loaded"
 	exit

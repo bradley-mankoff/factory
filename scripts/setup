@@ -689,13 +689,14 @@ set_addon() {
 }
 
 # The two checkbox lists of the guided run (fac-amz.3): the Factory's own add-ons, which
-# are the names PARTS takes, ticked as this Mac's PARTS has them, or all ticked while it
-# is empty, so a newcomer starts with what the Factory needs; then the vetted packages,
-# only proven to work with it, unticked until this Mac's ADDONS names them. --on and --off
-# change one line each; --yes writes the first list into PARTS, with any name there that
-# this step does not offer, and only the changes to the second into ADDONS, which also
-# holds lines the person wrote and this step must not undo. A Mac with every part unticked
-# is saved as `none`, because the shipped Profile's empty PARTS means nobody has chosen.
+# are the names PARTS takes except the switches of the usage and memory apps, ticked as this
+# Mac's PARTS has them, or all ticked while it is empty, so a newcomer starts with what the
+# Factory needs; then the vetted packages, only proven to work with it, unticked until this
+# Mac's ADDONS names them. --on and --off change one line each; --yes writes the first list
+# into PARTS, with any name there that this step does not offer, and only the changes to the
+# second into ADDONS, which also holds lines the person wrote and this step must not undo. A
+# PARTS left with no name is saved as `none`, because the shipped Profile's empty PARTS means
+# nobody has chosen.
 addons_step() {
 	factory_parts=$(addons_py parts)
 	vetted_packages=$(addons_py vetted)

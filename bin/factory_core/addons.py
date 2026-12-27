@@ -28,11 +28,12 @@ The first install after the four old lines (PM_PACKAGES, RUN_PACKAGES, PM_EXTENS
 RUN_EXTENSIONS) existed carries them into ADDONS and leaves the old lines as comments, so
 after that nothing reads them. The same step carries the names install acts on from
 FACTORY_ADDONS and VETTED_EXTENSIONS into PARTS, the setting for what install does beside
-packages, says which other names it left out, and stops an install whose PARTS holds a name
-install does not know. A path a Mac does not have loaded nothing before, so it is
-left out and the carry-over says so; a source in ADDONS that is neither a package source
-nor a path on this Mac, or a pi that is not one of the three, stops an install before it
-changes either Factory pi folder, naming the line. The word `none` as the whole ADDONS
+packages, with the switches of the usage and memory apps this Mac has. It says which other
+names it left out, and stops an install whose PARTS holds a name install does not know. A
+path a Mac does not have loaded nothing before, so it is left out and the carry-over says
+so; a source in ADDONS that is neither a package source nor a path on this Mac, or a pi
+that is not one of the three, stops an install before it changes either Factory pi folder,
+naming the line. The word `none` as the whole ADDONS
 value is an empty list wherever the setting is read, as factory_core/settings.py reads
 it. A source is read the way pi's own parser reads it (`parseSource` and `parseGitUrl`
 in pi's package-manager and git modules): `npm:` with any version or range, a `git:`
@@ -49,8 +50,9 @@ of a source serves the check, the carry-over and the name.
 The Profile is read and rewritten by factory_core/settings.py alone.
 
 The command line is install.sh's interface: `carry`, `packages`, `extensions`, `source`
-and `write-packages`, each answering from the shipped list and the Profile's ADDONS. The
-add-ons step of scripts/setup uses `parts`, which prints the names PARTS takes, `vetted`,
+and `write-packages`, each answering from the shipped list and the Profile's ADDONS, and
+`apps`, which prints each app's switch and login job as <switch>=<label>. The add-ons step
+of scripts/setup uses `parts`, which prints the names in PARTS it offers, `vetted`,
 which prints the vetted packages, or with --named only those ADDONS names now, and `choose`,
 which puts one in or takes it out.
 """
@@ -64,6 +66,7 @@ from collections import namedtuple
 from urllib.parse import unquote, urlparse, urlunparse
 
 from factory_core import settings as settings_module
+from factory_core.page import bars
 
 PIS = ("managers", "runs", "person")
 
@@ -574,7 +577,9 @@ def carry_over(profile, person_dir):
     loads today gets a `person` line too, naming the package without a version, whether or
     not an old line named it; what only his pi has is not carried over. A carried path this
     Mac does not have is left out with a note, because it loaded nothing before, and so is
-    a name install did nothing for; the notes are returned for the caller to print."""
+    a name install did nothing for. PARTS also gains the switches of each menu bar app this
+    Mac has, so that no app and no page disappears at the update. The notes are returned for
+    the caller to print."""
     held = settings_module.profile_values(profile, ["ADDONS", "PARTS"])
     _addons_in(held)
     parts = settings_module.entry("PARTS")
@@ -628,11 +633,29 @@ def carry_over(profile, person_dir):
         left_out = dict.fromkeys(word for word in old if word not in parts["choices"])
         if left_out:
             notes.append(f"note: not carried into PARTS, because install did nothing for them: {_listed(left_out)}")
-        return " ".join(dict.fromkeys(now + [word for word in old if word in parts["choices"]]))
+        switches = [name for page in bars.app_pages() if _has_app(page) for name in _switches_of(page)]
+        return " ".join(dict.fromkeys(now + [word for word in old if word in parts["choices"]] + switches))
 
     settings_module.replace_old_keys(profile, _OLD_KEYS, "ADDONS", addons_value)
     settings_module.replace_old_keys(profile, _OLD_PART_KEYS, "PARTS", parts_value)
     return notes
+
+
+def _switches_of(page):
+    """The two names PARTS takes for one app: the app's own and its page's."""
+    return page["app_part"], page["page_part"]
+
+
+def _has_app(page):
+    """Whether this Mac has the app a page is drawn from: its login job, or what its page reads."""
+    job = os.path.join(os.path.expanduser("~"), "Library", "LaunchAgents", f"{page['job']}.plist")
+    return os.path.isfile(job) or bars.bar_page_available(page)
+
+
+def offered_parts():
+    """The names in PARTS the add-ons step of scripts/setup offers: all but the apps' switches."""
+    switches = {name for page in bars.app_pages() for name in _switches_of(page)}
+    return [name for name in settings_module.entry("PARTS")["choices"] if name not in switches]
 
 
 def _listed(words):
@@ -779,6 +802,7 @@ def main(argv):
     write.add_argument("--agy", action="store_true")
 
     commands.add_parser("parts")
+    commands.add_parser("apps")
 
     vetted = commands.add_parser("vetted")
     vetted.add_argument("--named", action="store_true")
@@ -807,7 +831,9 @@ def main(argv):
             entries = merged_entries(_profile_entries(args.profile), conditions)
             write_packages(args.settings, package_sources(entries, args.pi, conditions, "all"))
         elif args.command == "parts":
-            print(*settings_module.entry("PARTS")["choices"])
+            print(*offered_parts())
+        elif args.command == "apps":
+            print(*(f"{page['app_part']}={page['job']}" for page in bars.app_pages()))
         elif args.command == "vetted":
             print(*(vetted_named() if args.named else VETTED))
         elif args.command == "choose":

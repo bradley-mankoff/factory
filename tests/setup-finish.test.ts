@@ -660,6 +660,25 @@ void test("a Mac whose person unticked every part is not offered them ticked aga
 	});
 });
 
+void test("the add-ons step neither offers the switches for the usage and memory apps nor changes them", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, "PARTS='commands usage-app'");
+		assert.doesNotMatch(setup(mac, "addons").stdout, /usage|memory/, "none is offered");
+		assert.notEqual(setup(mac, "addons", "--yes", "--on", "memory-page").status, 0, "nor taken");
+		setupWithYes(mac, "addons", "--on", "hub");
+		assert.equal(profile(mac, "PARTS"), "commands usage-app hub");
+	});
+});
+
+void test("unticking every part the add-ons step offers leaves the usage app's switch alone in PARTS", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, "PARTS='commands login-jobs archon-web hub usage-app'");
+		setupWithYes(mac, "addons", "--off", "commands", "--off", "login-jobs", "--off", "archon-web", "--off", "hub");
+		assert.equal(profile(mac, "PARTS"), "usage-app");
+		assert.doesNotMatch(setup(mac, "addons").stdout, /\[x\]/, "and the next run still has every part unticked");
+	});
+});
+
 void test("the add-ons step keeps what ADDONS already holds, and a tick adds only the pis a package's own line lacks", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const own = "git:github.com/example/pi-mine managers\ngit:github.com/bradley-mankoff/pi-soft-delete@v1 runs";
