@@ -6,7 +6,7 @@
  * is a link to the main checkout's file, so setting it up writes the shared
  * settings without overwriting the main checkout's Manager pane name through the
  * link. The seam is installation on a temporary Mac (see tests/fixtures/install-mac.ts):
- * git and bd are the real ones, the outside world is stand-ins at the edge, and the
+ * git is the real one, the outside world is stand-ins at the edge, and the
  * test reads back whether install finished, the `.env` files it left, and the
  * Managers' trust list.
  */

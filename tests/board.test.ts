@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, preparedMac, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
@@ -136,17 +136,26 @@ const makeProject = (mac: Mac, name: string, options: { beads?: boolean } = {}):
 
 const projectsFile = (mac: Mac): string => join(mac.home, ".config", "factory", "projects");
 
+/** A Mac whose install registered the one and two projects with the board: a copy of the
+ * template home built once for them, its projects registered by that one install. */
+const boardOneTwoMac = (): Mac =>
+	preparedMac(
+		"board-one-two",
+		(template) => {
+			const one = makeProject(template, "one");
+			const two = makeProject(template, "two");
+			writeFileSync(projectsFile(template), `${one}\n${two}\n`);
+			assert.equal(template.install().status, 0);
+		},
+		() => makeMac({ profile: squashProfile }),
+	);
+
 void test("install writes a launchd job that starts the board at login and registers every project with it", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = boardOneTwoMac();
+	const one = join(mac.home, "Developer", "one");
+	const two = join(mac.home, "Developer", "two");
 
 	try {
-		const one = makeProject(mac, "one");
-		const two = makeProject(mac, "two");
-		writeFileSync(projectsFile(mac), `${one}\n${two}\n`);
-
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		const job = jobAt(mac);
 		assert.equal(job.Label, "factory.bdui");
 		assert.equal(job.RunAtLoad, true, "the board starts at login");
@@ -192,15 +201,10 @@ void test("the board registers a linked worktree's shared Beads database once, t
 	// too would register the same database a second time, under the worktree's folder
 	// (fac-uf8d.1). A list naming only the linked worktree still boots the board there,
 	// it being the one checkout that represents the database.
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
 		const { main, linked } = mainWithLinked(mac, "main");
-		mkdirSync(join(main, ".archon"), { recursive: true });
-		writeFileSync(join(main, ".archon", ".env"), "FACTORY_CHECK=true\n");
-		writeFileSync(projectsFile(mac), `${main}\n`);
-		assert.equal(mac.install().status, 0);
-
 		writeFileSync(projectsFile(mac), `${linked}\n${main}\n`);
 		const both = runJobStarts(mac);
 		assert.equal(bootFolder(both), main, "the board boots in the main checkout, not its linked worktree");
@@ -219,14 +223,11 @@ void test("a linked worktree whose main checkout is not listed is registered bes
 	// pm can run in a linked worktree whose main checkout is not on the projects list, so the
 	// worktree is the one checkout that represents its database. Skipping it as a linked
 	// worktree would drop that database from the board (fac-uf8d.1).
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
 		const { linked } = mainWithLinked(mac, "alpha");
 		const other = makeProject(mac, "beta");
-		writeFileSync(projectsFile(mac), `${other}\n`);
-		assert.equal(mac.install().status, 0);
-
 		writeFileSync(projectsFile(mac), `${linked}\n${other}\n`);
 		const jobStarts = runJobStarts(mac);
 		assert.equal(bootFolder(jobStarts), other, "the board still boots in the listed main checkout");
@@ -239,7 +240,7 @@ void test("a linked worktree whose main checkout is not listed is registered bes
 void test("a git submodule listed beside its superproject is its own database and is registered", () => {
 	// A submodule's `.git` is a file like a linked worktree's, but it names a git folder of
 	// its own under the superproject, so it shares no Beads database with it (fac-uf8d.1).
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
 		const superproject = makeProject(mac, "super");
@@ -247,9 +248,6 @@ void test("a git submodule listed beside its superproject is its own database an
 		execFileSync("git", ["-C", superproject, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "lib"]);
 		const submodule = join(superproject, "lib");
 		mkdirSync(join(submodule, ".beads"), { recursive: true });
-
-		writeFileSync(projectsFile(mac), `${superproject}\n`);
-		assert.equal(mac.install().status, 0);
 
 		writeFileSync(projectsFile(mac), `${superproject}\n${submodule}\n`);
 		runJobStarts(mac);
@@ -260,7 +258,7 @@ void test("a git submodule listed beside its superproject is its own database an
 });
 
 void test("the board boots in the first project that has a Beads database, not in a folder without one", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
 		// A fresh browser tab shows the board's current project, so the server has to boot
@@ -269,10 +267,6 @@ void test("the board boots in the first project that has a Beads database, not i
 		const bare = makeProject(mac, "bare", { beads: false });
 		const one = makeProject(mac, "one");
 		const two = makeProject(mac, "two");
-		writeFileSync(projectsFile(mac), `${one}\n${two}\n`);
-
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		// The list is the person's file, read again at each login and not checked by install:
 		// a repo whose Beads database has gone is still in it when the job starts the board.
@@ -291,11 +285,10 @@ void test("the board boots in the first project that has a Beads database, not i
 });
 
 void test("with no project holding a Beads database the board starts in the home folder", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
 		const bare = makeProject(mac, "bare", { beads: false });
-		assert.equal(mac.install().status, 0);
 		writeFileSync(projectsFile(mac), `${bare}\n`);
 
 		const jobStarts = runJobStarts(mac);
@@ -307,39 +300,28 @@ void test("with no project holding a Beads database the board starts in the home
 });
 
 void test("the board starts on the port the Mac's Profile names, and on 3917 when it names none", () => {
-	// This Mac's Profile was written before the key existed, so it names no port.
-	// The board's login job goes in only where the Profile names the login-jobs add-on (fac-amz.5).
-	const nameless = makeMac({ profile: shippedProfile(), profileExtra: "FACTORY_ADDONS=\"login-jobs\"\n" });
-	const named = makeMac({ profile: shippedProfile(), profileExtra: "BOARD_PORT=4400\nFACTORY_ADDONS=\"login-jobs\"\n" });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		// The rewrite drops the appended add-on line, so it is named again here.
-		writeFileSync(nameless.profile, `${shippedProfile().replace(/^BOARD_PORT=.*$/m, "")}FACTORY_ADDONS="login-jobs"\n`);
-
-		for (const mac of [nameless, named]) {
-			const result = mac.install();
+		for (const [line, port] of [["", "3917"], ["BOARD_PORT=4400", "4400"]]) {
+			writeFileSync(mac.profile, squashProfile.replace(/^BOARD_PORT=.*$/m, line));
+			const before = starts(mac).length;
+			const result = mac.step("board_job");
 			assert.equal(result.status, 0, result.stderr || result.stdout);
+
+			assert.deepEqual([...new Set(starts(mac).slice(before).map(portOf))], [port], `install starts the board on ${port}`);
+			// At each login the job reads the Profile as it is then.
+			assert.deepEqual([...new Set(runJobStarts(mac).map(portOf))], [port], "the job starts it there too");
 		}
-
-		assert.deepEqual([...new Set(starts(nameless).map(portOf))], ["3917"], "with no port in the Profile the board is on 3917");
-		assert.deepEqual([...new Set(starts(named).map(portOf))], ["4400"], "the board is on the Port the Profile names");
-
-		// At each login the job reads the Profile as it is then.
-		assert.deepEqual([...new Set(runJobStarts(named).map(portOf))], ["4400"], "the job starts the board on that port");
 	} finally {
-		for (const mac of [nameless, named]) {rmSync(dirname(mac.home), { recursive: true, force: true });}
+		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
 
 void test("rerunning install changes nothing when the job and the registrations are in place", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = boardOneTwoMac();
 
 	try {
-		const one = makeProject(mac, "one");
-		const two = makeProject(mac, "two");
-		writeFileSync(projectsFile(mac), `${one}\n${two}\n`);
-		assert.equal(mac.install().status, 0);
-
 		const before = {
 			job: readFileSync(jobPath(mac), "utf8"),
 			boots: boots(mac),

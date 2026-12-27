@@ -26,6 +26,7 @@ import { test } from "node:test";
 // the scratch helper's file-end removal: sessions stop before their folders are removed.
 import { isRecord, isString, sleep, startPi } from "./fixtures/notices-pi.ts";
 import type { PiMachine } from "./fixtures/notices-pi.ts";
+import { putStandInBd } from "./fixtures/copy-template.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 /** One model request the test provider answered: the text of each message it was sent. */
@@ -151,9 +152,9 @@ async function waitForLines(log: string, lines: ReadonlyArray<string>, timeoutMs
 	}
 }
 
-/** How long a test waits before saying a Notice did not arrive: the file is read once a
- * second, so two reads pass in this window. */
-const QUIET_MS = 1500;
+/** How long a test waits before saying a Notice did not arrive: the file is read ten times a
+ * second here (tests/fixtures/notices-pi.ts), so several reads pass in this window. */
+const QUIET_MS = 500;
 
 const conversation = (request: Request): string => request.messages.join("\n");
 
@@ -208,10 +209,13 @@ void test("a report kept for a project below the priority floor arrives at its n
 	execFileSync("git", ["init", "-q", "-b", "main", project]);
 	execFileSync("git", ["-C", project, "config", "user.name", "Factory Test"]);
 	execFileSync("git", ["-C", project, "config", "user.email", "factory-test@example.com"]);
-	execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: project });
+	const stubBin = path.join(machine.dir, "bin");
+	fs.mkdirSync(stubBin, { recursive: true });
+	putStandInBd(stubBin);
+	execFileSync(path.join(stubBin, "bd"), ["init", "--non-interactive", "--quiet"], { cwd: project });
 
 	const created = spawnSync(
-		"bd",
+		path.join(stubBin, "bd"),
 		["create", "--silent", "--type=epic", "--title=calc", "--labels=project-root", "-p=3"],
 		{ cwd: project, encoding: "utf8" },
 	);
@@ -220,8 +224,6 @@ void test("a report kept for a project below the priority floor arrives at its n
 	const profileDir = path.join(machine.home, ".config", "factory");
 	fs.mkdirSync(profileDir, { recursive: true });
 	fs.writeFileSync(path.join(profileDir, "profile"), "PRIORITY_FLOOR=P2\n");
-	const stubBin = path.join(machine.dir, "bin");
-	fs.mkdirSync(stubBin, { recursive: true });
 	const herdrLog = path.join(machine.dir, "herdr.log");
 	const stubHerdr = path.join(stubBin, "herdr");
 	// The stand-in answers only the pane list report-pm makes before it decides to keep
@@ -305,7 +307,8 @@ void test("a Notice arrives even when the platform tells the session nothing cha
 	// Notices never arrived (fac-8xl). The line below is written while the platform's change
 	// notification is broken, so only a reader that looks at the file itself can find it.
 	const machine = makeMachine();
-	const pi = startPi(machine, { deadChangeNotification: true }, t);
+	// It is also the one test at the shipped pace, a read a second.
+	const pi = startPi(machine, { deadChangeNotification: true, shippedPace: true }, t);
 
 	try {
 		await pi.ready();
@@ -977,7 +980,7 @@ void test("a session restart delivers only a small bounded batch, oldest first",
 		await next.ready();
 		await waitForRequests(nextLog, 1);
 		// Several reads pass while the first batch's run is still open.
-		await sleep(2600);
+		await sleep(QUIET_MS);
 		assert.equal(readRequests(nextLog).length, 1, "no new turn starts while the first batch's run is still open");
 		const delivered = readRequests(nextLog).map(conversation).join("\n");
 		assert.ok(delivered.includes(lines[0]), "the oldest pending Notice is in the first batch");
@@ -1019,12 +1022,12 @@ void test("a delivered Notice stranded past its retry window is not delivered ag
 	await first.crash();
 	fs.rmSync(machine.replyHold);
 	// The stranded delivery ages past the retry window the next session allows.
-	await sleep(1500);
+	await sleep(300);
 
 	const fresh = "2026-11-19 10:20 Run 61bf65f6 (factory-build) for Bead fac-26 ended failed.";
 	writeNotice(machine, fresh);
 	const nextLog = logFile(machine, "next");
-	const next = startPi(machine, { log: nextLog, noticesTtlMs: 1000 }, t);
+	const next = startPi(machine, { log: nextLog, noticesTtlMs: 200 }, t);
 
 	try {
 		await next.ready();
@@ -1073,7 +1076,7 @@ void test("the session that was holding back takes the pane when the session hol
 
 	try {
 		await holder.ready();
-		// The pane is taken by the holder's first read, a second after it starts.
+		// The pane is taken by the holder's first read.
 		await sleep(QUIET_MS);
 		const line = "2026-11-19 10:30 Run 83d18718 (factory-build) for Bead fac-11 ended merged.";
 		writeNotice(machine, line);
@@ -1337,21 +1340,22 @@ void test("a Notice whose send fails after the call returned does not stop later
 
 void test("a Notice whose send keeps failing past its retry window stays pending and is delivered once sending works", async (t) => {
 	// A Notice pi never took into the conversation has no delivered record for the retry
-	// window to reap into acted on: with a one-second window, its send failing for seconds
-	// must leave it pending, or it is lost instead of arriving once sending works again.
+	// window to reap into acted on: with a window of a fifth of a second, its send failing for
+	// longer must leave it pending, or it is lost instead of arriving once sending works again.
 	// The prepare-failure stand-in holds pi's run preparation failing while its file stands
 	// (fac-as77.139.6).
 	const machine = makeMachine();
 	const failureFile = path.join(machine.dir, "prepare-failure");
+	const attemptsLog = path.join(machine.dir, "prepare-attempts.txt");
 	const line = "2026-12-23 11:10 Run fffff006 (factory-build) for Bead fac-28 ended merged.";
 	fs.writeFileSync(failureFile, "");
-	const pi = startPi(machine, { noticesTtlMs: 1000, prepareFailure: failureFile }, t);
+	const pi = startPi(machine, { noticesTtlMs: 200, prepareFailure: failureFile, prepareFailureLog: attemptsLog }, t);
 
 	try {
 		await pi.ready();
 		writeNotice(machine, line);
-		// Several failed tries pass, well past the one-second retry window.
-		await sleep(6000);
+		// Three waits of at least two reads lie between four failed tries, well past the window.
+		await waitForAttempts(attemptsLog, 4, 15_000);
 		assert.equal(
 			readStatuses(statusFileOf(machine)).get(idOf(line)),
 			undefined,
@@ -1470,29 +1474,29 @@ void test("three Notices waiting through a failing send each reach the conversat
 	}
 });
 
-void test("the wait between tries of a failing send stops growing at its cap, set to two seconds here instead of a minute", async (t) => {
+void test("the wait between tries of a failing send stops growing at its cap, set to a fifth of a second here instead of a minute", async (t) => {
 	// A send that keeps failing is retried after a wait that doubles from one read to at most
 	// a minute, so an hour of failure does not become hundreds of tries (fac-as77.139.6). This
-	// test sets the cap to two seconds through the same setting the other scaled limits use,
+	// test sets the cap to two reads through the same setting the other scaled limits use,
 	// and reads the tries as the prepare-failure stand-in recorded them: without the cap the
-	// fifth try would wait out a doubled wait of eight seconds on top of the release, and the
-	// gaps here would keep growing past it. The default minute is the same cap, unscaled.
+	// eighth try would wait out a doubled wait of 6.4 seconds on top of the release. The
+	// default minute is the same cap, unscaled.
 	const machine = makeMachine();
 	const failureFile = path.join(machine.dir, "prepare-failure");
 	const attemptsLog = path.join(machine.dir, "prepare-attempts.txt");
 	const line = "2026-12-23 12:10 Run ddddd013 (factory-build) for Bead fac-33 ended merged.";
 	fs.writeFileSync(failureFile, "");
-	const pi = startPi(machine, { noticesRetryCapMs: 2000, prepareFailure: failureFile, prepareFailureLog: attemptsLog }, t);
+	const pi = startPi(machine, { noticesRetryCapMs: 200, prepareFailure: failureFile, prepareFailureLog: attemptsLog }, t);
 
 	try {
 		await pi.ready();
 		writeNotice(machine, line);
 
-		const attempts = (await waitForAttempts(attemptsLog, 5, 30_000)).slice(0, 5);
+		const attempts = (await waitForAttempts(attemptsLog, 8, 30_000)).slice(0, 8);
 
-		const lastGap = (attempts[4] ?? 0) - (attempts[3] ?? 0);
+		const lastGap = (attempts[7] ?? 0) - (attempts[6] ?? 0);
 
-		assert.ok(lastGap <= 8000, `the wait stops growing at the cap instead of doubling past it: gaps were ${attempts.map((at, index) => (index === 0 ? 0 : at - (attempts[index - 1] ?? at))).join(", ")}`);
+		assert.ok(lastGap <= 6000, `the wait stops growing at the cap instead of doubling past it: gaps were ${attempts.map((at, index) => (index === 0 ? 0 : at - (attempts[index - 1] ?? at))).join(", ")}`);
 	} finally {
 		fs.rmSync(failureFile, { force: true });
 		await pi.stop();
