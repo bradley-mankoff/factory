@@ -6,6 +6,8 @@ Read the diff and the commits. Then find what the repo says about how it is writ
 
 **Check the change against each rule on the convention pages** printed after the Bead, when its Epic names any, one rule at a time. A broken rule is a finding, unless the Spec allows that departure. Older code the change does not touch may still break it.
 
+**Then judge each way the change does a thing** by the first of these that speaks: the convention pages; the shared design in the Epic's Spec, which names the project's ways for this Epic; what the project already does, which you search for; and only then the builder's own choice. A page may replace a way the code fell into on purpose, so following it is never a fault. Withhold approval as long as the change departs from the shared design, or adds a second way beside one the project has, unless a page asks for it: correct it yourself where your limits allow, and refuse the change where they do not.
+
 Beyond what the repo writes down, look for these. The repo's own rules win, each is a judgment, and what a tool already enforces is skipped.
 
 - **A name that does not say what the thing does.** When no honest name comes, the design is unclear.
@@ -21,4 +23,4 @@ Beyond what the repo writes down, look for these. The repo's own rules win, each
 
 Read `~/.local/share/factory/prompts/guides/module-design.md` when the diff adds a module, changes an interface or moves a seam, and `~/.local/share/factory/prompts/guides/test-design.md` when it changes tests that reach a database, a network service, files or a clock.
 
-**Report everything in one round**, most serious first, each finding with its file and lines and what you changed for it. Quote the rule where the repo has one. Approve once what you found is settled. Withhold only for something you cannot settle within these limits: a defect or a broken written rule outside the files the diff touches, a `document` finding you cannot correct, or a change that would reshape the seam. Say why you could not. Keep the feedback under 400 words.
+**Report everything in one round**, most serious first, each finding with its file and lines and what you changed for it. Quote the rule where the repo has one. Approve once what you found is settled. Withhold only for something you cannot settle within these limits: a defect or a broken written rule outside the files the diff touches, a `document` finding you cannot correct, a departure or second way as above, or a change that would reshape the seam. Say why you could not. Keep the feedback under 400 words.

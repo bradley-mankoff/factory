@@ -6,7 +6,7 @@ license: MIT. Adapted from Matt Pocock's to-spec skill, copyright 2026 Matt Poco
 
 Write down what the conversation already settled, and what you know of the code. Do not interview the Human again. Use the words of the project's `GLOSSARY.md`, and respect its decision records.
 
-1. **Read the convention pages**: the project's in `docs/conventions/`, and those all projects share in `~/.agents/skills/conventions/`, where these folders exist. They are locked: never add to one or change it, and do not ask the Human to. Then read the code the Idea touches, if you have not.
+1. **Read the convention pages**: the project's in `docs/conventions/`, and those all projects share in `~/.agents/skills/conventions/`, where these folders exist. They are locked: never add to one or change it, and do not ask the Human to. Then read the code the Idea touches, if you have not, and look there for how the project already does each thing the Epic needs, such as running a program, storing a record or drawing a list. Read the `## Shared design` part of the project's other open Specs too (`bd list --type epic --limit 0` lists the Epics, `bd show <id>` prints one).
 
 2. **Choose the seams** the work will be tested at, with the `codebase-design` and `tdd` skills. Prefer a seam that exists, and the highest one: the fewer the better, and one is best. Do not ask the Human about them.
 
@@ -20,7 +20,7 @@ Write down what the conversation already settled, and what you know of the code.
 
    One Spec is one Epic, whole in its description, and never a file in the repo. Give the Epic its short name if it has none: `bd update <epic id> --set-metadata short_name="..."`, two to four words that say what it is about, because that is all its tab shows.
 
-   Name the pages its work must follow, by their paths: `bd update <epic id> --set-metadata pages="docs/conventions/<page>.md,~/.agents/skills/conventions/<page>.md"`, or `pages=none`. Every Run then shows its agents their text, so the Spec and the Beads do not repeat it.
+   Name the pages its work must follow, by their paths: `bd update <epic id> --set-metadata pages="docs/conventions/<page>.md,~/.agents/skills/conventions/<page>.md"`, or `pages=none`. Every Run then shows its agents their text, so the Spec and the Beads do not repeat it. They are shown the Spec's `## Shared design` part the same way, so keep that heading as it is.
 
 4. **Have it reviewed**, as `factory settings SPEC_REVIEW --here` says:
 
@@ -48,11 +48,19 @@ A numbered list that covers every aspect of the Idea, each in this form:
 
 1. As a <actor>, I want <feature>, so that <benefit>
 
+## Shared design
+
+One line for each thing the Epic needs that two Beads could otherwise do differently, or that a builder could do in a second way beside the project's own. The line names the existing way by its function, file or command, or, where none fits, the one new way and why; every Bead then uses it. Shared means within this project.
+
+A line, too, for each place where the Epic departs from a convention page, and why.
+
+This is the one part of a Spec where names from the code are right. With nothing to share, write "None".
+
 ## Implementation Decisions
 
-The modules that are built or changed and the interfaces of those that change, what the Human made clear, schemas and contracts, each place where the Epic departs from a convention page and why, and the decisions made without asking him, each marked as the Manager's own with its reason, so that he can overturn it.
+The modules that are built or changed and the interfaces of those that change, what the Human made clear, schemas and contracts, and the decisions made without asking him, each marked as the Manager's own with its reason, so that he can overturn it.
 
-Leave out file paths and code, which go stale. The one exception is a snippet from a prototype that states a decision better than prose, trimmed to that and named as a prototype's.
+Leave out file paths and code, which go stale. The one exception here is a snippet from a prototype that states a decision better than prose, trimmed to that and named as a prototype's.
 
 ## Testing Decisions
 
