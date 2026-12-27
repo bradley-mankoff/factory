@@ -34,7 +34,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Node**: one step of a Workflow. An agent does it, or a shell command.
 - **Flow**: the checks an agent's work must pass before that agent may finish its node.
 - **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a wrong sentence, or a note. The first three withhold approval.
-- **Full check**: everything a project checks, the command `FACTORY_CHECK` in its `.archon/.env`. It judges an Epic before it lands, and a Bead that has no Epic.
+- **Full check**: everything a project checks, the command `FACTORY_CHECK` in its `.archon/.env`. It judges an Epic before it lands.
 - **Bead check**: the narrower command a project may name for a Bead that lands on its Epic's branch, `FACTORY_BEAD_CHECK` in the same file. Without one the full check judges the Bead too. A **scoped check** is a command given to one Run, for its work and reviews only.
 - **Human gate**: the point where a Run waits for the Human to judge a demo.
 - **Landing**: putting finished commits on the branch they belong to, by pull request or as one squashed commit, as this Mac or the project says. The **landing branch** is the one a project's Epics start from and land on: develop, unless the project names another.

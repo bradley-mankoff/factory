@@ -1,6 +1,6 @@
 # ADR 006: A Bead is judged by the tests it can reach, and the whole check judges the Epic
 
-Status: decided on 2026-12-26 by the Epic Owner of fac-as77.185, after the Human said that running the whole test suite nearly every time was one of the most important things to stop.
+Status: approved by the Human on 2026-12-26, on Epic fac-as77.185.
 
 ## What was wrong
 
@@ -9,7 +9,7 @@ In the seven days to 2026-12-26 this repo's whole suite ran about 340 times, for
 ## Decision
 
 1. **A project may name a Bead check** beside its full check. It judges a Bead that lands on its Epic's branch, at every step of that Bead's Run.
-2. **The full check judges what lands anywhere else**: an Epic in its final review, and a Bead that has no Epic. Nothing reaches develop or main without it.
+2. **The full check judges the Epic**, in its final review. Every Bead belongs to an Epic, and a build of one that does not is refused at its start, so nothing reaches develop or main without the full check.
 3. **A project that names no Bead check changes nothing.** Most whole checks here take seconds.
 4. **This repo's Bead check picks tests by the names they use.** A test here starts programs and imports nothing from them, so a list made from imports, the code map's included, misses it. The programs it starts stand in its text by name.
 
