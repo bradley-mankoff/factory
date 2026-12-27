@@ -17,6 +17,10 @@
 # its own it does not fail the node, because the recorded values already stand again
 # and the reviews can run on the work as committed.
 #
+# In a later round the same failed checks read differently: the verdict step left
+# spec-reviewed when it closed the round before, so a review did run in this Run and
+# refused the work. The comment then says that, instead of saying no review ran.
+#
 # One failure is excused, and only in the shape fac-as77.103 names: when this Run adopts
 # an earlier one, its branch already differs from its base, and the work standing on that
 # branch was never reviewed. The changed-files check compares the tree with where this pass's
@@ -35,6 +39,14 @@
 # reviewed either. Anything that cannot be read excuses nothing: a Run chain this node cannot
 # walk, a review whose starting commit cannot be read, or a base bin/base cannot name, keeps
 # the failure, and the Manager judges it from the comment.
+#
+# A build's spec review runs inside its rounds loop, as rounds.spec, and the record
+# shows only the last round's state of it: a Run refused in round one whose rework then
+# failed shows rounds.spec skipped and no review at all among its nodes. The record also
+# keeps every round (loop_rounds), so a spec that completed in any round is still there;
+# the commit it judged is where the next round's work started, which the last round's
+# rounds.work invocation records. That commit is read here when no later round's review
+# stands in the nodes, with the same fail-closed rule when it cannot be read.
 set -eu
 bead=${1:?work-finished: give the Bead id}
 run=${WORKFLOW_ID:-an unnamed run}
@@ -46,8 +58,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 # excuses_changed_files: holds when the fac-as77.103 shape above stands. It walks the
 # chain of adopted Runs from the adopted one to the first, because a chain of second passes
 # continues the branch that Run started from, and takes the latest review the chain ran: the
-# first spec or standards node that ran, walking back. HEAD against that review's starting
-# commit says whether the work standing on the branch was ever reviewed.
+# first spec or standards node that ran, walking back, rounds.spec among them. HEAD against
+# that review's starting commit says whether the work standing on the branch was ever
+# reviewed.
 # A shell function shares the caller's variables, so every name here is its own:
 # clobbering the Run id the comment names would have it name the adopted Run instead.
 excuses_changed_files() {
@@ -67,8 +80,12 @@ excuses_changed_files() {
 		[ -n "$excuse_record" ] || return 1
 		# Two lines from the one record: the commit the latest review of this Run began at, and the Run
 		# it adopted. A review is a spec or standards node that ran, any state but pending or skipped,
-		# since the record lists every node. No review prints "none", and the walk goes on to the Run
-		# before; a review that ran but records no starting commit exits nonzero, so it excuses nothing.
+		# since the record lists every node: spec and rounds.spec for the spec review, standards for
+		# the one after the loop, and standards stands later in the record than the spec it follows,
+		# so it governs when it ran. With none in the nodes, loop_rounds may still hold an earlier
+		# round's spec, as the header says. No review in nodes or rounds prints "none", and the walk
+		# goes on to the Run before; a review that ran but records no starting commit exits nonzero,
+		# so it excuses nothing.
 		excuse_facts=$(printf '%s' "$excuse_record" | python3 -c '
 import json, sys
 try:
@@ -76,11 +93,28 @@ try:
     nodes = record.get("nodes") or []
 except Exception:
     sys.exit(1)
-reviews = [n for n in nodes if isinstance(n, dict) and n.get("nodeId") in ("spec", "standards") and n.get("state") not in ("pending", "skipped")]
-commit = "none"
-if reviews:
-    invocation = (reviews[-1].get("execution") or {}).get("invocation") or {}
-    commit = ((invocation.get("checkoutStart") or {}).get("commit") or "").strip()
+
+def ran(ids):
+    found = [n for n in nodes if isinstance(n, dict) and n.get("nodeId") in ids and n.get("state") not in ("pending", "skipped")]
+    return found[-1] if found else None
+
+def starting_commit(node):
+    invocation = (node.get("execution") or {}).get("invocation") or {}
+    return ((invocation.get("checkoutStart") or {}).get("commit") or "").strip()
+
+standards = ran(("standards",))
+spec = ran(("spec", "rounds.spec"))
+if standards is not None:
+    commit = starting_commit(standards)
+elif spec is not None:
+    commit = starting_commit(spec)
+else:
+    spec_rounds = [n for round_ in (record.get("loop_rounds") or []) for n in ((round_ or {}).get("nodes") or []) if isinstance(n, dict) and n.get("node_id") == "rounds.spec" and n.get("state") == "completed"]
+    if not spec_rounds:
+        commit = "none"
+    else:
+        work = ran(("rounds.work",))
+        commit = starting_commit(work) if work is not None else ""
 if not commit:
     sys.exit(1)
 print(commit)
@@ -96,11 +130,15 @@ print((record.get("adopted_from_run_id") or "").strip())
 }
 
 # excused: holds when flows-failed.txt names the changed-files check and nothing else,
-# the node of a build's work node being the one the Workflow names its failures after.
+# the node of a build's work node being the one the Workflow names its failures after, and
+# this Run's own rounds have not already been reviewed: the verdict step leaves
+# spec-reviewed each round it closes, so a rework round that changes no file in an adopting
+# Run whose first round was excused ends here instead of being excused a second time.
 excused() {
 	[ -s "$failures" ] || return 1
 	[ "$(grep -c '' "$failures")" = 1 ] || return 1
 	grep -Eq '^[^:]*: changed-files: ' "$failures" || return 1
+	[ ! -e "${ARTIFACTS_DIR:-}/spec-reviewed" ] || return 1
 	excuses_changed_files
 }
 
@@ -133,7 +171,9 @@ fi
 # One comment, whichever of the two reasons there is to write it: the failed checks,
 # the restored shared git config keys, or both, the config section after the failures.
 if [ -s "$failures" ]; then
-	comment=$(printf 'Work finished with failed checks in Run %s; the reviews did not run, and the commits stay on its branch:\n%s' "$run" "$(cat "$failures")")
+	unreviewed='the reviews did not run'
+	[ ! -e "${ARTIFACTS_DIR:-}/spec-reviewed" ] || unreviewed='the review of the round before refused the work, so no review ran in this round'
+	comment=$(printf 'Work finished with failed checks in Run %s; %s, and the commits stay on its branch:\n%s' "$run" "$unreviewed" "$(cat "$failures")")
 	[ -z "$config_section" ] || comment=$(printf '%s\n\n%s' "$comment" "$config_section")
 	comment_error_message='could not comment the failed checks'
 else

@@ -10,13 +10,14 @@
  * forwards a path of the Mac's Tailscale address to it (fac-ook.2). A neutral Profile
  * names none of them, so its install writes nothing outside the Factory's folders but
  * the GM's login job and the /tmp sweep's, which every Mac gets with no setting naming
- * them (fac-as77.31.4, fac-as77.76.1). The seam is installation:
+ * them (fac-as77.31.4, fac-as77.76.1). An install into a home that is not the account's own
+ * writes no login job at all (fac-as77.176.1). The seam is installation:
  * scripts/install.sh runs on a temporary Mac with stand-ins at the system's edges, and the
  * test reads back what it left outside those folders. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, pinnedValue, profileWithParts } from "./fixtures/install-mac.ts";
@@ -132,6 +133,49 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.(herdr|bdui|demos)\.plist/, "no other login job is loaded");
 		assert.equal(logOf(mac.logs.tailscale), "", "the demo folder is published nowhere");
 		assert.equal(logOf(mac.logs.openclaw), "", "no OpenClaw command is called");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("an install into a home that is not the account's own leaves the login jobs out and says so", () => {
+	const mac = makeMac({ profile: profileWithParts("login-jobs") });
+	delete mac.env.FACTORY_LAUNCHCTL;
+
+	try {
+		// The hub and usage-app parts are off, and their job files stand here already: dropping
+		// an unasked part's jobs and switching an app off must leave both files and launchctl alone.
+		const agents = join(mac.home, "Library", "LaunchAgents");
+		const hubFile = join(agents, "factory.hub.plist");
+		const usageFile = join(agents, "com.bradley-mankoff.usagebar.plist");
+		writeFileSync(hubFile, "the hub job this home already had\n");
+		writeFileSync(usageFile, "the usage app's job this home already had\n");
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(logOf(mac.logs.launchctl), "", "the launchctl on PATH is never asked");
+		assert.deepEqual(readdirSync(agents).sort(), ["com.bradley-mankoff.usagebar.plist", "factory.hub.plist"], "no login job is written, and the two standing files are the only ones there");
+		assert.equal(readFileSync(hubFile, "utf8"), "the hub job this home already had\n", "the hub job file is left as it was");
+		assert.equal(readFileSync(usageFile, "utf8"), "the usage app's job this home already had\n", "the usage app's job file is left as it was");
+		const said = result.stderr.split("\n").filter((line) => line.includes("left out the login jobs"));
+		assert.equal(said.length, 1, `one line says so: ${result.stderr}`);
+		assert.match(said.join(""), /not this account's own home folder/, "the line says why");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("an install whose named launchctl is gone fails and asks no other", () => {
+	const mac = makeMac({ profile: profileWithParts("login-jobs") });
+	const gone = join(dirname(mac.home), "gone", "launchctl");
+	mac.env.FACTORY_LAUNCHCTL = gone;
+
+	try {
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install fails");
+		assert.ok(result.stderr.includes(gone), `install names the missing program: ${result.stderr}`);
+		assert.equal(logOf(mac.logs.launchctl), "", "the launchctl on PATH is never asked");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

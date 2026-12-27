@@ -316,6 +316,13 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	if (machine.fixtures.paneName) {child.FACTORY_PM_AGENT = machine.fixtures.paneName;}
 	else {delete child.FACTORY_PM_AGENT;}
 
+	// The session is a Manager's as the test starts it, never the Run node a check run
+	// inside one inherited: its WORKFLOW_ID and the launcher pids go, or whoAmI would
+	// take the session for that Run's step or helper and the extension would stay out.
+	delete child.WORKFLOW_ID;
+	delete child.FACTORY_MANAGER_PID;
+	delete child.FACTORY_RUN_PID;
+
 	// The tab the session is in, when the fixture names one: the inherited HERDR_TAB_ID was
 	// cleared above, so a session names no tab unless the test chose one.
 	if (machine.fixtures.tabId) {child.HERDR_TAB_ID = machine.fixtures.tabId;}

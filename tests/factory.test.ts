@@ -143,15 +143,32 @@ type Project = {
 	exportBadLine?: boolean;
 };
 
-/** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. An Ask a pane put in carries the pane that asked it; one made before panes were recorded, or by a caller naming none, has no such line. */
-const askComment = (kind: string, bead: string, question: string, asked: string, askedBy?: string): string =>
+/** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. An Ask a pane put in carries the pane that asked it; one made before panes were recorded, or by a caller naming none, has no such line. Lines named before the question (a round's Parts, a landing's Change) stand ahead of it, as the command writes them. */
+const askComment = (kind: string, bead: string, question: string, asked: string, askedBy?: string, beforeQuestion: Array<string> = []): string =>
 	[
 		`Ask: ${kind}`,
 		`Asked: ${asked}`,
 		...(askedBy ? [`Asked by: ${askedBy}`] : []),
 		`How to answer: factory answer ${bead} "<your answer>"`,
+		...beforeQuestion,
 		`Question: ${question}`,
 	].join("\n");
+
+/** One grilling question as a round's parts carry it, and the round holding Q4 to Q6 that the answer tests use. */
+const roundQuestion = (number: number, title: string, recommended: string, text?: string) => ({ number, title, text, recommended });
+
+const roundParts = {
+	heading: "Round 2",
+	questions: [
+		roundQuestion(4, "Which feed ships first?", "Ship the archive first", "The archive has fast set."),
+		roundQuestion(5, "What is it called?", "Keep the plain name", "There is room for one name."),
+		roundQuestion(6, "When does it arrive?", "From the first day"),
+	],
+};
+
+/** The comment of the Q4-to-Q6 round Ask the answer tests seed, its parts ahead of its readable question. */
+const roundAskComment = (bead: string, askedBy?: string): string =>
+	askComment("grilling", bead, "Round 2\n\nWhich feed ships first?", "2026-12-26 09:05", askedBy, [`Parts: ${JSON.stringify(roundParts)}`]);
 
 /** One paused Human gate as the stand-in Archon reports it, and the Run behind it. Since
  * Archon 0.15.0 the Run's fields sit under `run` (`run.id`, `run.workflow`); the stand-in
@@ -194,7 +211,7 @@ type Mac = {
 	run: (
 		args: Array<string>,
 		cwd?: string,
-		options?: { timeout?: number },
+		options?: { timeout?: number; input?: string },
 	) => { status: number | null; stdout: string; stderr: string };
 	/** Starts a factory command without waiting, so a test can signal it while a stand-in bd read is still running. */
 	/** Records a Manager that ran and has stopped, with the folder, Epic and branch it led. */
@@ -219,6 +236,17 @@ type Mac = {
 /** The calls that write to Beads, as opposed to the calls that read them. */
 const bdWrites = (mac: Mac) =>
 	mac.calls().filter((call) => (call[0] === "comments" && call[1] === "add") || (call[0] === "label" && call[1] !== "list"));
+
+/** One refused grilling round: nothing written, and one sentence on standard error showing the JSON shape a round wants. */
+const assertGrillingRefused = (mac: Mac, repo: string, args: Array<string>, input?: string): void => {
+	const result = mac.run(args, repo, input === undefined ? {} : { input });
+	assert.notEqual(result.status, 0, "the round is refused");
+	assert.equal(result.stderr.trim().split("\n").length, 1, "the refusal is one sentence");
+	assert.match(result.stderr, /--round/, "the refusal names --round");
+	assert.match(result.stderr, /"heading": "Round 2"/, "the refusal shows the shape");
+	assert.match(result.stderr, /"questions": \[\{"number": 4, "title": "title", "text": "text", "recommended": "recommended"\}\]/, "the refusal shows a question's shape");
+	assert.deepEqual(mac.calls(), [], "nothing is written on the Bead");
+};
 
 /** Writes a fixture keyed by folder, with each key resolved the way the stand-in resolves
  * the folder it runs in: on a Mac whose /var is a link to /private/var. */
@@ -803,7 +831,7 @@ void test("each of the kinds held on Beads is accepted and named in its Ask", ()
 		const repo = mac.project("calc");
 
 		assert.equal(mac.run(["ask", "fac-1", "decision", "Which total?"], repo).status, 0);
-		assert.equal(mac.run(["ask", "fac-2", "grilling", "Which feeds?"], repo).status, 0);
+		assert.equal(mac.run(["ask", "fac-2", "grilling", "--round"], repo, { input: JSON.stringify(roundParts) }).status, 0);
 		assert.equal(mac.run(["ask", "fac-3", "spec-review", "Is the Spec right?"], repo).status, 0);
 		assert.equal(mac.run(["ask", "fac-4", "landing", "Land the Epic on develop?"], repo).status, 0);
 
@@ -833,6 +861,187 @@ void test("an unknown kind is refused, naming the kinds, and the Bead is left al
 		assert.match(result.stderr, /landing/, "the refusal names landing");
 		assert.match(result.stderr, /gate/, "the refusal names gate");
 		assert.deepEqual(mac.calls(), [], "nothing is written to the Bead");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round writes the parts ahead of the readable question", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		const result = mac.run(["ask", "fac-2", "grilling", "--round"], repo, { input: `${JSON.stringify(roundParts)}\n` });
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.calls()[0][3].split("\n");
+		const partsAt = lines.findIndex((line) => line.startsWith("Parts: "));
+		assert.notEqual(partsAt, -1, "the parts stand in the comment");
+		assert.deepEqual(
+			JSON.parse(lines[partsAt].slice("Parts: ".length)),
+			{
+				heading: "Round 2",
+				questions: [
+					{ number: 4, title: "Which feed ships first?", text: "The archive has fast set.", recommended: "Ship the archive first" },
+					{ number: 5, title: "What is it called?", text: "There is room for one name.", recommended: "Keep the plain name" },
+					{ number: 6, title: "When does it arrive?", text: "", recommended: "From the first day" },
+				],
+			},
+			"the parts are the round, a left-out text read as empty",
+		);
+		assert.match(lines[partsAt + 1], /^Question: /, "the parts stand one line ahead of the question");
+
+		const question = lines.slice(partsAt + 1).join("\n");
+
+		for (const words of ["Round 2", "Which feed ships first?", "The archive has fast set.", "Ship the archive first", "What is it called?", "From the first day"]) {
+			assert.ok(question.includes(words), `the readable question carries ${words}`);
+		}
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling refuses a round given as plain words, with the shape it wants and nothing written", () => {
+	const mac = makeMac();
+
+	try {
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "Which feeds?"]);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses input that is not valid JSON", () => {
+	const mac = makeMac();
+
+	try {
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], "{not json");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses a round with no questions", () => {
+	const mac = makeMac();
+
+	try {
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], JSON.stringify({ heading: "Round 2", questions: [] }));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses a round with a repeated number", () => {
+	const mac = makeMac();
+
+	try {
+		const repeated = { questions: [roundQuestion(4, "One?", "Yes"), roundQuestion(4, "Two?", "Yes")] };
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], JSON.stringify(repeated));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses a question lacking its title", () => {
+	const mac = makeMac();
+
+	try {
+		const untitled = { questions: [{ number: 4, recommended: "Ship it" }] };
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], JSON.stringify(untitled));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses a question lacking its recommended answer", () => {
+	const mac = makeMac();
+
+	try {
+		const unrecommended = { questions: [{ number: 4, title: "Which feed?" }] };
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], JSON.stringify(unrecommended));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask landing --change writes the change ahead of the question", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		const result = mac.run(["ask", "fac-4", "landing", "--change", "https://example.test/pull/42", "Land it?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.calls()[0][3].split("\n");
+		const changeAt = lines.indexOf("Change: https://example.test/pull/42");
+		assert.notEqual(changeAt, -1, "the change stands in the comment");
+		assert.equal(lines[changeAt + 1], "Question: Land it?", "the change stands one line ahead of the question");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --json gives a round as round and a landing's change as change, beside the readable question", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-2" }, { id: "fac-4" }],
+				comments: {
+					"fac-2": [{ text: roundAskComment("fac-2") }],
+					"fac-4": [{ text: askComment("landing", "fac-4", "Land it?", "2026-12-26 09:06", undefined, ["Change: some-branch"]) }],
+				},
+			},
+		});
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+
+		const [round, landing] = promised<Array<JsonRecord>>(result.stdout);
+		assert.deepEqual(round.round, {
+			heading: "Round 2",
+			questions: [
+				{ number: 4, title: "Which feed ships first?", text: "The archive has fast set.", recommended: "Ship the archive first" },
+				{ number: 5, title: "What is it called?", text: "There is room for one name.", recommended: "Keep the plain name" },
+				{ number: 6, title: "When does it arrive?", text: "", recommended: "From the first day" },
+			],
+		});
+		assert.equal(round.question, "Round 2\n\nWhich feed ships first?");
+		assert.equal(landing.change, "some-branch");
+		assert.equal(landing.question, "Land it?");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a question holding lines that start Asked: or Parts: is read back whole, the Ask's own fields unchanged", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		const question = "First line\nAsked: not the asking date\nParts: not the parts\nLast line";
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-2" }],
+				comments: {
+					"fac-2": [{ text: askComment("grilling", "fac-2", question, "2026-12-26 09:05", "em-calc-fac-9", [`Parts: ${JSON.stringify(roundParts)}`]) }],
+				},
+			},
+		});
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+
+		const [ask] = promised<Array<JsonRecord>>(result.stdout);
+		assert.equal(ask.question, question, "the question is read back whole");
+		assert.equal(ask.asked, "2026-12-26 09:05", "its own Asked line is unchanged");
+		assert.equal(ask.asking_pane, "em-calc-fac-9", "its own asking pane is unchanged");
+		assert.ok(isRecord(ask.round), "its own parts stand");
+		assert.equal(ask.round.heading, "Round 2", "its own parts are unchanged");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -1450,6 +1659,86 @@ void test("factory answer from the Project Manager's pane leaves the Notice in t
 			"the asking pane is told",
 		);
 		assert.deepEqual(mac.notices(), ["em-calc-fac-9.md"], "only the asking pane's Notice file is written");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer --answers records Q4 and Q6 by number, his words unchanged and Q5 left open, on the Bead and in the asking Manager's Notice", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-2": [{ text: roundAskComment("fac-2", "em-calc-fac-9") }] },
+				labels: { "fac-2": ["waiting-on-human"] },
+			},
+		});
+		mac.setEnv({ FACTORY_PM_AGENT: "pm-calc" });
+
+		const result = mac.run(["answer", "fac-2", "--answers"], repo, { input: JSON.stringify([{ number: 4, yes: true }, { number: 6, words: "Call it Archive" }]) });
+
+		assert.equal(result.status, 0, result.stderr);
+		const written = bdWrites(mac).filter((call) => call[0] === "comments");
+		assert.equal(written.length, 1, "one answer comment is written");
+		assert.match(written[0][3], /Q4: yes\. Q5: left open\. Q6: Call it Archive\./, "the Bead's comment says each answer by number");
+		assert.doesNotMatch(written[0][3], /no, Call it Archive/, "his words stand as he typed them");
+		assert.match(mac.notice("em-calc-fac-9").trim(), /The Human answered Ask fac-2 in calc: Q4: yes\. Q5: left open\. Q6: Call it Archive\.$/, "the asking Manager's Notice says the same");
+		assert.deepEqual(mac.notices(), ["em-calc-fac-9.md"], "only the asking pane is told");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer --answers takes the typed words over a tapped yes on the same card", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-2": [{ text: roundAskComment("fac-2", "em-calc-fac-9") }] },
+				labels: { "fac-2": ["waiting-on-human"] },
+			},
+		});
+		mac.setEnv({ FACTORY_PM_AGENT: "pm-calc" });
+
+		const result = mac.run(["answer", "fac-2", "--answers"], repo, { input: JSON.stringify([{ number: 4, yes: true, words: "Use the live name" }]) });
+
+		assert.equal(result.status, 0, result.stderr);
+		const written = bdWrites(mac).filter((call) => call[0] === "comments");
+		assert.match(written[0][3], /Q4: Use the live name\. Q5: left open\. Q6: left open\./, "the words are the answer");
+		assert.doesNotMatch(mac.notice("em-calc-fac-9"), /Q4: yes/, "the Notice does not say yes for that card");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer --answers refuses a number the round does not hold, with nothing written", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-2": [{ text: roundAskComment("fac-2", "em-calc-fac-9") }] },
+				labels: { "fac-2": ["waiting-on-human"] },
+			},
+		});
+
+		const result = mac.run(["answer", "fac-2", "--answers"], repo, { input: JSON.stringify([{ number: 4, yes: true }, { number: 9, words: "Too far" }]) });
+
+		assert.notEqual(result.status, 0, "the answers are refused");
+		assert.match(result.stderr, /Q9/, "the refusal names the number the round does not hold");
+		assert.deepEqual(bdWrites(mac), [], "nothing is written, not even the answers held");
+		assert.deepEqual(mac.notices(), [], "no Notice is left");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

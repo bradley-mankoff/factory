@@ -12,6 +12,8 @@ import type { Home, Json } from "./factory-home.ts";
 
 export type Run = { id: string; pane: string | null; waiting: boolean; bead: string | null; node: string | null; model: string | null; title: string; detail: string };
 
+export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
+
 export type Ask = {
 	bead: string;
 	run: string | null;
@@ -20,6 +22,9 @@ export type Ask = {
 	video: string | null;
 	video_gone?: boolean;
 	asking_pane: string | null;
+	/** A grilling round's parts and a landing's change, as `factory asks` gives them. */
+	round?: Round;
+	change?: string;
 	/** What the person judges by: a spec-review Ask's Spec, a landing Ask's closed Beads and branch, and whether those could not be read. */
 	spec?: string;
 	closed_beads?: Array<{ id: string; title: string }>;

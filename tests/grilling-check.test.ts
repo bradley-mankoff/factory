@@ -208,6 +208,8 @@ void test("the grilling check passes when every changed-skill question is answer
 	);
 	assert.ok(questionsOf(run.evidence, "oldSkill").length > 0, "the old skill drafted questions");
 	assert.ok(questionsOf(run.evidence, "newSkill").length > 0, "the changed skill drafted questions");
+	assert.equal(questionsOf(run.evidence, "oldSkill").length, 6, "every question of the old skill's round, drafted as text, is graded: two per Idea");
+	assert.equal(questionsOf(run.evidence, "newSkill").length, 6, "every question of the changed skill's round, drafted as JSON parts, is graded: two per Idea");
 	assert.equal(allAnswerable(run.evidence, "newSkill"), true, "every changed-skill question is graded answerable, with a reason");
 	assert.equal(someUnanswerable(run.evidence, "oldSkill"), true, "at least one fixed-old-commit question is graded not answerable");
 	assert.equal(run.evidence.draftModel, "grilling-check-test/stub", "the evidence names the drafting model the check ran on");

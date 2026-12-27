@@ -33,7 +33,8 @@
 # naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). A part
 # taken out of PARTS loses its launchd jobs at the next install. `usage-app` and `memory-app`
 # turn the login jobs of two menu bar apps on, and install turns them off without those names;
-# it writes neither app nor its job file, which belong to repos of their own. Project Managers
+# it writes neither app nor its job file, which belong to repos of their own. An install into
+# any home but the account's own leaves every login job out (may_change_login_jobs). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and run through the commands/pi script; the person's pi is left as it is
@@ -1158,7 +1159,7 @@ WRAPPER
 		install_antigravity_bridge "$pi_dir" "$gemini_bridge"
 	fi
 	# What every AI step of a Run loads of the Factory's own, linked the same way.
-	link_factory_extensions "$pi_dir" record flow-check-heartbeat tool-less-ember
+	link_factory_extensions "$pi_dir" record flow-check-heartbeat end-leftovers tool-less-ember
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	# The folders a Run trusts, written for the Mac install runs on the same way: that
 	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.
@@ -1300,12 +1301,33 @@ PLIST
 	login_job factory.demos "$new"
 }
 
+# Whether this install may change login jobs, and through which launchctl, left in $launchctl.
+# macOS keeps login jobs for the account, not for the folder HOME names, so an install into
+# any other home writes and loads none: a test's install once replaced this Mac's real jobs
+# (fac-as77.176.1). A test names its stand-in by absolute path with
+# FACTORY_LAUNCHCTL, and when that program is gone install fails and looks for no other.
+may_change_login_jobs() {
+	launchctl=${FACTORY_LAUNCHCTL:-launchctl}
+	if [ -n "${FACTORY_LAUNCHCTL-}" ]; then
+		[ -x "$launchctl" ] || { echo "error: FACTORY_LAUNCHCTL names no program at $launchctl" >&2; exit 1; }
+		return 0
+	fi
+	# ~name asks the account database, where a bare ~ would only repeat HOME.
+	account_home=$(eval "printf '%s' ~$(id -un)")
+	[ "$HOME" -ef "$account_home" ] && return 0
+	# Every login job asks, and the person is told once.
+	[ -n "${login_jobs_left_out-}" ] ||
+		echo "left out the login jobs: $HOME is not this account's own home folder, and macOS keeps one set of login jobs for the account" >&2
+	login_jobs_left_out=1
+	return 1
+}
+
 # The file launchd loaded the job labelled $1 from, or a failure when it has no such job.
 # launchd keeps one list of jobs for the account, whatever home an install writes to, so
 # only this path tells this home's job from another's. The job's own lines start with one
 # tab, and those of its parts with more.
 job_loaded_from() {
-	job_state=$(launchctl print "gui/$(id -u)/$1" 2>/dev/null) || return 1
+	job_state=$("$launchctl" print "gui/$(id -u)/$1" 2>/dev/null) || return 1
 	printf '%s\n' "$job_state" | sed -n "s/^$(printf '\t')path = //p"
 }
 
@@ -1319,9 +1341,9 @@ own_job_file() {
 # Stops one job and waits for it to go: bootout returns before the job is gone, and
 # bootstrapping too early fails with 5.
 stop_job() {
-	launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
+	"$launchctl" bootout "gui/$(id -u)/$1" 2>/dev/null || true
 	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-		launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1 || break
+		"$launchctl" print "gui/$(id -u)/$1" >/dev/null 2>&1 || break
 		sleep 0.1
 	done
 }
@@ -1332,6 +1354,7 @@ stop_job() {
 # factory.herdr runs on too, for the reason login_job gives. factory.gm and
 # factory.tmp-sweep belong to no part, so they are never named here.
 drop_unasked_jobs() {
+	may_change_login_jobs || return 0
 	unasked=
 	part_on login-jobs || unasked="factory.herdr factory.bdui factory.models factory.watchdog"
 	demos_served || unasked="$unasked factory.demos"
@@ -1359,11 +1382,12 @@ drop_unasked_jobs() {
 
 # Turns the login jobs of the usage and memory apps on or off in launchd, as PARTS says
 # (fac-as77.30.4). The app and its job file belong to a repo of its own and are never written.
-# launchctl enable and disable act on a job's name for the whole account, whatever home this
+# Enabling and disabling act on a job's name for the whole account, whatever home this
 # install runs in, so a job is touched only where its file is in this home and launchd has not
 # loaded one of that name from elsewhere. A failure is a note: no part of the Factory needs
 # either app.
 switch_app_jobs() {
+	may_change_login_jobs || return 0
 	app_switches=$(addons_py apps)
 	for app in $app_switches; do
 		app_switch=${app%%=*}
@@ -1385,12 +1409,12 @@ switch_app_jobs() {
 		fi
 		if part_on "$app_switch"; then
 			# Enabled first: launchd refuses to load a disabled job.
-			if ! launchctl enable "gui/$(id -u)/$label" ||
-				{ [ -z "$loaded" ] && ! launchctl bootstrap "gui/$(id -u)" "$plist"; }; then
-				echo "note: launchctl could not turn $label on" >&2
+			if ! "$launchctl" enable "gui/$(id -u)/$label" ||
+				{ [ -z "$loaded" ] && ! "$launchctl" bootstrap "gui/$(id -u)" "$plist"; }; then
+				echo "note: could not turn $label on" >&2
 			fi
-		elif ! launchctl disable "gui/$(id -u)/$label"; then
-			echo "note: launchctl could not turn $label off" >&2
+		elif ! "$launchctl" disable "gui/$(id -u)/$label"; then
+			echo "note: could not turn $label off" >&2
 		elif [ -n "$loaded" ]; then
 			stop_job "$label"
 			echo "stopped $label, which no longer opens at login; to have it back, add $app_switch to PARTS and install again"
@@ -1408,6 +1432,7 @@ switch_app_jobs() {
 # any other job is. A job of the same name that launchd loaded from another home's folder
 # is never replaced: this home's file is written, and install says where the other is from.
 login_job() {
+	may_change_login_jobs || return 0
 	plist=$HOME/Library/LaunchAgents/$1.plist
 	new=$2
 	# A blank Mac has no LaunchAgents folder, so the first write would fail with
@@ -1423,13 +1448,13 @@ login_job() {
 		return 0
 	fi
 	if [ -n "$changed" ]; then
-		if [ "$1" = "factory.herdr" ] && launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1; then
+		if [ "$1" = "factory.herdr" ] && "$launchctl" print "gui/$(id -u)/$1" >/dev/null 2>&1; then
 			echo "note: the factory.herdr job changed, but herdr is running, so it was left running; the change counts from the next login or herdr restart" >&2
 			return 0
 		fi
 		stop_job "$1"
 	fi
-	launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$plist"
+	"$launchctl" print "gui/$(id -u)/$1" >/dev/null 2>&1 || "$launchctl" bootstrap "gui/$(id -u)" "$plist"
 }
 
 # The folders every login job's PATH ends with, after the ones that job needs itself:

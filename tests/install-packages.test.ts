@@ -912,7 +912,7 @@ void test("an agent in a Run loads the extensions the Factory wrote for Runs, an
 		symlinkSync(join(shipped, "renamed-since.ts"), join(extensions, "renamed-since.ts"));
 
 		assert.equal(mac.install().status, 0);
-		assert.deepEqual(readdirSync(extensions).sort(), ["flow-check-heartbeat.ts", "record.ts", "tool-less-ember.ts"]);
+		assert.deepEqual(readdirSync(extensions).sort(), ["end-leftovers.ts", "flow-check-heartbeat.ts", "record.ts", "tool-less-ember.ts"]);
 
 		for (const name of readdirSync(extensions)) {assert.equal(readlinkSync(join(extensions, name)), join(shipped, name));}
 	} finally {

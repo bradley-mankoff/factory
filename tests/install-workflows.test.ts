@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { commitHome } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
 const coreGroup = join(root, "workflows", "factory");
@@ -26,6 +27,7 @@ const makeArchonHome = (): string => {
 	mkdirSync(join(home, "workflows"));
 	symlinkSync(join(macArchon, "bin", "archon"), join(home, "bin", "archon"));
 	symlinkSync(join(macArchon, "plugins"), join(home, "plugins"));
+	commitHome(home);
 
 	return home;
 };
