@@ -5,19 +5,22 @@
  * `withheld` naming the review, an approved spec review's `spec-notes` count, pi-flows'
  * `flows-failed.txt`, a task's `no-commits` and
  * research's `findings.md` — composes the one Notice line and leaves it with bin/tell-pm.
- * The seam is the command:
+ * A withheld build's Notice also counts the refusal comments on its Bead through bd
+ * (fac-as77.45.2), so the harness stands in for bd there as well. The seam is the command:
  * a temporary home that receives the Notice file, a temporary artifacts folder holding the
  * notes, and the environment a Run gives its last node. Nothing here looks inside bin/finish.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
-import { recordManager } from "./fixtures/factory-home.ts";
+import { putProgram, putStandInBd } from "./fixtures/copy-template.ts";
+import { recordManagers } from "./fixtures/factory-home.ts";
+import type { Bead } from "./fixtures/factory-home.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
+import { commitHome, nodeBlock } from "./fixtures/workflow.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 const finish = join(repoRoot, "bin", "finish");
@@ -53,10 +56,14 @@ type Harness = {
 	ageNote: (name: string, when: Date) => void;
 	/** The environment of a pass whose node outcomes file names this failed node, as Archon gives the finish node. */
 	outcomes: (failedNode: string | null) => Record<string, string>;
-	/** The environment of a pass with this Run transcript, with a stand-in `archon workflow logs` first on PATH. */
+	/** The environment of a pass with this Run transcript, which the stand-in `archon workflow logs` prints. */
 	archonLogs: (lines: Array<string>) => Record<string, string>;
-	/** Stands in for bd on PATH, answering `bd show <id> --json` from this fixture, as tests/tell-pm.test.ts does. */
-	beads: (fixture: Record<string, { id: string; issue_type: string; parent?: string }>) => Record<string, string>;
+	/** The environment of a pass on a project with these Beads, which the stand-in bd answers from. */
+	beads: (beads: Array<Bead>) => Record<string, string>;
+	/** The environment of a pass on a project whose Bead fac-1 holds comments of these texts. */
+	beadComments: (texts: Array<string>) => Record<string, string>;
+	/** The environment of a pass on a project whose Beads database cannot be read. */
+	unreadableBeads: () => Record<string, string>;
 	/** Stands in for herdr on PATH, listing these panes as running with an agent in each. */
 	runningPanes: (labels: Array<string>) => Record<string, string>;
 	/** The pane bin/pm-pane names for this Epic's Epic Manager, or its Epic Owner where `eo` is given. */
@@ -86,7 +93,7 @@ function makeHarness(): Harness {
 		// The harness keeps its home and artifacts inside this folder, where a real
 		// Run's artifacts sit outside its worktree: ignore that scaffolding so a
 		// clean worktree reads clean under git status --porcelain.
-		writeFileSync(join(dir, ".gitignore"), "home/\nartifacts/\n");
+		writeFileSync(join(dir, ".gitignore"), "home/\nartifacts/\n.beads/\n");
 		execFileSync("git", ["-C", dir, "add", "file.txt", ".gitignore"]);
 		execFileSync("git", ["-C", dir, "commit", "-qm", "first"]);
 	};
@@ -129,34 +136,42 @@ function makeHarness(): Harness {
 	};
 
 	const testBin = join(home, "test-bin");
+	const transcript = join(home, "transcript.jsonl");
+	const beadsFile = join(home, "beads.json");
+	const standIns = { PATH: `${testBin}:${process.env.PATH ?? ""}`, BD_STATE: beadsFile };
+
+	// Archon and bd as this Mac has them know no run-123 and no fac-1, so a test that names none asks
+	// these, which know none either.
+	putProgram(join(testBin, "archon"), `#!/bin/sh\n[ "$1 $2" = "workflow logs" ] && cat "$HOME/transcript.jsonl" 2>/dev/null\n`);
+	putStandInBd(testBin);
 
 	const archonLogs = (lines: Array<string>) => {
-		mkdirSync(testBin, { recursive: true });
+		writeFileSync(transcript, `${lines.join("\n")}\n`);
 
-		const stub = join(testBin, "archon");
-		writeFileSync(stub, `#!/bin/sh\nif [ "$1" = workflow ] && [ "$2" = logs ]; then printf '%s\\n' ${lines.map((line) => `'${line}'`).join(" ")}; exit 0; fi\nexit 1\n`);
-		chmodSync(stub, 0o755);
-
-		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
+		return standIns;
 	};
 
-	const beads = (fixture: Record<string, { id: string; issue_type: string; parent?: string }>) => {
-		mkdirSync(testBin, { recursive: true });
-		const fixturePath = join(home, "bd.json");
-		writeFileSync(fixturePath, JSON.stringify(fixture));
-		const stub = join(testBin, "bd");
-		writeFileSync(
-			stub,
-			`#!/bin/sh\n[ "$1" != "-C" ] || shift 2\n[ "$1" = "show" ] || exit 1\npython3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sys.argv[2]) or sys.exit(1); print(json.dumps([bead]))' '${fixturePath}' "$2"\n`,
-		);
-		chmodSync(stub, 0o755);
+	const beads = (held: Array<Bead>) => {
+		writeFileSync(beadsFile, JSON.stringify({ beads: held }));
 
-		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
+		return standIns;
+	};
+
+	beads([]);
+
+	const beadComments = (texts: Array<string>) =>
+		beads([{ id: "fac-1", comments: texts.map((text) => ({ text, created_at: "2026-12-25T00:00:00Z" })) }]);
+
+	const unreadableBeads = () => {
+		mkdirSync(join(dir, ".beads"), { recursive: true });
+		writeFileSync(join(dir, ".beads", "broken"), "");
+
+		return standIns;
 	};
 
 	/** The Managers running, as the Factory's own record names them. */
 	const runningPanes = (labels: Array<string>): Record<string, string> => {
-		for (const label of labels) {recordManager(home, label, { role: label.slice(0, 2), folder: dir, epic: label.startsWith("pm-") ? "" : "fac-1" });}
+		recordManagers(home, labels.map((label) => ({ label, role: label.slice(0, 2), folder: dir, epic: label.startsWith("pm-") ? "" : "fac-1" })));
 
 		return {};
 	};
@@ -174,6 +189,7 @@ function makeHarness(): Harness {
 	const run = (workflow: string, extraEnv: Record<string, string> = {}) => {
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
+			...standIns,
 			HOME: home,
 			ARTIFACTS_DIR: artifacts,
 			WORKFLOW_ID: "run-123",
@@ -183,10 +199,6 @@ function makeHarness(): Harness {
 		// harness run under Archon inherits that Run's file unless it is cleared here.
 
 		delete env.NODE_OUTCOMES_FILE;
-		// The pane a test runs bin/finish from is set up by the test, never the machine's:
-		// without this, a suite run inside a Manager pane would route a rejected Run's
-		// Notice from that pane instead of the one the test names.
-		delete env.FACTORY_PM_AGENT;
 		Object.assign(env, extraEnv);
 
 		return spawnSync(finish, [workflow], { cwd: dir, encoding: "utf8", env });
@@ -194,7 +206,7 @@ function makeHarness(): Harness {
 
 	const notice = (pane: string) => readFileSync(join(noticesDir, `${pane}.md`), "utf8");
 
-	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, ageNote, outcomes, archonLogs, beads, runningPanes, managerPane, projectManagerPane, hasNotice, run, notice };
+	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, ageNote, outcomes, archonLogs, beads, beadComments, unreadableBeads, runningPanes, managerPane, projectManagerPane, hasNotice, run, notice };
 }
 
 /** The sentence bin/finish adds after a bare `archon complete`, naming every refusal cause. */
@@ -231,9 +243,7 @@ function noticeText(h: Harness, pane = "pm-factory"): string {
  * note the node writes holds the review's name and nothing else.
  */
 function withheldNote(workflow: string, id: string): string {
-	const yaml = readFileSync(join(repoRoot, "workflows", "factory", workflow, `${workflow}.yaml`), "utf8");
-	const node = yaml.split(/\n(?= {2}- id: )/).find((block) => block.startsWith(`  - id: ${id}\n`));
-	assert.ok(node, `${workflow} has a ${id} node`);
+	const node = nodeBlock(join(repoRoot, "workflows", "factory", workflow, `${workflow}.yaml`), id);
 	const written = node.match(/"([^"]+)" >"\$ARTIFACTS_DIR\/withheld"/);
 	assert.ok(written, `${workflow}'s ${id} leaves the withheld note bin/finish reads`);
 
@@ -390,10 +400,10 @@ function runGatedUnderEpic(h: Harness, workflow: string, running: "both" | "mana
 
 	const result = h.run(workflow, {
 		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
-		...h.beads({
-			"fac-1": { id: "fac-1", issue_type: "epic" },
-			"fac-1.1": { id: "fac-1.1", issue_type: "task", parent: "fac-1" },
-		}),
+		...h.beads([
+			{ id: "fac-1", issue_type: "epic" },
+			{ id: "fac-1.1", issue_type: "task", parent: "fac-1" },
+		]),
 	});
 
 	return { result, ownerPane, emPane };
@@ -477,14 +487,117 @@ void test("a rejected Run of a person's own gated Workflow leaves its Notice for
 	assert.equal(h.hasNotice(emPane), false, "the Epic Manager gets no copy of its rejected Run's Notice");
 });
 
-void test("a build whose spec review withheld approval says so and points at the findings on the Bead", () => {
+void test("a build whose spec review withheld approval for the first time says so and points at the findings on the Bead", () => {
 	// A withheld review ends the Run before the landing, so no `landing` or `held` note is
 	// there. Its own node writes `withheld`, naming the review, and its findings go on the
-	// Bead as a comment. The Notice has to tell a review stop apart from a broken Run.
+	// Bead as a comment. The Notice has to tell a review stop apart from a broken Run, and
+	// say that this refusal was the Bead's first attempt (fac-as77.45.2).
 	const h = makeHarness();
 	h.note("withheld", "the spec review\n");
 
-	const result = h.run("factory-build");
+	const result = h.run("factory-build", h.beadComments([
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.\nThe whole output of the checks step is saved at /tmp/checks-output.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 ended at the spec review, which withheld approval (its first attempt on this Bead); the findings are on Bead fac-1.",
+	);
+});
+
+void test("a standards review's withholding in factory-build names that review", () => {
+	const h = makeHarness();
+	h.note("withheld", "the standards review\n");
+
+	const result = h.run("factory-build", h.beadComments([
+		"Standards review withheld approval in Run run-123; the commits stay on its branch:\nA wrong sentence.\nThe whole output of the checks step is saved at /tmp/checks-output.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval (its first attempt on this Bead); the findings are on Bead fac-1.",
+	);
+});
+
+// The note is the interface: bin/finish can report a review stop only when the node that
+// ended the Run leaves `withheld`, and the Notice names whichever review the note names.
+// A node that stops writing it reports the stop as a broken Run (fac-8yb).
+void test("factory-build's verdict node, which records a spec refusal inside the loop, leaves bin/finish the spec review's name", () => {
+	assert.equal(withheldNote("factory-build", "verdict"), "the spec review");
+});
+
+void test("factory-build's standards-withheld node leaves bin/finish the standards review's name", () => {
+	assert.equal(withheldNote("factory-build", "standards-withheld"), "the standards review");
+});
+
+void test("a Bead refused twice in one Run and once in an earlier one gives a withheld Notice that says attempt 3 (fac-as77.45.2)", () => {
+	// Each round's refusal is a comment on the Bead as it happens, opening with the words
+	// the build Workflow gives it, so the attempts on the Bead are counted from those
+	// comments over every Run: one standards refusal in an earlier Run and two spec
+	// refusals in this one make this the third attempt.
+	const h = makeHarness();
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-build", h.beadComments([
+		"Standards review withheld approval in Run earlier-run; the commits stay on its branch:\nEarlier findings.",
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.",
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nStill no test.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 ended at the spec review, which withheld approval (attempt 3 on this Bead); the findings are on Bead fac-1.",
+	);
+});
+
+void test("only a comment that opens with a refusal's words counts as an attempt (fac-as77.45.2)", () => {
+	const h = makeHarness();
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-build", h.beadComments([
+		"Spec review notes in Run run-123; the spec review approved the Run, and these notes do not withhold approval:\n- note (needs_manager=false): an extra flag.",
+		"The earlier round was answered: Spec review withheld approval in Run run-123 concerned that round.",
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 ended at the spec review, which withheld approval (its first attempt on this Bead); the findings are on Bead fac-1.",
+	);
+});
+
+void test("a landed build Run's Notice names no attempts, though its Bead was refused before (fac-as77.45.2)", () => {
+	// A Run refused in an earlier round and then approved and landed holds refusal
+	// comments too, but only a Run that ends withheld names its attempt: a landed
+	// Notice names the landing and no attempt.
+	const h = makeHarness();
+	h.note("landing", "squashed onto main and pushed it\n");
+	h.note("landed", "yes\n");
+
+	const result = h.run("factory-build", h.beadComments([
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.",
+		"Standards review withheld approval in Run earlier-run; the commits stay on its branch:\nEarlier findings.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 squashed onto main and pushed it.",
+	);
+});
+
+void test("a withheld build Run whose Bead comments cannot be read still gets its Notice, without a number (fac-as77.45.2)", () => {
+	// Counting the attempts reads the Bead's comments through bd. When that read fails,
+	// the Notice still goes to its Manager as it did before attempts were named, only
+	// without the number nobody could read.
+	const h = makeHarness();
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-build", h.unreadableBeads());
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
@@ -493,49 +606,24 @@ void test("a build whose spec review withheld approval says so and points at the
 	);
 });
 
-void test("a standards review's withholding in factory-build names that review", () => {
+void test("a withheld epic review's Notice names no attempts (fac-as77.45.2)", () => {
+	// The final review of an Epic is not a build Run's attempt on a Bead: its Notice
+	// names what it judged and where its findings are, and no attempt, even where the
+	// comments on its Epic open with a build refusal's words.
 	const h = makeHarness();
-	h.note("withheld", "the standards review\n");
+	h.note("withheld", "the spec review\n");
+	epicIdentifiers(h);
 
-	const result = h.run("factory-build");
+	const result = h.run("factory-epic-review", h.beadComments([
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nNo test.",
+		"Standards review withheld approval in Run earlier-run; the commits stay on its branch:\nEarlier findings.",
+	]));
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; the findings are on Bead fac-1.",
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the spec review, which withheld approval, so nothing was landed (base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the findings are on Bead fac-1.",
 	);
-});
-
-void test("a standards review's withholding in the gated build names that review", () => {
-	const h = makeHarness();
-	h.note("withheld", "the standards review\n");
-
-	const result = h.run("factory-build");
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(
-		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; the findings are on Bead fac-1.",
-	);
-});
-
-// The note is the interface: bin/finish can report a review stop only when the node that
-// ended the Run leaves `withheld`, and the Notice names whichever review the note names.
-// A node that stops writing it reports the stop as a broken Run (fac-8yb).
-void test("factory-build's spec-withheld node leaves bin/finish the spec review's name", () => {
-	assert.equal(withheldNote("factory-build", "spec-withheld"), "the spec review");
-});
-
-void test("factory-build's standards-withheld node leaves bin/finish the standards review's name", () => {
-	assert.equal(withheldNote("factory-build", "standards-withheld"), "the standards review");
-});
-
-void test("the gated build's spec-withheld node leaves bin/finish the spec review's name", () => {
-	assert.equal(withheldNote("factory-build", "spec-withheld"), "the spec review");
-});
-
-void test("the gated build's standards-withheld node leaves bin/finish the standards review's name", () => {
-	assert.equal(withheldNote("factory-build", "standards-withheld"), "the standards review");
 });
 
 void test("a task that changed nothing says its answer is the task node's output", () => {
@@ -874,7 +962,7 @@ for (const { ending, notes, says, landed } of resolverEndings) {
 
 			const result = h.run("factory-resolver", {
 				ARGUMENTS: `${starter} \u00b7 fac-1`,
-				...h.beads({ "fac-1": { id: "fac-1", issue_type: "epic" } }),
+				...h.beads([{ id: "fac-1", issue_type: "epic" }]),
 				...h.runningPanes(ownerRuns ? [projectManager, starter, owner] : [projectManager, starter]),
 			});
 
@@ -911,12 +999,14 @@ void test("a withheld Run's Notice says to adopt or drop its work, as the answer
 	h.branch("factory-build-1795000000021");
 	h.note("withheld", "the standards review\n");
 
-	const result = h.run("factory-build");
+	const result = h.run("factory-build", h.beadComments([
+		"Standards review withheld approval in Run run-123; the commits stay on its branch:\nA wrong sentence.",
+	]));
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; " +
+		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval (its first attempt on this Bead); " +
 			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, as the answer Notice names, " +
 			"then remove its worktree: archon complete factory-build-1795000000021. " +
 			REFUSAL,
@@ -1568,15 +1658,13 @@ function makeArchonHome(prefix: string) {
 
 /**
  * The environment for an Archon command in a temporary home, as
- * tests/install-workflows.test.ts runs its own: this Run's Factory settings
- * (LIBRARY and the Manager launch variables) name the live Mac's library, epic
- * and branch, never the temporary home's, so they are struck here; a live run
- * also gets its own HOME.
+ * tests/install-workflows.test.ts runs its own: this Run's LIBRARY names the
+ * live Mac's library, never the temporary home's, so it is struck here; a live
+ * run also gets its own HOME.
  */
 function archonHomeEnv(home: string, live: boolean): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env, ARCHON_HOME: home, ARCHON_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", PI_SKIP_VERSION_CHECK: "1" };
 	delete env.LIBRARY;
-	stripManagerLaunchEnv(env);
 	delete env.DEFAULT_AI_ASSISTANT;
 
 	if (live) {env.HOME = join(home, "home");}
@@ -1612,6 +1700,7 @@ void test("Archon parses every core Workflow that sends a Notice and simulates i
 
 	try {
 		cpSync(join(repoRoot, "workflows", "factory"), join(home, "workflows", "factory"), { recursive: true });
+		commitHome(home);
 
 		const result = spawnSync(archon, ["workflow", "test"], { cwd: home, encoding: "utf8", timeout: 120_000, env: archonHomeEnv(home, false) });
 

@@ -21,15 +21,18 @@
  * what resets the watchdog.
  *
  * The end-to-end seam is a live fixture Run: a scratch Workflow shaped like a build's work node -- one
- * checked node whose check outlasts a two-second idle timeout, then a node that must run --
+ * checked node whose check outlasts its idle timeout, then a node that must run --
  * driven through the real Archon and the real pi-flows package, with the reply-test provider
  * at the model edge (its fixture answers one line and calls no tools). The extension under
  * test is this repo's own, copied into the scratch pi folder the way install copies it, so
  * the Run reads back only what a caller sees: the node completed in one attempt, and the
- * next node ran. A second Run with a short cap reads back the other side: the heartbeat
- * stops at the cap and the idle timeout ends the node, so a hanging check cannot hold it
- * forever. The provider registration also needs the models.json entry the direct-pi
- * tests never need, because Archon's bundled pi reads the catalog first.
+ * next node ran. Two more Runs read back the other side, with a check that hangs: once the
+ * heartbeat stops at a short cap, or never reaches Archon, the idle timeout ends the attempt, so
+ * a hanging check cannot hold a node forever. Archon starts such a node again, and there the
+ * check passes, so each of the two waits for one timeout and no more.
+ *
+ * The provider registration also needs the models.json entry the direct-pi tests never need,
+ * because Archon's bundled pi reads the catalog first.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -38,7 +41,6 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, write
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
-import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -46,8 +48,17 @@ const macArchon = process.env.ARCHON_HOME ?? join(homedir(), ".local", "share", 
 const flowsPackage = join(homedir(), ".local", "share", "factory", "pi-agent", "git", "github.com", "bradley-mankoff", "pi-flows");
 
 /** The interval a test sets through the variable the extension reads, short enough that a
- * settle of a few seconds earns several ticks. No shipped config names the variable. */
-const SHORT_HEARTBEAT_MS = "250";
+ * settle of one second earns several ticks. No shipped config names the variable. */
+const SHORT_HEARTBEAT_MS = "100";
+
+/** The checked node's idle timeout. Archon counts it from the node's start as well, and the start
+ * alone (0.3 seconds on a quiet Mac, over 2 on a busy one) passed the two seconds this used to be:
+ * "timed out with no output ... No provider chunk reset the watchdog" (fac-as77.158.3). So it is
+ * as long as a test may wait. */
+const IDLE_TIMEOUT_MS = 4500;
+
+/** A check that outlasts the idle timeout and then passes. */
+const SLOW_CHECK = "sleep 5";
 
 /** What one pi notify request carried: its message and the level asked for. */
 type Notify = { message: string; level: string };
@@ -56,7 +67,7 @@ type Notify = { message: string; level: string };
 type ProbeRun = { completed: boolean; starts: number; output: string };
 
 /** What the scratch home carries: the Archon links, a pi folder, a Workflow library and a repo. */
-type Machine = { home: string; archon: string; agentDir: string; repo: string; afterLog: string; artifacts: string };
+type Machine = { home: string; archon: string; agentDir: string; repo: string; afterLog: string; checkLog: string; checkHold: string; artifacts: string };
 
 /** One scratch Mac: links to this Mac's Archon, the installed pi-flows package, and a git repo holding one file. */
 function makeMachine(): Machine {
@@ -97,18 +108,25 @@ function makeMachine(): Machine {
 	execFileSync("git", ["-C", repo, "add", "file.txt"]);
 	execFileSync("git", ["-C", repo, "commit", "-qm", "first"]);
 
-	return { home, archon: join(home, "bin", "archon"), agentDir, repo, afterLog: join(dir, "after.log"), artifacts: join(home, "artifacts") };
+	return { home, archon: join(home, "bin", "archon"), agentDir, repo, afterLog: join(dir, "after.log"), checkLog: join(dir, "check.log"), checkHold: join(dir, "check.hold"), artifacts: join(home, "artifacts") };
 }
 
-/** The scratch Workflow: a checked node whose check sleeps past its idle timeout, then a proof node. */
-function writeWorkflow(machine: Machine, interactive: boolean): void {
+/** A check that hangs in the node's first attempt, until the test lets go of it, and passes in the next. */
+function hangsOnce(machine: Machine): string {
+	writeFileSync(machine.checkHold, "");
+
+	return `[ -s ${machine.checkLog} ] || { echo started >> ${machine.checkLog}; while [ -e ${machine.checkHold} ]; do sleep 0.1; done; }`;
+}
+
+/** The scratch Workflow: a checked node with this check, then a proof node. */
+function writeWorkflow(machine: Machine, options: { interactive: boolean; check: string }): void {
 	const folder = join(machine.home, "workflows", "probe");
 	const flows = join(folder, "flows");
 	mkdirSync(flows, { recursive: true });
 	writeFileSync(join(flows, "work"), "check-passes\n");
 
-	const marker = `FLOWS ${JSON.stringify({ node: "work", flows, artifacts: machine.artifacts, check: String.raw`sleep 6; printf 'check finished\n'` })}`;
-	const piBlock = interactive ? "    pi:\n      interactive: true\n" : "";
+	const marker = `FLOWS ${JSON.stringify({ node: "work", flows, artifacts: machine.artifacts, check: options.check })}`;
+	const piBlock = options.interactive ? "    pi:\n      interactive: true\n" : "";
 
 	writeFileSync(
 		join(folder, "probe.yaml"),
@@ -120,7 +138,9 @@ function writeWorkflow(machine: Machine, interactive: boolean): void {
 			"  - id: work",
 			'    model: ["@work", medium]',
 			piBlock.trimEnd(),
-			"    idle_timeout: 2000",
+			`    idle_timeout: ${IDLE_TIMEOUT_MS}`,
+			// The shortest wait before another attempt that Archon takes.
+			"    retry: {max_attempts: 1, delay_ms: 1000}",
 			"    prompt: |",
 			`      ${marker}`,
 			"      Reply with exactly: done",
@@ -168,7 +188,7 @@ export default function fakeFlows(pi) {
 \tpi.on("agent_before_settle", async () => {
 \t\tsettled += 1;
 \t\tappendFileSync(LOG, "checks-start-" + settled + "\\n");
-\t\tawait new Promise((resolve) => setTimeout(resolve, settled === 1 ? 3500 : 1200));
+\t\tawait new Promise((resolve) => setTimeout(resolve, 1000));
 \t\tappendFileSync(LOG, "checks-end-" + settled + "\\n");
 \t\tif (settled === 1) {return { continue: true, entries: [{ type: "custom_message", customType: "flows", content: "check failed, rework", display: true }] };}
 \t\treturn undefined;
@@ -444,7 +464,7 @@ void test("the heartbeat takes its interval from the variable a test sets", asyn
 
 		try {
 			heartbeat.settle();
-			mock.timers.tick(249);
+			mock.timers.tick(99);
 			assert.equal(heartbeat.notifies.length, 0, "no tick before the short interval is up");
 			mock.timers.tick(1);
 			assert.equal(heartbeat.notifies.length, 1, "a tick at the short interval");
@@ -491,7 +511,6 @@ function runProbe(machine: Machine, extraEnv: NodeJS.ProcessEnv = {}): ProbeRun 
 	};
 
 	delete env.LIBRARY;
-	stripManagerLaunchEnv(env);
 	delete env.DEFAULT_AI_ASSISTANT;
 
 	const result = spawnSync(machine.archon, ["workflow", "run", "probe", "pm-probe · fac-1"], {
@@ -523,8 +542,6 @@ void test("the heartbeat ticks during both settles, not while the rework turn is
 	// REPLY_TEST_HOLD names the file the fake checks write at the rework turn's start; until
 	// then it does not exist, so the first turn answers at once and only the rework turn waits.
 	const env: NodeJS.ProcessEnv = {...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1", PI_OFFLINE: "1", PI_TELEMETRY: "0", HOME: dir, REPLY_TEST_HOLD: hold, FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS: SHORT_HEARTBEAT_MS};
-	delete env.WORKFLOW_ID;
-	delete env.ARCHON_NODE_EXECUTION;
 	let session: ReturnType<typeof startSession> | undefined;
 
 	try {
@@ -534,13 +551,15 @@ void test("the heartbeat ticks during both settles, not while the rework turn is
 
 		// The fake checks write the hold file at the rework turn's start, holding that turn
 		// open at the provider. Snapshot the ticks the first settle's checks earned, then
-		// watch a held rework turn for over two heartbeat intervals -- an interval the
-		// turn_start/agent_start handlers failed to clear would tick all the while.
+		// watch a held rework turn for ten heartbeat intervals -- an interval the
+		// turn_start/agent_start handlers failed to clear would tick all the while. pi writes
+		// its lines in order, so its answer here comes after the last tick of that settle.
 		for (let waited = 0; waited < 15_000 && !existsSync(hold); waited += 100) {await sleep(100);}
 
 		assert.equal(existsSync(hold), true, "the rework turn is held open");
+		await session.request({ type: "get_state" });
 		const ticksAtHold = session.notifies().length;
-		await sleep(2500);
+		await sleep(1000);
 
 		assert.equal(session.notifies().length, ticksAtHold, "no heartbeat tick while the rework turn is held open");
 		rmSync(hold, { force: true });
@@ -559,7 +578,7 @@ void test("the heartbeat ticks during both settles, not while the rework turn is
 		assert.ok(ticksAtHold >= 2, `the heartbeat ticks during the first settle's checks (${ticksAtHold} notifies)`);
 		const tickCount = session.notifies().length;
 		assert.ok(tickCount > ticksAtHold, "the heartbeat ticks during the second settle's checks");
-		await sleep(3000);
+		await sleep(1000);
 		assert.equal(session.notifies().length, tickCount, "no heartbeat tick after the node settles");
 		assert.ok(session.notifies().every((notify) => notify.level === "info"), "every tick asks pi for info level");
 	} finally {
@@ -572,7 +591,7 @@ void test("a Flow check longer than the node's idle timeout completes the node i
 	const machine = makeMachine();
 
 	try {
-		writeWorkflow(machine, true);
+		writeWorkflow(machine, { interactive: true, check: SLOW_CHECK });
 		const run = runProbe(machine);
 
 		assert.equal(run.completed, true, `the Run completes instead of timing out:\n${run.output}`);
@@ -583,15 +602,25 @@ void test("a Flow check longer than the node's idle timeout completes the node i
 	}
 });
 
+/** The idle timeout ended the node's first attempt while its check ran: the check had started and
+ * was still held, and Archon says the turn had begun and then gone quiet. A node whose start alone
+ * passes the timeout reads "timed out with no output" instead, and proves nothing. */
+function assertTimedOutInsideTheCheck(machine: Machine, run: ProbeRun): void {
+	assert.equal(existsSync(machine.checkLog), true, `the check started:\n${run.output}`);
+	assert.match(run.output, /\[work\] Failed[^\n]*timed out after [\d.]+ min without an event/, "the idle timeout ended the attempt");
+	assert.doesNotMatch(run.output, /timed out with no output/, "the timeout came while the check was running, not while the node started");
+	assert.equal(run.starts, 2, "Archon starts the node again");
+	assert.equal(existsSync(machine.afterLog), true, `the check passes there, so the next node ran:\n${run.output}`);
+}
+
 void test("a check that hangs past the cap is caught by the node's idle timeout", () => {
 	const machine = makeMachine();
 
 	try {
-		writeWorkflow(machine, true);
-		const run = runProbe(machine, { FACTORY_FLOW_CHECK_HEARTBEAT_CAP_MS: "1000" });
+		writeWorkflow(machine, { interactive: true, check: hangsOnce(machine) });
+		const run = runProbe(machine, { FACTORY_FLOW_CHECK_HEARTBEAT_CAP_MS: "300" });
 
-		assert.equal(run.completed, false, `the Run fails at the idle timeout once the heartbeat stops:\n${run.output}`);
-		assert.match(run.output, /timed out|idle/, "the failure is the idle timeout the heartbeat no longer prevents");
+		assertTimedOutInsideTheCheck(machine, run);
 	} finally {
 		rmSync(join(machine.home, ".."), { recursive: true, force: true });
 	}
@@ -601,11 +630,10 @@ void test("without the node's interactive opt-in the same check still times out,
 	const machine = makeMachine();
 
 	try {
-		writeWorkflow(machine, false);
+		writeWorkflow(machine, { interactive: false, check: hangsOnce(machine) });
 		const run = runProbe(machine);
 
-		assert.equal(run.completed, false, `the Run fails at the idle timeout without interactive:\n${run.output}`);
-		assert.match(run.output, /timed out|idle/, "the failure is the idle timeout the heartbeat exists to prevent");
+		assertTimedOutInsideTheCheck(machine, run);
 	} finally {
 		rmSync(join(machine.home, ".."), { recursive: true, force: true });
 	}

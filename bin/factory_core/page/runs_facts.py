@@ -62,13 +62,18 @@ def name_of(bead_id, workflow, asked, by_id):
 
 
 def _steps_known(going):
-    """What the record holds of each Run's AI steps, from each step's first moment: {run: {step: row}}."""
+    """What the record holds of each Run's AI steps, from each step's first moment: {run: {step: row}}.
+
+    A row is kept under the name a Run's steps carry. The work step keeps one session through
+    all rounds, so its row's start is the first round's; the spec review has a new session
+    each round, and ordered by their start, the latest stands.
+    """
     found = {}
     for row in record.read(
         f"SELECT run, node, login, model, thinking_level, started_at FROM sessions WHERE kind = 'run-step' AND run IN ({', '.join('?' * len(going))}) ORDER BY started_at",
         [run.id for run in going],
     ) if going else []:
-        found.setdefault(row["run"], {})[row["node"]] = row
+        found.setdefault(row["run"], {})[runs.step_name(row["node"])] = row
     return found
 
 
@@ -95,12 +100,13 @@ def _facts(going, by_project):
             step = steps.get(name, {})
             entry = {"name": name, "on": _on(step), "state": "now" if name == run.step else "done" if place < done else "next"}
             if name == run.step:
-                entry["since"] = step.get("started_at") or run.started_at
+                # Archon's start first: the record's may be an earlier round's.
+                entry["since"] = run.step_started_at or step.get("started_at") or run.started_at
             shown.append(entry)
         found.append({
             **name_of(run.bead, run.workflow, run.asked, by_project.get(run.project, {}))._asdict(),
             "id": run.id, "project": run.project, "paused": run.status == "paused", "since": run.started_at,
-            "step": run.step, "on": _on(steps.get(run.step, {})), "steps": shown,
+            "step": runs.step_label(run), "on": _on(steps.get(run.step, {})), "steps": shown,
         })
     return found
 

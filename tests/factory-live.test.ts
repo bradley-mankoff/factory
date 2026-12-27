@@ -6,8 +6,8 @@
  * installed, and a stand-in ssh for the other Mac holding its own version record. The Epic
  * is found at each stop of its journey: only on its Epic's branch, on develop, on main, in a
  * release newer than the one installed, and installed. `--json` gives the same facts one by
- * one. Most cases need no Beads database, because a landing is found by the title its commit
- * gives it; the ones that follow a Bead to its Epic keep a real bd. Nothing here looks inside
+ * one. Most cases need no Beads, because a landing is found by the title its commit gives it;
+ * the ones that follow a Bead to its Epic ask the stand-in bd. Nothing here looks inside
  * bin/factory.
  */
 import assert from "node:assert/strict";
@@ -15,10 +15,18 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { putStandInBd } from "./fixtures/copy-template.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const factoryCommand = join(root, "bin", "factory");
+
+const standInBin = scratchDir("factory-live-bin-");
+
+putStandInBd(standInBin);
+
+/** The PATH of every bd and factory call here, with the stand-in bd first. */
+const standInPath = `${standInBin}:${process.env.PATH}`;
 
 type Result = { status: number | null; stdout: string; stderr: string };
 
@@ -46,7 +54,7 @@ const git = (repo: string, ...args: Array<string>): string => {
 
 /** Runs bd in a repo, failing the test with bd's own words when it refuses. */
 const bd = (repo: string, ...args: Array<string>): string => {
-	const result = spawnSync("bd", args, { cwd: repo, encoding: "utf8" });
+	const result = spawnSync("bd", args, { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: standInPath } });
 	assert.equal(result.status, 0, `bd ${args.join(" ")}: ${result.stderr || result.stdout}`);
 
 	return result.stdout.trim();
@@ -139,7 +147,7 @@ const makeHarness = (): Harness => {
 	};
 
 	const run = (cwd: string, args: Array<string>, extraEnv: Record<string, string> = {}): Result => {
-		const result = spawnSync(factoryCommand, args, { cwd, encoding: "utf8", env: { ...process.env, HOME: home, ...extraEnv } });
+		const result = spawnSync(factoryCommand, args, { cwd, encoding: "utf8", env: { ...process.env, HOME: home, PATH: standInPath, ...extraEnv } });
 
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	};
@@ -211,7 +219,7 @@ const refusingSsh = (folder: string) => {
 	return { script, log };
 };
 
-/** A Factory repo with an Epic branch and a develop branch, its Epic named by a real Bead. */
+/** A Factory repo with an Epic branch and a develop branch, its Epic named by a Bead. */
 const factoryWithEpic = (harness: Harness) => {
 	const folder = harness.repo("factory", { beads: true });
 	const epic = harness.epic(folder, "epic-work");
@@ -772,7 +780,7 @@ const factoryReleasedEpic = (harness: Harness, epic = "fac-peer1") => {
 };
 
 /** The PATH that puts a harness's stand-in peer ssh first, replying as the peer Mac would. */
-const peerEnv = (harness: Harness) => ({ PATH: `${harness.peerBin}:${process.env.PATH}` });
+const peerEnv = (harness: Harness) => ({ PATH: `${harness.peerBin}:${standInPath}` });
 
 void test("a peer whose release holds the Epic gives on the other Mac", () => {
 	const harness = makeHarness();

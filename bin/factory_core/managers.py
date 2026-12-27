@@ -15,7 +15,6 @@ to here. So no program types into a Manager's pane, and nothing the person is wr
     factory managers [--json]              who runs, in which state, on which model
     factory restart <label>|--all [<why>]  ask Managers to restart themselves once they are quiet
 """
-import hashlib
 import json
 import os
 import shlex
@@ -142,14 +141,22 @@ def died():
     return list(gone.values())
 
 
+# The labels bin/pm-pane has named, by what it was asked: a name follows from the folder, the Epic
+# and the role alone, and a landing asks for one three times.
+_labels = {}
+
+
 def label_for(folder, epic="", role="em"):
     """The label of a project's Project Manager, or of an Epic's Epic Manager or Epic Owner,
     from bin/pm-pane, the one place that knows the names; '' when it can print none."""
-    try:
-        named = subprocess.run([os.path.join(BIN, "pm-pane"), folder, *([epic, role] if epic else [])], capture_output=True, text=True)
-    except OSError:
-        return ""
-    return named.stdout.strip() if named.returncode == 0 else ""
+    asked = (folder, epic, role)
+    if not _labels.get(asked):
+        try:
+            named = subprocess.run([os.path.join(BIN, "pm-pane"), folder, *([epic, role] if epic else [])], capture_output=True, text=True)
+        except OSError:
+            return ""
+        _labels[asked] = named.stdout.strip() if named.returncode == 0 else ""
+    return _labels[asked]
 
 
 def role_of(label):
@@ -281,6 +288,8 @@ def stamp():
     instructions, extensions, skills, packages, settings, and the pi and node it runs on. Install
     calls this last, and so does an extensions refresh. The helpers in bin/ are left out, because a
     Manager calls those fresh each time. True when the stamp moved."""
+    import hashlib  # here, because loading it slows every other command
+
     digest = hashlib.sha256()
 
     def add(name, content):

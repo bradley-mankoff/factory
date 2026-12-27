@@ -30,8 +30,18 @@
  * production scratch in $TMPDIR (factory-land-*, factory-promote-* holding a git worktree,
  * factory-em-merge.*, factory-runs*) once one has stood untouched for six hours. Those
  * folders are short-lived, so a folder that old is a leftover either way.
+ *
+ * Importing this module also gives the test file a clean start (fac-as77.158.4): it strikes
+ * the Manager launch variables a Manager's pane exports, the Run variables a Run exports and
+ * the base a Run names for its check, each of which `project-manager/who.ts` and the launchers
+ * read to decide whose pi a test started — a Manager's helper, a Run's step, or the person's
+ * own — and points git at a global config of this helper's own, with a test identity and no
+ * excludes file. A test that wants one of those variables, or another identity, sets it itself
+ * in the environment it hands a child; scripts/check does the same for files that never import
+ * this helper. The alternative, every test striking the lists itself, is how the same variables
+ * kept reaching the pi sessions some tests start.
  */
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after } from "node:test";
@@ -146,6 +156,41 @@ sweepCheckParents(liveParent ? dirname(liveParent) : tmpFolder);
 const ownParent = liveParent ? undefined : mkdtempSync(join(tmpFolder, `factory-check-${process.pid}-`));
 
 if (ownParent) {process.env.TMPDIR = ownParent;}
+
+/** What `pattern` finds in scripts/check, where the clean start is written down once: a check strikes
+ * these names and gives git this config itself, for the test files that never import this helper. */
+const inCheck = (pattern: RegExp): string => {
+	const found = pattern.exec(readFileSync(join(import.meta.dirname, "..", "..", "scripts", "check"), "utf8"))?.[1];
+
+	if (!found) {throw new Error(`scripts/check holds nothing like ${pattern}`);}
+
+	return found;
+};
+
+/** `project-manager/who.ts`'s Manager and Run marks, the Epic and branch a Manager leads, the
+ * base a Run names for its check, and the git identity and config a shell may inject. */
+const inheritedEnv = new Set(inCheck(/^unset (WORKFLOW_ID .*)$/m).split(" "));
+
+/** The global git config read in place of the person's. */
+const gitConfig = join(tmpdir(), `factory-gitconfig-${process.pid}`);
+
+writeFileSync(gitConfig, inCheck(/<<'GITCONFIG'\n(.*?\n)GITCONFIG$/ms));
+
+made.push(gitConfig);
+
+/** Give `env` a clean start, in place: strike what it inherited and point git at the helper's
+ * global config and no system config. For a harness that builds a child's environment after
+ * a test has filled this process's own again. */
+export const cleanStart = (env: NodeJS.ProcessEnv): void => {
+	for (const key of Object.keys(env)) {
+		if (inheritedEnv.has(key) || /^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(key)) {delete env[key];}
+	}
+
+	env.GIT_CONFIG_GLOBAL = gitConfig;
+	env.GIT_CONFIG_SYSTEM = "/dev/null";
+};
+
+cleanStart(process.env);
 
 const removeMade = (): void => {
 	for (const path of made.splice(0)) {

@@ -291,7 +291,8 @@ exit 0
 	}
 
 	// Every file in the scratch peer's home outside its ~/Downloads, as relative
-	// paths, so a failed send can prove it wrote nothing anywhere else on the peer.
+	// paths, so a failed send can prove it wrote nothing anywhere else on the peer. The caches
+	// Python makes beside the peer's own programs are left out: no send writes those.
 	const peerFilesOutsideDownloads = (): Array<string> => {
 		const found: Array<string> = [];
 
@@ -300,6 +301,8 @@ exit 0
 
 			for (const entry of entries) {
 				if (prefix === "" && entry.name === "Downloads" && entry.isDirectory()) {continue;}
+
+				if (entry.name === "__pycache__" && entry.isDirectory()) {continue;}
 
 				const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
 

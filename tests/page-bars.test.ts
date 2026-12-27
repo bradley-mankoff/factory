@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import { factoryHome, loopStep, promised } from "./fixtures/factory-home.ts";
 import type { ArchonRun, Bead, Home, Json } from "./fixtures/factory-home.ts";
 import { all, button, keyIn, openScreen, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
 import type { PageElement } from "./fixtures/page-browser.ts";
@@ -200,6 +200,65 @@ void test("the Runs page puts every Run under its Epic and project, whichever pa
 	const one = await runsData(page, "?project=alpha&epic=alpha-1");
 	assert.deepEqual([one.filter, runNames(one)], [{ project: "alpha", epic: "runs page" }, [["alpha", [["runs page", ["Every Run is named", "Epic review", "The page folds"]]]]]]);
 	assert.deepEqual((await runsData(page, "?project=nothing")).projects, []);
+});
+
+/** A Mac with one build Run on a step inside its loop, and `session` to record what one of its AI steps runs on. */
+function loopRun(step: string, nodes: Array<ReturnType<typeof loopStep>>) {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [{ id: "alpha-1.1" }] });
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	mac.runs([{
+		id: "run-1", status: "running", workflow_name: "factory-build", codebase_name: "x/alpha", working_path: folder, started_at: "2026-12-25T10:00:00Z",
+		user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["rounds", `rounds.${step}`], nodes,
+		metadata: { terminal_graph: { node_ids: ["bead", "prompts", "rounds", "standards", "land"] }, workflow_source: { root: mac.capturedWorkflow() }, dispatch: { source: "global", pack: "factory", pack_workflow: "factory-build" } },
+	}]);
+	const session = (node: string, model: string, started: string) => mac.run("record", ["session", `s-${node}`, "run-step", "", "alpha", "work", "", "alpha-1.1", "run-1", "factory-build", node, "codex-a", model, "high", "1", "x", started, "", "", ""]);
+
+	return { mac, session };
+}
+
+void test("the Runs page lists a loop Run's steps inside it in their order, marks done and now, and shows each AI step's model", async () => {
+	const { mac, session } = loopRun("spec", [loopStep("work", 2), loopStep("git-config", 2), loopStep("checks", 2), loopStep("work-finished", 2), loopStep("spec", 2, "running", "2026-12-25T11:00:00Z"), loopStep("verdict", 1)]);
+
+	session("rounds.work", "gpt-6.1-lumen", "2026-12-25T09:00:00Z");
+	session("rounds.spec", "claude-opus-5-6", "2026-12-25T09:30:00Z");
+	const page = await servePage(mac);
+	const [building] = everyRun(await runsData(page));
+	assert.deepEqual([building.step, building.on], ["spec, round 2", "codex-a/claude-opus-5-6/high"]);
+	assert.deepEqual(building.steps.map((each) => [each.name, each.on, each.state]), [
+		["bead", "", "done"],
+		["prompts", "", "done"],
+		["work", "codex-a/gpt-6.1-lumen/high", "done"],
+		["git-config", "", "done"],
+		["checks", "", "done"],
+		["work-finished", "", "done"],
+		["spec", "codex-a/claude-opus-5-6/high", "now"],
+		["verdict", "", "next"],
+		["standards", "", "next"],
+		["land", "", "next"],
+	]);
+	assert.equal(building.steps.find((each) => each.name === "spec")?.since, "2026-12-25T11:00:00Z", "now counts from this round's step, not its first round's session");
+});
+
+void test("the Runs page lists every loop step from a first round still on its work, the ones ahead still to come", async () => {
+	const { mac, session } = loopRun("work", [loopStep("work", 1, "running", "2026-12-25T10:05:00Z")]);
+	session("rounds.work", "gpt-6.1-lumen", "2026-12-25T10:00:00Z");
+
+	const page = await servePage(mac);
+	const [building] = everyRun(await runsData(page));
+	assert.deepEqual([building.step, building.on], ["work", "codex-a/gpt-6.1-lumen/high"]);
+	assert.deepEqual(building.steps.map((each) => [each.name, each.on, each.state]), [
+		["bead", "", "done"],
+		["prompts", "", "done"],
+		["work", "codex-a/gpt-6.1-lumen/high", "now"],
+		["git-config", "", "next"],
+		["checks", "", "next"],
+		["work-finished", "", "next"],
+		["spec", "", "next"],
+		["verdict", "", "next"],
+		["standards", "", "next"],
+		["land", "", "next"],
+	]);
 });
 
 void test("a Run whose Bead cannot be read is named by the Bead's id, and an Epic without a short name by its title", async () => {

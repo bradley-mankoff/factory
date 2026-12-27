@@ -14,7 +14,6 @@ from factory_core.epics import epic_of_bead
 from factory_core.managers import find, label_for
 from factory_core.projects import main_checkout
 
-
 if len(sys.argv) != 2:
     sys.exit("usage: epic-owner-pane <bead id> | --main-checkout")
 main = main_checkout(os.getcwd())

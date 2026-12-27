@@ -36,9 +36,9 @@ import re
 import subprocess
 import sys
 
-from factory_core.reads import bd_json, run_bounded
+from factory_core.reads import bd_json, has_branch, run_bounded
 from factory_core import settings
-from factory_core.place import BIN, USAGE
+from factory_core.place import BIN, USAGE, file_value
 
 
 # The label naming a project's root Bead, the Epic standing for the project itself.
@@ -502,26 +502,66 @@ def roadmap(argv):
             print(f"{entry['project']}: {entry['note']}")
 
 
-def project_landing_branch(repo):
-    """The project's landing branch, answered by bin/landing-branch, the one reader.
+def landing_branch(repo):
+    """The project's landing branch, by the choice the top of bin/landing-branch states."""
+    named = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_LANDING_BRANCH")
+    if named:
+        return named
+    return "develop" if has_branch(repo, "develop") else "main"
 
-    The reader names FACTORY_LANDING_BRANCH from the project's .archon/.env where it
-    names one, else develop where the project has it, else main, and refuses by name
-    a landing branch the Profile's PROTECTED_TARGETS protects for this repo. A landing
-    refused that way ends this command with the reader's sentence, before any branch
-    moves and before the epic review's approval is spent, exactly as em refuses it
-    when it cuts a new Epic branch from that branch (fac-as77.51.4).
+
+def followed_branch(repo):
+    """The branch the landing branch follows, or "" when the project names none.
+
+    A project that names no landing branch follows none: the followed branch would
+    otherwise merge into develop or main by fallback, which no setting asked for.
     """
-    reader = os.path.join(BIN, "landing-branch")
+    env_file = os.path.join(repo, ".archon", ".env")
+    if not file_value(env_file, "FACTORY_LANDING_BRANCH"):
+        return ""
+    return file_value(env_file, "FACTORY_LANDING_BRANCH_FOLLOWS") or ""
+
+
+def landing_branch_protection(repo, branch):
+    """Whether the Profile protects `branch` for `repo`: (status, sentence).
+
+    Status 0 with no sentence when bin/protected-target does not protect it, 1
+    with the sentence naming the branch, the repo and PROTECTED_TARGETS when it
+    does, and 2 with the sentence naming why the check could not run when
+    protected-target cannot run or answers other than yes or no. The one place
+    bin/landing-branch and `factory land` ask it, so their refusals read alike.
+    """
+    project = os.path.basename(os.path.realpath(repo))
     try:
-        done = subprocess.run([reader, repo], capture_output=True, text=True)
-    except OSError:
-        done = None
-    if done is not None and done.returncode == 0 and done.stdout.strip():
-        return done.stdout.strip().splitlines()[0].strip()
-    refusal = done.stderr.strip() if done is not None else ""
-    if refusal:
-        sys.exit(f"factory: {refusal}")
-    sys.exit(
-        f"factory: {project_name(repo)}'s landing branch could not be read, so nothing was landed."
-    )
+        done = subprocess.run(
+            [os.path.join(BIN, "protected-target"), project, branch], capture_output=True, text=True
+        )
+    except OSError as failure:
+        return 2, (
+            f"landing-branch: could not ask bin/protected-target whether {project}'s {branch} "
+            f"is protected: {failure}"
+        )
+    if done.returncode == 0:
+        return 1, (
+            f"the Profile protects {project}'s {branch} in PROTECTED_TARGETS, "
+            f"so {branch} cannot be {project}'s landing branch"
+        )
+    if done.returncode != 1:
+        return 2, f"landing-branch: could not check PROTECTED_TARGETS: {done.stderr.strip()}"
+    return 0, ""
+
+
+def project_landing_branch(repo):
+    """The project's landing branch, refusing one the Profile protects.
+
+    The branch `landing_branch` names, refused by name where PROTECTED_TARGETS
+    protects it for this repo: a landing refused that way ends this command with
+    the protection sentence, before any branch moves and before the epic review's
+    approval is spent, exactly as em refuses it when it cuts a new Epic branch
+    from that branch (fac-as77.51.4).
+    """
+    branch = landing_branch(repo)
+    status, sentence = landing_branch_protection(repo, branch)
+    if status:
+        sys.exit(f"factory: {sentence}")
+    return branch

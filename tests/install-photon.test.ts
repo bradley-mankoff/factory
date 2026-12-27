@@ -8,9 +8,9 @@
  * provider program, at $ARCHON_HOME/plugins/photon_rs_bg.wasm, from the
  * Factory's own pi, because both the build set's pi 1.9.0 and the Manager set's
  * pi 1.11.0 pin @silvia-odwyer/photon-node 0.3.4 exactly. The seam is
- * installation: scripts/install.sh runs on a temporary Mac with stand-ins at
- * the system's edges, and the test reads back the file install leaves beside
- * the provider. Nothing here looks inside install.sh.
+ * installation: scripts/install.sh --versions, the step that places the file,
+ * runs on a temporary Mac with stand-ins at the system's edges, and the test
+ * reads back the file it leaves beside the provider. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -48,13 +48,13 @@ void test("install puts the Factory pi's photon wasm beside the provider, byte f
 	seedPhoton(mac.home, "0.3.4", "wasm-bytes-expected\n");
 
 	try {
-		const first = mac.install();
+		const first = mac.install(["--versions"]);
 		assert.equal(first.status, 0, first.stderr || first.stdout);
 		const dest = destWasm(archonHome);
 		assert.ok(existsSync(dest), "the wasm is beside the pi provider");
 		assert.equal(readFileSync(dest, "utf8"), "wasm-bytes-expected\n", "the wasm is byte for byte the Factory pi's copy");
 
-		const second = mac.install();
+		const second = mac.install(["--versions"]);
 		assert.equal(second.status, 0, second.stderr || second.stdout);
 		assert.equal(readFileSync(dest, "utf8"), "wasm-bytes-expected\n", "a second install leaves it so");
 	} finally {
@@ -71,7 +71,7 @@ void test("a Factory pi with another photon-node version installs nothing, keeps
 	writeFileSync(dest, "wasm-bytes-kept\n");
 
 	try {
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(readFileSync(dest, "utf8"), "wasm-bytes-kept\n", "any file already beside the provider is left alone");
 		const output = `${result.stdout}\n${result.stderr}`;
