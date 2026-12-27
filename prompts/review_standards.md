@@ -4,10 +4,14 @@ Change only files the diff touches, except to correct the spec review's `documen
 
 Read the diff and the commits. Then find what the repo says about how it is written: `AGENTS.md`, `CODING_STANDARDS.md` or `CONTRIBUTING.md`, the words in `GLOSSARY.md`, and the decision records in the area. You may deepen what lies behind the seam and the interface the Spec named, and may not reshape them.
 
+**Check the change against each rule on the convention pages** printed after the Bead, when its Epic names any, one rule at a time. A broken rule is a finding, unless the Spec allows that departure. Older code the change does not touch may still break it.
+
 Beyond what the repo writes down, look for these. The repo's own rules win, each is a judgment, and what a tool already enforces is skipped.
 
 - **A name that does not say what the thing does.** When no honest name comes, the design is unclear.
 - **The same logic in two places** in the change, or one rule told in two documents.
+- **An old path left alive beside its replacement**: what the change replaces goes in the same change.
+- **A new helper that repeats one the repo has.** Search the repo for what each new helper does.
 - **A function that works more with another module's data than its own**, the same few values always passed together, or a bare string where the domain has a word.
 - **The same branching on the same value in several places.**
 - **One change that needs edits all over**, or one module edited for reasons that have nothing in common.

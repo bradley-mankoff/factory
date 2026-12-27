@@ -4,7 +4,8 @@
 It answers the calls the Factory makes in bd's own shapes, and changes a Dolt manifest on every
 write, as bd does. Called in one repo for another with -C, its lists come back empty, because bd takes
 the caller's role from the repo it is called in and may then list another store. A folder with the file
-`.beads/broken` answers as a Beads database that cannot be read. `.beads/slow.json` names calls that take that many seconds first, by verb or by verb and
+`.beads/broken` answers as a Beads database that cannot be read, or, when the file names a Bead, only that Bead
+cannot be read. `.beads/slow.json` names calls that take that many seconds first, by verb or by verb and
 Bead: {"list": 5, "comments alpha-2": 5}.
 """
 import fcntl
@@ -35,7 +36,11 @@ if os.path.exists(os.path.join(repo, ".beads", "slow.json")):
     with open(os.path.join(repo, ".beads", "slow.json"), encoding="utf8") as handle:
         slow = json.load(handle)
     time.sleep(max(slow.get(args[0], 0), slow.get(" ".join(args[:2]), 0)))
-if os.path.exists(os.path.join(repo, ".beads", "broken")) or not os.path.exists(store):
+unreadable = None
+if os.path.exists(os.path.join(repo, ".beads", "broken")):
+    with open(os.path.join(repo, ".beads", "broken"), encoding="utf8") as handle:
+        unreadable = handle.read().strip()
+if unreadable == "" or unreadable in args or not os.path.exists(store):
     sys.exit("Error: the Beads database could not be read")
 if args[0] in ("create", "update", "close", "label") or args[:2] == ["comments", "add"]:
     lock = open(os.path.join(repo, ".beads", "lock"), "w", encoding="utf8")
@@ -116,8 +121,14 @@ elif verb == "create":
 elif verb == "show":
     found = [bead for bead in beads if bead["id"] in args[1:]]
     if not found:
-        sys.exit(f"Error: no Bead {args[1]}")
-    print(json.dumps(found))
+        if "--json" in args:
+            print(json.dumps({"error": "no issues found matching the provided IDs", "schema_version": 1}))
+        sys.exit(f"Issue {args[1]} not found")
+    if "--json" in args:
+        print(json.dumps(found))
+    else:
+        for bead in found:
+            print(f"○ {bead['id']} · {bead.get('title')}\n\nDESCRIPTION\n\n  {bead.get('description')}\n")
 elif verb == "comments" and args[1] == "add":
     bead = next(bead for bead in beads if bead["id"] == args[2])
     bead.setdefault("comments", []).append({"text": args[3], "created_at": "2026-12-25T00:00:00Z"})

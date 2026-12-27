@@ -1,6 +1,7 @@
 **In this Run.** Nobody is here to answer questions.
 
 - **Stay inside this worktree and `/tmp`.** Touch no other checkout, branch, login job, file under `~/.config` or `~/Library`, or live setting, even when the Bead names such a step. What is to be done after the landing is the Manager's: name it in your final message. Leave the Bead's status alone, and delete no branch or tag.
+- **Convention pages are locked**: never add, edit or cut a rule on one.
 - **Run only the tests the change can reach**, and wait for them. The project's whole check (`FACTORY_CHECK`) is the Run's own step after the reviews, never yours. To find those tests: `code-review-graph query tests_for <symbol>` where this worktree has a map, and otherwise `rg -l '<path of the changed file>' tests/`, because the map does not see tests that run the code as a separate program.
 - **Scratch files go under `/tmp/<task name>/`**, and you delete that folder when you are done. A throwaway copy of a repo is a clone, `git clone <repo> /tmp/<task name>/<name>`: never a worktree, and never `cp -R`, whose copied `.git` file moves this worktree's HEAD. Try Beads or git out in such a clone with `BEADS_DIR` set to its own `.beads`, and look at `bd where` first.
 - **Never run `git config` with a value**: this worktree shares the live repo's. Commits already carry the right name.

@@ -1,16 +1,43 @@
-#!/bin/bash
-# Reads the Bead id out of a Run's message.
-#
-#   bead "<message>"        prints `bd show` for the Bead the message names
-#   bead --id "<message>"   prints just the id
-#
-# A Project Manager starts a Run with its pane name first and the Bead last, so the Archon
-# web UI's input line reads `news · fac-60v.12` and anyone scanning the runs sees which
-# Project Manager started each one. The Bead is the last field separated by " · ", and a
-# message that is only an id still works. A Mac that starts its Runs through a helper of
-# its own does the same there.
-set -euo pipefail
-msg=${1:?usage: bead [--id] "<message>"}
-[ "$msg" = "--id" ] && { msg=${2:?usage: bead [--id] "<message>"}; id=${msg##* · }; printf '%s\n' "$id"; exit 0; }
-id=${msg##* · }
-exec bd show "$id"
+#!/usr/bin/env python3
+"""Reads the Bead id out of a Run's message, and shows an agent that Bead and its Epic's convention pages.
+
+    bead "<message>"        prints `bd show` for the Bead the message names, then the pages
+    bead --id "<message>"   prints just the id
+
+A Project Manager starts a Run with its pane name first and the Bead last, so the Archon
+web UI's input line reads `news · fac-60v.12` and anyone scanning the runs sees which
+Project Manager started each one. The Bead is the last field separated by " · ", and a
+message that is only an id still works. A Mac that starts its Runs through a helper of
+its own does the same there.
+
+An Epic names its pages in its `pages` metadata field: a comma-separated list of paths, or `none`. A
+path that starts with ~/ is a page all projects share; any other is read from the current folder,
+which for a Run is the root of its worktree. Every Workflow puts this output into the prompts of its
+building and reviewing agents, so none of them has to look for a page. A page or an Epic that cannot
+be read stops the Run here, before an agent starts without the rules it must follow.
+"""
+import os
+import subprocess
+import sys
+
+from factory_core.epics import ancestor_records
+
+only_id = sys.argv[1:2] == ["--id"]
+message = "".join(sys.argv[2:3] if only_id else sys.argv[1:2])
+if not message:
+    sys.exit('usage: bead [--id] "<message>"')
+bead = message.split(" · ")[-1]
+if only_id:
+    print(bead)
+    sys.exit()
+# bd writes straight to this program's own output, so the Bead arrives byte for byte.
+if status := subprocess.run(["bd", "show", bead]).returncode:
+    sys.exit(status)
+epic = next((record for record in ancestor_records(os.getcwd(), bead) if record.get("issue_type") == "epic"), {})
+named = [page.strip() for page in (epic.get("metadata") or {}).get("pages", "none").split(",")]
+pages = [page for page in named if page not in ("", "none")]
+if pages:
+    print("\nThe Bead decides what to build, the page decides how, and only the Spec may allow a departure.")
+for page in pages:
+    with open(os.path.expanduser(page), encoding="utf-8") as handle:
+        print(f"\nConvention page {page}:\n\n{handle.read().strip()}")

@@ -7,7 +7,7 @@ Your words to the Human stay inside this Epic: its grilling, its Spec, and a dec
 ## Planning
 
 1. **Grill the Human** with the `grilling` skill, on this Epic. Skip it when the Idea or fault report already answers all it would ask. When the Idea is too big for one Spec, use the `wayfinder` skill: this Epic becomes the Map, and for each Spec it settles you ask your Project Manager to open an Epic with its own Owner.
-2. **Write the Spec** with the `to-spec` skill, into this Epic. It says who reviews it. Say in this pane where the Spec can be read.
+2. **Write the Spec** with the `to-spec` skill, into this Epic. Read the convention pages first, set the ones its work must follow in the Epic's `pages` field, and say in the Spec where the Epic departs from one. Never add to a page or change it. The skill says where the pages are, and who reviews the Spec. Say in this pane where the Spec can be read.
 3. **Look for overlap** before you split it: read this project's other open Epics, and settle who owns what two of them plan (below).
 4. **Split it** with the `to-beads` skill, and start the Epic Manager with `em <epic id>` in this pane.
 

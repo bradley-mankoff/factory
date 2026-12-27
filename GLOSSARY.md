@@ -19,6 +19,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Idea**: a few plain sentences about what a project should do.
 - **Spec**: the written version of an Idea, in the project's own words. It is the description of an Epic, not a file.
 - **Epic**: a Bead that holds one Spec and the Beads made from it. It has a branch of its own and a short name of two to four words, which its tab shows.
+- **Convention page**: one short, locked page of rules on how one kind of thing is done, shared by all projects or kept by one. An Epic names the pages its work must follow, and every agent that builds or reviews that work is shown them.
 - **Map**: an Epic for an Idea too big for one Spec. Each of its Beads settles one question, and each Spec it settles becomes an Epic.
 - **Bead**: one piece of work in Beads (`bd`): a thin slice that can be shown working by itself and fits in one fresh session. It names the Beads it waits for.
 - **Root Bead**: the Epic labelled `project-root` that stands for a whole project. It carries the project's priority, due date and state, and its description says what the project owns.
