@@ -7,8 +7,9 @@ Two of them reading Archon for themselves is how two screens came to disagree.
 
 `going()` asks Archon once per status for the whole Mac, never once per project, and names
 each Run's project from the Run itself: in a folder Archon has not registered it lists every
-project's Runs, so the folder asked from decides nothing. A Run whose project is on no list
-of this Mac's keeps the name Archon records for it.
+project's Runs, so the folder asked from decides nothing. A project goes by its name in the
+projects file, which the Run's own folder leads to, because the repo Archon names may be called
+something else. A Run whose project is on no list of this Mac's keeps the name Archon records for it.
 
 A read Archon could not answer is None and never an empty list, so nothing takes "Archon is
 down" for "nothing is building".
@@ -25,8 +26,9 @@ import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 
+from factory_core import managers
 from factory_core.place import BIN, FACTORY_ROOT
-from factory_core.projects import listed_repos, project_name
+from factory_core.projects import listed_repos, main_checkout, project_name
 from factory_core.reads import archon_json, run_bounded, text_or_none
 
 # A Run in one of these states has a project in motion. A paused Run waits on a person or on
@@ -48,6 +50,7 @@ class Run:
     project: str = ""
     pane: str = ""
     bead: str = ""
+    asked: str = ""
     steps: list = field(default_factory=list)
     step: str = ""
     started_at: str = ""
@@ -121,26 +124,50 @@ def pane_and_bead(message):
     return pane, last if is_bead else ""
 
 
-def _project_of(row, by_folder, names):
+def what_was_asked(message):
+    """A message without the pane that heads it: a research Run's question, say. No pane's name holds a space."""
+    head, separator, rest = message.partition(" · ")
+    return (rest if separator and " " not in head.strip() else message).strip()
+
+
+def _projects_by_folder():
+    """The listed projects' names by folder: each listed one's own, and the main checkout it belongs to."""
+    listed = {os.path.realpath(repo): project_name(repo) for repo in listed_repos()}
+    by_folder = {}
+    for repo, name in listed.items():
+        by_folder.setdefault(os.path.realpath(main_checkout(repo)), name)
+    return {**by_folder, **listed}
+
+
+def _listed_project(folder, by_folder):
+    """The listed project a folder belongs to, through its main checkout or by lying inside one, or ""."""
+    if not folder:
+        return ""
+    main, real = os.path.realpath(main_checkout(folder)), os.path.realpath(folder)
+    return by_folder.get(main) or next((name for repo, name in by_folder.items() if real == repo or real.startswith(repo + os.sep)), "")
+
+
+def _project_of(row, by_folder):
     """Which project a Run belongs to, from what the Run itself records."""
+    folder = text_or_none(row.get("working_path"))
+    listed = _listed_project(folder, by_folder)
+    if listed:
+        return listed
+    names = by_folder.values()
     codebase = (text_or_none(row.get("codebase_name")) or "").rsplit("/", 1)[-1]
     if codebase in names:
         return codebase
-    folder = text_or_none(row.get("working_path"))
     if folder:
-        real = os.path.realpath(folder)
-        for repo, name in by_folder.items():
-            if real == repo or real.startswith(repo + os.sep):
-                return name
-        parts = real.split(os.sep)
+        parts = os.path.realpath(folder).split(os.sep)
         if "workspaces" in parts and len(parts) > parts.index("workspaces") + 2:
             workspace = parts[parts.index("workspaces") + 2]
             return workspace if workspace in names or not codebase else codebase
     return codebase
 
 
-def _run(row, by_folder, names):
-    pane, bead = pane_and_bead(str(row.get("user_message") or ""))
+def _run(row, by_folder):
+    message = str(row.get("user_message") or "")
+    pane, bead = pane_and_bead(message)
     metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     graph = metadata.get("terminal_graph") if isinstance(metadata.get("terminal_graph"), dict) else {}
     steps = [step for step in graph.get("node_ids") or [] if isinstance(step, str)]
@@ -149,9 +176,10 @@ def _run(row, by_folder, names):
         id=str(row["id"]),
         status=str(row.get("status") or ""),
         workflow=str(row.get("workflow_name") or ""),
-        project=_project_of(row, by_folder, names),
+        project=_project_of(row, by_folder),
         pane=pane,
         bead=bead,
+        asked=what_was_asked(message),
         steps=steps,
         step=active[0] if active else "",
         started_at=str(row.get("started_at") or ""),
@@ -163,10 +191,8 @@ def _run(row, by_folder, names):
 
 
 def _named(rows):
-    repos = listed_repos()
-    by_folder = {os.path.realpath(repo): project_name(repo) for repo in repos}
-    names = set(by_folder.values())
-    return [_run(row, by_folder, names) for row in rows]
+    by_folder = _projects_by_folder()
+    return [_run(row, by_folder) for row in rows]
 
 
 def going(limits=None, statuses=GOING):
@@ -209,9 +235,17 @@ def waiting():
         if entry.get("state") == "waiting":
             entries.append(entry)
     entries.sort(key=lambda each: (each.get("bead_priority", 2), each.get("epic_priority", 2), each.get("order", 0)))
+    by_folder, by_pane = _projects_by_folder(), {}
+    projects = [_listed_project(each.get("folder"), by_folder) for each in entries]
+    if not all(projects):
+        # An Epic's worktree can go while its start waits; the Manager that asked still knows the project.
+        by_pane = {manager.label: manager.project for manager in managers.every()}
     return [
-        {"bead": each.get("bead", ""), "pane": each.get("pane", ""), "workflow": each.get("workflow", ""), "what": each.get("description", "")}
-        for each in entries
+        {
+            "project": project or by_pane.get(each.get("pane"), ""), "bead": each.get("bead", ""), "pane": each.get("pane", ""),
+            "workflow": each.get("workflow", ""), "asked": what_was_asked(each.get("message", "")), "what": each.get("description", ""),
+        }
+        for project, each in zip(projects, entries)
     ]
 
 

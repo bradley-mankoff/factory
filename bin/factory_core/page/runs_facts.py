@@ -1,13 +1,64 @@
 """The Runs going on this Mac, for the two screens that show them: the lines on the main page, and the
-Runs page, which groups them by the project and the Manager that started them.
+Runs page, where each stands under the Epic that holds its Bead and that Epic's project, whichever pane
+started it. name_of is the one place that names a Run, and a build waiting to start, for both.
 """
-from factory_core import managers, record, runs
-from factory_core.page.reading import name_order
+from typing import NamedTuple
 from urllib.parse import parse_qs
 
-# What a Runs page's address can keep, by project and by the Manager's label. The information icons on
-# the main page open it with these names.
-FILTERS = ("project", "pane")
+from factory_core import epics, record, runs
+from factory_core.page.reading import beads_by_id, beads_of_projects, name_order
+from factory_core.projects import is_root_bead
+
+# What a Runs page's address can keep, by project and by Epic id. The information icons on the main
+# page open it with these names.
+FILTERS = ("project", "epic")
+
+
+class Name(NamedTuple):
+    """What a person reads of a Run: what it builds, the Epic that holds it, and its ids apart from both."""
+
+    title: str
+    epic_id: str
+    epic: str
+    note: str
+
+
+def _epic_holding(bead, by_id):
+    """The nearest Epic up from a Bead, itself included, or None. A project's root Bead is no such Epic."""
+    seen = set()
+    while bead and bead["id"] not in seen:
+        if bead.get("issue_type") == "epic":
+            return None if is_root_bead(bead) else bead
+        seen.add(bead["id"])
+        bead = by_id.get(bead.get("parent"))
+    return None
+
+
+def _epic_named(bead_id, by_id):
+    """The id of the Epic that holds a Bead and the name a person knows it by, both "" where none does."""
+    epic = _epic_holding(by_id.get(bead_id), by_id)
+    if epic is None:
+        return "", ""
+    held = epics.as_data(epic)
+    return held["id"], held["short_name"] or held["title"] or held["id"]
+
+
+def name_of(bead_id, workflow, asked, by_id):
+    """The Name of the work on a Bead of the Beads given: the Bead's title, or its id where they do not hold it.
+
+    Work on an Epic itself goes by its Workflow in plain words, because the Epic's own name stands above
+    it, and work on no Bead by the first line of what was asked.
+    """
+    bead, plain = by_id.get(bead_id), workflow.removeprefix("factory-").replace("-", " ")
+    plain = plain[:1].upper() + plain[1:]
+    if bead and bead.get("issue_type") == "epic":
+        title = plain or bead.get("title") or bead_id
+    elif bead_id:
+        title = (bead or {}).get("title") or bead_id
+    else:
+        title = asked.partition("\n")[0].strip() or plain or "Run"
+    note = " · ".join(part for part in (bead_id, workflow) if part and part != title)
+    return Name(title, *_epic_named(bead_id, by_id), note)
 
 
 def _steps_known(going):
@@ -27,13 +78,14 @@ def _on(step):
     return "/".join(part for part in (step.get("login"), step.get("model"), step.get("thinking_level")) if part)
 
 
-def runs_going(everyone):
-    """Every Run going, the ones that wait on the person first, or None when Archon cannot say.
-    `everyone` is the list of Managers, read once by whoever answers with it."""
-    going = runs.going()
-    if going is None:
-        return None
-    known, epics = _steps_known(going), {manager.label: manager.epic for manager in everyone}
+def _by_project_and_id(beads):
+    """Each project's Beads by id, by the project's name, from its Beads as they were read."""
+    return {project: beads_by_id(rows) for project, rows in beads.items()}
+
+
+def _facts(going, by_project):
+    """Each Run going as both screens show it, the ones that wait on the person first."""
+    known = _steps_known(going)
     found = []
     for run in going:
         steps = known.get(run.id, {})
@@ -50,61 +102,83 @@ def runs_going(everyone):
                 child["value"] = {"text": "done"}
             children.append(child)
         found.append({
-            "id": run.id, "project": run.project, "pane": run.pane, "waiting": run.status == "paused", "since": run.started_at,
-            "title": " · ".join(part for part in (run.workflow, epics.get(run.pane), run.bead) if part) or "Run",
+            **name_of(run.bead, run.workflow, run.asked, by_project.get(run.project, {}))._asdict(),
+            "id": run.id, "project": run.project, "waiting": run.status == "paused", "since": run.started_at,
             "detail": " · ".join(part for part in (run.step, _on(steps.get(run.step, {}))) if part),
             "steps": children,
         })
     return sorted(found, key=lambda run: not run["waiting"])
 
 
-def run_lines_by_project():
-    """The main page's Run lines, by the project that started each. None show while Archon cannot say."""
+def run_lines_by_project(going, beads):
+    """The main page's Run lines, by project, named from each project's `beads`. None show while Archon
+    cannot say which Runs are `going`."""
     lines = {}
-    for run in runs_going(managers.every()) or []:
-        lines.setdefault(run["project"], []).append({name: run[name] for name in ("id", "pane", "waiting", "title", "detail")})
+    for run in _facts(going or [], _by_project_and_id(beads)):
+        lines.setdefault(run["project"], []).append({name: run[name] for name in ("id", "epic_id", "epic", "waiting", "title", "detail", "note")})
     return lines
 
 
-def filter_in(query):
-    """The project and Manager an address keeps, or None when it names neither."""
-    named = parse_qs(query or "")
-    return {name: named[name][0] for name in FILTERS if named.get(name)} or None
+def _keeps(kept, project, epic_id):
+    """Whether a page opened with the filter `kept` shows what belongs to this project and Epic."""
+    return all({"project": project, "epic": epic_id}[name] == value for name, value in kept.items())
 
 
-def starts_waiting(kept, everyone):
+def _starts_waiting(starts, kept, by_project):
     """The section naming the builds that wait for their turn, in order, and why none may start now
     where something holds them back; none when nothing waits."""
-    projects = {manager.label: manager.project for manager in everyone}
-    items = [
-        {"id": f"waiting-{place}", "title": " · ".join(part for part in (start["workflow"], start["bead"]) if part) or start["what"], "detail": start["pane"]}
-        for place, start in enumerate(runs.waiting(), start=1)
-        if all({"pane": start["pane"], "project": projects.get(start["pane"])}[name] == value for name, value in (kept or {}).items())
-    ]
+    items = []
+    for place, start in enumerate(starts, start=1):
+        # Until Archon has said what a resumed Run is, or where it cannot, only what the queue calls the start names it.
+        name = name_of(start["bead"], start["workflow"], start["asked"] or start["what"], by_project.get(start["project"], {}))
+        if _keeps(kept, start["project"], name.epic_id):
+            items.append({
+                "id": f"waiting-{place}", "title": name.title, "note": name.note,
+                "subtitle": " · ".join(part for part in (start["project"], name.epic) if part),
+            })
     return [{"kind": "groups", "id": "waiting", "title": "Waiting to start", "subtitle": runs.held_back(), "items": items}] if items else []
 
 
-def runs_page(kept, questions):
-    """The Runs page as the one renderer draws it, or None when Archon cannot say. `kept` is its filter,
-    and `questions` gives the Runs an open question on the main page waits for, each of which links to it."""
-    everyone = managers.every()
-    going = runs_going(everyone)
+def _run_item(run, asked):
+    """One Run as the page's renderer draws it. `asked` holds the Runs an open question waits for."""
+    item = {"id": run["id"], "title": run["title"], "note": run["note"], "value": {"text": "", "since": run["since"]}, "children": run["steps"]}
+    if run["detail"]:
+        item["detail"] = run["detail"]
+    if run["waiting"] and run["id"] in asked:
+        item["actions"] = [{"id": "open-ask", "label": "Answer its question on the main page", "kind": "link", "serverLink": True, "url": f"../#ask-{run['id']}"}]
+    return item
+
+
+def _project_section(place, project, going, asked):
+    """One project's Runs: those of no Epic first, then each Epic by name with its Runs inside it."""
+    items = [_run_item(run, asked) for run in going if not run["epic_id"]]
+    held = {run["epic_id"]: run["epic"] for run in going if run["epic_id"]}
+    for epic_id in sorted(held, key=lambda each: (name_order(held[each]), each)):
+        items.append({"id": f"epic-{epic_id}", "title": held[epic_id], "children": [_run_item(run, asked) for run in going if run["epic_id"] == epic_id]})
+    return {"kind": "groups", "id": f"runs-{place}", "title": project or "Unknown project", "items": items}
+
+
+def runs_page(query, questions):
+    """The Runs page as the one renderer draws it, or None when Archon cannot say, and the filter its
+    address names, in the words a person reads, or None. `questions` gives the Runs an open question on
+    the main page waits for, each of which links to it."""
+    named = parse_qs(query or "")
+    kept = {name: named[name][0] for name in FILTERS if named.get(name)}
+    going, starts = runs.going(), runs.waiting()
+    projects_named = {run.project for run in going or []} | {start["project"] for start in starts} | {kept.get("project", "")}
+    by_project = _by_project_and_id(beads_of_projects(projects_named))
+    shown = dict(kept)
+    if "epic" in kept:
+        _id, epic = _epic_named(kept["epic"], by_project.get(kept.get("project"), {}))
+        shown["epic"] = epic or kept["epic"]
     if going is None:
-        return None
-    going = [run for run in going if all(run[name] == value for name, value in (kept or {}).items())]
-    asked = questions() if any(run["waiting"] for run in going) else set()
-    groups = {}
-    for run in going:
-        item = {"id": run["id"], "title": run["title"], "value": {"text": "", "since": run["since"]}, "children": run["steps"]}
-        if run["detail"]:
-            item["detail"] = run["detail"]
-        if run["waiting"] and run["id"] in asked:
-            item["actions"] = [{"id": "open-ask", "label": "Answer its question on the main page", "kind": "link", "serverLink": True, "url": f"../#ask-{run['id']}"}]
-        groups.setdefault((run["project"], run["pane"]), []).append(item)
+        return None, shown or None
+    facts = [run for run in _facts(going, by_project) if _keeps(kept, run["project"], run["epic_id"])]
+    asked = questions() if any(run["waiting"] for run in facts) else set()
+    projects = sorted({run["project"] for run in facts}, key=name_order)
     return {
-        "title": "Runs", "generatedAt": record.now(), "label": {"text": f"▶ {len(going)}" if going else "Nothing is building"},
+        "title": "Runs", "generatedAt": record.now(), "label": {"text": f"▶ {len(facts)}" if facts else "Nothing is building"},
         "sections": [
-            {"kind": "groups", "id": f"runs-{place}", "title": project or "Unknown project", "subtitle": pane, "items": groups[project, pane]}
-            for place, (project, pane) in enumerate(sorted(groups, key=lambda group: (name_order(group[0]), name_order(group[1]))))
-        ] + starts_waiting(kept, everyone),
-    }
+            _project_section(place, project, [run for run in facts if run["project"] == project], asked) for place, project in enumerate(projects)
+        ] + _starts_waiting(starts, kept, by_project),
+    }, shown or None

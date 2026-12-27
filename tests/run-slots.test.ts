@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHome } from "./fixtures/factory-home.ts";
+import { factoryHome, promised } from "./fixtures/factory-home.ts";
 import type { Home } from "./fixtures/factory-home.ts";
 
 const archon = `#!/usr/bin/env python3
@@ -41,8 +41,10 @@ const withArchon = (maxRuns: number) => {
 	return { mac, archonAt };
 };
 
-const start = (mac: Home, archonAt: string, ...args: Array<string>): string =>
-	mac.run("run-slots", ["--", archonAt, ...args], { env: { FACTORY_RUN_POLL_SECONDS: "0.05", FACTORY_RUN_SPACING_SECONDS: "0" } }).stderr;
+const startIn = (mac: Home, cwd: string | undefined, archonAt: string, ...args: Array<string>): string =>
+	mac.run("run-slots", ["--", archonAt, ...args], { cwd, env: { FACTORY_RUN_POLL_SECONDS: "0.05", FACTORY_RUN_SPACING_SECONDS: "0" } }).stderr;
+
+const start = (mac: Home, archonAt: string, ...args: Array<string>): string => startIn(mac, undefined, archonAt, ...args);
 
 const startedRuns = (mac: Home): number => readdirSync(join(mac.env.STAND_INS ?? "", "started")).length;
 
@@ -84,6 +86,20 @@ void test("a raised limit counts at once for a start that waits, and a lowered o
 	await until(() => startedRuns(mac) === 3, "the next went when that one ended");
 	ends(mac, 2);
 	await until(() => readdirSync(join(mac.factory, "run-queue")).every((name) => !/^\d+-\d+$/.test(name)), "every place was given back");
+});
+
+void test("a start that waits says which project it is of and what it was asked, from an Epic's worktree too", async () => {
+	const { mac, archonAt } = withArchon(1);
+	const folder = mac.project("app");
+	const worktree = join(mac.home, "epics", "app-1");
+	mac.git(folder, "worktree", "add", "-q", "--detach", worktree);
+	start(mac, archonAt, "workflow", "run", "factory-build", "pm-app · app-1");
+	startIn(mac, worktree, archonAt, "workflow", "run", "factory-research", "em-app-app-1 · Which feed is best?");
+	const { waiting: starts } = promised<{ waiting: Array<{ project: string; asked: string; workflow: string }> }>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.deepEqual(starts.map((each) => [each.project, each.asked, each.workflow]), [["app", "Which feed is best?", "factory-research"]]);
+	ends(mac, 0);
+	await until(() => startedRuns(mac) === 2, "it went in its turn");
+	ends(mac, 1);
 });
 
 void test("a call for help goes straight to Archon as it was written, and the same letters in a message wait like any start", async () => {

@@ -6,6 +6,7 @@ import os
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from factory_core import settings
 from factory_core.projects import is_root_bead, listed_repos, main_checkout, project_name
 from factory_core.reads import bd_folder, text_or_none
@@ -232,6 +233,31 @@ def last_successful_beads(repo):
     with _BEADS_CACHE_LOCK:
         cached = _BEADS_CACHE.get(beads_folder(repo))
     return cached[2] if cached is not None else []
+
+
+# Kept for as long as the server runs, because a read outlives the answer that stopped waiting for it.
+_READERS = ThreadPoolExecutor(max_workers=PARALLEL_LIMIT)
+
+
+# The read last started for each project by beads_of_projects, by the project's folder. _BEADS_CACHE_LOCK guards it too.
+_READS_STARTED = {}
+
+
+def beads_of_projects(projects, wait_seconds=2.0):
+    """Each listed project's Beads by its name, waiting so long at most, for a screen that must open while bd hangs.
+
+    A read that takes longer goes on, and later calls wait on that one instead of starting another. Until
+    it ends, as after one that failed, the project has the Beads of its last read that finished, or none.
+    """
+    repos = {project: repo for project in projects if (repo := repo_named(project))}
+    with _BEADS_CACHE_LOCK:
+        for repo in repos.values():
+            if repo not in _READS_STARTED or _READS_STARTED[repo].done():
+                _READS_STARTED[repo] = _READERS.submit(project_beads, repo)
+        reads = {project: _READS_STARTED[repo] for project, repo in repos.items()}
+    wait(reads.values(), timeout=wait_seconds)
+    found = {project: read.result() if read.done() else None for project, read in reads.items()}
+    return {project: last_successful_beads(repos[project]) if beads is None else beads for project, beads in found.items()}
 
 
 def earliest_root_bead(beads):

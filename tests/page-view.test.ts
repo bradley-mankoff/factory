@@ -13,7 +13,7 @@ const ask = (more: Partial<Ask> = {}): Ask => ({ bead: "alpha-1", run: null, kin
 const manager = (epic: string, title: string, more: Partial<EpicManager> = {}): EpicManager => ({ epic, epic_title: title, label: `em-alpha-${epic}`, run_count: 0, asks: [], runs: [], ...more });
 const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, em_count: 0, run_count: 0, asks: [], runs: [], epic_managers: [], ...more });
 const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, ems: 0, runs: 0 }, projects, ...more });
-const run = (id: string, title: string, detail: string, waiting = false): Run => ({ id, pane: null, waiting, bead: null, node: null, model: null, title, detail });
+const run = (id: string, title: string, detail: string, more: Partial<Run> = {}): Run => ({ id, waiting: false, title, epic: "", detail, note: "", ...more });
 
 /** One project with an Epic Manager up, holding these questions, and those at the Manager's own level. */
 const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([project("alpha", { asks, epic_managers: [manager("alpha-1", "The page", { asks: below })] })]);
@@ -39,7 +39,7 @@ const headings = (root: PageElement): Array<string> => root.kids.filter((each) =
 const words = (root: PageElement): string => seen(root).join(" ");
 
 void test("the page counts what is going and gives each project and Epic a heading, one or many in words that agree", async () => {
-	const one = manager("alpha-1", "The page", { run_count: 1, runs: [run("r1", "factory-build · alpha-1.1", "work · gpt high")] });
+	const one = manager("alpha-1", "The page", { run_count: 1, runs: [run("r1", "Every Run is named", "work · gpt high")] });
 	const screen = await open(facts([project("alpha", { em_count: 1, run_count: 1, epic_managers: [one] })], { counts: { projects: 1, ems: 1, runs: 1 } }));
 	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic Manager · 1 Run in motion");
 	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /1 EM · 1 Run$/);
@@ -50,16 +50,19 @@ void test("the page counts what is going and gives each project and Epic a headi
 	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /2 EMs · 2 Runs$/);
 });
 
-void test("each Run is a line under its Manager, one that waits marked, and the lines follow the facts", async () => {
-	const screen = await open(withRuns([run("r1", "factory-build · alpha-1.1", "ask · gpt high", true), run("r2", "factory-research", "")]));
+void test("each Run is a line under its Epic, one that waits marked, and the lines follow the facts", async () => {
+	const note = "alpha-1.1 · factory-build";
+	const screen = await open(withRuns([run("r1", "Every Run is named", "ask · gpt high", { waiting: true, note }), run("r2", "Which feed?", "")]));
 	const lines = () => withClass(section(screen.body, "The page"), "run-line").map((line) => line.kids.map((part) => part.textContent));
-	assert.deepEqual(lines(), [["factory-build · alpha-1.1", "ask · gpt high"], ["factory-research"]]);
+	assert.deepEqual(lines(), [["Every Run is named", "ask · gpt high", note], ["Which feed?"]]);
 	assert.equal(withClass(screen.body, "run-line-waiting").length, 1);
 	section(screen.body, "The page").open = true;
-	await screen.show(withRuns([run("r2", "factory-research", "write")]));
-	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["factory-research", "write"]], true]);
+	await screen.show(withRuns([run("r2", "Which feed?", "write")]));
+	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["Which feed?", "write"]], true]);
 	await screen.show(withRuns([]));
 	assert.equal(withClass(screen.body, "run-lines").length, 0);
+	await screen.show(facts([project("alpha", { runs: [run("r3", "Epic review", "", { epic: "runs page" })] })]));
+	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "runs page"]], "one with no Epic heading above it says its Epic");
 });
 
 void test("a Manager's row says what it last answered on, when, and what is left of its login, and is redrawn when that changes", async () => {
@@ -435,7 +438,7 @@ void test("a project's heading changes its priority and sets it going, and the t
 void test("each heading opens its own Runs, where this Mac has the Runs page", async () => {
 	const pages = [{ title: "Main", href: "./", current: true }, { title: "Runs", href: "runs/", current: false }];
 	const screen = await open({ ...withAsks([]), pages }, undefined, "http://mac.test/hub/");
-	assert.deepEqual(withClass(screen.body, "runs-info-icon").map((each) => each.href.replace("http://mac.test/hub/", "")), ["runs/", "runs/?project=alpha", "runs/?project=alpha&pane=em-alpha-alpha-1"]);
+	assert.deepEqual(withClass(screen.body, "runs-info-icon").map((each) => each.href.replace("http://mac.test/hub/", "")), ["runs/", "runs/?project=alpha", "runs/?project=alpha&epic=alpha-1"]);
 	const sidebar = screen.document.getElementById("sidebar");
 	assert.ok(sidebar);
 	assert.deepEqual(sidebar.kids.map((each) => [each.textContent, each.href, each.attributes.get("aria-current")]), [["Main", "http://mac.test/hub/", "page"], ["Runs", "http://mac.test/hub/runs/", undefined]]);

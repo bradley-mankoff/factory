@@ -49,6 +49,21 @@ void test("a Run paused in a linked checkout is found through its main checkout"
 	assert.equal(started(mac, "attention"), 2);
 });
 
+void test("a Run paused in a linked checkout of a project whose repo has another name is that project's, and no other is asked", () => {
+	const mac = factoryHome();
+	const folders = [...tenProjects(mac), mac.project("skills", { beads: [{ id: "skills-1" }] })];
+	const linked = join(mac.home, "worktrees", "task-1");
+	mac.git(folders[10], "worktree", "add", "-q", "--detach", linked);
+	const run = { codebase_name: "person/agent-skills", user_message: "pm-skills · skills-1" };
+	mac.runs([paused("waits", { ...run, working_path: folders[10] }), { ...run, id: "builds", status: "running", working_path: linked }]);
+	assert.deepEqual([gates(mac).found, started(mac, "attention")], [[["waits", "skills", "skills-1"]], 1]);
+	mac.runs([paused("waits", { ...run, working_path: linked })]);
+	gates(mac);
+	assert.equal(started(mac, "attention"), 2, "one paused in a worktree has its project asked alone");
+	const { runs } = promised<{ runs: Array<{ project: string }> }>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.deepEqual(runs.map((each) => each.project), ["skills"]);
+});
+
 void test("a paused Run whose project cannot be told has every project asked", () => {
 	const mac = factoryHome();
 	const folders = tenProjects(mac);

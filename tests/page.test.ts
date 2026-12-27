@@ -13,7 +13,7 @@ import { after, test } from "node:test";
 import { factoryHome, root } from "./fixtures/factory-home.ts";
 import type { ArchonRun, Bead, Home } from "./fixtures/factory-home.ts";
 import { asksOf, pause, servePage } from "./fixtures/page-server.ts";
-import type { Ask, PageData } from "./fixtures/page-server.ts";
+import type { Ask, PageData, Run } from "./fixtures/page-server.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const notices = (mac: Home, pane: string): string => {
@@ -33,6 +33,9 @@ const bead = (mac: Home, project: string, id: string): Bead => {
 
 const epic = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Epic ${id}`, issue_type: "epic", parent: `${id.split("-")[0]}-root`, ...more });
 const task = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Bead ${id}`, issue_type: "task", ...more });
+
+/** A Run line as the main page is given it. */
+const line = (each: Run): Array<string> => [each.title, each.epic, each.detail, each.note];
 
 /** Puts an Ask as a Manager does. */
 const ask = (mac: Home, folder: string, id: string, kind: string, question: string, pane = ""): void => {
@@ -65,9 +68,9 @@ const slow = (folder: string, calls: Record<string, number>): void => { writeFil
 
 const askOn = (data: PageData, project: string, id: string): Ask | undefined => asksOf(data, project).find((each) => each.bead === id);
 
-void test("each project with something open or going has a section, in the person's order, its Runs and questions under the Manager they belong to", async () => {
+void test("each project with something open or going has a section, in the person's order, each Run under the Epic that holds its Bead and each question under its Manager", async () => {
 	const mac = factoryHome();
-	const alpha = mac.project("alpha", { priority: 2, beads: [epic("alpha-1", { title: "The mobile page" }), task("alpha-1.1", { parent: "alpha-1" })] });
+	const alpha = mac.project("alpha", { priority: 2, beads: [epic("alpha-1", { title: "The mobile page", metadata: { short_name: "mobile page" } }), task("alpha-1.1", { parent: "alpha-1" }), epic("alpha-2"), task("alpha-2.1", { parent: "alpha-2" })] });
 	mac.project("Zulu", { priority: 0, beads: [epic("Zulu-1")] });
 	mac.project("beta", { priority: 0, due: "2099-01-01", beads: [epic("beta-1"), epic("beta-2", { status: "closed" })] });
 	const gamma = mac.project("gamma", { priority: 1, beads: [task("gamma-1")] });
@@ -77,6 +80,8 @@ void test("each project with something open or going has a section, in the perso
 	mac.runs([
 		run("run-build", "alpha", { user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["work"] }),
 		run("run-question", "alpha", { user_message: "pm-alpha · Which feed is best?", workflow_name: "factory-research" }),
+		run("run-review", "alpha", { user_message: "eo-alpha-alpha-1 · alpha-1", workflow_name: "factory-epic-review" }),
+		run("run-other-epic", "alpha", { user_message: "em-alpha-alpha-1 · alpha-2.1" }),
 		run("run-elsewhere", "not-listed", { user_message: "pm-not-listed · other-1" }),
 		run("run-gate", "gamma", { status: "paused", user_message: "pm-gamma · gamma-1", working_path: gamma, question: "Does it look right?" }),
 	]);
@@ -86,17 +91,18 @@ void test("each project with something open or going has a section, in the perso
 
 	const page = await servePage(mac);
 	const data = await page.data();
-	assert.deepEqual(data.counts, { projects: 2, ems: 1, runs: 3 }, "a Run of a project this Mac does not list counts nowhere");
+	assert.deepEqual(data.counts, { projects: 2, ems: 1, runs: 5 }, "a Run of a project this Mac does not list counts nowhere");
 	assert.deepEqual(
 		data.projects.map((each) => [each.project, each.priority, each.due ?? null, each.open_epics, each.em_count, each.run_count]),
-		[["beta", 0, "2099-01-01", 1, 0, 0], ["Zulu", 0, null, 1, 0, 0], ["gamma", 1, null, 0, 0, 1], ["alpha", 2, null, 1, 1, 2]],
+		[["beta", 0, "2099-01-01", 1, 0, 0], ["Zulu", 0, null, 1, 0, 0], ["gamma", 1, null, 0, 0, 1], ["alpha", 2, null, 2, 1, 4]],
 	);
 
 	const [first] = data.projects.slice(-1);
-	assert.deepEqual(first.runs?.map((each) => each.id), ["run-question"], "a Run its Project Manager started stands at the project's own level");
+	assert.deepEqual(first.runs?.map(line), [["Which feed is best?", "", "", "factory-research"], ["Bead alpha-2.1", "Epic alpha-2", "", "alpha-2.1 · factory-build"]], "a Run of no Epic, or of one with no section, stands at the project's own level");
 	const [manager] = first.epic_managers;
-	assert.deepEqual([manager.epic_title, manager.run_count, manager.asks.map((each) => each.question)], ["The mobile page", 1, ["Should the second Bead start today?"]]);
-	assert.deepEqual(manager.runs?.map((each) => [each.id, each.waiting, each.title, each.detail]), [["run-build", false, "factory-build · alpha-1 · alpha-1.1", "work · codex-a/gpt-6.1-lumen/high"]]);
+	assert.deepEqual([manager.epic_title, manager.run_count, manager.asks.map((each) => each.question)], ["The mobile page", 2, ["Should the second Bead start today?"]]);
+	assert.deepEqual(manager.runs?.map(line), [["Bead alpha-1.1", "", "work · codex-a/gpt-6.1-lumen/high", "alpha-1.1 · factory-build"], ["Epic review", "", "", "alpha-1 · factory-epic-review"]], "each of an Epic's Runs stands under it, whichever pane started it");
+	assert.doesNotMatch(JSON.stringify([first.runs, manager.runs]), /(em|eo|pm)-alpha/);
 	assert.deepEqual(asksOf(data, "gamma").map((each) => [each.kind, each.run, each.question]), [["gate", "run-gate", "Does it look right?"]]);
 });
 

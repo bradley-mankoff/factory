@@ -25,7 +25,7 @@ from factory_core.page.bars import (
 )
 from factory_core.page.freshness import page_data
 from factory_core.page.questions import runs_waiting_on_a_question
-from factory_core.page.runs_facts import filter_in, runs_page
+from factory_core.page.runs_facts import runs_page
 from factory_core.place import FACTORY_DEMOS
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
@@ -35,8 +35,7 @@ def bar_page_data(page, query):
     """One such page's facts: its sidebar, its snapshot, a plain line when it has none, and its filter."""
     kept = None
     if page["source"] == "factory":
-        kept = filter_in(query)
-        snapshot = runs_page(kept, runs_waiting_on_a_question)
+        snapshot, kept = runs_page(query, runs_waiting_on_a_question)
         message = None if snapshot is not None else "Archon could not be read, so which Runs are going is not known right now."
     else:
         snapshot, message = bar_snapshot(page)

@@ -58,7 +58,7 @@ priority, then their Epic's, then the order they asked, and only the queue's hea
 takes a freed slot. A start asks bd for its priorities only when it must wait; while
 it waits, its holder keeps asking — beside the wait, so the head still takes a freed
 slot while an ask is running — spaced thirty seconds apart, one ask given sixty
-seconds, until every lookup it needs has answered (a resumed Run's Bead from Archon,
+seconds, until every lookup it needs has answered (a resumed Run's Bead and Workflow from Archon,
 then the Bead and the Epic above it through bd), and then stops. Each answer is
 written to the queue entry at once. A start takes its sorted place at the first of
 these moments, and keeps it from then on: its Bead's own priority is known, the
@@ -196,7 +196,7 @@ def ask_about_a_waiting_start(
 ):
     """One round of asks for a waiting start's Bead and priorities.
 
-    Asks Archon for a resumed Run's Bead when the start names none, then bd up the
+    Asks Archon for a resumed Run's Bead and Workflow, which its start does not name, then bd up the
     Bead's parent chain to its Epic (or the Epic the environment names when the chain
     reaches none). report(changes) is called as each answer arrives, so the queue
     entry takes each answer at once. Returns (bead_id, every_lookup_answered), the
@@ -250,8 +250,9 @@ def ask_about_a_waiting_start(
         if not isinstance(record, dict):
             report_environment_epic_priority()
             return bead_id, False
-        bead_id = bead_id_ending(record.get("user_message", ""))
-        report({"bead": bead_id})
+        message = record.get("user_message") or ""
+        bead_id = bead_id_ending(message)
+        report({"bead": bead_id, "message": message, "workflow": record.get("workflow_name") or ""})
 
     if not bead_id:
         return bead_id, report_environment_epic_priority()
@@ -281,6 +282,11 @@ def ask_about_a_waiting_start(
     return bead_id, report_environment_epic_priority()
 
 
+def start_message(arguments):
+    """The message a start hands its Run, headed by the pane that asked, or "" when it carries none."""
+    return next((argument for argument in arguments if " · " in argument), "")
+
+
 def start_details(arguments):
     """What a start is called and the pane that asked, read from its arguments alone.
 
@@ -289,7 +295,7 @@ def start_details(arguments):
     workflow, the verb Archon judges acceptance by — `resume`, or "" for a fresh or
     adopting start — and the Run id a resume names.
     """
-    message = next((argument for argument in arguments if " · " in argument), "")
+    message = start_message(arguments)
     bead_id = bead_id_ending(message)
     workflow = ""
     if len(arguments) > 2 and arguments[0] == "workflow" and arguments[1] == "run":
@@ -861,6 +867,9 @@ def holder_main(
         "bead": bead_id,
         "pane": pane,
         "description": description,
+        # The project and the question, for what shows the queue (factory_core/runs.py).
+        "folder": os.getcwd(),
+        "message": start_message(arguments),
         "slot": 0,
         "target": resumed_run_id,
         "workflow": workflow,

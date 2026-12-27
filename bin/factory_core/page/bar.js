@@ -176,17 +176,7 @@ function groupItem(item, container) {
   // its line in the primary colour from v0.4.0); a missing struck means not
   // struck, and the mark never reaches the item's children below.
   const title = makeElement('span', 'snapshot-group-title' + (item.struck === true ? ' snapshot-group-title-struck' : ''));
-  // Each part of the title, split at its ' · ' separators, stands in its
-  // own span with white-space: nowrap (style.css), the separators standing
-  // between the parts as plain spans of their own, so a line can break
-  // only between parts: a Bead id never splits inside the word or after
-  // its hyphen at a phone width, whatever the Epic short name beside it,
-  // and a part carrying spaces of its own (an Epic short name) stays whole.
-  String(item.title || '').split(' · ').forEach((part, index) => {
-    if (index > 0) {title.append(makeElement('span', '', ' · '));}
-
-    title.append(makeElement('span', 'snapshot-group-title-part', part));
-  });
+  title.textContent = String(item.title || '');
   titles.append(title);
 
   // A detail stands on the title line right after the title, in the subtitle's
@@ -229,6 +219,9 @@ function groupItem(item, container) {
 
     box.append(children);
   }
+
+  // The server's own Runs carry their Bead's id and Workflow here, last and small.
+  if (item.note) {box.append(makeElement('div', 'snapshot-note', item.note));}
 
   container.append(box);
 }
@@ -317,7 +310,7 @@ function unavailableLine() {
 }
 
 // The filter the Runs page's address named (fac-as77.24.2), shown where the
-// person opened it from: the project and Manager pane it keeps only those
+// person opened it from: the project and Epic it keeps only those
 // Runs for, with a tap that removes it and opens every Run again. No filter
 // — every other Bar page, and the Runs page opened plain — shows nothing.
 // The removal names this page itself (../runs/), so it stays inside
@@ -330,9 +323,9 @@ function renderRunsFilter(filter) {
   container.textContent = '';
   container.className = '';
 
-  if (!filter || (!filter.project && !filter.pane)) {return;}
+  if (!filter || (!filter.project && !filter.epic)) {return;}
 
-  const shown = [filter.project, filter.pane].filter(Boolean).join(' \u00b7 ');
+  const shown = [filter.project, filter.epic].filter(Boolean).join(' \u00b7 ');
   container.className = 'runs-filter';
   container.append(makeElement('span', 'runs-filter-label', 'Showing only ' + shown + ' Runs'));
   const clear = makeElement('a', 'runs-filter-clear', 'Show all Runs');

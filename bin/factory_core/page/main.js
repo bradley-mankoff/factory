@@ -242,8 +242,8 @@ async function sendFloor(entry, floor) {
 // the page (in the global section), each a tap rather than a hover, a phone
 // having no hover. It stands only where this Mac can serve the Runs page —
 // the sidebar's Runs entry, whose address it opens — and names what it
-// filters by, the project and the Manager that started the Runs:
-// an Epic Manager icon its project and pane, a project icon its project
+// filters by, the project and the Epic that holds the Runs:
+// an Epic Manager icon its project and Epic, a project icon its project
 // alone, and the top icon neither, so every Run stands. The icon is kept
 // across refreshes like a header's other controls, so a poll neither
 // duplicates it nor drops it; its click stops there, as a header control's
@@ -258,7 +258,7 @@ function runsPageHref(data) {
   return runs ? runs.href : null;
 }
 
-function runsInfoIcon(key, header, runsHref, project, pane) {
+function runsInfoIcon(key, header, runsHref, project, epic) {
   let link = runsInfoIcons.get(key);
 
   if (!runsHref) {
@@ -267,7 +267,7 @@ function runsInfoIcon(key, header, runsHref, project, pane) {
     return;
   }
 
-  const named = [['project', project], ['pane', pane]].filter((pair) => pair[1]);
+  const named = [['project', project], ['epic', epic]].filter((pair) => pair[1]);
   const href = named.length ? runsHref + '?' + named.map((pair) => pair[0] + '=' + encodeURIComponent(pair[1])).join('&') : runsHref;
   const label = named.length ? 'Runs for ' + named.map((pair) => pair[1]).join(' \u00b7 ') : 'All Runs';
 
@@ -1033,12 +1033,13 @@ function managerBlock(key, parent, manager, position) {
   return true;
 }
 
-// One Manager's live Runs as lines under its section (fac-as77.24.7), from
-// the page's facts: each line is the Run's workflow, epic and Bead,
-// then the node it is on and that node's model, with a Run waiting on the
+// An Epic's or a project's live Runs as lines under its section
+// (fac-as77.24.7), from the page's facts: each line is what the Run builds,
+// its Epic where no heading above names it, the node it is on and that
+// node's model, then its Bead's id and Workflow, with a Run waiting on the
 // person marked. The block and the signature of the lines it was built from
 // are kept by the section's key like the Manager row, so the lines are
-// rebuilt only when they change; a Manager with no Run leaves no block
+// rebuilt only when they change; a section with no Run leaves no block
 // behind. Returns whether a block stands there, which the sections below it
 // count in their wanted places.
 const runLineBlocks = new Map();
@@ -1059,7 +1060,7 @@ function runLinesBlock(key, parent, runs, position) {
     runLineBlocks.set(key, block);
   }
 
-  const lines = runs.map(({title, detail, waiting}) => ({title, detail, waiting}));
+  const lines = runs.map(({title, epic, detail, note, waiting}) => ({title, epic, detail, note, waiting}));
   const signature = JSON.stringify(lines);
 
   if (block.signature !== signature) {
@@ -1070,7 +1071,9 @@ function runLinesBlock(key, parent, runs, position) {
       row.className = line.waiting ? 'run-line run-line-waiting' : 'run-line';
       row.append(managerSpan('run-line-title', line.title));
 
-      if (line.detail) {row.append(managerSpan('run-line-detail', line.detail));}
+      for (const part of ['epic', 'detail', 'note']) {
+        if (line[part]) {row.append(managerSpan('run-line-' + part, line[part]));}
+      }
 
       block.entry.append(row);
     }
@@ -1128,8 +1131,8 @@ function render(data) {
       askBlock(project.project, ask, projectEntry.section, askPosition++);
     }
 
-    // The Runs a Project Manager started, and any whose Epic Manager is not
-    // up, stand under the project's Asks, ahead of the Epic Manager sections.
+    // The Runs of no Epic, and any whose Epic has no section here, stand
+    // under the project's Asks, ahead of the Epic Manager sections.
     const projectRunsShown = runLinesBlock(project.project, projectEntry.section, project.runs, 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length);
     let emPosition = 0;
 
@@ -1140,9 +1143,8 @@ function render(data) {
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
       const emEntry = section(emKey, projectEntry.section, (em.epic_title || em.epic || em.label) + ' · ' + counted(em.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + emPosition++);
-      // That Epic Manager's information icon (fac-as77.24.2): only the Runs
-      // its pane started, named by its project and its pane label.
-      runsInfoIcon(emKey + '\0runs', emEntry.header, runsHref, project.project, em.label);
+      // That section's information icon (fac-as77.24.2): only its Epic's Runs.
+      runsInfoIcon(emKey + '\0runs', emEntry.header, runsHref, project.project, em.epic);
       openForNewAsks(emKey, emEntry, project.project, em.asks || []);
       const emManagerShown = managerBlock(emKey, emEntry.section, em.manager, 1);
       let emAskPosition = emManagerShown ? 1 : 0;

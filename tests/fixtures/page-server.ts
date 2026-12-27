@@ -10,7 +10,16 @@ import { after } from "node:test";
 import { promised } from "./factory-home.ts";
 import type { Home, Json } from "./factory-home.ts";
 
-export type Run = { id: string; pane: string | null; waiting: boolean; bead: string | null; node: string | null; model: string | null; title: string; detail: string };
+export type Run = {
+	id: string;
+	waiting: boolean;
+	/** What it builds, by name, and the short name of the Epic that holds it where no heading above it says so. */
+	title: string;
+	epic: string;
+	detail: string;
+	/** Its Bead's id and its Workflow. */
+	note: string;
+};
 
 export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
 
