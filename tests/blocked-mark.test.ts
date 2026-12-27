@@ -576,36 +576,70 @@ async function waitForEvents(file: string, count: number): Promise<Array<Blocked
 const factoryPidOf = (machine: Machine): number =>
 	Number(fs.existsSync(machine.factoryPid) ? fs.readFileSync(machine.factoryPid, "utf8").trim() : "");
 
+/** Whether process `pid` is still in the process table. */
+const isRunning = (pid: number): boolean => {
+	try {
+		process.kill(pid, 0);
+
+		return true;
+	} catch {
+		return false;
+	}
+};
+
 /** Wait until process `pid` is gone, so a test reads a stopped lookup from the process
  * table rather than from a log the stopped process could no longer write. */
 async function waitForPidGone(pid: number, timeoutMs = 5000): Promise<void> {
 	await waitUntil(
 		() => pid,
-		() => {
-			try {
-				process.kill(pid, 0);
-
-				return false;
-			} catch {
-				return true;
-			}
-		},
+		() => !isRunning(pid),
 		() => `the stand-in factory process ${pid} is still running`,
 		timeoutMs,
 	);
 }
 
-/** How long a test waits before reading the events when it expects none: the extension asks
- * factory at the turn's start and end, and the event arrives once the answer is read, so a
- * test that read at once could miss one still on its way. */
-const QUIET_MS = 1000;
+/** How long nothing may happen before a test reads what the extension did not do. It is counted from
+ * the end of the last lookup, and all that is left then is for pi to read that lookup's answer, move
+ * the mark and start a follow-up, so it need not cover the lookup's own time. */
+const QUIET_MS = 300;
 
-/** Waits that window out, then returns the events herdr's integration would have been told,
- * for a test that expects none. */
+/** Whether a lookup the stand-in factory began is still running: it writes its log line first, its
+ * pid next, and that it has read the Asks last. */
+const lookupRuns = (machine: Machine): boolean => {
+	if (lines(machine.factoryRead).length < lines(machine.factoryLog).length) {return true;}
+
+	return lines(machine.factoryLog).length > 0 && isRunning(factoryPidOf(machine));
+};
+
+/** Waits until no `factory` lookup has run or started for QUIET_MS, so a test starts from a drained
+ * check loop. Checks asked for while a lookup runs are answered by one follow-up lookup, so a turn's
+ * start, turn-end and settle checks read two or three times between them, and no exact count is
+ * promised. */
+async function waitForChecksDrained(machine: Machine): Promise<void> {
+	const deadline = Date.now() + 15_000;
+	let lastCount = lines(machine.factoryLog).length;
+	let quietSince = Date.now();
+
+	while (Date.now() - quietSince < QUIET_MS) {
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
+
+		const count = lines(machine.factoryLog).length;
+
+		if (count !== lastCount || lookupRuns(machine)) {
+			lastCount = count;
+			quietSince = Date.now();
+		}
+
+		if (Date.now() > deadline) {throw new Error("factory lookups never went quiet");}
+	}
+}
+
+/** Waits until the checks are drained, then returns the events herdr's integration would have been
+ * told, for a test that expects none more. */
 async function quietEvents(machine: Machine): Promise<Array<BlockedEvent>> {
-	await new Promise((resolve) => {
-		setTimeout(resolve, QUIET_MS);
-	});
+	await waitForChecksDrained(machine);
 
 	return events(machine.blockedLog);
 }
@@ -622,33 +656,6 @@ async function waitForTabLabel(machine: Machine, label: string, timeoutMs = 15_0
 		() => `the tab label holds ${JSON.stringify(tabLabelOf(machine))}, not ${JSON.stringify(label)}`,
 		timeoutMs,
 	);
-}
-
-/** Waits until no new `factory` lookup has started for QUIET_MS, so a test starts from a
- * drained check loop. Checks asked for while a lookup runs are answered by one follow-up
- * lookup, so a turn's start, turn-end and settle checks read two or three times between
- * them, and no exact count is promised. */
-async function waitForChecksDrained(machine: Machine): Promise<void> {
-	const deadline = Date.now() + 15_000;
-	let lastCount = lines(machine.factoryLog).length;
-	let lastChange = Date.now();
-
-	for (;;) {
-		const count = lines(machine.factoryLog).length;
-
-		if (count !== lastCount) {
-			lastCount = count;
-			lastChange = Date.now();
-		}
-
-		if (count > 0 && Date.now() - lastChange >= QUIET_MS) {return;}
-
-		if (Date.now() > deadline) {throw new Error("factory lookups never went quiet");}
-
-		await new Promise((resolve) => {
-			setTimeout(resolve, 20);
-		});
-	}
 }
 
 /** Runs the first turn to its end and waits until the open Ask's mark has been raised and
@@ -804,7 +811,6 @@ void test("a later turn with the Ask still open raises no second event", async (
 	try {
 		await firstTurnMarked(machine, pi);
 		await pi.turn("read the Run's report");
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -971,7 +977,6 @@ void test("a factory that cannot answer leaves a standing mark alone", async () 
 
 		fs.writeFileSync(machine.asksFile, "bd: could not read the Beads database\n");
 		await pi.turn("read the Run's report");
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -994,7 +999,6 @@ void test("a lookup that exits nonzero after printing an empty list leaves a sta
 		setAsks(machine, []);
 		fs.writeFileSync(machine.factoryStatusFile, "1\n");
 		await pi.turn("read the Run's report");
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -1150,7 +1154,6 @@ void test("an Ask that comes back after a clear raises the mark again", async ()
 
 		setAsks(machine, OPEN_ASK);
 		await pi.turn("ask the next question");
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -1244,7 +1247,6 @@ void test("a standing mark stays up when an overtaken empty answer's follow-up l
 		fs.writeFileSync(machine.factoryStatusFile, "1\n");
 		release(machine.factoryHold);
 		await waitForLines(machine.factoryLog, callsBefore + 2);
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },

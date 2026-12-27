@@ -5,11 +5,12 @@
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after } from "node:test";
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLOutputValue } from 'node:sqlite';
+import { putProgram, putStandInBd } from "./copy-template.ts";
 import { scratchDir } from "./scratch.ts";
 
 export const root = join(import.meta.dirname, "..", "..");
@@ -25,6 +26,7 @@ export type Bead = {
 	parent?: string;
 	description?: string;
 	due_at?: string;
+	created_at?: string;
 	waits_for?: Array<string>;
 	metadata?: Record<string, string>;
 	comments?: Array<{ text: string; created_at: string }>;
@@ -44,6 +46,12 @@ export type ArchonRun = {
 	/** What a paused Run waits on the person for, at a Human gate. */
 	question?: string;
 	active_nodes?: Array<string>;
+	/** What Archon keeps with the Run: the Workflow's graph, where a loop group stands for the steps
+	 * inside it; the folder it captured the Workflow's source into; and the dispatch, which names the
+	 * source, pack and Workflow inside that folder. */
+	metadata?: { terminal_graph?: { node_ids: Array<string> }; workflow_source?: { root: string }; dispatch?: { source?: string; pack?: string; pack_workflow?: string } };
+	/** Each node's state, as `workflow runs --verbose` adds it: inside a loop, a step is `<group>.<step>` with its round in its loop path and its start on its invocation. */
+	nodes?: Array<{ nodeId: string; state?: string; execution?: { path?: string; invocation?: { loopPath?: Array<{ groupId: string; iteration: number }>; startedAt?: string } } }>;
 };
 
 export type Answer = { status: number | null; stdout: string; stderr: string };
@@ -52,11 +60,13 @@ export type Home = {
 	home: string;
 	factory: string;
 	env: NodeJS.ProcessEnv;
-	/** Makes a project on this Mac's list, with a root Bead of the priority named and the Beads given. */
-	project: (name: string, options?: { priority?: number; state?: string; beads?: Array<Bead>; due?: string }) => string;
+	/** Makes a project on this Mac's list, with a root Bead of the priority named, unless it is to have none, and the Beads given. */
+	project: (name: string, options?: { priority?: number; state?: string; beads?: Array<Bead>; due?: string; rootless?: boolean }) => string;
 	/** The Beads a project holds now. */
 	beads: (name: string) => Array<Bead>;
 	runs: (runs: Array<ArchonRun>) => void;
+	/** Captures this repo's build Workflow as Archon does for a Run, and returns the root a Run's metadata names. */
+	capturedWorkflow: () => string;
 	/** Gives a project an origin of its own beside it, holding the branches named, each with a file of its own. */
 	origin: (name: string, branches: Array<string>) => string;
 	/** What git answers in a folder. */
@@ -76,6 +86,9 @@ export type Home = {
 	/** The rows of one table of the Factory's record. */
 	record: (statement: string) => Array<Record<string, SQLOutputValue>>;
 };
+
+/** A step inside a loop as `workflow runs --verbose` lists it, in the round its loop path names. */
+export const loopStep = (id: string, iteration: number, state = "completed", startedAt?: string) => ({ nodeId: `rounds.${id}`, state, execution: { path: `rounds.${id}`, invocation: { loopPath: [{ groupId: "rounds", iteration }], startedAt } } });
 
 /** What a program prints as JSON, or is sent as it. */
 export type Json = string | number | boolean | null | ReadonlyArray<Json> | { readonly [name: string]: Json };
@@ -97,24 +110,38 @@ export function promised<Promised>(text: string): Promised {
 /** What a Manager's launcher and the Manager itself would have recorded. */
 export type Recorded = { role: string; folder: string; epic?: string; branch?: string; pane?: string; state?: string; session?: string };
 
-/** Starts a process that stands for a Manager, and records it in a home's Factory as its launcher does. */
-export const recordManager = (home: string, label: string, options: Recorded): ChildProcess => {
-	const stands = spawn("sleep", ["600"], { stdio: "ignore" });
-	after(() => {stands.kill("SIGKILL");});
-	const pid = String(stands.pid);
+/** The Factory's own recorder, called once for each record of a list: the herdr pane, then the fields. */
+const recorder = `import json, os, sys
+sys.path.insert(0, ${JSON.stringify(join(root, "bin"))})
+from factory_core.record import main
+for pane, *fields in json.loads(sys.argv[1]):
+    os.environ["HERDR_PANE_ID"] = pane
+    main(fields)`;
 
-	const write = (...fields: Array<string>): void => {
-		const wrote = spawnSync(join(root, "bin", "record"), fields, { env: { ...process.env, HOME: home, HERDR_PANE_ID: options.pane ?? `pane-${label}` }, encoding: "utf8" });
+/** Starts a process for each Manager named that stands for it, and records them all in a home's Factory as their launchers do. */
+export const recordManagers = (home: string, managers: Array<Recorded & { label: string }>): Array<ChildProcess> => {
+	const records: Array<Array<string>> = [];
 
-		if (wrote.status !== 0) {throw new Error(wrote.stderr);}
-	};
+	const started = managers.map(({ label, role, epic, branch, folder, pane = `pane-${label}`, state, session }) => {
+		const stands = spawn("sleep", ["600"], { stdio: "ignore" });
+		after(() => {stands.kill("SIGKILL");});
+		const pid = String(stands.pid);
+		records.push([pane, "manager-started", label, role, epic ?? "", branch ?? "", folder, pid]);
 
-	write("manager-started", label, options.role, options.epic ?? "", options.branch ?? "", options.folder, pid);
+		if (state !== undefined) {records.push([pane, "manager-state", pid, state, "a-session", session ?? ""]);}
 
-	if (options.state !== undefined) {write("manager-state", pid, options.state, "a-session", options.session ?? "");}
+		return stands;
+	});
 
-	return stands;
+	const wrote = spawnSync("python3", ["-E", "-S", "-c", recorder, JSON.stringify(records)], { env: { ...process.env, HOME: home }, encoding: "utf8" });
+
+	if (wrote.status !== 0) {throw new Error(wrote.stderr);}
+
+	return started;
 };
+
+/** Starts a process that stands for a Manager, and records it in a home's Factory as its launcher does. */
+export const recordManager = (home: string, label: string, options: Recorded): ChildProcess => recordManagers(home, [{ label, ...options }])[0];
 
 const herdr = `#!/bin/sh
 echo "$*" >> "$STAND_INS/herdr.log"
@@ -147,11 +174,9 @@ export const factoryHome = (): Home => {
 
 	for (const folder of [bin, factory, standIns, config]) {mkdirSync(folder, { recursive: true });}
 
-	copyFileSync(join(import.meta.dirname, "stand-in-bd.py"), join(bin, "bd"));
-	copyFileSync(join(import.meta.dirname, "stand-in-archon.py"), join(bin, "archon"));
-	writeFileSync(join(bin, "herdr"), herdr);
-
-	for (const name of ["bd", "archon", "herdr"]) {chmodSync(join(bin, name), 0o755);}
+	putStandInBd(bin);
+	putProgram(join(bin, "archon"), readFileSync(join(import.meta.dirname, "stand-in-archon.py"), "utf8"));
+	putProgram(join(bin, "herdr"), herdr);
 
 	writeFileSync(join(config, "projects"), "");
 	writeFileSync(join(config, "profile"), "");
@@ -198,7 +223,7 @@ export const factoryHome = (): Home => {
 
 			const rootBead: Bead = { id: `${name}-root`, title: name, issue_type: "epic", status, priority: options.priority ?? 2, labels: ["project-root"], due_at: options.due };
 
-			writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify([rootBead, ...(options.beads ?? [])]));
+			writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify([...(options.rootless ? [] : [rootBead]), ...(options.beads ?? [])]));
 			const list = join(config, "projects");
 			const listed = readFileSync(list, "utf8").split("\n").filter(Boolean);
 
@@ -232,7 +257,7 @@ export const factoryHome = (): Home => {
 		git,
 		panesRun: () => {
 			writeFileSync(join(standIns, "panes-run"), "");
-			writeFileSync(join(bin, "pi"), `#!/usr/bin/env python3
+			putProgram(join(bin, "pi"), `#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 label = os.environ["FACTORY_PM_AGENT"]
 session = os.path.join(os.environ["STAND_INS"], label + ".jsonl")
@@ -247,12 +272,19 @@ with open(notices + ".status", "w") as handle:
     handle.write(f"{waiting}\\n")
 time.sleep(60)
 `);
-			chmodSync(join(bin, "pi"), 0o755);
 		},
 		started: (label) => {
 			return promised<{ args: Array<string>; env: Record<string, string>; folder: string }>(readFileSync(join(standIns, `pi-${label}.json`), "utf8"));
 		},
 		runs: (runs) => writeFileSync(join(standIns, "runs.json"), JSON.stringify(runs)),
+		capturedWorkflow: () => {
+			const root = join(home, "captured-source");
+			const folder = join(root, "global", "workflows", "factory", "factory-build");
+			mkdirSync(folder, { recursive: true });
+			copyFileSync(new URL("../../workflows/factory/factory-build/factory-build.yaml", import.meta.url), join(folder, "factory-build.yaml"));
+
+			return root;
+		},
 		log: (name) => (existsSync(join(standIns, `${name}.log`)) ? readFileSync(join(standIns, `${name}.log`), "utf8") : ""),
 		stand: (name, text) => writeFileSync(join(standIns, name), text),
 		profile: (text) => writeFileSync(join(config, "profile"), text),
