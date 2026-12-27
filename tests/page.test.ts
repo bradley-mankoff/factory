@@ -274,7 +274,7 @@ void test("a change of priority bd does not finish is refused in time, and says 
 
 	for (const [call, words] of [["update", /did not answer in time/], ["list", /could not be read/]] as const) {
 		// A comment moves the store on, so the server has to list the Beads again.
-		mac.run("factory", ["ask", "alpha-1", "decision", `While ${call} is slow?`], { cwd: folder });
+		mac.run("factory", ["ask", "alpha-1", "decision", "--replace", `While ${call} is slow?`], { cwd: folder });
 		slow(folder, { [call]: 5 });
 		const refused = await page.act("/priority", { project: "alpha", priority: 1 });
 		assert.deepEqual([refused.status, words.test(refused.message)], [502, true], refused.message);
@@ -336,6 +336,16 @@ void test("a round and a landing's change ride through the page's facts as round
 	assert.deepEqual([askOn(data, "alpha", "alpha-2")?.change, askOn(data, "alpha", "alpha-2")?.question], ["https://example.test/pull/42", "Land it?"], "the landing's change rides through beside its question");
 });
 
+void test("a gate's record on a Bead where a question waits leaves that question on the page", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	ask(mac, folder, "alpha-1", "decision", "Which one?");
+	ask(mac, folder, "alpha-1", "gate", "Does it look right?");
+	assert.equal(bead(mac, "alpha", "alpha-1").comments?.length, 2, "the record is written");
+	const page = await servePage(mac);
+	assert.deepEqual(asksOf(await page.data(), "alpha").map((each) => [each.kind, each.question]), [["decision", "Which one?"]]);
+});
+
 void test("a second landing Ask on the same Bead that names no change does not carry the first Ask's change", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
@@ -343,7 +353,7 @@ void test("a second landing Ask on the same Bead that names no change does not c
 	assert.equal(first.status, 0, first.stderr);
 	const page = await servePage(mac);
 	assert.equal(askOn(await page.data(), "alpha", "alpha-1")?.change, "https://example.test/pull/42");
-	const second = mac.run("factory", ["ask", "alpha-1", "landing", "Move develop onto main?"], { cwd: folder });
+	const second = mac.run("factory", ["ask", "alpha-1", "landing", "--replace", "Move develop onto main?"], { cwd: folder });
 	assert.equal(second.status, 0, second.stderr);
 
 	const shown = await page.until("the second landing question", (data) => {
@@ -408,7 +418,7 @@ void test("an answer with the id of a question since replaced is refused, and on
 	ask(mac, folder, "alpha-1", "decision", "Which one?");
 	const page = await servePage(mac);
 	const { ask: earlier, ...unnamed } = await shownOn(page, "alpha", "alpha-1");
-	ask(mac, folder, "alpha-1", "spec-review", "May I build it?");
+	assert.equal(mac.run("factory", ["ask", "alpha-1", "spec-review", "--replace", "May I build it?"], { cwd: folder }).status, 0);
 	const replaced = await page.act("/answer", { ...unnamed, ask: earlier, answer: "yes", decision: "yes" });
 	assert.deepEqual([replaced.status, /the question has changed or is no longer open/.test(replaced.message)], [409, true], replaced.message);
 	const old = await page.act("/answer", { ...unnamed, answer: "yes", decision: "yes" });

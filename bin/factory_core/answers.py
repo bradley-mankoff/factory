@@ -8,7 +8,10 @@
 An answer goes into state first: the dated comment on the Bead, then the label, so an answer
 whose Notice goes missing is still where every screen and the asking Manager's next check find
 it. An Ask that is no longer open is refused and nothing is written, so a late relay or a second
-tap changes nothing.
+tap changes nothing. Neither does one sent at the same moment: answers to one Bead, or to one Run's
+gate, take turns from the first check until all is written (asks.one_at_a_time), and the telling
+comes after, because it may take minutes to bring a Manager back. A question bd cannot read is not
+answered, since nobody could say who asked it.
 
 A screen shows a question and sends the answer later, when another question may stand in its place.
 So it sends the id `factory asks --json` gave with --ask, and the answer is recorded only while that
@@ -52,6 +55,7 @@ The GM's form stands only on a grant the person has written in ~/.local/state/fa
 records the answer as the GM's, and adds the decision with its reason and its undo to `decided`
 beside the grants.
 """
+from functools import partial
 import json
 import os
 import subprocess
@@ -59,8 +63,8 @@ import sys
 
 from factory_core import managers
 from factory_core.asks import (
-    APPROVE, GM_GRANTS_BY_KIND, LABEL, LANDING, REJECT, answer_comment, comment_text, gate_ask_id, gm_grants,
-    is_human_gate, latest_ask_in, latest_ask_occurrence, on_the_standing_grant, read_answer, record_answer, record_gm_decision,
+    APPROVE, GM_GRANTS_BY_KIND, LANDING, REJECT, answer_comment, comment_text, gate_ask_id, gm_grants,
+    is_human_gate, latest_ask_in, on_the_standing_grant, one_at_a_time, open_question, read_answer, record_answer, record_gm_decision,
 )
 from factory_core.epics import epic_of_bead
 from factory_core.place import BIN, adopt_person_path
@@ -160,6 +164,7 @@ def _tell(bead, notice, done, label, repo):
 
 
 def _answer_gate(run, decision, words):
+    """Gives Archon the answer and records it; hands back the telling."""
     if decision == APPROVE and words:
         sys.exit(f"factory: approve takes no words after it; reject with the Human's words\n{USAGE}")
     if decision == REJECT and not words:
@@ -175,19 +180,21 @@ def _answer_gate(run, decision, words):
         sys.exit(f"factory: archon could not {decision} Run {run}, so nothing was recorded")
     said = f"approved gate Run {run}" if decision == APPROVE else f"rejected gate Run {run}: {words}"
     written = run_bd("comments", "add", bead, answer_comment(said), track=False)
-    done = ""
     if written.returncode != 0:
-        done = f"gave Archon the Human's answer for {bead}"
         # Said before the telling, which may itself end the command.
         print(f"{written.stderr}factory: bd could not write to {bead}, so {bead} has no record of the answer: {said}", file=sys.stderr)
-    label = starter
-    if decision == REJECT:
-        epic = epic_of_bead(repo, bead)
-        owner = managers.owner_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
-        label = owner.label if owner else starter
-    _tell_answered(bead, said, label, repo, done)
-    if written.returncode != 0:
-        sys.exit(1)
+
+    def tell():
+        label = starter
+        if decision == REJECT:
+            epic = epic_of_bead(repo, bead)
+            owner = managers.owner_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
+            label = owner.label if owner else starter
+        _tell_answered(bead, said, label, repo, f"gave Archon the Human's answer for {bead}" if written.returncode != 0 else "")
+        if written.returncode != 0:
+            sys.exit(1)
+
+    return tell
 
 
 def _tell_answered(bead, said, label, repo, done=""):
@@ -196,31 +203,19 @@ def _tell_answered(bead, said, label, repo, done=""):
     _tell(bead, f"The Human answered Ask {bead} in {project_name(repo)}: {said}", done, label, repo)
 
 
-def _open_ask_fields(repo, ask, ask_id):
+def _open_ask_fields(ask, ask_id):
     """The latest Ask's fields on a Bead that carries an open one, which is the Ask `ask_id` names
     where it names one; otherwise ends with nothing recorded."""
-    labels = bd_json("label", "list", ask, "--json")
-    if not isinstance(labels, list):
-        sys.exit(f"factory: could not read the labels on {ask}, so nothing was recorded")
-    if LABEL not in labels:
+    fields = open_question(ask)
+    if fields is None:
         sys.exit(QUESTION_GONE if ask_id else f"factory: {ask} carries no open Ask, so nothing was recorded")
-    fields, readable, _place, _count = latest_ask_occurrence(repo, ask)
-    fields = fields or {}
-    if ask_id and not readable:
-        sys.exit(f"factory: could not read the question on {ask}, so nothing was recorded")
     if ask_id and fields.get("id") != ask_id:
         sys.exit(QUESTION_GONE)
     return fields
 
 
-def _answer_by_number(ask, ask_id):
-    """Records a round's answers by number, from the JSON list on standard input.
-
-    Every question the round holds is named in the comment and the Notice: with its
-    typed words as he typed them where it has words, `yes` where its recommendation
-    was taken, and `left open` where it has neither. A number the round does not
-    hold, and answers in any other shape, are refused with nothing written.
-    """
+def _answers_from_stdin():
+    """A round's answers from the JSON list on standard input, as number: (yes, words)."""
     try:
         entries = json.loads(sys.stdin.read())
     except ValueError:
@@ -237,8 +232,19 @@ def _answer_by_number(ask, ask_id):
         by_number[number] = (yes, words.strip())
     if not any(yes or words for yes, words in by_number.values()):
         sys.exit(ANSWERS_REFUSAL)
+    return by_number
+
+
+def _answer_by_number(ask, ask_id, by_number):
+    """Records a round's answers by number; hands back the telling.
+
+    Every question the round holds is named in the comment and the Notice: with its
+    typed words as he typed them where it has words, `yes` where its recommendation
+    was taken, and `left open` where it has neither. A number the round does not
+    hold is refused with nothing written.
+    """
     repo = os.getcwd()
-    fields = _open_ask_fields(repo, ask, ask_id)
+    fields = _open_ask_fields(ask, ask_id)
     round_parts = fields.get("round")
     if round_parts is None:
         sys.exit(f"factory: {ask} carries no grilling round, so nothing was recorded")
@@ -254,7 +260,49 @@ def _answer_by_number(ask, ask_id):
         segments.append(segment if segment.endswith((".", "?", "!")) else segment + ".")
     said = " ".join(segments)
     record_answer(ask, said)
-    _tell_answered(ask, said, fields.get("asking_pane") or "", repo)
+    return partial(_tell_answered, ask, said, fields.get("asking_pane") or "", repo)
+
+
+def _answer_waiting_gate(ask, ask_id, decision, words, gm):
+    """Answers the gate this Run waits at and hands back the telling, or None when Archon knows no such Run."""
+    waiting = archon_json(os.getcwd(), "workflow", "attention", ask, "--json")
+    if not isinstance(waiting, dict) or not waiting.get("ok"):
+        if ask_id:
+            sys.exit(f"factory: Archon could not say whether gate {ask} still waits, so nothing was recorded")
+        return None
+    item = waiting.get("item")
+    if ask_id and (not isinstance(item, dict) or gate_ask_id(ask, item.get("pausedAt")) != ask_id):
+        sys.exit(QUESTION_GONE)
+    if not isinstance(item, dict):
+        sys.exit(f"factory: gate {ask} no longer waits in {project_name(os.getcwd())}'s Archon queue, so nothing was answered")
+    if not is_human_gate(item):
+        sys.exit(f"factory: Run {ask} waits on something other than a Human gate, so nothing was answered")
+    if gm:
+        sys.exit(f"factory: the GM answers no Human gate under a grant, so nothing was recorded for {ask}")
+    return _answer_gate(ask, decision, words)
+
+
+def _answer_in_words(ask, ask_id, words, mark, gm, why):
+    """Records the answer to a Bead's question; hands back the telling."""
+    if not mark and words.strip(" .!").lower() in ("yes", "no"):
+        mark = words.strip(" .!").lower()
+    repo = os.getcwd()
+    fields = _open_ask_fields(ask, ask_id)
+    grant = None
+    if gm:
+        kind = fields.get("kind")
+        grant = GM_GRANTS_BY_KIND.get(kind)
+        if grant not in gm_grants():
+            sys.exit(f"factory: the GM has no standing grant for {grant or f'a question of the kind {kind}'}, so nothing was recorded for {ask}")
+    record_answer(ask, words, grant, mark)
+    said = f'{mark}: {words}' if mark and words.strip(" .!").lower() != mark else words
+    label = fields.get("asking_pane") or ""
+    if grant:
+        record_gm_decision(ask, fields.get("kind"), words, grant, why)
+        notice = f"The GM answered Ask {ask} in {project_name(repo)} {on_the_standing_grant(grant)}: {said}"
+        done = f"recorded the GM's answer on {ask} {on_the_standing_grant(grant)}"
+        return partial(_tell, ask, notice, done, label, repo)
+    return partial(_tell_answered, ask, said, label, repo)
 
 
 def answer(argv):
@@ -279,7 +327,10 @@ def answer(argv):
             sys.exit(f"factory: --answers takes no --yes, --no or --gm, because each answer carries its own yes or words\n{USAGE}")
         if len(argv) != 2:
             sys.exit(f"factory: answer --answers needs a Bead id and the answers on standard input\n{USAGE}")
-        _answer_by_number(argv[0], ask_id)
+        by_number = _answers_from_stdin()
+        with one_at_a_time(argv[0]):
+            tell = _answer_by_number(argv[0], ask_id, by_number)
+        tell()
         return
     if len(argv) < 2 and not (argv and mark):
         sys.exit(f"factory: answer needs an Ask and the Human's answer\n{USAGE}")
@@ -287,41 +338,11 @@ def answer(argv):
     if not words:
         sys.exit(f"factory: answer needs the Human's words for {ask}\n{USAGE}")
     # An id says whether its question is this Run's gate, so an answer to a Bead's never waits for Archon.
-    if len(argv) > 1 and argv[1] in (APPROVE, REJECT) and (not ask_id or ask_id.startswith(gate_ask_id(ask, ""))):
+    at_a_gate = len(argv) > 1 and argv[1] in (APPROVE, REJECT) and (not ask_id or ask_id.startswith(gate_ask_id(ask, "")))
+    if at_a_gate:
         adopt_person_path()
-        waiting = archon_json(os.getcwd(), "workflow", "attention", ask, "--json")
-        if isinstance(waiting, dict) and waiting.get("ok"):
-            item = waiting.get("item")
-            if ask_id and (not isinstance(item, dict) or gate_ask_id(ask, item.get("pausedAt")) != ask_id):
-                sys.exit(QUESTION_GONE)
-            if not isinstance(item, dict):
-                sys.exit(f"factory: gate {ask} no longer waits in {project_name(os.getcwd())}'s Archon queue, so nothing was answered")
-            if not is_human_gate(item):
-                sys.exit(f"factory: Run {ask} waits on something other than a Human gate, so nothing was answered")
-            if gm:
-                sys.exit(f"factory: the GM answers no Human gate under a grant, so nothing was recorded for {ask}")
-            _answer_gate(ask, argv[1], " ".join(argv[2:]).strip())
-            return
-        if ask_id:
-            sys.exit(f"factory: Archon could not say whether gate {ask} still waits, so nothing was recorded")
-        # Archon knows no Run by this id: it is a Bead, whose answer may begin with either word.
-    if not mark and words.strip(" .!").lower() in ("yes", "no"):
-        mark = words.strip(" .!").lower()
-    repo = os.getcwd()
-    fields = _open_ask_fields(repo, ask, ask_id)
-    grant = None
-    if gm:
-        kind = fields.get("kind")
-        grant = GM_GRANTS_BY_KIND.get(kind)
-        if grant not in gm_grants():
-            sys.exit(f"factory: the GM has no standing grant for {grant or f'a question of the kind {kind}'}, so nothing was recorded for {ask}")
-    record_answer(ask, words, grant, mark)
-    said = f'{mark}: {words}' if mark and words.strip(" .!").lower() != mark else words
-    label = fields.get("asking_pane") or ""
-    if grant:
-        record_gm_decision(ask, fields.get("kind"), words, grant, why)
-        notice = f"The GM answered Ask {ask} in {project_name(repo)} {on_the_standing_grant(grant)}: {said}"
-        done = f"recorded the GM's answer on {ask} {on_the_standing_grant(grant)}"
-        _tell(ask, notice, done, label, repo)
-    else:
-        _tell_answered(ask, said, label, repo)
+    with one_at_a_time(ask):
+        tell = _answer_waiting_gate(ask, ask_id, argv[1], " ".join(argv[2:]).strip(), gm) if at_a_gate else None
+        # Where Archon knows no Run by this id it is a Bead, whose answer may begin with either word.
+        tell = tell or _answer_in_words(ask, ask_id, words, mark, gm, why)
+    tell()

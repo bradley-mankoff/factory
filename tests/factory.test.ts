@@ -14,6 +14,8 @@
  * Notice lands in the temporary HOME's notices folder, written by the real bin/tell-pm.
  * A test that needs a worktree makes a real git repo in the temporary folder and adds a
  * linked worktree of it, because only git can say which checkout of a repo is the main one.
+ * That stand-in keeps nothing it is told, so a test of what one command leaves for the next
+ * runs on the home of fixtures/factory-home.ts, whose bd and Archon do.
  * Nothing here looks inside bin/factory.
  */
 import assert from "node:assert/strict";
@@ -22,7 +24,8 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { promised, recordManager } from "./fixtures/factory-home.ts";
+import { factoryHome, promised, recordManager } from "./fixtures/factory-home.ts";
+import type { Answer, Home } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -592,6 +595,9 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	const project = (name: string) => {
 		const repo = join(dir, "projects", name);
 		mkdirSync(join(repo, ".beads"), { recursive: true });
+		// A project has Beads that bd can read, though none is named until the test gives it some.
+		const known = promised<Record<string, Project>>(readFileSync(fixtureFile, "utf8"));
+		writeFileSync(fixtureFile, JSON.stringify({ [realpathSync(repo)]: { list: [], comments: {}, labels: {} }, ...known }));
 
 		return repo;
 	};
@@ -744,7 +750,7 @@ void test("factory ask puts a dated Ask on the Bead and labels it waiting on the
 		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
 		assert.equal(result.status, 0, result.stderr);
 
-		const calls = mac.calls();
+		const calls = bdWrites(mac);
 		assert.deepEqual(calls[0].slice(0, 3), ["comments", "add", "fac-1"], "the Ask is one comment on the Bead");
 		assert.deepEqual(calls[1], ["label", "add", "fac-1", "waiting-on-human"], "the Bead waits on the Human");
 		const lines = calls[0][3].split("\n");
@@ -811,7 +817,7 @@ void test("factory ask records the pane that asked it, from the caller's FACTORY
 		const result = mac.run(["ask", "fac-9", "decision", "Which total?"], repo);
 		assert.equal(result.status, 0, result.stderr);
 
-		const lines = mac.calls()[0][3].split("\n");
+		const lines = bdWrites(mac)[0][3].split("\n");
 		assert.equal(lines[2], "Asked by: em-calc-fac-9", "the comment names the asking pane");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
@@ -826,7 +832,7 @@ void test("factory ask by a caller naming no pane records no asking pane", () =>
 
 		const result = mac.run(["ask", "fac-1", "decision", "Which total?"], repo);
 		assert.equal(result.status, 0, result.stderr);
-		assert.doesNotMatch(mac.calls()[0][3], /Asked by:/, "no pane is invented for a caller that names none");
+		assert.doesNotMatch(bdWrites(mac)[0][3], /Asked by:/, "no pane is invented for a caller that names none");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -882,7 +888,7 @@ void test("factory ask grilling --round writes the parts ahead of the readable q
 		const result = mac.run(["ask", "fac-2", "grilling", "--round"], repo, { input: `${JSON.stringify(roundParts)}\n` });
 		assert.equal(result.status, 0, result.stderr);
 
-		const lines = mac.calls()[0][3].split("\n");
+		const lines = bdWrites(mac)[0][3].split("\n");
 		const partsAt = lines.findIndex((line) => line.startsWith("Parts: "));
 		assert.notEqual(partsAt, -1, "the parts stand in the comment");
 		assert.deepEqual(
@@ -980,7 +986,7 @@ void test("factory ask landing --change writes the change ahead of the question"
 		const result = mac.run(["ask", "fac-4", "landing", "--change", "https://example.test/pull/42", "Land it?"], repo);
 		assert.equal(result.status, 0, result.stderr);
 
-		const lines = mac.calls()[0][3].split("\n");
+		const lines = bdWrites(mac)[0][3].split("\n");
 		const changeAt = lines.indexOf("Change: https://example.test/pull/42");
 		assert.notEqual(changeAt, -1, "the change stands in the comment");
 		assert.equal(lines[changeAt + 1], "Question: Land it?", "the change stands one line ahead of the question");
@@ -1379,7 +1385,7 @@ void test("factory ask fails with a factory: line naming the Bead when bd refuse
 		assert.match(result.stderr, /^factory: .*fac-nope/m, "the failure names the Bead");
 		assert.doesNotMatch(result.stderr, /Traceback/, "the command reports in its own words");
 		assert.deepEqual(
-			mac.calls().filter((call) => call[0] !== "comments"),
+			bdWrites(mac).filter((call) => call[0] !== "comments"),
 			[],
 			"a Bead with no Ask comment is not labelled",
 		);
@@ -3691,7 +3697,7 @@ void test("factory ask records a gate's question on the Bead without the waiting
 			[["comments", "add"]],
 			"the question is recorded as one comment and no label is added",
 		);
-		const lines = mac.calls()[0][3].split("\n");
+		const lines = bdWrites(mac)[0][3].split("\n");
 		assert.equal(lines[0], "Ask: gate", "the comment names the gate");
 		assert.match(lines[1], /^Asked: \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "the record is dated");
 		assert.equal(lines[2], "Question: Taste and fit: does the total widget look right?");
@@ -3718,7 +3724,7 @@ void test("factory ask records the Ask and shows it in the pane whatever the Pro
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(result.stderr, "", "no connector is told, so nothing is reported as a failure");
 		assert.deepEqual(
-			mac.calls().map((call) => call.slice(0, 2)),
+			bdWrites(mac).map((call) => call.slice(0, 2)),
 			[["comments", "add"], ["label", "add"]],
 			"the Ask is one comment and one label, and no outside program is started",
 		);
@@ -4121,5 +4127,220 @@ void test("factory answer --ask refuses a gate that no longer waits", () => {
 		assertQuestionGone(mac, mac.run(["answer", "--ask", answered, "run-a", "approve"], repo));
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** A home with a project "calc" whose Beads calc-1 and calc-2 its running Epic Manager asks about. */
+const calcHome = () => {
+	const mac = factoryHome();
+	const folder = mac.project("calc", { beads: [{ id: "calc-1" }, { id: "calc-2" }] });
+	mac.manager("em-calc-calc-1", { role: "em", epic: "calc-1", folder, state: "idle" });
+
+	return { mac, folder };
+};
+
+/** Runs factory as the pane that asks, handing it standard input where a round is asked. */
+const asEpicManager = (mac: Home, folder: string, args: Array<string>, input?: string): Answer =>
+	mac.run("factory", args, { cwd: folder, env: { FACTORY_PM_AGENT: "em-calc-calc-1" }, input });
+
+const mustAsk = (mac: Home, folder: string, ...args: Array<string>): void => {
+	const asked = asEpicManager(mac, folder, ["ask", ...args]);
+	assert.equal(asked.status, 0, asked.stderr);
+};
+
+/** The questions `factory asks` lists as waiting. */
+const waitingQuestions = (mac: Home): Array<{ bead: string; kind: string; question: string; change?: string }> => {
+	const listed = mac.run("factory", ["asks", "--json", "--open"]);
+	assert.equal(listed.status, 0, listed.stderr);
+
+	return promised(listed.stdout);
+};
+
+const commentsOf = (mac: Home, id: string): Array<string> =>
+	(mac.beads("calc").find((bead) => bead.id === id)?.comments ?? []).map((comment) => comment.text);
+
+const answersOn = (mac: Home, id: string): Array<string> => commentsOf(mac, id).filter((text) => text.startsWith("The Human's answer"));
+
+const noticeLines = (mac: Home, label: string): Array<string> => {
+	const file = join(mac.factory, "notices", `${label}.md`);
+
+	return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+};
+
+/** Has every call this verb names take this many seconds, so two commands started together overlap. */
+const slowBd = (folder: string, calls: Record<string, number>): void => { writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify(calls)); };
+
+/** Starts a factory command without waiting for it. */
+const startFactory = (mac: Home, folder: string, args: Array<string>, env: NodeJS.ProcessEnv = {}) => {
+	const child = spawn(factoryCommand, args, { cwd: folder, env: { ...mac.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+	let stdout = "";
+	let stderr = "";
+	child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+	child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+
+	return { child, done: new Promise<Answer>((resolve) => { child.on("close", (status) => { resolve({ status, stdout, stderr }); }); }) };
+};
+
+/** Looks until something is so, and fails naming what never came. */
+const eventually = async (what: string, isSo: () => boolean): Promise<void> => {
+	for (let looks = 0; looks < 200; looks += 1) {
+		if (isSo()) {return;}
+
+		await new Promise((resolve) => { setTimeout(resolve, 50); });
+	}
+
+	assert.fail(`never came: ${what}`);
+};
+
+/** Of two answers given together one was taken and the other refused; hands back the refusal. */
+const theRefused = (answers: Array<Answer>): Answer => {
+	const refused = answers.filter((each) => each.status !== 0);
+	assert.equal(refused.length, 1, answers.map((each) => `${each.status}: ${each.stdout}${each.stderr}`).join("\n"));
+
+	return refused[0];
+};
+
+void test("factory ask on a Bead where a question waits writes nothing, names that question and its asker, and says how to replace it", () => {
+	const { mac, folder } = calcHome();
+	mustAsk(mac, folder, "calc-1", "spec-review", "Is the Spec for the total right?");
+	const before = mac.beads("calc");
+	const second = mac.run("factory", ["ask", "calc-1", "decision", "Should the total round up?"], { cwd: folder, env: { FACTORY_PM_AGENT: "pm-calc" } });
+	assert.notEqual(second.status, 0);
+
+	for (const named of ["spec-review", "Is the Spec for the total right?", "em-calc-calc-1", "--replace"]) {
+		assert.ok(second.stderr.includes(named), `the refusal names ${named}: ${second.stderr}`);
+	}
+
+	assert.deepEqual(mac.beads("calc"), before);
+	assert.deepEqual(waitingQuestions(mac).map((each) => each.question), ["Is the Spec for the total right?"]);
+});
+
+void test("factory ask writes nothing when it cannot read whether a question waits, or which", () => {
+	for (const verb of ["label", "comments"]) {
+		const mac = makeMac();
+
+		try {
+			const repo = waitingBead(mac, [shipAsk]);
+			mac.failOn([verb]);
+			const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+			assert.notEqual(result.status, 0);
+			assert.match(result.stderr, /could not read .* fac-1, so nothing was recorded/);
+			assert.deepEqual(bdWrites(mac), []);
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	}
+});
+
+void test("factory ask --replace puts the new question in place of the waiting one, a round and a landing with its change too", () => {
+	const { mac, folder } = calcHome();
+	mustAsk(mac, folder, "calc-1", "decision", "Should the total round up?");
+	mustAsk(mac, folder, "calc-1", "decision", "--replace", "Should the total round down?");
+	assert.deepEqual(waitingQuestions(mac).map((each) => each.question), ["Should the total round down?"]);
+
+	const round = asEpicManager(mac, folder, ["ask", "calc-1", "grilling", "--round", "--replace"], JSON.stringify(roundParts));
+	assert.equal(round.status, 0, round.stderr);
+	const [asked, ...others] = waitingQuestions(mac);
+	assert.deepEqual([asked.kind, others.length], ["grilling", 0]);
+	assert.match(asked.question, /When does it arrive\?/);
+
+	for (const flags of [["--replace", "--change", "first-branch"], ["--change", "second-branch", "--replace"]]) {
+		mustAsk(mac, folder, "calc-1", "landing", ...flags, "Land it?");
+		assert.deepEqual(waitingQuestions(mac).map((each) => [each.kind, each.question, each.change]), [["landing", "Land it?", flags.find((flag) => flag.endsWith("branch"))]]);
+	}
+});
+
+void test("a gate's record is written on a Bead where a question waits, and that question is still the one listed and answered", () => {
+	const { mac, folder } = calcHome();
+	mustAsk(mac, folder, "calc-1", "decision", "Should the total round up?");
+	mustAsk(mac, folder, "calc-1", "gate", "Does the total look right?");
+	assert.match(commentsOf(mac, "calc-1").at(-1) ?? "", /^Ask: gate\n[^]*Does the total look right\?$/);
+	assert.deepEqual(waitingQuestions(mac).map((each) => each.question), ["Should the total round up?"]);
+
+	const answered = mac.run("factory", ["answer", "calc-1", "Round it up."], { cwd: folder });
+	assert.equal(answered.status, 0, answered.stderr);
+	assert.equal(answersOn(mac, "calc-1").length, 1);
+	assert.match(noticeLines(mac, "em-calc-calc-1").join("\n"), /Round it up\./, "the pane that asked the question is told");
+	assert.deepEqual(waitingQuestions(mac), []);
+});
+
+void test("of a yes and a no given together to one question, one is recorded and told, and the other writes nothing", async () => {
+	const { mac, folder } = calcHome();
+	mustAsk(mac, folder, "calc-1", "decision", "Should the total round up?");
+	slowBd(folder, { "comments calc-1": 1 });
+	const answers = await Promise.all(["--yes", "--no"].map((mark) => startFactory(mac, folder, ["answer", mark, "calc-1"]).done));
+	assert.match(theRefused(answers).stderr, /calc-1 carries no open Ask, so nothing was recorded/);
+	assert.equal(answersOn(mac, "calc-1").length, 1);
+	assert.equal(noticeLines(mac, "em-calc-calc-1").length, 1);
+});
+
+void test("of an approval and a rejection given together to one gate, one is recorded and told, and the other writes nothing", async () => {
+	const { mac, folder } = calcHome();
+	mac.runs([{ id: "run-a", status: "paused", user_message: "em-calc-calc-1 \u00b7 calc-1", working_path: folder, question: "Does the total look right?", started_at: "2026-12-26T09:05:00Z" }]);
+	mac.stand("archon-slow", "1");
+	const answers = await Promise.all([["approve"], ["reject", "Make it blue"]].map((words) => startFactory(mac, folder, ["answer", "run-a", ...words]).done));
+	assert.match(theRefused(answers).stderr, /gate run-a no longer waits/);
+	assert.equal(answersOn(mac, "calc-1").length, 1);
+	assert.equal(noticeLines(mac, "em-calc-calc-1").length, 1);
+	assert.equal(mac.log("archon").split("\n").filter((line) => /"(approve|reject)"/.test(line)).length, 1, "Archon is told once");
+});
+
+void test("of two questions put on one Bead together, one waits and the other is refused", async () => {
+	const { mac, folder } = calcHome();
+	slowBd(folder, { "comments add": 1 });
+	const asked = await Promise.all(["Up?", "Down?"].map((question) => startFactory(mac, folder, ["ask", "calc-1", "decision", question]).done));
+	assert.match(theRefused(asked).stderr, /--replace/);
+	assert.equal(commentsOf(mac, "calc-1").length, 1);
+});
+
+void test("an answer killed part way keeps no later answer waiting", async () => {
+	const { mac, folder } = calcHome();
+	mustAsk(mac, folder, "calc-1", "decision", "Should the total round up?");
+	// The read of the question is slow, so the command dies while it holds the Bead and before it writes.
+	slowBd(folder, { "comments calc-1": 30 });
+	const killed = startFactory(mac, folder, ["answer", "--yes", "calc-1"]);
+	await eventually("the read of the question", () => spawnSync("pgrep", ["-P", String(killed.child.pid), "-f", "comments calc-1"]).status === 0);
+	killed.child.kill("SIGKILL");
+	slowBd(folder, {});
+	const answered = spawnSync(factoryCommand, ["answer", "--no", "calc-1"], { cwd: folder, env: mac.env, encoding: "utf8", timeout: 15_000 });
+	assert.equal(answered.status, 0, answered.stderr);
+	assert.match(answersOn(mac, "calc-1").join("\n"), /\(no\)/);
+});
+
+void test("a new question can be put on the Bead while the answer to the last one still brings its Manager back", async () => {
+	const { mac, folder } = calcHome();
+	// No Project Manager runs, and the stand-in herdr starts none, so the answer waits its whole time for one.
+	const asked = mac.run("factory", ["ask", "calc-2", "decision", "Should the total round up?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	const answering = startFactory(mac, folder, ["answer", "--yes", "calc-2"], { FACTORY_ANSWER_START_SECONDS: "8" });
+	let ended = false;
+	void answering.done.then(() => { ended = true; });
+	await eventually("a pane opened for the Manager", () => mac.log("herdr").includes("pane run"));
+	const next = await startFactory(mac, folder, ["ask", "calc-2", "decision", "And the tax?"]).done;
+	assert.equal(next.status, 0, next.stderr);
+	assert.equal(ended, false, "the answer still waits for the Manager");
+	assert.equal((await answering.done).status, 0);
+});
+
+void test("factory answer records nothing and says so when bd gives the Bead's labels but not its question", () => {
+	const answers: Array<{ args: Array<string>; input?: string }> = [
+		{ args: ["answer", "fac-1", "Ship it tonight."] },
+		{ args: ["answer", "fac-1", "--answers"], input: JSON.stringify([{ number: 4, yes: true }]) },
+	];
+
+	for (const { args, input } of answers) {
+		const mac = makeMac();
+
+		try {
+			const repo = waitingBead(mac, [roundAskComment("fac-1", "em-calc-fac-9")]);
+			mac.failOn(["comments"]);
+			const result = mac.run(args, repo, { input });
+			assert.notEqual(result.status, 0);
+			assert.match(result.stderr, /could not read the question on fac-1, so nothing was recorded/);
+			assert.deepEqual(bdWrites(mac), []);
+			assert.deepEqual(mac.notices(), []);
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
 	}
 });

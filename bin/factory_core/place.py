@@ -37,7 +37,7 @@ SETUP_MODELS_COMMAND = "~/.local/share/factory/release/scripts/setup models --ye
 
 
 USAGE = (
-    "usage: factory ask <bead id> <kind> <question> | factory ask <bead id> grilling --round | factory ask <bead id> landing [--change <address or branch>] <question> "
+    "usage: factory ask <bead id> <kind> [--replace] <question> | factory ask <bead id> grilling [--replace] --round | factory ask <bead id> landing [--replace] [--change <address or branch>] <question> "
     "| factory answer [--ask <ask id>] [--gm [--reason <why>]] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers "
     "| factory acted [--all] <bead id> [--close \"<reason>\"] "
     "| factory asks [--json] [--open] [--gates] [--project <repo>] "
