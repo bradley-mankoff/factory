@@ -120,7 +120,8 @@ elif verb == "show":
     print(json.dumps(found))
 elif verb == "comments" and args[1] == "add":
     bead = next(bead for bead in beads if bead["id"] == args[2])
-    bead.setdefault("comments", []).append({"text": args[3], "created_at": "2026-12-25T00:00:00Z"})
+    comments = bead.setdefault("comments", [])
+    comments.append({"id": f"{bead['id']}-comment-{len(comments) + 1}", "text": args[3], "created_at": "2026-12-25T00:00:00Z"})
     save()
 elif verb == "comments":
     bead = next(bead for bead in beads if bead["id"] == args[1])

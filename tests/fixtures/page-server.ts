@@ -15,6 +15,8 @@ export type Run = { id: string; pane: string | null; waiting: boolean; bead: str
 export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
 
 export type Ask = {
+	/** The question's own id, as `factory asks` gives it. An answer sent for it carries this as `ask`. */
+	id?: string;
 	bead: string;
 	run: string | null;
 	kind: string;

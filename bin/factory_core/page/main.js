@@ -156,7 +156,8 @@ function openForNewAsks(sectionKey, entry, projectName, asks) {
 // words — which projects a global go set going, say — stand in that span
 // through the reload and the polls after it (the spans are kept across
 // refreshes, like the blocks holding them), instead of being thrown away
-// the moment the server answers. Both actions' senders below differ only
+// the moment the server answers. A refusal reloads too, because the page may
+// have shown what no longer stands. Both actions' senders below differ only
 // in the path they post to, the body they send and those two wordings, so the
 // mechanics live here once.
 async function postAction(entry, path, body, unsent, refused) {
@@ -179,27 +180,44 @@ async function postAction(entry, path, body, unsent, refused) {
 
   try { message = (await reply.json()).message || ''; } catch { /* an answer with no body says nothing more */ }
 
-  if (!ok) {
-    entry.message.textContent = message || refused;
-
-    return;
-  }
-
-  entry.message.textContent = typeof message === 'string' ? message : '';
+  entry.message.textContent = ok ? (typeof message === 'string' ? message : '') : message || refused;
   await reloadAfterAction();
 }
 
-// One answer sent to the server, then the page reloads its data so the answered
-// question leaves it. What is said is `{ answer, decision }`, the person's words
-// exactly as typed or 'yes' from its one-tap button, or a round's `{ answers }`
-// by number; the server records either through factory answer as a pane answer
+// Which questions stood on the page at the last refresh, in their order and
+// each with its id, and when a refresh last changed that. A phone that wakes
+// refreshes about when he taps, so the button under his finger may belong to
+// another question than the one he read: an answer tapped within a second of
+// such a change is not sent. The first showing changes nothing he had read.
+let questionsShown = null;
+let questionsMovedAt = -Infinity;
+
+function noteQuestions(shownAsks) {
+  const now = JSON.stringify([...shownAsks]);
+
+  if (questionsShown !== null && questionsShown !== now) { questionsMovedAt = performance.now(); }
+
+  questionsShown = now;
+}
+
+// One answer sent to the server for the question the block shows, named by
+// its id, then the page reloads its data so the answered question leaves it.
+// What is said is `{ answer, decision }`, the person's words exactly as
+// typed or 'yes' from its one-tap button, or a round's `{ answers }` by
+// number; the server records either through factory answer as a pane answer
 // would. A refusal shows the server's own message on the Ask block itself,
 // where the person is looking, and leaves the typed words in their box: the
 // block is kept across refreshes (askBlock below), so neither the words nor
 // the message is wiped by the next poll.
 async function sendAnswer(entry, said) {
+  if (performance.now() - questionsMovedAt <= 1000) {
+    entry.message.textContent = 'The questions changed just before your tap, so nothing was sent. Look again, then tap again.';
+
+    return;
+  }
+
   await postAction(entry, 'answer',
-    { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, ...said },
+    { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, ask: entry.ask.id, ...said },
     'The answer could not be sent. Try again.', 'The answer was refused.');
 }
 
@@ -411,13 +429,15 @@ function markdownPart(markdown) {
 // for the round. Choosing Yes on a card only marks that question accepted;
 // nothing is sent until the round is submitted, and then its answers go by
 // number (roundAnswers above), a card with neither left open. A card kept
-// from an earlier build of the same block keeps its typed words and its
-// chosen Yes by question number, so a refresh rebuilding the cards never
-// takes the person's half-typed answer away. The heading, each title, text
+// from an earlier build of the same block keeps its typed words by question
+// number, so a refresh rebuilding the cards never takes the person's
+// half-typed answer away. It keeps its chosen Yes only while the round is the
+// same one by its id: he sees his words again before he sends them, and would
+// not see that a Yes was given to another question. The heading, each title, text
 // and recommended answer go through markdownHtml, the page's one Markdown
 // renderer, so the round reads as written instead of showing its asterisks
 // and backticks literally.
-function grillingRoundView(entry, round) {
+function grillingRoundView(entry, round, sameAsk) {
   const previous = new Map();
 
   for (const card of (entry.grilling ? entry.grilling.cards : [])) {
@@ -444,7 +464,7 @@ function grillingRoundView(entry, round) {
 
     cardElement.append(markdownPart('\u27a1\uFE0F ' + question.recommended));
     const kept = previous.get(question.number);
-    const card = { number: question.number, accepted: kept ? kept.accepted : false, typed: null };
+    const card = { number: question.number, accepted: Boolean(kept && sameAsk && kept.accepted), typed: null };
     const controls = document.createElement('div');
     const yes = document.createElement('button');
     const showChosenYes = () => { yes.className = card.accepted ? 'grilling-yes selected' : 'grilling-yes'; };
@@ -505,7 +525,7 @@ function grillingRoundView(entry, round) {
 // keeps a section's element, so the words typed into its boxes — and the
 // focus on them — survive the next poll instead of being rebuilt empty every
 // five seconds. showAskBody below rebuilds a kept block's body only when its
-// kind, question or context changed, keeping each card's typed words and chosen Yes.
+// id, kind, question or context changed, keeping what grillingRoundView above says it keeps.
 // position is the Ask's place
 // among its section's Asks this refresh: Asks sit directly under the
 // section's summary, ahead of the Epic Manager sections inside it,
@@ -656,17 +676,15 @@ function askContextView(ask) {
   return null;
 }
 
-// What one Ask block currently shows: its kind, question and the context that
+// What one Ask block currently shows: its id, kind, question and the context that
 // kind carries, the one set a refresh compares against before touching the
 // block, so a kept block (and the typed words and focus in its boxes) is left
 // exactly as it is while the same Ask is merely shown again. A changed Ask has
 // its old body taken out and the new one — cards for a round it carries as
-// its parts, the plain question otherwise — put before its message, keeping each card's
-// typed words and chosen Yes and, for a plain Ask, the words already typed
-// into its box, as they were kept before a changed question rebuilt the box
-// at all.
+// its parts, the plain question otherwise — put before its message, keeping
+// for a plain Ask the words already typed into its box.
 function askBodySignature(ask) {
-  return (ask.kind || '') + '\0' + ask.question + '\0' + JSON.stringify(ask.round || null) + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change || '') + '\0' + (ask.change_branch || '') + '\0' + (ask.landing_context_unread ? 'unread' : '');
+  return (ask.id || '') + '\0' + (ask.kind || '') + '\0' + ask.question + '\0' + JSON.stringify(ask.round || null) + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change || '') + '\0' + (ask.change_branch || '') + '\0' + (ask.landing_context_unread ? 'unread' : '');
 }
 
 function showAskBody(entry, ask) {
@@ -682,7 +700,7 @@ function showAskBody(entry, ask) {
   const round = ask.kind === 'grilling' ? ask.round : null;
 
   if (round) {
-    const view = grillingRoundView(entry, round);
+    const view = grillingRoundView(entry, round, entry.shownId === ask.id);
     entry.grilling = view;
     // The plain box is gone with the plain body, so no stale typed words of
     // an earlier plain Ask survive into a later one through entry.typed.
@@ -726,6 +744,7 @@ function showAskBody(entry, ask) {
     entry.typed = typed;
   }
 
+  entry.shownId = ask.id;
   entry.shownSignature = askBodySignature(ask);
 }
 
@@ -748,7 +767,7 @@ function askBlock(projectName, ask, parent, position) {
     const message = document.createElement('p');
     message.className = 'ask-message';
     block.append(message);
-    entry = { block, question: null, controls: null, context: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, shownSignature: null };
+    entry = { block, question: null, controls: null, context: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, shownId: null, shownSignature: null };
     askEntries.set(key, entry);
   }
 
@@ -1092,7 +1111,8 @@ function render(data) {
   const main = document.getElementById('projects');
   const runsHref = runsPageHref(data);
   const shown = new Set();
-  const shownAsks = new Set();
+  // Each Ask's key with its id, in the order they stand on the page.
+  const shownAsks = new Map();
   let projectPosition = 0;
 
   for (const project of data.projects || []) {
@@ -1124,7 +1144,7 @@ function render(data) {
     let askPosition = projectManagerShown ? 1 : 0;
 
     for (const ask of project.asks || []) {
-      shownAsks.add(keyForAsk(project.project, ask));
+      shownAsks.set(keyForAsk(project.project, ask), ask.id);
       askBlock(project.project, ask, projectEntry.section, askPosition++);
     }
 
@@ -1148,7 +1168,7 @@ function render(data) {
       let emAskPosition = emManagerShown ? 1 : 0;
 
       for (const ask of em.asks || []) {
-        shownAsks.add(keyForAsk(project.project, ask));
+        shownAsks.set(keyForAsk(project.project, ask), ask.id);
         askBlock(project.project, ask, emEntry.section, emAskPosition++);
       }
 
@@ -1157,6 +1177,7 @@ function render(data) {
   }
 
   clearAsks(shownAsks);
+  noteQuestions(shownAsks);
 
   for (const [key, entry] of sections) {
     if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }

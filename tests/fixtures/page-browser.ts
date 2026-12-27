@@ -176,6 +176,8 @@ export type Screen = {
 	sent: Array<Sent>;
 	/** The page's own clock comes round. */
 	tick: () => void;
+	/** Time goes by for the page, which otherwise stands still. */
+	pass: (seconds: number) => void;
 	/** Every answer the page waits for has come and been drawn. */
 	settled: () => Promise<void>;
 	/** Both of these in turn. */
@@ -203,6 +205,7 @@ export const openScreen = async (name: string, answers: Record<string, () => obj
 	const sent: Array<Sent> = [];
 	let going = 0;
 	const clock: Array<() => Promise<void>> = [];
+	let now = 0;
 
 	const fetch = async (path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ ok: boolean; status: number; json: () => Promise<object> }> => {
 		going++;
@@ -226,7 +229,7 @@ export const openScreen = async (name: string, answers: Record<string, () => obj
 
 	const script = /<script>([\s\S]*)<\/script>/.exec(htmlOf(name))?.[1];
 	assert.ok(script, "the screen carries its script");
-	const window = { document, fetch, location: { pathname: at.pathname, search: at.search, hash: at.hash }, setInterval: (run: () => Promise<void>) => { clock.push(run); } };
+	const window = { document, fetch, location: { pathname: at.pathname, search: at.search, hash: at.hash }, performance: { now: () => now }, setInterval: (run: () => Promise<void>) => { clock.push(run); } };
 
 	const settled = async (): Promise<void> => {
 		for (let quiet = 0; quiet < 3; quiet = going === 0 ? quiet + 1 : 0) {await new Promise((resolve) => { setImmediate(resolve); });}
@@ -237,5 +240,5 @@ export const openScreen = async (name: string, answers: Record<string, () => obj
 
 	const tick = (): void => { for (const run of clock) {void run();} };
 
-	return { document, body: document.body, asked, sent, tick, settled, refresh: async () => { tick(); await settled(); } };
+	return { document, body: document.body, asked, sent, tick, pass: (seconds) => { now += seconds * 1000; }, settled, refresh: async () => { tick(); await settled(); } };
 };

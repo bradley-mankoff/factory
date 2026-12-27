@@ -98,7 +98,7 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
         # A fallback read that did not finish shows what it printed beside
         # the Asks last shown, or those alone when it printed nothing
         # readable, so a failed read never drops a project's questions.
-        _read, asks, _complete = fallback_asks(repo)
+        asks = fallback_asks(repo)
         # The last Beads read that finished stands below for everything
         # except which questions are open — the project's priority, due
         # date and open-Epic count, an Epic Manager section's title, and
@@ -114,7 +114,7 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
         # (fac-as77.24.14).
         beads = last_successful_beads(repo)
     else:
-        bead_now = bead_asks(repo, beads).asks
+        bead_now = bead_asks(repo, beads)
         gates = []
         if gates_read is not None:
             by_repo, unfinished_readers = gates_read.result()

@@ -7,7 +7,6 @@ import secrets
 import subprocess
 from factory_core.page.freshness import invalidate_cache
 from factory_core.page.main_screen import entry_below_floor, roadmap_entry
-from factory_core.page.questions import open_asks
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
 from factory_core.place import BIN
 from factory_core.projects import priority_floor
@@ -147,36 +146,22 @@ def authorized(handler):
 def answer_ask(payload):
     """Records one answer the way answering in the asking Manager's pane would.
 
-    The payload names the project, the Bead and Run the Ask concerns, and the
-    person's words — or, for a grilling round, `answers`: its cards' answers by
-    number, each with `yes` true or with typed `words`, which go to
-    `factory answer --answers` on standard input so the words are recorded by
-    number exactly as the command records a pane answer. The Ask is looked
-    up among the project's open Asks as factory asks reads them now, so an Ask that is no longer open — already
-    answered in a pane, or never there — is refused and nothing is written;
-    when this Ask's own read could not finish, the lookup runs over only
-    what it freshly read, and a miss there says the questions could not be
-    read instead — while a miss this read proves absent, a Bead whose
-    label these Beads no longer carry among them, says no longer open
-    even though another read in the project is still unfinished
-    (open_asks).
-    The words then go to `factory answer` in the project's folder, with this
-    server's own FACTORY_PM_AGENT taken out of its environment: the page is
-    not the asking pane, so the asking Manager gets its Notice, as it does
-    when the person answers anywhere but its own pane. A gate reads the words
-    the way factory answer reads a landing's (landing_answer_truthiness):
-    words that read as yes approve it in Archon, and only words that read as a
-    plain no — an opening no word, a negation directly governing the approval
-    itself, or a plain rework request opening the answer — reject it with those words
-    as the reason. A rework mention in any other shape reads as neither, so it
-    cannot reject a gate by mistake, and a symbol after a sentence of approval
-    reads as neither, so it neither approves nor rejects on such a sentence.
-    Words that read as neither, a held-back or conditional approval included,
-    are refused here, asking for a
-    yes or a no with what to change, exactly as a pane answer holds such words
-    back from a landing.
-    Returns
-    (status, message): the status the page is answered with, and factory
+    The payload names the project, the Bead and Run the Ask concerns, the id of the
+    question the page showed as `ask`, and the person's words — or, for a grilling
+    round, `answers`: its cards' answers by number, each with `yes` true or with typed
+    `words`, which go to `factory answer --answers` on standard input so the words are
+    recorded by number exactly as the command records a pane answer.
+
+    `factory answer --ask` reads the question afresh and records nothing unless it is
+    the one that id names, so nothing is looked up here first. It runs in the project's
+    folder, with this server's own FACTORY_PM_AGENT taken out of its environment: the
+    page is not the asking pane, so the asking Manager gets its Notice, as it does when
+    the person answers anywhere but its own pane. An answer that names a Run is a
+    gate's, and a tap says which it is: yes approves it, no sends it back with the
+    words. Words alone never decide a gate, because whether "looks good, ship it"
+    approves is a reading, and nothing here reads.
+
+    Returns (status, message): the status the page is answered with, and factory
     answer's own line when it refuses.
     """
     if not isinstance(payload, dict):
@@ -184,6 +169,7 @@ def answer_ask(payload):
     project = payload.get("project")
     bead = payload.get("bead")
     run = payload.get("run")
+    ask_id = payload.get("ask")
     words = payload.get("answer")
     answers = payload.get("answers")
     decision = payload.get("decision") or ""
@@ -191,6 +177,8 @@ def answer_ask(payload):
         return 400, "the answer must name a project and the Bead its Ask concerns"
     if run is not None and not isinstance(run, str):
         return 400, "the answer's Run must be named as text or left out"
+    if not isinstance(ask_id, str) or not ask_id:
+        return 400, "The answer does not say which question it is for. Reload the page and answer again."
     if decision not in ("", "yes", "no"):
         return 400, "an answer's decision is yes or no, or left out"
     if answers is not None:
@@ -204,52 +192,31 @@ def answer_ask(payload):
     repo = repo_named(project)
     if repo is None:
         return 404, f"no project named {project} is on this Mac's project list"
-    asks, absent_proven = open_asks(repo, bead, run or None)
-    match = None
-    for ask in asks:
-        if run:
-            if ask["run"] == run and ask["bead"] == bead:
-                match = ask
-                break
-        elif ask["bead"] == bead and ask["run"] is None:
-            match = ask
-            break
-    if match is None:
-        if not absent_proven:
-            # This Ask's own read could not finish, so its absence from
-            # the fresh read proves nothing about it: say the questions
-            # could not be read rather than calling a shown question
-            # closed. Another Ask's unfinished read proves nothing here
-            # and never turns this refusal into that one.
-            return 502, "the project's questions could not be read completely, so nothing was answered"
-        return 404, "that Ask is no longer open, so nothing was answered"
     given = None
-    if match["kind"] == "gate":
-        # A tap says which it is. Words alone never decide a gate: whether "looks good, ship it"
-        # approves is a reading, and nothing here reads.
+    if run:
         if decision == "yes":
-            arguments = [match["run"], "approve"]
+            arguments = [run, "approve"]
         elif decision == "no":
-            arguments = [match["run"], "reject", words]
+            arguments = [run, "reject", words]
         else:
             return 400, "tap Yes to approve it, or Send back with what to change"
     elif answers is not None:
-        arguments, given = [match["bead"], "--answers"], json.dumps(answers)
+        arguments, given = [bead, "--answers"], json.dumps(answers)
     else:
-        arguments = [*([f"--{decision}"] if decision else []), match["bead"], words]
+        arguments = [*([f"--{decision}"] if decision else []), bead, words]
     env = _as_the_person()
     try:
         result = subprocess.run(
-            [os.path.join(BIN, "factory"), "answer", *arguments],
+            [os.path.join(BIN, "factory"), "answer", "--ask", ask_id, *arguments],
             cwd=repo, env=env, input=given, capture_output=True, text=True,
         )
     except OSError as error:
         return 502, f"factory answer could not be run: {error}"
+    # The answered Ask is gone, or another stands where the page showed this one, so
+    # the next poll must rebuild rather than serve the build that still shows it.
+    invalidate_cache()
     if result.returncode != 0:
         return 409, (result.stderr or result.stdout).strip() or "factory answer refused the answer"
-    # The answered Ask is gone, so the next poll must rebuild rather than serve
-    # the build that still shows it waiting.
-    invalidate_cache()
     return 200, result.stdout.strip()
 
 

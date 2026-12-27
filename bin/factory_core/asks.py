@@ -2,8 +2,9 @@
 
 `factory asks` reads the projects in ~/.config/factory/projects and lists each Ask with its
 project, kind, Bead, status, question, how to answer, when it was asked and the pane that
-asked it: the open Asks, and the answered ones beside them until their Manager marks the
-answer acted on with `factory acted`, so an answer whose Notice was lost still shows. An Ask is
+asked it, and in its JSON form with an id, which `factory answer --ask` takes: the open Asks,
+and the answered ones beside them until their Manager marks the answer acted on with
+`factory acted`, so an answer whose Notice was lost still shows. An Ask is
 listed whatever its Bead's status, closed Beads included, so an open question never vanishes
 when its Bead closes. --open leaves the answered ones out. --project limits the list to one project. A Project Manager runs in the checkout
 pm was typed in and the projects file can list linked checkouts beside main checkouts, so
@@ -15,7 +16,10 @@ project's Archon queue lists the Run paused at it, with the Run's id and the Bea
 message names, and with the private link to its demo video when the Mac's Profile names
 DEMOS_URL and the video is there, which bin/demos-link owns; the link is named in the text
 list too, so the Human can tap it wherever the list is shown. Its JSON form is what
-screens such as archon-bar read, so they never reimplement the list. Every read is
+screens such as archon-bar read, so they never reimplement the list. An Ask's id there is plain
+text to its callers: the id bd gives the Ask's comment, and for a gate one made from its Run and
+the moment Archon paused it, because a question's words and the minute it was asked can both come
+again on the same Bead or Run. Every read is
 bounded: one read gets at most 120 seconds and the whole command at most 120 seconds
 naming one project or 300 seconds over every project, and a project whose read is cut
 off starts no remaining reads. Its list is then incomplete: the Asks read are still
@@ -485,6 +489,7 @@ def project_asks(repo, open_only=False, limits=None):
             if fields:
                 entry = {
                     "project": project,
+                    "id": fields["id"],
                     "kind": fields["kind"],
                     "bead": bead["id"],
                     "status": status,
@@ -527,6 +532,12 @@ def attention_run(item):
     if isinstance(run, dict) and run.get("id"):
         return run.get("id")
     return item.get("runId")
+
+
+def gate_ask_id(run, paused_at):
+    """A gate's id: its Run and the moment Archon paused it. With no moment, what every gate's id
+    on that Run starts with."""
+    return f"{run}@{paused_at or ''}"
 
 
 def demo_link(repo, run, limits=None):
@@ -589,6 +600,7 @@ def project_gates(repo, limits=None):
             continue
         ask = {
             "project": project,
+            "id": gate_ask_id(run, item.get("pausedAt")),
             "kind": GATE,
             "bead": bead,
             "run": run,
@@ -1079,6 +1091,7 @@ def comment_text(comment):
 
 def latest_ask_in(comments):
     """The latest Ask among a Bead's comments as (fields, place), or (None, None) when none is one.
+    Its comment's id is the Ask's own, among the fields as `id`.
 
     The latest Ask's comment holds the Ask, as it holds the asking pane: an answer's
     comment is not one, so the scan runs backwards to the last Ask-shaped comment.
@@ -1086,12 +1099,12 @@ def latest_ask_in(comments):
     for index in range(len(comments) - 1, -1, -1):
         fields = parse_ask(comment_text(comments[index]))
         if fields:
-            return fields, index
+            return {**fields, "id": comments[index].get("id")}, index
     return None, None
 
 
 def latest_ask_occurrence(repo, bead, hard_deadline=None):
-    """The latest Ask as the quiet check reads it: its fields, whether bd could read
+    """The latest Ask on a Bead, read from bd: its fields, whether bd could read
     its comments, its place among the Bead's comments and how many comments the Bead holds.
 
     Readable is False only when bd could not answer; a readable Bead carrying no Ask
@@ -1101,22 +1114,13 @@ def latest_ask_occurrence(repo, bead, hard_deadline=None):
     the minute the comment records cannot tell apart; and it records the Bead's
     comment count beside the key, so a later turn can tell an unchanged Ask from a
     changed Bead from the label list alone, without reading the comments again
-    (fac-as77.37.4). Callers that need only the fields keep `latest_ask_fields`.
+    (fac-as77.37.4).
     """
     comments = bd_json("-C", repo, "comments", bead, "--json", hard_deadline=hard_deadline)
     if not isinstance(comments, list):
         return None, False, None, None
     fields, index = latest_ask_in(comments)
     return fields, True, index, len(comments)
-
-
-def latest_ask_fields(repo, bead):
-    """The fields of the latest Ask on the Bead, or None when it carries none bd could read.
-
-    Answering an Ask reads the asking pane and the Ask's kind from them, and the landing
-    guard reads the kind (fac-as77.34.2, fac-as77.1.1).
-    """
-    return latest_ask_occurrence(repo, bead)[0]
 
 
 Answer = namedtuple("Answer", "date mark words")
@@ -1286,5 +1290,5 @@ def acted(argv):
 
 def open_ask_kind(repo, bead):
     """The kind of a Bead's latest Ask, or None when it carries none bd could read."""
-    fields = latest_ask_fields(repo, bead)
+    fields = latest_ask_occurrence(repo, bead)[0]
     return fields.get("kind") if fields else None
