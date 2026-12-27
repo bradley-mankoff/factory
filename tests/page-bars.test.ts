@@ -364,7 +364,7 @@ void test("the Runs page names the builds that wait for their turn as it names R
 		assert.deepEqual(await waits(query), ["the Factory is paused: the Mac is needed", [first, last]]);
 	}
 
-	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 4 {2}resume of Run 1234\nwaiting 5 {2}\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
+	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 4 {2}resume of Run 1234: It was queued before the update.*\nwaiting 5 {2}: It was queued before the update.*\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
 });
 
 void test("a resumed Run that waits for its turn is named as Runs are, with its Workflow, once Archon has said what it is", async () => {

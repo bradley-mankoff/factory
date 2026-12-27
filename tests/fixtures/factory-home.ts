@@ -187,6 +187,7 @@ export const factoryHome = (): Home => {
 		HOME: home,
 		PATH: `${bin}:${process.env.PATH ?? ""}`,
 		STAND_INS: standIns,
+		BD_CALLS_LOG: join(standIns, "bd.log"),
 		TMPDIR: process.env.TMPDIR,
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		// A gate's answer asks the person's login shell for its PATH, and the stand-ins must stay first on it.
