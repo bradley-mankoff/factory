@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Picks the test files a change to this repo can reach, for scripts/check --reach.
+
+    scripts/reach    prints one test file a line, and on stderr each one with why it was picked
+
+A test here starts programs and imports nothing from them, so its imports do not say what it reaches.
+The names in its text do. It picks:
+
+- a test file that changed;
+- a test file that names a changed file, comments included, or imports it as a Python module;
+- a test file that names the folder a changed file stands directly in, where that folder is at least two
+  deep, such as bin/factory_core/page: it may read whatever stands there;
+- a test file that uses a changed fixture, itself or through another fixture;
+- always, the tests in ALWAYS below, which read the whole repo, or a whole folder and are cheap. Add a
+  new test of that kind there.
+
+**How a file is named.** By its own name where that says enough: tests/x.test.ts that holds "full-check"
+names bin/full-check. A name that is one plain word, such as bin/land or factory_core/record.py, counts
+only behind its folder, and so does a name several files share, behind as many folders as tell them
+apart. "bin/land", join(root, "bin", "land"), join(bin, "land") and `${bin}/land` all name bin/land. A
+file at the root counts behind a variable whose name ends in "root". A Python module is also named by
+its dotted name, factory_core.page.server, and by "from factory_core.page import server", alone or among
+several names, on one line or in brackets over more. A Markdown file at the root picks nothing by itself:
+the tests in ALWAYS search it for what no file here may hold.
+
+**Changed** means different from the commit in FACTORY_BASE_COMMIT, with uncommitted, untracked and
+deleted files included. Without that variable it is the commit where this branch left the branch it was
+cut from, as git's log of the branch says. A log that names no other branch gives the commit the branch
+began at, so what was merged in since counts as changed too. Where neither can be found, it picks
+every test file and says so.
+
+**What it can miss.** It takes one step and no second, so a test that names only a program which uses
+the changed one is left out, and so is one that reaches a file through a fixture that starts it, or
+through a name it puts together as it runs. A test that names only a folder further up than the one the
+changed file stands in is left out too, and so is one that names only a folder at the root, such as
+bin. A test that checks what a Markdown file at the root says is left out unless it always runs. The
+full check on the Epic finds those.
+docs/adr/006-a-bead-is-judged-by-the-tests-it-can-reach.md says why that is worth it.
+"""
+import os
+import re
+import subprocess
+import sys
+
+ALWAYS = (
+    "tests/core-names.test.ts",
+    "tests/flows-marker.test.ts",
+    "tests/instructions.test.ts",
+    "tests/prompt-arguments.test.ts",
+    "tests/skills.test.ts",
+)
+FIXTURES = "tests/fixtures/"
+# What stands between two words of a path: a slash, or the comma of a call that joins them.
+JOINED = r"""["'`})]*\s*[,/]\s*["'`]?"""
+
+
+def git(*arguments):
+    """What git prints, or "" where it refuses."""
+    done = subprocess.run(["git", *arguments], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def paths(*arguments):
+    """The set of paths git lists. A refusal ends the program, because a list cut short would leave tests out."""
+    done = subprocess.run(["git", *arguments, "-z"], capture_output=True, text=True, check=True)
+    return {path for path in done.stdout.split("\0") if path}
+
+
+def base_commit():
+    """The commit the change is measured from, or ""."""
+    named = os.environ.get("FACTORY_BASE_COMMIT")
+    if named:
+        return git("rev-parse", "-q", "--verify", f"{named}^{{commit}}")
+    branch = git("symbolic-ref", "-q", "--short", "HEAD")
+    log = git("log", "--walk-reflogs", "--format=%H %gs", f"refs/heads/{branch}", "--").splitlines() if branch else []
+    began = re.fullmatch(r"(\w+) branch: Created from (.+)", log[-1]) if log else None
+    if not began:
+        return ""
+    start, parent = began.groups()
+    ref = "" if parent == "HEAD" else git("rev-parse", "-q", "--verify", "--symbolic-full-name", parent)
+    # A branch made from its own copy on a remote was cut somewhere else, which this log does not know.
+    if re.fullmatch(rf"refs/(heads|remotes/[^/]+)/{re.escape(branch)}", ref):
+        return ""
+    return git("merge-base", "HEAD", ref or start)
+
+
+def text_of(path):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def pattern_of(words):
+    """Matches a path's words, however a program writes them: with slashes, or apart in a call that joins them."""
+    joined = JOINED.join(map(re.escape, words))
+    before = "" if words[0] == "root" else r"(?<![\w.-])"
+    return re.compile(rf"{before}{joined}(?![\w-]|\.\w)", re.IGNORECASE if words[0] == "root" else 0)
+
+
+def name_of(path, files):
+    """The words that name a file and no other one: its own name, behind as many folders as that takes."""
+    words = path.split("/")
+    if len(words) == 1:
+        return ["root", path]
+    for count in range(1, len(words)):
+        ending = words[-count:]
+        plain = count == 1 and re.fullmatch(r"[A-Za-z]+", ending[0].split(".")[0])
+        if not plain and sum(other.split("/")[-count:] == ending for other in files) < 2:
+            return ending
+    return words
+
+
+def import_patterns(path):
+    """Matches a Python module in an import. Programs import from the folder at the root that holds them, bin."""
+    *package, name = path.removesuffix(".py").split("/")[1:]
+    if name == "__init__" and package:
+        *package, name = package
+    if not package:
+        return [re.compile(rf"(?:from|import)\s+{re.escape(name)}(?!\w)")]
+    dotted = re.escape(".".join(package))
+    # Names before it in the list, in brackets or not; "x as name" binds the word and imports another module.
+    listed = r"(?:\([^)]*?|(?:\w+(?:\s+as\s+\w+)?\s*,[\s\\]*)*)"
+    return [
+        re.compile(rf"(?<![\w.]){dotted}\.{re.escape(name)}(?!\w)"),
+        re.compile(rf"from\s+{dotted}\s+import\s+{listed}(?<!\bas )\b{re.escape(name)}(?!\w)"),
+    ]
+
+
+def patterns_of(path, files):
+    """Every way to name a changed file: its own name, a module's import, and for a fixture in a folder that folder."""
+    names = [name_of(path, files)]
+    if path.startswith(FIXTURES):
+        inside = path[len(FIXTURES):].split("/")[:-1]
+        names += [["fixtures", *inside[:depth]] for depth in range(1, len(inside) + 1)]
+    imports = import_patterns(path) if path.endswith(".py") and "/" in path else []
+    return [pattern_of(name) for name in names] + imports
+
+
+def folder_pattern(folder, folders):
+    """Matches a folder where the path ends with it, by its last two words or as many more as no other folder has."""
+    words = folder.split("/")
+    count = 2
+    while sum(other.split("/")[-count:] == words[-count:] for other in folders) > 1:
+        count += 1
+    *before, last = words[-count:]
+    quote = """["'`]"""
+    # After "a/b" another quoted word is the next item of a list. After "a", "b" it is one more folder down.
+    return re.compile(
+        rf"""(?<![\w.-]){JOINED.join(map(re.escape, before))}["'`}})]*\s*(?:(,)|/)\s*{quote}?{re.escape(last)}"""
+        rf"""(?![\w-]|\.\w|/\w)(?(1)(?!{quote}\s*,\s*{quote}\w))"""
+    )
+
+
+def pick(tests, changed):
+    """Each test file the change reaches, with why."""
+    files = paths("ls-files", "--cached", "--others", "--exclude-standard") | changed
+    fixtures = {path: text_of(path) for path in files if path.startswith(FIXTURES) and os.path.isfile(path)}
+    reaching = {path: path for path in changed if "/" in path or not path.endswith(".md")}
+    waiting = [path for path in reaching if path.startswith(FIXTURES)]
+    while waiting:
+        path = waiting.pop()
+        patterns = patterns_of(path, files)
+        for other in sorted(set(fixtures) - set(reaching)):
+            if any(pattern.search(fixtures[other]) for pattern in patterns):
+                reaching[other] = f"{other}, which uses {path}"
+                waiting.append(other)
+    patterns = [(why, patterns_of(path, files)) for path, why in sorted(reaching.items())]
+    folders = {os.path.dirname(path) for path in files}
+    holding = sorted({os.path.dirname(path) for path in changed if path.count("/") > 1})
+    patterns += [(f"{folder}/, where a file changed", [folder_pattern(folder, folders)]) for folder in holding]
+    picked = {}
+    for test in tests:
+        text = text_of(test)
+        named = [why for why, each in patterns if any(pattern.search(text) for pattern in each)]
+        if test in changed:
+            picked[test] = "it changed"
+        elif test in ALWAYS:
+            picked[test] = "it always runs"
+        elif named:
+            picked[test] = f"it names {', '.join(named)}"
+    return picked
+
+
+def main():
+    os.chdir(git("rev-parse", "--show-toplevel") or ".")
+    tests = sorted(
+        os.path.join(folder, name)
+        for folder, _folders, names in os.walk("tests")
+        for name in names
+        if name.endswith((".test.ts", ".test.mjs"))
+    )
+    base = base_commit()
+    if not base:
+        print("reach: every test file runs, because the commit this change started from cannot be found", file=sys.stderr)
+        print("\n".join(tests))
+        return
+    changed = paths("diff", "--name-only", "--no-renames", base) | paths("ls-files", "--others", "--exclude-standard")
+    picked = pick(tests, changed)
+    print(f"reach: {len(picked)} of {len(tests)} test files, for what changed since {base[:12]}", file=sys.stderr)
+    for test, why in picked.items():
+        print(f"reach: {test}: {why}", file=sys.stderr)
+        print(test)
+
+
+if __name__ == "__main__":
+    main()

@@ -6,6 +6,11 @@
 # lint break fails in seconds instead of after the whole suite. Fast by design; a long
 # test belongs in the background with this reading its saved result.
 #
+# scripts/check --reach is the same check with only the test files the change can reach,
+# which scripts/reach picks and names on the output with why. It is what an agent runs in
+# place of the whole suite. It takes no full-check slot, so it runs its test files two at a
+# time, few enough to stand beside the full checks that hold the slots.
+#
 # Started by hand — with no FACTORY_FULL_CHECK_HELD mark from bin/full-check — this
 # check runs itself through the bin/full-check beside it, with
 # FACTORY_FULL_CHECK_BY_HAND=1: the whole check then holds one of the Mac's
@@ -45,11 +50,20 @@
 # still made under $TMPDIR as before, nested inside a live parent when run from one,
 # and removed by the trap at its end.
 set -e
+reach=
+case "$*" in
+	'') ;;
+	--reach) reach=1 ;;
+	*)
+		echo "usage: scripts/check [--reach]" >&2
+		exit 2
+		;;
+esac
 # By hand, this check first takes a full-check slot through the helper beside it
 # and runs under the utility clamp under it; through the helper already (the mark it sets on
 # the check it runs) it goes straight on. Where no helper stands beside it, the
 # check runs as it did before rather than failing for the missing helper.
-if [ -z "${FACTORY_FULL_CHECK_HELD:-}" ]; then
+if [ -z "$reach" ] && [ -z "${FACTORY_FULL_CHECK_HELD:-}" ]; then
 	check_dir=$(dirname "$0")
 	if [ -x "$check_dir/../bin/full-check" ]; then
 		FACTORY_FULL_CHECK_BY_HAND=1
@@ -71,6 +85,8 @@ unset FACTORY_FULL_CHECK_OWN_PATH
 # the check it runs (fac-as77.58). This check's tests shape their own Runs, each naming
 # its own base, so the outer Run's variables must not leak into the Runs they shape:
 # drop them here as a bare `node --test` run's harnesses drop them (fac-as77.58).
+# scripts/reach alone is still told the commit.
+reach_base=${FACTORY_BASE_COMMIT:-}
 unset FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
 cd "$(dirname "$0")/.."
 outer_tmp=${TMPDIR:-/tmp}
@@ -164,7 +180,12 @@ concurrency=$((cores / 2))
 if [ "$concurrency" -lt 2 ]; then
 	concurrency=2
 fi
-tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
+if [ -n "$reach" ]; then
+	concurrency=2
+	tests=$(FACTORY_BASE_COMMIT="$reach_base" scripts/reach)
+else
+	tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
+fi
 [ -z "$tests" ] || node --experimental-strip-types --no-warnings --test-concurrency="$concurrency" --test $tests
 if [ -s "$factory_check_tmp/herdr-tripwire-calls" ]; then
 	echo "a test called the real herdr:" >&2
