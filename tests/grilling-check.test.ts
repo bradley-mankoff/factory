@@ -244,7 +244,7 @@ void test("the grilling check fails when no fixed-old-commit question is graded 
 	assert.ok(run.evidence, "the failing run still writes its evidence file");
 	assert.equal(run.evidence.verdict, "fail");
 	assert.equal(allAnswerable(run.evidence, "oldSkill"), true, "no fixed-old-commit question is graded not answerable in this run");
-	assert.match(run.stdout + run.stderr, /aa501f41/, "the failing run names that the skill at the fixed old commit did not fail");
+	assert.match(run.stdout + run.stderr, /f3108f90/, "the failing run names that the skill at the fixed old commit did not fail");
 });
 
 void test("the grilling check grades only each question's text: the grader is sent no skill body and no glossary", () => {
@@ -436,11 +436,11 @@ void test("the check is outside the full check and not installed: scripts/check 
 	assert.doesNotMatch(install, /grilling-check/, "install never copies or links the grilling check");
 });
 
-void test("the grilling check reads its old skill from the fixed commit aa501f41 when no old-skill file is named", () => {
+void test("the grilling check reads its old skill from the fixed commit f3108f90 when no old-skill file is named", () => {
 	const run = runCheck("pass", { env: { GRILLING_CHECK_OLD_SKILL: "" } });
 
 	assert.equal(run.status, 0, `the skill read from the fixed commit drafts the old round, so the check passes\n${run.stderr}\n${run.stdout}`);
-	assert.equal(run.evidence?.oldSkillRef, "aa501f4116b691357c6cef07cb79547ef2a238fd", "the evidence names the fixed old commit in full");
+	assert.equal(run.evidence?.oldSkillRef, "f3108f9034dbaead8ac2c4563848dc1191647486", "the evidence names the fixed old commit in full");
 });
 
 void test("the grilling check reaches a model that only an installed pi extension provides, as chain/pm and chain/spec-review are", () => {

@@ -35,7 +35,7 @@ const consequenceSection = "## What to ask";
 /** The marker only the grader's system prompt carries, so a grading request is told from a drafting one. */
 const graderMarker = "does not know the code";
 
-/** The round the skill at the fixed old commit aa501f41 drafts: mechanism questions, one of them the guarded push. */
+/** The round the skill at the fixed old commit f3108f90 drafts: mechanism questions, one of them the guarded push. */
 const oldRound = [
 	"**Round 1**",
 	"",
