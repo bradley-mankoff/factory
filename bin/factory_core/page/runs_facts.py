@@ -11,13 +11,18 @@ FILTERS = ("project", "pane")
 
 
 def _steps_known(going):
-    """What the record holds of each Run's AI steps, from each step's first moment: {run: {step: row}}."""
+    """What the record holds of each Run's AI steps, from each step's first moment: {run: {step: row}}.
+
+    A row is kept under the name a Run's steps carry. The work step keeps one session through
+    all rounds, so its row's start is the first round's; the spec review has a new session
+    each round, and ordered by their start, the latest stands.
+    """
     found = {}
     for row in record.read(
         f"SELECT run, node, login, model, thinking_level, started_at FROM sessions WHERE kind = 'run-step' AND run IN ({', '.join('?' * len(going))}) ORDER BY started_at",
         [run.id for run in going],
     ) if going else []:
-        found.setdefault(row["run"], {})[row["node"]] = row
+        found.setdefault(row["run"], {})[runs.step_name(row["node"])] = row
     return found
 
 
@@ -44,14 +49,15 @@ def runs_going():
             if _on(step):
                 child["detail"] = f"· {_on(step)}"
             if name == run.step:
-                child["value"] = {"text": "now", "since": step.get("started_at") or run.started_at}
+                # Archon's start first: the record's may be an earlier round's.
+                child["value"] = {"text": "now", "since": run.step_started_at or step.get("started_at") or run.started_at}
             elif place < done:
                 child["value"] = {"text": "done"}
             children.append(child)
         found.append({
             "id": run.id, "project": run.project, "pane": run.pane, "waiting": run.status == "paused", "since": run.started_at,
             "title": " · ".join(part for part in (run.workflow, epics.get(run.pane), run.bead) if part) or "Run",
-            "detail": " · ".join(part for part in (run.step, _on(steps.get(run.step, {}))) if part),
+            "detail": " · ".join(part for part in (runs.step_label(run), _on(steps.get(run.step, {}))) if part),
             "steps": children,
         })
     return sorted(found, key=lambda run: not run["waiting"])
