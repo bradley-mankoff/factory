@@ -169,16 +169,21 @@ fi
 # herdr server, where a stray space once sat at pi's trust prompt (fac-as77.54). It fails the
 # call and writes the call down, and the check fails on that record after the tests ran. A
 # test that names herdr by absolute path passes it by, which this check cannot see.
-mkdir "$factory_check_tmp/herdr-tripwire"
-cat > "$factory_check_tmp/herdr-tripwire/herdr" <<TRIPWIRE
+mkdir "$factory_check_tmp/first-on-path"
+cat > "$factory_check_tmp/first-on-path/herdr" <<TRIPWIRE
 #!/bin/sh
 echo "herdr \$*" >> "$factory_check_tmp/herdr-tripwire-calls"
 echo "herdr: a test reached the real herdr; put a stand-in herdr first on the test's PATH" >&2
 exit 97
 TRIPWIRE
-chmod +x "$factory_check_tmp/herdr-tripwire/herdr"
-PATH="$factory_check_tmp/herdr-tripwire:$PATH"
+chmod +x "$factory_check_tmp/first-on-path/herdr"
+PATH="$factory_check_tmp/first-on-path:$PATH"
 export PATH
+# Two programs the tests start by the thousand stand beside it. Python itself: a framework Python, as
+# Homebrew's is, is a launcher that starts the real one, at a quarter of what a short program costs. And
+# the Mac's own rsync, because Homebrew's waits a fifth of a second longer to end.
+ln -s "$(python3 -c 'import os, sys; real = sys.base_prefix + "/Resources/Python.app/Contents/MacOS/Python"; print(real if os.path.exists(real) else sys.executable)')" "$factory_check_tmp/first-on-path/python3"
+[ ! -x /usr/bin/rsync ] || ln -s /usr/bin/rsync "$factory_check_tmp/first-on-path/rsync"
 # Half the cores at a time, rounded down and at least 2: two whole checks alone
 # must not fill the Mac, each test file spawning bd, git and more (fac-as77.139.15).
 cores=$(sysctl -n hw.nlogicalcpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')

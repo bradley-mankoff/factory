@@ -28,6 +28,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { once } from "./fixtures/once.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -132,12 +133,12 @@ const someUnanswerable = (evidence: Evidence, skill: string): boolean => questio
  */
 const oldSkillWithoutSection = "---\nname: grilling\n---\n\nAsk each frontier question with a recommendation.\n";
 
-/** What one run changes from the usual: environment the check reads, the --evidence path, and whether pi finds the stub as an installed extension. */
-type RunOverrides = { env?: NodeJS.ProcessEnv; evidencePath?: string; installedExtension?: boolean };
+/** What one run changes from the usual: environment the check reads, the --evidence path, whether pi finds the stub as an installed extension, and whether pi is the real one. */
+type RunOverrides = { env?: NodeJS.ProcessEnv; evidencePath?: string; installedExtension?: boolean; realPi?: boolean };
 
 /**
- * One run of the check against the stub model provider: pi with no live model, the stub
- * extension loaded, each role's model named by the environment the check reads, and the
+ * One run of the check against the stub model, behind the stand-in pi unless a run asks for the real one:
+ * no live model, each role's model named by the environment the check reads, and the
  * grader's scenario fixed by the caller. HOME and PI_CODING_AGENT_DIR are scratch
  * folders, so the run writes to no real pi folder.
  */
@@ -166,6 +167,7 @@ const runCheck = (scenario: string, overrides: RunOverrides = {}) => {
 		GRILLING_CHECK_DRAFT_MODEL: "grilling-check-test/stub",
 		GRILLING_CHECK_GRADER_MODEL: "grilling-check-test/stub",
 		GRILLING_CHECK_EXTENSION: overrides.installedExtension ? "" : provider,
+		GRILLING_CHECK_PI: overrides.realPi ? "" : join(root, "tests", "fixtures", "grilling-check-answers.ts"),
 		GRILLING_CHECK_SCENARIO: scenario,
 		GRILLING_CHECK_LOG: logPath,
 		GRILLING_CHECK_OLD_SKILL: oldSkillPath,
@@ -194,8 +196,11 @@ const runCheck = (scenario: string, overrides: RunOverrides = {}) => {
 	return { status: result.status, stdout: result.stdout, stderr: result.stderr, evidence, requests, modelCalled: existsSync(logPath) };
 };
 
+/** The one passing run on the real pi, which two tests read: the check calls pi as pi takes it, and what the model was sent is on record. */
+const realRun = once(() => runCheck("pass", { realPi: true }));
+
 void test("the grilling check passes when every changed-skill question is answerable and at least one fixed-old-commit question is not", () => {
-	const run = runCheck("pass");
+	const run = realRun();
 
 	assert.equal(run.status, 0, `the check passes\n${run.stderr}\n${run.stdout}`);
 	assert.ok(run.evidence, "the passing run writes its evidence file");
@@ -243,7 +248,7 @@ void test("the grilling check fails when no fixed-old-commit question is graded 
 });
 
 void test("the grilling check grades only each question's text: the grader is sent no skill body and no glossary", () => {
-	const run = runCheck("pass");
+	const run = realRun();
 
 	assert.equal(run.status, 0, `the check passes against the old skill without the section\n${run.stderr}\n${run.stdout}`);
 	assert.match(run.requests, /does not know the code/, "the grader is told the reader does not know the code");
@@ -374,7 +379,7 @@ void test("the grilling check reads verdicts whose bold carries the punctuation,
 });
 
 void test("the grilling check refuses a model that does not resolve, before drafting anything", () => {
-	const run = runCheck("pass", { env: { GRILLING_CHECK_DRAFT_MODEL: "chain/pm" } });
+	const run = runCheck("pass", { env: { GRILLING_CHECK_DRAFT_MODEL: "chain/pm" }, realPi: true });
 
 	assert.notEqual(run.status, 0, "the check fails when the named drafting model resolves to nothing in this pi");
 	assert.match(run.stdout + run.stderr, /chain\/pm/, "the failure names the model that did not resolve");
@@ -439,7 +444,7 @@ void test("the grilling check reads its old skill from the fixed commit aa501f41
 });
 
 void test("the grilling check reaches a model that only an installed pi extension provides, as chain/pm and chain/spec-review are", () => {
-	const run = runCheck("pass", { installedExtension: true });
+	const run = runCheck("pass", { installedExtension: true, realPi: true });
 
 	assert.equal(run.status, 0, `the check passes with no extension named to it\n${run.stderr}\n${run.stdout}`);
 });

@@ -11,11 +11,13 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { recordManager } from "./fixtures/factory-home.ts";
+import { putProgram, putStandInBd } from "./fixtures/copy-template.ts";
+import { recordManagers } from "./fixtures/factory-home.ts";
+import type { Bead } from "./fixtures/factory-home.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -52,10 +54,10 @@ type Harness = {
 	ageNote: (name: string, when: Date) => void;
 	/** The environment of a pass whose node outcomes file names this failed node, as Archon gives the finish node. */
 	outcomes: (failedNode: string | null) => Record<string, string>;
-	/** The environment of a pass with this Run transcript, with a stand-in `archon workflow logs` first on PATH. */
+	/** The environment of a pass with this Run transcript, which the stand-in `archon workflow logs` prints. */
 	archonLogs: (lines: Array<string>) => Record<string, string>;
-	/** Stands in for bd on PATH, answering `bd show <id> --json` from this fixture, as tests/tell-pm.test.ts does. */
-	beads: (fixture: Record<string, { id: string; issue_type: string; parent?: string }>) => Record<string, string>;
+	/** The environment of a pass on a project with these Beads, which the stand-in bd answers from. */
+	beads: (beads: Array<Bead>) => Record<string, string>;
 	/** Stands in for herdr on PATH, listing these panes as running with an agent in each. */
 	runningPanes: (labels: Array<string>) => Record<string, string>;
 	/** The pane bin/pm-pane names for this Epic's Epic Manager, or its Epic Owner where `eo` is given. */
@@ -128,34 +130,32 @@ function makeHarness(): Harness {
 	};
 
 	const testBin = join(home, "test-bin");
+	const transcript = join(home, "transcript.jsonl");
+	const beadsFile = join(home, "beads.json");
+	const standIns = { PATH: `${testBin}:${process.env.PATH ?? ""}`, BD_STATE: beadsFile };
+
+	// Archon and bd as this Mac has them know no run-123 and no fac-1, so a test that names none asks
+	// these, which know none either.
+	putProgram(join(testBin, "archon"), `#!/bin/sh\n[ "$1 $2" = "workflow logs" ] && cat "$HOME/transcript.jsonl" 2>/dev/null\n`);
+	putStandInBd(testBin);
 
 	const archonLogs = (lines: Array<string>) => {
-		mkdirSync(testBin, { recursive: true });
+		writeFileSync(transcript, `${lines.join("\n")}\n`);
 
-		const stub = join(testBin, "archon");
-		writeFileSync(stub, `#!/bin/sh\nif [ "$1" = workflow ] && [ "$2" = logs ]; then printf '%s\\n' ${lines.map((line) => `'${line}'`).join(" ")}; exit 0; fi\nexit 1\n`);
-		chmodSync(stub, 0o755);
-
-		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
+		return standIns;
 	};
 
-	const beads = (fixture: Record<string, { id: string; issue_type: string; parent?: string }>) => {
-		mkdirSync(testBin, { recursive: true });
-		const fixturePath = join(home, "bd.json");
-		writeFileSync(fixturePath, JSON.stringify(fixture));
-		const stub = join(testBin, "bd");
-		writeFileSync(
-			stub,
-			`#!/bin/sh\n[ "$1" != "-C" ] || shift 2\n[ "$1" = "show" ] || exit 1\npython3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sys.argv[2]) or sys.exit(1); print(json.dumps([bead]))' '${fixturePath}' "$2"\n`,
-		);
-		chmodSync(stub, 0o755);
+	const beads = (held: Array<Bead>) => {
+		writeFileSync(beadsFile, JSON.stringify({ beads: held }));
 
-		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
+		return standIns;
 	};
+
+	beads([]);
 
 	/** The Managers running, as the Factory's own record names them. */
 	const runningPanes = (labels: Array<string>): Record<string, string> => {
-		for (const label of labels) {recordManager(home, label, { role: label.slice(0, 2), folder: dir, epic: label.startsWith("pm-") ? "" : "fac-1" });}
+		recordManagers(home, labels.map((label) => ({ label, role: label.slice(0, 2), folder: dir, epic: label.startsWith("pm-") ? "" : "fac-1" })));
 
 		return {};
 	};
@@ -173,6 +173,7 @@ function makeHarness(): Harness {
 	const run = (workflow: string, extraEnv: Record<string, string> = {}) => {
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
+			...standIns,
 			HOME: home,
 			ARTIFACTS_DIR: artifacts,
 			WORKFLOW_ID: "run-123",
@@ -385,10 +386,10 @@ function runGatedUnderEpic(h: Harness, workflow: string, running: "both" | "mana
 
 	const result = h.run(workflow, {
 		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
-		...h.beads({
-			"fac-1": { id: "fac-1", issue_type: "epic" },
-			"fac-1.1": { id: "fac-1.1", issue_type: "task", parent: "fac-1" },
-		}),
+		...h.beads([
+			{ id: "fac-1", issue_type: "epic" },
+			{ id: "fac-1.1", issue_type: "task", parent: "fac-1" },
+		]),
 	});
 
 	return { result, ownerPane, emPane };
@@ -869,7 +870,7 @@ for (const { ending, notes, says, landed } of resolverEndings) {
 
 			const result = h.run("factory-resolver", {
 				ARGUMENTS: `${starter} \u00b7 fac-1`,
-				...h.beads({ "fac-1": { id: "fac-1", issue_type: "epic" } }),
+				...h.beads([{ id: "fac-1", issue_type: "epic" }]),
 				...h.runningPanes(ownerRuns ? [projectManager, starter, owner] : [projectManager, starter]),
 			});
 

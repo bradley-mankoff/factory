@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { installedMac, logOf, makeMac, preparedMac, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, preparedMac, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
@@ -147,7 +147,7 @@ const boardOneTwoMac = (): Mac =>
 			writeFileSync(projectsFile(template), `${one}\n${two}\n`);
 			assert.equal(template.install().status, 0);
 		},
-		{ profile: squashProfile },
+		() => makeMac({ profile: squashProfile }),
 	);
 
 void test("install writes a launchd job that starts the board at login and registers every project with it", () => {
@@ -300,27 +300,21 @@ void test("with no project holding a Beads database the board starts in the home
 });
 
 void test("the board starts on the port the Mac's Profile names, and on 3917 when it names none", () => {
-	// This Mac's Profile was written before the key existed, so it names no port.
-	// The board's login job goes in only where the Profile names the login-jobs add-on (fac-amz.5).
-	const nameless = makeMac({ profile: shippedProfile(), profileExtra: "FACTORY_ADDONS=\"login-jobs\"\n" });
-	const named = makeMac({ profile: shippedProfile(), profileExtra: "BOARD_PORT=4400\nFACTORY_ADDONS=\"login-jobs\"\n" });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		// The rewrite drops the appended add-on line, so it is named again here.
-		writeFileSync(nameless.profile, `${shippedProfile().replace(/^BOARD_PORT=.*$/m, "")}FACTORY_ADDONS="login-jobs"\n`);
-
-		for (const mac of [nameless, named]) {
-			const result = mac.install();
+		for (const [line, port] of [["", "3917"], ["BOARD_PORT=4400", "4400"]]) {
+			writeFileSync(mac.profile, squashProfile.replace(/^BOARD_PORT=.*$/m, line));
+			const before = starts(mac).length;
+			const result = mac.step("board_job");
 			assert.equal(result.status, 0, result.stderr || result.stdout);
+
+			assert.deepEqual([...new Set(starts(mac).slice(before).map(portOf))], [port], `install starts the board on ${port}`);
+			// At each login the job reads the Profile as it is then.
+			assert.deepEqual([...new Set(runJobStarts(mac).map(portOf))], [port], "the job starts it there too");
 		}
-
-		assert.deepEqual([...new Set(starts(nameless).map(portOf))], ["3917"], "with no port in the Profile the board is on 3917");
-		assert.deepEqual([...new Set(starts(named).map(portOf))], ["4400"], "the board is on the Port the Profile names");
-
-		// At each login the job reads the Profile as it is then.
-		assert.deepEqual([...new Set(runJobStarts(named).map(portOf))], ["4400"], "the job starts the board on that port");
 	} finally {
-		for (const mac of [nameless, named]) {rmSync(dirname(mac.home), { recursive: true, force: true });}
+		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
 

@@ -17,7 +17,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { copyOf, putPython, putStandInBd } from "./fixtures/copy-template.ts";
+import { copyOf, putStandInBd } from "./fixtures/copy-template.ts";
 import { recordManager } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -216,7 +216,6 @@ const buildMac = (options: MacOptions): string => {
 	// its state in this Mac's own file, so a test reads back what factory ask, factory
 	// answer and factory land wrote through it.
 	putStandInBd(bin);
-	putPython(bin);
 
 	// An Epic Owner pane for this Epic, in the Epic's tab, where a test asks
 	// for one: the tab an Epic opened with an Owner holds both panes (fac-as77.81.6).

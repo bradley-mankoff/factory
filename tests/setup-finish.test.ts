@@ -72,7 +72,7 @@ const profile = (mac: Mac, key: string): string => profileValue(mac.home, mac.pr
 
 /** A Mac after the guided run's factory step, as setup leaves it before the person's choices:
  * a copy of the one template this file built with that step. */
-const setupMac = (): Mac => preparedMac("factory-step", (template) => {setupWithYes(template, "factory");}, { bare: true });
+const setupMac = (): Mac => preparedMac("factory-step", (template) => {setupWithYes(template, "factory");}, () => makeMac({ bare: true }));
 
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
 const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
@@ -100,39 +100,42 @@ const makeChainsConfigStandin = (mac: Mac, initial: ChainsConfigState): ChainsCo
 	const calls = join(mac.home, "pi-chains-config-calls.log");
 	writeFileSync(statePath, JSON.stringify(initial));
 
-	const body = [
-		`const fs = require("node:fs");`,
-		`const statePath = ${JSON.stringify(statePath)};`,
-		`const logPath = ${JSON.stringify(log)};`,
-		`const callsPath = ${JSON.stringify(calls)};`,
-		`fs.appendFileSync(callsPath, process.argv.slice(2).join(" ") + " PI_CHAINS_FILE=" + (process.env.PI_CHAINS_FILE || "") + "\\n");`,
-		`const choices = ${JSON.stringify(offeredModels)};`,
-		`const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];`,
-		`const state = JSON.parse(fs.readFileSync(statePath, "utf8"));`,
-		`const doc = (s) => {`,
-		`  const fields = [{ id: "roles", name: "Roles", kind: "entries", group: "Chains", entryFields: [{ id: "name", name: "Name", kind: "text" }], value: s.roles.map((name) => ({ name })) }];`,
-		`  for (const role of s.roles) {`,
-		`    fields.push({ id: "chain." + role, name: role, kind: "entries", group: "Chains", entryFields: [`,
-		`      { id: "model", name: "Model", kind: "choice", choices: choices.map((id) => ({ id, text: id })) },`,
-		`      { id: "thinking", name: "Thinking", kind: "choice", choices: levels.map((id) => ({ id, text: id })) },`,
-		`      { id: "seats", name: "Seats", kind: "choices", choices: [] },`,
-		`      { id: "fast", name: "Fast", kind: "toggle" }], value: s.chains[role] || [] });`,
-		`  }`,
-		`  return { schema: "bar-config/1", source: "pi-chains", title: "Chains", fields };`,
-		`};`,
-		`const command = process.argv.slice(2).find((a) => a === "get" || a === "set");`,
-		`if (command === "set") {`,
-		`  const input = fs.readFileSync(0, "utf8");`,
-		`  fs.appendFileSync(logPath, input + "\\n---\\n");`,
-		`  const values = JSON.parse(input).values || {};`,
-		`  if (Array.isArray(values.roles)) { state.roles = values.roles.map((r) => r.name); for (const role of state.roles) { if (!state.chains[role]) state.chains[role] = []; } }`,
-		`  for (const key of Object.keys(values)) { if (key.startsWith("chain.")) state.chains[key.slice(6)] = values[key]; }`,
-		`  fs.writeFileSync(statePath, JSON.stringify(state));`,
-		`}`,
-		`process.stdout.write(JSON.stringify(doc(state), null, 2) + "\\n");`,
-	].join("\n");
+	const body = `import json, os, sys
 
-	stub(program, body, "/usr/bin/env node");
+state_path = ${JSON.stringify(statePath)}
+with open(${JSON.stringify(calls)}, "a") as calls:
+    calls.write(" ".join(sys.argv[1:]) + " PI_CHAINS_FILE=" + os.environ.get("PI_CHAINS_FILE", "") + "\\n")
+state = json.load(open(state_path))
+roles, chains = state["roles"], state["chains"]
+if next((each for each in sys.argv[1:] if each in ("get", "set")), "") == "set":
+    given = sys.stdin.read()
+    with open(${JSON.stringify(log)}, "a") as log:
+        log.write(given + "\\n---\\n")
+    values = json.loads(given).get("values", {})
+    if isinstance(values.get("roles"), list):
+        roles = [role["name"] for role in values["roles"]]
+        for role in roles:
+            chains.setdefault(role, [])
+    chains.update({key[6:]: value for key, value in values.items() if key.startswith("chain.")})
+    with open(state_path, "w") as kept:
+        json.dump({"roles": roles, "chains": chains}, kept)
+
+
+def choices(names):
+    return [{"id": name, "text": name} for name in names]
+
+
+entry_fields = [
+    {"id": "model", "name": "Model", "kind": "choice", "choices": choices(${JSON.stringify(offeredModels)})},
+    {"id": "thinking", "name": "Thinking", "kind": "choice", "choices": choices(["off", "minimal", "low", "medium", "high", "xhigh", "max"])},
+    {"id": "seats", "name": "Seats", "kind": "choices", "choices": []},
+    {"id": "fast", "name": "Fast", "kind": "toggle"},
+]
+fields = [{"id": "roles", "name": "Roles", "kind": "entries", "group": "Chains", "entryFields": [{"id": "name", "name": "Name", "kind": "text"}], "value": [{"name": role} for role in roles]}]
+fields += [{"id": "chain." + role, "name": role, "kind": "entries", "group": "Chains", "entryFields": entry_fields, "value": chains.get(role, [])} for role in roles]
+print(json.dumps({"schema": "bar-config/1", "source": "pi-chains", "title": "Chains", "fields": fields}, indent=2, ensure_ascii=False))`;
+
+	stub(program, body, "/usr/bin/env -S python3 -E -S");
 
 	// The installed model catalog refresh, where install puts it on a Mac whose Factory is
 	// installed: the stand-in only records that the walk ran it after writing the Chains file.

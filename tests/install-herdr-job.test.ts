@@ -97,7 +97,7 @@ void test("the herdr login job runs the default server, naming no session", () =
 });
 
 void test("the herdr login job carries a PATH in which herdr-sidebar finds glow", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
 		// The Human has glow from Homebrew, and the person's own bin folder may hold one too,
@@ -105,9 +105,6 @@ void test("the herdr login job carries a PATH in which herdr-sidebar finds glow"
 		// folder is the only one to be found, and the plist still has to name Homebrew's.
 		const glow = join(mac.home, ".local", "bin", "glow");
 		stub(glow, "exit 0");
-
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const job = jobAt(mac);
 		assert.equal(job.Label, "factory.herdr");
@@ -177,7 +174,7 @@ void test("with no herdr on PATH install leaves the herdr login job alone", () =
 	writeFileSync(jobPath(mac), already);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("herdr_job");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(readFileSync(jobPath(mac), "utf8"), already, "the job file is byte for byte as it was");
@@ -228,7 +225,7 @@ void test("installing over an older herdr job while it is loaded writes the new 
 	writeFileSync(jobPath(mac), olderHerdrPlist);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("herdr_job");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(jobAt(mac).ProcessType, "Interactive", "the job file on disk is the new one");
@@ -271,7 +268,7 @@ void test("another login job whose text changed is still reloaded", () => {
 	writeFileSync(gmPath, olderGmPlist);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("gm_job");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.notEqual(readFileSync(gmPath, "utf8"), olderGmPlist, "the gm job file was rewritten");

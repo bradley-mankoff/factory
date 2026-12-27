@@ -407,7 +407,7 @@ checkout_left_alone() {
 # fac-as77.75). The worktree is found among `git worktree list`'s, not assumed to
 # be the main checkout: an Epic Manager's worktree stands on its Epic branch while
 # the main checkout stands elsewhere, and git checks a branch out in one worktree
-# only, so at most one worktree can stand on the landed branch. When no worktree
+# only, so at most one worktree whose folder is there can stand on the landed branch. When no worktree
 # stands on it, the main checkout is named in the sentence, as it was when it was
 # the only checkout this update looked at. Otherwise the worktree that stands on
 # the branch is left alone and one plain sentence says why it was not updated; a
@@ -422,13 +422,13 @@ checkout_left_alone() {
 # a landing that updated only another worktree runs no AFTER_LAND.
 update_landed_worktree() {
 	main_checkout=$(dirname "$common")
-	# Git goes on listing a worktree whose folder is gone, marked prunable, until it is pruned.
 	landed_worktree=$(git worktree list --porcelain 2>/dev/null |
-		awk -v on="branch refs/heads/$base" '
-			/^worktree / {path = substr($0, 10); stands = 0}
-			$0 == on {stands = 1}
-			/^prunable/ {stands = 0}
-			$0 == "" && stands {print path; exit}')
+		awk -v on="branch refs/heads/$base" '/^worktree / {path = substr($0, 10)} $0 == on {print path}' |
+		# Git goes on listing a worktree whose folder is gone until it is pruned, and a locked one is never
+		# pruned. The branch may stand in a new worktree since, listed after the one that is gone.
+		while IFS= read -r path; do
+			if [ -e "$path/.git" ]; then printf '%s\n' "$path"; break; fi
+		done)
 	if [ -z "$landed_worktree" ]; then
 		main_checkout_branch=$(git -C "$main_checkout" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 		if [ -z "$main_checkout_branch" ] || [ "$main_checkout_branch" = HEAD ]; then

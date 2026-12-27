@@ -5,11 +5,12 @@
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after } from "node:test";
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLOutputValue } from 'node:sqlite';
+import { putProgram, putStandInBd } from "./copy-template.ts";
 import { scratchDir } from "./scratch.ts";
 
 export const root = join(import.meta.dirname, "..", "..");
@@ -98,24 +99,38 @@ export function promised<Promised>(text: string): Promised {
 /** What a Manager's launcher and the Manager itself would have recorded. */
 export type Recorded = { role: string; folder: string; epic?: string; branch?: string; pane?: string; state?: string; session?: string };
 
-/** Starts a process that stands for a Manager, and records it in a home's Factory as its launcher does. */
-export const recordManager = (home: string, label: string, options: Recorded): ChildProcess => {
-	const stands = spawn("sleep", ["600"], { stdio: "ignore" });
-	after(() => {stands.kill("SIGKILL");});
-	const pid = String(stands.pid);
+/** The Factory's own recorder, called once for each record of a list: the herdr pane, then the fields. */
+const recorder = `import json, os, sys
+sys.path.insert(0, ${JSON.stringify(join(root, "bin"))})
+from factory_core.record import main
+for pane, *fields in json.loads(sys.argv[1]):
+    os.environ["HERDR_PANE_ID"] = pane
+    main(fields)`;
 
-	const write = (...fields: Array<string>): void => {
-		const wrote = spawnSync(join(root, "bin", "record"), fields, { env: { ...process.env, HOME: home, HERDR_PANE_ID: options.pane ?? `pane-${label}` }, encoding: "utf8" });
+/** Starts a process for each Manager named that stands for it, and records them all in a home's Factory as their launchers do. */
+export const recordManagers = (home: string, managers: Array<Recorded & { label: string }>): Array<ChildProcess> => {
+	const records: Array<Array<string>> = [];
 
-		if (wrote.status !== 0) {throw new Error(wrote.stderr);}
-	};
+	const started = managers.map(({ label, role, epic, branch, folder, pane = `pane-${label}`, state, session }) => {
+		const stands = spawn("sleep", ["600"], { stdio: "ignore" });
+		after(() => {stands.kill("SIGKILL");});
+		const pid = String(stands.pid);
+		records.push([pane, "manager-started", label, role, epic ?? "", branch ?? "", folder, pid]);
 
-	write("manager-started", label, options.role, options.epic ?? "", options.branch ?? "", options.folder, pid);
+		if (state !== undefined) {records.push([pane, "manager-state", pid, state, "a-session", session ?? ""]);}
 
-	if (options.state !== undefined) {write("manager-state", pid, options.state, "a-session", options.session ?? "");}
+		return stands;
+	});
 
-	return stands;
+	const wrote = spawnSync("python3", ["-E", "-S", "-c", recorder, JSON.stringify(records)], { env: { ...process.env, HOME: home }, encoding: "utf8" });
+
+	if (wrote.status !== 0) {throw new Error(wrote.stderr);}
+
+	return started;
 };
+
+/** Starts a process that stands for a Manager, and records it in a home's Factory as its launcher does. */
+export const recordManager = (home: string, label: string, options: Recorded): ChildProcess => recordManagers(home, [{ label, ...options }])[0];
 
 const herdr = `#!/bin/sh
 echo "$*" >> "$STAND_INS/herdr.log"
@@ -148,12 +163,9 @@ export const factoryHome = (): Home => {
 
 	for (const folder of [bin, factory, standIns, config]) {mkdirSync(folder, { recursive: true });}
 
-	// Not compiled as putStandInBd does it: a home's few calls to bd do not win back what compiling costs.
-	copyFileSync(join(import.meta.dirname, "stand-in-bd.py"), join(bin, "bd"));
-	copyFileSync(join(import.meta.dirname, "stand-in-archon.py"), join(bin, "archon"));
-	writeFileSync(join(bin, "herdr"), herdr);
-
-	for (const name of ["bd", "archon", "herdr"]) {chmodSync(join(bin, name), 0o755);}
+	putStandInBd(bin);
+	putProgram(join(bin, "archon"), readFileSync(join(import.meta.dirname, "stand-in-archon.py"), "utf8"));
+	putProgram(join(bin, "herdr"), herdr);
 
 	writeFileSync(join(config, "projects"), "");
 	writeFileSync(join(config, "profile"), "");
@@ -233,7 +245,7 @@ export const factoryHome = (): Home => {
 		git,
 		panesRun: () => {
 			writeFileSync(join(standIns, "panes-run"), "");
-			writeFileSync(join(bin, "pi"), `#!/usr/bin/env python3
+			putProgram(join(bin, "pi"), `#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 label = os.environ["FACTORY_PM_AGENT"]
 session = os.path.join(os.environ["STAND_INS"], label + ".jsonl")
@@ -248,7 +260,6 @@ with open(notices + ".status", "w") as handle:
     handle.write(f"{waiting}\\n")
 time.sleep(60)
 `);
-			chmodSync(join(bin, "pi"), 0o755);
 		},
 		started: (label) => {
 			return promised<{ args: Array<string>; env: Record<string, string>; folder: string }>(readFileSync(join(standIns, `pi-${label}.json`), "utf8"));

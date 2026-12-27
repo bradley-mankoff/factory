@@ -35,7 +35,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { copyOf, putPython, putStandInBd } from "./fixtures/copy-template.ts";
+import { copyOf, putStandInBd } from "./fixtures/copy-template.ts";
 import { promised } from "./fixtures/factory-home.ts";
 import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -219,7 +219,6 @@ const buildRun = (labelledBranch: string, noOrigin: boolean): string => {
 
 	// Beads, at the edge: the one stand-in the tests share, its state in this ground's own file.
 	putStandInBd(stubBin);
-	putPython(stubBin);
 	// herdr, at the edge: a real `factory land` closes the Epic's whole tab through
 	// it, and a pane list naming no pane is the whole of its part here.
 	writeFileSync(join(stubBin, "herdr"), "#!/bin/sh\nif [ \"$1 $2\" = \"pane list\" ]; then printf '{\"result\":{\"panes\":[]}}\\n'; fi\nexit 0\n", { mode: 0o755 });

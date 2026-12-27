@@ -7,19 +7,21 @@
  * gives a Mac before the Factory's core is on it, which setup must bring up.
  *
  * `installedMac` and `preparedMac` give a Mac with the Factory already installed, copied
- * from a template home installed once (fac-as77.158.1): running the whole of install.sh
- * for every test that only needs an installed Factory cost more than every other test
- * together, and one install costs 2 to 2.5 seconds of processor time. Under scripts/check
+ * from a template home installed once (fac-as77.158.1): one install costs more than a second of
+ * processor time, a copy a tenth of one. So tests that each read something else of one install share
+ * it through `once`, and a test about one step of install.sh runs that step alone, with `step`. Under scripts/check
  * every test file of the check shares an `installedMac` template; a `preparedMac` template,
  * and any template of a test file run by itself, belongs to that one file.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { putStandInBd } from "./copy-template.ts";
-import { cleanStart, scratchDir, trackScratch } from "./scratch.ts";
+import { cloneFolder, linkPrograms, nameCopy, namingItself, putProgram, putStandInBd, sharePrograms } from "./copy-template.ts";
+import type { Naming } from "./copy-template.ts";
+import { once } from "./once.ts";
+import { cleanStart, scratchDir } from "./scratch.ts";
 
 export const repoRoot = join(import.meta.dirname, "..", "..");
 
@@ -64,11 +66,7 @@ export const squashProfile =
 
 /** A stand-in at one edge of the system: a command that writes down how it was called.
  * `interpreter` is what runs it, `/bin/sh` unless the stand-in needs another. */
-export const stub = (path: string, body: string, interpreter = "/bin/sh") => {
-	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, `#!${interpreter}\n${body}\n`);
-	chmodSync(path, 0o755);
-};
+export const stub = (path: string, body: string, interpreter = "/bin/sh") => putProgram(path, `#!${interpreter}\n${body}\n`);
 
 export type Mac = {
 	home: string;
@@ -106,7 +104,9 @@ export type Mac = {
 		codesign: string;
 		tailscale: string;
 	};
-	install: (argsOrInput?: Array<string> | string) => { status: number | null; stdout: string; stderr: string };
+	install: (args?: Array<string>, input?: string) => { status: number | null; stdout: string; stderr: string };
+	/** Runs steps of install.sh alone, by its functions' names: a shell that sources the file and has read the Profile runs `commands`. */
+	step: (commands: string) => { status: number | null; stdout: string; stderr: string };
 };
 
 /** Every key a Profile may set, so a test never inherits the live Factory through its own shell.
@@ -158,88 +158,81 @@ export const profileValue = (home: string, path: string, key: string): string =>
 	});
 };
 
-/**
- * One temporary Mac: a HOME with the files this Mac already has, and stand-ins on PATH for
- * the commands install calls outside the Factory. With a Profile already in place, install
- * must follow it; with none, install ships the example. `archonVersion` is the Archon the
- * Mac starts with: the pinned release by default, and an earlier one for a test that
- * watches install move it. `bare` is a Mac before the Factory's core
- * is on it: no Archon, no Factory pi, none of the four core commands on PATH, and
- * `personalPiVersion` the version of the `pi` the person already runs. `blank` is a Mac
- * before the one-command installer runs, as the Bead's blank variant names it: Homebrew
- * is present, but Beads, the GitHub tool, herdr and the JavaScript runtime with npm are
- * all missing, so the installer must bring each of them. `noBrew` is a Mac with no
- * Homebrew at all, which the installer refuses. `brew` installs into
- * `~/.homebrew/bin`, which that Mac's PATH holds. `ghSignedIn` starts a Mac whose GitHub
- * command line tool is already signed in, as one that connected on an earlier run.
- */
 /** pi, as the tests' stand-in: it logs its agent folder and arguments, reports the version
- * it was made with, and records an install in the agent folder's settings.json. */
-const piStub = (version: string): string => `const fs = require("node:fs");
-const path = require("node:path");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.PI_LOG, (process.env.PI_CODING_AGENT_DIR ?? "") + "\\t" + args.join(" ") + "\\n");
-// When a test sets PI_CAPTURE_STDIN, the stand-in also copies what it got as standard
-// input beside its call log, so the test reads whether pi started interactive on the
-// terminal rather than on the pipe the command arrived through (fac-y6zb.3). Other tests
-// leave it unset, so their pi calls never touch standard input and cannot hang on it.
-if (process.env.PI_CAPTURE_STDIN && args.some((a) => a.includes("SETUP.md"))) {
-  try {
-    const data = fs.readFileSync(0, "utf8");
-    fs.appendFileSync(process.env.PI_LOG + ".stdin", "--- " + args.join(" ") + " <<<" + JSON.stringify(data.slice(0, 500)) + ">>>\\n");
-  } catch {}
-}
-if (args[0] === "--version") process.stdout.write("${version}\\n");
-// pi install records the source in the agent folder's settings.json, as pi does, so a test
-// reads the list a session there loads and not only the call install made.
-if (args[0] === "install") {
-	const dir = process.env.PI_CODING_AGENT_DIR;
-	const file = path.join(dir, "settings.json");
-	const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-	const packages = settings.packages ?? [];
-	if (!packages.includes(args[1])) packages.push(args[1]);
-	settings.packages = packages;
-	fs.mkdirSync(dir, { recursive: true });
-	fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\\n");
-	// As pi does, the install also puts the package where pi puts it: a git package under
-	// git/<host>/<owner>/<repo>, an npm package under npm/node_modules/<name>. A test that
-	// installs twice reads that copy to tell a second install asking again from none.
-	const source = args[1];
-	if (source.startsWith("git:github.com/")) {
-		const gitDir = path.join(dir, "git", ...source.slice(4).split("@")[0].split("/"));
-		fs.mkdirSync(gitDir, { recursive: true });
-		// As real pi does through npm, the bridge's dependencies include the Agent SDK
-		// and, unless optional dependencies are skipped on the npm command line, the
-		// SDK's platform package carrying the bundled Claude Code for this Mac's
-		// platform. Real pi runs a git package's dependencies as <npmCommand> install
-		// --omit=dev --legacy-peer-deps --no-audit --no-fund, where npmCommand is the
-		// folder settings' npmCommand or plain npm: an --omit on that command line
-		// replaces the npm_config_omit the pi process inherited, and repeated --omit
-		// flags add up beside it. A download also leaves a line in the folder's
-		// bundled-downloads.log in the folder root, outside the platform
-		// package, so a test can tell never-downloaded from downloaded-then-removed.
-		if (source.includes("pi-claude-bridge")) {
-			const sdkRoot = path.join(gitDir, "node_modules", "@anthropic-ai");
-			fs.mkdirSync(path.join(sdkRoot, "claude-agent-sdk"), { recursive: true });
-			fs.writeFileSync(path.join(sdkRoot, "claude-agent-sdk", "package.json"), '{"name": "@anthropic-ai/claude-agent-sdk"}\\n');
-			const npmCommand = Array.isArray(settings.npmCommand) ? settings.npmCommand : ["npm"];
-			const commandLine = [...npmCommand, "install", "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund"];
-			const cliOmit = commandLine.flatMap((arg, i) => arg.startsWith("--omit=") ? [arg.slice(7)] : arg === "--omit" && commandLine[i + 1] ? [commandLine[i + 1]] : []);
-			const omit = cliOmit.length > 0 ? cliOmit : (process.env.npm_config_omit || process.env.NPM_CONFIG_OMIT || "").split(",").map((part) => part.trim());
-			if (!omit.includes("optional")) {
-				const platformName = "claude-agent-sdk-" + process.platform + "-" + process.arch;
-				const platformDir = path.join(sdkRoot, platformName);
-				fs.mkdirSync(platformDir, { recursive: true });
-				fs.writeFileSync(path.join(platformDir, "claude"), "the bundled Claude Code\\n");
-				fs.appendFileSync(path.join(dir, "bundled-downloads.log"), platformName + "\\n");
-			}
-		}
-	} else if (source.startsWith("npm:")) {
-		const spec = source.slice(4);
-		const at = spec.indexOf("@", 1);
-		fs.mkdirSync(path.join(dir, "npm", "node_modules", at >= 0 ? spec.slice(0, at) : spec), { recursive: true });
-	}
-}`;
+ * it was made with, and records an install in the agent folder's settings.json.
+ *
+ * One file that a shell and node both read. Install calls pi some twelve times, and a node takes
+ * 65 ms of processor time to start, so the shell does the work; commands/pi names a node to run the
+ * file with, as it does for the real pi, and `node` then hands over to the shell. */
+const piStub = (version: string): string => String.raw`':' /*
+printf '%s\t%s\n' "$PI_CODING_AGENT_DIR" "$*" >> "$PI_LOG"
+# When a test sets PI_CAPTURE_STDIN, the stand-in also copies what it got as standard
+# input beside its call log, so the test reads whether pi started interactive on the
+# terminal rather than on the pipe the command arrived through (fac-y6zb.3). Other tests
+# leave it unset, so their pi calls never touch standard input and cannot hang on it.
+case "$PI_CAPTURE_STDIN $*" in
+" "*) ;;
+*SETUP.md*) printf -- '--- %s <<<"%s">>>\n' "$*" "$(head -c 500)" >> "$PI_LOG.stdin" ;;
+esac
+case "$1" in
+--version) echo ${version} ;;
+install) exec python3 -E -S - "$PI_CODING_AGENT_DIR" "$2" <<'PYTHON' ;;
+import json, os, sys
+
+folder, source = sys.argv[1:]
+file = os.path.join(folder, "settings.json")
+settings = json.load(open(file)) if os.path.exists(file) else {}
+# pi records the source in the agent folder's settings.json, so a test reads the list a
+# session there loads and not only the call install made.
+packages = settings.setdefault("packages", [])
+if source not in packages:
+    packages.append(source)
+os.makedirs(folder, exist_ok=True)
+with open(file, "w") as out:
+    out.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+
+
+def put(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a" if path.endswith(".log") else "w") as out:
+        out.write(text + "\n")
+
+
+# As pi does, the install also puts the package where pi puts it: a git package under
+# git/<host>/<owner>/<repo>, an npm package under npm/node_modules/<name>. A test that
+# installs twice reads that copy to tell a second install asking again from none.
+if source.startswith("git:github.com/"):
+    package = os.path.join(folder, "git", *source[4:].split("@")[0].split("/"))
+    os.makedirs(package, exist_ok=True)
+    # As real pi does through npm, the bridge's dependencies include the Agent SDK
+    # and, unless optional dependencies are skipped on the npm command line, the
+    # SDK's platform package carrying the bundled Claude Code for this Mac's
+    # platform. Real pi runs a git package's dependencies as <npmCommand> install
+    # --omit=dev --legacy-peer-deps --no-audit --no-fund, where npmCommand is the
+    # folder settings' npmCommand or plain npm: the --omit=dev on that command line
+    # replaces the npm_config_omit the pi process inherited, so only an --omit in npmCommand
+    # itself, beside it, skips the optional ones. A download also leaves a line in the folder's
+    # bundled-downloads.log in the folder root, outside the platform
+    # package, so a test can tell never-downloaded from downloaded-then-removed.
+    if "pi-claude-bridge" in source:
+        sdk = os.path.join(package, "node_modules", "@anthropic-ai")
+        put(os.path.join(sdk, "claude-agent-sdk", "package.json"), '{"name": "@anthropic-ai/claude-agent-sdk"}')
+        command = settings.get("npmCommand") or ["npm"]
+        omits = [each[7:] for each in command if each.startswith("--omit=")]
+        omits += [after for each, after in zip(command, command[1:]) if each == "--omit"]
+        if "optional" not in omits:
+            machine = {"x86_64": "x64"}.get(os.uname().machine, os.uname().machine)
+            platform = f"claude-agent-sdk-{sys.platform}-{machine}"
+            put(os.path.join(sdk, platform, "claude"), "the bundled Claude Code")
+            put(os.path.join(folder, "bundled-downloads.log"), platform)
+elif source.startswith("npm:"):
+    name = source[4:]
+    os.makedirs(os.path.join(folder, "npm", "node_modules", name[:name.index("@", 1)] if "@" in name[1:] else name), exist_ok=True)
+PYTHON
+esac
+exit
+*/
+process.exit(require("node:child_process").spawnSync("/bin/sh", [__filename, ...process.argv.slice(2)], { stdio: "inherit" }).status);`;
 
 /** The starting state `makeMac` builds, one field per fact about the Mac before install. */
 export type MakeMacOptions = {
@@ -341,19 +334,69 @@ const logsIn = (dir: string): Mac["logs"] => ({
 const macIn = (dir: string, env: NodeJS.ProcessEnv): Mac => {
 	const home = join(dir, "home");
 
-	const install = (argsOrInput: Array<string> | string = []) => {
-		const args = Array.isArray(argsOrInput) ? argsOrInput : [];
+	const install = (args: Array<string> = [], input?: string) =>
+		spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env, input });
 
-		if (Array.isArray(argsOrInput)) {
-			return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env });
-		}
+	const step = (commands: string) =>
+		spawnSync("/bin/sh", ["-c", `. "$0"\nship_profile\nread_profile\n${commands}`, join(repoRoot, "scripts", "install.sh")], { cwd: home, encoding: "utf8", env });
 
-		return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env, input: argsOrInput });
-	};
-
-	return { home, profile: join(home, ".config", "factory", "profile"), env, logs: logsIn(dir), install };
+	return { home, profile: join(home, ".config", "factory", "profile"), env, logs: logsIn(dir), install, step };
 };
 
+/**
+ * A folder of links to this Mac's own commands on `path`, all but those named. It holds some three
+ * thousand links, so it is made once and read by every Mac that needs it, in the folder the check's test
+ * files share, because a template made in one of them is copied in another.
+ */
+const commandsWithout = (absent: Array<string>, path: string): string => {
+	const folder = join(tmpdir(), `factory-commands-${createHash("sha256").update(JSON.stringify([absent, path])).digest("hex").slice(0, 16)}`);
+
+	if (existsSync(folder)) {return folder;}
+
+	const made = scratchDir("factory-commands-");
+	const linked = new Set(absent);
+
+	for (const from of path.split(":")) {
+		let names: Array<string>;
+
+		try {
+			names = readdirSync(from);
+		} catch {
+			continue;
+		}
+
+		for (const name of names) {
+			if (linked.has(name)) {continue;}
+
+			linked.add(name);
+			symlinkSync(join(from, name), join(made, name));
+		}
+	}
+
+	try {
+		renameSync(made, folder);
+	} catch {
+		// Another test file made it meanwhile.
+	}
+
+	return folder;
+};
+
+/**
+ * One temporary Mac: a HOME with the files this Mac already has, and stand-ins on PATH for
+ * the commands install calls outside the Factory. With a Profile already in place, install
+ * must follow it; with none, install ships the example. `archonVersion` is the Archon the
+ * Mac starts with: the pinned release by default, and an earlier one for a test that
+ * watches install move it. `bare` is a Mac before the Factory's core
+ * is on it: no Archon, no Factory pi, none of the four core commands on PATH, and
+ * `personalPiVersion` the version of the `pi` the person already runs. `blank` is a Mac
+ * before the one-command installer runs, as the Bead's blank variant names it: Homebrew
+ * is present, but Beads, the GitHub tool, herdr and the JavaScript runtime with npm are
+ * all missing, so the installer must bring each of them. `noBrew` is a Mac with no
+ * Homebrew at all, which the installer refuses. `brew` installs into
+ * `~/.homebrew/bin`, which that Mac's PATH holds. `ghSignedIn` starts a Mac whose GitHub
+ * command line tool is already signed in, as one that connected on an earlier run.
+ */
 export const makeMac = (options: MakeMacOptions = {}): Mac => {
 	const dir = scratchDir("factory-install-");
 	const home = join(dir, "home");
@@ -685,9 +728,9 @@ esac`,
 	// in the Factory's own folder when a Mac has none. On a blank Mac the stubs run on the
 	// test runner's own node binary, because a blank Mac has no node on PATH (fac-y6zb.2).
 	const nodeRunner = options.blank === true ? process.execPath : "/usr/bin/env node";
-	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("build_pi_version")), nodeRunner);
+	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("build_pi_version")));
 	const piStandin = join(dir, "pi-factory");
-	stub(piStandin, piStub(pinnedValue("manager_pi_version")), nodeRunner);
+	stub(piStandin, piStub(pinnedValue("manager_pi_version")));
 
 	if (!withoutCore) {
 		const piRoot = join(home, ".local", "share", "factory", "pi");
@@ -876,22 +919,25 @@ esac`,
 		join(bin, "launchctl"),
 		`printf '%s\\n' "$*" >> "$LAUNCHCTL_LOG"
 loaded=$HOME/.launchctl-loaded
-touch "$loaded"
+is_loaded() {
+	[ -e "$loaded" ] || return 1
+	while read -r each; do [ "$each" != "$1" ] || return 0; done < "$loaded"
+	return 1
+}
 case "$1" in
 print)
-	label=$(printf '%s' "$2" | sed 's|.*/||')
-	grep -qxF "$label" "$loaded"
+	is_loaded "\${2##*/}"
 	exit
 	;;
 bootstrap)
-	label=$(basename "$3" .plist)
-	grep -qxF "$label" "$loaded" && exit 0
-	printf '%s\\n' "$label" >> "$loaded"
+	label=\${3##*/}
+	label=\${label%.plist}
+	is_loaded "$label" || printf '%s\\n' "$label" >> "$loaded"
 	exit
 	;;
 bootout)
-	label=$(printf '%s' "$2" | sed 's|.*/||')
-	grep -vxF "$label" "$loaded" > "$loaded.new" || true
+	is_loaded "\${2##*/}" || exit 0
+	grep -vxF "\${2##*/}" "$loaded" > "$loaded.new" || true
 	mv "$loaded.new" "$loaded"
 	;;
 esac
@@ -952,36 +998,12 @@ exit 0`;
 	const hideBrew = withoutCore || options.noBrew === true;
 
 	if (hideBrew) {
-		const real = join(dir, "real-bin");
-		mkdirSync(real, { recursive: true });
 		// claude is absent too: a Mac built from this Mac's own commands does not inherit
 		// this Mac's own Claude Code, so a test that wants one there asks for it with
 		// claudeOnPath or claudeInLocalBin.
-		const absent = new Set(["brew", "claude", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
+		const absent = ["brew", "claude", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])];
 
-		for (const folder of inheritedPath.split(":")) {
-			if (!folder) {continue;}
-
-			let names: Array<string>;
-
-			try {
-				names = readdirSync(folder);
-			} catch {
-				continue;
-			}
-
-			for (const name of names) {
-				if (absent.has(name) || existsSync(join(real, name))) {continue;}
-
-				try {
-					symlinkSync(join(folder, name), join(real, name));
-				} catch {
-					// A folder that vanished or a name another folder already linked.
-				}
-			}
-		}
-
-		searchPath = `${bin}:${homebrewBin}:${real}`;
+		searchPath = `${bin}:${homebrewBin}:${commandsWithout(absent, inheritedPath)}`;
 	}
 
 	// The shell a test runs in may itself run inside a Project Manager's pane or a Run,
@@ -1064,99 +1086,32 @@ exit 0`;
 	return macIn(dir, env);
 };
 
-/** A Mac no test is handed: the folder it stands in and the environment its commands run
- * with. Tests get copies of it. */
-type Template = { dir: string; env: NodeJS.ProcessEnv };
+/** A Mac no test is handed: the folder it stands in, the environment its commands run with, and the
+ * files and links in it that name the folder, as paths inside it, and the programs its copies share. Tests get copies of it. */
+type Template = { dir: string; env: Record<string, string>; naming: Naming; programs: Array<string> };
 
 /** The templates this test file's process has built or read, by the key that names each. */
 const templates = new Map<string, Template>();
 
-/**
- * Point a fresh copy of a template at its own folder: an installed home holds its own
- * path in some files (the launchd jobs, the pi folders' trust lists, the Archon and
- * pi stand-ins), and in symlinks (the command links, the extension links), so a copy
- * that still named the template would write into the template or run another Mac's
- * commands. Every file and link naming the template's folder is rewritten to name the
- * copy's, the cached Python bytecode is dropped rather than rewritten (it names the
- * template's source folders, and Python rebuilds it where the copy stands), and the
- * stand-ins' attempt counters are dropped: they count attempts a coming install must
- * make afresh, where the logs beside them stay, holding the calls the template's
- * install made as the copy's own history. The installed release tree is not read: it
- * is a copy of this repo's files, made before the template's folder existed, so no
- * file in it names that folder; its links are still retargeted.
- */
-const retargetCopy = (dir: string, templateDir: string): void => {
-	const needle = Buffer.from(templateDir);
-	const replacement = Buffer.from(dir);
-
-	const releaseDir = join(dir, "home", ".local", "share", "factory", "release");
-
-	const walk = (folder: string, skipReads: boolean): void => {
-		for (const name of readdirSync(folder)) {
-			const path = join(folder, name);
-			const stat = lstatSync(path);
-
-			if (stat.isSymbolicLink()) {
-				const target = readlinkSync(path);
-
-				if (target === templateDir || target.startsWith(`${templateDir}/`)) {
-					rmSync(path, { force: true });
-					symlinkSync(dir + target.slice(templateDir.length), path);
-				}
-			} else if (stat.isDirectory()) {
-				if (name === "__pycache__") {
-					rmSync(path, { recursive: true, force: true });
-					continue;
-				}
-
-				walk(path, skipReads || path === releaseDir);
-			} else if (!skipReads && stat.isFile() && stat.size <= 16 * 1024 * 1024) {
-				const bytes = readFileSync(path);
-
-				if (!bytes.includes(needle)) {continue;}
-
-				const parts: Array<Buffer> = [];
-				let last = 0;
-				let at = bytes.indexOf(needle);
-
-				while (at >= 0) {
-					parts.push(bytes.subarray(last, at), replacement);
-					last = at + needle.length;
-					at = bytes.indexOf(needle, last);
-				}
-
-				parts.push(bytes.subarray(last));
-				writeFileSync(path, Buffer.concat(parts));
-			}
-		}
-	};
-
-	walk(dir, false);
-};
-
-/** Copy a template to `dir`, which does not exist yet, answering to its own paths there. */
+/** Copy a template to `dir`, which does not exist yet, answering to its own paths there: a copy that
+ * still named the template would write into it or run another Mac's commands. The stand-ins' logs come
+ * along, holding the calls the template's install made as the copy's own history. */
 const copyTemplate = (template: Template, dir: string): Template => {
-	// `cp -c` clones on this disk (APFS copy-on-write), so a copy costs no data copied;
-	// a disk that cannot clone gets the plain copy.
-	try {
-		execFileSync("cp", ["-c", "-R", "-P", template.dir, dir], { stdio: "pipe" });
-	} catch {
-		rmSync(dir, { recursive: true, force: true });
-		execFileSync("cp", ["-R", "-P", template.dir, dir], { stdio: "pipe" });
-	}
+	// The files keep their times, by which Python knows that the modules the template compiled still
+	// fit their source.
+	cloneFolder(template.dir, dir);
 
-	retargetCopy(dir, template.dir);
+	nameCopy(template.dir, dir, template.naming);
+	linkPrograms(template.dir, dir, template.programs);
 
-	const env: NodeJS.ProcessEnv = {};
-
-	for (const [name, value] of Object.entries(template.env)) {env[name] = value?.replaceAll(template.dir, dir);}
+	const env = Object.fromEntries(Object.entries(template.env).map(([name, value]) => [name, value.replaceAll(template.dir, dir)]));
 
 	// These count the attempts a coming install must make afresh.
 	for (const counter of [env.PROVIDER_ADD_COUNT, env.ARCHON_DOWNLOAD_COUNT]) {
 		if (counter) {rmSync(counter, { force: true });}
 	}
 
-	return { dir, env };
+	return { dir, env, naming: template.naming, programs: template.programs };
 };
 
 /**
@@ -1178,20 +1133,14 @@ const sleepSync = (ms: number): void => {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
-/** A guard that checks a text value before the caller reads it as one. */
-function isString(value: unknown): value is string {
-	return typeof value === "string";
-}
-
-/** A guard that checks a parsed environment, whose values are all strings. */
-function isEnvironment(value: unknown): value is Record<string, string> {
-	return typeof value === "object" && value !== null && !Array.isArray(value) && Object.values(value).every(isString);
-}
+/** Whether a parsed value is the template a test file published at `dir`. */
+const isTemplateAt = (dir: string, value: unknown): value is Template =>
+	typeof value === "object" && value !== null && "dir" in value && value.dir === dir && "env" in value && "naming" in value;
 
 /**
  * The template `key` names in the check's shared folder `root`: the one a test file in
  * this check published, or `build`'s, published here under a claim folder one process at
- * a time holds. The template's environment is written beside its folder last and in one
+ * a time holds. What a copy needs to know of it is written beside its folder last and in one
  * step, so where that file stands the template is finished. A claim standing untouched
  * past two minutes (longer than any install here) is taken over, as its builder is gone.
  * The check removes its scratch when it ends, so templates never outlive the tree they
@@ -1199,20 +1148,20 @@ function isEnvironment(value: unknown): value is Record<string, string> {
  */
 const sharedTemplate = (root: string, key: string, build: () => Template): Template => {
 	const dir = join(root, `factory-installed-template-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`);
-	const envFile = `${dir}.env.json`;
+	const record = `${dir}.json`;
 	const claim = `${dir}.claim`;
 	const deadline = Date.now() + 180_000;
 
 	const read = (): Template => {
-		const env: unknown = JSON.parse(readFileSync(envFile, "utf8"));
+		const template: unknown = JSON.parse(readFileSync(record, "utf8"));
 
-		if (!isEnvironment(env)) {throw new Error(`${envFile} holds no readable environment`);}
+		if (!isTemplateAt(dir, template)) {throw new Error(`${record} holds no readable template`);}
 
-		return { dir, env };
+		return template;
 	};
 
 	while (true) {
-		if (existsSync(envFile)) {return read();}
+		if (existsSync(record)) {return read();}
 
 		try {
 			mkdirSync(claim);
@@ -1233,7 +1182,7 @@ const sharedTemplate = (root: string, key: string, build: () => Template): Templ
 		}
 
 		try {
-			if (existsSync(envFile)) {return read();}
+			if (existsSync(record)) {return read();}
 
 			const built = build();
 
@@ -1241,8 +1190,8 @@ const sharedTemplate = (root: string, key: string, build: () => Template): Templ
 			rmSync(dir, { recursive: true, force: true });
 			const published = copyTemplate(built, dir);
 
-			writeFileSync(`${envFile}.part`, JSON.stringify(published.env));
-			renameSync(`${envFile}.part`, envFile);
+			writeFileSync(`${record}.part`, JSON.stringify(published));
+			renameSync(`${record}.part`, record);
 
 			return published;
 		} finally {
@@ -1251,13 +1200,26 @@ const sharedTemplate = (root: string, key: string, build: () => Template): Templ
 	}
 };
 
-/** A template made by running `build` on a new Mac. */
-const buildTemplate = (build: (mac: Mac) => void, options: MakeMacOptions): Template => {
-	const mac = makeMac(options);
+/** A template made by running `build` on the Mac `start` gives. */
+const buildTemplate = (build: (mac: Mac) => void, start: () => Mac): Template => {
+	const mac = start();
 
 	build(mac);
+	const dir = dirname(mac.home);
+	// Compiled once here, or every copy would compile what its first command loads.
+	spawnSync("python3", ["-m", "compileall", "-q", join(mac.home, ".local", "share", "factory", "bin", "factory_core")]);
 
-	return { dir: dirname(mac.home), env: mac.env };
+	// The release tree is a copy of this repo's files, made before the folder existed, so no file in it names it.
+	const { files, links, others } = namingItself(dir, [join("home", ".local", "share", "factory", "release")]);
+
+	const env = Object.fromEntries(Object.entries(mac.env).flatMap(([name, value]) => value === undefined ? [] : [[name, value]]));
+
+	// The stand-ins and the installed commands. An install writes over some other programs in place.
+	const shared = ["bin", join("home", ".local", "share", "factory", "bin"), join("home", ".local", "share", "factory", "project-manager")];
+	const programs = others.filter((inside) => shared.some((folder) => inside.startsWith(`${folder}/`)) && statSync(join(dir, inside)).mode & 0o100);
+	sharePrograms(dir, programs);
+
+	return { dir, env, naming: { files, links }, programs };
 };
 
 /** A Mac copied for one test from the template `key` names, which `make` gives this process once. */
@@ -1273,10 +1235,10 @@ const macFromTemplate = (key: string, make: () => Template): Mac => {
 /**
  * A Mac with the Factory installed by `build` on a template, copied afresh for this
  * test (fac-as77.158.1). The first test in a file that names a `key` builds the template:
- * it makes a Mac from `options`, seeds it and installs on it in `build`, and hands it to
- * no test; every test naming the same key gets a copy (`cp -c`, retargeted to
+ * it takes the Mac `start` gives, a new one unless told otherwise, seeds it and installs on
+ * it in `build`, and hands it to no test; every test naming the same key gets a copy (retargeted to
  * where it stands) whose stand-in logs hold the template install's calls. The key must
- * name everything `build` and `options` do differently, or a test would be handed
+ * name everything `build` and `start` do differently, or a test would be handed
  * another test's Mac. A test about a first install, or one whose install must fail,
  * retry or download, keeps its own `makeMac` and `install`; this is for a test that
  * asks what an installed Factory does, or what a second install, a changed choice or
@@ -1284,8 +1246,8 @@ const macFromTemplate = (key: string, make: () => Template): Mac => {
  * template's did: files a first install must meet are put there before it, on a
  * `makeMac` or in `build`.
  */
-export const preparedMac = (key: string, build: (mac: Mac) => void, options: MakeMacOptions = {}): Mac =>
-	macFromTemplate(key, () => buildTemplate(build, options));
+export const preparedMac = (key: string, build: (mac: Mac) => void, start: () => Mac = makeMac): Mac =>
+	macFromTemplate(key, () => buildTemplate(build, start));
 
 /**
  * A Mac with the Factory installed from `options`, copied from a template one install
@@ -1304,7 +1266,7 @@ export const installedMac = (options: MakeMacOptions & { installArgs?: Array<str
 		if (result.status !== 0) {throw new Error(`installing the template Mac failed (${result.status}):\n${result.stdout}\n${result.stderr}`);}
 	};
 
-	const make = (): Template => buildTemplate(build, macOptions);
+	const make = (): Template => buildTemplate(build, () => makeMac(macOptions));
 	const root = sharedTemplateRoot();
 
 	return macFromTemplate(key, root ? () => sharedTemplate(root, key, make) : make);
@@ -1342,26 +1304,25 @@ export const unpackedCopy = (source: string = repoRoot): string => {
 	return copy;
 };
 
+const releaseSource = "https://example.com/factory/releases/tag/v9.9.9-test";
+
 /**
  * A release archive standing in for GitHub (fac-y6zb.2): a tarball of the Factory's tree
  * with a top-level folder, as the source archive a release tag unpacks, minus the git
  * folder, the Beads database, the live project environment and the build tooling a release
  * never ships. The one-command installer unpacks it instead of downloading, so no test
- * reaches the network, and records the version and source beside it.
+ * reaches the network, and records the version and source beside it. Made once for the tests of a
+ * file, which only read it.
  */
-export const releaseArchive = (
-	version = "9.9.9-test",
-	source = "https://example.com/factory/releases/tag/v9.9.9-test",
-) => {
+export const releaseArchive = once(() => {
 	const stage = scratchDir("factory-release-stage-");
-	const top = join(stage, `factory-${version}`);
-	copyTree(repoRoot, top);
-	const archive = trackScratch(join(tmpdir(), `factory-release-${process.pid}-${Date.now()}.tar.gz`));
+	const version = "9.9.9-test";
+	copyTree(repoRoot, join(stage, `factory-${version}`));
+	const archive = join(scratchDir("factory-release-archive-"), "factory.tar.gz");
 	execFileSync("tar", ["-czf", archive, "-C", stage, `factory-${version}`]);
-	rmSync(stage, { recursive: true, force: true });
 
-	return { archive, version, source };
-};
+	return { archive, version, source: releaseSource };
+});
 
 /**
  * A project repo on this temporary Mac, ready for install: git and Beads as `bd init`

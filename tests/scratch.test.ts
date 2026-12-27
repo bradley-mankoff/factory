@@ -12,10 +12,11 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
+import { cloneFolder } from "./fixtures/copy-template.ts";
 import { unpackedCopy } from "./fixtures/install-mac.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
@@ -464,6 +465,23 @@ void test("the next test file sweeps a direct factory folder that has stood six 
 	assert.deepEqual(readdirSync(childTmp).filter((name) => checkParentName.test(name)), [], "the next file's own check parent is removed when it ends");
 });
 
+/** A small repo with the real scripts/check and the helpers it runs, and a linter that finds nothing. The
+ * real one takes 2.5 seconds of processor time over the Factory's own tree, which the check this file
+ * runs in has just linted, and none of the two dozen checks started here asks what it finds:
+ * tests/lint-check.test.ts does. */
+const checkedRepo = ((): string => {
+	const repo = scratchDir("factory-checked-repo-");
+
+	for (const path of ["scripts", "bin"]) {cloneFolder(join(root, path), join(repo, path));}
+
+	mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+	symlinkSync("/usr/bin/true", join(repo, "node_modules", ".bin", "oxlint"));
+	mkdirSync(join(repo, "tests"));
+	writeFileSync(join(repo, "tests", "one.test.ts"), "export const one = 1;\n");
+
+	return repo;
+})();
+
 /** One stand-in for running scripts/check against a stand-in `node`: the check's every test goes
  * to the stand-in, which records the $TMPDIR it was given. The stand-in is the edge (the
  * JavaScript runtime), so the check shell around it is the real thing. Only the check's own
@@ -544,7 +562,7 @@ const standInEnv = (standIn: CheckStandIn, mode: "pass" | "hang", extraEnv: Node
 /** Start scripts/check in its own process group, so a test can signal the check and its
  * test processes together, as Archon does, and collect its two streams as one. */
 const startCheck = (env: NodeJS.ProcessEnv) => {
-	const child = spawn("sh", [join(root, "scripts", "check")], {
+	const child = spawn("sh", [join(checkedRepo, "scripts", "check")], {
 		detached: true,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -939,7 +957,7 @@ void test("scripts/check started by hand with its one slot held says it is waiti
 	const log = join(holderDir, "holder.log");
 	const release = join(holderDir, "release-holder");
 
-	const holderChild = spawn(join(root, "bin", "full-check"), ["holder check", `printf '%s\\n' 'start holder' >> '${log}'; while [ ! -f '${release}' ]; do sleep 0.05; done`], {
+	const holderChild = spawn(join(checkedRepo, "bin", "full-check"), ["holder check", `printf '%s\\n' 'start holder' >> '${log}'; while [ ! -f '${release}' ]; do sleep 0.05; done`], {
 		cwd: standIn.outerTmp,
 		env: { ...process.env, HOME: home, ARTIFACTS_DIR: "", WORKFLOW_ID: "run-holder" },
 		stdio: ["ignore", "pipe", "pipe"],
@@ -992,8 +1010,8 @@ void test("scripts/check run through bin/full-check takes one slot only and fini
 
 	const env = standInEnv(standIn, "pass", { HOME: home, ARTIFACTS_DIR: "" });
 
-	const child = spawn(join(root, "bin", "full-check"), ["checks", "'" + join(root, "scripts", "check") + "'"], {
-		cwd: root,
+	const child = spawn(join(checkedRepo, "bin", "full-check"), ["checks", "'" + join(checkedRepo, "scripts", "check") + "'"], {
+		cwd: checkedRepo,
 		detached: true,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -1119,7 +1137,7 @@ void test("scripts/check started by hand still runs where taskpolicy cannot be s
  * The stand-in prints far more than a pipe holds, so the check is still writing when
  * the reader goes and its writes meet the closed pipe (fac-as77.139.15). */
 const spawnHandClosingEarly = (standIn: CheckStandIn, extraEnv: NodeJS.ProcessEnv) => {
-	const child = spawn("sh", [join(root, "scripts", "check")], {
+	const child = spawn("sh", [join(checkedRepo, "scripts", "check")], {
 		detached: true,
 		env: standInEnv(standIn, "pass", extraEnv),
 		stdio: ["ignore", "pipe", "pipe"],
@@ -1168,7 +1186,7 @@ void test("a passing scripts/check started by hand whose reader closes early sho
  * so the check itself starts with no stream there at all, not one a reader closed
  * once output was already flowing (fac-as77.139.15). */
 const spawnHandWithClosedStream = (standIn: CheckStandIn, extraEnv: NodeJS.ProcessEnv, closedStream: "stdout" | "stderr") => {
-	const child = spawn("sh", ["-c", closedStream === "stdout" ? 'exec "$1" >&-' : 'exec "$1" 2>&-', "sh", join(root, "scripts", "check")], {
+	const child = spawn("sh", ["-c", closedStream === "stdout" ? 'exec "$1" >&-' : 'exec "$1" 2>&-', "sh", join(checkedRepo, "scripts", "check")], {
 		detached: true,
 		env: standInEnv(standIn, "pass", extraEnv),
 		stdio: ["ignore", closedStream === "stdout" ? "ignore" : "pipe", closedStream === "stderr" ? "ignore" : "pipe"],

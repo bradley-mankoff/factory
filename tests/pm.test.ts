@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { recordManager } from "./fixtures/factory-home.ts";
 import { cleanStart, scratchDir } from "./fixtures/scratch.ts";
 
@@ -89,7 +90,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	fs.chmodSync(archon, 0o755);
 
 	const pi = path.join(bin, "pi");
-	fs.writeFileSync(
+	putProgram(
 		pi,
 		`#!/bin/sh
 {
@@ -117,7 +118,7 @@ exit 0
 `,
 	);
 	const herdr = path.join(bin, "herdr");
-	fs.writeFileSync(
+	putProgram(
 		herdr,
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
@@ -135,13 +136,10 @@ exit 0
 	// records the wait in the herdr log instead of taking the time, so the test
 	// sees the wait happened without the suite spending three real seconds on it.
 	const sleep = path.join(bin, "sleep");
-	fs.writeFileSync(sleep, `#!/bin/sh
+	putProgram(sleep, `#!/bin/sh
 printf 'sleep %s\\n' "$*" >> "$HERDR_LOG"
 exit 0
 `);
-	fs.chmodSync(pi, 0o755);
-	fs.chmodSync(herdr, 0o755);
-	fs.chmodSync(sleep, 0o755);
 
 	const baseEnv: NodeJS.ProcessEnv = { ...process.env };
 

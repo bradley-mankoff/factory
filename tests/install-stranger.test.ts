@@ -178,11 +178,9 @@ void test("after install, the Managers' pi trusts the Epic worktrees' folder", (
 });
 
 void test("on a Mac whose Profile moves Archon's home, both pi folders trust the workspaces folder there", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		assert.equal(mac.install().status, 0);
-
 		const workspaces = join(mac.home, "factory-local", ".archon", "workspaces");
 		assert.equal(trustOf(mac, "pi-agent")[workspaces], true, "the Run folder trusts the Profile's workspaces folder");
 		assert.equal(trustOf(mac, "pm-agent")[workspaces], true, "the Manager folder trusts the Profile's workspaces folder");

@@ -159,7 +159,7 @@ void test("an Archon upgrade cannot drop the gate stamp", () => {
 	try {
 		// An Archon upgrade replaces the skill with its own unmarked copy.
 		writeFileSync(installedSkill(mac.home), "---\nname: archon-cli\n---\n\n# Archon CLI\n");
-		assert.equal(mac.install().status, 0);
+		assert.equal(mac.step("install_manager_archon_skill").status, 0);
 		const text = readFileSync(installedSkill(mac.home), "utf8");
 		assert.match(text, /FACTORY-START/, "the stamp is back after the upgrade");
 		assert.equal(text.split("FACTORY-START").length - 1, 1, "the stamp appears exactly once");
@@ -196,7 +196,7 @@ void test("a Mac's own skills from the Profile's folder load in Managers and now
 			writeFileSync(template.profile, `${squashProfile}PM_SKILLS_DIR=${ownSkills}\n`);
 			assert.equal(template.install().status, 0);
 		},
-		{ profile: squashProfile },
+		() => makeMac({ profile: squashProfile }),
 	);
 
 	const ownSkills = join(dirname(mac.home), "own-skills");
@@ -219,10 +219,11 @@ void test("a Mac's own skills from the Profile's folder load in Managers and now
 });
 
 void test("a Profile folder this Mac does not have links nothing and still installs", () => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_SKILLS_DIR="$HOME/own-skills"\n' });
+	const mac = installedMac({ profile: squashProfile });
+	writeFileSync(mac.profile, `${squashProfile}PM_SKILLS_DIR="$HOME/own-skills"\n`);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("link_profile_skills");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stderr, /PM_SKILLS_DIR names .*own-skills, which this Mac does not have/, "install names the folder it did not link");
 		assert.ok(existsSync(installedSkill(mac.home)), "the Managers still load archon-cli");
@@ -232,27 +233,22 @@ void test("a Profile folder this Mac does not have links nothing and still insta
 });
 
 void test("dropping a Mac's own skill removes its link at the next install", () => {
-	const mac = preparedMac(
-		"own-skills-inside",
-		(template) => {
-			const ownSkills = join(template.home, "own-skills");
-			mkdirSync(join(ownSkills, "my-skill"), { recursive: true });
-			writeFileSync(join(ownSkills, "my-skill", "SKILL.md"), "---\nname: my-skill\n---\n");
-			mkdirSync(join(ownSkills, "kept-skill"), { recursive: true });
-			writeFileSync(join(ownSkills, "kept-skill", "SKILL.md"), "---\nname: kept-skill\n---\n");
-			writeFileSync(template.profile, `${squashProfile}PM_SKILLS_DIR="${ownSkills}"\n`);
-			assert.equal(template.install().status, 0);
-		},
-		{ profile: squashProfile },
-	);
-
+	const mac = installedMac({ profile: squashProfile });
 	const ownSkills = join(mac.home, "own-skills");
+
+	for (const name of ["my-skill", "kept-skill"]) {
+		mkdirSync(join(ownSkills, name), { recursive: true });
+		writeFileSync(join(ownSkills, name, "SKILL.md"), `---\nname: ${name}\n---\n`);
+	}
+
+	writeFileSync(mac.profile, `${squashProfile}PM_SKILLS_DIR="${ownSkills}"\n`);
+	assert.equal(mac.step("link_profile_skills").status, 0);
 
 	try {
 		const skills = join(managerPiFolder(mac.home), "skills");
 		assert.ok(lstatSync(join(skills, "my-skill")).isSymbolicLink(), "the skill is linked first");
 		rmSync(join(ownSkills, "my-skill"), { recursive: true, force: true });
-		assert.equal(mac.install().status, 0);
+		assert.equal(mac.step("link_profile_skills").status, 0);
 		assert.equal(lstatSync(join(skills, "my-skill"), { throwIfNoEntry: false }), undefined, "the dropped skill's link is gone");
 		assert.ok(lstatSync(join(skills, "kept-skill")).isSymbolicLink(), "the kept skill stays linked");
 		assert.ok(existsSync(installedSkill(mac.home)), "archon-cli is untouched");

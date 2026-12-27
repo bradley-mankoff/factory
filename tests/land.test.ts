@@ -13,7 +13,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { copyOf, putPython } from "./fixtures/copy-template.ts";
+import { copyOf } from "./fixtures/copy-template.ts";
 import { shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -49,7 +49,6 @@ const buildRepos = (repo: string, base: string, epicBranch?: string): string => 
 	const run = join(dir, `${repo}-run`);
 	const bin = join(dir, "bin");
 	mkdirSync(bin);
-	putPython(bin);
 
 	// GitHub, at the edge: it records each command, opens a pull request with a made-up
 	// address, answers `list` as GitHub does for the branch, base and state asked for, `view` for the
@@ -2037,19 +2036,40 @@ void test("a landing fast-forwards a second worktree standing on the target bran
 	}
 });
 
-void test("a landing passes over a second worktree on the target branch whose folder is gone", () => {
+// Git lists both until they are pruned, and marks only the one that is not locked as prunable.
+for (const [kind, flags] of [["a", []], ["a locked", ["--lock"]]] as const) {
+	void test(`a landing passes over ${kind} second worktree on the target branch whose folder is gone, and does not say it has no origin`, () => {
+		const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+		try {
+			const second = join(mac.dir, "myrepo-second");
+			execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", ...flags, second, "pm/branch"]);
+			rmSync(second, { recursive: true });
+
+			const result = mac.land();
+
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+			assert.match(result.stdout, /The main checkout at \S*myrepo was not updated because it is on main, not pm\/branch\./);
+			assert.doesNotMatch(result.stdout, /myrepo-second|no origin/);
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
+
+void test("a landing fast-forwards the worktree the target branch stands in now, past an older one whose folder is gone", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
 
 	try {
-		const second = join(mac.dir, "myrepo-second");
-		execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", second, "pm/branch"]);
-		rmSync(second, { recursive: true });
+		const [gone, second] = [join(mac.dir, "a-gone"), join(mac.dir, "b-second")];
+		execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", "--lock", gone, "pm/branch"]);
+		rmSync(gone, { recursive: true });
+		execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", "--force", second, "pm/branch"]);
 
 		const result = mac.land();
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(result.stdout, /The main checkout at \S*myrepo was not updated because it is on main, not pm\/branch\./);
-		assert.doesNotMatch(result.stdout, /myrepo-second/);
+		assert.match(result.stdout, /Updated the worktree at \S*b-second to origin's pm\/branch\./);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

@@ -121,7 +121,7 @@ void test("a second install changes nothing for the archon-web job", () => {
 	try {
 		const before = { job: readFileSync(jobPath(mac), "utf8"), bootCalls: bootCalls(mac) };
 
-		const again = mac.install();
+		const again = mac.step("archon_web_job");
 		assert.equal(again.status, 0, again.stderr || again.stdout);
 
 		assert.equal(readFileSync(jobPath(mac), "utf8"), before.job, "the job file is the one already there");

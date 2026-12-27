@@ -13,11 +13,12 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { installedMac, logOf, profileValue, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, preparedMac, profileValue, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
+import { once } from "./fixtures/once.ts";
 
 /** The commit identity the Profile names, as setup github writes it: GitHub's private address. */
 const identity = "GIT_NAME='Test Newcomer'\nGIT_EMAIL=4242+test-newcomer@users.noreply.github.com\n";
@@ -36,7 +37,12 @@ const folderOf = (mac: Mac, project: string): string => join(mac.home, "Projects
 const connectedMac = (): Mac => installedMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true });
 
 /** A Mac with the Factory installed that knows the person's identity and has no GitHub sign-in. */
-const localMac = (): Mac => installedMac({ profile: squashProfile, profileExtra: identity });
+const localMac = (): Mac => {
+	const mac = connectedMac();
+	rmSync(mac.env.GH_SIGNED_IN!);
+
+	return mac;
+};
 
 /** herdr, as far as `factory new` can tell: it logs each call, answers a workspace create with a pane, and
  * on `pane run` touches HERDR_STATUS_FILE, as a started Manager's session taking its Notices would, or
@@ -132,10 +138,13 @@ const developProject = (mac: Mac, args: Array<string>) =>
 		env: mac.env,
 	});
 
+/** The bare repo standing for an older project's origin. */
+const remoteOf = (mac: Mac, project: string): string => join(mac.home, "remotes", `${project}.git`);
+
 /** An existing project as an older factory new left it: a repo on main with a bare remote, and an .archon/.env. */
 const existingProject = (mac: Mac, project: string, envLines: Array<string> = []) => {
 	const folder = folderOf(mac, project);
-	const remote = join(mac.home, "remotes", `${project}.git`);
+	const remote = remoteOf(mac, project);
 
 	mkdirSync(join(folder, ".archon"), { recursive: true });
 	execFileSync("git", ["init", "-q", "-b", "main", folder]);
@@ -183,44 +192,58 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 	}
 };
 
-void test("factory new makes the project's folder, starting from a commit that names it, on develop", () => {
-	onMac(connectedMac(), (mac) => {
-		const result = newProject(mac, [name]);
+/** The one project factory new made on a connected Mac, which the tests that change nothing on it read, and what the command printed and asked of herdr. */
+const connectedProject = once(() => {
+	const mac = connectedMac();
+	const herdr = herdrStub(mac);
+	const result = newProject(mac, [name], herdr);
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return { mac, folder: folderOf(mac, name), result, herdr };
+});
+
+/** A copy of a Mac without GitHub on which factory new made a project. */
+const localProject = (): Mac => preparedMac("local-project", (mac) => {
+	const result = newProject(mac, [name]);
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+}, localMac);
+
+/** A copy of a Mac on which factory develop gave an older project its develop, and where that project stands. */
+const developedProject = () => {
+	const mac = preparedMac("developed-project", (template) => {
+		existingProject(template, name);
+		const result = developProject(template, [name]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		const folder = folderOf(mac, name);
-		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "develop", "the main checkout stands on develop");
-		assert.equal(git(folder, "log", "--reverse", "--format=%s").split("\n")[0], `Start ${name}`, "the first commit is the project's own");
-		assert.equal(readFileSync(join(folder, "README.md"), "utf8"), `# ${name}\n`, "the README names the project");
-	});
+	}, connectedMac);
+
+	return { mac, folder: folderOf(mac, name), remote: remoteOf(mac, name) };
+};
+
+void test("factory new makes the project's folder, starting from a commit that names it, on develop", () => {
+	const { folder } = connectedProject();
+	assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "develop", "the main checkout stands on develop");
+	assert.equal(git(folder, "log", "--reverse", "--format=%s").split("\n")[0], `Start ${name}`, "the first commit is the project's own");
+	assert.equal(readFileSync(join(folder, "README.md"), "utf8"), `# ${name}\n`, "the README names the project");
 });
 
 void test("factory new makes develop from the project's first commit and pushes it", () => {
-	onMac(connectedMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
-		const folder = folderOf(mac, name);
-		const first = git(folder, "rev-list", "--max-parents=0", "HEAD");
-		const develop = git(folder, "rev-parse", "origin/develop");
-		assert.equal(develop, git(folder, "rev-parse", "main"), "develop starts at main's tip, the project's own first history");
-		assert.ok(git(folder, "rev-list", "origin/develop").split("\n").includes(first), "the first commit is in develop");
-		assert.equal(remoteRef(join(mac.home, "github-standin", `${name}.git`), "refs/heads/develop"), develop, "origin has develop at that commit");
-	});
+	const { mac, folder } = connectedProject();
+	const first = git(folder, "rev-list", "--max-parents=0", "HEAD");
+	const develop = git(folder, "rev-parse", "origin/develop");
+	assert.equal(develop, git(folder, "rev-parse", "main"), "develop starts at main's tip, the project's own first history");
+	assert.ok(git(folder, "rev-list", "origin/develop").split("\n").includes(first), "the first commit is in develop");
+	assert.equal(remoteRef(join(mac.home, "github-standin", `${name}.git`), "refs/heads/develop"), develop, "origin has develop at that commit");
 });
 
 void test("every commit the project starts with carries the Profile's identity, never the Mac's global one", () => {
-	onMac(connectedMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
-		const authors = git(folderOf(mac, name), "log", "--format=%an <%ae>").split("\n");
+	const authors = git(connectedProject().folder, "log", "--format=%an <%ae>").split("\n");
 
-		for (const author of authors) {assert.equal(author, "Test Newcomer <4242+test-newcomer@users.noreply.github.com>");}
-	});
+	for (const author of authors) {assert.equal(author, "Test Newcomer <4242+test-newcomer@users.noreply.github.com>");}
 });
 
 void test("factory new commits under a saved name holding an apostrophe exactly as the Profile saves it", () => {
-	const mac = installedMac({
-		profile: squashProfile,
-		profileExtra: "GIT_NAME='O'\\''Brien'\nGIT_EMAIL=4242+test-newcomer@users.noreply.github.com\n",
-		ghSignedIn: true,
-	});
+	const mac = connectedMac();
+	appendFileSync(mac.profile, "GIT_NAME='O'\\''Brien'\n");
 
 	onMac(mac, (made) => {
 		assert.equal(newProject(made, [name]).status, 0);
@@ -231,69 +254,48 @@ void test("factory new commits under a saved name holding an apostrophe exactly 
 });
 
 void test("the project has a Beads database", () => {
-	onMac(connectedMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
-		assert.ok(existsSync(join(folderOf(mac, name), ".beads")), "bd init left .beads in the project");
-	});
+	assert.ok(existsSync(join(connectedProject().folder, ".beads")), "bd init left .beads in the project");
 });
 
 void test("the project's repo is created private on GitHub from its folder", () => {
-	onMac(connectedMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
-		const calls = logOf(mac.logs.gh).split("\n");
-		assert.ok(
-			calls.some((call) => call.startsWith(`repo create ${name} --private`) && call.includes("--push")),
-			"gh creates the repo private and pushes the first commit",
-		);
-	});
+	const calls = logOf(connectedProject().mac.logs.gh).split("\n");
+	assert.ok(
+		calls.some((call) => call.startsWith(`repo create ${name} --private`) && call.includes("--push")),
+		"gh creates the repo private and pushes the first commit",
+	);
 });
 
 void test("the project is registered in the one list of projects", () => {
-	onMac(connectedMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
-		const listed = readFileSync(join(mac.home, ".config", "factory", "projects"), "utf8").split("\n");
-		assert.ok(listed.includes(folderOf(mac, name)), "the project's folder is on the list install sets up");
-	});
+	const { mac, folder } = connectedProject();
+	const listed = readFileSync(join(mac.home, ".config", "factory", "projects"), "utf8").split("\n");
+	assert.ok(listed.includes(folder), "the project's folder is on the list install sets up");
 });
 
 void test("the project's settings name a check command, so a Run has one to run", () => {
-	onMac(connectedMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
-		const env = readFileSync(join(folderOf(mac, name), ".archon", ".env"), "utf8");
-		assert.match(env, /^FACTORY_CHECK=/m, "a Run has a check command to run");
-	});
+	const env = readFileSync(join(connectedProject().folder, ".archon", ".env"), "utf8");
+	assert.match(env, /^FACTORY_CHECK=/m, "a Run has a check command to run");
 });
 
 void test("the project's settings point its Runs at the Factory's own pi folder", () => {
-	onMac(connectedMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
-		const env = readFileSync(join(folderOf(mac, name), ".archon", ".env"), "utf8");
-		assert.match(env, /^PI_CODING_AGENT_DIR=/m, "a Run loads the Factory's own pi folder");
-	});
+	const env = readFileSync(join(connectedProject().folder, ".archon", ".env"), "utf8");
+	assert.match(env, /^PI_CODING_AGENT_DIR=/m, "a Run loads the Factory's own pi folder");
 });
 
 void test("a blank Project Manager opens in a herdr workspace in the project's folder", () => {
-	onMac(connectedMac(), (mac) => {
-		const herdr = herdrStub(mac);
-		assert.equal(newProject(mac, [name], herdr).status, 0);
-		const calls = logOf(herdr.log).split("\n");
-		const create = calls.indexOf(`workspace create --cwd ${folderOf(mac, name)} --label ${name} --no-focus`);
-		const start = calls.indexOf(`pane run w1-1 ${join(factoryRoot(mac), "project-manager", "start")}`);
-		assert.ok(create >= 0, "herdr opens a workspace in the project's folder without taking focus");
-		assert.ok(start > create, "the Manager starts in that workspace's pane");
-		assert.equal(calls.some((call) => call.startsWith("pane wait-output")), false, "no wait for pi's footer text: the session taking its Notices is the readiness proof, whatever the footer shows");
-	});
+	const { mac, folder, herdr } = connectedProject();
+	const calls = logOf(herdr.log).split("\n");
+	const create = calls.indexOf(`workspace create --cwd ${folder} --label ${name} --no-focus`);
+	const start = calls.indexOf(`pane run w1-1 ${join(factoryRoot(mac), "project-manager", "start")}`);
+	assert.ok(create >= 0, "herdr opens a workspace in the project's folder without taking focus");
+	assert.ok(start > create, "the Manager starts in that workspace's pane");
+	assert.equal(calls.some((call) => call.startsWith("pane wait-output")), false, "no wait for pi's footer text: the session taking its Notices is the readiness proof, whatever the footer shows");
 });
 
 void test("factory new sees its Project Manager open when the session takes its Notices", () => {
 	// The stand-in touches the pane's status file as a started session taking its Notices
 	// would, and shows no footer text at all: the session, not the pane's text, is the proof
 	// the Manager opened (fac-mre8.44).
-	onMac(connectedMac(), (mac) => {
-		const result = newProject(mac, [name]);
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(result.stdout, /Its Project Manager is in herdr/, "the command reports the Manager open");
-	});
+	assert.match(connectedProject().result.stdout, /Its Project Manager is in herdr/, "the command reports the Manager open");
 });
 
 void test("a pane that refuses the Manager start fails factory new with the start command named", () => {
@@ -396,8 +398,7 @@ void test("a local project factory new makes can land on develop: its Profile en
 	// squash landing onto a repo its Profile does not name. A local project lands
 	// by squash onto develop, so factory new's entry must name the repo (so the
 	// landing reaches it) while protecting no branch (so develop itself may move).
-	onMac(localMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
+	onMac(localProject(), (mac) => {
 		const folder = folderOf(mac, name);
 		const landing = spawnSync(join(factoryRoot(mac), "bin", "landing-branch"), [folder], { encoding: "utf8", env: mac.env });
 		assert.equal(landing.status, 0, landing.stderr);
@@ -410,9 +411,9 @@ void test("a local project factory new makes can land on develop: its Profile en
 });
 
 void test("bin/landing-branch names develop after factory develop, so em and factory land use it", () => {
-	onMac(connectedMac(), (mac) => {
-		const { folder } = existingProject(mac, name);
-		assert.equal(developProject(mac, [name]).status, 0);
+	const { mac: developed, folder } = developedProject();
+
+	onMac(developed, (mac) => {
 		const result = spawnSync(join(factoryRoot(mac), "bin", "landing-branch"), [folder], { encoding: "utf8", env: mac.env });
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(result.stdout.trim(), "develop", "the one reader of the landing branch names develop");
@@ -456,9 +457,9 @@ void test("factory develop leaves a checkout with uncommitted work where it is, 
 });
 
 void test("factory develop repairs a project whose origin no longer has develop, instead of trusting its stale record of it", () => {
-	onMac(connectedMac(), (mac) => {
-		const { folder, remote } = existingProject(mac, name);
-		assert.equal(developProject(mac, [name]).status, 0);
+	const { mac: developed, folder, remote } = developedProject();
+
+	onMac(developed, (mac) => {
 		const local = git(folder, "rev-parse", "develop");
 		execFileSync("git", ["--git-dir", remote, "update-ref", "-d", "refs/heads/develop"]);
 		assert.equal(remoteRef(remote, "refs/heads/develop"), null, "origin no longer has develop, however this checkout still records it");
@@ -472,9 +473,9 @@ void test("factory develop repairs a project whose origin no longer has develop,
 });
 
 void test("factory develop fast-forwards a local develop behind origin's to origin's tip", () => {
-	onMac(connectedMac(), (mac) => {
-		const { folder, remote } = existingProject(mac, name);
-		assert.equal(developProject(mac, [name]).status, 0);
+	const { mac: developed, folder, remote } = developedProject();
+
+	onMac(developed, (mac) => {
 		// Origin's develop moves past the local branch, as a landing while this checkout
 		// stood still would leave it: the command must bring the local branch to it.
 		writeFileSync(join(folder, "origin-develop.txt"), "origin only\n");
@@ -493,9 +494,9 @@ void test("factory develop fast-forwards a local develop behind origin's to orig
 });
 
 void test("factory develop checks out origin's develop, fast-forwarded, when the checkout stood on main and local develop was behind it", () => {
-	onMac(connectedMac(), (mac) => {
-		const { folder, remote } = existingProject(mac, name);
-		assert.equal(developProject(mac, [name]).status, 0);
+	const { mac: developed, folder, remote } = developedProject();
+
+	onMac(developed, (mac) => {
 		writeFileSync(join(folder, "origin-develop.txt"), "origin only\n");
 		execFileSync("git", ["-C", folder, "add", "origin-develop.txt"]);
 		commitAsTestNewcomer(folder, "origin develop work");
@@ -514,9 +515,9 @@ void test("factory develop checks out origin's develop, fast-forwarded, when the
 });
 
 void test("factory develop leaves a local develop ahead of origin's unpushed, and says plainly that local develop holds commits origin lacks", () => {
-	onMac(connectedMac(), (mac) => {
-		const { folder, remote } = existingProject(mac, name);
-		assert.equal(developProject(mac, [name]).status, 0);
+	const { mac: developed, folder, remote } = developedProject();
+
+	onMac(developed, (mac) => {
 		const originTip = remoteRef(remote, "refs/heads/develop");
 		assert.ok(originTip, "origin has develop before the local commit");
 		writeFileSync(join(folder, "local-develop.txt"), "local only\n");
@@ -533,9 +534,9 @@ void test("factory develop leaves a local develop ahead of origin's unpushed, an
 });
 
 void test("factory develop says plainly when local and origin develop have diverged, and moves neither", () => {
-	onMac(connectedMac(), (mac) => {
-		const { folder, remote } = existingProject(mac, name);
-		assert.equal(developProject(mac, [name]).status, 0);
+	const { mac: developed, folder, remote } = developedProject();
+
+	onMac(developed, (mac) => {
 		writeFileSync(join(folder, "origin-develop.txt"), "origin only\n");
 		execFileSync("git", ["-C", folder, "add", "origin-develop.txt"]);
 		commitAsTestNewcomer(folder, "origin develop work");
@@ -556,8 +557,7 @@ void test("factory develop says plainly when local and origin develop have diver
 });
 
 void test("publishing a local project moves it to a private GitHub repo and switches it to pull requests", () => {
-	onMac(localMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
+	onMac(localProject(), (mac) => {
 		// The person connects GitHub later, after starting local.
 		connectGitHub(mac);
 		const standin = githubStandin(mac);
@@ -584,8 +584,7 @@ void test("publishing a local project moves it to a private GitHub repo and swit
 });
 
 void test("publishing sends origin's promoted main and develop tips to GitHub, not the local branches behind them, and keeps the local remote folder, naming where it stands", () => {
-	onMac(localMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
+	onMac(localProject(), (mac) => {
 		const folder = folderOf(mac, name);
 		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
 		// A promotion landed on origin while this checkout stood on develop, so origin's
@@ -614,8 +613,7 @@ void test("publishing sends origin's promoted main and develop tips to GitHub, n
 });
 
 void test("publishing keeps the local remote folder and names an Epic branch standing only there, which GitHub lacks", () => {
-	onMac(localMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
+	onMac(localProject(), (mac) => {
 		const folder = folderOf(mac, name);
 		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
 		// An Epic branch landed its work on the bare remote, then this checkout moved
@@ -643,8 +641,7 @@ void test("publishing keeps the local remote folder and names an Epic branch sta
 });
 
 void test("publishing says GitHub's branches could not be read when listing them fails, and keeps the local remote folder", () => {
-	onMac(localMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
+	onMac(localProject(), (mac) => {
 		const folder = folderOf(mac, name);
 		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
 		connectGitHub(mac);
@@ -673,8 +670,7 @@ exec ${realGit} "$@"`,
 });
 
 void test("publishing refuses when local and origin main have diverged, keeping the local remote folder and sending nothing", () => {
-	onMac(localMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
+	onMac(localProject(), (mac) => {
 		const folder = folderOf(mac, name);
 		const bare = join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`);
 		writeFileSync(join(folder, "promoted.txt"), "promoted\n");
@@ -699,8 +695,7 @@ void test("publishing refuses when local and origin main have diverged, keeping 
 });
 
 void test("a project with no main is published on the landing branch it names, and otherwise refused with both ways forward", () => {
-	onMac(localMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
+	onMac(localProject(), (mac) => {
 		connectGitHub(mac);
 		const standin = githubStandin(mac);
 		const folder = folderOf(mac, name);
@@ -723,8 +718,7 @@ void test("a project with no main is published on the landing branch it names, a
 });
 
 void test("publishing without GitHub connected is refused before anything moves", () => {
-	onMac(localMac(), (mac) => {
-		assert.equal(newProject(mac, [name]).status, 0);
+	onMac(localProject(), (mac) => {
 		const folder = folderOf(mac, name);
 		const result = publishProject(mac, [name]);
 		assert.notEqual(result.status, 0, "the command stops when GitHub is not connected");

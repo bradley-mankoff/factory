@@ -77,7 +77,7 @@ void test("a second install makes no new uv call, leaving the tool in place", ()
 		const calls = logOf(mac.logs.uv);
 		assert.match(calls, /code-review-graph\[embeddings\]/, "the first install asks uv for the embeddings build");
 
-		const second = mac.install();
+		const second = mac.step("install_code_review_graph");
 		assert.equal(second.status, 0, second.stderr || second.stdout);
 		assert.equal(logOf(mac.logs.uv), calls, "the second install asks uv for nothing new");
 		assert.ok(existsSync(installedTool(mac)), "the embeddings build is still where a Run's code-map helper looks");
@@ -95,7 +95,7 @@ void test("a Mac that already has ~/.local/bin/code-review-graph gets no uv call
 	chmodSync(owned, 0o755);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("install_code_review_graph");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(logOf(mac.logs.uv), "", "install asks uv for nothing when the Run already finds a tool");
@@ -113,7 +113,7 @@ void test("a Mac without uv still installs with exit 0, leaving a note and no to
 	withoutUv(mac);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("install_code_review_graph");
 		assert.equal(result.status, 0, "a missing uv never fails the install");
 
 		assert.equal(logOf(mac.logs.uv), "", "install asks uv for nothing it cannot call");
