@@ -8,9 +8,9 @@
  * `project-manager/notices.ts`, a Notice file in a temporary folder and the reply test
  * provider at the edge, which records the conversation each request carried. A test writes
  * the line `bin/tell-pm` writes and reads what reached the conversation: what the extension
- * keeps beside the file is its own to shape, so no test reads it except the fac-1qi tests,
- * which read the status file to check the batch bound and the reap are written back. The platform's change
- * notification is the edge that failed in fac-8xl, so one test breaks it on purpose, and the
+ * keeps beside the file is its own to shape, so a test reads the status file only where what is
+ * recorded is itself the promise: the batch bound, the reap, and delivered and acted on. The
+ * platform's change notification is the edge that failed in fac-8xl, so one test breaks it on purpose, and the
  * process is the pane's session, so a test can kill it and start the next one. The sessions
  * themselves are started by tests/fixtures/notices-pi.ts, which stops each session when its
  * test ends, pass or fail, so a test that fails before its own stop cannot leak a pi session
@@ -349,6 +349,243 @@ void test("a Notice that arrives while a turn is running waits for that turn to 
 	} finally {
 		await pi.stop();
 	}
+});
+
+/** Leaves a line as an agent does, with the real bin/tell-pm, and returns it as it stands in the Notice file. */
+const tellNow = (machine: Machine, words: string): string => {
+	const told = spawnSync(path.join(import.meta.dirname, "..", "bin", "tell-pm"), ["--now", "pm-calc", words], {
+		cwd: machine.dir,
+		encoding: "utf8",
+		env: { ...process.env, HOME: machine.home },
+	});
+
+	assert.equal(told.status, 0, told.stderr);
+
+	return fs.readFileSync(machine.noticeFile, "utf8").trim().split("\n").at(-1) ?? "";
+};
+
+/** A reply plan whose first answer runs a command that stays under way until `release`, and what the model then reads of it. */
+const longCommand = (machine: Machine) => {
+	const replyScript = path.join(machine.dir, "replies.json");
+	const runs = path.join(machine.dir, "command-runs");
+	fs.writeFileSync(replyScript, JSON.stringify([{ bash: `touch '${runs}'; while [ -e '${runs}' ]; do sleep 0.05; done; echo the command ended by itself` }]));
+
+	return {
+		replyScript,
+		underWay: async (): Promise<void> => {
+			const deadline = Date.now() + 15_000;
+
+			while (!fs.existsSync(runs)) {
+				assert.ok(Date.now() < deadline, "the command never started");
+				await sleep(20);
+			}
+		},
+		release: (): void => {fs.rmSync(runs);},
+	};
+};
+
+const timesIn = (request: Request | undefined, line: string): number => (request ? conversation(request).split(line).length - 1 : 0);
+
+void test("a line left with tell-pm --now while a tool call is under way stands in that turn's next model request", async (t) => {
+	const machine = makeMachine();
+	const command = longCommand(machine);
+	const pi = startPi(machine, { replyScript: command.replyScript }, t);
+	await pi.ready();
+	await pi.request({ type: "prompt", message: "run the long command" });
+	await command.underWay();
+
+	// The command ends the moment the line is written, so nothing but the end of the call can bring it in time.
+	const line = tellNow(machine, "Stop: the person changed his mind.");
+	command.release();
+	const [, next] = await waitForRequests(machine.log, 2);
+	assert.equal(timesIn(next, line), 1, `the next request holds the line: ${conversation(next)}`);
+	assert.match(conversation(next), /the command ended by itself/, "the command already running was not stopped");
+	await pi.idle();
+	await sleep(QUIET_MS);
+	assert.equal(readRequests(machine.log).length, 2, "the line started no turn of its own as well");
+});
+
+void test("every --now line left during one tool call stands in the next model request, in order, whatever the person typed before", async (t) => {
+	const machine = makeMachine();
+	const command = longCommand(machine);
+	const pi = startPi(machine, { replyScript: command.replyScript }, t);
+	await pi.ready();
+	await pi.request({ type: "prompt", message: "run the long command" });
+	await command.underWay();
+	await pi.request({ type: "steer", message: "typed by the person" });
+	const first = tellNow(machine, "First stop.");
+	await sleep(QUIET_MS);
+	const second = tellNow(machine, "Second stop.");
+	command.release();
+	const [, next] = await waitForRequests(machine.log, 2);
+	assert.deepEqual([timesIn(next, first), timesIn(next, second)], [1, 1], conversation(next));
+	assert.ok(conversation(next).indexOf(first) < conversation(next).indexOf(second), "in the order they were left");
+	await pi.idle();
+	await sleep(QUIET_MS);
+	const last = readRequests(machine.log).at(-1);
+	assert.deepEqual([timesIn(last, first), timesIn(last, second)], [1, 1], "each arrived once");
+});
+
+void test("a --now line left while the model gives its last answer is answered in the same run", async (t) => {
+	const machine = makeMachine();
+	const pi = startPi(machine, {}, t);
+	await pi.ready();
+	fs.writeFileSync(machine.replyHold, "");
+	await pi.request({ type: "prompt", message: "what is running?" });
+	await waitForRequests(machine.log, 1);
+	const line = tellNow(machine, "Stop.");
+	fs.rmSync(machine.replyHold);
+	const [, next] = await waitForRequests(machine.log, 2);
+	assert.equal(timesIn(next, line), 1, conversation(next));
+	await pi.idle();
+	assert.equal(readRequests(machine.log).length, 2, "and once");
+});
+
+for (const [starter, begin] of [
+	["the person", async (pi: ReturnType<typeof startPi>) => {await pi.request({ type: "prompt", message: "run the long command" });}],
+	["a Notice, whose batch is still open", async (_pi: ReturnType<typeof startPi>, machine: Machine) => {writeNotice(machine, "2026-12-27 09:00 Run aaaaa020 ended merged.");}],
+] as const) {
+	void test(`a --now line passes an ordinary Notice waiting behind a turn started by ${starter}`, async (t) => {
+		const machine = makeMachine();
+		const command = longCommand(machine);
+		const pi = startPi(machine, { replyScript: command.replyScript }, t);
+		await pi.ready();
+		await begin(pi, machine);
+		await command.underWay();
+
+		const ordinary = "2026-12-27 09:01 Run bbbbb021 ended merged.";
+		writeNotice(machine, ordinary);
+		await sleep(QUIET_MS);
+		const line = tellNow(machine, "Wait for the other Epic.");
+		command.release();
+
+		const [, next] = await waitForRequests(machine.log, 2);
+		assert.deepEqual([timesIn(next, line), timesIn(next, ordinary)], [1, 0], `only the --now line joins the running turn: ${conversation(next)}`);
+		await waitForLines(machine.log, [ordinary], 15_000);
+		await pi.idle();
+		await sleep(QUIET_MS);
+		const last = readRequests(machine.log).at(-1);
+		assert.deepEqual([timesIn(last, line), timesIn(last, ordinary)], [1, 1], "each arrived once");
+	});
+}
+
+void test("with both waiting for an idle Manager the --now lines stand first in the conversation, all in its first request", async (t) => {
+	const machine = makeMachine();
+	const first = startPi(machine, { log: logFile(machine, "first") }, t);
+	await first.ready();
+	await first.stop();
+
+	const ordinary = "2026-12-27 09:01 Run bbbbb021 ended merged.";
+	writeNotice(machine, ordinary);
+	const lines = ["Wait.", "Stop.", "Change course."].map((words) => tellNow(machine, words));
+	const pi = startPi(machine, {}, t);
+	await pi.ready();
+	const [opening] = await waitForRequests(machine.log, 1);
+	assert.deepEqual(lines.map((line) => timesIn(opening, line)), [1, 1, 1], `the first request holds them all: ${conversation(opening)}`);
+	await waitForLines(machine.log, [ordinary], 15_000);
+	await pi.idle();
+	await sleep(QUIET_MS);
+	const last = readRequests(machine.log).at(-1);
+	assert.ok(last !== undefined);
+	const all = [...lines, ordinary];
+	assert.deepEqual(all.map((line) => timesIn(last, line)), [1, 1, 1, 1], "each arrived once");
+	const places = all.map((line) => conversation(last).indexOf(line));
+	assert.deepEqual(places, places.toSorted((a, z) => a - z), "the --now lines came first, in the order they were left");
+});
+
+void test("a --now Notice is delivered as it enters the running turn, and acted on when that run ends well", async (t) => {
+	const machine = makeMachine();
+	const command = longCommand(machine);
+	const pi = startPi(machine, { replyScript: command.replyScript }, t);
+	await pi.ready();
+	await pi.request({ type: "prompt", message: "run the long command" });
+	await command.underWay();
+	fs.writeFileSync(machine.replyHold, "");
+	const line = tellNow(machine, "Stop.");
+	assert.equal(readStatuses(statusFileOf(machine)).get(idOf(line)), undefined, "nothing is recorded while the command still runs");
+	command.release();
+	await waitForRequests(machine.log, 2);
+	assert.equal(readStatuses(statusFileOf(machine)).get(idOf(line)), "delivered");
+	fs.rmSync(machine.replyHold);
+	await pi.idle();
+	assert.equal(readStatuses(statusFileOf(machine)).get(idOf(line)), "acted on");
+});
+
+void test("a --now Notice whose run was aborted after it entered reaches the next session again", async (t) => {
+	const machine = makeMachine();
+	const command = longCommand(machine);
+	const first = startPi(machine, { log: logFile(machine, "first"), replyScript: command.replyScript }, t);
+	await first.ready();
+	await first.request({ type: "prompt", message: "run the long command" });
+	await command.underWay();
+	fs.writeFileSync(machine.replyHold, "");
+	const line = tellNow(machine, "Stop.");
+	command.release();
+	const [, entered] = await waitForRequests(logFile(machine, "first"), 2);
+	assert.equal(timesIn(entered, line), 1, "the line entered the run");
+	await first.request({ type: "abort" });
+	await first.idle();
+	await first.stop();
+	fs.rmSync(machine.replyHold);
+	assert.equal(readStatuses(statusFileOf(machine)).get(idOf(line)), "delivered");
+
+	const next = startPi(machine, { log: logFile(machine, "next") }, t);
+	await next.ready();
+	const [again] = await waitForRequests(logFile(machine, "next"), 1);
+	assert.equal(timesIn(again, line), 1, `the next session is sent the line: ${conversation(again)}`);
+});
+
+void test("a --now Notice left before pi's queue was cleared still reaches the same session, once", async (t) => {
+	const machine = makeMachine();
+	const command = longCommand(machine);
+	const pi = startPi(machine, { replyScript: command.replyScript }, t);
+	await pi.ready();
+	await pi.request({ type: "prompt", message: "run the long command" });
+	await command.underWay();
+	const line = tellNow(machine, "Stop.");
+	await sleep(QUIET_MS);
+	await pi.request({ type: "clear_queue" });
+	command.release();
+	await waitForLines(machine.log, [line], 15_000);
+	await pi.idle();
+	await sleep(QUIET_MS);
+	assert.equal(timesIn(readRequests(machine.log).at(-1), line), 1, "the line arrived, and once");
+	assert.equal(readStatuses(statusFileOf(machine)).get(idOf(line)), "acted on");
+});
+
+void test("a Notice whose run outlasts the retry window is not taken for handled while that run goes on", async (t) => {
+	const machine = makeMachine();
+	const command = longCommand(machine);
+	const pi = startPi(machine, { noticesTtlMs: 1000, replyScript: command.replyScript }, t);
+	await pi.ready();
+	const line = "2026-12-27 09:00 Run aaaaa020 ended merged.";
+	writeNotice(machine, line);
+	await command.underWay();
+	await sleep(QUIET_MS);
+	fs.writeFileSync(machine.replyHold, "");
+	command.release();
+	await waitForRequests(machine.log, 2);
+	assert.equal(readStatuses(statusFileOf(machine)).get(idOf(line)), "delivered");
+	fs.rmSync(machine.replyHold);
+	await pi.idle();
+});
+
+void test("a --now Notice dropped by Escape during a command starts a turn of its own afterwards", async (t) => {
+	// Escape clears pi's queues and then aborts, as these two requests do.
+	const machine = makeMachine();
+	const command = longCommand(machine);
+	const pi = startPi(machine, { replyScript: command.replyScript }, t);
+	await pi.ready();
+	await pi.request({ type: "prompt", message: "run the long command" });
+	await command.underWay();
+	const line = tellNow(machine, "Stop.");
+	await sleep(QUIET_MS);
+	await pi.request({ type: "clear_queue" });
+	await pi.request({ type: "abort" });
+	await waitForLines(machine.log, [line], 15_000);
+	await pi.idle();
+	assert.equal(timesIn(readRequests(machine.log).at(-1), line), 1);
+	assert.equal(readStatuses(statusFileOf(machine)).get(idOf(line)), "acted on");
 });
 
 /** A scratch Factory a real GM session starts through, as install lays it out: the files

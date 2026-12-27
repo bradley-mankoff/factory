@@ -611,14 +611,18 @@ void test("a Notice that arrives while a role has no model reaches no model, sta
 		await pi.ready();
 		await pi.waitForWarning("Missing: demo");
 		const line = "2026-12-14 10:00 Run 50ae54e5 (factory-build) for Bead fac-1 ended merged.";
+		const now = "2026-12-14 10:01 [now] Stop.";
 		writeNotice(machine, line);
+		writeNotice(machine, now);
 		// Several of the Notices reader's one-second reads pass while the role is missing.
 		await sleep(2500);
 		assert.deepEqual(readRequests(machine.log), [], "the Notice reached no model while a role has no model");
 		assert.equal(noticeStatus(machine, line), undefined, "the Notice held while blocked is still pending: no status is recorded for it, neither delivered nor acted on");
 		writeChains(machine, []);
 		const [request] = await pi.waitForRequests(1);
-		assert.ok(request.messages.join("\n").includes(line), "once every role has a model the held Notice is delivered to the model, so it is not lost");
+		assert.ok(request.messages.join("\n").includes(now), "once every role has a model the Notice left with --now is delivered first");
+		const later = (await pi.waitForRequests(2)).at(-1);
+		assert.ok(later?.messages.join("\n").includes(line), "the other held Notice is delivered to the model too, so it is not lost");
 		await pi.idle();
 	} finally {
 		await pi.stop();

@@ -117,6 +117,22 @@ void test("a line sent to an Epic reaches its Owner, from the Owner its Epic Man
 	assert.equal(alone.log("herdr"), "", "nothing is typed into a pane");
 });
 
+void test("--now stands in the line after its date, in any order with the other options, and only when given", () => {
+	const mac = factoryHome();
+	const cwd = epic(mac);
+
+	for (const options of [["--now"], ["--now", "--known"], ["--known", "--now"], []]) {
+		const told = mac.run("tell-pm", [...options, "eo-app-app-1", "Stop."], { cwd });
+		assert.equal(told.status, 0, told.stderr);
+	}
+
+	const [plain, ...now] = lines(mac, "eo-app-app-1").toReversed();
+	assert.match(plain ?? "", /^\d{4}-\d\d-\d\d \d\d:\d\d Stop\.$/);
+	assert.equal(now.length, 3);
+
+	for (const line of now) {assert.match(line, /^\d{4}-\d\d-\d\d \d\d:\d\d \[now\] Stop\.$/);}
+});
+
 void test("a line for a label no Manager ever had is refused, naming the ones there are", () => {
 	const mac = factoryHome();
 	const cwd = epic(mac);

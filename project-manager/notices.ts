@@ -21,9 +21,9 @@
  * error, stays at `delivered` until a later run of the same session settles without abort or
  * error, because that run's conversation held it; a session that ends before any such run
  * leaves it at `delivered`, so the next session delivers it again. A Notice pi never took into
- * the conversation at all -- its send failed after `sendMessage` returned, so no run started, or it waited in pi's queue behind a busy turn that
- * Escape then cleared -- stays pending: no try of it writes a record, so no retry window can reap
- * it into `acted on` and the watchdog ages it from the time on its own line. It goes back to
+ * the conversation at all -- its send failed after `sendMessage` returned, so no run started,
+ * or it waited in pi's queue behind a busy turn that Escape then cleared -- stays pending: no
+ * try of it writes a record, so no retry window can reap it into `acted on` and the watchdog ages it from the time on its own line. It goes back to
  * waiting in the same session and is delivered again there, the wait between tries growing to at
  * most a minute, and no settlement records it acted on (fac-as77.139.6). An id with no record is
  * pending. The id is the hash of the Notice's line, so the same line written twice is one event and
@@ -32,9 +32,22 @@
  * that Notice arrives again; the Project Manager's reading of its Bead and Run is what keeps
  * it from acting on the same ending twice (fac-c94). A session delivers every Notice that is
  * not `acted on` as it starts, so one that was written while the pane was closed is not
- * lost. A batch is handed to pi one Notice at a time, in file order: the first alone, and
- * the rest only once pi has pulled that first into the conversation, so while a send keeps
- * failing only that one Notice is ever tried and nothing piles up as copies in pi's queue.
+ * lost. Ordinary Notices go in batches, one for each run, and one that arrives while a run is
+ * going waits for its end. A batch is handed to pi one Notice at a time, in file order: the
+ * first alone, and the rest only once pi has pulled that first into the conversation, so while
+ * a send keeps failing only that one Notice is ever tried and nothing piles up as copies in
+ * pi's queue.
+ *
+ * The sender decides each time whether a Notice waits so (the Human, 2026-12-27). One left
+ * with `--now` (bin/tell-pm) has `[now]` after its date and passes the ordinary ones and
+ * their batches. The file is therefore also read as a run is prepared and as each of its turns
+ * ends, after the tool calls now running and before the next model call, and all such Notices
+ * enter the conversation there, in file order; a command already running is not stopped. They
+ * are not sent as pi's steering, because pi takes in one steering message for each model call
+ * unless a setting says otherwise, so a second line, or one behind words the person typed,
+ * would come a step late. An idle session is started on them before any ordinary one.
+ * Everything else here holds for both kinds.
+ *
  * While a send of an id is held or queued the session sends that id no more; only a send pi
  * never took into the conversation is sent again, in the same session. One case can still
  * deliver an id twice, and is accepted: an abort that leaves pi's queue uncleared leaves the
@@ -172,6 +185,18 @@ const wholeLines = (contents: string): Array<string> => {
 
 	return lines.map((line) => line.replace(/\r$/, "")).filter((text) => text.trim() !== "");
 };
+
+/** One Notice still to be delivered: its line, the line's id, and whether its sender chose `--now`. */
+type Pending = { id: string; text: string; now: boolean };
+
+/** The mark `bin/tell-pm --now` puts after the date it writes. A mark further on in the line
+ * belongs to a Notice somebody passed on. */
+const nowMark = /^\d{4}-\d\d-\d\d \d\d:\d\d \[now\] /;
+
+/** A Notice as it stands in the conversation: a message of its own that carries its id. */
+const messageOf = (entry: Pending) => ({ customType: "notice", content: `Notice: ${entry.text}`, display: true, details: { id: entry.id } });
+
+type NoticeMessage = ReturnType<typeof messageOf>;
 
 /** What the status file says about one Notice: its status and when that status was recorded,
  * so a delivery stranded by a crashed turn can age out instead of replaying forever. A record
@@ -494,19 +519,20 @@ export default function notices(pi: ExtensionAPI): void {
 	/** The ids this session has handed to pi and not taken back, so a Notice it sent is not
 	 * sent again by a later read while pi still holds it or its queue does. */
 	let sent = new Set<string>();
-	/** The ids of the batch this session most recently handed to pi, whose run has not
-	 * settled yet. While it is not empty no later batch is handed over, so a backlog paces
-	 * itself one batch per run. A batch whose send failed after `sendMessage` returned
-	 * starts no run and settles none, so the read releases it once the session has
-	 * been idle a while: delivery never waits on a run that does not exist. */
+	/** The ids of the batch this session most recently handed to pi, and of the `[now]` Notices
+	 * that joined a run, while that run has not settled yet. While it is not empty no later
+	 * batch is handed over, so a backlog paces itself one batch per run. A batch whose send
+	 * failed after `sendMessage` returned starts no run and settles none, so the read releases
+	 * it once the session has been idle a while: delivery never waits on a run that does not
+	 * exist. */
 	let inFlight: Array<string> = [];
 	/** The rest of the batch most recently picked, waiting to be handed to pi. A batch goes
 	 * to pi one Notice at a time: only its first is sent alone, and the rest stay here until
 	 * pi is seen to hold that first, so a send that keeps failing tries only that one Notice
 	 * and no copy of the rest piles up in pi's queue. If the run settles before the rest are
 	 * handed over, they go in the next batch instead, picked again from the file. */
-	let batchRemainder: Array<{ id: string; text: string }> = [];
-	/** When the batch in flight was handed to pi, so the read can tell a send still being
+	let batchRemainder: Array<Pending> = [];
+	/** When a Notice was last handed to pi, so the read can tell a send still being
 	 * prepared from one that will never start a run. */
 	let inFlightAt = 0;
 	/** How many sends in a row pi never took into the conversation, and until when the next
@@ -532,24 +558,29 @@ export default function notices(pi: ExtensionAPI): void {
 		nextSendAfter = 0;
 	};
 
+	const noteSent = (id: string): void => {
+		sent.add(id);
+		inFlight.push(id);
+		inFlightAt = Date.now();
+	};
+
 	/** Hands one Notice of the batch in flight to pi as a message of its own, never through
 	 * the text box, so an idle session starts its turn and a busy one queues it behind the
 	 * running turn: whether pi took the send call. A send can fail while the session is
 	 * shutting down; the Notice then stays unsent, so the next try sends the same line again,
 	 * because nothing says it was delivered. */
-	const handOver = (entry: { id: string; text: string }): boolean => {
+	const handOver = (entry: Pending): boolean => {
+		// Noted first: pi begins preparing the run inside this call, and that reads the file.
+		noteSent(entry.id);
+
 		try {
-			pi.sendMessage(
-				{ customType: "notice", content: `Notice: ${entry.text}`, display: true, details: { id: entry.id } },
-				{ triggerTurn: true, deliverAs: "followUp" },
-			);
+			pi.sendMessage(messageOf(entry), { triggerTurn: true, deliverAs: "followUp" });
 		} catch {
+			sent.delete(entry.id);
+			inFlight = inFlight.filter((id) => id !== entry.id);
+
 			return false;
 		}
-
-		sent.add(entry.id);
-		inFlight.push(entry.id);
-		inFlightAt = Date.now();
 
 		return true;
 	};
@@ -575,6 +606,103 @@ export default function notices(pi: ExtensionAPI): void {
 		batchRemainder = [];
 
 		if (unheld.length > 0) {noteFailedSend();}
+	};
+
+	/**
+	 * How long a `delivered` record stays retryable: a Notice whose turn never settled
+	 * stays at `delivered` so the next session retries it, but a delivery stranded days
+	 * ago is a handled Notice whose retry already ran, and retrying it again replays work
+	 * the Project Manager has done (fac-1qi). Past this window the record reads as
+	 * `acted on`, and the reaping is written back so it stays reaped. A day keeps an
+	 * overnight crash retryable while a days-old backlog never replays; the status check
+	 * and the Asks list are the backstop for the rare Notice reaped before it was handled.
+	 * Only a Notice pi pulled into the conversation has a `delivered` record to reap: one
+	 * pi never held stays pending, however long its sends keep failing, and is never reaped
+	 * (fac-as77.139.6).
+	 */
+	const deliveredTtlMs = readPositiveInt("FACTORY_NOTICES_DELIVERED_TTL_MS", 24 * 60 * 60 * 1000);
+
+	/** Records as acted on, in `statuses` and in the status file, every delivery stranded past
+	 * its retry window. */
+	const reapStranded = (statuses: Map<string, StatusRecord>): void => {
+		const now = Date.now();
+
+		for (const [id, entry] of statuses) {
+			// One whose run is still going is that run's to settle, however long it takes.
+			if (entry.status === "delivered" && !inFlight.includes(id) && now - entry.at > deliveredTtlMs) {
+				// Stranded past its retry window: a handled Notice whose retry already ran.
+				// Written back as acted on so a longer window later never replays it.
+				try {
+					record(statusFile, id, "acted on");
+				} catch {
+					// No record, so the next read reaps it again.
+				}
+
+				statuses.set(id, { status: "acted on", at: now });
+			}
+		}
+	};
+
+	/** The Notices in the file this session has not sent and nobody has acted on, oldest first:
+	 * the file is append-only, so file order is oldest first. */
+	const pendingNotices = (file: string): Array<Pending> => {
+		let contents: string;
+
+		try {
+			contents = readFileSync(file, "utf8");
+		} catch {
+			// The file is the Run's to write; until it exists there is nothing to deliver.
+			return [];
+		}
+
+		const statuses = readStatuses(statusFile);
+		reapStranded(statuses);
+		const pending = new Map<string, Pending>();
+
+		for (const text of wholeLines(contents)) {
+			const id = idOf(text);
+
+			if (sent.has(id) || statuses.get(id)?.status === "acted on") {continue;}
+
+			pending.set(id, { id, text, now: nowMark.test(text) });
+		}
+
+		return [...pending.values()];
+	};
+
+	/** Records that a Notice stands in this session's conversation. */
+	const hold = (id: string): void => {
+		held.add(id);
+
+		try {
+			record(statusFile, id, "delivered");
+		} catch {
+			// No record, so the Notice stays pending and the next session delivers it again.
+		}
+	};
+
+	/** Brings every waiting `[now]` Notice into the conversation at once with `enter`, at a point
+	 * where pi appends to it directly, so none can fail or be dropped from a queue. */
+	const bringIn = (file: string, enter: (message: NoticeMessage) => void): void => {
+		if (publishedMissingRoles().length > 0) {return;}
+
+		for (const entry of pendingNotices(file).filter((each) => each.now)) {
+			enter(messageOf(entry));
+			noteSent(entry.id);
+			hold(entry.id);
+		}
+	};
+
+	/** Has `take` read the file, but only between this session's start and its shutdown, and only
+	 * while it holds the pane's lock. */
+	const readWhenHolder = (take: (file: string) => void): void => {
+		if (!timer || !noticeFile) {return;}
+
+		try {
+			if (takeLock(lockFile)) {take(noticeFile);}
+		} catch {
+			// The next read picks up where this one stopped.
+		}
 	};
 
 	/** Whether the run that is ending ended in a provider error, which pi's settled event does
@@ -624,31 +752,17 @@ export default function notices(pi: ExtensionAPI): void {
 		 */
 		const maxPerRead = readPositiveInt("FACTORY_NOTICES_MAX_PER_READ", 3);
 
-		/**
-		 * How long a `delivered` record stays retryable: a Notice whose turn never settled
-		 * stays at `delivered` so the next session retries it, but a delivery stranded days
-		 * ago is a handled Notice whose retry already ran, and retrying it again replays work
-		 * the Project Manager has done (fac-1qi). Past this window the record reads as
-		 * `acted on`, and the reaping is written back so it stays reaped. A day keeps an
-		 * overnight crash retryable while a days-old backlog never replays; the status check
-		 * and the Asks list are the backstop for the rare Notice reaped before it was handled.
-		 * Only a Notice pi pulled into the conversation has a `delivered` record to reap: one
-		 * pi never held stays pending, however long its sends keep failing, and is never reaped
-		 * (fac-as77.139.6).
-		 */
-		const deliveredTtlMs = readPositiveInt("FACTORY_NOTICES_DELIVERED_TTL_MS", 24 * 60 * 60 * 1000);
-
-		/** Delivers at most a small bounded batch of the oldest whole lines whose Notices are
-		 * not yet `acted on`: the file is append-only, so file order is oldest first. One batch
-		 * per run, handed over one Notice at a time: the batch's first alone, and the rest only
-		 * once pi is seen to hold that first, joining its run; if that run settles first, the
-		 * rest go in the next batch. While the run carrying the last batch has not settled,
-		 * later reads hand over no new batch (a batch whose send failed after returning is
-		 * released once the session is idle, as the check below does), so a backlog paces
-		 * itself one batch per turn instead of filling the queue with a turn for every stranded
-		 * line at once (fac-1qi, fac-as77.139.6). A batch picked while the model-roles block
-		 * stands is sent nowhere and recorded nowhere: it waits pending in the file until the
-		 * roles are set, then a later read sends it (fac-as77.29.4). */
+		/** Starts an idle session on its `[now]` Notices. Without any, or while a run is going, it
+		 * delivers a small batch of the oldest ordinary ones not yet `acted on`. One batch per run, handed
+		 * over one Notice at a time: the batch's first alone, and the rest only once pi is seen
+		 * to hold that first, joining its run; if that run settles first, the rest go in the next
+		 * batch. While the run carrying the last batch has not settled, later reads hand over no
+		 * new batch (a batch whose send failed after returning is released once the session is
+		 * idle, as the check below does), so a backlog paces itself one batch per turn instead of
+		 * filling the queue with a turn for every stranded line at once (fac-1qi,
+		 * fac-as77.139.6). A batch picked while the model-roles block stands is sent nowhere and
+		 * recorded nowhere: it waits pending in the file until the roles are set, then a later
+		 * read sends it (fac-as77.29.4). */
 		const deliver = (): void => {
 			// Kept reports move into the file before the batch is picked, whatever the
 			// batch's state: they are pending Notices from here on, delivered under the
@@ -694,44 +808,11 @@ export default function notices(pi: ExtensionAPI): void {
 				return;
 			}
 
-			const statuses = readStatuses(statusFile);
-			let contents: string;
-
-			try {
-				contents = readFileSync(noticeFile, "utf8");
-			} catch {
-				// The file is the Run's to write; until it exists there is nothing to deliver.
-				return;
-			}
-
-			const now = Date.now();
-
-			for (const [id, entry] of statuses) {
-				if (entry.status === "delivered" && now - entry.at > deliveredTtlMs) {
-					// Stranded past its retry window: a handled Notice whose retry already ran.
-					// Written back as acted on so a longer window later never replays it.
-					try {
-						record(statusFile, id, "acted on");
-					} catch {
-						// No record, so the next read reaps it again.
-					}
-
-					statuses.set(id, { status: "acted on", at: now });
-				}
-			}
-
-			const batch: Array<{ id: string; text: string }> = [];
-
-			for (const text of wholeLines(contents)) {
-				if (batch.length >= maxPerRead) {break;}
-
-				const id = idOf(text);
-
-				if (sent.has(id) || batch.some((entry) => entry.id === id) || statuses.get(id)?.status === "acted on")
-					{continue;}
-
-				batch.push({ id, text });
-			}
+			// An idle session is started with the last `[now]` Notice, and the earlier ones are
+			// brought in ahead of it as that run is prepared. A busy one takes them all by itself.
+			const waiting = pendingNotices(noticeFile);
+			const lastNow = ctx.isIdle() ? waiting.findLast((entry) => entry.now) : undefined;
+			const batch = lastNow ? [lastNow] : waiting.filter((entry) => !entry.now).slice(0, maxPerRead);
 
 			if (batch.length === 0) {return;}
 
@@ -763,11 +844,7 @@ export default function notices(pi: ExtensionAPI): void {
 		};
 
 		timer = setInterval(() => {
-			try {
-				if (takeLock(lockFile)) {deliver();}
-			} catch {
-				// The next read picks up where this one stopped.
-			}
+			readWhenHolder(deliver);
 		}, readEveryMs);
 	});
 
@@ -779,9 +856,10 @@ export default function notices(pi: ExtensionAPI): void {
 	});
 
 	// A Notice counts as delivered only while a run or the conversation really holds it, so
-	// pi pulling a Notice message into the conversation is what holds it here, and is the one
-	// place `delivered` is written: a Notice recorded here is in the conversation, and one
-	// pi never pulled there has no record for a retry window or a settlement to reap. A Notice
+	// pi pulling a Notice message into the conversation is what holds it here, unless `bringIn`
+	// put it there, and nothing else writes `delivered`: a Notice recorded here is in the
+	// conversation, and one that never came there has no record for a retry window or a
+	// settlement to reap. A Notice
 	// sent while the Manager is busy waits in pi's follow-up queue until pi takes it there, and
 	// a queue pi clears (Escape in pi's interactive mode clears both queues and aborts) drops
 	// it without ever arriving: that Notice was never held, so no settlement may record it
@@ -789,21 +867,15 @@ export default function notices(pi: ExtensionAPI): void {
 	const confirmHeld = (message: { role: string; customType?: unknown; details?: unknown }): void => {
 		if (message.role !== "custom" || message.customType !== "notice") {return;}
 
-		// The id `handOver` sent with the message.
+		// The id `messageOf` put in the message.
 		if (!isObject(message.details) || !("id" in message.details) || !isString(message.details.id)) {return;}
 
 		const { id } = message.details;
 
 		if (!sent.has(id) || held.has(id)) {return;}
 
-		held.add(id);
 		noteHeldSend();
-
-		try {
-			record(statusFile, id, "delivered");
-		} catch {
-			// No record, so the Notice stays pending and the next session delivers it again.
-		}
+		hold(id);
 	};
 
 	// Pi emits a message's end event as it takes the message into the conversation.
@@ -814,6 +886,23 @@ export default function notices(pi: ExtensionAPI): void {
 	pi.on("agent_start", async () => {
 		runFailed = false;
 		agentEndSeen = false;
+	});
+
+	// Pi puts what is sent here ahead of the message that starts the run, whoever sent that.
+	pi.on("before_agent_start", async () => {
+		readWhenHolder((file) => {bringIn(file, (message) => {pi.sendMessage(message, { triggerTurn: false });});});
+	});
+
+	// Pi appends the entries returned here before it asks the model again, and `continue` has it
+	// ask again even when the turn was the run's last. After a turn that failed or was aborted
+	// the model would not be asked with them, so the lines wait for the next run.
+	pi.on("turn_end", async (event, ctx) => {
+		if (event.outcome !== "completed" || ctx.signal?.aborted) {return undefined;}
+
+		const entries = [...event.entries];
+		readWhenHolder((file) => {bringIn(file, (message) => {entries.push({ type: "custom_message", ...message });});});
+
+		return entries.length > event.entries.length ? { entries, continue: true } : undefined;
 	});
 
 	// The run that carried a Notice reaches its end. Pi's settled event says only whether the

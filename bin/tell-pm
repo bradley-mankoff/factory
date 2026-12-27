@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Leaves a Notice where its Manager will read it, typing nothing into any pane.
 
-    tell-pm "<epic id, or a Bead under it>" "<line>"
-    tell-pm "<manager label>" "<line>"
+    tell-pm [--now] "<epic id, or a Bead under it>" "<line>"
+    tell-pm [--now] "<manager label>" "<line>"
 
 An Epic's id reaches its Epic Owner, and from that Owner's own pane it reaches the Epic Manager
 below it. So an Epic Manager writes to its Owner, an Owner to its Epic Manager, and everyone else to
@@ -14,7 +14,10 @@ Name an Epic by its id and never by a label typed by hand: labels are shortened 
 naming the Managers this Mac knows.
 
 The line is dated and added to ~/.local/share/factory/notices/<label>.md, which that Manager's
-session takes from (project-manager/notices.ts). A line break becomes a space.
+session takes from (project-manager/notices.ts). A line break becomes a space. It waits for the end
+of a busy Manager's turn, unless the sender chose --now: then `[now]` stands after its date, and that
+session brings it in before the Manager's next step. The mark is all that session goes by, so words
+that themselves begin with `[now]` arrive the same way.
 
 --known, for the Factory's own programs, names a Manager from recorded state and skips the check, so
 a Run's ending lands even for a Manager that has not started yet. --held keeps the line in
@@ -39,11 +42,13 @@ def label_for_epic(epic, main):
 
 
 def main(argv):
-    known = held = False
-    while argv[:1] and argv[0] in ("--known", "--held"):
-        known, held, argv = known or argv[0] == "--known", held or argv[0] == "--held", argv[1:]
+    options = set()
+    while argv[:1] and argv[0] in ("--known", "--held", "--now"):
+        options.add(argv[0])
+        argv = argv[1:]
+    known, held = "--known" in options, "--held" in options
     if len(argv) != 2 or not argv[0] or not argv[1].strip() or (held and not known):
-        sys.exit('usage: tell-pm "<epic id or manager label>" "<line>"')
+        sys.exit('usage: tell-pm [--now] "<epic id or manager label>" "<line>"')
     address, line = argv[0], " ".join(argv[1].split())
     label = address
     if not known and managers.role_of(address) is None:
@@ -59,7 +64,7 @@ def main(argv):
         sys.exit(f"tell-pm: no Manager has had the label {label}, so nothing was left. Name the Epic by its id, or one of: {there}.")
     os.makedirs(NOTICES, exist_ok=True)
     with open(os.path.join(NOTICES, f"{label}.{'held' if held else 'md'}"), "a", encoding="utf8") as handle:
-        handle.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M} {line}\n")
+        handle.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M} {'[now] ' if '--now' in options else ''}{line}\n")
 
 
 main(sys.argv[1:])

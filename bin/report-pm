@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Leaves a line for another project's Project Manager, starting that Manager first when none runs.
 
-    report-pm <project folder> "<one line>"
+    report-pm [--now] <project folder> "<one line>"
 
-The line reaches it as a Notice. When no Project Manager runs there, one is opened in a new herdr
-space that takes no focus, and the line is left only once its session has taken its pane's Notices,
-because an earlier one would be recorded as already acted on. Three cases start nothing: a project
-below this Mac's priority floor, one that is paused or retired, and any project when the caller is
-inside a Run, which opens nothing in the person's own herdr. The line is then kept beside the Notice
-file and delivered when that Manager next starts.
+The line reaches it as a Notice, and --now means what it does in bin/tell-pm. When no Project Manager
+runs there, one is opened in a new herdr space that takes no focus, and the line is left only once
+its session has taken its pane's Notices, because an earlier one would be recorded as already acted
+on. Three cases start nothing: a project below this Mac's priority floor, one that is paused or
+retired, and any project when the caller is inside a Run, which opens nothing in the person's own
+herdr. The line is then kept beside the Notice file and delivered when that Manager next starts.
 
 A line one Manager sends another also goes into the news, for the person's catch-up. When the line
 cannot be left the command says why and exits nonzero. --woken marks the Factory's own waking
@@ -42,10 +42,13 @@ def leave(label, line, *how):
 
 
 def main(argv):
-    woken = argv[:1] == ["--woken"]
-    argv = argv[1:] if woken else argv
+    options = set()
+    while argv[:1] and argv[0] in ("--woken", "--now"):
+        options.add(argv[0])
+        argv = argv[1:]
+    woken, now = "--woken" in options, ["--now"] if "--now" in options else []
     if len(argv) != 2 or not argv[1].strip():
-        sys.exit('usage: report-pm <project folder> "<one line>"')
+        sys.exit('usage: report-pm [--now] <project folder> "<one line>"')
     folder, line = os.path.abspath(os.path.expanduser(argv[0])), argv[1]
     top = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True, text=True) if os.path.isdir(folder) else None
     if top is None or top.returncode != 0:
@@ -55,16 +58,16 @@ def main(argv):
     if find(label) is None:
         waits = "" if woken else why_it_waits(folder)
         if waits:
-            leave(label, line, "--held")
+            leave(label, line, "--held", *now)
             print(f"report-pm: {name} {waits} and no Project Manager runs there, so the line waits until that Manager next starts.")
         else:
             try:
                 open_in_new_space(folder, label, START, "report-pm")
             except ManagerNotStarted as failure:
                 sys.exit(f"report-pm: {label} is not running and did not start ({failure}), so the line was not left.\nStart it by hand: cd {folder} && {START}, then send it again.")
-            leave(label, line)
+            leave(label, line, *now)
     else:
-        leave(label, line)
+        leave(label, line, *now)
     sender = os.environ.get("FACTORY_PM_AGENT") or ""
     if not woken and sender != "gm":
         news.happened(news.REQUEST, name, f"{sender or 'A Project Manager'} asked {name}: {line}")

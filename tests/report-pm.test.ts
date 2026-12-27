@@ -60,6 +60,27 @@ void test("where nothing may be started the line waits for that Manager's next s
 	}
 });
 
+void test("--now marks the line, in any order with --woken", () => {
+	const mac = factoryHome();
+	const folder = mac.project("radio");
+	mac.manager("pm-radio", { role: "pm", folder, state: "idle" });
+
+	for (const options of [["--now"], ["--now", "--woken"], ["--woken", "--now"]]) {
+		const left = mac.run("report-pm", [...options, folder, "Stop."]);
+		assert.equal(left.status, 0, left.stderr);
+	}
+
+	assert.deepEqual(linesOf(mac, "pm-radio.md"), ["[now] Stop.", "[now] Stop.", "[now] Stop."]);
+});
+
+void test("a line left with --now keeps its mark while it waits for a Manager that is not opened", () => {
+	const mac = factoryHome();
+	const folder = mac.project("radio", { state: "paused" });
+	const kept = mac.run("report-pm", ["--now", folder, "Stop."]);
+	assert.equal(kept.status, 0, kept.stderr);
+	assert.deepEqual([linesOf(mac, "pm-radio.held"), linesOf(mac, "pm-radio.md")], [["[now] Stop."], []]);
+});
+
 void test("a Manager that cannot be started leaves nothing behind, and the reason and the way by hand are said", () => {
 	const mac = factoryHome();
 	const folder = mac.project("radio");
