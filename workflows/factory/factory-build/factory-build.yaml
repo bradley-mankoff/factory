@@ -112,10 +112,9 @@ nodes:
         # last, so its output is the loop's output. A shell step, not a model: it reads only
         # approved, each finding's class and its needs_manager value, never a finding's
         # words, and it passes the review's feedback and findings on untouched, because a
-        # model copying them could mangle a character the Bead must keep. In one pass it
-        # sets next for the loop's end condition, records a refusal, and briefs the next
-        # round, because each of those reads the same verdict and splitting them would
-        # leave this step finishing before them, with the loop's output in their hands.
+        # model copying them could mangle a character the Bead must keep. It also records a
+        # refusal and briefs the next round: a step of its own for either would need this
+        # one's answer, so it would finish last, and its output would be the loop's.
         #
         # A refusal is recorded when it happens, in every round: its findings go on the Bead
         # with the words a refusal's comment has always opened with, because the attempts on
@@ -128,6 +127,8 @@ nodes:
         # round's own commit its baseline. The withheld note bin/finish reads is written only
         # when no round follows: the verdict ended the loop, or this was the third refusal and
         # the loop's rounds are spent. A Run refused once and then landed must not carry it.
+        # The refusals of this Run are counted in spec-refusal-count, and the 3 they are
+        # compared with is the loop's max_iterations: change both together.
         #
         # It also leaves the mark spec-reviewed, after a refusal's comment on the Bead has
         # succeeded, so a resume after a failed comment does not take the round for one
@@ -186,7 +187,7 @@ nodes:
                 rework_brief=$(printf '%s\n\nBefore you finish, run the narrow check for this Bead: %s' "$rework_brief" "$INPUTS_CHECK_COMMAND")
               fi
               rework_brief=$(printf '%s\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Owner judges your reasons from the last message.' "$rework_brief")
-              earlier_findings=$(printf 'This is a later round. The spec review said: %s\n\nCheck each earlier finding below and what its fix broke. Carry forward, with its class, every earlier finding that still stands, documents and notes included. Refuse for a new finding only when it is a reachable_error: the change loses a person work, or a person would meet it as a crash. Every other new finding is a note.\n\n%s' "$feedback" "$lines")
+              earlier_findings=$(printf 'This is a later round. The spec review said: %s\n\nCheck each earlier finding below and what its fix broke. Carry forward, with its class, every earlier finding that still stands, documents and notes included. Refuse for a new finding only when it is a reachable_error: the change loses work a person did, or a person would meet it as a crash. Every other new finding is a note.\n\n%s' "$feedback" "$lines")
             fi
             python3 - "$next" "$approved" "$feedback" "$findings" "$rework_brief" "$earlier_findings" <<'PYEOF'
             import json, sys

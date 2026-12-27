@@ -86,8 +86,6 @@ restore)
 		fi
 	done <"$keys_file"
 	if [ ! -s "$lines_file" ]; then
-		# This restore changed nothing, so an earlier round's file here would name keys
-		# this round did not change; take it away with the nothing.
 		rm -f "$changed"
 		printf 'git-config-guard: no guarded shared git config key changed.\n'
 		exit 0

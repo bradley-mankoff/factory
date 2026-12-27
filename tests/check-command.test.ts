@@ -20,7 +20,6 @@ const root = join(import.meta.dirname, "..");
 
 const yamlOf = (workflow: string) => join(root, "workflows", "factory", workflow, `${workflow}.yaml`);
 
-/** One field of one node of a core Workflow: its one-line scalar, and its dedented block when it has one. */
 /** The shell Archon runs for one node of a core Workflow, dedented from its YAML. */
 const nodeBash = (workflow: string, id: string): string => {
 	const field = nodeField(yamlOf(workflow), id, "bash");

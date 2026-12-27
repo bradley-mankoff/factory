@@ -538,21 +538,6 @@ void test("a standards review's withholding in factory-build names that review",
 	);
 });
 
-void test("a standards review's withholding in the gated build names that review", () => {
-	const h = makeHarness();
-	h.note("withheld", "the standards review\n");
-
-	const result = h.run("factory-build", h.beadComments([
-		"Standards review withheld approval in Run run-123; the commits stay on its branch:\nA wrong sentence.\nThe whole output of the checks step is saved at /tmp/checks-output.",
-	]));
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(
-		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval (its first attempt on this Bead); the findings are on Bead fac-1.",
-	);
-});
-
 // The note is the interface: bin/finish can report a review stop only when the node that
 // ended the Run leaves `withheld`, and the Notice names whichever review the note names.
 // A node that stops writing it reports the stop as a broken Run (fac-8yb).

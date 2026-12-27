@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -321,9 +321,11 @@ void test("in a second round the work prompt holds the findings and the narrow c
 		mkdirSync(join(home, ".local", "share", "factory"), { recursive: true });
 		mkdirSync(stubBin, { recursive: true });
 		mkdirSync(artifacts, { recursive: true });
+		mkdirSync(join(dir, ".beads"));
 		symlinkSync(join(root, "bin"), join(home, ".local", "share", "factory", "bin"), "dir");
-		// The real bd prints this on stdout for `comments add`; a step that declares an output_format must not let it reach stdout.
-		writeFileSync(join(stubBin, "bd"), "#!/bin/sh\nif [ \"$1\" = comments ] && [ \"$2\" = add ]; then printf 'Comment added to %s\\n' \"$3\"; fi\n", { mode: 0o755 });
+		copyFileSync(join(import.meta.dirname, "fixtures", "stand-in-bd.py"), join(stubBin, "bd"));
+		chmodSync(join(stubBin, "bd"), 0o755);
+		writeFileSync(join(dir, ".beads", "stand-in.json"), JSON.stringify([{ id: "fac-1" }]));
 
 		// The verdict step a refusal round ends with, run as Archon runs it: its output's
 		// briefs are what the next round's prompts hold.
@@ -333,6 +335,7 @@ void test("in a second round the work prompt holds the findings and the narrow c
 		const verdictScript = spliceVerdict(nodeBody(buildYaml, "verdict", "bash"), false, "No test at the module's interface.", findings);
 
 		const verdictResult = spawnSync("bash", ["-c", verdictScript], {
+			cwd: dir,
 			encoding: "utf8",
 			env: {
 				...process.env,

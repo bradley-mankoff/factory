@@ -44,9 +44,9 @@ export type ArchonRun = {
 	/** What a paused Run waits on the person for, at a Human gate. */
 	question?: string;
 	active_nodes?: Array<string>;
-	/** The Workflow's graph as Archon keeps it with the Run: a loop group stands for its steps inside it,
-	 * and the folder Archon captured the Workflow source into, named with the dispatch that names
-	 * the source, pack and Workflow inside it. */
+	/** What Archon keeps with the Run: the Workflow's graph, where a loop group stands for the steps
+	 * inside it; the folder it captured the Workflow's source into; and the dispatch, which names the
+	 * source, pack and Workflow inside that folder. */
 	metadata?: { terminal_graph?: { node_ids: Array<string> }; workflow_source?: { root: string }; dispatch?: { source?: string; pack?: string; pack_workflow?: string } };
 	/** Each node's state, as `workflow runs --verbose` adds it: inside a loop, a step is `<group>.<step>` with its round in its loop path and its start on its invocation. */
 	nodes?: Array<{ nodeId: string; state?: string; execution?: { path?: string; invocation?: { loopPath?: Array<{ groupId: string; iteration: number }>; startedAt?: string } } }>;

@@ -236,7 +236,7 @@ void test("the third refusal leaves its comment and the withheld note (fac-as77.
 		const last = lastRun.node(script);
 
 		assert.equal(last.status, 0, `${workflow}'s verdict node: ${last.stderr}`);
-		assert.equal(verdictOf(last.stdout).next, "rework", `${workflow}'s verdict still reads rework from the classes one round before the cap`);
+		assert.equal(verdictOf(last.stdout).next, "rework", `${workflow}'s verdict reads only the classes, and leaves the cap to the loop`);
 		assert.equal(lastRun.comments().length, 1, `${workflow}'s last refusal leaves its comment on the Bead`);
 		assert.equal(readFileSync(join(lastRun.artifacts, "withheld"), "utf8"), "the spec review\n", `${workflow}'s last refusal leaves bin/finish the spec review's name`);
 		assert.equal(readFileSync(join(lastRun.artifacts, "flows-start-tree"), "utf8"), "tree-def\n", `${workflow}'s last refusal leaves the start tree standing`);
