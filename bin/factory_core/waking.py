@@ -144,7 +144,7 @@ def going_next(held, limit):
         candidates.append((effective_project_level(entry), entry.get("due") or "9999", name, repo))
     chosen = []
     for _priority, _due, name, repo in sorted(candidates):
-        # Beads is asked only as far down the roadmap as there are places to fill.
+        # Beads is asked only as far down this line as there are places to fill.
         what = something_to_do(repo)
         if what:
             chosen.append((repo, name, what))

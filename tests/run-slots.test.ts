@@ -81,7 +81,7 @@ const startIn = (mac: Home, archonAt: string, folder: string, ...args: Array<str
 
 type QueueEntry = { bead?: string; state?: string; sorted_place?: boolean; bead_priority?: number; epic_priority?: number; project_priority?: number; piece_priority?: number; description?: string; order?: number; project_known?: boolean; epic_known?: boolean; piece_known?: boolean };
 
-type WaitingListed = { waiting: Array<{ bead: string; pane: string; workflow: string; what: string; why: string }> };
+type WaitingListed = { bead: string; pane: string; workflow: string; what: string; why: string };
 
 type ByOldKey = { bead: string; key: [number, number, number, number] };
 
@@ -138,6 +138,10 @@ const startedBeads = (mac: Home): Array<string> =>
 	archonCalls(mac).filter((args) => args[0] === "workflow" && (args[1] === "run" || args[1] === "resume"))
 		.map((args) => args[1] === "resume" ? "resume" : (args.find((each) => each.includes(" · ")) ?? "").split(" · ").at(-1) ?? "");
 
+/** The starts that wait, best first, as `factory runs --json` lists them. */
+const waitingListed = (mac: Home): Array<WaitingListed> =>
+	promised<{ waiting: Array<WaitingListed> }>(mac.run("factory", ["runs", "--json"]).stdout).waiting;
+
 /** What every holder has printed to its log so far. */
 const queueLogsText = (mac: Home): string => {
 	const queue = join(mac.factory, "run-queue");
@@ -184,6 +188,10 @@ const rootAsksIn = (path: string): number =>
 const bdShowsIn = (path: string, bead: string): number =>
 	bdCallsIn(path).filter((line) => line === `show ${bead} --json`).length;
 
+const placesGivenBack = async (mac: Home): Promise<void> => {
+	await until(() => readdirSync(join(mac.factory, "run-queue")).every((name) => !/^\d+-\d+$/.test(name)), "every place was given back");
+};
+
 /** Free the built Runs one by one until `count` Runs were started in all, and every holder has given its place back. */
 const freeRunsInTurn = async (mac: Home, count: number): Promise<void> => {
 	for (let run = 0; run < count; run++) {
@@ -191,11 +199,7 @@ const freeRunsInTurn = async (mac: Home, count: number): Promise<void> => {
 		await until(() => startedRuns(mac) === run + 2 || startedRuns(mac) === count, `Run ${run + 1} gave its place to the next start`);
 	}
 
-	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
-};
-
-const placesGivenBack = async (mac: Home): Promise<void> => {
-	await until(() => readdirSync(join(mac.factory, "run-queue")).every((name) => !/^\d+-\d+$/.test(name)), "every place was given back");
+	await placesGivenBack(mac);
 };
 
 void test("a raised limit counts at once for a start that waits, and a lowered one stops nothing that builds", async () => {
@@ -339,7 +343,7 @@ void test("a review of an Epic and a resume of its piece go before a P1 piece of
 	mac.stand("ended-22222222", "");
 	await until(() => startedRuns(mac) === 4, "the P2 Epic's piece took the last place");
 	ends(mac, 3);
-	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+	await placesGivenBack(mac);
 
 	assert.deepEqual(startedBeads(mac).slice(1), ["appc-epic1", "resume", "appc-epic2.1"], "the review first, the resume of the P1 Epic's P2 piece second, the P2 Epic's P1 piece last");
 });
@@ -377,7 +381,7 @@ void test("a start bd cannot answer for counts as P2 at every level until bd ans
 	ends(mac, 1);
 	await until(() => startedRuns(mac) === 3, "the earlier start took the next place");
 	ends(mac, 2);
-	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+	await placesGivenBack(mac);
 
 	assert.deepEqual(startedBeads(mac).slice(1), ["appb-epic1.1", "appb-epic2.1"], "the start bd answered for went first");
 });
@@ -420,10 +424,10 @@ void test("the queued line, the waiting lines and the JSON why name the three le
 	assert.ok(ordinaryLine.includes(ordinaryWhy), "the ordinary queued line names its three levels");
 	assert.doesNotMatch(ordinaryLine, /emergency/, "nothing lifted the ordinary start, so its line says no emergency");
 
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["appd-epic0.1", "appb-epic1.1"], "factory runs lists the lifted start first");
-	assert.deepEqual(listed.waiting[0], { bead: "appd-epic0.1", pane: "pm-appd", workflow: "factory-build", what: "factory-build Run for Bead appd-epic0.1", why: liftedWhy }, "the lifted entry keeps its fields and gains why");
-	assert.deepEqual(listed.waiting[1], { bead: "appb-epic1.1", pane: "pm-appb", workflow: "factory-build", what: "factory-build Run for Bead appb-epic1.1", why: ordinaryWhy }, "the ordinary entry keeps its fields and gains why");
+	const listed = waitingListed(mac);
+	assert.deepEqual(listed.map((entry) => entry.bead), ["appd-epic0.1", "appb-epic1.1"], "factory runs lists the lifted start first");
+	assert.deepEqual(listed[0], { bead: "appd-epic0.1", pane: "pm-appd", workflow: "factory-build", what: "factory-build Run for Bead appd-epic0.1", why: liftedWhy }, "the lifted entry keeps its fields and gains why");
+	assert.deepEqual(listed[1], { bead: "appb-epic1.1", pane: "pm-appb", workflow: "factory-build", what: "factory-build Run for Bead appb-epic1.1", why: ordinaryWhy }, "the ordinary entry keeps its fields and gains why");
 
 	const text = mac.run("factory", ["runs"]).stdout;
 	assert.ok(text.includes(`waiting 1  factory-build Run for Bead appd-epic0.1: ${liftedWhy}\n`), "the first waiting line names the lifted levels");
@@ -462,8 +466,8 @@ void test("a waiting entry written by the old program stands before every new st
 
 	assert.deepEqual(byOldKey.map((entry) => entry.bead), ["legacy-1", "appb-epic1.1"], "by the old key the old entry stands before the new one, even at bead and Epic P4");
 
-	const listedWaiting = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(listedWaiting.waiting.map((entry) => entry.bead), ["legacy-1", "appb-epic1.1"], "factory runs also lists the old entry before the new start");
+	const listedWaiting = waitingListed(mac);
+	assert.deepEqual(listedWaiting.map((entry) => entry.bead), ["legacy-1", "appb-epic1.1"], "factory runs also lists the old entry before the new start");
 
 	ends(mac, 0);
 	await aWhile();
@@ -472,7 +476,7 @@ void test("a waiting entry written by the old program stands before every new st
 	rmSync(join(queue, legacyName));
 	await until(() => startedRuns(mac) === 2, "the new start went once the old entry was gone");
 	ends(mac, 1);
-	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+	await placesGivenBack(mac);
 });
 
 void test("a piece directly under the root Bead counts as its own Epic and at P0 does not raise its project", async () => {
@@ -504,8 +508,8 @@ void test("a piece directly under the root Bead counts as its own Epic and at P0
 	startIn(mac, archonAt, appd, "workflow", "run", "factory-build", "pm-appd · appd-epic0.1");
 
 	await untilAnswered(mac);
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.equal(listed.waiting.find((entry) => entry.bead === "appf-1")?.why, "Its project is P1 and the piece is its own Epic at P0. The piece is P0, an emergency, and as its own Epic that does not raise its project.", "the direct piece's why says it is its own Epic and does not raise its project");
+	const listed = waitingListed(mac);
+	assert.equal(listed.find((entry) => entry.bead === "appf-1")?.why, "Its project is P1 and the piece is its own Epic at P0. The piece is P0, an emergency, and as its own Epic that does not raise its project.", "the direct piece's why says it is its own Epic and does not raise its project");
 
 	await freeRunsInTurn(mac, 5);
 
@@ -534,9 +538,9 @@ for (const sessionEpic of ["FACTORY_EM_EPIC", "FACTORY_EO_EPIC"]) {
 		assert.match(startInWith(mac, archonAt, appd, { [sessionEpic]: "appd-epic0" }, "workflow", "run", "factory-research", "pm-appd · which of the two is faster?"), /queued/, "the research start waits");
 
 		await untilAnswered(mac);
-		const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-		assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["", "appb-epic1.1"], "the research start stands first");
-		assert.equal(listed.waiting[0]?.why, "Its project is P4, its Epic is P0 and the piece is P0. Its Epic is P0, an emergency, so it goes ahead of every project's ordinary work.", "the research start's why names its asked-from Epic's levels");
+		const listed = waitingListed(mac);
+		assert.deepEqual(listed.map((entry) => entry.bead), ["", "appb-epic1.1"], "the research start stands first");
+		assert.equal(listed[0]?.why, "Its project is P4, its Epic is P0 and the piece is P0. Its Epic is P0, an emergency, so it goes ahead of every project's ordinary work.", "the research start's why names its asked-from Epic's levels");
 
 		await freeRunsInTurn(mac, 3);
 
@@ -570,10 +574,10 @@ void test("a start with no piece and no Epic named stands by its project's level
 	assert.equal(startedRuns(mac), 1, "only the holding Run is building");
 
 	await untilAnswered(mac);
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["approot-epic1.1", "", "appother-epic1.1"], "the research start stands behind its own project's P1 Epic piece and ahead of the P2 project's piece");
-	assert.equal(listed.waiting[1]?.why, "Its project is P1, its Epic is P2 and the piece is P2.", "the research start's why names P1 for its project and a settled P2 for Epic and piece");
-	assert.doesNotMatch(listed.waiting[1]?.why ?? "", /until it is answered for/, "nobody is waiting for an answer that will never be asked for");
+	const listed = waitingListed(mac);
+	assert.deepEqual(listed.map((entry) => entry.bead), ["approot-epic1.1", "", "appother-epic1.1"], "the research start stands behind its own project's P1 Epic piece and ahead of the P2 project's piece");
+	assert.equal(listed[1]?.why, "Its project is P1, its Epic is P2 and the piece is P2.", "the research start's why names P1 for its project and a settled P2 for Epic and piece");
+	assert.doesNotMatch(listed[1]?.why ?? "", /until it is answered for/, "nobody is waiting for an answer that will never be asked for");
 
 	await freeRunsInTurn(mac, 4);
 	assert.deepEqual(startedBeads(mac).slice(1), ["approot-epic1.1", "which cache lasts longer?", "appother-epic1.1"], "the starts went in the order their projects, then Epics, then pieces rank them");
@@ -605,10 +609,10 @@ void test("a parentless P0 piece does not raise its project, and a parentless Ep
 	assert.equal(startedRuns(mac), 1, "only the holding Run is building");
 
 	await untilAnswered(mac);
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["appn-epic3.1", "appq-orphan0", "appq-plain1.1"], "the P1 project's piece first, then the parentless P0 piece standing as its own Epic within its P4 project, then the parentless Epic's piece");
-	assert.equal(listed.waiting[1]?.why, "Its project is P4 and the piece is its own Epic at P0. The piece is P0, an emergency, and as its own Epic that does not raise its project.", "the parentless P0 piece's why names P4 for its project");
-	assert.equal(listed.waiting[2]?.why, "Its project is P4, its Epic is P1 and the piece is P2.", "the parentless Epic's piece takes its Epic's level and its project's level from the root Bead");
+	const listed = waitingListed(mac);
+	assert.deepEqual(listed.map((entry) => entry.bead), ["appn-epic3.1", "appq-orphan0", "appq-plain1.1"], "the P1 project's piece first, then the parentless P0 piece standing as its own Epic within its P4 project, then the parentless Epic's piece");
+	assert.equal(listed[1]?.why, "Its project is P4 and the piece is its own Epic at P0. The piece is P0, an emergency, and as its own Epic that does not raise its project.", "the parentless P0 piece's why names P4 for its project");
+	assert.equal(listed[2]?.why, "Its project is P4, its Epic is P1 and the piece is P2.", "the parentless Epic's piece takes its Epic's level and its project's level from the root Bead");
 
 	await freeRunsInTurn(mac, 4);
 	assert.deepEqual(startedBeads(mac).slice(1), ["appn-epic3.1", "appq-orphan0", "appq-plain1.1"], "the starts went in that order once the place freed");
@@ -653,18 +657,18 @@ void test("a resume Archon cannot name yet keeps an unanswered Epic and piece at
 
 		return resume?.project_known === true && resume?.epic_known !== true && resume?.piece_known !== true && others.length === 3 && others.every((entry) => entry.project_known && entry.epic_known && entry.piece_known);
 	}, "the resume's project answered from the root Bead while its Epic and piece stayed unanswered");
-	const whileUnanswered = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(whileUnanswered.waiting.map((entry) => entry.bead), ["appc-epic1.1", "appc-epic1.3", "appc-epic2.1", ""], "counting its Epic and piece as P2, the resume waits behind the P1 Epic's P2 pieces and the P2 Epic's P1 piece");
-	assert.equal(whileUnanswered.waiting[3]?.why, "Its project is P2, its Epic counts as P2 until it is answered for and the piece counts as P2 until it is answered for.", "the resume's why gives its Epic and piece no level nobody answered for, though the session names a P0 Epic");
+	const whileUnanswered = waitingListed(mac);
+	assert.deepEqual(whileUnanswered.map((entry) => entry.bead), ["appc-epic1.1", "appc-epic1.3", "appc-epic2.1", ""], "counting its Epic and piece as P2, the resume waits behind the P1 Epic's P2 pieces and the P2 Epic's P1 piece");
+	assert.equal(whileUnanswered[3]?.why, "Its project is P2, its Epic counts as P2 until it is answered for and the piece counts as P2 until it is answered for.", "the resume's why gives its Epic and piece no level nobody answered for, though the session names a P0 Epic");
 	const resumeLines = queueLogsText(mac).split("\n").filter((line) => line.includes("resume of Run 22222222"));
 	assert.ok(resumeLines.some((line) => line.includes("the piece counts as P2 until it is answered for")), "the resume's queued line says its piece counts as P2 until it is answered for");
 	assert.ok(!resumeLines.some((line) => line.includes("Beads answers")), "the resume's queued line does not say Beads will answer for its piece, when the answer awaited is Archon's");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "get-broken"));
 	await until(() => resumeEntry()?.piece_known === true && resumeEntry()?.piece_priority === 3, "Archon named the resume's P3 piece");
-	const onceAnswered = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(onceAnswered.waiting.map((entry) => entry.bead), ["appc-epic1.1", "appc-epic1.3", "appc-epic1.2", "appc-epic2.1"], "at its own P3, the resume falls behind both P2 pieces of its Epic");
-	assert.equal(onceAnswered.waiting[2]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "the resume's why now names its piece's own level");
+	const onceAnswered = waitingListed(mac);
+	assert.deepEqual(onceAnswered.map((entry) => entry.bead), ["appc-epic1.1", "appc-epic1.3", "appc-epic1.2", "appc-epic2.1"], "at its own P3, the resume falls behind both P2 pieces of its Epic");
+	assert.equal(onceAnswered[2]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "the resume's why now names its piece's own level");
 
 	ends(mac, 0);
 	await until(() => startedRuns(mac) === 2, "the earlier P2 piece took the freed place");
@@ -675,7 +679,7 @@ void test("a resume Archon cannot name yet keeps an unanswered Epic and piece at
 	mac.stand("ended-22222222", "");
 	await until(() => startedRuns(mac) === 5, "the P2 Epic's piece took the last place");
 	ends(mac, 4);
-	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+	await placesGivenBack(mac);
 
 	assert.deepEqual(startedBeads(mac).slice(1), ["appc-epic1.1", "appc-epic1.3", "resume", "appc-epic2.1"], "the starts went in the order their levels rank them once Archon answered");
 });
@@ -699,11 +703,11 @@ void test("a piece raised to P0 while its start waits moves it ahead in the line
 	assert.equal(startedRuns(mac), 1, "only the holding Run is building");
 
 	await untilAnswered(mac);
-	const before = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(before.waiting.map((entry) => entry.bead), ["appa-epic1.1", "appa-epic1.2"], "answered for, the P3 piece waits behind the P2 piece of its Epic");
+	const before = waitingListed(mac);
+	assert.deepEqual(before.map((entry) => entry.bead), ["appa-epic1.1", "appa-epic1.2"], "answered for, the P3 piece waits behind the P2 piece of its Epic");
 
 	setPriority(appa, "appa-epic1.2", 0);
-	await until(() => promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout).waiting[0]?.bead === "appa-epic1.2", "raising the piece to P0 moved its start ahead in the line");
+	await until(() => waitingListed(mac)[0]?.bead === "appa-epic1.2", "raising the piece to P0 moved its start ahead in the line");
 
 	await freeRunsInTurn(mac, 3);
 	assert.deepEqual(startedBeads(mac).slice(1), ["appa-epic1.2", "appa-epic1.1"], "the raised piece started first when the place was given back");
@@ -731,11 +735,11 @@ void test("a root Bead raised while starts of two projects wait moves its projec
 	assert.equal(startedRuns(mac), 1, "only the holding Run is building");
 
 	await untilAnswered(mac);
-	const before = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(before.waiting.map((entry) => entry.bead), ["appa-epic1.1", "appb-1"], "the P3 project's start waits behind the P2 project's");
+	const before = waitingListed(mac);
+	assert.deepEqual(before.map((entry) => entry.bead), ["appa-epic1.1", "appb-1"], "the P3 project's start waits behind the P2 project's");
 
 	setPriority(appb, "appb-root", 0);
-	await until(() => promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout).waiting[0]?.bead === "appb-1", "raising the root Bead to P0 moved its project's start ahead in the line");
+	await until(() => waitingListed(mac)[0]?.bead === "appb-1", "raising the root Bead to P0 moved its project's start ahead in the line");
 
 	await freeRunsInTurn(mac, 3);
 	assert.deepEqual(startedBeads(mac).slice(1), ["appb-1", "appa-epic1.1"], "the P0 project's start went first when the place was given back");
@@ -760,11 +764,11 @@ void test("an Epic named by the session and raised while a start with no piece w
 	assert.equal(startedRuns(mac), 1, "only the holding Run is building");
 
 	await untilAnswered(mac);
-	const before = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(before.waiting.map((entry) => entry.bead), ["appa-epic1.1", ""], "at its Epic's P2 the research start ties the P2 piece and waits behind it");
+	const before = waitingListed(mac);
+	assert.deepEqual(before.map((entry) => entry.bead), ["appa-epic1.1", ""], "at its Epic's P2 the research start ties the P2 piece and waits behind it");
 
 	setPriority(appa, "appa-epic2", 0);
-	await until(() => promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout).waiting[0]?.bead === "", "raising the session Epic to P0 moved the research start ahead in the line");
+	await until(() => waitingListed(mac)[0]?.bead === "", "raising the session Epic to P0 moved the research start ahead in the line");
 
 	await freeRunsInTurn(mac, 3);
 	assert.deepEqual(startedBeads(mac).slice(1), ["which cache lasts longer?", "appa-epic1.1"], "the research start went first when the place was given back");
@@ -805,8 +809,8 @@ void test("a start whose later reading bd cannot answer keeps the levels it had"
 		{ project: 2, epic: 1, piece: 3, known: [true, true, true] },
 		"a reading bd cannot answer changes none of the levels the start had",
 	);
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["appa-epic1.1", "appa-epic1.2"], "the start kept its place behind the earlier piece");
+	const listed = waitingListed(mac);
+	assert.deepEqual(listed.map((entry) => entry.bead), ["appa-epic1.1", "appa-epic1.2"], "the start kept its place behind the earlier piece");
 
 	await freeRunsInTurn(mac, 3);
 	assert.deepEqual(startedBeads(mac).slice(1), ["appa-epic1.1", "appa-epic1.2"], "the starts went in the order their kept levels rank them");
@@ -845,8 +849,8 @@ void test("a start whose project is not yet answered has no sorted place, so a P
 	const later = (): QueueEntry | undefined => queueEntries(mac).find((entry) => entry.bead === "appd-epic1.1");
 	await until(() => later()?.piece_known === true && later()?.epic_known === true, "the later start's piece and Epic were answered");
 
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["appc-epic1.1", "appd-epic1.1"], "the P4 project's piece stands behind the earlier one");
+	const listed = waitingListed(mac);
+	assert.deepEqual(listed.map((entry) => entry.bead), ["appc-epic1.1", "appd-epic1.1"], "the P4 project's piece stands behind the earlier one");
 
 	ends(mac, 0);
 	await until(() => startedRuns(mac) === 2, "a start took the freed place");
@@ -855,7 +859,7 @@ void test("a start whose project is not yet answered has no sorted place, so a P
 	await until(() => startedRuns(mac) === 3, "the other start took the next place");
 	assert.deepEqual(startedBeads(mac).slice(1), ["appc-epic1.1", "appd-epic1.1"], "the earlier start went first");
 	ends(mac, 2);
-	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+	await placesGivenBack(mac);
 });
 
 void test("a start in a folder with no Beads returns its queued line without waiting for the priority wait to pass", async () => {
@@ -890,8 +894,8 @@ void test("a start with no piece in a project bd cannot read keeps asking bd for
 
 	await until(() => rootAsksIn(bdCalls) >= 3, "bd was asked for the root Bead again and again while it could not answer");
 
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	const unanswered = listed.waiting.find((entry) => entry.bead === "");
+	const listed = waitingListed(mac);
+	const unanswered = listed.find((entry) => entry.bead === "");
 	assert.equal(unanswered?.why, "Its project counts as P2 until it is answered for, its Epic is P2 and the piece is P2.", "its words still promise an answer for its project while bd is down in a real project");
 
 	rmSync(join(appb, ".beads", "broken"));
@@ -949,8 +953,8 @@ void test("a piece of a P1 Epic keeps its own Epic when only its record cannot b
 		{ project: 2, epic: 1, piece: 3, known: [true, true, true] },
 		"when only the piece's record cannot be read, the start keeps its own Epic's P1",
 	);
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.equal(listed.waiting[0]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "its words keep its own Epic's P1 and name no P0 lift");
+	const listed = waitingListed(mac);
+	assert.equal(listed[0]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "its words keep its own Epic's P1 and name no P0 lift");
 
 	rmSync(join(appa, ".beads", "slow.json"));
 	await freeRunsInTurn(mac, 2);
@@ -984,10 +988,10 @@ void test("in a folder with no Beads, a no-piece start with or without a session
 	await aWhile(800);
 	assert.equal(bdCallsIn(bdCalls).length, 0, "bd was asked nothing for the no-piece starts, the piece start or the resume");
 
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.equal(listed.waiting.length, 4, "all four starts wait");
+	const listed = waitingListed(mac);
+	assert.equal(listed.length, 4, "all four starts wait");
 	assert.deepEqual(
-		listed.waiting.map((entry) => entry.why),
+		listed.map((entry) => entry.why),
 		[
 			"Its project is P2, its Epic is P2 and the piece is P2.",
 			"Its project is P2, its Epic is P2 and the piece is P2.",
@@ -1006,7 +1010,7 @@ void test("in a folder with no Beads, a no-piece start with or without a session
 	ends(mac, 3);
 	await until(() => startedRuns(mac) === 5, "the resumed Run took the last place");
 	mac.stand("ended-22222222", "");
-	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+	await placesGivenBack(mac);
 });
 
 void test("after every level was answered, a bd that stops answering is asked at the reread spacing, not the retry spacing", async () => {
@@ -1089,9 +1093,9 @@ void test("a piece bd cannot read yet keeps an unanswered Epic at P2 though the 
 
 		return entry?.project_known === true && entry?.epic_known !== true && entry?.piece_known !== true && bdShowsIn(bdCalls, "appa-epic1.2") >= 2;
 	}, "the project was read from the root Bead over several rounds bd cannot answer for the piece");
-	const whileUnread = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+	const whileUnread = waitingListed(mac);
 	assert.equal(
-		whileUnread.waiting[0]?.why,
+		whileUnread[0]?.why,
 		"Its project is P2, its Epic counts as P2 until it is answered for and the piece counts as P2 until it is answered for.",
 		"the words give the piece no Epic level the session named, while its piece has never been read",
 	);
@@ -1102,8 +1106,8 @@ void test("a piece bd cannot read yet keeps an unanswered Epic at P2 though the 
 
 		return entry?.epic_known === true && entry?.epic_priority === 1 && entry?.piece_known === true && entry?.piece_priority === 3;
 	}, "the piece took its own Epic's P1 once bd could answer for it");
-	const onceRead = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.equal(onceRead.waiting[0]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "its words now name its own Epic's P1");
+	const onceRead = waitingListed(mac);
+	assert.equal(onceRead[0]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "its words now name its own Epic's P1");
 
 	await freeRunsInTurn(mac, 2);
 });
@@ -1153,7 +1157,7 @@ void test("a resume of a Run with no piece takes its session Epic's level, or P2
 	mac.stand("ended-33333333", "");
 	await until(() => startedRuns(mac) === 3, "the other resume took the next place");
 	mac.stand("ended-22222222", "");
-	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
+	await placesGivenBack(mac);
 	assert.deepEqual(archonCalls(mac).filter((args) => args[1] === "resume").map((args) => args[2]), resumes.map(({ run }) => run).toReversed(), "the resume asked for from the P1 Epic went first");
 });
 
@@ -1209,8 +1213,8 @@ const splitAnsweredStart = async (session: NodeJS.ProcessEnv): Promise<void> => 
 		{ project: 2, epic: 1, piece: 3, known: [true, true, true] },
 		"the start keeps its own Epic's P1 while only the piece's record cannot be read",
 	);
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.equal(listed.waiting[0]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "its words keep its own Epic's P1 and name no P0 lift");
+	const listed = waitingListed(mac);
+	assert.equal(listed[0]?.why, "Its project is P2, its Epic is P1 and the piece is P3.", "its words keep its own Epic's P1 and name no P0 lift");
 
 	rmSync(join(appa, ".beads", "slow.json"));
 	await freeRunsInTurn(mac, 2);
@@ -1256,7 +1260,7 @@ void test("a start that waits keeps its levels and place while bd cannot be laun
 
 	const { PATH, takeBdAway, putBdBack } = pathWithRemovableBd(mac);
 	const later = (): QueueEntry | undefined => queueEntries(mac).find((entry) => entry.bead === "appa-epic1.2");
-	const line = (): Array<string> => promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout).waiting.map((entry) => entry.bead);
+	const line = (): Array<string> => waitingListed(mac).map((entry) => entry.bead);
 
 	assert.match(startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1"), /started/, "the holding start took the one place");
 	startIn(mac, archonAt, appa, "workflow", "run", "factory-build", "pm-appa · appa-epic1.1");

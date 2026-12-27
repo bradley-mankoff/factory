@@ -224,7 +224,7 @@ SETTINGS = [
     ),
     _entry(
         "MAX_PROJECTS", "Projects going at once",
-        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free. Lowering it stops nothing that is going, and a project the person names is set going whatever it says.",
+        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free, counting one with an open Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set going whatever it says.",
         "whole number", "4", "Runs and checks", "at once",
         minimum=1,
         allows_none=True,

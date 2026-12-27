@@ -127,9 +127,9 @@ FULL_CHECKS=2
 MAX_RUNS=4
 
 # Projects going at once. How many projects the Factory keeps going at the same time through its own
-# waking. Projects are set going in roadmap order as places come free. Lowering it stops nothing
-# that is going, and a project the person names is set going whatever it says. It takes a whole
-# number of at least 1, or none.
+# waking. Projects are set going in roadmap order as places come free, counting one with an open
+# Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set
+# going whatever it says. It takes a whole number of at least 1, or none.
 MAX_PROJECTS=4
 
 # Priority floor. The lowest project priority this Mac wakes and sets to work: only projects at or
