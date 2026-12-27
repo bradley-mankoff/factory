@@ -100,9 +100,22 @@ import { dirname, join, parse } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { publishedMissingRoles } from "./missing-roles-query.ts";
 
+/** Reads a positive whole number from the environment, or the fallback when it is missing or
+ * malformed: an operator or a test can tighten one of the limits here without a code change,
+ * and a typo never silences delivery. */
+const readPositiveInt = (name: string, fallback: number): number => {
+	const raw = process.env[name];
+
+	if (!raw) {return fallback;}
+
+	const parsed = Number(raw);
+
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+
 /** How long between reads of the file, in milliseconds: a Notice reaches an idle Project
- * Manager within the second. */
-const readEveryMs = 1000;
+ * Manager within the second. The tests set a shorter one. */
+const readEveryMs = readPositiveInt("FACTORY_NOTICES_READ_EVERY_MS", 1000);
 
 /**
  * The key the file is kept under, on the process rather than this load, so the load after a
@@ -244,19 +257,6 @@ const readStatuses = (statusFile: string): Map<string, StatusRecord> => {
 /** One record's line in the status file: an id, its status and when it was recorded. */
 const recordLine = (id: string, status: RecordedStatus): string =>
 	`${JSON.stringify({ id, status, at: Date.now() })}\n`;
-
-/** Reads a positive whole number from the environment, or the fallback when it is missing or
- * malformed: an operator or a test can tighten the batch or the retry window without a code
- * change, and a typo never silences delivery. */
-const readPositiveInt = (name: string, fallback: number): number => {
-	const raw = process.env[name];
-
-	if (!raw) {return fallback;}
-
-	const parsed = Number(raw);
-
-	return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
-};
 
 /** Appends one record to the status file, so a status is never rewritten over one a reader
  * may be halfway through. */
@@ -405,7 +405,7 @@ const alive = (pid: number): boolean => {
  * on every read, so a lock naming a live process that has not been touched in this long names
  * a process id another process has since been given. A minute is long enough that a session
  * busy with a turn keeps its lock, and short enough that a reused id leaves no pane unread. */
-const lockStaleMs = 60 * readEveryMs;
+const lockStaleMs = 60_000;
 
 /** Whether the lock was touched within the minute `lockStaleMs` names, the window in which a
  * holder keeps it without reading the file. */

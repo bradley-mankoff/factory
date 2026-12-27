@@ -46,15 +46,17 @@
  * never read.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const factoryCommand = path.join(repoRoot, "bin", "factory");
+const python = fs.realpathSync(execFileSync("which", ["python3"], { encoding: "utf8" }).trim());
 
 /**
  * The read budget and hard deadline an ordinary real-process turn names through the
@@ -297,7 +299,7 @@ function makeMachine(): Machine {
 	// The stand-in answers the waiting-on-human label read from its fixture, the comments
 	// read from one file per Bead, and every other bd verb with an empty list; a test can
 	// make it fail instead, the way a Beads database bd cannot read does.
-	fs.writeFileSync(
+	putProgram(
 		path.join(bin, "bd"),
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$QUIET_BD_LOG"
@@ -325,13 +327,12 @@ case "$*" in
 	*) printf '[]\\n' ;;
 esac
 `,
-		{ mode: 0o755 },
 	);
 
 	// The stand-in answers Archon's reads by subcommand, in the folder it ran in: the
 	// attention queue and the running Runs from their fixtures, and one Run by its id
 	// from its own file, the way `workflow get` answers the message naming its pane.
-	fs.writeFileSync(
+	putProgram(
 		path.join(bin, "archon"),
 		`#!/bin/sh
 printf '%s\\t%s\\n' "$(pwd -P)" "$*" >> "$QUIET_ARCHON_LOG"
@@ -343,13 +344,12 @@ case "$1 $2" in
 		if [ -f "$QUIET_RUNS/$3.json" ]; then cat "$QUIET_RUNS/$3.json"; else printf '{}\\n'; fi ;;
 esac
 `,
-		{ mode: 0o755 },
 	);
 
 	// The stand-in answers the presence reads from their fixtures: the idle time from
 	// one file and the console lock from another, the way ioreg answers its two reads;
 	// a test can rewrite either file between runs or make the read fail instead.
-	fs.writeFileSync(
+	putProgram(
 		path.join(bin, "ioreg"),
 		`#!/bin/sh
 [ -s "$QUIET_IOREG_STATUS" ] && exit "$(cat "$QUIET_IOREG_STATUS")"
@@ -358,10 +358,12 @@ case "$*" in
 	*Root*) cat "$QUIET_ROOT" ;;
 esac
 `,
-		{ mode: 0o755 },
 	);
 
-	// Only the stand-ins, the system's own python3 for bin/factory, and nothing else: no
+	// The python3 the Factory runs on. The system's own is another version, for which nothing is compiled.
+	fs.symlinkSync(python, path.join(bin, "python3"));
+
+	// Only the stand-ins, that python3, the system's own commands, and nothing else: no
 	// Mac `bd` or `archon` can answer a read the test left out, and the scratch HOME and
 	// state folder hold every record bin/factory writes. No inherited HERDR_ variable
 	// reaches bin/factory either: a Run inherits its Project Manager's pane id, and

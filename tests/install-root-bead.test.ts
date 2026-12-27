@@ -10,8 +10,8 @@
  * new one) makes the root Bead when the project has none, and moves every open top-level
  * Epic under it keeping their ids. It is safe to run again, and never resets a root Bead
  * the person or the GM already set. The seam is the installed setup step and the
- * installed factory new, run on the stand-in Mac with scratch projects: git and bd are
- * the real ones, herdr and GitHub are stand-ins at the system's edge. The test misses
+ * installed factory new, run on the stand-in Mac with scratch projects: git is
+ * the real one, bd, herdr and GitHub are stand-ins at the system's edge. The test misses
  * what the real herdr does with the Manager, which a live run proves.
  */
 import assert from "node:assert/strict";
@@ -19,8 +19,17 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { putStandInBd } from "./fixtures/copy-template.ts";
+import { installedMac, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
+
+// The bd this file calls itself is the stand-in too, as on each Mac it makes.
+const bin = scratchDir("factory-root-bead-bin-");
+
+putStandInBd(bin);
+
+process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
 
 /** The label the root Bead carries, which names it as its project's root. */
 const rootLabel = "project-root";
@@ -40,23 +49,18 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 	}
 };
 
-/** A Mac with the Factory installed, keeping its work local, signed in to GitHub. */
-const installedMac = (): Mac => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true });
-	const installed = mac.install();
-	assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+/** A Mac with the Factory installed, keeping its work local, signed in to GitHub: a copy of
+ * the one template home install built for this Profile, not a fresh install per test. */
+const signedInMac = (): Mac => installedMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true });
 
-	return mac;
-};
-
-/** One scratch project on the Mac: git, a commit identity, and a real Beads database. */
+/** One scratch project on the Mac: git, a commit identity, and its Beads. */
 const scratchProject = (mac: Mac, name: string): string => {
 	const repo = join(mac.home, "projects", name);
 	mkdirSync(repo, { recursive: true });
 	execFileSync("git", ["init", "-q", "-b", "main", repo]);
 	execFileSync("git", ["-C", repo, "config", "user.name", "Test Newcomer"]);
 	execFileSync("git", ["-C", repo, "config", "user.email", "4242+test-newcomer@users.noreply.github.com"]);
-	execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: repo });
+	execFileSync("bd", ["init", "--non-interactive", "--quiet"], { cwd: repo });
 
 	return repo;
 };
@@ -205,7 +209,7 @@ const beadSnapshot = (repo: string): string => {
 };
 
 void test("setting up a scratch project with open top-level Epics gives it one root Bead and moves the Epics under it with their ids unchanged", () => {
-	onMac(installedMac(), (mac) => {
+	onMac(signedInMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");
 		const first = makeEpic(repo, "First Epic");
 		const second = makeEpic(repo, "Second Epic");
@@ -226,7 +230,7 @@ void test("setting up a scratch project with open top-level Epics gives it one r
 });
 
 void test("a new project's root Bead starts with the three empty ownership statement headings, not the old boilerplate sentence", () => {
-	onMac(installedMac(), (mac) => {
+	onMac(signedInMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");
 
 		const result = setupProject(mac, repo);
@@ -243,7 +247,7 @@ void test("a new project's root Bead starts with the three empty ownership state
 });
 
 void test("setting up a project whose root Bead already has a description leaves that description unchanged", () => {
-	onMac(installedMac(), (mac) => {
+	onMac(signedInMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");
 		const root = makeBead(repo, "--title=demo", `--labels=${rootLabel}`, "-d", "Owns: the demo thing.");
 		const descriptionBeforeSetup = bdBeads(repo, ["show", root, "--json"])[0]?.["description"];
@@ -259,7 +263,7 @@ void test("setting up a project whose root Bead already has a description leaves
 });
 
 void test("factory new gives a new project its root Bead", () => {
-	onMac(installedMac(), (mac) => {
+	onMac(signedInMac(), (mac) => {
 		const result = factoryNew(mac, "demo-project");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
@@ -273,7 +277,7 @@ void test("factory new gives a new project its root Bead", () => {
 });
 
 void test("a project whose Beads already hold a root Bead keeps it as it is", () => {
-	onMac(installedMac(), (mac) => {
+	onMac(signedInMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");
 		const root = makeBead(repo, "--title=Roadmap", "--labels=project-root,roadmap", "--priority=0", "--due=2026-12-31");
 
@@ -307,7 +311,7 @@ void test("a project whose Beads already hold a root Bead keeps it as it is", ()
 });
 
 void test("setting up a project whose only project-root-labelled Epic is a child gives it a root Bead with no parent", () => {
-	onMac(installedMac(), (mac) => {
+	onMac(signedInMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");
 		const parentEpic = makeEpic(repo, "Parent Epic");
 		// A child carrying the root's label is not the root: the root Bead is the
@@ -328,7 +332,7 @@ void test("setting up a project whose only project-root-labelled Epic is a child
 });
 
 void test("setting up leaves a second project-root-labelled top-level Epic top-level", () => {
-	onMac(installedMac(), (mac) => {
+	onMac(signedInMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");
 		const first = makeEpic(repo, "First Root Epic");
 		runBd(repo, ["update", first, `--add-label=${rootLabel}`]);
@@ -350,7 +354,7 @@ void test("setting up leaves a second project-root-labelled top-level Epic top-l
 });
 
 void test("setting up leaves a closed top-level Epic top-level", () => {
-	onMac(installedMac(), (mac) => {
+	onMac(signedInMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");
 		const open = makeEpic(repo, "Open Epic");
 		const closed = makeEpic(repo, "Closed Epic");
@@ -370,7 +374,7 @@ void test("setting up leaves a closed top-level Epic top-level", () => {
 });
 
 void test("setting the same project up a second time changes no Bead", () => {
-	onMac(installedMac(), (mac) => {
+	onMac(signedInMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");
 		makeEpic(repo, "First Epic");
 		makeEpic(repo, "Second Epic");

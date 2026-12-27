@@ -14,6 +14,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { copyOf } from "./fixtures/copy-template.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -67,60 +68,68 @@ type Mac = {
 	row: (folder: string) => Row;
 };
 
-/** One scratch Mac: a repo with main pushed to a bare remote, and a stand-in Archon. */
-function makeMac(): Mac {
+/** The folder of a scratch Mac, copied by `makeMac` for each test: a repo with main pushed to a bare remote, and stand-ins for Archon and gh. */
+const buildMac = (): string => {
 	const dir = scratchDir("factory-worktrees-");
-	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 	const remote = join(dir, "remote.git");
 	const main = join(dir, "repo");
-	const fixture = join(dir, "runs.json");
-	const prFixture = join(dir, "prs.json");
-	mkdirSync(home, { recursive: true });
-	mkdirSync(bin, { recursive: true });
+	mkdirSync(join(dir, "home"));
+	mkdirSync(bin);
 
-	const git = (args: Array<string>, cwd = main) =>
-		execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+	const git = (...args: Array<string>) => execFileSync("git", args, { cwd: main });
 
 	execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
 	execFileSync("git", ["init", "-q", "-b", "main", main]);
-	git(["config", "user.email", "test@example.com"]);
-	git(["config", "user.name", "Test"]);
+	git("config", "user.email", "test@example.com");
+	git("config", "user.name", "Test");
 	// Every commit makes git start `git maintenance run --auto --detach`, which holds
 	// objects/maintenance.lock while it runs. The content test lists .git before and after
 	// the report, so a listing taken during that run failed at random under load (fac-6zp).
 	// The fixture turns automatic maintenance off, so no background process writes into it.
 	// Narrowing the listing to what bin/worktrees could write was passed over: it would miss
 	// a real write into .git, which is what this test exists to catch.
-	git(["config", "maintenance.auto", "false"]);
+	git("config", "maintenance.auto", "false");
 	writeFileSync(join(main, "file.txt"), "one\n");
-	git(["add", "file.txt"]);
-	git(["commit", "-qm", "first"]);
-	git(["remote", "add", "origin", remote]);
-	git(["push", "-qu", "origin", "main"]);
-	git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+	git("add", "file.txt");
+	git("commit", "-qm", "first");
+	git("remote", "add", "origin", remote);
+	git("push", "-qu", "origin", "main");
+	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 
 	// Archon at the edge: it prints the Runs the test made up.
-	writeFileSync(
-		join(bin, "archon"),
-		`#!/bin/sh
-cat "$ARCHON_FIXTURE"
-`,
-	);
-	execFileSync("chmod", ["+x", join(bin, "archon")]);
+	writeFileSync(join(bin, "archon"), '#!/bin/sh\ncat "$ARCHON_FIXTURE"\n', { mode: 0o755 });
 	// gh at the edge: it answers `pr list --head <branch> --state all` from a fixture mapping
 	// head branch to its pull requests, so no test reaches GitHub. The report resolves gh the
 	// way bin/land does (PATH first), so the stand-in on PATH is the one it reads.
-	writeFileSync(
-		join(bin, "gh"),
-		`#!/bin/sh\nhead=""\nprev=""\nfor arg in "$@"; do\n  if [ "$prev" = "--head" ]; then head="$arg"; fi\n  prev="$arg"\ndone\nGH_HEAD="$head" node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE,"utf8"));const list=m[process.env.GH_HEAD]||[];process.stdout.write(JSON.stringify(list.map(p=>({number:p.number,state:p.state,baseRefName:p.base,url:p.url||("")}))))'\n`,
-	);
-	execFileSync("chmod", ["+x", join(bin, "gh")]);
-	writeFileSync(prFixture, JSON.stringify({}));
+	writeFileSync(join(bin, "gh"), `#!/usr/bin/env -S python3 -E -S
+import json, os, sys
+
+head = sys.argv[sys.argv.index("--head") + 1] if "--head" in sys.argv else ""
+prs = json.load(open(os.environ["GH_FIXTURE"])).get(head, [])
+print(json.dumps([{"number": pr["number"], "state": pr["state"], "baseRefName": pr["base"], "url": pr.get("url", "")} for pr in prs]))
+`, { mode: 0o755 });
+
+	return dir;
+};
+
+/** One scratch Mac. */
+function makeMac(): Mac {
+	const { dir } = copyOf("mac", buildMac);
+	const home = join(dir, "home");
+	const bin = join(dir, "bin");
+	const main = join(dir, "repo");
+	const fixture = join(dir, "runs.json");
+	const prFixture = join(dir, "prs.json");
+
+	const git = (args: Array<string>, cwd = main) =>
+		execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 	const prs = (map: Record<string, Array<Pr>>) => {
 		writeFileSync(prFixture, JSON.stringify(map));
 	};
+
+	prs({});
 
 	const runs = (list: Array<Run>) => {
 		writeFileSync(
@@ -156,7 +165,6 @@ cat "$ARCHON_FIXTURE"
 				PATH: `${bin}:${process.env.PATH ?? ""}`,
 				ARCHON_FIXTURE: fixture,
 				GH_FIXTURE: prFixture,
-				GH_HEAD: "",
 			},
 		});
 

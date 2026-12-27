@@ -24,7 +24,8 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised, recordManager } from "./fixtures/factory-home.ts";
+import { putProgram } from "./fixtures/copy-template.ts";
+import { factoryHome, promised, recordManager, recordManagers } from "./fixtures/factory-home.ts";
 import type { Answer, Home } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -392,74 +393,82 @@ const makeMac = (): Mac => {
 	mkdirSync(bin, { recursive: true });
 	writeFileSync(fixtureFile, "{}\n");
 	writeFileSync(archonFixture, "{}\n");
-	writeFileSync(
+	putProgram(
 		join(bin, "bd"),
-		`#!/usr/bin/env node
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.BD_LOG, JSON.stringify(args) + "\\n");
-const at = args.indexOf("-C");
-const repo = fs.realpathSync(at === -1 ? process.cwd() : args[at + 1]);
-const rest = at === -1 ? args : args.slice(at + 2);
-const verb = rest[0];
-if ((process.env.BD_FAIL || "").split(",").includes(verb)) {
-	process.stderr.write("bd: error: no Bead matches '" + (rest[2] || verb) + "'\\n");
-	process.exit(1);
-}
-const reads = verb === "list" || verb === "show" || verb === "ready" || verb === "export" || (verb === "comments" && rest[1] !== "add") || (verb === "label" && rest[1] === "list");
-if (!reads) process.exit(0);
-const project = JSON.parse(fs.readFileSync(process.env.BD_FIXTURE, "utf8"))[repo];
-const commentsOn = (bead) => (project.comments[bead] || []).map((comment, place) => ({ id: bead + "-comment-" + (place + 1), ...comment }));
-if (!project) {
-	process.stderr.write("bd: no Beads database in " + repo + "\\n");
-	process.exit(1);
-}
-if (project.childSleepSeconds) {
-	require("node:child_process").spawn("sleep", [String(project.childSleepSeconds)], { stdio: "inherit" });
-}
-if (project.sleepSeconds) {
-	if (process.env.BD_PID_FILE) fs.writeFileSync(process.env.BD_PID_FILE, String(process.pid));
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, project.sleepSeconds * 1000);
-}
-if (project.warning) {
-	process.stdout.write(project.warning + "\\n");
-} else if (verb === "show") {
-	const shown = (project.show || {})[rest[1]];
-	if (!shown) {
-		process.stderr.write("bd: no Bead matches '" + rest[1] + "'\\n");
-		process.exit(1);
-	}
-	process.stdout.write(JSON.stringify(shown) + "\\n");
-} else if (verb === "ready") {
-	process.stdout.write(JSON.stringify(project.ready || []) + "\\n");
-} else if (verb === "list") {
-	const flag = rest.indexOf("--label");
-	const label = flag === -1 ? null : rest[flag + 1];
-	const labels = project.labels || {};
-	const closed = project.closed || [];
-	const listed = (rest.includes("--status=in_progress") ? (project.building || []) : project.list).filter((bead) => {
-		if (!rest.includes("--all") && closed.includes(bead.id)) return false;
-		return !label || !project.labels || (labels[bead.id] || []).includes(label);
-	});
-	process.stdout.write(JSON.stringify(listed) + "\\n");
-} else if (verb === "export") {
-	if (project.exportRefused) {
-		process.stderr.write("bd: error: database is locked\\n");
-		process.exit(1);
-	}
-	for (const bead of project.list) {
-		const labels = project.labels ? (project.labels[bead.id] || []) : ["waiting-on-human"];
-		const status = (project.closed || []).includes(bead.id) ? "closed" : "open";
-		process.stdout.write(JSON.stringify({ id: bead.id, status, labels, comments: commentsOn(bead.id), description: bead.description }) + "\\n");
-	}
-	if (project.exportBadLine) process.stdout.write("bd: this line is not JSON\\n");
-} else if (verb === "comments") {
-	process.stdout.write(JSON.stringify(commentsOn(rest[1])) + "\\n");
-} else if (verb === "label") {
-	process.stdout.write(JSON.stringify((project.labels || {})[rest[2]] || []) + "\\n");
-}
+		String.raw`#!/usr/bin/env -S python3 -E -S
+import json, os, subprocess, sys, time
+
+args = sys.argv[1:]
+with open(os.environ["BD_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\n")
+at = args.index("-C") if "-C" in args else None
+repo = os.path.realpath(os.getcwd() if at is None else args[at + 1])
+rest = args if at is None else args[at + 2:]
+verb = rest[0]
+
+
+def refuse(why):
+    sys.stderr.write("bd: " + why + "\n")
+    sys.exit(1)
+
+
+def answer(value):
+    print(json.dumps(value))
+
+
+if verb in os.environ.get("BD_FAIL", "").split(","):
+    refuse("error: no Bead matches '" + (rest[2] if len(rest) > 2 else verb) + "'")
+if not (verb in ("list", "show", "ready", "export") or (verb == "comments" and rest[1] != "add") or (verb == "label" and rest[1] == "list")):
+    sys.exit(0)
+project = json.load(open(os.environ["BD_FIXTURE"])).get(repo)
+if not project:
+    refuse("no Beads database in " + repo)
+labels = project.get("labels")
+closed = project.get("closed", [])
+
+
+def comments_on(bead):
+    return [{"id": f"{bead}-comment-{place}", **comment} for place, comment in enumerate(project["comments"].get(bead, []), 1)]
+
+
+if project.get("childSleepSeconds"):
+    subprocess.Popen(["sleep", str(project["childSleepSeconds"])])
+if project.get("sleepSeconds"):
+    if os.environ.get("BD_PID_FILE"):
+        with open(os.environ["BD_PID_FILE"], "w") as named:
+            named.write(str(os.getpid()))
+    time.sleep(project["sleepSeconds"])
+if project.get("warning"):
+    print(project["warning"])
+elif verb == "show":
+    shown = project.get("show", {}).get(rest[1])
+    if not shown:
+        refuse("no Bead matches '" + rest[1] + "'")
+    answer(shown)
+elif verb == "ready":
+    answer(project.get("ready", []))
+elif verb == "list":
+    label = rest[rest.index("--label") + 1] if "--label" in rest else None
+    listed = project.get("building", []) if "--status=in_progress" in rest else project["list"]
+    answer([bead for bead in listed if ("--all" in rest or bead["id"] not in closed) and (not label or not labels or label in labels.get(bead["id"], []))])
+elif verb == "export":
+    if project.get("exportRefused"):
+        refuse("error: database is locked")
+    for bead in project["list"]:
+        shown = {
+            "id": bead["id"],
+            "status": "closed" if bead["id"] in closed else "open",
+            "labels": labels.get(bead["id"], []) if labels else ["waiting-on-human"],
+            "comments": comments_on(bead["id"]),
+        }
+        print(json.dumps({**shown, "description": bead["description"]} if "description" in bead else shown, ensure_ascii=False))
+    if project.get("exportBadLine"):
+        print("bd: this line is not JSON")
+elif verb == "comments":
+    answer(comments_on(rest[1]))
+elif verb == "label":
+    answer((labels or {}).get(rest[2], []))
 `,
-		{ mode: 0o755 },
 	);
 
 	// A herdr stub first on PATH, so no call the command makes reaches the real herdr. It writes
@@ -469,7 +478,7 @@ if (project.warning) {
 	// workspace or refuses to as HERDR_CREATE_EXIT says, and on `pane run` writes down the
 	// Notice lines then standing, touches HERDR_STATUS_FILE as a started Manager's session
 	// taking its Notices would, or refuses as HERDR_RUN_EXIT says.
-	writeFileSync(
+	putProgram(
 		join(bin, "herdr"),
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
@@ -490,55 +499,53 @@ case "$1 $2" in
 esac
 exit 0
 `,
-		{ mode: 0o755 },
 	);
 
-	writeFileSync(
+	putProgram(
 		join(bin, "archon"),
-		`#!/usr/bin/env node
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.ARCHON_LOG, JSON.stringify({ args, cwd: process.cwd(), path: process.env.PATH || "" }) + "\\n");
-const shown = JSON.parse(fs.readFileSync(process.env.ARCHON_FIXTURE, "utf8"));
-const project = shown[fs.realpathSync(process.cwd())] || {};
-const sub = args[1];
-const rest = args.slice(2);
-if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
-	const run = rest[0];
-	const item = (project.items || []).find((one) => one.run?.id === run || one.runId === run);
-	if (item) {
-		process.stdout.write(JSON.stringify({ ok: true, action: "attention", runId: run, item }) + "\\n");
-	} else if ((project.runs || {})[run]) {
-		process.stdout.write(JSON.stringify({ ok: true, action: "attention", runId: run, item: null }) + "\\n");
-	} else {
-		process.stdout.write(JSON.stringify({ ok: false, action: "attention", runId: run, error: "not_found" }) + "\\n");
-		process.exit(1);
-	}
-} else if (sub === "attention") {
-	if (project.sleepSeconds) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, project.sleepSeconds * 1000);
-	if (project.queueRefused) {
-		process.stderr.write("archon: could not read its attention queue\\n");
-		process.exit(1);
-	}
-	process.stdout.write(JSON.stringify({ ok: true, action: "attention", scope: { kind: "project" }, items: project.items || [] }) + "\\n");
-} else if (sub === "get") {
-	const refused = (project.getRefused || {})[rest[0]];
-	const run = (project.runs || {})[rest[0]];
-	if (refused !== undefined || !run) {
-		// As the real Archon answers under --json when it cannot answer for a Run: the
-		// refusal envelope on standard output and exit 1, with no text on standard error.
-		process.stdout.write(JSON.stringify({ ok: false, runId: rest[0], error: refused || "not_found" }) + "\\n");
-		process.exit(1);
-	}
-	process.stdout.write(JSON.stringify(run) + "\\n");
-} else if (sub === "approve" || sub === "reject") {
-	process.stdout.write("accepted\\n");
-} else {
-	process.stderr.write("archon: no such command\\n");
-	process.exit(2);
-}
+		String.raw`#!/usr/bin/env -S python3 -E -S
+import json, os, sys, time
+
+args = sys.argv[1:]
+here = os.path.realpath(os.getcwd())
+with open(os.environ["ARCHON_LOG"], "a") as log:
+    log.write(json.dumps({"args": args, "cwd": here, "path": os.environ.get("PATH", "")}) + "\n")
+project = json.load(open(os.environ["ARCHON_FIXTURE"])).get(here, {})
+sub = args[1] if len(args) > 1 else ""
+named = args[2] if len(args) > 2 and not args[2].startswith("--") else None
+items = project.get("items", [])
+runs = project.get("runs", {})
+
+
+def refuse(why):
+    sys.stderr.write("archon: " + why + "\n")
+    sys.exit(1)
+
+
+if sub == "attention" and named:
+    item = next((one for one in items if named in (one.get("run", {}).get("id"), one.get("runId"))), None)
+    if item is None and named not in runs:
+        print(json.dumps({"ok": False, "action": "attention", "runId": named, "error": "not_found"}))
+        sys.exit(1)
+    print(json.dumps({"ok": True, "action": "attention", "runId": named, "item": item}))
+elif sub == "attention":
+    time.sleep(project.get("sleepSeconds", 0))
+    if project.get("queueRefused"):
+        refuse("could not read its attention queue")
+    print(json.dumps({"ok": True, "action": "attention", "scope": {"kind": "project"}, "items": items}))
+elif sub == "get":
+    refused = project.get("getRefused", {}).get(named)
+    if refused is not None or named not in runs:
+        # As the real Archon answers under --json when it cannot answer for a Run: the
+        # refusal envelope on standard output and exit 1, with no text on standard error.
+        print(json.dumps({"ok": False, "runId": named, "error": refused or "not_found"}))
+        sys.exit(1)
+    print(json.dumps(runs[named]))
+elif sub in ("approve", "reject"):
+    print("accepted")
+else:
+    refuse("no such command")
 `,
-		{ mode: 0o755 },
 	);
 
 	// The login shell a gate answer asks for its PATH (fac-mre8.40), stood in at the edge:
@@ -546,7 +553,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	// the person's PATH is a no-op unless a test gives the shell a PATH of its own. Without
 	// this every answer test would depend on the real login shell of the Mac the tests run
 	// on, whose startup files rewrite PATH in their own way.
-	writeFileSync(join(bin, "login-shell"), `#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
+	putProgram(join(bin, "login-shell"), `#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n`);
 
 	const inherited: NodeJS.ProcessEnv = { ...process.env };
 
@@ -627,17 +634,20 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	/** Records the Managers HERDR_PANES names, once, as their launchers would have, before the first command asks for one. */
 	let recorded = false;
 
-	const recordManagers = () => {
+	const recordPanes = () => {
 		if (recorded) {return;}
 
 		recorded = true;
 
 		const panes = promised<Array<{ label: string; pane_id: string }>>(env.HERDR_PANES);
 
-		for (const { label, pane_id: pane } of panes) {
+		if (panes.length === 0) {return;}
+
+		recordManagers(home, panes.map(({ label, pane_id: pane }) => {
 			const [role = "", project = "", ...epic] = label.split("-");
-			recordManager(home, label, { role, folder: join(dir, "projects", project), epic: epic.join("-"), pane });
-		}
+
+			return { label, role, folder: join(dir, "projects", project), epic: epic.join("-"), pane };
+		}));
 	};
 
 	/** Records a Manager that ran and has stopped, with the folder, Epic and branch it led. */
@@ -647,7 +657,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	};
 
 	const run = (args: Array<string>, cwd = home, options: { timeout?: number } = {}) => {
-		recordManagers();
+		recordPanes();
 
 		return spawnSync(factoryCommand, args, { cwd, encoding: "utf8", env, ...options });
 	};
