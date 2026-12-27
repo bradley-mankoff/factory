@@ -193,6 +193,10 @@ const freeRunsInTurn = async (mac: Home, count: number): Promise<void> => {
 	await until(() => queueEntries(mac).length === 0, "every holder gave its place back");
 };
 
+const placesGivenBack = async (mac: Home): Promise<void> => {
+	await until(() => readdirSync(join(mac.factory, "run-queue")).every((name) => !/^\d+-\d+$/.test(name)), "every place was given back");
+};
+
 void test("a raised limit counts at once for a start that waits, and a lowered one stops nothing that builds", async () => {
 	const { mac, archonAt } = withArchon(1);
 	const build = (bead: string): string => start(mac, archonAt, "workflow", "run", "factory-build", `pm-app · ${bead}`);
@@ -212,7 +216,7 @@ void test("a raised limit counts at once for a start that waits, and a lowered o
 	ends(mac, 1);
 	await until(() => startedRuns(mac) === 3, "the next went when that one ended");
 	ends(mac, 2);
-	await until(() => readdirSync(join(mac.factory, "run-queue")).every((name) => !/^\d+-\d+$/.test(name)), "every place was given back");
+	await placesGivenBack(mac);
 });
 
 void test("a call for help goes straight to Archon as it was written, and the same letters in a message wait like any start", async () => {
@@ -233,6 +237,8 @@ void test("a call for help goes straight to Archon as it was written, and the sa
 	await until(() => startedRuns(mac) === 3, "both start like any other");
 
 	for (const run of [0, 1, 2]) {ends(mac, run);}
+
+	await placesGivenBack(mac);
 });
 
 void test("waiting starts go by project, then Epic, then piece, once the one place is free", async () => {

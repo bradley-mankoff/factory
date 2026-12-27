@@ -132,6 +132,9 @@ class Look:
     def lately(self, kind, what, seconds):
         return any(each.get("kind") == kind and each.get("what") == what and time.time() - each["at"] < seconds for each in self.faults)
 
+    def brought_back_lately(self, manager):
+        return any(self.lately(kind, manager.label, NOT_AGAIN_FOR) for kind in ("manager-died", "manager-hung", "prompt-unseen"))
+
     def note(self, entry):
         entry = {"at": time.time(), **entry}
         self.faults.append(entry)
@@ -213,7 +216,7 @@ def close_the_prompt(manager):
 
 def look_at_managers(look):
     for manager in managers.running():
-        if look.lately("manager-hung", manager.label, NOT_AGAIN_FOR) or look.lately("prompt-unseen", manager.label, NOT_AGAIN_FOR):
+        if look.brought_back_lately(manager):
             continue
         if manager.state == "asking" and (seconds_since(manager.state_at) or 0) > UNSEEN_AFTER:
             if not (manager.role != "gm" and look.left_alone(manager.project)) and nobody_was_shown(manager):
@@ -229,7 +232,8 @@ def look_at_managers(look):
             look.repair("manager-hung", manager.label, f"started {manager.label} again, whose conversation stood still for {int(still / 60)} minutes while it said it was working", lambda one=manager: end_and_bring_back(one))
     for manager in managers.died():
         held = "" if manager.role == "gm" else look.left_alone(manager.project)
-        if held or look.lately("manager-died", manager.label, NOT_AGAIN_FOR) or not manager.pane or not os.path.isdir(manager.folder):
+        # One ended a moment ago, above, counts as died until its new session is recorded.
+        if held or look.brought_back_lately(manager) or not manager.pane or not os.path.isdir(manager.folder):
             continue
         if not look.has_work(manager):
             continue

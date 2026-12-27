@@ -3,6 +3,8 @@
  * brought back in its pane, a Run nobody heard end is told of, and everything else is left alone.
  */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,8 +45,15 @@ const epicManager = (mac: Home, state: string, options: Parameters<Home["project
 	return { folder, session, stands };
 };
 
+/** One look that leaves this test free to run meanwhile, for a look that may end a Manager. The process
+ * standing for that Manager is this test's own child, and `mac.run` would keep the test from noticing
+ * its end: the watchdog then finds it still listed and waits its full twenty seconds for it. */
+const lookWithoutBlocking = async (mac: Home): Promise<void> => {
+	await once(spawn(join(import.meta.dirname, "..", "bin", "watchdog"), [], { cwd: mac.home, env: mac.env, stdio: "ignore" }), "exit");
+};
+
 const died = async (stands: ReturnType<Home["manager"]>): Promise<void> => {
-	const gone = new Promise((resolve) => {stands.once("exit", resolve);});
+	const gone = once(stands, "exit");
 	stands.kill("SIGKILL");
 	await gone;
 };
@@ -114,13 +123,14 @@ void test("a Manager that says it works while its conversation stands still for 
 	assert.deepEqual(typed(mac), []);
 
 	minutes(36);
-	const gone = new Promise((resolve) => {stands.once("exit", resolve);});
-	mac.run("watchdog");
-	await gone;
+	const gone = once(stands, "exit");
+	await lookWithoutBlocking(mac);
+	assert.deepEqual(await gone, [null, "SIGTERM"], "it is asked to end, and not killed");
+	assert.equal(typed(mac).length, 1, "and once only, though the ended one reads as died until the new one is recorded");
 	assert.match(typed(mac)[0] ?? "", /project-manager\/start --session/);
 });
 
-void test("a Manager stuck on a prompt nobody was shown is started again and told so, and one the person may know of is left", () => {
+void test("a Manager stuck on a prompt nobody was shown is started again and told so, and one the person may know of is left", async () => {
 	for (const [why, minutes, focused, asks, again] of [
 		["nobody was shown it", 11, false, false, true],
 		["it has only just opened", 5, false, false, false],
@@ -137,7 +147,7 @@ void test("a Manager stuck on a prompt nobody was shown is started again and tol
 		const store = new DatabaseSync(join(mac.factory, "record.db"));
 		store.prepare("UPDATE managers SET state_at = ?").run(hoursAgo(minutes / 60));
 		store.close();
-		mac.run("watchdog");
+		await lookWithoutBlocking(mac);
 		assert.deepEqual([typed(mac).length, /nobody was shown/.test(noticesOf(mac, "em-app-app-1"))], again ? [1, true] : [0, false], why);
 	}
 });

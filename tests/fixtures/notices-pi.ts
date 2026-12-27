@@ -114,6 +114,8 @@ export function startPi(
 		noticesMax?: number;
 		noticesTtlMs?: number;
 		noticesRetryCapMs?: number;
+		/** Read the Notice file as often as a Manager's session does, instead of ten times as often. */
+		shippedPace?: boolean;
 		prepareFailure?: string;
 		prepareFailureLog?: string;
 		sessionPath?: string;
@@ -140,6 +142,10 @@ export function startPi(
 		FACTORY_NOTICES_DELIVERED_TTL_MS: options.noticesTtlMs === undefined ? "" : String(options.noticesTtlMs),
 		FACTORY_NOTICES_SEND_RETRY_CAP_MS: options.noticesRetryCapMs === undefined ? "" : String(options.noticesRetryCapMs),
 	};
+
+	// The waits between tries of a send are counted in reads, so they shrink with it.
+	if (options.shippedPace) {delete env.FACTORY_NOTICES_READ_EVERY_MS;}
+	else {env.FACTORY_NOTICES_READ_EVERY_MS = "100";}
 
 	// The broken change notification loads only in the session a test asks for it in.
 	delete env.NODE_OPTIONS;
