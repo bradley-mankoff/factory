@@ -226,6 +226,8 @@ type Mac = {
 	/** Every call the stand-in herdr answered, one line each. */
 	herdrCalls: () => Array<string>;
 	notice: (pane: string) => string;
+	/** What is kept beside a pane's Notice file for its Manager's next session to take up. */
+	heldNotice: (pane: string) => string;
 	notices: () => Array<string>;
 	/** Writes the GM's grants list in its state folder, one kind of decision per line; a missing file is a Mac with no grants. */
 	gmGrants: (lines: Array<string>) => void;
@@ -683,11 +685,14 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 
 	const noticesDir = join(home, ".local", "share", "factory", "notices");
 
-	const notice = (pane: string) => {
-		const file = join(noticesDir, `${pane}.md`);
+	const noticeFile = (name: string) => {
+		const file = join(noticesDir, name);
 
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
+
+	const notice = (pane: string) => noticeFile(`${pane}.md`);
+	const heldNotice = (pane: string) => noticeFile(`${pane}.held`);
 
 	const notices = () => (existsSync(noticesDir) ? readdirSync(noticesDir) : []);
 
@@ -721,6 +726,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		archonCalls,
 		herdrCalls,
 		notice,
+		heldNotice,
 		notices,
 		gmGrants,
 		gmDecided,
@@ -1561,6 +1567,7 @@ void test("factory answer leaves one Notice line naming the project, the Bead an
 		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
 
 		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stderr, "", "a plain success warns of nothing");
 		const lines = mac.notice("pm-calc").split("\n").filter(Boolean);
 		assert.equal(lines.length, 1, "the answer is one Notice, as a Run's ending is");
 		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-1 in calc: Yes, round up\.$/);
@@ -2084,38 +2091,65 @@ for (const role of ["em", "eo"]) {
 	});
 }
 
-void test("factory answer whose Manager cannot be started still records the answer, ends well and says no Manager is running to act on it", () => {
-	// The answer is state first: herdr refuses to ready the Project Manager, so no Notice
-	// is left for a session that never took the pane, and the one line printed says so in
-	// plain words, with the command ending well (fac-mre8.35).
+/** The one kept Notice of the answer "Yes, round up." to fac-1 in calc. */
+const keptAnswer = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-1 in calc: Yes, round up\.\n$/;
+
+/** A project "calc" with an open Ask on fac-1 and no Manager running. */
+const askWithNoManager = (mac: Mac): string => {
+	const repo = mac.project("calc");
+	mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+	mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+	mac.setEnv({ HERDR_PANES: "[]" });
+
+	return repo;
+};
+
+void test("factory answer whose Manager takes longer to start than the command waits keeps the Notice for it, warns and ends well", () => {
+	// herdr opens the space and types the start, but no session ever takes the pane's
+	// Notices, so the shortened wait runs out (fac-as77.175.3).
 	const mac = makeMac();
 
 	try {
-		const repo = mac.project("calc");
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
-		mac.setEnv({ HERDR_PANES: "[]", HERDR_RUN_EXIT: "1" });
+		const repo = askWithNoManager(mac);
+		mac.setEnv({ FACTORY_ANSWER_START_SECONDS: "0.5" });
 
 		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
 
 		assert.equal(result.status, 0, result.stderr);
 		assert.deepEqual(
 			bdWrites(mac).map((call) => call.slice(0, 2)),
-			[
-				["comments", "add"],
-				["label", "remove"],
-				["label", "add"],
-			],
-			"the answer is still recorded: its comment, then the label swap",
+			[["comments", "add"], ["label", "remove"], ["label", "add"]],
+			"the answer is recorded: its comment, then the label swap",
 		);
-		assert.deepEqual(mac.notices(), [], "no Notice is left where no session reads it");
-		const lines = result.stdout.split("\n").filter(Boolean);
-		assert.equal(lines.length, 1, "the command prints one plain sentence");
-		assert.match(lines[0], /no Manager is running to act on it/);
+		assert.match(mac.heldNotice("pm-calc"), keptAnswer);
+		assert.equal(mac.notice("pm-calc"), "", "nothing is in the file a first session records as acted on");
+		assert.match(result.stderr, /no Manager runs yet/);
+		assert.match(result.stderr, /the answer waits for pm-calc/);
+		assert.equal(result.stdout, "factory: recorded the Human's answer on fac-1.\n");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
+
+for (const [what, refusal] of [["open a space", "HERDR_CREATE_EXIT"], ["type the start in its pane", "HERDR_RUN_EXIT"]] as const) {
+	void test(`factory answer keeps the Notice for a Manager when herdr cannot ${what}, warns and ends well`, () => {
+		const mac = makeMac();
+
+		try {
+			const repo = askWithNoManager(mac);
+			mac.setEnv({ [refusal]: "1" });
+
+			const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+			assert.equal(result.status, 0, result.stderr);
+			assert.equal(bdWrites(mac).length, 3, "the answer is recorded: its comment, then the label swap");
+			assert.match(mac.heldNotice("pm-calc"), keptAnswer);
+			assert.match(result.stderr, /no Manager runs yet.*the answer waits for pm-calc/);
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
 
 void test("factory answer whose tell-pm refuses is reported as its failure, not as no Manager running", () => {
 	// The Project Manager is running and factory answer leaves its Notice through
@@ -2136,7 +2170,7 @@ void test("factory answer whose tell-pm refuses is reported as its failure, not 
 
 		assert.notEqual(result.status, 0, "a tell-pm failure ends non-zero");
 		assert.match(result.stderr, /bin\/tell-pm could not tell pm-calc/, "the report names tell-pm's failure");
-		assert.doesNotMatch(result.stdout, /no Manager is running/, "the report does not say no Manager is running when one was found");
+		assert.doesNotMatch(result.stderr, /no Manager runs yet/, "the report does not say no Manager is running when one was found");
 		assert.ok(bdWrites(mac).some((call) => call[0] === "comments" && call[1] === "add"), "the answer is on the Bead");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
@@ -3418,6 +3452,40 @@ void test("factory answer rejects a gate with the Human's words as Archon's reas
 	}
 });
 
+for (const { decision, words, said } of [
+	{ decision: "approve", words: [], said: "approved gate Run run-a" },
+	{ decision: "reject", words: ["The title is too big"], said: "rejected gate Run run-a: The title is too big" },
+]) {
+	void test(`factory answer tells the Manager of a gate's ${decision} that bd refuses to record, and exits nonzero`, () => {
+		// Archon has taken the answer, so a second try would find no gate: this is the one
+		// moment anybody can be told (fac-as77.175.3).
+		const mac = makeMac();
+
+		try {
+			const repo = mac.project("calc");
+			mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+			mac.beads({ [repo]: { list: [], comments: {} } });
+			mac.archon({
+				[repo]: {
+					items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+					runs: { "run-a": { user_message: "pm-calc · fac-1" } },
+				},
+			});
+			mac.failOn(["comments"]);
+
+			const result = mac.run(["answer", "run-a", decision, ...words], repo);
+
+			assert.notEqual(result.status, 0, "a missing record is a failure");
+			assert.ok(mac.archonCalls().some((call) => call.args[1] === decision), "Archon took the answer");
+			assert.equal(mac.notice("pm-calc").trim().slice("2026-11-18 18:51 ".length), `The Human answered Ask fac-1 in calc: ${said}`);
+			assert.match(result.stderr, /fac-1 has no record of the answer/);
+			assert.doesNotMatch(result.stdout, /recorded/, "nothing claims a record that is missing");
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
+
 /** A project "calc" whose Bead fac-9.1 sits in the open Epic fac-9, with gate Run run-a started from its Epic Manager's pane. */
 function epicGateProject(mac: Mac): string {
 	const repo = mac.project("calc");
@@ -3809,29 +3877,27 @@ void test("factory asks shows a GM-marked answered Ask as the GM's and a person'
 	}
 });
 
-void test("factory answer inside a Run never starts a Manager in the person's default herdr server, records the answer, and refuses in one sentence naming factory answer", () => {
+void test("factory answer inside a Run never starts a Manager in the person's default herdr server, records the answer, keeps its Notice, and refuses in a sentence naming factory answer", () => {
 	// bin/factory's own Manager start (the answer path) opens a space in the person's herdr
 	// server when an agent runs it inside a Run, and the guard in project-manager/start never
 	// reaches it: a new pane takes its environment from the herdr server, so the Run's
 	// WORKFLOW_ID never reaches the start inside the pane (fac-as77.90.1). The guard sits in
 	// bin/factory itself, before it calls herdr to open a space. The answer is still recorded
 	// first, but this refusal is not a generic start failure: it prints the guard's sentence
-	// naming the command typed (factory answer, not factory start) and exits nonzero, unlike
-	// an answer whose Manager merely could not be started, which ends well saying no Manager
-	// is running. The only herdr call before the guard is the read-only pane list that asks
-	// whether a Manager already runs; moving the guard ahead of it would stop answers
-	// reaching a Manager running inside a Run, and that list opens nothing.
+	// naming the command typed (factory answer, not factory start), then that the answer waits
+	// for its Manager, and exits nonzero, unlike an answer whose Manager merely could not be
+	// started, which ends well saying no Manager runs yet. The only herdr call before
+	// the guard is the read-only pane list that asks whether a Manager already runs; moving
+	// the guard ahead of it would stop answers reaching a Manager running inside a Run, and
+	// that list opens nothing.
 	for (const runEnv of [{ WORKFLOW_ID: "wf-1" }, { ARTIFACTS_DIR: "/tmp/run-artifacts" }]) {
 		const mac = makeMac();
 
 		try {
-			const repo = mac.project("calc");
-			mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-			mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+			const repo = askWithNoManager(mac);
 			const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
 			mac.setEnv({
 				...runEnv,
-				HERDR_PANES: "[]",
 				HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
 				HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
 			});
@@ -3839,7 +3905,7 @@ void test("factory answer inside a Run never starts a Manager in the person's de
 			const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
 
 			assert.notEqual(result.status, 0, `factory answer exits nonzero for ${JSON.stringify(runEnv)}`);
-			assert.match(result.stderr, /^factory answer: refused inside a Run/, `one plain sentence names the command typed and the reason for ${JSON.stringify(runEnv)}`);
+			assert.match(result.stderr, /^factory answer: refused inside a Run/, `the first line names the command typed and the reason for ${JSON.stringify(runEnv)}`);
 			assert.match(result.stderr, /use a named server/, `the refusal says a named server works for ${JSON.stringify(runEnv)}`);
 			assert.match(result.stdout, /recorded the Human's answer on fac-1/, `the recorded answer is still said for ${JSON.stringify(runEnv)}`);
 			assert.ok(
@@ -3847,7 +3913,9 @@ void test("factory answer inside a Run never starts a Manager in the person's de
 				`the answer is still recorded on the Bead for ${JSON.stringify(runEnv)}`,
 			);
 			assert.equal(mac.herdrCalls().some((call) => call.startsWith("workspace create")), false, `no space opens in the default herdr server for ${JSON.stringify(runEnv)}`);
-			assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), [], `no Notice is left where no session reads it for ${JSON.stringify(runEnv)}`);
+			assert.match(mac.heldNotice("pm-calc"), keptAnswer, `the Notice is kept for the Manager's next session for ${JSON.stringify(runEnv)}`);
+			assert.match(result.stderr, /the answer waits for pm-calc/, `the command says the answer waits for ${JSON.stringify(runEnv)}`);
+			assert.equal(mac.notice("pm-calc"), "", `nothing is in the file a first session records as acted on for ${JSON.stringify(runEnv)}`);
 		} finally {
 			rmSync(mac.dir, { recursive: true, force: true });
 		}

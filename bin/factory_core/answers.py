@@ -29,8 +29,19 @@ The Notice goes to the Manager that asked. When that Manager has stopped, the an
 on its own conversation and waits until it is ready, so the answer is acted on rather than left in
 a file nobody reads; an Ask from a Manager whose Epic has closed, or that names none, goes to the
 project's Project Manager. A rejected gate goes to the Epic's Owner, who decides the rework. A
-command run in the very pane the Notice would go to leaves none. A Manager that cannot be started
-never undoes the answer: it stays recorded, and the command says no Manager is running to act on it.
+command run in the very pane the Notice would go to leaves none.
+
+A Manager that was not brought up never undoes the answer. herdr may refuse it, a Run may not start
+it, or its session may take longer than the wait, a minute unless FACTORY_ANSWER_START_SECONDS names
+another. The Notice then goes into the kept file its next session takes up (bin/tell-pm --held). The
+command exits 0 all the same, except inside a Run, where it exits nonzero with the refusal.
+
+A gate's answer that Beads cannot record still sends its Notice, because Archon has already taken it
+and a second try finds no gate. The command then says the record is missing and exits nonzero.
+
+What was done goes to standard output, and what went wrong to standard error, also when the answer
+was recorded and the command exits 0. So a screen tells a warning from a plain success by whether
+standard error is empty.
 
 The GM's form stands only on a grant the person has written in ~/.local/state/factory/gm/grants. It
 records the answer as the GM's, and adds the decision with its reason and its undo to `decided`
@@ -49,7 +60,7 @@ from factory_core.asks import (
 from factory_core.epics import epic_of_bead
 from factory_core.place import BIN, adopt_person_path
 from factory_core.projects import main_checkout, project_name
-from factory_core.reads import archon_json, bd_json, bd_write
+from factory_core.reads import _deadline_seconds_from_env, archon_json, bd_json, run_bd
 from factory_core.runs import run_details
 
 USAGE = "usage: factory answer [--yes|--no] [--gm [--reason <why>]] <ask> <words> | factory answer <bead id> --answers | factory answer <run id> approve|reject <words>"
@@ -99,32 +110,44 @@ def _manager_for(bead, label, repo):
     )
 
 
-def _tell(bead, notice, recorded, label, repo):
-    """Leaves the Notice, bringing its Manager back first when it has stopped."""
+def _leave_notice(label, notice, done, held=False):
+    """Leaves the Notice through bin/tell-pm, for the running session or `held` for the next one."""
+    command = [os.path.join(BIN, "tell-pm"), "--known", *(["--held"] if held else []), label, notice]
+    told = subprocess.run(command, capture_output=True, text=True)
+    if told.returncode != 0:
+        sys.stderr.write(told.stderr)
+        sys.exit(f"factory: {done}, but bin/tell-pm could not tell {label}")
+
+
+def _tell(bead, notice, done, label, repo):
+    """Leaves the Notice, bringing its Manager back first when it has stopped, or keeps it for the
+    Manager's next session when that Manager was not brought up. `done` says what became of the answer."""
     here = os.environ.get("FACTORY_PM_AGENT")
     if label and here == label:
-        print(f"factory: {recorded}; {label} is the pane this command runs in, so no Notice was left.")
+        print(f"factory: {done}; {label} is the pane this command runs in, so no Notice was left.")
         return
     manager = _manager_for(bead, label, repo)
     if here and manager.label == here:
-        print(f"factory: {recorded}; {here} is the pane this command runs in, so no Notice was left.")
+        print(f"factory: {done}; {here} is the pane this command runs in, so no Notice was left.")
         return
     started = ""
     if not manager.running:
         try:
-            managers.open_in_new_space(manager.folder, manager.label, managers.command_to_bring_back(manager), "factory answer")
+            managers.open_in_new_space(
+                manager.folder, manager.label, managers.command_to_bring_back(manager), "factory answer",
+                _deadline_seconds_from_env("FACTORY_ANSWER_START_SECONDS", managers.SESSION_TIMEOUT),
+            )
             started = f"; started {manager.label}"
-        except managers.ManagerStartRefused as refusal:
-            print(f"factory: {recorded}, but no Manager was started to act on it.")
-            sys.exit(str(refusal))
-        except managers.ManagerNotStarted:
-            print(f"factory: {recorded}, but no Manager is running to act on it.")
+        except managers.ManagerNotStarted as failure:
+            _leave_notice(manager.label, notice, done, held=True)
+            print(f"factory: {done}.")
+            waits = f"the answer waits for {manager.label}, whose next session takes it up."
+            if isinstance(failure, managers.ManagerStartRefused):
+                sys.exit(f"{failure}\nfactory: {waits}")
+            print(f"factory: no Manager runs yet to act on it ({failure}); {waits}", file=sys.stderr)
             return
-    told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", manager.label, notice], capture_output=True, text=True)
-    if told.returncode != 0:
-        sys.stderr.write(told.stderr)
-        sys.exit(f"factory: {recorded}, but bin/tell-pm could not tell {manager.label}")
-    print(f"factory: {recorded} and told {manager.label}{started}.")
+    _leave_notice(manager.label, notice, done)
+    print(f"factory: {done} and told {manager.label}{started}.")
 
 
 def _answer_gate(run, decision, words):
@@ -142,18 +165,26 @@ def _answer_gate(run, decision, words):
         sys.stderr.write(result.stderr)
         sys.exit(f"factory: archon could not {decision} Run {run}, so nothing was recorded")
     said = f"approved gate Run {run}" if decision == APPROVE else f"rejected gate Run {run}: {words}"
-    bd_write(bead, "comments", "add", bead, answer_comment(said))
+    written = run_bd("comments", "add", bead, answer_comment(said), track=False)
+    done = ""
+    if written.returncode != 0:
+        done = f"gave Archon the Human's answer for {bead}"
+        # Said before the telling, which may itself end the command.
+        print(f"{written.stderr}factory: bd could not write to {bead}, so {bead} has no record of the answer: {said}", file=sys.stderr)
     label = starter
     if decision == REJECT:
         epic = epic_of_bead(repo, bead)
         owner = managers.owner_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
         label = owner.label if owner else starter
-    _tell_answered(bead, said, label, repo)
+    _tell_answered(bead, said, label, repo, done)
+    if written.returncode != 0:
+        sys.exit(1)
 
 
-def _tell_answered(bead, said, label, repo):
-    """Tells the Manager named what the Human answered."""
-    _tell(bead, f"The Human answered Ask {bead} in {project_name(repo)}: {said}", f"recorded the Human's answer on {bead}", label, repo)
+def _tell_answered(bead, said, label, repo, done=""):
+    """Tells the Manager named what the Human answered; `done` is given where the Bead has no record of it."""
+    done = done or f"recorded the Human's answer on {bead}"
+    _tell(bead, f"The Human answered Ask {bead} in {project_name(repo)}: {said}", done, label, repo)
 
 
 def _open_ask_fields(repo, ask):
@@ -264,7 +295,7 @@ def answer(argv):
     if grant:
         record_gm_decision(ask, fields.get("kind"), words, grant, why)
         notice = f"The GM answered Ask {ask} in {project_name(repo)} {on_the_standing_grant(grant)}: {said}"
-        recorded = f"recorded the GM's answer on {ask} {on_the_standing_grant(grant)}"
-        _tell(ask, notice, recorded, label, repo)
+        done = f"recorded the GM's answer on {ask} {on_the_standing_grant(grant)}"
+        _tell(ask, notice, done, label, repo)
     else:
         _tell_answered(ask, said, label, repo)

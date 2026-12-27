@@ -245,7 +245,7 @@ def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):
         except OSError:
             pass
         time.sleep(0.2)
-    raise ManagerNotStarted(f"its session did not take its Notices within {timeout} seconds")
+    raise ManagerNotStarted(f"its session did not take its Notices within {timeout:g} seconds")
 
 
 def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT):
