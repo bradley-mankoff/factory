@@ -1180,7 +1180,7 @@ WRAPPER
 	# list with the shipped one naming no bridge.
 	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir"; fi
 	# What every AI step of a Run loads of the Factory's own, linked the same way.
-	link_factory_extensions "$pi_dir" record flow-check-heartbeat tool-result-cap tool-less-ember
+	link_factory_extensions "$pi_dir" record flow-check-heartbeat end-leftovers tool-result-cap tool-less-ember
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
 	# gets the bridge in its Run folder's list here, after the merge above replaced any
