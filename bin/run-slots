@@ -146,16 +146,6 @@ DEFAULT_PRIORITY_TIMEOUT_SECONDS = 60.0
 DEFAULT_PRIORITY_RETRY_SECONDS = 30.0
 DEFAULT_PRIORITY_REREAD_SECONDS = 300.0
 DEFAULT_PRIORITY_WAIT_SECONDS = 15.0
-# What a start made in a folder with no Beads stands at: settled, since nobody can answer for it.
-LEVELS_OUTSIDE_EVERY_PROJECT = {
-    "project_priority": build_order.DEFAULT_PRIORITY,
-    "project_known": True,
-    "epic_priority": build_order.DEFAULT_PRIORITY,
-    "epic_known": True,
-    "own_epic": False,
-    "piece_priority": build_order.DEFAULT_PRIORITY,
-    "piece_known": True,
-}
 HOLDER_ENV = "FACTORY_RUN_HOLDER"
 BEAD_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
 # Archon's own acceptance: a start names its new Run in the transcript path or Run id line,
@@ -724,7 +714,7 @@ def wait_for_a_free_slot(
         first_round = True
         while not stop_asking.is_set():
             if projects.not_a_project(os.getcwd()):
-                write_lookup_changes({**LEVELS_OUTSIDE_EVERY_PROJECT, "sorted_place": True})
+                write_lookup_changes({**build_order.default_levels(answered=True), "sorted_place": True})
                 break
             asked_bead_id = ask_about_a_waiting_start(
                 archon, resumed_run_id, asked_bead_id,
@@ -933,13 +923,7 @@ def holder_main(
     entry_data = {
         # Read by the old program alone: see factory_core/build_order.py.
         "bead_priority": build_order.OLD_PROGRAM_BEAD_PRIORITY,
-        "epic_priority": build_order.DEFAULT_PRIORITY,
-        "project_priority": build_order.DEFAULT_PRIORITY,
-        "piece_priority": build_order.DEFAULT_PRIORITY,
-        "epic_known": False,
-        "own_epic": False,
-        "piece_known": False,
-        "project_known": False,
+        **build_order.default_levels(answered=False),
         "bead": bead_id,
         "pane": pane,
         "description": description,

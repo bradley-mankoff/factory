@@ -51,6 +51,23 @@ class Levels(NamedTuple):
     new_program: bool
 
 
+def default_levels(answered):
+    """A queue entry's level fields with every level at DEFAULT_PRIORITY.
+
+    `answered` is False for a start nobody has answered for yet, and True for one made where nobody
+    ever can, whose levels are settled there.
+    """
+    return {
+        "project_priority": DEFAULT_PRIORITY,
+        "project_known": answered,
+        "epic_priority": DEFAULT_PRIORITY,
+        "epic_known": answered,
+        "own_epic": False,
+        "piece_priority": DEFAULT_PRIORITY,
+        "piece_known": answered,
+    }
+
+
 def priority_level(value):
     """A level as written, or DEFAULT_PRIORITY when it is missing or no level a person can set."""
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 4 else DEFAULT_PRIORITY
@@ -151,15 +168,17 @@ def why(entry):
             f"Its Epic is P{levels.epic} and the piece is P{levels.piece}."
         )
 
+    unanswered = f"counts as P{DEFAULT_PRIORITY} until it is answered for"
+
     def named(label, known, value):
-        return f"{label} is P{value}" if known else f"{label} counts as P{DEFAULT_PRIORITY} until it is answered for"
+        return f"{label} is P{value}" if known else f"{label} {unanswered}"
 
     parts = [named("project", levels.project_known, levels.project)]
     if levels.own_epic:
         parts.append(
             f"the piece is its own Epic at P{levels.piece}"
             if levels.piece_known
-            else "the piece counts as its own Epic and counts as P2 until it is answered for"
+            else f"the piece counts as its own Epic and {unanswered}"
         )
     else:
         parts.append(named("its Epic", levels.epic_known, levels.epic))

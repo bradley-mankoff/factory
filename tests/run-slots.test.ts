@@ -505,34 +505,37 @@ void test("a piece directly under the root Bead counts as its own Epic and at P0
 	assert.deepEqual(startedBeads(mac).slice(1), ["appd-epic0.1", "appf-1", "appf-epic2.1", "appg-epic1.1"], "the lifted P0 Epic first, the direct P0 piece second within its P1 project, then its project's P2 Epic, then the P2 project");
 });
 
-void test("a start with no piece takes the level of the Epic it was asked for from", async () => {
-	// A research start names no Bead. Asked for from a P0 Epic in a P4 project, it takes that
-	// Epic's level as its piece level and its project's level read like any other's, lifted to
-	// P0 by the Epic, so it goes ahead of an ordinary P1 project's piece (fac-as77.168.1).
-	const { mac, archonAt } = withArchon(1);
+/** What names the Epic a start was asked for from: an Epic Manager's session, and an Epic Owner's. */
+for (const sessionEpic of ["FACTORY_EM_EPIC", "FACTORY_EO_EPIC"]) {
+	void test(`a start with no piece takes the level of the Epic ${sessionEpic} names`, async () => {
+		// A research start names no Bead. Asked for from a P0 Epic in a P4 project, it takes that
+		// Epic's level as its piece level and its project's level read like any other's, lifted to
+		// P0 by the Epic, so it goes ahead of an ordinary P1 project's piece (fac-as77.168.1).
+		const { mac, archonAt } = withArchon(1);
 
-	const appb = mac.project("appb", { priority: 1, beads: [
-		{ id: "appb-epic1", issue_type: "epic", priority: 1, parent: "appb-root" },
-		{ id: "appb-epic1.1", issue_type: "task", priority: 1, parent: "appb-epic1" },
-	] });
+		const appb = mac.project("appb", { priority: 1, beads: [
+			{ id: "appb-epic1", issue_type: "epic", priority: 1, parent: "appb-root" },
+			{ id: "appb-epic1.1", issue_type: "task", priority: 1, parent: "appb-epic1" },
+		] });
 
-	const appd = mac.project("appd", { priority: 4, beads: [
-		{ id: "appd-epic0", issue_type: "epic", priority: 0, parent: "appd-root" },
-	] });
+		const appd = mac.project("appd", { priority: 4, beads: [
+			{ id: "appd-epic0", issue_type: "epic", priority: 0, parent: "appd-root" },
+		] });
 
-	assert.match(startIn(mac, archonAt, appb, "workflow", "run", "factory-build", "pm-appb · appb-epic1"), /started/, "the holding start took the one place");
-	startIn(mac, archonAt, appb, "workflow", "run", "factory-build", "pm-appb · appb-epic1.1");
-	assert.match(startInWith(mac, archonAt, appd, { FACTORY_EM_EPIC: "appd-epic0" }, "workflow", "run", "factory-research", "pm-appd · which of the two is faster?"), /queued/, "the research start waits");
+		assert.match(startIn(mac, archonAt, appb, "workflow", "run", "factory-build", "pm-appb · appb-epic1"), /started/, "the holding start took the one place");
+		startIn(mac, archonAt, appb, "workflow", "run", "factory-build", "pm-appb · appb-epic1.1");
+		assert.match(startInWith(mac, archonAt, appd, { [sessionEpic]: "appd-epic0" }, "workflow", "run", "factory-research", "pm-appd · which of the two is faster?"), /queued/, "the research start waits");
 
-	await untilAnswered(mac);
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["", "appb-epic1.1"], "the research start stands first");
-	assert.equal(listed.waiting[0]?.why, "Its project is P4, its Epic is P0 and the piece is P0. Its Epic is P0, an emergency, so it goes ahead of every project's ordinary work.", "the research start's why names its asked-from Epic's levels");
+		await untilAnswered(mac);
+		const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
+		assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["", "appb-epic1.1"], "the research start stands first");
+		assert.equal(listed.waiting[0]?.why, "Its project is P4, its Epic is P0 and the piece is P0. Its Epic is P0, an emergency, so it goes ahead of every project's ordinary work.", "the research start's why names its asked-from Epic's levels");
 
-	await freeRunsInTurn(mac, 3);
+		await freeRunsInTurn(mac, 3);
 
-	assert.deepEqual(startedBeads(mac).slice(1), ["which of the two is faster?", "appb-epic1.1"], "the research start went before the ordinary piece");
-});
+		assert.deepEqual(startedBeads(mac).slice(1), ["which of the two is faster?", "appb-epic1.1"], "the research start went before the ordinary piece");
+	});
+}
 
 void test("a start with no piece and no Epic named stands by its project's level, its Epic and piece settled at P2", async () => {
 	// One place held. A research start from a P1 project names no Bead and no Epic in either
@@ -540,7 +543,7 @@ void test("a start with no piece and no Epic named stands by its project's level
 	// like any other's, while its Epic and piece are a settled P2 nobody will answer for.
 	// It stands behind that project's P3 piece of its P1 Epic and ahead of a P1 piece of a
 	// P1 Epic in a P2 project, and its words name P1 for the project without promising that
-	// Beads will answer for anything (fac-as77.168.1, rework after Run d8bfecb0).
+	// Beads will answer for anything (fac-as77.168.1).
 	const { mac, archonAt } = withArchon(1);
 
 	const approot = mac.project("approot", { priority: 1, beads: [
@@ -574,7 +577,7 @@ void test("a parentless P0 piece does not raise its project, and a parentless Ep
 	// level from the P4 root Bead, so it starts behind a P3 piece of a P3 Epic in a P1 project.
 	// A piece of a parentless P1 Epic that carries no project-root label has that Epic's level,
 	// and its project's level from the root Bead, not from the topmost Bead the walk ends at
-	// (fac-as77.168.1, rework after Run d8bfecb0).
+	// (fac-as77.168.1).
 	const { mac, archonAt } = withArchon(1);
 
 	const appn = mac.project("appn", { priority: 1, beads: [
@@ -604,35 +607,6 @@ void test("a parentless P0 piece does not raise its project, and a parentless Ep
 	assert.deepEqual(startedBeads(mac).slice(1), ["appn-epic3.1", "appq-orphan0", "appq-plain1.1"], "the starts went in that order once the place freed");
 });
 
-void test("a start with no piece asked for from an Epic Owner's Epic stands where an Epic Manager's does", async () => {
-	// The same research start as the Epic Manager case above, asked for from a P0 Epic in a
-	// P4 project named by FACTORY_EO_EPIC instead of FACTORY_EM_EPIC: it takes that Epic's
-	// level, is lifted ahead of an ordinary P1 project's piece, and says why in the same words
-	// (fac-as77.168.1, rework after Run d8bfecb0).
-	const { mac, archonAt } = withArchon(1);
-
-	const appb = mac.project("appb", { priority: 1, beads: [
-		{ id: "appb-epic1", issue_type: "epic", priority: 1, parent: "appb-root" },
-		{ id: "appb-epic1.1", issue_type: "task", priority: 1, parent: "appb-epic1" },
-	] });
-
-	const appd = mac.project("appd", { priority: 4, beads: [
-		{ id: "appd-epic0", issue_type: "epic", priority: 0, parent: "appd-root" },
-	] });
-
-	assert.match(startIn(mac, archonAt, appb, "workflow", "run", "factory-build", "pm-appb · appb-epic1"), /started/, "the holding start took the one place");
-	startIn(mac, archonAt, appb, "workflow", "run", "factory-build", "pm-appb · appb-epic1.1");
-	assert.match(startInWith(mac, archonAt, appd, { FACTORY_EO_EPIC: "appd-epic0" }, "workflow", "run", "factory-research", "pm-appd · which of the two is faster?"), /queued/, "the research start waits");
-
-	await untilAnswered(mac);
-	const listed = promised<WaitingListed>(mac.run("factory", ["runs", "--json"]).stdout);
-	assert.deepEqual(listed.waiting.map((entry) => entry.bead), ["", "appb-epic1.1"], "the research start stands first, as it does for FACTORY_EM_EPIC");
-	assert.equal(listed.waiting[0]?.why, "Its project is P4, its Epic is P0 and the piece is P0. Its Epic is P0, an emergency, so it goes ahead of every project's ordinary work.", "the research start's why names its asked-from Epic's levels");
-
-	await freeRunsInTurn(mac, 3);
-	assert.deepEqual(startedBeads(mac).slice(1), ["which of the two is faster?", "appb-epic1.1"], "the research start went before the ordinary piece");
-});
-
 void test("a resume Archon cannot name yet keeps an unanswered Epic and piece at P2 until Archon names its P3 piece", async () => {
 	// One place held in a P2 project. A known P2 piece of the P1 Epic waits first, then a resume
 	// whose Run Archon cannot name yet, asked for from a session naming a P0 Epic, then another
@@ -642,7 +616,7 @@ void test("a resume Archon cannot name yet keeps an unanswered Epic and piece at
 	// Bead — so it waits behind both P2 pieces of the P1 Epic and behind the P1 piece of the P2
 	// Epic. Once Archon answers that the resume builds a P3 piece of the P1 Epic, the resume falls
 	// behind both P2 pieces and ahead of the P2 Epic's piece, by its own level (fac-as77.168.1,
-	// reworked for fac-as77.168.2).
+	// fac-as77.168.2).
 	const { mac, archonAt } = withArchon(1);
 
 	const appc = mac.project("appc", { priority: 2, beads: [
@@ -1033,8 +1007,8 @@ void test("after every level was answered, a bd that stops answering is asked at
 	// level, with the time between readings shortened to three seconds and the time between
 	// retries for an unanswered level to a fifth of a second. Beads then stops answering:
 	// the first failed later reading is counted in bd's call log, and in the second that
-	// follows it bd is not asked again — the five-minute spacing, remembered from when every
-	// level had been answered, still governs, not the thirty-second retry (fac-as77.168.2).
+	// follows it bd is not asked again — the reread spacing, remembered from when every
+	// level had been answered, still governs, not the retry spacing (fac-as77.168.2).
 	const { mac, archonAt } = withArchon(1);
 
 	const appa = mac.project("appa", { priority: 2, beads: [
@@ -1235,10 +1209,10 @@ const splitAnsweredStart = async (session: NodeJS.ProcessEnv): Promise<void> => 
 	await freeRunsInTurn(mac, 2);
 };
 
-void test("levels answered over two rounds are all answered and reread at the five-minute spacing, with no session Epic", async () => {
+void test("levels answered over two rounds are all answered and asked about at the reread spacing, with no session Epic", async () => {
 	await splitAnsweredStart({});
 });
 
-void test("levels answered over two rounds are all answered and reread at the five-minute spacing, though the session names a P0 Epic", async () => {
+void test("levels answered over two rounds are all answered and asked about at the reread spacing, though the session names a P0 Epic", async () => {
 	await splitAnsweredStart({ FACTORY_EO_EPIC: "appa-epic0" });
 });

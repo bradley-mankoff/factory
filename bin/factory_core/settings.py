@@ -219,7 +219,7 @@ SETTINGS = [
     ),
     _entry(
         "MAX_RUNS", "Runs building at once",
-        "How many Runs may build at the same moment on this Mac, machine-wide across every project, research Runs and epic reviews included, so the Mac stays responsive. A start that finds every slot held queues in priority order and starts by itself when a slot frees.",
+        "How many Runs may build at the same moment on this Mac, machine-wide across every project, research Runs and epic reviews included, so the Mac stays responsive. A start that finds every slot held queues in the build order and starts by itself when a slot frees.",
         "whole number", "4", "Runs and checks", "at once",
         minimum=1,
     ),

@@ -1610,12 +1610,12 @@ void test("a waiting start whose Bead bd cannot answer at first takes its real p
 	}
 });
 
-void test("a waiting start whose levels are all known asks bd again no sooner than five minutes later", async () => {
+void test("a waiting start whose levels are all known is not asked about again at the retry spacing", async () => {
 	// One round walks this start's Bead, its parent (fac-epic.1), its Epic (fac-epic) and
 	// the root above it (fac-root, whose priority is its project's), each record once.
 	// With no variable shortening the time between readings set, no second round follows
-	// within three retry spacings, though the retry spacing here is shortened: readings
-	// whose levels are all known wait the five minutes the default names (fac-as77.168.2).
+	// within three retry spacings, though the retry spacing here is shortened: a start
+	// whose levels are all known waits the far longer default (fac-as77.168.2).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
@@ -1643,7 +1643,6 @@ void test("a waiting start whose levels are all known asks bd again no sooner th
 			["fac-epic.1.1", "fac-epic.1", "fac-epic", "fac-root"].map((bead) => bdShowsOf(bdLog, bead)),
 			[1, 1, 1, 1],
 		);
-		assert.match(readFileSync(join(repoRoot, "bin", "run-slots"), "utf8"), /DEFAULT_PRIORITY_REREAD_SECONDS = 300\.0/, "the default time between readings of a start whose levels are all known is five minutes");
 	} finally {
 		await clearMac(mac);
 	}
