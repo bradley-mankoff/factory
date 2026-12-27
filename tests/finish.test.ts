@@ -12,12 +12,13 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
-import { recordManager } from "./fixtures/factory-home.ts";
+import { putProgram, putStandInBd } from "./fixtures/copy-template.ts";
+import { recordManagers } from "./fixtures/factory-home.ts";
+import type { Bead } from "./fixtures/factory-home.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 import { commitHome, nodeBlock } from "./fixtures/workflow.ts";
 
@@ -55,13 +56,13 @@ type Harness = {
 	ageNote: (name: string, when: Date) => void;
 	/** The environment of a pass whose node outcomes file names this failed node, as Archon gives the finish node. */
 	outcomes: (failedNode: string | null) => Record<string, string>;
-	/** The environment of a pass with this Run transcript, with a stand-in `archon workflow logs` first on PATH. */
+	/** The environment of a pass with this Run transcript, which the stand-in `archon workflow logs` prints. */
 	archonLogs: (lines: Array<string>) => Record<string, string>;
-	/** Stands in for bd on PATH, answering `bd show <id> --json` from this fixture, as tests/tell-pm.test.ts does. */
-	beads: (fixture: Record<string, { id: string; issue_type: string; parent?: string }>) => Record<string, string>;
-	/** Puts the shared stand-in for bd on PATH, holding Bead fac-1 with comments of these texts. */
+	/** The environment of a pass on a project with these Beads, which the stand-in bd answers from. */
+	beads: (beads: Array<Bead>) => Record<string, string>;
+	/** The environment of a pass on a project whose Bead fac-1 holds comments of these texts. */
 	beadComments: (texts: Array<string>) => Record<string, string>;
-	/** Puts the shared stand-in for bd on PATH over a Beads database that cannot be read. */
+	/** The environment of a pass on a project whose Beads database cannot be read. */
 	unreadableBeads: () => Record<string, string>;
 	/** Stands in for herdr on PATH, listing these panes as running with an agent in each. */
 	runningPanes: (labels: Array<string>) => Record<string, string>;
@@ -135,57 +136,42 @@ function makeHarness(): Harness {
 	};
 
 	const testBin = join(home, "test-bin");
+	const transcript = join(home, "transcript.jsonl");
+	const beadsFile = join(home, "beads.json");
+	const standIns = { PATH: `${testBin}:${process.env.PATH ?? ""}`, BD_STATE: beadsFile };
+
+	// Archon and bd as this Mac has them know no run-123 and no fac-1, so a test that names none asks
+	// these, which know none either.
+	putProgram(join(testBin, "archon"), `#!/bin/sh\n[ "$1 $2" = "workflow logs" ] && cat "$HOME/transcript.jsonl" 2>/dev/null\n`);
+	putStandInBd(testBin);
 
 	const archonLogs = (lines: Array<string>) => {
-		mkdirSync(testBin, { recursive: true });
+		writeFileSync(transcript, `${lines.join("\n")}\n`);
 
-		const stub = join(testBin, "archon");
-		writeFileSync(stub, `#!/bin/sh\nif [ "$1" = workflow ] && [ "$2" = logs ]; then printf '%s\\n' ${lines.map((line) => `'${line}'`).join(" ")}; exit 0; fi\nexit 1\n`);
-		chmodSync(stub, 0o755);
-
-		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
+		return standIns;
 	};
 
-	const beads = (fixture: Record<string, { id: string; issue_type: string; parent?: string }>) => {
-		mkdirSync(testBin, { recursive: true });
-		const fixturePath = join(home, "bd.json");
-		writeFileSync(fixturePath, JSON.stringify(fixture));
-		const stub = join(testBin, "bd");
-		writeFileSync(
-			stub,
-			`#!/bin/sh\n[ "$1" != "-C" ] || shift 2\n[ "$1" = "show" ] || exit 1\npython3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sys.argv[2]) or sys.exit(1); print(json.dumps([bead]))' '${fixturePath}' "$2"\n`,
-		);
-		chmodSync(stub, 0o755);
+	const beads = (held: Array<Bead>) => {
+		writeFileSync(beadsFile, JSON.stringify({ beads: held }));
 
-		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
+		return standIns;
 	};
 
-	const sharedBd = () => {
-		mkdirSync(testBin, { recursive: true });
-		mkdirSync(join(dir, ".beads"), { recursive: true });
-		copyFileSync(join(import.meta.dirname, "fixtures", "stand-in-bd.py"), join(testBin, "bd"));
-		chmodSync(join(testBin, "bd"), 0o755);
+	beads([]);
 
-		return { PATH: `${testBin}:${process.env.PATH ?? ""}` };
-	};
-
-	const beadComments = (texts: Array<string>) => {
-		const env = sharedBd();
-		writeFileSync(join(dir, ".beads", "stand-in.json"), JSON.stringify([{ id: "fac-1", comments: texts.map((text) => ({ text })) }]));
-
-		return env;
-	};
+	const beadComments = (texts: Array<string>) =>
+		beads([{ id: "fac-1", comments: texts.map((text) => ({ text, created_at: "2026-12-25T00:00:00Z" })) }]);
 
 	const unreadableBeads = () => {
-		const env = sharedBd();
+		mkdirSync(join(dir, ".beads"), { recursive: true });
 		writeFileSync(join(dir, ".beads", "broken"), "");
 
-		return env;
+		return standIns;
 	};
 
 	/** The Managers running, as the Factory's own record names them. */
 	const runningPanes = (labels: Array<string>): Record<string, string> => {
-		for (const label of labels) {recordManager(home, label, { role: label.slice(0, 2), folder: dir, epic: label.startsWith("pm-") ? "" : "fac-1" });}
+		recordManagers(home, labels.map((label) => ({ label, role: label.slice(0, 2), folder: dir, epic: label.startsWith("pm-") ? "" : "fac-1" })));
 
 		return {};
 	};
@@ -203,6 +189,7 @@ function makeHarness(): Harness {
 	const run = (workflow: string, extraEnv: Record<string, string> = {}) => {
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
+			...standIns,
 			HOME: home,
 			ARTIFACTS_DIR: artifacts,
 			WORKFLOW_ID: "run-123",
@@ -212,10 +199,6 @@ function makeHarness(): Harness {
 		// harness run under Archon inherits that Run's file unless it is cleared here.
 
 		delete env.NODE_OUTCOMES_FILE;
-		// The pane a test runs bin/finish from is set up by the test, never the machine's:
-		// without this, a suite run inside a Manager pane would route a rejected Run's
-		// Notice from that pane instead of the one the test names.
-		delete env.FACTORY_PM_AGENT;
 		Object.assign(env, extraEnv);
 
 		return spawnSync(finish, [workflow], { cwd: dir, encoding: "utf8", env });
@@ -417,10 +400,10 @@ function runGatedUnderEpic(h: Harness, workflow: string, running: "both" | "mana
 
 	const result = h.run(workflow, {
 		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
-		...h.beads({
-			"fac-1": { id: "fac-1", issue_type: "epic" },
-			"fac-1.1": { id: "fac-1.1", issue_type: "task", parent: "fac-1" },
-		}),
+		...h.beads([
+			{ id: "fac-1", issue_type: "epic" },
+			{ id: "fac-1.1", issue_type: "task", parent: "fac-1" },
+		]),
 	});
 
 	return { result, ownerPane, emPane };
@@ -979,7 +962,7 @@ for (const { ending, notes, says, landed } of resolverEndings) {
 
 			const result = h.run("factory-resolver", {
 				ARGUMENTS: `${starter} \u00b7 fac-1`,
-				...h.beads({ "fac-1": { id: "fac-1", issue_type: "epic" } }),
+				...h.beads([{ id: "fac-1", issue_type: "epic" }]),
 				...h.runningPanes(ownerRuns ? [projectManager, starter, owner] : [projectManager, starter]),
 			});
 
@@ -1675,15 +1658,13 @@ function makeArchonHome(prefix: string) {
 
 /**
  * The environment for an Archon command in a temporary home, as
- * tests/install-workflows.test.ts runs its own: this Run's Factory settings
- * (LIBRARY and the Manager launch variables) name the live Mac's library, epic
- * and branch, never the temporary home's, so they are struck here; a live run
- * also gets its own HOME.
+ * tests/install-workflows.test.ts runs its own: this Run's LIBRARY names the
+ * live Mac's library, never the temporary home's, so it is struck here; a live
+ * run also gets its own HOME.
  */
 function archonHomeEnv(home: string, live: boolean): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env, ARCHON_HOME: home, ARCHON_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", PI_SKIP_VERSION_CHECK: "1" };
 	delete env.LIBRARY;
-	stripManagerLaunchEnv(env);
 	delete env.DEFAULT_AI_ASSISTANT;
 
 	if (live) {env.HOME = join(home, "home");}

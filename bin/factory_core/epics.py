@@ -187,17 +187,14 @@ def after_landing_children(repo, epic):
     return waiting or None
 
 
-def epic_review_labels(repo, epic):
-    """The Epic's labels as bd lists them, with an unreadable or spent approval refused.
+def epic_review_labels(epic, record):
+    """The Epic's labels from its Bead as bd showed it, with a spent approval refused.
 
-    Both epic-review gates read the approval through this one helper, so a reading
-    bd could not answer and an approval a landing already used refuse in the same
-    words whichever gate lands: one approval lands once (fac-mre8.28), however a
-    label still names the head it approved.
+    Both epic-review gates read the approval through this one helper, so an approval a
+    landing already used refuses in the same words whichever gate lands: one approval
+    lands once (fac-mre8.28), however a label still names the head it approved.
     """
-    labels = bd_json("-C", repo, "label", "list", epic, "--json")
-    if not isinstance(labels, list):
-        sys.exit(f"factory: {epic}'s epic review approval could not be read, so nothing was landed.")
+    labels = record.get("labels") or []
     if LANDING_USED in labels:
         sys.exit(
             f"factory: {epic}'s epic review approval was already used to land, so nothing was landed. "
@@ -221,16 +218,16 @@ def require_head_label(epic, head, labels):
         )
 
 
-def require_epic_review_approved(repo, epic, head):
+def require_epic_review_approved(epic, record, head):
     """Ends the command unless the epic review approved this exact Epic branch head.
 
     The approval names a head, not a moment, so this gate reads the labels with
     `epic_review_labels` and asks `require_head_label` for that head's label.
     """
-    require_head_label(epic, head, epic_review_labels(repo, epic))
+    require_head_label(epic, head, epic_review_labels(epic, record))
 
 
-def require_epic_review_approved_on(repo, epic, head, onto):
+def require_epic_review_approved_on(epic, record, head, onto):
     """Ends the command unless the recorded approval compared this Epic head with `onto`.
 
     The approval node labels the Epic `epic-review-approved-on:<base branch>:<head>`
@@ -245,7 +242,7 @@ def require_epic_review_approved_on(repo, epic, head, onto):
     head-only approval that names no base. An approval a landing already used refuses
     too, however it still names the branch and head: one approval lands once.
     """
-    labels = epic_review_labels(repo, epic)
+    labels = epic_review_labels(epic, record)
     compared = []
     for label in labels:
         if not isinstance(label, str) or not label.startswith(EPIC_REVIEW_APPROVED_ON):

@@ -20,10 +20,13 @@ still ends 0: no followed branch is the ordinary case, not a refusal. The
 protected check below governs `--follows` too, so a caller reads the followed
 branch from a landing branch it may use.
 
-This is the one reader of that choice, so `em` (which cuts a new Epic branch from the
-landing branch) and `factory land` (which lands on it when no destination is named)
-cannot disagree about it. Deleting it would put the `.archon/.env` read, the
-develop-else-main fallback and the protected check back into each caller.
+The choice itself lives in factory_core.projects (`landing_branch` and
+`followed_branch`, with `landing_branch_protection` asking bin/protected-target),
+so `em` (which cuts a new Epic branch from the landing branch through this command)
+and `factory land` (which lands on it when no destination is named, asking
+`project_landing_branch` in its own process) cannot disagree about it. Deleting
+that would put the `.archon/.env` read, the develop-else-main fallback and the
+protected check back into each caller.
 
 When the Profile's `PROTECTED_TARGETS` protects the landing branch for this repo, it
 prints nothing and ends nonzero with one sentence on stderr naming the branch, the
@@ -32,38 +35,9 @@ from or landed on, and the caller repeats that sentence as its own refusal befor
 makes or moves anything.
 """
 import os
-import subprocess
 import sys
 
-from factory_core.place import BIN, file_value
-from factory_core.projects import main_checkout
-from factory_core.reads import has_branch
-
-
-def project_setting(repo, key):
-    """One value from the project's own `.archon/.env`, or None when absent."""
-    return file_value(os.path.join(repo, ".archon", ".env"), key)
-
-
-def landing_branch(repo):
-    """The project's landing branch, as the module docstring states the choice."""
-    named = project_setting(repo, "FACTORY_LANDING_BRANCH")
-    if named:
-        return named
-    return "develop" if has_branch(repo, "develop") else "main"
-
-
-def followed_branch(repo):
-    """The branch the landing branch follows, or "" when the project names none.
-
-    Read only when `FACTORY_LANDING_BRANCH` itself names a landing branch, as
-    the module docstring states: a followed branch for a landing branch the
-    project never named would merge into develop-or-main by fallback, which
-    no setting asked for.
-    """
-    if not project_setting(repo, "FACTORY_LANDING_BRANCH"):
-        return ""
-    return project_setting(repo, "FACTORY_LANDING_BRANCH_FOLLOWS") or ""
+from factory_core.projects import followed_branch, landing_branch, landing_branch_protection, main_checkout
 
 
 def main(argv):
@@ -81,29 +55,11 @@ def main(argv):
         sys.stderr.write("usage: landing-branch [--follows] [<repo>]\n")
         return 2
     repo = main_checkout(repos[0] if repos else os.getcwd())
-    project = os.path.basename(os.path.realpath(repo))
     branch = landing_branch(repo)
-    try:
-        done = subprocess.run(
-            [os.path.join(BIN, "protected-target"), project, branch], capture_output=True, text=True
-        )
-    except OSError as failure:
-        sys.stderr.write(
-            f"landing-branch: could not ask bin/protected-target whether {project}'s {branch} "
-            f"is protected: {failure}\n"
-        )
-        return 2
-    if done.returncode == 0:
-        sys.stderr.write(
-            f"the Profile protects {project}'s {branch} in PROTECTED_TARGETS, "
-            f"so {branch} cannot be {project}'s landing branch\n"
-        )
-        return 1
-    if done.returncode != 1:
-        sys.stderr.write(
-            f"landing-branch: could not check PROTECTED_TARGETS: {done.stderr.strip()}\n"
-        )
-        return 2
+    status, sentence = landing_branch_protection(repo, branch)
+    if status:
+        sys.stderr.write(sentence + "\n")
+        return status
     if wants_follows:
         follows = followed_branch(repo)
         if follows:

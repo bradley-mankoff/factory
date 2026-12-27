@@ -7,17 +7,15 @@
  * writes the choice into its Profile the first time it sees the bridge and changes nothing else
  * about its model lists. Adding `--claude` to a Mac that already has model lists leaves them
  * alone and says in one sentence how to put Claude in them. The seam is installation:
- * scripts/install.sh (and, for the one-command installer, scripts/install-command piped into
- * sh) runs as a person runs it on a stand-in Mac, and the test reads back the Profile, the
+ * scripts/install.sh runs as a person runs it on a stand-in Mac, and the test reads back the Profile, the
  * package lists, the git folders and the model lists install leaves. Nothing here looks inside
- * install.sh, and the one-command case installs from a local release archive, never the network.
+ * install.sh. That the one-command installer passes `--claude` on is in tests/install-command.test.ts.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, profileValue, releaseArchive, repoRoot } from "./fixtures/install-mac.ts";
+import { installedMac, makeMac, pinnedValue, profileValue } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 const bridge = pinnedValue("bridge");
@@ -108,19 +106,10 @@ const removeMac = (mac: Mac): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
 };
 
-/** Seeds one Factory pi folder as a Mac install left it: the bridge's git folder and settings entry. */
-const seedBridge = (home: string, agent: "pi-agent" | "pm-agent"): void => {
-	const folder = piFolder(home, agent);
-	mkdirSync(bridgeGitFolder(home, agent), { recursive: true });
-	writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: [bridge] }, null, 2)}\n`);
-};
-
 void test("a plain install on a blank Mac leaves no Claude bridge in either Factory pi folder and writes a blank Chains file naming no Claude model", () => {
-	const mac = makeMac({ bare: true });
+	const mac = installedMac({ bare: true });
 
 	try {
-		installOk(mac);
-
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.ok(
 				!packagesOf(mac.home, agent).some((source) => source.includes("pi-claude-bridge")),
@@ -141,11 +130,9 @@ void test("a plain install on a blank Mac leaves no Claude bridge in either Fact
 });
 
 void test("install with --claude records the choice in the Profile, installs the bridge in both folders and writes a blank Chains file", () => {
-	const mac = makeMac({ bare: true });
+	const mac = installedMac({ bare: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
-
 		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "--claude writes CLAUDE=yes into the Mac's Profile");
 
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
@@ -160,10 +147,9 @@ void test("install with --claude records the choice in the Profile, installs the
 });
 
 void test("a plain install then --claude adds the bridge without claiming a blank model list already exists", () => {
-	const mac = makeMac({ bare: true });
+	const mac = installedMac({ bare: true });
 
 	try {
-		installOk(mac);
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "a plain install writes a blank Chains file");
 		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "", "a plain install records no Claude choice");
 
@@ -183,40 +169,23 @@ void test("a plain install then --claude adds the bridge without claiming a blan
 	}
 });
 
-void test("a later install without --claude keeps the bridge on a Mac that chose Claude", () => {
-	const mac = makeMac({ bare: true });
+void test("a later install without --claude keeps the bridge on a Mac that has it, writes the Claude choice where the Profile names none, and keeps the model lists unchanged", () => {
+	const mac = installedMac({ bare: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
-		installOk(mac);
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the ${agent} package list still names the bridge`);
-			assert.ok(existsSync(bridgeGitFolder(mac.home, agent)), `the ${agent} git folder still holds the bridge`);
-		}
-	} finally {
-		removeMac(mac);
-	}
-});
-
-void test("a Mac whose Factory pi folders already hold the bridge gains the Claude choice and keeps its model lists unchanged", () => {
-	const mac = makeMac();
-
-	try {
-		seedBridge(mac.home, "pi-agent");
-		seedBridge(mac.home, "pm-agent");
+		// The Profile of a Mac that chose Claude before there was a choice to record.
+		writeFileSync(mac.profile, readFileSync(mac.profile, "utf8").replace(/^CLAUDE=.*$/m, ""));
 		const mine = `${JSON.stringify({ work: [{ model: "test/local-model", thinking: "max" }] }, null, 2)}\n`;
-		const path = chainsFile(mac);
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, mine);
+		writeFileSync(chainsFile(mac), mine);
 
 		installOk(mac);
 
 		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "install writes the Claude choice the first time it sees the bridge");
-		assert.equal(readFileSync(path, "utf8"), mine, "the Mac's model lists are unchanged");
+		assert.equal(readFileSync(chainsFile(mac), "utf8"), mine, "the Mac's model lists are unchanged");
 
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the ${agent} package list keeps the bridge`);
+			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the ${agent} package list still names the bridge`);
+			assert.ok(existsSync(bridgeGitFolder(mac.home, agent)), `the ${agent} git folder still holds the bridge`);
 		}
 	} finally {
 		removeMac(mac);
@@ -246,41 +215,6 @@ void test("install with --claude on a Mac that already has model lists leaves th
 			"install names the setup step scripts/setup models --yes --edit as the way to put Claude in the existing lists",
 		);
 	} finally {
-		removeMac(mac);
-	}
-});
-
-void test("the one-command installer passes --claude through to install", () => {
-	const mac = makeMac({ blank: true });
-	const release = releaseArchive();
-
-	try {
-		const env = {
-			...mac.env,
-			FACTORY_RELEASE_TARBALL: release.archive,
-			FACTORY_VERSION: release.version,
-			FACTORY_SOURCE: release.source,
-			FACTORY_TTY: join(dirname(mac.home), "no-such-terminal"),
-		};
-
-		const result = spawnSync("sh", ["-s", "--", "--yes", "--claude"], {
-			cwd: mac.home,
-			encoding: "utf8",
-			env,
-			input: readFileSync(join(repoRoot, "scripts", "install-command"), "utf8"),
-		});
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "the one-command install with --claude records the choice in the Profile");
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the one-command install puts the bridge in the ${agent} package list`);
-		}
-
-		assert.equal(logOf(mac.logs.brew).includes("install node"), true, "the one-command install still brought the tools it installs");
-	} finally {
-		rmSync(release.archive, { force: true });
 		removeMac(mac);
 	}
 });

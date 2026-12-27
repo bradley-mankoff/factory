@@ -9,9 +9,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { logOf, makeMac, pinnedValue, projectRepo, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
@@ -72,7 +73,7 @@ void test("commands/pi runs through a chosen node in a folder holding a quote, a
 		// only its node candidates narrow to the broken folder and the quoted one.
 		const env = { ...mac.env, PATH: `${broken}:${working}:${mac.env.PATH}`, FACTORY_NODE_FALLBACKS: "" };
 
-		const installed = spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env });
+		const installed = spawnSync(join(repoRoot, "scripts", "install.sh"), ["--versions"], { cwd: mac.home, encoding: "utf8", env });
 		assert.equal(installed.status, 0, `install completes: ${installed.stdout}${installed.stderr}`);
 
 		const ran = spawnSync(launcherFor(mac), ["--version"], { cwd: mac.home, encoding: "utf8", env });
@@ -97,14 +98,13 @@ void test("install runs a tool that starts with an env node line through the nod
 		const macBin = mac.env.PATH.split(":")[0];
 		const npmPath = join(macBin, "npm");
 		const npmBody = readFileSync(npmPath, "utf8").replace(/^#!.*\n/, "#!/usr/bin/env node\n");
-		writeFileSync(npmPath, npmBody);
-		chmodSync(npmPath, 0o755);
+		putProgram(npmPath, npmBody);
 		const working = join(dirname(mac.home), "working-node");
 		mkdirSync(working, { recursive: true });
 		symlinkSync(process.execPath, join(working, "node"));
 		const env = { ...mac.env, PATH: `${broken}:${working}:${mac.env.PATH}`, FACTORY_NODE_FALLBACKS: "" };
 
-		const installed = spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env });
+		const installed = spawnSync(join(repoRoot, "scripts", "install.sh"), ["--versions"], { cwd: mac.home, encoding: "utf8", env });
 		assert.equal(installed.status, 0, `install completes through the shim: ${installed.stdout}${installed.stderr}`);
 		assert.match(logOf(mac.logs.npm), /@earendil-works\/pi-coding-agent@/, "the env-node tool ran and installed the pinned pi");
 	});
@@ -126,7 +126,7 @@ void test("install chooses the node the empty PATH segment names, in the folder 
 		symlinkSync(process.execPath, join(standing, "node"));
 		const env = { ...mac.env, PATH: `:${broken}:${mac.env.PATH}`, FACTORY_NODE_FALLBACKS: "" };
 
-		const installed = spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: standing, encoding: "utf8", env });
+		const installed = spawnSync(join(repoRoot, "scripts", "install.sh"), ["--versions"], { cwd: standing, encoding: "utf8", env });
 		assert.equal(installed.status, 0, `install completes: ${installed.stdout}${installed.stderr}`);
 		assert.ok(readFileSync(launcherFor(mac), "utf8").includes(`'${join(realpathSync(standing), "node")}'`), "the launcher names the node in the folder install stood in");
 	});
@@ -176,7 +176,7 @@ void test("install fails with one plain sentence when no node starts", () => {
 
 		const env = { ...mac.env, PATH: [broken, macBin, systemBin].join(":"), FACTORY_NODE_FALLBACKS: "" };
 
-		const installed = spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env });
+		const installed = spawnSync(join(repoRoot, "scripts", "install.sh"), ["--versions"], { cwd: mac.home, encoding: "utf8", env });
 		assert.notEqual(installed.status, 0, `install stops: ${installed.stdout}${installed.stderr}`);
 		assert.match(installed.stderr, /no node on this Mac starts/);
 		assert.equal(installed.stderr.trim().split("\n").length, 1, "install says it in one line");
