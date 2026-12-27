@@ -12,11 +12,12 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, releaseArchive, repoRoot, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, pinnedValue, profileValue, releaseArchive, repoRoot, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
+import { once } from "./fixtures/once.ts";
 
 /** The one-command installer the person pipes into sh. */
 const command = join(repoRoot, "scripts", "install-command");
@@ -82,49 +83,65 @@ void test("with no Homebrew, it prints Homebrew's own install line and exits non
 	});
 });
 
-void test("when Homebrew lives at its prefix but not on PATH, it is found through its shell lines", () => {
-	onMac(makeMac({ blank: true }), (mac) => {
-		const stubBin = mac.env.PATH.split(":").find((dir) => existsSync(join(dir, "brew")));
-		assert.ok(stubBin, "the stand-in Mac starts with brew on PATH");
-		const prefixBin = join(dirname(mac.home), "brew-prefix", "bin");
-		mkdirSync(prefixBin, { recursive: true });
-		copyFileSync(join(stubBin, "brew"), join(prefixBin, "brew"));
-		chmodSync(join(prefixBin, "brew"), 0o755);
-		rmSync(join(stubBin, "brew"));
+/** A folder's files with their bytes, so an untouched folder compares equal. */
+const snapshot = (dir: string): Map<string, string> => {
+	const out = new Map<string, string>();
 
-		const release = releaseArchive();
-		const tty = join(dirname(mac.home), "tty-answer");
-		writeFileSync(tty, "yes\n");
-
-		const env = {
-			...mac.env,
-			FACTORY_TTY: tty,
-			FACTORY_BREW_CANDIDATES: join(prefixBin, "brew"),
-			FACTORY_RELEASE_TARBALL: release.archive,
-			FACTORY_VERSION: release.version,
-			FACTORY_SOURCE: release.source,
-		};
-
-		try {
-			const result = pipedRun(mac, env);
-			const output = `${result.stdout}${result.stderr}`;
-			assert.equal(result.status, 0, result.stderr || result.stdout);
-			assert.equal(output.includes("Homebrew is needed first"), false, "a prefix Homebrew is not reported missing");
-
-			for (const formula of ["install node", "install beads", "install gh", "install herdr"]) {
-				assert.ok(logOf(mac.logs.brew).includes(formula), `Homebrew installed the missing ${formula.replace("install ", "")}:\n${logOf(mac.logs.brew)}`);
+	const walk = (at: string, prefix: string): void => {
+		for (const entry of readdirSync(at, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+			if (entry.isDirectory()) {
+				walk(join(at, entry.name), `${prefix}${entry.name}/`);
+			} else if (entry.isFile()) {
+				out.set(`${prefix}${entry.name}`, readFileSync(join(at, entry.name), "utf8"));
 			}
-
-			assert.deepEqual(
-				JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
-				{ version: release.version, source: release.source },
-				"the install records the release's version and source",
-			);
-			assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the Factory's commands are installed");
-		} finally {
-			rmSync(release.archive, { force: true });
 		}
-	});
+	};
+
+	walk(dir, "");
+
+	return out;
+};
+
+/**
+ * One whole run on a blank Mac, which the tests below each read for one promise: the person pastes the
+ * command and answers yes, and the release comes from a local server through the same download as from
+ * GitHub. Homebrew stands at its prefix with none on PATH, and reads its standard input to the end on
+ * every call, as a real brew install did on the blank test Mac. The person already runs a pi of his own.
+ */
+const freshInstall = once(async () => {
+	const mac = makeMac({ blank: true, personalPiVersion: "1.2.0" });
+	const stubBin = mac.env.PATH!.split(":")[0];
+	const prefixBin = join(dirname(mac.home), "brew-prefix", "bin");
+	mkdirSync(prefixBin, { recursive: true });
+	renameSync(join(stubBin, "brew"), join(prefixBin, "brew.real"));
+	stub(join(prefixBin, "brew"), `cat > /dev/null\nexec "$(dirname "$0")/brew.real" "$@"`);
+
+	const personal = join(mac.home, ".pi", "agent");
+	writeFileSync(join(personal, "auth.json"), '{"token":"their-own"}\n');
+	writeFileSync(join(personal, "settings.json"), '{"packages":["npm:their-own"]}\n');
+	mkdirSync(join(personal, "extensions"), { recursive: true });
+	writeFileSync(join(personal, "extensions", "theirs.ts"), "// their own extension\n");
+	const before = snapshot(personal);
+
+	const release = releaseArchive();
+	const { base, stop } = await startServer(release.archive, release.version);
+
+	try {
+		const env = { ...answerFile(mac, "yes"), FACTORY_BREW_CANDIDATES: join(prefixBin, "brew"), FACTORY_RELEASE_BASE: base };
+		const result = pipedRun(mac, env);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		return { mac, env, base, release, personal, before, output: `${result.stdout}${result.stderr}`, brewed: logOf(mac.logs.brew) };
+	} finally {
+		stop();
+	}
+});
+
+void test("when Homebrew lives at its prefix but not on PATH, it is found through its shell lines", async () => {
+	const { output, brewed } = await freshInstall();
+
+	assert.equal(output.includes("Homebrew is needed first"), false, "a prefix Homebrew is not reported missing");
+	assert.match(brewed, /^install /m, "it is the Homebrew that installs");
 });
 
 /** Answer the installer's one question through the terminal it names, while the script
@@ -142,91 +159,42 @@ void test("on a blank Mac, it lists what it will install and asks one question o
 		let env = answerFile(mac, "no");
 		env = { ...env, FACTORY_RELEASE_TARBALL: release.archive, FACTORY_VERSION: release.version, FACTORY_SOURCE: release.source };
 
-		try {
-			const result = pipedRun(mac, env);
-			const output = `${result.stdout}${result.stderr}`;
-			assert.notEqual(result.status, 0, "a no stops the install");
-			assert.match(output, /node/i, "the listing names the JavaScript runtime");
-			assert.match(output, /beads|bd/i, "the listing names Beads");
-			assert.match(output, /gh/i, "the listing names the GitHub command line tool");
-			assert.match(output, /herdr/i, "the listing names herdr");
-			assert.ok(output.includes(release.version), "the listing names the Factory release");
-			assert.match(output, /Archon/, "the listing names the pinned Archon the Factory brings");
-			assert.match(output, /Factory's own pi/, "the listing names the Factory's own pi");
-			assert.match(output, /Claude bridge/, "the listing names the Claude bridge the Factory brings");
-			assert.equal(output.split("Install all of this?").length - 1, 1, "the person is asked exactly one question");
-			assert.match(output, /Nothing was installed/, "a no is answered plainly");
-			assert.equal(logOf(mac.logs.brew), "", "Homebrew installed nothing on a no");
-			assert.equal(logOf(mac.logs.curl), "", "nothing was downloaded on a no");
-			assert.equal(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), false, "no release was unpacked");
-			assert.equal(existsSync(join(factoryRoot(mac), "version.json")), false, "no version was recorded");
-		} finally {
-			rmSync(release.archive, { force: true });
-		}
+		const result = pipedRun(mac, env);
+		const output = `${result.stdout}${result.stderr}`;
+		assert.notEqual(result.status, 0, "a no stops the install");
+		assert.match(output, /node/i, "the listing names the JavaScript runtime");
+		assert.match(output, /beads|bd/i, "the listing names Beads");
+		assert.match(output, /gh/i, "the listing names the GitHub command line tool");
+		assert.match(output, /herdr/i, "the listing names herdr");
+		assert.ok(output.includes(release.version), "the listing names the Factory release");
+		assert.match(output, /Archon/, "the listing names the pinned Archon the Factory brings");
+		assert.match(output, /Factory's own pi/, "the listing names the Factory's own pi");
+		assert.match(output, /Claude bridge/, "the listing names the Claude bridge the Factory brings");
+		assert.equal(output.split("Install all of this?").length - 1, 1, "the person is asked exactly one question");
+		assert.match(output, /Nothing was installed/, "a no is answered plainly");
+		assert.equal(logOf(mac.logs.brew), "", "Homebrew installed nothing on a no");
+		assert.equal(logOf(mac.logs.curl), "", "nothing was downloaded on a no");
+		assert.equal(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), false, "no release was unpacked");
+		assert.equal(existsSync(join(factoryRoot(mac), "version.json")), false, "no version was recorded");
 	});
 });
 
-void test("on a blank Mac, a yes installs the missing tools through Homebrew and then the Factory, recording its version and source", () => {
-	onMac(makeMac({ blank: true }), (mac) => {
-		const release = releaseArchive();
-		let env = answerFile(mac, "yes");
-		env = { ...env, FACTORY_RELEASE_TARBALL: release.archive, FACTORY_VERSION: release.version, FACTORY_SOURCE: release.source };
+void test("on a blank Mac, a yes installs every missing tool through Homebrew, one that reads standard input to the end included, and then the Factory, recording its version and source", async () => {
+	const { mac, env, base, release, output, brewed } = await freshInstall();
 
-		try {
-			const result = pipedRun(mac, env);
-			assert.equal(result.status, 0, result.stderr || result.stdout);
+	for (const formula of ["install node", "install beads", "install gh", "install herdr"]) {
+		assert.ok(brewed.trim().split("\n").includes(formula), `Homebrew installed the missing ${formula.replace("install ", "")}:\n${brewed}`);
+	}
 
-			const brewed = logOf(mac.logs.brew).trim().split("\n");
+	assert.ok(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), "the release was unpacked into the Factory's own folder");
+	assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the Factory's commands are installed");
+	assert.ok(existsSync(join(factoryRoot(mac), "project-manager", "start")), "the Project Manager is installed");
+	assert.match(output, /The Factory is installed/, "the run prints that the Factory is installed");
 
-			for (const formula of ["install node", "install beads", "install gh", "install herdr"]) {
-				assert.ok(brewed.includes(formula), `Homebrew installed the missing ${formula.replace("install ", "")}:\n${logOf(mac.logs.brew)}`);
-			}
-
-			assert.ok(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), "the release was unpacked into the Factory's own folder");
-			assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the Factory's commands are installed");
-			assert.ok(existsSync(join(factoryRoot(mac), "project-manager", "start")), "the Project Manager is installed");
-			assert.deepEqual(
-				JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
-				{ version: release.version, source: release.source },
-				"the install records the release's version and source",
-			);
-
-			const printed = spawnSync(join(factoryRoot(mac), "bin", "factory"), ["version"], { cwd: mac.home, encoding: "utf8", env });
-			assert.equal(printed.status, 0, printed.stderr || printed.stdout);
-			assert.ok(printed.stdout.includes(release.version), "factory version prints the release's version");
-			assert.ok(printed.stdout.includes(release.source), "factory version prints where it was installed from");
-		} finally {
-			rmSync(release.archive, { force: true });
-		}
-	});
-});
-
-void test("the flag answers the one question, so an unattended run installs with no terminal", () => {
-	onMac(makeMac({ blank: true }), (mac) => {
-		const release = releaseArchive();
-
-		const env = {
-			...mac.env,
-			FACTORY_RELEASE_TARBALL: release.archive,
-			FACTORY_VERSION: release.version,
-			FACTORY_SOURCE: release.source,
-			FACTORY_TTY: join(dirname(mac.home), "no-such-terminal"),
-		};
-
-		try {
-			const result = spawnSync("sh", ["-s", "--", "--yes"], { cwd: mac.home, encoding: "utf8", env, input: piped() });
-			assert.equal(result.status, 0, result.stderr || result.stdout);
-			assert.equal(`${result.stdout}${result.stderr}`.includes("Install all of this?"), false, "an unattended run asks nothing");
-			assert.deepEqual(
-				JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
-				{ version: release.version, source: release.source },
-				"the unattended run records the release's version and source",
-			);
-			assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the Factory's commands are installed");
-		} finally {
-			rmSync(release.archive, { force: true });
-		}
-	});
+	const printed = spawnSync(join(factoryRoot(mac), "bin", "factory"), ["version"], { cwd: mac.home, encoding: "utf8", env });
+	assert.equal(printed.status, 0, printed.stderr || printed.stdout);
+	assert.ok(printed.stdout.includes(release.version), "factory version prints the release's version");
+	assert.ok(printed.stdout.includes(base), "factory version prints where it was installed from");
 });
 
 /** Start the release server standing in for the release host as its own process, so it
@@ -265,50 +233,16 @@ const startServer = (tarball: string, version: string, mode?: string): Promise<{
 	});
 
 void test("a yes installs the Factory through the same download a person runs, pointed at a local release server", async () => {
-	const mac = makeMac({ blank: true });
+	const { mac, base, release, output } = await freshInstall();
 
-	try {
-		const release = releaseArchive();
-
-		try {
-			const { base, stop } = await startServer(release.archive, release.version);
-
-			try {
-				const tty = join(dirname(mac.home), "tty-answer");
-				writeFileSync(tty, "yes\n");
-				const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_TTY: tty, FACTORY_RELEASE_BASE: base };
-				delete env.FACTORY_RELEASE_TARBALL;
-				delete env.FACTORY_VERSION;
-				delete env.FACTORY_SOURCE;
-				const result = pipedRun(mac, env);
-				const output = `${result.stdout}${result.stderr}`;
-				assert.equal(result.status, 0, result.stderr || result.stdout);
-				assert.ok(output.includes("the newest Factory release"), "the listing names the release it will fetch");
-				assert.match(output, /Archon/, "the listing names the pinned Archon the Factory brings");
-
-				for (const formula of ["install node", "install beads", "install gh", "install herdr"]) {
-					assert.ok(logOf(mac.logs.brew).includes(formula), `Homebrew installed the missing ${formula.replace("install ", "")}:\n${logOf(mac.logs.brew)}`);
-				}
-
-				assert.ok(logOf(mac.logs.curl).includes("127.0.0.1"), "the install downloaded from the release host");
-				assert.deepEqual(
-					JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
-					{ version: release.version, source: `${base}/releases/tag/${release.version}` },
-					"the install records the downloaded release's version and source",
-				);
-
-				const printed = spawnSync(join(factoryRoot(mac), "bin", "factory"), ["version"], { cwd: mac.home, encoding: "utf8", env });
-				assert.equal(printed.status, 0, printed.stderr || printed.stdout);
-				assert.ok(printed.stdout.includes(release.version), "factory version prints the release's version");
-			} finally {
-				stop();
-			}
-		} finally {
-			rmSync(release.archive, { force: true });
-		}
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
+	assert.ok(output.includes("the newest Factory release"), "the listing names the release it will fetch");
+	assert.match(output, /Archon/, "the listing names the pinned Archon the Factory brings");
+	assert.ok(logOf(mac.logs.curl).includes("127.0.0.1"), "the install downloaded from the release host");
+	assert.deepEqual(
+		JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
+		{ version: release.version, source: `${base}/releases/tag/${release.version}` },
+		"the install records the downloaded release's version and source",
+	);
 });
 
 void test("when the release host holds no release, it says so plainly and installs no Factory", async () => {
@@ -317,27 +251,23 @@ void test("when the release host holds no release, it says so plainly and instal
 	try {
 		const release = releaseArchive();
 
-		try {
-			const { base, stop } = await startServer(release.archive, release.version, "missing");
+		const { base, stop } = await startServer(release.archive, release.version, "missing");
 
-			try {
-				const tty = join(dirname(mac.home), "tty-answer");
-				writeFileSync(tty, "yes\n");
-				const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_TTY: tty, FACTORY_RELEASE_BASE: base };
-				delete env.FACTORY_RELEASE_TARBALL;
-				delete env.FACTORY_VERSION;
-				delete env.FACTORY_SOURCE;
-				const result = pipedRun(mac, env);
-				const output = `${result.stdout}${result.stderr}`;
-				assert.notEqual(result.status, 0, "the installer stops with no release to fetch");
-				assert.match(output, /newest Factory release cannot be found/, "the person is told plainly there is no release");
-				assert.equal(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), false, "no release was unpacked");
-				assert.equal(existsSync(join(factoryRoot(mac), "version.json")), false, "no version was recorded");
-			} finally {
-				stop();
-			}
+		try {
+			const tty = join(dirname(mac.home), "tty-answer");
+			writeFileSync(tty, "yes\n");
+			const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_TTY: tty, FACTORY_RELEASE_BASE: base };
+			delete env.FACTORY_RELEASE_TARBALL;
+			delete env.FACTORY_VERSION;
+			delete env.FACTORY_SOURCE;
+			const result = pipedRun(mac, env);
+			const output = `${result.stdout}${result.stderr}`;
+			assert.notEqual(result.status, 0, "the installer stops with no release to fetch");
+			assert.match(output, /newest Factory release cannot be found/, "the person is told plainly there is no release");
+			assert.equal(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), false, "no release was unpacked");
+			assert.equal(existsSync(join(factoryRoot(mac), "version.json")), false, "no version was recorded");
 		} finally {
-			rmSync(release.archive, { force: true });
+			stop();
 		}
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -350,150 +280,98 @@ void test("when the release's archive cannot be downloaded, it names the release
 	try {
 		const release = releaseArchive();
 
-		try {
-			const { base, stop } = await startServer(release.archive, release.version, "no-tarball");
+		const { base, stop } = await startServer(release.archive, release.version, "no-tarball");
 
-			try {
-				const tty = join(dirname(mac.home), "tty-answer");
-				writeFileSync(tty, "yes\n");
-				const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_TTY: tty, FACTORY_RELEASE_BASE: base };
-				delete env.FACTORY_RELEASE_TARBALL;
-				delete env.FACTORY_VERSION;
-				delete env.FACTORY_SOURCE;
-				const result = pipedRun(mac, env);
-				const output = `${result.stdout}${result.stderr}`;
-				assert.notEqual(result.status, 0, "the installer stops when the archive is missing");
-				assert.ok(output.includes(release.version), "the plain sentence names the release it could not fetch");
-				assert.match(output, /cannot be downloaded/, "the person is told plainly the download failed");
-				assert.equal(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), false, "no release was unpacked");
-				assert.equal(existsSync(join(factoryRoot(mac), "version.json")), false, "no version was recorded");
-			} finally {
-				stop();
-			}
+		try {
+			const tty = join(dirname(mac.home), "tty-answer");
+			writeFileSync(tty, "yes\n");
+			const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_TTY: tty, FACTORY_RELEASE_BASE: base };
+			delete env.FACTORY_RELEASE_TARBALL;
+			delete env.FACTORY_VERSION;
+			delete env.FACTORY_SOURCE;
+			const result = pipedRun(mac, env);
+			const output = `${result.stdout}${result.stderr}`;
+			assert.notEqual(result.status, 0, "the installer stops when the archive is missing");
+			assert.ok(output.includes(release.version), "the plain sentence names the release it could not fetch");
+			assert.match(output, /cannot be downloaded/, "the person is told plainly the download failed");
+			assert.equal(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), false, "no release was unpacked");
+			assert.equal(existsSync(join(factoryRoot(mac), "version.json")), false, "no version was recorded");
 		} finally {
-			rmSync(release.archive, { force: true });
+			stop();
 		}
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
 
+/** An unattended run with --claude and no terminal that stopped at a broken archive, and the same run again with a whole one. */
+const secondRun = once(() => {
+	const mac = makeMac({ blank: true });
+	const release = releaseArchive();
+	const bad = join(dirname(mac.home), "bad.tar.gz");
+	writeFileSync(bad, "not an archive\n");
+
+	const run = (archive: string) => pipedRun(mac, {
+		...mac.env,
+		FACTORY_RELEASE_TARBALL: archive,
+		FACTORY_VERSION: release.version,
+		FACTORY_SOURCE: release.source,
+		FACTORY_TTY: join(dirname(mac.home), "no-such-terminal"),
+	}, ["-s", "--", "--yes", "--claude"]);
+
+	const first = run(bad);
+	assert.notEqual(first.status, 0, "the interrupted run fails");
+	assert.equal(existsSync(join(factoryRoot(mac), "bin", "factory")), false, "the interrupted run installs no Factory command");
+	const brewed = logOf(mac.logs.brew);
+	assert.ok(brewed.includes("install node"), "the interrupted run already brought the tools");
+	const second = run(release.archive);
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+
+	return { mac, release, brewed, output: `${second.stdout}${second.stderr}` };
+});
+
 void test("a second run after a run stopped part way carries on and completes the install", () => {
-	onMac(makeMac({ blank: true }), (mac) => {
-		const release = releaseArchive();
-		const bad = join(dirname(mac.home), "bad.tar.gz");
-		writeFileSync(bad, "not an archive\n");
+	const { mac, release, brewed } = secondRun();
 
-		const env = {
-			...answerFile(mac, "yes"),
-			FACTORY_RELEASE_TARBALL: bad,
-			FACTORY_VERSION: release.version,
-			FACTORY_SOURCE: release.source,
-		};
-
-		try {
-			const first = pipedRun(mac, env);
-			assert.notEqual(first.status, 0, "the interrupted run fails");
-			assert.equal(existsSync(join(factoryRoot(mac), "bin", "factory")), false, "the interrupted run installs no Factory command");
-			assert.ok(logOf(mac.logs.brew).includes("install node"), "the interrupted run already brought the tools");
-
-			const brewed = logOf(mac.logs.brew);
-			const second = pipedRun(mac, { ...env, FACTORY_RELEASE_TARBALL: release.archive });
-			assert.equal(second.status, 0, second.stderr || second.stdout);
-			assert.equal(logOf(mac.logs.brew), brewed, "the second run installs no tool twice");
-			assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the second run installs the Factory's commands");
-			assert.deepEqual(
-				JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
-				{ version: release.version, source: release.source },
-				"the second run records the release's version and source",
-			);
-		} finally {
-			rmSync(release.archive, { force: true });
-		}
-	});
+	assert.equal(logOf(mac.logs.brew), brewed, "the second run installs no tool twice");
+	assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the second run installs the Factory's commands");
+	assert.deepEqual(
+		JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
+		{ version: release.version, source: release.source },
+		"the second run records the release's version and source",
+	);
 });
 
-/** Every file under a folder with its bytes, so an untouched folder compares equal. */
-const snapshot = (dir: string): Map<string, string> => {
-	const out = new Map<string, string>();
-
-	const walk = (at: string, prefix: string): void => {
-		for (const entry of readdirSync(at, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-			if (entry.isDirectory()) {
-				walk(join(at, entry.name), `${prefix}${entry.name}/`);
-			} else if (entry.isFile()) {
-				out.set(`${prefix}${entry.name}`, readFileSync(join(at, entry.name), "utf8"));
-			}
-		}
-	};
-
-	walk(dir, "");
-
-	return out;
-};
-
-void test("a person's own pi folder is byte for byte the same after the install as before it", () => {
-	onMac(makeMac({ blank: true, personalPiVersion: "1.2.0" }), (mac) => {
-		const personal = join(mac.home, ".pi", "agent");
-		writeFileSync(join(personal, "auth.json"), '{"token":"their-own"}\n');
-		writeFileSync(join(personal, "settings.json"), '{"packages":["npm:their-own"]}\n');
-		mkdirSync(join(personal, "extensions"), { recursive: true });
-		writeFileSync(join(personal, "extensions", "theirs.ts"), "// their own extension\n");
-		const before = snapshot(personal);
-
-		const release = releaseArchive();
-		let env = answerFile(mac, "yes");
-		env = { ...env, FACTORY_RELEASE_TARBALL: release.archive, FACTORY_VERSION: release.version, FACTORY_SOURCE: release.source };
-
-		try {
-			const result = pipedRun(mac, env);
-			assert.equal(result.status, 0, result.stderr || result.stdout);
-			assert.deepEqual(snapshot(personal), before, "the person's own pi folder is unchanged");
-			assert.equal(
-				spawnSync("pi", ["--version"], { encoding: "utf8", env }).stdout,
-				"1.2.0\n",
-				"the pi the person already runs keeps its version",
-			);
-		} finally {
-			rmSync(release.archive, { force: true });
-		}
-	});
+void test("the flag answers the one question, so an unattended run installs with no terminal", () => {
+	assert.equal(secondRun().output.includes("Install all of this?"), false, "an unattended run asks nothing");
 });
 
-void test("when a Homebrew install reads standard input to the end, the piped run still installs every missing tool and the Factory", () => {
-	onMac(makeMac({ blank: true }), (mac) => {
-		// A Homebrew that reads its standard input to the end on every call, as a real
-		// brew install did on the blank test Mac, before running the stand-in's own
-		// install: the run proves the pipe the command arrived through survives it.
-		const binDir = mac.env.PATH.split(":")[0];
-		const real = join(binDir, "brew.real");
-		renameSync(join(binDir, "brew"), real);
-		stub(join(binDir, "brew"), `cat > /dev/null\nexec "${real}" "$@"`);
+void test("the one-command installer passes --claude through to install", () => {
+	const { mac } = secondRun();
 
-		const release = releaseArchive();
-		let env = answerFile(mac, "yes");
-		env = { ...env, FACTORY_RELEASE_TARBALL: release.archive, FACTORY_VERSION: release.version, FACTORY_SOURCE: release.source };
+	assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "the choice is recorded in the Profile");
 
-		try {
-			const result = pipedRun(mac, env);
-			const output = `${result.stdout}${result.stderr}`;
-			assert.equal(result.status, 0, result.stderr || result.stdout);
+	for (const agent of ["pi-agent", "pm-agent"]) {
+		assert.ok(readFileSync(join(factoryRoot(mac), agent, "settings.json"), "utf8").includes(pinnedValue("CLAUDE_BRIDGE")), `the bridge is in the ${agent} package list`);
+	}
+});
 
-			for (const formula of ["install node", "install beads", "install gh", "install herdr"]) {
-				assert.ok(logOf(mac.logs.brew).includes(formula), `Homebrew installed the missing ${formula.replace("install ", "")}:\n${logOf(mac.logs.brew)}`);
-			}
+void test("after an unattended install, the closing lines name factory new as the step after setup", () => {
+	const { output } = secondRun();
 
-			assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the Factory's commands are installed");
-			assert.deepEqual(
-				JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
-				{ version: release.version, source: release.source },
-				"the install records the release's version and source",
-			);
-			assert.match(output, /The Factory is installed/, "the run prints that the Factory is installed");
-		} finally {
-			rmSync(release.archive, { force: true });
-		}
-	});
+	assert.ok(output.includes("factory new <name>"), "the closing lines name factory new as the step after setup");
+	assert.match(output, /Project Manager/, "the closing lines say the new project opens its Project Manager");
+});
+
+void test("a person's own pi folder is byte for byte the same after the install as before it", async () => {
+	const { env, personal, before } = await freshInstall();
+
+	assert.deepEqual(snapshot(personal), before, "the person's own pi folder is unchanged");
+	assert.equal(
+		spawnSync("pi", ["--version"], { encoding: "utf8", env }).stdout,
+		"1.2.0\n",
+		"the pi the person already runs keeps its version",
+	);
 });
 
 void test("a truncated copy of the command piped into sh installs nothing", () => {
@@ -517,29 +395,5 @@ void test("a truncated copy of the command piped into sh installs nothing", () =
 		assert.equal(existsSync(join(factoryRoot(mac), "release")), false, "no release was unpacked");
 		assert.equal(existsSync(join(factoryRoot(mac), "version.json")), false, "no version was recorded");
 		assert.equal(output.includes("The Factory is installed"), false, "a truncated command never prints that the Factory is installed");
-	});
-});
-
-void test("after an unattended install, the closing lines name factory new as the step after setup", () => {
-	onMac(makeMac({ blank: true }), (mac) => {
-		const release = releaseArchive();
-
-		const env = {
-			...mac.env,
-			FACTORY_RELEASE_TARBALL: release.archive,
-			FACTORY_VERSION: release.version,
-			FACTORY_SOURCE: release.source,
-			FACTORY_TTY: join(dirname(mac.home), "no-such-terminal"),
-		};
-
-		try {
-			const result = spawnSync("sh", ["-s", "--", "--yes"], { cwd: mac.home, encoding: "utf8", env, input: piped() });
-			assert.equal(result.status, 0, result.stderr || result.stdout);
-			const output = `${result.stdout}${result.stderr}`;
-			assert.ok(output.includes("factory new <name>"), "the closing lines name factory new as the step after setup");
-			assert.match(output, /Project Manager/, "the closing lines say the new project opens its Project Manager");
-		} finally {
-			rmSync(release.archive, { force: true });
-		}
 	});
 });

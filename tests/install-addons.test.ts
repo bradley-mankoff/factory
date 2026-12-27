@@ -20,7 +20,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, profileWithParts } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, pinnedValue, profileWithParts } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The command links the `commands` part keeps on PATH, each with what it resolves to. */
@@ -210,13 +210,13 @@ void test("naming only commands links the Factory's commands and drops its retir
 	}
 });
 
+/** A Mac whose Profile names the login jobs and Tailscale serving, and no other add-on. */
+const loginJobsMac = (): Mac => installedMac({ profile: profileWithParts("login-jobs"), profileExtra: "DEMOS_SERVE=tailscale\n" });
+
 void test("naming only login-jobs writes the herdr, board, model-refresh and watchdog jobs, with no command link", () => {
-	const mac = makeMac({ profile: profileWithParts("login-jobs") });
+	const mac = loginJobsMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		for (const job of loginJobs(mac)) {
 			assert.ok(existsSync(job), `the login job is written at ${job}`);
 		}
@@ -279,7 +279,7 @@ void test("with hub named and no Tailscale serving, install writes the hub job a
 	const mac = makeMac({ profile: profileWithParts("hub") });
 
 	try {
-		const result = mac.install();
+		const result = mac.step("publish_hub");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.ok(existsSync(hubJobPath(mac)), "the hub page's login job is written");
@@ -290,12 +290,9 @@ void test("with hub named and no Tailscale serving, install writes the hub job a
 });
 
 void test("without hub, install writes neither the hub job nor its tailnet forwarding, even where Tailscale serving is named", () => {
-	const mac = makeMac({ profile: profileWithParts("login-jobs"), profileExtra: "DEMOS_SERVE=tailscale\n" });
+	const mac = loginJobsMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(existsSync(hubJobPath(mac)), false, "no hub login job is written");
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /(bootout|bootstrap) .*factory\.hub/, "no hub job is loaded");
 		assert.match(logOf(mac.logs.tailscale), /--set-path \/demos/, "the demo folder is still published as before");
@@ -309,7 +306,7 @@ void test("the demo job needs the login-jobs part as well as DEMOS_SERVE", () =>
 	const mac = makeMac({ profile: profileWithParts(""), profileExtra: "DEMOS_SERVE=tailscale\n" });
 
 	try {
-		const result = mac.install();
+		const result = mac.step("publish_demos");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(

@@ -57,7 +57,6 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 import textwrap
 
 from factory_core import addons as addons_module
@@ -589,6 +588,8 @@ def _note_last_good(updates):
     else, so a reading never breaks because its note could not be kept. Two
     readings at once hold the same lock and neither loses the other's note.
     """
+    import tempfile  # loaded where it is used, because every factory command would pay for it
+
     updates = {key: value for key, value in updates.items() if key in BY_KEY and isinstance(value, str)}
     if not updates:
         return
@@ -942,6 +943,8 @@ def _rewritten(content, entry, canonical, profile):
 def _write_atomic(profile, content, mode, existed):
     """Replaces the Profile by rename. `profile` is the resolved path `_change` passes,
     so a symlinked Profile is written through to the file it points at."""
+    import tempfile
+
     directory = os.path.dirname(profile)
     # Replacing the file by rename would not notice a Profile nobody may write, so a
     # read-only Profile is refused here instead of silently rewritten past its mode.
@@ -969,6 +972,8 @@ def _write_atomic(profile, content, mode, existed):
 def _sourced_from_text(text, profile):
     """Every key's value a Profile text would leave, sourced from a scratch file beside
     the Profile it would replace."""
+    import tempfile
+
     descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(profile), prefix=".profile-check.", suffix=".tmp")
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, makeMac, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** A pi extension file on the Mac, outside the Factory, as a Mac's own extension is. */
@@ -53,11 +53,9 @@ void test("install loads the tool-less Ember placeholder in the Runs' pi folder"
 	// file install copies into the Runs' folder's
 	// extensions/, which pi discovers at start, replaced on every install and
 	// needing no Profile key, as a Manager's session loads its linked copy.
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const installed = join(extensionsFolder(mac), "tool-less-ember.ts");
 		assert.equal(
 			readFileSync(installed, "utf8"),
@@ -68,6 +66,9 @@ void test("install loads the tool-less Ember placeholder in the Runs' pi folder"
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
+
+/** The steps of install.sh that write the Runs' extensions folder. */
+const extensionsStep = 'link_factory_extensions "$pi_dir" record flow-check-heartbeat end-leftovers tool-less-ember; link_addons_extensions "$pi_dir" runs';
 
 void test("ADDONS naming an extra pi extension for the Runs links it into the Factory's pi folder", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: "ADDONS='$HOME/work/extensions/chatgpt-seats.ts runs'\n" });
@@ -89,21 +90,18 @@ void test("ADDONS naming an extra pi extension for the Runs links it into the Fa
 });
 
 void test("a link in the Factory's pi folder to a path whose ADDONS line was taken out is removed", () => {
-	const mac = makeMac({
-		profile: squashProfile,
-		profileExtra: "ADDONS='$HOME/work/extensions/chatgpt-seats.ts runs\n$HOME/work/extensions/old-seats.ts runs'\n",
-	});
+	const mac = installedMac({ profile: squashProfile });
+	const kept = extensionFile(mac, "chatgpt-seats.ts");
+	const dropped = extensionFile(mac, "old-seats.ts");
+	writeFileSync(mac.profile, `${squashProfile}ADDONS='${kept} runs\n${dropped} runs'\n`);
+	assert.equal(mac.step(extensionsStep).status, 0);
 
 	try {
-		const kept = extensionFile(mac, "chatgpt-seats.ts");
-		const dropped = extensionFile(mac, "old-seats.ts");
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
 		assert.equal(readlinkSync(join(extensionsFolder(mac), "old-seats.ts")), dropped, "both listed extensions are linked first");
 
 		// The Mac's Profile stops naming one of them.
-		writeFileSync(mac.profile, squashProfile + "ADDONS='$HOME/work/extensions/chatgpt-seats.ts runs'\n");
-		const second = mac.install();
+		writeFileSync(mac.profile, `${squashProfile}ADDONS='${kept} runs'\n`);
+		const second = mac.step(extensionsStep);
 		assert.equal(second.status, 0, second.stderr || second.stdout);
 
 		assert.equal(existsSync(join(extensionsFolder(mac), "old-seats.ts")), false, "the dropped extension's link is gone");
@@ -122,7 +120,7 @@ void test("with no ADDONS line for the Runs, an outside link in the folder is re
 	try {
 		const before = extensionsBefore(mac);
 
-		const result = mac.install();
+		const result = mac.step(extensionsStep);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(readFileSync(before.own, "utf8"), "// this Mac's own copy\n", "a file in the folder is left as it is");
@@ -138,7 +136,7 @@ void test("with ADDONS empty, an outside link in the folder is removed and a fil
 	try {
 		const before = extensionsBefore(mac);
 
-		const result = mac.install();
+		const result = mac.step(extensionsStep);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(readFileSync(before.own, "utf8"), "// this Mac's own copy\n", "a file in the folder is left as it is");

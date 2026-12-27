@@ -10,9 +10,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { copyOf } from "./fixtures/copy-template.ts";
 import { shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -37,104 +38,17 @@ type Mac = {
 };
 
 /**
- * One temporary Mac: a repo whose folder carries the name the Profile knows, the Run's
- * worktree on its own branch beside it, a bare remote as origin with main, develop and the
- * Project Manager's branch, the Mac's Profile, and a stand-in `gh`. The stand-in does
- * what GitHub does with the commands bin/land gives it, so the remote shows whether a
- * landing reached the base branch. `origin` and `upstream` give the remotes addresses the
- * way GitHub has them, https or ssh; pushes still reach the bare remote beside the repo,
- * through origin's push address, and `gh` is told origin's address, as it would be.
+ * What every temporary Mac of one shape starts from: the main checkout, its bare remote, the
+ * Run's worktree with its two commits, and the stand-ins for GitHub and Beads. Made once for each
+ * shape and copied, because making it starts twenty-odd git processes (fac-as77.158.6).
  */
-const makeMac = (options: {
-	profile: string;
-	repo: string;
-	base: string;
-	check?: string;
-	origin?: string;
-	upstream?: string;
-	// The stand-in gh sits in the person's own folder, ~/.local/bin, which the bare PATH
-	// launchd gives leaves out; without it the stand-in sits beside the other stand-ins, where
-	// PATH carries it (fac-a0h).
-	ghInOwnFolder?: boolean;
-	// The bare PATH launchd hands a job, which holds no Homebrew folder: what the archon-bar
-	// process had when its Runs failed to land (fac-a0h).
-	barePath?: boolean;
-	// The base Archon resolved for this Run, when it is not the one the worktree was cut
-	// from: an adopting Run gets the project's default, because --adopt refuses --base.
-	baseBranch?: string;
-	// An adopting Run: its artifacts folder and the base its own dispatch recorded, and, when
-	// it continues a chain, the Run it adopted with that Run's base.
-	adopted?: { run: string; base: string; adoptedFrom?: { run: string; base: string } };
-	// The project's own landing, as its `.archon/.env` names it for a Run's shell to carry:
-	// `factory new` writes squash for a local start and `factory publish` switches it to
-	// pull-request, and bin/land prefers it over the Mac's Profile (fac-amz.5).
-	projectLanding?: string;
-	// The branch an open Epic in this project names in its epic-branch label, when the Run
-	// lands on one: the stand-in bd answers bd list with that Epic, and the branch exists
-	// beside main, develop and the Project Manager's branch (fac-as77.1.2).
-	epicBranch?: string;
-	// How many reads serve the stale head written to ghStaleHead before the stand-in gh
-	// serves the pushed head: GitHub serving the previous head for a short while after a
-	// force-push, as an adopted Run that rebased found it (fac-mre8.21).
-	staleHeadReads?: number;
-	// The command the project's `.archon/.env` names as AFTER_LAND, written there as
-	// install writes a project's keys, with the file kept out of git through
-	// info/exclude the way install keeps it, so the main checkout stays clean
-	// (fac-mre8.39).
-	afterLand?: string;
-}): Mac => {
+const buildRepos = (repo: string, base: string, epicBranch?: string): string => {
 	const dir = scratchDir("factory-land-");
-	const home = join(dir, "home");
-	const bin = join(dir, "bin");
 	const remote = join(dir, "remote.git");
-	const main = join(dir, options.repo);
-	const run = join(dir, `${options.repo}-run`);
-	const artifacts = join(dir, "artifacts");
-	const adoptedDir = options.adopted ? join(dir, "adopted", options.adopted.run) : undefined;
-	const archonLog = join(dir, "archon.log");
-	const ghLog = join(dir, "gh.log");
-	const ghOpen = join(dir, "gh-open");
-	const ghHead = join(dir, "gh-head");
-	const ghStaleHead = join(dir, "gh-stale-head");
-	const ghStaleSeen = join(dir, "gh-stale-seen");
-	const ghFolder = options.ghInOwnFolder ? join(home, ".local", "bin") : bin;
-	mkdirSync(join(home, ".config", "factory"), { recursive: true });
-	writeFileSync(join(home, ".config", "factory", "profile"), options.profile);
-	mkdirSync(bin, { recursive: true });
-	mkdirSync(ghFolder, { recursive: true });
-	mkdirSync(artifacts, { recursive: true });
-
-	if (adoptedDir) {mkdirSync(adoptedDir, { recursive: true });}
-
-	if (options.adopted) {
-		// Archon's own record of a Run: its dispatch base and the Run it adopted. The command
-		// that reads it is `archon workflow get <id> --json`, the interface the Factory has.
-		const adopted = options.adopted;
-
-		type RunRecord = { run: string; base: string; adoptedFrom: string | null };
-
-		const records: Array<RunRecord> = [
-			{ run: adopted.run, base: adopted.base, adoptedFrom: adopted.adoptedFrom?.run ?? null },
-			...(adopted.adoptedFrom ? [{ run: adopted.adoptedFrom.run, base: adopted.adoptedFrom.base, adoptedFrom: null }] : []),
-		];
-
-		const runRecord = ({ run, base, adoptedFrom }: RunRecord) =>
-			JSON.stringify({ id: run, adopted_from_run_id: adoptedFrom, metadata: { dispatch: { base_branch: base } } });
-
-		const answers = records.map((record) => `${record.run}) printf '%s\\n' '${runRecord(record)}' ;;`).join("\n");
-		writeFileSync(
-			join(bin, "archon"),
-			`#!/bin/sh
-printf '%s\\n' "$*" >> "$ARCHON_LOG"
-[ "$1 $2" = "workflow get" ] || exit 2
-case $3 in
-${answers}
-*) echo "no workflow run $3" >&2; exit 1 ;;
-esac
-`,
-			{ mode: 0o755 },
-		);
-	}
+	const main = join(dir, repo);
+	const run = join(dir, `${repo}-run`);
+	const bin = join(dir, "bin");
+	mkdirSync(bin);
 
 	// GitHub, at the edge: it records each command, opens a pull request with a made-up
 	// address, answers `list` as GitHub does for the branch, base and state asked for, `view` for the
@@ -143,7 +57,7 @@ esac
 	// It answers the calls the way gh 2.96.0 does: `view` needs a selector when `--repo` names
 	// the repo, and a second pull request for a head that already has one is refused.
 	writeFileSync(
-		join(ghFolder, "gh"),
+		join(bin, "gh"),
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$GH_LOG"
 command=$2
@@ -172,7 +86,7 @@ create)
 		printf 'a pull request for branch "%s" into branch "%s" already exists\\n' "$head" "$base" >&2
 		exit 1
 	fi
-	[ -n "$repo" ] || repo=example/${options.repo}
+	[ -n "$repo" ] || repo=example/${repo}
 	printf 'https://github.com/%s/pull/%s\\n' "$repo" "$((7 + $(cat "$GH_LOG.past" 2>/dev/null | wc -l)))" > "$GH_OPEN"
 	printf '%s\\n' "$head" | sed 's/.*://' > "$GH_HEAD"
 	printf '%s\\n' "$base" > "$GH_HEAD.base"
@@ -183,12 +97,7 @@ list)
 	{
 		cat "$GH_LOG.past" 2>/dev/null
 		if [ -e "$GH_OPEN" ] && [ "$(cat "$GH_HEAD")" = "$head" ]; then printf '%s %s %s open\\n' "$(cat "$GH_OPEN")" "$(cat "$GH_HEAD.base" 2>/dev/null)" "$(pr_head)"; fi
-	} | python3 -c '
-import json, sys
-base, state = sys.argv[1:]
-rows = [line.split() for line in sys.stdin]
-print(json.dumps([{"url": url, "headRefOid": oid, "isCrossRepository": False} for url, onto, oid, now in rows if onto == base and now == state]))
-' "$base" "$state" | jq -r "$filter"
+	} | jq -Rn --arg base "$base" --arg state "$state" '[inputs | split(" ") | select(.[1] == $base and .[3] == $state) | { url: .[0], headRefOid: .[2], isCrossRepository: false }]' | jq -r "$filter"
 	;;
 view)
 	if [ -z "$selector" ]; then
@@ -267,12 +176,12 @@ exit 0
 		{ mode: 0o755 },
 	);
 
-	// Beads, at the edge: bd list answers with the one open Epic naming options.epicBranch
+	// Beads, at the edge: bd list answers with the one open Epic naming the Epic branch
 	// in its epic-branch label, or with no Epic at all, which bin/land reads to tell an
 	// Epic branch from any other base branch (fac-as77.1.2). A test that needs another bd
 	// answer writes its own stand-in over this one, as the close-bead record test does.
-	const epicAnswer = options.epicBranch
-		? `[{"id":"fac-9","issue_type":"epic","status":"open","labels":["epic-branch:${options.epicBranch}"]}]`
+	const epicAnswer = epicBranch
+		? `[{"id":"fac-9","issue_type":"epic","status":"open","labels":["epic-branch:${epicBranch}"]}]`
 		: "[]";
 
 	writeFileSync(join(bin, "bd"), `#!/bin/sh\nprintf '%s\\n' '${epicAnswer}'\n`, { mode: 0o755 });
@@ -289,35 +198,144 @@ exit 0
 	execFileSync("git", ["-C", main, "config", "user.email", "factory-test@example.invalid"]);
 	execFileSync("git", ["-C", main, "commit", "-qm", "start"]);
 	execFileSync("git", ["init", "-q", "--bare", remote]);
-	execFileSync("git", ["-C", main, "remote", "add", "origin", options.origin ?? remote]);
-
-	if (options.origin) {execFileSync("git", ["-C", main, "config", "remote.origin.pushurl", remote]);}
-
-	if (options.upstream) {execFileSync("git", ["-C", main, "remote", "add", "upstream", options.upstream]);}
+	execFileSync("git", ["-C", main, "remote", "add", "origin", remote]);
 
 	execFileSync("git", ["-C", main, "push", "-q", "origin", "main"]);
 
 	// The other branches the Mac may land on, all from the starting commit.
-	const branches = ["develop", "pm/branch", ...(options.epicBranch ? [options.epicBranch] : [])];
+	const branches = ["develop", "pm/branch", ...(epicBranch ? [epicBranch] : [])];
 
 	for (const branch of branches) {
 		execFileSync("git", ["-C", main, "branch", branch, "main"]);
 		execFileSync("git", ["-C", main, "push", "-q", "origin", branch]);
 	}
 
-	if (options.afterLand !== undefined) {
-		mkdirSync(join(main, ".archon"), { recursive: true });
-		writeFileSync(join(main, ".archon", ".env"), `AFTER_LAND=${JSON.stringify(options.afterLand)}\n`);
-		writeFileSync(join(main, ".git", "info", "exclude"), ".archon/\n", { flag: "a" });
-	}
-
 	// The Run works in its own worktree, on its own branch, and commits there.
-	execFileSync("git", ["-C", main, "worktree", "add", "-q", "-b", "run-1", run, options.base]);
+	execFileSync("git", ["-C", main, "worktree", "add", "-q", "-b", "run-1", run, base]);
 	writeFileSync(join(run, "squash.txt"), "landed by the Run\n");
 	execFileSync("git", ["-C", run, "add", "squash.txt"]);
 	execFileSync("git", ["-C", run, "commit", "-qm", "Add squash.txt"]);
 	writeFileSync(join(run, "squash.txt"), "landed by the Run, refined\n");
 	execFileSync("git", ["-C", run, "commit", "-qam", "Refine squash.txt"]);
+
+	return dir;
+};
+
+/**
+ * One temporary Mac: a repo whose folder carries the name the Profile knows, the Run's
+ * worktree on its own branch beside it, a bare remote as origin with main, develop and the
+ * Project Manager's branch, the Mac's Profile, and a stand-in `gh`. The stand-in does
+ * what GitHub does with the commands bin/land gives it, so the remote shows whether a
+ * landing reached the base branch. `origin` and `upstream` give the remotes addresses the
+ * way GitHub has them, https or ssh; pushes still reach the bare remote beside the repo,
+ * through origin's push address, and `gh` is told origin's address, as it would be.
+ */
+const makeMac = (options: {
+	profile: string;
+	repo: string;
+	base: string;
+	check?: string;
+	origin?: string;
+	upstream?: string;
+	// The stand-in gh sits in the person's own folder, ~/.local/bin, which the bare PATH
+	// launchd gives leaves out; without it the stand-in sits beside the other stand-ins, where
+	// PATH carries it (fac-a0h).
+	ghInOwnFolder?: boolean;
+	// The bare PATH launchd hands a job, which holds no Homebrew folder: what the archon-bar
+	// process had when its Runs failed to land (fac-a0h).
+	barePath?: boolean;
+	// The base Archon resolved for this Run, when it is not the one the worktree was cut
+	// from: an adopting Run gets the project's default, because --adopt refuses --base.
+	baseBranch?: string;
+	// An adopting Run: its artifacts folder and the base its own dispatch recorded, and, when
+	// it continues a chain, the Run it adopted with that Run's base.
+	adopted?: { run: string; base: string; adoptedFrom?: { run: string; base: string } };
+	// The project's own landing, as its `.archon/.env` names it for a Run's shell to carry:
+	// `factory new` writes squash for a local start and `factory publish` switches it to
+	// pull-request, and bin/land prefers it over the Mac's Profile (fac-amz.5).
+	projectLanding?: string;
+	// The branch an open Epic in this project names in its epic-branch label, when the Run
+	// lands on one: the stand-in bd answers bd list with that Epic, and the branch exists
+	// beside main, develop and the Project Manager's branch (fac-as77.1.2).
+	epicBranch?: string;
+	// How many reads serve the stale head written to ghStaleHead before the stand-in gh
+	// serves the pushed head: GitHub serving the previous head for a short while after a
+	// force-push, as an adopted Run that rebased found it (fac-mre8.21).
+	staleHeadReads?: number;
+	// The command the project's `.archon/.env` names as AFTER_LAND, written there as
+	// install writes a project's keys, with the file kept out of git through
+	// info/exclude the way install keeps it, so the main checkout stays clean
+	// (fac-mre8.39).
+	afterLand?: string;
+}): Mac => {
+	const { repo, base, epicBranch } = options;
+	const { dir } = copyOf(JSON.stringify([repo, base, epicBranch]), () => buildRepos(repo, base, epicBranch));
+	const home = join(dir, "home");
+	const bin = join(dir, "bin");
+	const remote = join(dir, "remote.git");
+	const main = join(dir, options.repo);
+	const run = join(dir, `${options.repo}-run`);
+	const artifacts = join(dir, "artifacts");
+	const adoptedDir = options.adopted ? join(dir, "adopted", options.adopted.run) : undefined;
+	const archonLog = join(dir, "archon.log");
+	const ghLog = join(dir, "gh.log");
+	const ghOpen = join(dir, "gh-open");
+	const ghHead = join(dir, "gh-head");
+	const ghStaleHead = join(dir, "gh-stale-head");
+	const ghStaleSeen = join(dir, "gh-stale-seen");
+	const ghFolder = options.ghInOwnFolder ? join(home, ".local", "bin") : bin;
+	mkdirSync(join(home, ".config", "factory"), { recursive: true });
+	writeFileSync(join(home, ".config", "factory", "profile"), options.profile);
+	mkdirSync(bin, { recursive: true });
+	mkdirSync(ghFolder, { recursive: true });
+	mkdirSync(artifacts, { recursive: true });
+
+	if (adoptedDir) {mkdirSync(adoptedDir, { recursive: true });}
+
+	if (options.adopted) {
+		// Archon's own record of a Run: its dispatch base and the Run it adopted. The command
+		// that reads it is `archon workflow get <id> --json`, the interface the Factory has.
+		const adopted = options.adopted;
+
+		type RunRecord = { run: string; base: string; adoptedFrom: string | null };
+
+		const records: Array<RunRecord> = [
+			{ run: adopted.run, base: adopted.base, adoptedFrom: adopted.adoptedFrom?.run ?? null },
+			...(adopted.adoptedFrom ? [{ run: adopted.adoptedFrom.run, base: adopted.adoptedFrom.base, adoptedFrom: null }] : []),
+		];
+
+		const runRecord = ({ run, base, adoptedFrom }: RunRecord) =>
+			JSON.stringify({ id: run, adopted_from_run_id: adoptedFrom, metadata: { dispatch: { base_branch: base } } });
+
+		const answers = records.map((record) => `${record.run}) printf '%s\\n' '${runRecord(record)}' ;;`).join("\n");
+		writeFileSync(
+			join(bin, "archon"),
+			`#!/bin/sh
+printf '%s\\n' "$*" >> "$ARCHON_LOG"
+[ "$1 $2" = "workflow get" ] || exit 2
+case $3 in
+${answers}
+*) echo "no workflow run $3" >&2; exit 1 ;;
+esac
+`,
+			{ mode: 0o755 },
+		);
+	}
+
+	if (options.ghInOwnFolder) {renameSync(join(bin, "gh"), join(ghFolder, "gh"));}
+
+	if (options.origin) {
+		execFileSync("git", ["-C", main, "config", "remote.origin.url", options.origin]);
+		execFileSync("git", ["-C", main, "config", "remote.origin.pushurl", remote]);
+	}
+
+	if (options.upstream) {execFileSync("git", ["-C", main, "remote", "add", "upstream", options.upstream]);}
+
+	if (options.afterLand !== undefined) {
+		mkdirSync(join(main, ".archon"), { recursive: true });
+		writeFileSync(join(main, ".archon", ".env"), `AFTER_LAND=${JSON.stringify(options.afterLand)}\n`);
+		writeFileSync(join(main, ".git", "info", "exclude"), ".archon/\n", { flag: "a" });
+	}
 
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
@@ -559,8 +577,6 @@ const secondRunWorktree = (mac: Mac, branch: string, base: string, file: string,
 const concurrentWriter = (mac: Mac, branch: string): string => {
 	const clone = join(mac.dir, `writer-${branch.replaceAll("/", "-")}`);
 	execFileSync("git", ["clone", "-q", mac.remote, clone]);
-	execFileSync("git", ["-C", clone, "config", "user.name", "Factory Test"]);
-	execFileSync("git", ["-C", clone, "config", "user.email", "factory-test@example.invalid"]);
 	execFileSync("git", ["-C", clone, "checkout", "-q", branch]);
 
 	return clone;
@@ -1870,6 +1886,7 @@ void test("a landed Run's record on its Bead carries its Archon web UI address a
 		// the edge records every call it was given, one argument per line as in
 		// tests/close-bead.test.ts, so the record's words stay one argument.
 		const bdLog = join(mac.dir, "bd.log");
+		rmSync(join(mac.dir, "bin", "bd"));
 		writeFileSync(
 			join(mac.dir, "bin", "bd"),
 			[
@@ -2014,6 +2031,45 @@ void test("a landing fast-forwards a second worktree standing on the target bran
 		assert.equal(readFileSync(join(second, "squash.txt"), "utf8"), "landed by the Run, refined\n", "the landed work is in the second worktree");
 		assert.match(result.stdout, /Updated the worktree at \S*myrepo-second /, "the landing says the second worktree was updated");
 		assert.doesNotMatch(result.stdout, /Updated the main checkout/, "the main checkout, standing on main, was not the one updated");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+// Git lists both until they are pruned, and marks only the one that is not locked as prunable.
+for (const [kind, flags] of [["a", []], ["a locked", ["--lock"]]] as const) {
+	void test(`a landing passes over ${kind} second worktree on the target branch whose folder is gone, and does not say it has no origin`, () => {
+		const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+		try {
+			const second = join(mac.dir, "myrepo-second");
+			execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", ...flags, second, "pm/branch"]);
+			rmSync(second, { recursive: true });
+
+			const result = mac.land();
+
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+			assert.match(result.stdout, /The main checkout at \S*myrepo was not updated because it is on main, not pm\/branch\./);
+			assert.doesNotMatch(result.stdout, /myrepo-second|no origin/);
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
+
+void test("a landing fast-forwards the worktree the target branch stands in now, past an older one whose folder is gone", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const [gone, second] = [join(mac.dir, "a-gone"), join(mac.dir, "b-second")];
+		execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", "--lock", gone, "pm/branch"]);
+		rmSync(gone, { recursive: true });
+		execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", "--force", second, "pm/branch"]);
+
+		const result = mac.land();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /Updated the worktree at \S*b-second to origin's pm\/branch\./);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, piCalls, pinnedValue, profileValue, repoRoot, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, piCalls, pinnedValue, preparedMac, profileValue, repoRoot, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The Runs' pi folder, which every Run node reads. */
@@ -286,19 +286,22 @@ void test("after that install ADDONS holds each source once, the old lines are c
  * and extension link, ready for an install that must refuse a bad line and change neither
  * folder. */
 const installedMacWithAddons = () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = preparedMac("addons-list", (template) => {
+		const extension = join(template.home, "work", "extensions", "extra-tool.ts");
+		mkdirSync(dirname(extension), { recursive: true });
+		writeFileSync(extension, "// this Mac's own extension\n");
+		writeFileSync(
+			template.profile,
+			squashProfile +
+				"ADDONS='git:github.com/example/pi-extra managers runs\n" +
+				"$HOME/work/extensions/extra-tool.ts managers runs'\n",
+		);
+		const result = template.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.ok(packagesOf(managerPiFolder(template.home)).includes("git:github.com/example/pi-extra"), "setup: the good line loaded first");
+	}, () => makeMac({ profile: squashProfile }));
+
 	const extension = join(mac.home, "work", "extensions", "extra-tool.ts");
-	mkdirSync(dirname(extension), { recursive: true });
-	writeFileSync(extension, "// this Mac's own extension\n");
-	writeFileSync(
-		mac.profile,
-		squashProfile +
-			"ADDONS='git:github.com/example/pi-extra managers runs\n" +
-			`${extension} managers runs'\n`,
-	);
-	const result = mac.install();
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-	assert.ok(packagesOf(managerPiFolder(mac.home)).includes("git:github.com/example/pi-extra"), "setup: the good line loaded first");
 
 	return { mac, extension };
 };

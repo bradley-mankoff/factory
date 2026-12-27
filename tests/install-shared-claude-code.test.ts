@@ -49,8 +49,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
+import { once } from "./fixtures/once.ts";
 
 const bridge = pinnedValue("CLAUDE_BRIDGE");
 
@@ -212,13 +213,54 @@ const removeMac = (mac: Mac): void => {
 /** The folder the stand-in Mac's PATH finds claude in, its first PATH entry. */
 const pathClaude = (mac: Mac): string => join(mac.env.PATH!.split(":")[0], "claude");
 
+/** The Factory's two pi folders: the Runs' and the Managers'. */
+const folders = ["pi-agent", "pm-agent"] as const;
+
+/** A Mac with two Claude Codes, one on PATH and one where Anthropic's installer puts it, after an install
+ * with --claude that found in both pi folders settings of the person's own, and what it said. */
+const ownSettingsInstall = once(() => {
+	const mac = makeMac({ bare: true, claudeOnPath: true, claudeInLocalBin: true });
+
+	for (const agent of folders) {
+		const folder = piFolder(mac.home, agent);
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, "claude-bridge.json"), `${JSON.stringify({ provider: { customProviderKey: "mine" }, customTopLevelKey: { kept: true } }, null, 2)}\n`);
+		writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ npmCommand: ["npm"] }, null, 2)}\n`);
+	}
+
+	return { mac, result: installOk(mac, ["--claude"]) };
+});
+
+/** Seeds both pi folders with bridge settings whose provider is not an object. */
+const seedNullProvider = (mac: Mac): void => {
+	for (const agent of folders) {
+		mkdirSync(piFolder(mac.home, agent), { recursive: true });
+		writeFileSync(join(piFolder(mac.home, agent), "claude-bridge.json"), `${JSON.stringify({ provider: null }, null, 2)}\n`);
+	}
+};
+
+/** A Mac with Claude Code only where Anthropic's installer puts it, installed with --claude over bridge settings whose provider is not an object. */
+const localBinInstall = once(() => {
+	const mac = makeMac({ bare: true, claudeInLocalBin: true });
+	seedNullProvider(mac);
+	installOk(mac, ["--claude"]);
+
+	return mac;
+});
+
+/** The same settings on a Mac that gets no Claude Code, because Anthropic's installer fails, and what install said. */
+const missingClaudeInstall = once(() => {
+	const mac = makeMac({ bare: true, claudeInstallerFails: true });
+	seedNullProvider(mac);
+
+	return { mac, result: installOk(mac, ["--claude"]) };
+});
+
 void test("install with --claude turns Claude Code's preset prompt off in both Factory pi folders, so a Claude model sees pi's own prompt", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true });
+	const mac = installedMac({ bare: true, claudeOnPath: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
+		for (const agent of folders) {
 			assert.equal(
 				bridgeSettingsIn(mac.home, agent).provider.systemPromptPreset,
 				false,
@@ -231,118 +273,60 @@ void test("install with --claude turns Claude Code's preset prompt off in both F
 });
 
 void test("install with --claude keeps every other key a folder's bridge settings already have", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true });
+	const { mac } = ownSettingsInstall();
 
-	try {
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			const folder = piFolder(mac.home, agent);
-			mkdirSync(folder, { recursive: true });
-			writeFileSync(
-				join(folder, "claude-bridge.json"),
-				`${JSON.stringify(
-					{
-						provider: { customProviderKey: "mine" },
-						customTopLevelKey: { kept: true },
-					},
-					null,
-					2,
-				)}\n`,
-			);
-		}
-
-		installOk(mac, ["--claude"]);
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			const { top, provider } = bridgeSettingsIn(mac.home, agent);
-			assert.equal(provider.systemPromptPreset, false, `the ${agent} bridge settings set provider.systemPromptPreset false`);
-			assert.equal(provider.customProviderKey, "mine", `the ${agent} bridge settings keep the provider key install does not name`);
-			assert.deepEqual(top.customTopLevelKey, { kept: true }, `the ${agent} bridge settings keep the top-level key install does not name`);
-		}
-	} finally {
-		removeMac(mac);
+	for (const agent of folders) {
+		const { top, provider } = bridgeSettingsIn(mac.home, agent);
+		assert.equal(provider.systemPromptPreset, false, `the ${agent} bridge settings set provider.systemPromptPreset false`);
+		assert.equal(provider.customProviderKey, "mine", `the ${agent} bridge settings keep the provider key install does not name`);
+		assert.deepEqual(top.customTopLevelKey, { kept: true }, `the ${agent} bridge settings keep the top-level key install does not name`);
 	}
 });
 
 void test("install over a bridge settings file whose provider is not an object replaces it and leaves no saved copy behind", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true });
+	const mac = localBinInstall();
 
-	try {
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			const folder = piFolder(mac.home, agent);
-			mkdirSync(folder, { recursive: true });
-			writeFileSync(join(folder, "claude-bridge.json"), `${JSON.stringify({ provider: null }, null, 2)}\n`);
-		}
-
-		installOk(mac, ["--claude"]);
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			assert.equal(
-				bridgeSettingsIn(mac.home, agent).provider.systemPromptPreset,
-				false,
-				`the ${agent} bridge settings set provider.systemPromptPreset false over a provider that was not an object`,
-			);
-			assert.equal(
-				existsSync(join(piFolder(mac.home, agent), "claude-bridge.json.before-merge")),
-				false,
-				`the ${agent} folder keeps no saved copy of its bridge settings after install`,
-			);
-		}
-	} finally {
-		removeMac(mac);
+	for (const agent of folders) {
+		assert.equal(
+			bridgeSettingsIn(mac.home, agent).provider.systemPromptPreset,
+			false,
+			`the ${agent} bridge settings set provider.systemPromptPreset false over a provider that was not an object`,
+		);
+		assert.equal(
+			existsSync(join(piFolder(mac.home, agent), "claude-bridge.json.before-merge")),
+			false,
+			`the ${agent} folder keeps no saved copy of its bridge settings after install`,
+		);
 	}
 });
 
 void test("install with no Claude Code found over a bridge settings file whose provider is not an object replaces it and leaves the preset off", () => {
-	const mac = makeMac({ bare: true, claudeInstallerFails: true });
+	const { mac } = missingClaudeInstall();
 
-	try {
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			const folder = piFolder(mac.home, agent);
-			mkdirSync(folder, { recursive: true });
-			writeFileSync(join(folder, "claude-bridge.json"), `${JSON.stringify({ provider: null }, null, 2)}\n`);
-		}
-
-		installOk(mac, ["--claude"]);
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			const { provider } = bridgeSettingsIn(mac.home, agent);
-			assert.equal(provider.systemPromptPreset, false, `the ${agent} bridge settings set provider.systemPromptPreset false over a provider that was not an object`);
-			assert.equal(provider.pathToClaudeCodeExecutable, undefined, `the ${agent} bridge settings name no claude that is not there`);
-		}
-	} finally {
-		removeMac(mac);
+	for (const agent of folders) {
+		const { provider } = bridgeSettingsIn(mac.home, agent);
+		assert.equal(provider.systemPromptPreset, false, `the ${agent} bridge settings set provider.systemPromptPreset false over a provider that was not an object`);
+		assert.equal(provider.pathToClaudeCodeExecutable, undefined, `the ${agent} bridge settings name no claude that is not there`);
 	}
 });
 
-for (const agent of ["pi-agent", "pm-agent"] as const) {
-	void test(`install over the ${agent} folder's bridge settings it cannot read as JSON leaves no saved copy behind`, () => {
-		const mac = makeMac({ bare: true, claudeOnPath: true });
+void test("bridge settings that cannot be read as JSON stop the step that writes them, and leave no saved copy behind", () => {
+	const mac = installedMac({ bare: true, claudeOnPath: true, installArgs: ["--claude"] });
+	const folder = piFolder(mac.home, "pm-agent");
+	writeFileSync(join(folder, "claude-bridge.json"), "not json\n");
 
-		try {
-			const folder = piFolder(mac.home, agent);
-			mkdirSync(folder, { recursive: true });
-			writeFileSync(join(folder, "claude-bridge.json"), "not json\n");
+	const result = mac.step(`write_claude_bridge_settings '${folder}' '${pathClaude(mac)}'; echo went on`);
 
-			const result = mac.install(["--claude"]);
-			assert.notEqual(result.status, 0, `install stops when the ${agent} folder's bridge settings cannot be read as JSON`);
-			assert.equal(
-				existsSync(join(folder, "claude-bridge.json.before-merge")),
-				false,
-				`the ${agent} folder keeps no saved copy of its bridge settings when the merge stops install`,
-			);
-		} finally {
-			removeMac(mac);
-		}
-	});
-}
+	assert.notEqual(result.status, 0, "the step fails");
+	assert.doesNotMatch(result.stdout, /went on/, "install stops there");
+	assert.equal(existsSync(join(folder, "claude-bridge.json.before-merge")), false, "no saved copy of the bridge settings is left");
+});
 
 void test("install with --claude on a Mac whose PATH has claude installs the bridge with no bundled copy and names that claude in both folders", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true });
+	const mac = installedMac({ bare: true, claudeOnPath: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
+		for (const agent of folders) {
 			const folder = piFolder(mac.home, agent);
 			assert.deepEqual(
 				bundledPlatformPackages(folder),
@@ -381,88 +365,62 @@ void test("install with --claude on a Mac whose PATH has claude installs the bri
 });
 
 void test("install finds Claude Code in Anthropic installer's folder when the shell's PATH has none", () => {
-	const mac = makeMac({ bare: true, claudeInLocalBin: true });
+	const mac = localBinInstall();
 
-	try {
-		installOk(mac, ["--claude"]);
+	const found = join(mac.home, ".local", "bin", "claude");
 
-		const found = join(mac.home, ".local", "bin", "claude");
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			assert.equal(
-				claudePathIn(mac.home, agent),
-				found,
-				`the ${agent} bridge settings name the claude in ~/.local/bin`,
-			);
-			assert.deepEqual(
-				bundledPlatformPackages(piFolder(mac.home, agent)),
-				[],
-				`the ${agent} folder holds no bundled Claude Code copy`,
-			);
-			assert.deepEqual(
-				downloadedBundled(piFolder(mac.home, agent)),
-				[],
-				`the ${agent} folder never downloaded the bundled platform package`,
-			);
-		}
-	} finally {
-		removeMac(mac);
+	for (const agent of folders) {
+		assert.equal(
+			claudePathIn(mac.home, agent),
+			found,
+			`the ${agent} bridge settings name the claude in ~/.local/bin`,
+		);
+		assert.deepEqual(
+			bundledPlatformPackages(piFolder(mac.home, agent)),
+			[],
+			`the ${agent} folder holds no bundled Claude Code copy`,
+		);
+		assert.deepEqual(
+			downloadedBundled(piFolder(mac.home, agent)),
+			[],
+			`the ${agent} folder never downloaded the bundled platform package`,
+		);
 	}
 });
 
 void test("a folder's own npmCommand survives the bridge install that borrows it, and the bundled package is still not downloaded", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true });
+	const { mac } = ownSettingsInstall();
 
-	try {
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			const folder = piFolder(mac.home, agent);
-			mkdirSync(folder, { recursive: true });
-			writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ npmCommand: ["npm"] }, null, 2)}\n`);
-		}
-
-		installOk(mac, ["--claude"]);
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			assert.deepEqual(
-				settingsNpmCommandIn(mac.home, agent),
-				["npm"],
-				`the ${agent} folder settings keep the npmCommand they already had`,
-			);
-			assert.deepEqual(
-				downloadedBundled(piFolder(mac.home, agent)),
-				[],
-				`the ${agent} folder never downloaded the bundled platform package`,
-			);
-		}
-	} finally {
-		removeMac(mac);
+	for (const agent of folders) {
+		assert.deepEqual(
+			settingsNpmCommandIn(mac.home, agent),
+			["npm"],
+			`the ${agent} folder settings keep the npmCommand they already had`,
+		);
+		assert.deepEqual(
+			downloadedBundled(piFolder(mac.home, agent)),
+			[],
+			`the ${agent} folder never downloaded the bundled platform package`,
+		);
 	}
 });
 
 void test("install finds the claude on PATH before the one in Anthropic installer's folder", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true, claudeInLocalBin: true });
+	const { mac } = ownSettingsInstall();
 
-	try {
-		installOk(mac, ["--claude"]);
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			assert.equal(
-				claudePathIn(mac.home, agent),
-				pathClaude(mac),
-				`the ${agent} bridge settings name the PATH claude, ahead of ~/.local/bin`,
-			);
-		}
-	} finally {
-		removeMac(mac);
+	for (const agent of folders) {
+		assert.equal(
+			claudePathIn(mac.home, agent),
+			pathClaude(mac),
+			`the ${agent} bridge settings name the PATH claude, ahead of ~/.local/bin`,
+		);
 	}
 });
 
 void test("install with --claude on a Mac with no claude anywhere runs Anthropic's installer, then names the claude it put in place in both folders", () => {
-	const mac = makeMac({ bare: true });
+	const mac = installedMac({ bare: true, installArgs: ["--claude"] });
 
 	try {
-		installOk(mac, ["--claude"]);
-
 		assert.ok(
 			logOf(mac.logs.curl).includes("https://claude.ai/install.sh"),
 			"install ran Anthropic's official Claude Code installer",
@@ -470,7 +428,7 @@ void test("install with --claude on a Mac with no claude anywhere runs Anthropic
 		const installed = join(mac.home, ".local", "bin", "claude");
 		assert.ok(existsSync(installed), "the installer put a claude in ~/.local/bin");
 
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
+		for (const agent of folders) {
 			const folder = piFolder(mac.home, agent);
 			assert.equal(
 				claudePathIn(mac.home, agent),
@@ -495,38 +453,32 @@ void test("install with --claude on a Mac with no claude anywhere runs Anthropic
 });
 
 void test("when Claude Code is still missing after the installer, install says so in one sentence, installs no bridge in either folder, and finishes the rest", () => {
-	const mac = makeMac({ bare: true, claudeInstallerFails: true });
+	const { mac, result } = missingClaudeInstall();
 
-	try {
-		const result = installOk(mac, ["--claude"]);
+	assert.ok(
+		logOf(mac.logs.curl).includes("https://claude.ai/install.sh"),
+		"install ran Anthropic's official Claude Code installer before giving up",
+	);
+	const lines = missingLines(result);
+	assert.equal(lines.length, 1, "install says Claude Code is missing in one sentence");
+	assert.match(lines[0], /install Claude Code/, "the sentence names installing Claude Code as what to do");
+	assert.doesNotMatch(lines[0], /bundled copy/, "the sentence offers no bundled-copy remedy, which the next install would take back out");
+	assert.match(lines[0], /curl -fsSL https:\/\/raw\.githubusercontent\.com\/bradley-mankoff\/factory\/main\/scripts\/install-command \| sh -s -- --claude/, "the sentence names the pasted one-command installer, with --claude, as how to run install again");
+	assert.ok(lines[0].endsWith("."), "the sentence ends the line");
 
+	for (const agent of folders) {
 		assert.ok(
-			logOf(mac.logs.curl).includes("https://claude.ai/install.sh"),
-			"install ran Anthropic's official Claude Code installer before giving up",
+			!packagesIn(mac.home, agent).some((source) => source.includes("pi-claude-bridge")),
+			`the ${agent} package list names no bridge`,
 		);
-		const lines = missingLines(result);
-		assert.equal(lines.length, 1, "install says Claude Code is missing in one sentence");
-		assert.match(lines[0], /install Claude Code/, "the sentence names installing Claude Code as what to do");
-		assert.doesNotMatch(lines[0], /bundled copy/, "the sentence offers no bundled-copy remedy, which the next install would take back out");
-		assert.match(lines[0], /curl -fsSL https:\/\/raw\.githubusercontent\.com\/bradley-mankoff\/factory\/main\/scripts\/install-command \| sh -s -- --claude/, "the sentence names the pasted one-command installer, with --claude, as how to run install again");
-		assert.ok(lines[0].endsWith("."), "the sentence ends the line");
-
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
-			assert.ok(
-				!packagesIn(mac.home, agent).some((source) => source.includes("pi-claude-bridge")),
-				`the ${agent} package list names no bridge`,
-			);
-			assert.equal(existsSync(bridgeGitFolder(mac.home, agent)), false, `the ${agent} folder holds no bridge install put there`);
-		}
-
-		assert.ok(
-			existsSync(join(mac.home, ".local", "share", "factory", "version.json")),
-			"install finishes the rest, through writing its version record",
-		);
-		assert.ok(packagesIn(mac.home, "pm-agent").some((source) => source.includes("pi-chains")), "install still puts the other packages in place");
-	} finally {
-		removeMac(mac);
+		assert.equal(existsSync(bridgeGitFolder(mac.home, agent)), false, `the ${agent} folder holds no bridge install put there`);
 	}
+
+	assert.ok(
+		existsSync(join(mac.home, ".local", "share", "factory", "version.json")),
+		"install finishes the rest, through writing its version record",
+	);
+	assert.ok(packagesIn(mac.home, "pm-agent").some((source) => source.includes("pi-chains")), "install still puts the other packages in place");
 });
 
 void test("a folder an earlier install left with a bridge and no bundled copy loads no bridge when Claude Code is still missing after the installer", () => {
@@ -541,7 +493,7 @@ void test("a folder an earlier install left with a bridge and no bundled copy lo
 		const lines = missingLines(result);
 		assert.equal(lines.length, 1, "install says Claude Code is missing in one sentence");
 
-		for (const agent of ["pi-agent", "pm-agent"] as const) {
+		for (const agent of folders) {
 			assert.ok(
 				!packagesIn(mac.home, agent).some((source) => source.includes("pi-claude-bridge")),
 				`the ${agent} package list loads no bridge with no program behind it`,
@@ -563,19 +515,13 @@ void test("a folder an earlier install left with a bridge and no bundled copy lo
 });
 
 void test("an install with Claude chosen closes by saying running Managers keep the Claude Code they started with until they restart, when they pick up this Mac's own", () => {
-	const mac = makeMac({ bare: true, claudeOnPath: true });
+	const { result } = ownSettingsInstall();
 
-	try {
-		const result = installOk(mac, ["--claude"]);
+	const closing = `${result.stdout}\n${result.stderr}`
+		.split("\n")
+		.filter((line) => line.includes("Running Managers keep the Claude Code they started with"));
 
-		const closing = `${result.stdout}\n${result.stderr}`
-			.split("\n")
-			.filter((line) => line.includes("Running Managers keep the Claude Code they started with"));
-
-		assert.equal(closing.length, 1, "the closing message says running Managers keep the Claude Code they started with");
-		assert.match(closing[0], /until they restart, when they pick up this Mac's own Claude Code/, "the closing message says they keep the old Claude Code until a restart picks up this Mac's own");
-	} finally {
-		removeMac(mac);
-	}
+	assert.equal(closing.length, 1, "the closing message says running Managers keep the Claude Code they started with");
+	assert.match(closing[0], /until they restart, when they pick up this Mac's own Claude Code/, "the closing message says they keep the old Claude Code until a restart picks up this Mac's own");
 });
 

@@ -90,8 +90,9 @@ export type RunOptions = {
 	tools?: string;
 	thinking?: string;
 	extensions?: Array<string>;
-	timeoutMs?: number;
 	tmpDir?: string;
+	/** A bridge cap of this many minutes lasts `ms` instead: the bridge takes none under a minute. */
+	shortCap?: { minutes: number; ms: number };
 };
 
 /** One stand-in Mac: its scratch folder, its pi agent folder, its stub agy and the log both write. */
@@ -228,7 +229,13 @@ export const antigravityMac = (): AntigravityMac => {
 			runEnv.TMPDIR = options.tmpDir;
 		}
 
-		const result = runPi(args, runEnv, options.timeoutMs ?? 180_000);
+		if (options.shortCap) {
+			runEnv.NODE_OPTIONS = `--import ${join(import.meta.dirname, "short-cap.mjs")}`;
+			runEnv.SHORT_CAP_FROM_MS = String(options.shortCap.minutes * 60_000);
+			runEnv.SHORT_CAP_TO_MS = String(options.shortCap.ms);
+		}
+
+		const result = runPi(args, runEnv, 180_000);
 
 		const assistantEnds: Array<AssistantEnd> = [];
 		const toolEnds: Array<ToolEnd> = [];
