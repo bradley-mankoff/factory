@@ -4,9 +4,7 @@
     epic-owner-pane <bead id>          epic=, pane= (the Owner's label) and state= (running or stopped)
     epic-owner-pane --main-checkout    the project's main checkout, from any of its worktrees
 
-It exits 1 when bd names no Epic for the Bead. The main checkout is
-factory_core.projects.main_checkout, the one lookup every caller shares; outside a
-repo it answers the folder itself, as projects.main_checkout does.
+It exits 1 when bd names no Epic for the Bead. Outside a repo the main checkout is the folder itself.
 """
 import os
 import sys

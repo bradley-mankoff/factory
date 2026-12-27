@@ -11,9 +11,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { copyOf } from "./fixtures/copy-template.ts";
-import { promised } from "./fixtures/factory-home.ts";
-import { logOf, makeMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, preparedMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** Where the wrapper sits on a Mac's PATH, the path FactoryClaw calls. */
@@ -189,30 +187,18 @@ const lastQueuedLog = (mac: Mac): (() => string) => {
 	return () => readFileSync(join(queueDirOf(mac), name), "utf8");
 };
 
-/** The one Mac an install ran on. */
-let installed: Mac | undefined;
-
 /**
  * A test Mac with the Factory installed and the given lines added to its Profile: a copy of one
  * install, because these tests ask what the installed wrapper does and not how it got there
  * (fac-as77.158.6). Install reads none of the lines, so they join the Profile after it.
  */
 const installedMac = (profileExtra = ""): Mac => {
-	const { dir, made } = copyOf("installed", () => {
-		const mac = makeMac({ profile: squashProfile });
-		const result = mac.install();
+	const mac = preparedMac("wrapper", (template) => {
+		const result = template.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		// Install's own copy of the source it installed from: half the files, and none the wrapper reads.
-		rmSync(join(mac.home, ".local", "share", "factory", "release"), { recursive: true });
-		installed = mac;
-
-		return dirname(mac.home);
-	});
-
-	const mac: Mac = {
-		...promised<Omit<Mac, "install">>(JSON.stringify(installed).replaceAll(made, dir)),
-		install: () => {throw new Error("this Mac is a copy of an installed one; use makeMac to test an install");},
-	};
+		rmSync(join(template.home, ".local", "share", "factory", "release"), { recursive: true });
+	}, () => makeMac({ profile: squashProfile }));
 
 	appendFileSync(mac.profile, profileExtra);
 

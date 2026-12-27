@@ -41,7 +41,7 @@
  * this helper. The alternative, every test striking the lists itself, is how the same variables
  * kept reaching the pi sessions some tests start.
  */
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after } from "node:test";
@@ -157,16 +157,24 @@ const ownParent = liveParent ? undefined : mkdtempSync(join(tmpFolder, `factory-
 
 if (ownParent) {process.env.TMPDIR = ownParent;}
 
-/** `project-manager/who.ts`'s Manager and Run marks, the Epic and branch a Manager leads, the
- * base a Run names for its check, and the git identity and config a shell may inject.
- * scripts/check strikes the same names. */
-const inheritedEnv = new Set(["WORKFLOW_ID", "ARCHON_NODE_EXECUTION", "FACTORY_RUN_PID", "ARTIFACTS_DIR", "FACTORY_BASE_BRANCH", "FACTORY_BASE_COMMIT", "FACTORY_MANAGER_PID", "FACTORY_PM_AGENT", "FACTORY_EM_EPIC", "FACTORY_EO_EPIC", "FACTORY_PM_BRANCH", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_CONFIG_COUNT"]);
+/** What `pattern` finds in scripts/check, where the clean start is written down once: a check strikes
+ * these names and gives git this config itself, for the test files that never import this helper. */
+const inCheck = (pattern: RegExp): string => {
+	const found = pattern.exec(readFileSync(join(import.meta.dirname, "..", "..", "scripts", "check"), "utf8"))?.[1];
 
-/** The global git config read in place of the person's. Git's upkeep is off: every commit, fetch and push
- * otherwise starts a detached `git maintenance` process over a repo that lives for one test. */
+	if (!found) {throw new Error(`scripts/check holds nothing like ${pattern}`);}
+
+	return found;
+};
+
+/** `project-manager/who.ts`'s Manager and Run marks, the Epic and branch a Manager leads, the
+ * base a Run names for its check, and the git identity and config a shell may inject. */
+const inheritedEnv = new Set(inCheck(/^unset (WORKFLOW_ID .*)$/m).split(" "));
+
+/** The global git config read in place of the person's. */
 const gitConfig = join(tmpdir(), `factory-gitconfig-${process.pid}`);
 
-writeFileSync(gitConfig, "[user]\n\tname = Factory Test\n\temail = factory-test@example.invalid\n[core]\n\texcludesFile = /dev/null\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n[receive]\n\tautogc = false\n");
+writeFileSync(gitConfig, inCheck(/<<'GITCONFIG'\n(.*?\n)GITCONFIG$/ms));
 
 made.push(gitConfig);
 

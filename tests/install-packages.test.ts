@@ -166,7 +166,9 @@ const managerExtras = ["git:github.com/bradley-mankoff/pi-herdr-ding", "git:gith
 const extrasProfile = (packages: Array<string>, extensions: Array<string>): string =>
 	`${squashProfile}RUN_PACKAGES="${runExtras.join(" ")}"\nPM_PACKAGES="${packages.join(" ")}"\nPM_EXTENSIONS="${extensions.map((name) => `$HOME/work/extensions/${name}`).join(" ")}"\n`;
 
-/** That Mac after its first install, which has every extension file named but gone.ts, and what the install said. */
+/** That Mac after its first install, which has every extension file named but gone.ts. `extrasDropped` installs on it
+ * again, so all that a second install changes is read here before: what the install said and did, and what stood in the
+ * Managers' folder. */
 const extrasInstall = once(() => {
 	const mac = makeMac({ profile: extrasProfile(managerExtras, ["chatgpt-seats.ts", "old-seats.ts", "left-seats.ts", "gone.ts"]) });
 

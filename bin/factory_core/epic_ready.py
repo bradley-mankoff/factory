@@ -6,15 +6,14 @@ Epic is closed or carries the `after-landing` label, the label `factory land` al
 leaves open on purpose for steps that follow the landing (fac-mre8.49), and -- where the
 Epic names an Epic branch in its `epic-branch:` label -- that branch's local tip and
 origin's tip name the same commit, fetched fresh from origin: an Epic Manager never
-reports an Epic ready that origin does
-not hold, nor one whose local copy stands behind what origin holds (fac-as77.75).
-Otherwise it answers False and prints each blocking child on its own line
-on stderr, by id, title and status, so the caller can name what to settle, or,
-when origin could not be fetched, one plain sentence saying origin could not be
-fetched, or, when the two tips differ, one plain sentence naming the branch and
-both tips and saying to push or pull it until they match. A Beads read that
-cannot answer fails too, naming the Epic: a check that cannot see does not pass
-by guessing.
+reports an Epic ready that origin does not hold, nor one whose local copy stands behind
+what origin holds (fac-as77.75).
+
+Otherwise it answers False and says why on stderr: each blocking child on its own line by
+id, title and status, so the caller can name what to settle; or one plain sentence saying
+origin could not be fetched; or, when the two tips differ, one naming the branch and both
+tips and saying to push or pull it until they match. A Beads read that cannot answer fails
+too, naming the Epic: a check that cannot see does not pass by guessing.
 
 The Epic Manager runs this before its ready-to-land Notice and sends that Notice
 only on a pass, and `factory land` runs the same check before it moves any branch,
@@ -40,11 +39,6 @@ def git_tip(repo, ref):
     """The commit a ref names in this repo, or nothing when git names none there."""
     status, tip = git_at(repo, "rev-parse", "--verify", "-q", ref)
     return tip if status == 0 else ""
-
-
-def epic_branch_name(epic_bead):
-    """The Epic's branch, or nothing when it has none."""
-    return epic_branch_of(epic_bead) or "" if isinstance(epic_bead, dict) else ""
 
 
 def fetch_epic_branch_from_origin(repo, branch):
@@ -141,7 +135,7 @@ def ready_to_land(repo, epic):
     # A stale or unpushed Epic branch is caught first, in its one sentence, so an
     # Epic Manager never has to read a blocking-child list to learn the copy it
     # reports ready is not the copy origin holds (fac-as77.75).
-    if report_epic_branch_not_ready(repo, epic, epic_branch_name(epic_bead)):
+    if report_epic_branch_not_ready(repo, epic, epic_branch_of(epic_bead)):
         return False
     blocking = []
     for bead in listed:
