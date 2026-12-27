@@ -109,6 +109,9 @@ export class PageElement {
 
 export class PageDocument {
 	activeElement: PageElement | null = null;
+	/** Whether the page is out of the person's sight, in another tab or behind a locked screen. */
+	hidden = false;
+	readonly listeners: Array<[event: string, run: () => void]> = [];
 	readonly body: PageElement;
 	readonly address: URL;
 
@@ -126,6 +129,7 @@ export class PageDocument {
 		}
 	}
 
+	addEventListener = (event: string, run: () => void): void => {this.listeners.push([event, run]);};
 	createElement = (tag: string): PageElement => new PageElement(this, tag);
 	getElementById = (id: string): PageElement | null => all(this.body).find((each) => each.attributes.get("id") === id) ?? null;
 	resolved = (address: string | undefined): string => (address === undefined ? "" : new URL(address, this.address).href);
@@ -176,6 +180,9 @@ export type Screen = {
 	sent: Array<Sent>;
 	/** The page's own clock comes round. */
 	tick: () => void;
+	/** The person leaves the page for another tab, or comes back to it. */
+	hide: () => void;
+	show: () => void;
 	/** Every answer the page waits for has come and been drawn. */
 	settled: () => Promise<void>;
 	/** Both of these in turn. */
@@ -195,10 +202,11 @@ const htmlOf = (name: string): string => {
 /** The key the server put in the page this test opened. */
 export const keyIn = (name: string): string | undefined => /ACTION_KEY = "([^"]+)"/.exec(htmlOf(name))?.[1];
 
-/** Opens a screen at an address. `answers` gives what each address the page asks answers with; one that takes its time holds the page up as a slow server would. */
-export const openScreen = async (name: string, answers: Record<string, () => object | Promise<object>>, address = "http://mac.test/"): Promise<Screen> => {
+/** Opens a screen at an address. `answers` gives what each address the page asks answers with; one that takes its time holds the page up as a slow server would. A `hidden` one opens in a tab behind another. */
+export const openScreen = async (name: string, answers: Record<string, () => object | Promise<object>>, address = "http://mac.test/", hidden = false): Promise<Screen> => {
 	const at = new URL(address);
 	const document = new PageDocument(htmlOf(name), at);
+	document.hidden = hidden;
 	const asked: Array<string> = [];
 	const sent: Array<Sent> = [];
 	let going = 0;
@@ -237,5 +245,11 @@ export const openScreen = async (name: string, answers: Record<string, () => obj
 
 	const tick = (): void => { for (const run of clock) {void run();} };
 
-	return { document, body: document.body, asked, sent, tick, settled, refresh: async () => { tick(); await settled(); } };
+	const seenNow = (hides: boolean): void => {
+		document.hidden = hides;
+
+		for (const [event, run] of document.listeners) {if (event === "visibilitychange") {run();}}
+	};
+
+	return { document, body: document.body, asked, sent, tick, hide: () => { seenNow(true); }, show: () => { seenNow(false); }, settled, refresh: async () => { tick(); await settled(); } };
 };

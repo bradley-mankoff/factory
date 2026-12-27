@@ -1204,63 +1204,21 @@ function showHashTarget() {
   if (typeof target.scrollIntoView === 'function') {target.scrollIntoView();}
 }
 
-// One load at a time: an interval tick that finds a load still answering
-// stands down instead of piling a second request behind it, and the next
-// tick five seconds later loads again. An action's reload does not stand
-// down: the load in flight may carry the data from before the action, so
-// standing down would leave the action's effect — the answered question
-// gone, say — off the page until the next tick. reloadAfterAction queues
-// one more load behind the one answering and waits for that load, so the
-// action's sender finishes only once the page shows the action's effect;
-// several actions queued behind one load share the one more load.
-let loadInFlight = false;
-let queuedReloads = [];
-
 async function load() {
-  if (loadInFlight) {return;}
-
-  await loadNow();
-}
-
-async function reloadAfterAction() {
-  if (loadInFlight) {await new Promise((resolve) => {queuedReloads.push(resolve);});}
-  else {await loadNow();}
-}
-
-async function loadNow() {
-  loadInFlight = true;
-
   try {
-    do {
-      const waiting = queuedReloads;
-      queuedReloads = [];
-
-      try {
-        // The data address is built from this page's own address, slash-ended, never
-        // from the root: through tailscale serve's /hub/ mount the prefix is stripped
-        // before the server sees the request, so /hub/data.json reaches it as
-        // /data.json, while an absolute /data.json would land outside the mount and
-        // fail — and a bare /hub has no trailing slash to resolve a plain relative
-        // name against. On the Mac alone the page sits at /, so the same build asks
-        // for /data.json there.
-        const answer = await fetch(pagePrefix() + 'data.json');
-        render(await answer.json());
-        showHashTarget();
-      } catch {
-        document.getElementById('counts').textContent = 'Could not load the Factory’s data.';
-      }
-
-      for (const resolve of waiting) {resolve();}
-    } while (queuedReloads.length);
-  } finally {
-    loadInFlight = false;
-    const waiting = queuedReloads;
-    queuedReloads = [];
-
-    for (const resolve of waiting) {resolve();}
+    // The data address is built from this page's own address, slash-ended, never
+    // from the root: through tailscale serve's /hub/ mount the prefix is stripped
+    // before the server sees the request, so /hub/data.json reaches it as
+    // /data.json, while an absolute /data.json would land outside the mount and
+    // fail — and a bare /hub has no trailing slash to resolve a plain relative
+    // name against. On the Mac alone the page sits at /, so the same build asks
+    // for /data.json there.
+    const answer = await fetch(pagePrefix() + 'data.json');
+    render(await answer.json());
+    showHashTarget();
+  } catch {
+    document.getElementById('counts').textContent = 'Could not load the Factory’s data.';
   }
 }
 
-void load();
-
-setInterval(load, 5000);
+const reloadAfterAction = keepFresh(load);

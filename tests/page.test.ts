@@ -249,16 +249,68 @@ void test("gates Archon cannot list stay as they were shown, for that project al
 	const mac = factoryHome();
 	const alpha = mac.project("alpha", { beads: [task("alpha-1")] });
 	const beta = mac.project("beta", { beads: [task("beta-1")] });
-	mac.runs([
-		run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: alpha, question: "Alpha?" }),
-		run("gate-b", "beta", { status: "paused", user_message: "pm-beta · beta-1", working_path: beta, question: "Beta?" }),
-	]);
+	const waiting = run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: alpha, question: "Alpha?" });
+	mac.runs([waiting, run("gate-b", "beta", { status: "paused", user_message: "pm-beta · beta-1", working_path: beta, question: "Beta?" })]);
 	const page = await servePage(mac);
 	assert.equal(asksOf(await page.data(), "beta").length, 1);
 	mac.stand("archon-broken", "alpha");
-	mac.runs([]);
+	mac.runs([waiting]);
 	const data = await page.until("beta's answered gate gone", (each) => (asksOf(each, "beta").length === 0 ? each : false));
 	assert.deepEqual(asksOf(data, "alpha").map((each) => each.question), ["Alpha?"]);
+});
+
+void test("gates stay as they were shown while the paused Runs cannot be read", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Alpha?" })]);
+	const page = await servePage(mac, { HUB_CACHE_SECONDS: "0" });
+	assert.equal(asksOf(await page.data(), "alpha").length, 1);
+	mac.stand("archon-broken", "");
+	const kept = await page.until("a picture made without Archon", (each) => (each.counts.runs === 0 ? each : false));
+	assert.deepEqual(asksOf(kept, "alpha").map((each) => each.question), ["Alpha?"]);
+	mac.runs([]);
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
+	await page.until("the answered gate gone", (each) => asksOf(each, "alpha").length === 0);
+});
+
+void test("a question's comments and Spec are read once while no Bead changes, and again in the next picture after one does", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1", { description: "The Spec." }), task("alpha-2")] });
+	ask(mac, folder, "alpha-1", "spec-review", "Approve?");
+	ask(mac, folder, "alpha-2", "decision", "Which one?");
+	const page = await servePage(mac, { HUB_CACHE_SECONDS: "0" });
+	const reads = () => ["comments alpha-1 ", "comments alpha-2 ", "show alpha-1 "].map((call) => mac.log("bd").split("\n").filter((line) => line.startsWith(call)).length);
+	const pictures = () => mac.log("archon").split("\n").filter((line) => line.includes('"pending"')).length;
+
+	/** Polls until the server has made this many more whole pictures. */
+	const more = async (count: number): Promise<PageData> => {
+		const enough = pictures() + count;
+
+		return page.until("more pictures", (data) => (pictures() >= enough ? data : false));
+	};
+
+	const before = reads();
+	await page.data();
+	await more(3);
+	assert.deepEqual(reads(), before.map((count) => count + 1));
+	ask(mac, folder, "alpha-2", "decision", "And now?");
+	assert.equal(askOn(await page.data(), "alpha", "alpha-2")?.question, "And now?", "the next answer shows it");
+	const data = await more(3);
+	assert.deepEqual([askOn(data, "alpha", "alpha-2")?.question, askOn(data, "alpha", "alpha-1")?.spec], ["And now?", "The Spec."]);
+	assert.deepEqual(reads(), before.map((count) => count + 2));
+});
+
+void test("a read of comments that failed is tried again in the next picture, though no Bead changed", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1", { description: "The Spec." })] });
+	ask(mac, folder, "alpha-1", "spec-review", "Approve?");
+	slow(folder, { comments: 4, show: 4 });
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "1", HUB_CACHE_SECONDS: "0" });
+	assert.equal(askOn(await page.data(), "alpha", "alpha-1"), undefined);
+	slow(folder, { show: 4 });
+	await page.until("the question, its Spec unread", (data) => /could not be read/.test(askOn(data, "alpha", "alpha-1")?.spec ?? ""));
+	slow(folder, {});
+	await page.until("its Spec", (data) => askOn(data, "alpha", "alpha-1")?.spec === "The Spec.");
 });
 
 void test("a change of priority bd does not finish is refused in time, and says so", async () => {
@@ -524,7 +576,7 @@ void test("a linked checkout listed beside its main checkout shows the main chec
 	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
 	const linked = join(mac.home, "projects", "alpha-linked");
 	mac.git(folder, "worktree", "add", "-q", "--detach", linked);
-	writeFileSync(join(mac.home, ".config", "factory", "projects"), `${folder}\n${linked}\n`);
+	mac.listed([folder, linked]);
 	mac.runs([run("gate-1", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Right?" })]);
 	const data = await (await servePage(mac)).data();
 	assert.deepEqual(data.projects.flatMap((each) => asksOf(data, each.project).map((one) => one.question)).slice(0, 1), ["Right?"]);

@@ -5,7 +5,8 @@ It answers the calls the Factory makes in bd's own shapes, and changes a Dolt ma
 write, as bd does. Called in one repo for another with -C, its lists come back empty, because bd takes
 the caller's role from the repo it is called in and may then list another store. A folder with the file
 `.beads/broken` answers as a Beads database that cannot be read. `.beads/slow.json` names calls that take that many seconds first, by verb or by verb and
-Bead: {"list": 5, "comments alpha-2": 5}.
+Bead: {"list": 5, "comments alpha-2": 5}. Every call is written to $STAND_INS/bd.log, a line of its words
+without the project it names.
 """
 import fcntl
 import hashlib
@@ -18,6 +19,8 @@ args, repo = sys.argv[1:], os.getcwd()
 while args and args[0] in ("-C", "--readonly"):
     if args.pop(0) == "-C":
         repo = args.pop(0)
+with open(os.path.join(os.environ["STAND_INS"], "bd.log"), "a", encoding="utf8") as log:
+    log.write(" ".join(args).replace("\n", " ") + "\n")
 while repo != "/" and not os.path.isdir(os.path.join(repo, ".beads")):
     repo = os.path.dirname(repo)
 called_in = os.getcwd()

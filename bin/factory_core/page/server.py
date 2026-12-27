@@ -24,21 +24,11 @@ from factory_core.page.bars import (
     touch_bar_wanted, without_server_link_marks,
 )
 from factory_core.page.freshness import page_data
+from factory_core.page.questions import runs_waiting_on_a_question
 from factory_core.page.runs_facts import filter_in, runs_page
 from factory_core.place import FACTORY_DEMOS
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
-
-
-def runs_waiting_on_a_question():
-    """The Runs an open question on the main page waits for. A build that cannot be read names none:
-    the Runs page then shows its Runs without the link."""
-    try:
-        projects = page_data()["projects"]
-    except Exception:
-        return set()
-    asks = [ask for project in projects for level in (project, *project["epic_managers"]) for ask in level["asks"]]
-    return {ask["run"] for ask in asks if ask.get("run")}
 
 
 def bar_page_data(page, query):

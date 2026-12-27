@@ -514,6 +514,9 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		process.exit(1);
 	}
 	process.stdout.write(JSON.stringify({ ok: true, action: "attention", scope: { kind: "project" }, items: project.items || [] }) + "\\n");
+} else if (sub === "runs") {
+	const paused = Object.entries(shown).flatMap(([repo, one]) => (one.items || []).map((item) => ({ id: item.run?.id ?? item.runId, status: "paused", working_path: repo })));
+	process.stdout.write(JSON.stringify({ runs: paused }) + "\\n");
 } else if (sub === "get") {
 	const refused = (project.getRefused || {})[rest[0]];
 	const run = (project.runs || {})[rest[0]];

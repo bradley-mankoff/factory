@@ -169,10 +169,11 @@ def _named(rows):
     return [_run(row, by_folder, names) for row in rows]
 
 
-def going(limits=None):
-    """Every Run running, paused or about to run on this Mac, or None when Archon cannot say."""
+def going(limits=None, statuses=GOING):
+    """Every Run running, paused or about to run on this Mac, or in the `statuses` named alone, or
+    None when Archon cannot say."""
     found = []
-    for status in GOING:
+    for status in statuses:
         rows = _rows("--status", status, "--limit", str(GOING_LIMIT), limits=limits)
         if rows is None:
             return None

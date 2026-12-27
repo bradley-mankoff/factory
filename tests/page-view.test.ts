@@ -1,7 +1,7 @@
 /**
  * What the status page's main screen shows and sends (main.js on main.html in bin/factory_core/page/),
- * opened in a stand-in browser on facts written here. The facts themselves, and what the server does
- * with an act, are tests/page.test.ts.
+ * opened in a stand-in browser on facts written here, and when it and the bar pages' script ask for
+ * their data. The facts themselves, and what the server does with an act, are tests/page.test.ts.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -343,6 +343,69 @@ void test("the page loads one time at a time, and an act taken meanwhile loads a
 	assert.ok(projects);
 	assert.deepEqual(headings(projects), ["alpha"], "what the act changed shows, not what the older answer held");
 });
+
+/** A screen opened behind another tab, whose every request stays unanswered until `answered` lets the oldest one go. */
+const heldScreen = async (name: string, address: string, answer: () => object) => {
+	const held: Array<() => void> = [];
+	const screen = await openScreen(name, { "data.json": () => new Promise<object>((resolve) => { held.push(() => { resolve(answer()); }); }) }, address, true);
+
+	const answered = async (): Promise<void> => {
+		held.shift()?.();
+
+		for (let turn = 0; turn < 5; turn++) {await new Promise((resolve) => { setImmediate(resolve); });}
+	};
+
+	return { screen, answered };
+};
+
+for (const [name, address, answer] of [["main", "http://mac.test/", facts([])], ["bar", "http://mac.test/runs/", { pages: [], snapshot: null, message: null, filter: null }]] as const) {
+	void test(`the ${name} script sends no request while one is unanswered`, async () => {
+		const { screen, answered } = await heldScreen(name, address, () => answer);
+		screen.show();
+		screen.tick();
+		screen.tick();
+		assert.equal(screen.asked.length, 1);
+		await answered();
+		assert.equal(screen.asked.length, 1, "the ticks that stood down are not made up for");
+		screen.tick();
+		assert.equal(screen.asked.length, 2);
+		await answered();
+	});
+
+	void test(`the ${name} script asks nothing while hidden, and at once when it is shown again`, async () => {
+		const { screen, answered } = await heldScreen(name, address, () => answer);
+		screen.show();
+		await answered();
+		screen.hide();
+		screen.tick();
+		assert.equal(screen.asked.length, 1);
+		screen.show();
+		assert.equal(screen.asked.length, 2, "before its clock comes round");
+		await answered();
+	});
+
+	void test(`the ${name} script shown again while a request is unanswered asks once more after it, unless hidden by then`, async () => {
+		const { screen, answered } = await heldScreen(name, address, () => answer);
+		screen.show();
+		screen.hide();
+		screen.show();
+		assert.equal(screen.asked.length, 1);
+		await answered();
+		assert.equal(screen.asked.length, 2, "the first answer may be from before it was hidden");
+		screen.show();
+		screen.hide();
+		await answered();
+		assert.equal(screen.asked.length, 2);
+	});
+
+	void test(`the ${name} script opened in a hidden tab asks nothing until it is shown`, async () => {
+		const screen = await openScreen(name, { "data.json": () => answer }, address, true);
+		screen.tick();
+		assert.deepEqual(screen.asked, []);
+		screen.show();
+		assert.equal(screen.asked.length, 1);
+	});
+}
 
 void test("a project's heading changes its priority and sets it going, and the top of the page does so for all", async () => {
 	const screen = await open(facts([project("alpha", { priority: 2 }), project("rootless", { priority: null })], { priority_floor: 1 }), { message: "alpha was set going" });

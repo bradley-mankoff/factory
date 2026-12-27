@@ -699,6 +699,4 @@ function wireSettingsButton() {
 
 wireSettingsButton();
 
-void loadBar();
-
-setInterval(loadBar, 5000);
+keepFresh(loadBar);

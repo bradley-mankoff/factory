@@ -150,6 +150,30 @@ void test("the Runs page groups every Run under its project and Manager, waiting
 	assert.deepEqual([(await barData(page, "/runs/?project=nothing")).snapshot].map((each) => [each?.label?.text, each?.sections]), [["Nothing is building", []]]);
 });
 
+void test("the first answer of the Runs page links a Run that waits to its question without making the main page's picture", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [{ id: "alpha-1" }] });
+	const run = { status: "paused", workflow_name: "factory-build", codebase_name: "x/alpha", working_path: folder, started_at: "2026-12-25T10:00:00Z" };
+	mac.runs([{ ...run, id: "run-1", user_message: "pm-alpha · alpha-1", question: "Right?" }, { ...run, id: "run-2", user_message: "pm-alpha · alpha-1" }]);
+	const page = await servePage(mac);
+	const { snapshot } = await barData(page, "/runs/");
+	assert.deepEqual(snapshot?.sections[0].items?.map((each) => each.actions?.map((action) => action.url)), [["../#ask-run-1"], undefined], "and one paused for another reason has no link");
+	assert.equal(mac.log("bd"), "", "no project's Beads were read, as every picture of the main page reads them");
+});
+
+void test("the Runs page keeps its link to a question only for the project whose gates cannot be read", async () => {
+	const mac = factoryHome();
+	const run = (name: string) => ({ id: `run-${name}`, status: "paused", workflow_name: "factory-build", codebase_name: `x/${name}`, working_path: mac.project(name, { beads: [{ id: `${name}-1` }] }), user_message: `pm-${name} · ${name}-1`, started_at: "2026-12-25T10:00:00Z" });
+	const [alpha, beta] = [run("alpha"), run("beta")];
+	mac.runs([{ ...alpha, question: "Alpha?" }, { ...beta, question: "Beta?" }]);
+	const page = await servePage(mac);
+	const links = async () => (await barData(page, "/runs/")).snapshot?.sections.map((each) => each.items?.[0].actions?.[0].url);
+	assert.deepEqual(await links(), ["../#ask-run-alpha", "../#ask-run-beta"]);
+	mac.stand("archon-broken", "alpha");
+	mac.runs([alpha, beta]);
+	assert.deepEqual(await links(), ["../#ask-run-alpha", undefined]);
+});
+
 void test("the Runs page names the builds that wait for their turn, and what holds them back", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha");
