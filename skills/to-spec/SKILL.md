@@ -1,6 +1,6 @@
 ---
 name: to-spec
-description: Turn the grilling conversation about an Idea into a Spec, stored as the description of the Epic the grilling ran on, with no further interview. Use when grilling an Idea has finished, or when asked to write a spec, a PRD or the Epic for an Idea or a conversation.
+description: Turn the grilling conversation about an Idea into a Spec, stored as the description of the Epic the grilling ran on. Use when grilling an Idea has finished, or when asked to write a spec, a PRD or the Epic for an Idea or a conversation.
 license: MIT. Adapted from Matt Pocock's to-spec skill, copyright 2026 Matt Pocock; full text in LICENSE.txt beside this file.
 ---
 

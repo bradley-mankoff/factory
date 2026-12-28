@@ -121,10 +121,8 @@ def settings(argv):
     With no argument it prints every setting (see the module docstring at the top);
     `--json` prints the same list as data for other programs. One key shows that
     setting; a key and a value sets it; a key and `--default` returns it to its
-    default, removing its line. A key and `--here` prints the value in force in the
-    project the command runs in; a key, a value and `--here` writes that project's own
-    value, and `--default --here` takes it away, each in the project's main checkout.
-    Each change prints the old and new value, and
+    default, removing its line. With `--here` each answers for one project, as the
+    module docstring says. Each change prints the old and new value, and
     names each other setting whose value moved with it because its line refers
     to the changed one, with its old and new value too. A value that is not
     allowed, and a key the list does not hold, change nothing and are refused
@@ -161,7 +159,6 @@ def settings(argv):
             return
         entry = settings_module.entry(key)
         if len(args) == 3:
-            # A project's own value, written or taken away in its main checkout's file.
             if args[1] == "--default":
                 old, new = settings_module.reset_value_here(key, os.getcwd())
             else:
