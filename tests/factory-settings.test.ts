@@ -9,7 +9,7 @@
  * output and is covered by factory-floor.test.ts.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
@@ -27,7 +27,7 @@ type Harness = {
 	profile: string;
 	setProfile: (text: string) => void;
 	readProfile: () => string;
-	run: (args: Array<string>) => Result;
+	run: (args: Array<string>, cwd?: string) => Result;
 	runAsync: (args: Array<string>) => Promise<Result>;
 };
 
@@ -38,8 +38,9 @@ const makeHarness = (): Harness => {
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	const profile = join(home, ".config", "factory", "profile");
 
-	const run = (args: Array<string>): Result => {
+	const run = (args: Array<string>, cwd?: string): Result => {
 		const result = spawnSync(factoryCommand, args, {
+			cwd,
 			encoding: "utf8",
 			env: { ...process.env, HOME: home },
 		});
@@ -1720,6 +1721,245 @@ void test("a # inside a value stays part of the value", () => {
 
 		assert.equal(renamed.status, 0, renamed.stderr || renamed.stdout);
 		assert.equal(listedValue(harness, "GIT_NAME"), "y#z", "a # in the new value reads back exactly");
+	});
+});
+
+/** A scratch project: a git repo with Beads and a .archon/.env holding the text given. */
+const makeProject = (harness: Harness, name: string, envText: string): string => {
+	const folder = join(harness.dir, name);
+
+	mkdirSync(join(folder, ".beads"), { recursive: true });
+	mkdirSync(join(folder, ".archon"), { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", folder]);
+	writeFileSync(join(folder, ".archon", ".env"), envText);
+
+	return folder;
+};
+
+void test("a project's first own value makes its settings file and leaves the checkout clean, with one exclude line", () => {
+	onMac((harness) => {
+		const folder = join(harness.dir, "gamma");
+
+		mkdirSync(join(folder, ".beads"), { recursive: true });
+		execFileSync("git", ["init", "-q", "-b", "main", folder]);
+
+		for (const value of ["self", "ask"]) {
+			const written = harness.run(["settings", "SPEC_REVIEW", value, "--here"], folder);
+
+			assert.equal(written.status, 0, written.stderr || written.stdout);
+		}
+
+		assert.equal(readProjectEnv(folder), "SPEC_REVIEW=ask\n");
+		assert.equal(execFileSync("git", ["-C", folder, "status", "--porcelain"], { encoding: "utf8" }), "", "git shows no settings file");
+		assert.equal(readFileSync(join(folder, ".git", "info", "exclude"), "utf8").split("\n").filter((line) => line === ".archon/.env").length, 1, "the line is added once");
+	});
+});
+
+/** Every line of a project's .archon/.env, as the file stands. */
+const readProjectEnv = (folder: string): string => readFileSync(join(folder, ".archon", ".env"), "utf8");
+
+void test("factory settings KEY value --here writes only the project's own value in the project it runs in, and --default --here takes it away", () => {
+	onMac((harness) => {
+		const profile = "SPEC_REVIEW=ask\nLANDING=pull-request\n";
+
+		harness.setProfile(profile);
+		const alpha = makeProject(harness, "alpha", "# alpha's own settings\nFACTORY_CHECK=true\n");
+		const beta = makeProject(harness, "beta", "FACTORY_CHECK=true\n");
+
+		const spec = harness.run(["settings", "SPEC_REVIEW", "self", "--here"], alpha);
+
+		assert.equal(spec.status, 0, spec.stderr || spec.stdout);
+		assert.match(spec.stdout, /from ask to self/, "it prints the old and new value in force");
+		assert.equal(readProjectEnv(alpha), "# alpha's own settings\nFACTORY_CHECK=true\nSPEC_REVIEW=self\n", "only alpha's own line is added, every other line and comment as it was");
+
+		const landing = harness.run(["settings", "LANDING", "squash", "--here"], alpha);
+
+		assert.equal(landing.status, 0, landing.stderr || landing.stdout);
+		assert.equal(readProjectEnv(alpha), "# alpha's own settings\nFACTORY_CHECK=true\nSPEC_REVIEW=self\nFACTORY_LANDING=squash\n", "the landing is alpha's own FACTORY_LANDING line");
+		assert.equal(readProjectEnv(beta), "FACTORY_CHECK=true\n", "the other project's file is as it was");
+		assert.equal(harness.readProfile(), profile, "this Mac's Profile is as it was");
+
+		const inForce = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(inForce.status, 0, inForce.stderr || inForce.stdout);
+		assert.equal(inForce.stdout, "self\n", "--here reads the project's own value");
+		assert.equal(harness.run(["settings", "LANDING", "--here"], alpha).stdout, "squash\n", "the landing in force there is the project's own");
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], beta).stdout, "ask\n", "a project with no value of its own takes this Mac's");
+
+		const gone = harness.run(["settings", "SPEC_REVIEW", "--default", "--here"], alpha);
+
+		assert.equal(gone.status, 0, gone.stderr || gone.stdout);
+		assert.equal(readProjectEnv(alpha), "# alpha's own settings\nFACTORY_CHECK=true\nFACTORY_LANDING=squash\n", "--default --here removes only that project's line");
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "ask\n", "the value in force is this Mac's again");
+
+		const landingGone = harness.run(["settings", "LANDING", "--default", "--here"], alpha);
+
+		assert.equal(landingGone.status, 0, landingGone.stderr || landingGone.stdout);
+		assert.equal(readProjectEnv(alpha), "# alpha's own settings\nFACTORY_CHECK=true\n", "the landing line is gone too");
+		assert.equal(harness.run(["settings", "LANDING", "--here"], alpha).stdout, "pull-request\n", "the landing in force is this Mac's again");
+	});
+});
+
+void test("a trailing comment on a project's own line stands when its value changes, and the value still reads", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=ask\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=ask # the person's call\nFACTORY_CHECK=true\n");
+
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "ask\n", "the value reads without its comment");
+
+		const changed = harness.run(["settings", "SPEC_REVIEW", "self", "--here"], alpha);
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		assert.equal(readProjectEnv(alpha), "SPEC_REVIEW=self # the person's call\nFACTORY_CHECK=true\n", "the comment stands and only the value moved");
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "self\n", "the new value reads back");
+	});
+});
+
+void test("a project's own line written with export changes and reads back as the value in force", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=ask\n");
+		const alpha = makeProject(harness, "alpha", "export SPEC_REVIEW=self\nFACTORY_CHECK=true\n");
+
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "self\n", "an export line reads as the project's value, not this Mac's");
+
+		const changed = harness.run(["settings", "SPEC_REVIEW", "ask", "--here"], alpha);
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		assert.equal(readProjectEnv(alpha), "export SPEC_REVIEW=ask\nFACTORY_CHECK=true\n", "the export line took the new value, its form kept");
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "ask\n", "the changed value reads back");
+
+		const back = harness.run(["settings", "SPEC_REVIEW", "self", "--here"], alpha);
+
+		assert.equal(back.status, 0, back.stderr || back.stdout);
+		assert.equal(readProjectEnv(alpha), "export SPEC_REVIEW=self\nFACTORY_CHECK=true\n", "and back again on the same line");
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "self\n", "this Mac's ask never stands in for it");
+	});
+});
+
+void test("--here reads and writes the main checkout's file from a linked worktree and from a subfolder", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=ask\nLANDING=pull-request\n");
+		const alpha = makeProject(harness, "alpha", "# keep me\nFACTORY_CHECK=true\n");
+		const worktree = join(harness.dir, "alpha-build");
+		const subfolder = join(alpha, "docs");
+
+		mkdirSync(subfolder, { recursive: true });
+		writeFileSync(join(alpha, "README.md"), "alpha\n");
+		execFileSync("git", ["-C", alpha, "add", "README.md"]);
+		execFileSync("git", ["-C", alpha, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "start"]);
+		execFileSync("git", ["-C", alpha, "worktree", "add", "-q", worktree]);
+
+		const fromWorktree = harness.run(["settings", "SPEC_REVIEW", "self", "--here"], worktree);
+
+		assert.equal(fromWorktree.status, 0, fromWorktree.stderr || fromWorktree.stdout);
+		assert.equal(readProjectEnv(alpha), "# keep me\nFACTORY_CHECK=true\nSPEC_REVIEW=self\n", "the main checkout's file took the value, every other line as it was");
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], worktree).stdout, "self\n", "the worktree reads the main checkout's value");
+
+		const fromSubfolder = harness.run(["settings", "LANDING", "squash", "--here"], subfolder);
+
+		assert.equal(fromSubfolder.status, 0, fromSubfolder.stderr || fromSubfolder.stdout);
+		assert.equal(readProjectEnv(alpha), "# keep me\nFACTORY_CHECK=true\nSPEC_REVIEW=self\nFACTORY_LANDING=squash\n", "a subfolder writes the same file");
+		assert.equal(harness.run(["settings", "LANDING", "--here"], subfolder).stdout, "squash\n", "a subfolder reads the same value");
+	});
+});
+
+void test("--here with a value that is not allowed, with any other key, or outside a project changes nothing and is refused with the reason", () => {
+	onMac((harness) => {
+		const profile = "SPEC_REVIEW=ask\nMAX_RUNS=4\n";
+
+		harness.setProfile(profile);
+		const alpha = makeProject(harness, "alpha", "FACTORY_CHECK=true\n");
+		const before = readProjectEnv(alpha);
+
+		const badValue = harness.run(["settings", "SPEC_REVIEW", "banana", "--here"], alpha);
+
+		assert.notEqual(badValue.status, 0, "a value that is not allowed is refused");
+		assert.match(badValue.stdout + badValue.stderr, /ask, self/, "the refusal names what SPEC_REVIEW takes");
+		assert.equal(readProjectEnv(alpha), before, "the project's file is unchanged");
+
+		const otherKey = harness.run(["settings", "MAX_RUNS", "9", "--here"], alpha);
+
+		assert.notEqual(otherKey.status, 0, "a setting no project chooses is refused --here");
+		assert.match(otherKey.stdout + otherKey.stderr, /SPEC_REVIEW/, "the refusal names the settings a project may choose");
+		assert.match(otherKey.stdout + otherKey.stderr, /LANDING/, "the refusal names both of them");
+		assert.equal(readProjectEnv(alpha), before, "the project's file is still unchanged");
+		assert.equal(harness.readProfile(), profile, "this Mac's Profile is unchanged too");
+
+		const outside = harness.run(["settings", "SPEC_REVIEW", "self", "--here"], harness.dir);
+
+		assert.notEqual(outside.status, 0, "outside a project --here is refused");
+		assert.match(outside.stdout + outside.stderr, /not in a project/, "the refusal says there is no project here");
+		assert.equal(existsSync(join(harness.dir, ".archon")), false, "no settings file was made outside a project");
+
+		const outsideRead = harness.run(["settings", "SPEC_REVIEW", "--here"], harness.dir);
+
+		assert.notEqual(outsideRead.status, 0, "reading --here outside a project is refused too");
+		assert.match(outsideRead.stdout + outsideRead.stderr, /not in a project/, "the reading refusal says the same");
+	});
+});
+
+void test("--here in a folder that holds Beads and no git repo, as bd leaves the home folder, is refused and makes no settings file", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=ask\n");
+		mkdirSync(join(harness.home, ".beads"), { recursive: true });
+
+		const result = harness.run(["settings", "SPEC_REVIEW", "self", "--here"], harness.home);
+
+		assert.notEqual(result.status, 0, "the home folder is no project");
+		assert.match(result.stdout + result.stderr, /not in a project/, "the refusal says there is no project here");
+		assert.equal(existsSync(join(harness.home, ".archon")), false, "nothing is written beside Archon's own files");
+	});
+});
+
+void test("factory settings names under each of the two project settings every project whose own value differs from this Mac's, in text and in --json", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=ask\nLANDING=pull-request\n");
+		const differs = makeProject(harness, "differs-proj", "SPEC_REVIEW=self\nFACTORY_LANDING=squash\n");
+		const same = makeProject(harness, "same-proj", "SPEC_REVIEW=ask\nFACTORY_LANDING=pull-request\n");
+		const none = makeProject(harness, "none-proj", "FACTORY_CHECK=true\n");
+
+		writeFileSync(join(harness.home, ".config", "factory", "projects"), `${differs}\n${same}\n${none}\n`);
+
+		const listed = harness.run(["settings"]);
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		const specBlock = blockFor(listed.stdout, "SPEC_REVIEW");
+		const landingBlock = blockFor(listed.stdout, "LANDING");
+
+		assert.match(specBlock, /differs-proj/, "the Spec block names the project that differs");
+		assert.match(specBlock, /self/, "the Spec block gives its value");
+		assert.doesNotMatch(specBlock, /same-proj/, "a project naming this Mac's value is not named");
+		assert.doesNotMatch(specBlock, /none-proj/, "a project naming no value is not named");
+		assert.match(landingBlock, /differs-proj/, "the landing block names the same project");
+		assert.match(landingBlock, /squash/, "the landing block gives its value");
+		assert.doesNotMatch(landingBlock, /same-proj/, "the landing block leaves the same-valued project out");
+
+		const asJson = harness.run(["settings", "--json"]);
+
+		assert.equal(asJson.status, 0, asJson.stderr || asJson.stdout);
+		const parsed: unknown = JSON.parse(asJson.stdout);
+		assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+		const byKey = new Map(parsed.map((entry) => [entry["key"], entry]));
+
+		assert.deepEqual(byKey.get("SPEC_REVIEW")?.["projects"], [{ project: "differs-proj", value: "self" }], "the data names the differing project and its Spec value");
+		assert.deepEqual(byKey.get("LANDING")?.["projects"], [{ project: "differs-proj", value: "squash" }], "the data names its landing value too");
+		assert.deepEqual(byKey.get("MAX_RUNS")?.["projects"], [], "a setting no project chooses names no projects");
+	});
+});
+
+void test("factory settings SPEC_REVIEW auto is refused naming ask and self, and the setting's shown text says a change counts at once", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=ask\n");
+		refused(harness, ["settings", "SPEC_REVIEW", "auto"], /ask, self/, "auto is not a value SPEC_REVIEW takes");
+
+		const shown = harness.run(["settings", "SPEC_REVIEW"]);
+
+		assert.equal(shown.status, 0, shown.stderr || shown.stdout);
+		const block = blockFor(shown.stdout, "SPEC_REVIEW");
+
+		assert.match(block, /counts at once/, "the shown text says a change counts at once");
+		assert.match(block, /Takes effect: at once/, "the block says when a change takes effect");
+		assert.doesNotMatch(block, /\bauto\b/, "nothing in the block mentions the value that went");
 	});
 });
 

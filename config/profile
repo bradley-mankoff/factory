@@ -100,8 +100,8 @@ PHONE=none
 # How finished work lands. How a Run lands its work: pull-request opens a pull request into the base
 # branch and merges it, and squash squashes the Run's commits onto the Project Manager's branch
 # locally, runs the check again, and pushes that branch. A project chooses for itself with
-# FACTORY_LANDING in its .archon/.env, and that value wins over this Mac's. It takes pull-request,
-# squash.
+# FACTORY_LANDING in its .archon/.env, and that value wins over this Mac's; a landing reads it from
+# the project's file when it starts, so a change counts at once. It takes pull-request, squash.
 LANDING=pull-request
 
 # --- Runs and checks ---
@@ -149,10 +149,10 @@ GM_PEER=
 # --- Landing and review ---
 
 # Whether a Spec waits for review. Whether a Spec waits for the person's review before the planner
-# splits it into Beads: ask puts every Spec to the person, auto lets the planner write the Spec and
-# go straight on, and self approves a Spec in its own pane, asking only when it wants the person's
-# judgment. A project chooses for itself with SPEC_REVIEW in its .archon/.env, and that value wins
-# over this Mac's. It takes ask, auto, self.
+# splits it into Beads: ask puts every Spec to the person, and self approves a Spec in its own pane,
+# asking only when it wants the person's judgment. A project chooses for itself with SPEC_REVIEW in
+# its .archon/.env, and that value wins over this Mac's. A change counts at once, because who
+# approves is read from the project's file each time it is asked. It takes ask, self.
 SPEC_REVIEW=ask
 
 # Branches no landing may move. The branches no landing may move, per repo: entries of

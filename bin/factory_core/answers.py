@@ -2,7 +2,6 @@
 
     factory answer [--yes|--no] <bead id> "<the person's words>"     an Ask on a Bead
     factory answer <run id> approve | reject "<the person's words>"  a Human gate
-    factory answer --gm [--reason "<why>"] <bead id> "<words>"       the GM, on a standing grant
     factory answer --ask <ask id> ...                                any of these, for that question alone
 
 An answer goes into state first: the dated comment on the Bead, then the label, so an answer
@@ -50,10 +49,6 @@ and a second try finds no gate. The command then says the record is missing and 
 What was done goes to standard output, and what went wrong to standard error, also when the answer
 was recorded and the command exits 0. So a screen tells a warning from a plain success by whether
 standard error is empty.
-
-The GM's form stands only on a grant the person has written in ~/.local/state/factory/gm/grants. It
-records the answer as the GM's, and adds the decision with its reason and its undo to `decided`
-beside the grants.
 """
 from functools import partial
 import json
@@ -63,8 +58,8 @@ import sys
 
 from factory_core import managers
 from factory_core.asks import (
-    APPROVE, GM_GRANTS_BY_KIND, LANDING, REJECT, answer_comment, ask_and_its_answer, gate_ask_id, gm_grants,
-    is_human_gate, on_the_standing_grant, one_at_a_time, open_question, record_answer, record_gm_decision,
+    APPROVE, LANDING, REJECT, answer_comment, ask_and_its_answer, gate_ask_id,
+    is_human_gate, one_at_a_time, open_question, record_answer,
 )
 from factory_core.epics import epic_of_bead
 from factory_core.place import BIN, adopt_person_path
@@ -72,7 +67,7 @@ from factory_core.projects import main_checkout, project_name
 from factory_core.reads import _deadline_seconds_from_env, archon_json, bd_json, run_bd
 from factory_core.runs import run_details
 
-USAGE = "usage: factory answer [--ask <ask id>] [--yes|--no] [--gm [--reason <why>]] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers | factory answer [--ask <ask id>] <run id> approve|reject <words>"
+USAGE = "usage: factory answer [--ask <ask id>] [--yes|--no] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers | factory answer [--ask <ask id>] <run id> approve|reject <words>"
 
 # What an answer given with --ask is refused with when its question is not the one waiting.
 QUESTION_GONE = "factory: the question has changed or is no longer open, so nothing was recorded"
@@ -260,7 +255,7 @@ def _answer_by_number(ask, ask_id, by_number):
     return partial(_tell_answered, ask, said, fields.get("asking_pane") or "", repo)
 
 
-def _answer_waiting_gate(ask, ask_id, decision, words, gm):
+def _answer_waiting_gate(ask, ask_id, decision, words):
     """Answers the gate this Run waits at and hands back the telling, or None when Archon knows no such Run."""
     waiting = archon_json(os.getcwd(), "workflow", "attention", ask, "--json")
     if not isinstance(waiting, dict) or not waiting.get("ok"):
@@ -274,54 +269,36 @@ def _answer_waiting_gate(ask, ask_id, decision, words, gm):
         sys.exit(f"factory: gate {ask} no longer waits in {project_name(os.getcwd())}'s Archon queue, so nothing was answered")
     if not is_human_gate(item):
         sys.exit(f"factory: Run {ask} waits on something other than a Human gate, so nothing was answered")
-    if gm:
-        sys.exit(f"factory: the GM answers no Human gate under a grant, so nothing was recorded for {ask}")
     return _answer_gate(ask, decision, words)
 
 
-def _answer_in_words(ask, ask_id, words, mark, gm, why):
+def _answer_in_words(ask, ask_id, words, mark):
     """Records the answer to a Bead's question; hands back the telling."""
     if not mark and words.strip(" .!").lower() in ("yes", "no"):
         mark = words.strip(" .!").lower()
     repo = os.getcwd()
     fields = _open_ask_fields(ask, ask_id)
-    grant = None
-    if gm:
-        kind = fields.get("kind")
-        grant = GM_GRANTS_BY_KIND.get(kind)
-        if grant not in gm_grants():
-            sys.exit(f"factory: the GM has no standing grant for {grant or f'a question of the kind {kind}'}, so nothing was recorded for {ask}")
-    record_answer(ask, words, grant, mark)
+    record_answer(ask, words, mark)
     said = f'{mark}: {words}' if mark and words.strip(" .!").lower() != mark else words
-    label = fields.get("asking_pane") or ""
-    if grant:
-        record_gm_decision(ask, fields.get("kind"), words, grant, why)
-        notice = f"The GM answered Ask {ask} in {project_name(repo)} {on_the_standing_grant(grant)}: {said}"
-        done = f"recorded the GM's answer on {ask} {on_the_standing_grant(grant)}"
-        return partial(_tell, ask, notice, done, label, repo)
-    return partial(_tell_answered, ask, said, label, repo)
+    return partial(_tell_answered, ask, said, fields.get("asking_pane") or "", repo)
 
 
 def answer(argv):
     """`factory answer`: see the top of this module."""
-    mark, gm, why, ask_id = "", False, None, None
-    while argv and argv[0] in ("--yes", "--no", "--gm", "--reason", "--ask"):
+    mark, ask_id = "", None
+    while argv and argv[0].startswith("--"):
         flag, argv = argv[0], argv[1:]
         if flag in ("--yes", "--no"):
             mark = flag[2:]
-        elif flag == "--gm":
-            gm = True
         elif flag == "--ask":
             if not argv or not argv[0]:
                 sys.exit(f"factory: --ask needs the question's id after it\n{USAGE}")
             ask_id, argv = argv[0], argv[1:]
-        elif argv:
-            gm, why, argv = True, argv[0].strip() or None, argv[1:]
         else:
-            sys.exit(f"factory: --reason needs the why after it\n{USAGE}")
+            sys.exit(f"factory: '{flag}' is not a form of factory answer\n{USAGE}")
     if argv[1:2] == ["--answers"]:
-        if mark or gm:
-            sys.exit(f"factory: --answers takes no --yes, --no or --gm, because each answer carries its own yes or words\n{USAGE}")
+        if mark:
+            sys.exit(f"factory: --answers takes no --yes or --no, because each answer carries its own yes or words\n{USAGE}")
         if len(argv) != 2:
             sys.exit(f"factory: answer --answers needs a Bead id and the answers on standard input\n{USAGE}")
         by_number = _answers_from_stdin()
@@ -339,7 +316,7 @@ def answer(argv):
     if at_a_gate:
         adopt_person_path()
     with one_at_a_time(ask):
-        tell = _answer_waiting_gate(ask, ask_id, argv[1], " ".join(argv[2:]).strip(), gm) if at_a_gate else None
+        tell = _answer_waiting_gate(ask, ask_id, argv[1], " ".join(argv[2:]).strip()) if at_a_gate else None
         # Where Archon knows no Run by this id it is a Bead, whose answer may begin with either word.
-        tell = tell or _answer_in_words(ask, ask_id, words, mark, gm, why)
+        tell = tell or _answer_in_words(ask, ask_id, words, mark)
     tell()

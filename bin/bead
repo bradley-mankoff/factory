@@ -16,21 +16,48 @@ message that is only an id still works. A Mac that starts its Runs through a hel
 its own does the same there.
 
 An Epic names its pages in its `pages` metadata field: a comma-separated list of paths, or `none`. A
-path that starts with ~/ is a page all projects share; any other is read from the current folder,
-which for a Run is the root of its worktree. Every Workflow puts this output into the prompts of its
-building and reviewing agents, so none of them has to look for a page. The part of the Epic's Spec
-headed `## Shared design`, up to the next `## ` heading, follows the pages: it names the ways the
-Epic's Beads share. When the message names the Epic itself, `bd show` has printed that part already.
-A page or an Epic that cannot be read stops the Run here, before an agent starts without the rules it
-must follow.
+path that starts with ~/ is a page all projects share, read from the filesystem as it stands. Any
+other is read from the current folder, which for a Run is the root of its worktree; when that copy
+lacks the page, as in a Run that adopted older work, it is read from the Epic's branch at the head
+this repo already knows, local or on origin, with nothing fetched and nothing written into the
+worktree. The current folder's copy comes first. Every Workflow puts this output into the prompts of
+its building and reviewing agents, so none of them has to look for a page. The part of the Epic's
+Spec headed `## Shared design`, up to the next `## ` heading, follows the pages: it names the ways
+the Epic's Beads share. When the message names the Epic itself, `bd show` has printed that part
+already. A page that stands in neither place, a shared page that cannot be read, or an Epic that
+cannot be read stops the Run here, before an agent starts without the rules it must follow, and the
+error names the page or the Epic that could not be read.
 """
 import os
 import re
 import subprocess
 import sys
 
-from factory_core.epics import ancestor_records, why_not_on
-from factory_core.reads import run_bounded
+from factory_core.epics import ancestor_records, epic_branch_of, why_not_on
+from factory_core.reads import branch_head, git_at, run_bounded
+
+
+def page_text(page, epic):
+    """One named page's text: this folder first, then its Epic's branch for a project page, or the Run stops, and the error names the page."""
+    try:
+        with open(os.path.expanduser(page), encoding="utf-8") as handle:
+            return handle.read()
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError, UnicodeDecodeError):
+        pass
+    if page.startswith("~/"):
+        sys.exit(f"bead: convention page {page} could not be read from the filesystem, so the Run stops here before an agent starts without it")
+    branch = epic_branch_of(epic)
+    head = branch_head(os.getcwd(), branch) if branch else ""
+    if head:
+        try:
+            status, text = git_at(os.getcwd(), "cat-file", "blob", f"{head}:{page}", timeout=60)
+        except UnicodeDecodeError:
+            status, text = None, ""
+        if status == 0:
+            return text
+    looked = f"this folder or {branch}, its Epic's branch" if branch else "this folder, and its Epic names no branch"
+    sys.exit(f"bead: convention page {page} could not be read from {looked}, so the Run stops here before an agent starts without it")
+
 
 option = sys.argv[1] if sys.argv[1:2] in (["--id"], ["--build"]) else ""
 message = "".join(sys.argv[2:3] if option else sys.argv[1:2])
@@ -62,8 +89,7 @@ pages = [page for page in named if page not in ("", "none")]
 if pages:
     print("\nThe Bead decides what to build, the page decides how, and only the Spec may allow a departure.")
 for page in pages:
-    with open(os.path.expanduser(page), encoding="utf-8") as handle:
-        print(f"\nConvention page {page}:\n\n{handle.read().strip()}")
+    print(f"\nConvention page {page}:\n\n{page_text(page, epic).strip()}")
 design = re.search(r"^## Shared design[ \t]*\n.*?(?=^## |\Z)", epic.get("description") or "", re.MULTILINE | re.DOTALL)
 if design and epic["id"] != bead:
     print(f"\nEvery Bead of this Epic follows the shared design in its Spec:\n\n{design[0].strip()}")
