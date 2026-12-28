@@ -8,7 +8,8 @@
  * links install leaves in the Factory's pi folder. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { installedMac, makeMac, squashProfile, treeContents } from "./fixtures/install-mac.ts";
@@ -185,3 +186,65 @@ for (const { kind, bare, had } of macsBefore) {
 		}
 	});
 }
+
+/** The set of packages the Runs' pi folder leads to. */
+const setInUse = (mac: Mac): string => dirname(realpathSync(join(dirname(extensionsFolder(mac)), "npm")));
+
+void test("an install beside a Run leaves the set of packages its steps loaded as it was, and puts what it brings into another", () => {
+	const mac = installedMac({ profile: squashProfile });
+	// One Run going, as the criterion names: the stand-in Archon answers with it.
+	mac.env.ARCHON_STUB_RUNS_JSON = JSON.stringify({ runs: [{ id: "run-1", status: "running" }] });
+	const before = setInUse(mac);
+	const held = treeContents(before);
+	writeFileSync(mac.profile, `${squashProfile}ADDONS='npm:pi-one-more runs'\n`);
+
+	const result = mac.install();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(treeContents(before), held);
+	assert.ok(existsSync(join(setInUse(mac), "npm", "node_modules", "pi-one-more")), "the next step finds the new package");
+	assert.match(readFileSync(join(dirname(extensionsFolder(mac)), "settings.json"), "utf8"), /npm:pi-one-more/, "and is told to load it");
+});
+
+void test("while installs put the Factory's extension links in the Runs' pi folder in place, none is ever missing", async () => {
+	const mac = installedMac({ profile: squashProfile });
+	const names = ["record", "flow-check-heartbeat", "end-leftovers", "tool-less-ember"];
+	const links = names.map((name) => join(extensionsFolder(mac), `${name}.ts`));
+	const stop = join(mac.home, "stop");
+
+	const looks = spawn("python3", ["-c", `
+import os, sys
+stop, *links = sys.argv[1:]
+missing = looks = 0
+while not os.path.exists(stop):
+    for _look in range(1000):
+        looks += 1
+        missing += not all(map(os.path.lexists, links))
+print(looks > 1000, missing)
+`, stop, ...links], { stdio: ["ignore", "pipe", "inherit"] });
+
+	let said = "";
+	looks.stdout.on("data", (chunk) => {said += String(chunk);});
+	const ended = new Promise((resolve) => {looks.on("close", resolve);});
+
+	for (let install = 0; install < 8; install += 1) {
+		// Every other time one leads elsewhere, as when a release has moved the file.
+		if (install % 2 === 1) {
+			symlinkSync(join(mac.home, "elsewhere.ts"), `${links[0]}.moved`);
+			renameSync(`${links[0]}.moved`, links[0]);
+		}
+
+		const done = mac.step(`link_factory_extensions "$pi_dir" ${names.join(" ")}`);
+		assert.equal(done.status, 0, done.stderr);
+		assert.match(readlinkSync(links[0]), /project-manager\/record\.ts$/);
+	}
+
+	writeFileSync(stop, "");
+	await ended;
+	assert.equal(said, "True 0\n");
+});
+
+void test("the Factory's own extension that a release dropped loses its link", () => {
+	const mac = installedMac({ profile: squashProfile });
+	assert.equal(mac.step('link_factory_extensions "$pi_dir" record').status, 0);
+	assert.deepEqual(["record", "end-leftovers"].map((name) => existsSync(join(extensionsFolder(mac), `${name}.ts`))), [true, false]);
+});

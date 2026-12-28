@@ -7,6 +7,9 @@ is approved or rejected. Every call is written to $STAND_INS/archon.log. It fail
 $STAND_INS/archon-broken stands; where that file names a project, only that project's queue fails.
 $STAND_INS/archon-slow holds the seconds an answer about a queue takes to arrive once it is read.
 $STAND_INS/archon-runs-slow holds the seconds the first `workflow runs` answer takes, which spends it.
+While $STAND_INS/starts-after-a-question stands, the first answer about Runs is followed by the start of
+every pending one. While $STAND_INS/resumes-after-a-question stands, the answer about paused Runs
+is followed by every paused one going on to running.
 """
 import fcntl
 import json
@@ -24,6 +27,12 @@ def text_of(name):
             return handle.read()
     except OSError:
         return None
+
+
+def save(runs):
+    with open(f"{store}.new", "w", encoding="utf8") as handle:
+        json.dump(runs, handle)
+    os.replace(f"{store}.new", store)
 
 
 def gate(run):
@@ -48,9 +57,12 @@ if args[:2] == ["workflow", "attention"]:
     # After the read, so that two commands started together both see the gate waiting.
     time.sleep(float(text_of("archon-slow") or 0))
 if args[:2] == ["workflow", "runs"]:
-    if "--status" in args:
-        runs = [run for run in runs if run["status"] == args[args.index("--status") + 1]]
-    print(json.dumps({"runs": runs[: int(args[args.index("--limit") + 1])]}))
+    listed = [run for run in runs if "--status" not in args or run["status"] == args[args.index("--status") + 1]]
+    print(json.dumps({"runs": listed[: int(args[args.index("--limit") + 1])]}))
+    if text_of("starts-after-a-question") is not None:
+        save([{**run, "status": "running"} if run["status"] == "pending" else run for run in runs])
+    if text_of("resumes-after-a-question") is not None and "--status" in args and args[args.index("--status") + 1] == "paused":
+        save([{**run, "status": "running"} if run["status"] == "paused" else run for run in runs])
 elif args[:2] == ["workflow", "get"]:
     print(json.dumps(next((run for run in runs if run["id"].startswith(args[2])), {"ok": False, "error": "no such run"})))
 elif args[:2] == ["workflow", "attention"]:
@@ -65,9 +77,7 @@ elif args[:2] in (["workflow", "approve"], ["workflow", "reject"]):
         if run["id"] == args[2]:
             run.pop("question", None)
             run["status"] = "running"
-    with open(f"{store}.new", "w", encoding="utf8") as handle:
-        json.dump(runs, handle)
-    os.replace(f"{store}.new", store)
+    save(runs)
     print("ok")
 else:
     sys.exit(f"stand-in archon: no answer for {' '.join(args)}")

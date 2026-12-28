@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
 import type { Home } from "./fixtures/factory-home.ts";
-import { installedMac, logOf, makeMac, pinnedValue, projectRepo, squashProfile, unpackedCopy } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, pinnedValue, projectRepo, squashProfile, treeContents, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { once } from "./fixtures/once.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -199,6 +199,95 @@ void test("a whole install deletes an old version, asking the Archon it set up i
 	outOfUseFor(old, 31);
 	installFrom(mac, versions["1.1"].tree);
 	assert.deepEqual(versionsOn(mac.home), before);
+});
+
+/** What a Run started now would get: the version's folder, the Workflows, and the set of packages and the list of them. */
+const forNewRuns = (home: string) => {
+	const pi = join(factoryOf(home), "pi-agent");
+
+	return {
+		version: inUse(home),
+		workflows: treeContents(join(factoryOf(home), "archon", "workflows", "factory")),
+		packages: realpathSync(join(pi, "npm")),
+		held: treeContents(dirname(realpathSync(join(pi, "npm")))),
+		listed: readFileSync(join(pi, "settings.json"), "utf8"),
+	};
+};
+
+void test("an install that fails leaves the earlier version, its Workflows and its set of packages in use", () => {
+	const mac = installedMac({ profile: squashProfile.replaceAll("factory-local/.archon", ".local/share/factory/archon") });
+	const before = forNewRuns(mac.home);
+	const tree = release("1.2");
+	writeFileSync(mac.profile, `${readFileSync(mac.profile, "utf8")}ADDONS='npm:pi-one-more runs\nnpm:gone-from-npm runs'\n`);
+
+	const failed = spawnSync(join(tree, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env: mac.env });
+	assert.notEqual(failed.status, 0);
+	assert.match(failed.stderr, /404 gone-from-npm/);
+	assert.deepEqual(forNewRuns(mac.home), before);
+});
+
+void test("an install that fails after the new version went in puts the earlier version, its Workflows, its set, its settings and its release tree back", () => {
+	const mac = makeMac({ profile: squashProfile.replaceAll("factory-local/.archon", ".local/share/factory/archon") });
+	projectRepo(mac);
+	installFrom(mac, release("1.1"));
+
+	const pi = join(factoryOf(mac.home), "pi-agent");
+
+	const before = {
+		version: inUse(mac.home),
+		set: dirname(realpathSync(join(pi, "npm"))),
+		settings: readFileSync(join(pi, "settings.json"), "utf8"),
+		workflows: treeContents(join(factoryOf(mac.home), "archon", "workflows", "factory")),
+		record: readFileSync(join(factoryOf(mac.home), "version.json"), "utf8"),
+	};
+
+	// The next release brings a package and a settings key of its own, and a listed project that
+	// setup_project refuses: that failure comes after the switch, in the per-project setup loop.
+	const tree = release("1.2");
+	const shipped = join(tree, "pi-agent", "settings.json");
+	writeFileSync(shipped, `${JSON.stringify({ ...JSON.parse(readFileSync(shipped, "utf8")), fromNewRelease: true })}\n`);
+	writeFileSync(mac.profile, `${readFileSync(mac.profile, "utf8")}ADDONS='npm:pi-one-more runs'\n`);
+	const broken = join(mac.home, "broken");
+	mkdirSync(broken);
+	writeFileSync(join(mac.home, ".config", "factory", "projects"), `${readFileSync(join(mac.home, ".config", "factory", "projects"), "utf8")}${broken}\n`);
+
+	const failed = spawnSync(join(tree, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env: { ...mac.env, FACTORY_VERSION: "1.2", FACTORY_SOURCE: "a test" } });
+	assert.notEqual(failed.status, 0, "the install fails");
+	assert.match(failed.stderr, /needs git and Beads/, "at the project setup after the switch");
+
+	assert.equal(inUse(mac.home), before.version, "the earlier version is in use again");
+	assert.equal(execFileSync(join(factoryOf(mac.home), "bin", "bead"), { encoding: "utf8" }), "1.1\n", "and answers as it did");
+	assert.equal(dirname(realpathSync(join(pi, "npm"))), before.set, "the earlier set is in use again");
+	assert.equal(existsSync(join(before.set, "npm", "node_modules", "pi-one-more")), false, "the new package is not in it");
+	assert.equal(readFileSync(join(pi, "settings.json"), "utf8"), before.settings, "the Runs' settings are as they were");
+	assert.deepEqual(treeContents(join(factoryOf(mac.home), "archon", "workflows", "factory")), before.workflows, "the core Workflows are the earlier version's");
+	assert.equal(readFileSync(join(factoryOf(mac.home), "version.json"), "utf8"), before.record, "and the version record never claimed the new release");
+	assert.match(readFileSync(join(factoryOf(mac.home), "release", "bin", "bead"), "utf8"), /echo 1\.1/, "the release tree is the earlier one again, so an apply retries from it");
+});
+
+void test("an install that fails between moving the version link and putting the new set in place puts the earlier version back", () => {
+	const mac = makeMac({ profile: squashProfile.replaceAll("factory-local/.archon", ".local/share/factory/archon") });
+	projectRepo(mac);
+	installFrom(mac, release("1.1"));
+
+	const before = inUse(mac.home);
+	const record = readFileSync(join(factoryOf(mac.home), "version.json"), "utf8");
+
+	// The next release's installer fails at putting its set of the Runs' packages in place,
+	// after its version link has already moved.
+	const tree = release("1.2");
+	const packs = join(tree, "bin", "factory_core", "run_packages.py");
+	const code = readFileSync(packs, "utf8");
+	assert.ok(code.includes("_use_next(with_settings=True)"), "the release's set step is found to fail");
+	writeFileSync(packs, code.replace("_use_next(with_settings=True)", 'sys.exit("no space left on device")'));
+
+	const failed = spawnSync(join(tree, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env: { ...mac.env, FACTORY_VERSION: "1.2", FACTORY_SOURCE: "a test" } });
+	assert.notEqual(failed.status, 0, "the install fails");
+	assert.match(failed.stderr, /no space left on device/, "at putting the new set in place");
+
+	assert.equal(inUse(mac.home), before, "the earlier version is in use again");
+	assert.equal(execFileSync(join(factoryOf(mac.home), "bin", "bead"), { encoding: "utf8" }), "1.1\n", "and answers as it did");
+	assert.equal(readFileSync(join(factoryOf(mac.home), "version.json"), "utf8"), record, "and the record never claimed the new release");
 });
 
 /** Puts a release's files in place on a Mac without the rest of an install. */

@@ -24,7 +24,7 @@ You run in his projects folder, never inside a project, so no one project's rule
 - **His roadmap** is each project's root Bead: priority, due date, tags, and whether it is active, paused or retired. Change it on his word and show what it was and what it is. The root Bead is all you may change in a project.
 - **Setting projects going** is a script's work: when a project runs out of work its place goes to the next one. When he wants work started, run `factory wake`, or `factory wake <project>` for one he names, and say which went. "Pause the Factory" is `factory pause`, and `factory resume` ends it and hands out the free places.
 - **This Mac's settings**, the floor included, change on his word with `factory settings` or `factory floor`. Tell him the old and new value.
-- **Keeping it current**: `factory update` brings the newest release, and waits its turn when builds are going. `factory upkeep` says how that went.
+- **Keeping it current**: `factory update` brings the newest release while builds go on. The few that must wait until none is going or paused say so, and `factory upkeep` says how it went.
 - **Tidying**: `factory spaces --close` closes what nobody uses and prints how to bring each Manager back. Offer it when it would close something.
 - **The other Mac**: `factory gm-send "<line>" [files]` leaves a line for its GM, when he asks.
 - **Two or more Project Managers and one question**: the `gm-council` skill.

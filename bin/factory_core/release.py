@@ -1,10 +1,8 @@
-"""Which version of the Factory this Mac runs, and bringing it to the newest one.
+"""Which version of the Factory this Mac runs, which one is the newest, and refreshing extensions.
 
-`factory update` reads the version and the source install left, fetches the newest release from
-that source and installs it, replacing the Factory's own release folder whole. It never touches
-what is the person's own: the Profile, the Chains file, his Workflow groups or his projects. When
-Runs are going it does not refuse: it takes its turn as upkeep (factory_core/upkeep.py). On a Mac
-installed from a clone it says so and changes nothing.
+An update reads the version and the source install left and gets the newest release from that source.
+It goes in as upkeep (factory_core/upkeep.py), which runs the release's own installer. A Mac installed
+from a clone has no newer release.
 
 `factory update --extensions` refreshes the pi extensions Managers and Runs load, and the models
 both know, at once however many Runs are going (factory_core/run_packages.py). Pinned versions move
@@ -20,9 +18,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
-from factory_core.place import FACTORY_ROOT, LASTING_FOLDER, SETUP_MODELS_COMMAND, UPDATE_USAGE, USAGE
-from factory_core import managers, run_packages, settings, upkeep
+from factory_core.place import FACTORY_ROOT, LASTING_FOLDER, SETUP_MODELS_COMMAND, USAGE
+from factory_core import managers, run_packages, settings
 
 
 def read_version_record():
@@ -172,7 +171,10 @@ def github_newest(slug):
             [gh, "release", "view", "--repo", slug, "--json", "tagName", "--jq", ".tagName"],
             capture_output=True,
             text=True,
+            timeout=60,
         )
+    except subprocess.TimeoutExpired:
+        sys.exit(f"factory: could not read the newest release of {slug} within 60 seconds, so nothing was installed")
     except OSError as failure:
         sys.exit(f"factory: could not read the newest release of {slug}: {failure}")
     tag = result.stdout.strip()
@@ -191,7 +193,11 @@ def fetch_github_tree(slug, tag):
     download_folder = tempfile.mkdtemp(prefix="factory-release-")
     archive = os.path.join(download_folder, "release.tar.gz")
     url = f"https://github.com/{slug}/archive/refs/tags/{tag}.tar.gz"
-    fetched = subprocess.run(["curl", "-fsSL", "-o", archive, url])
+    try:
+        fetched = subprocess.run(["curl", "-fsSL", "-o", archive, url], timeout=600)
+    except subprocess.TimeoutExpired:
+        shutil.rmtree(download_folder, ignore_errors=True)
+        sys.exit(f"factory: could not fetch {tag} from {slug} within 600 seconds, so nothing was installed")
     if fetched.returncode != 0:
         shutil.rmtree(download_folder, ignore_errors=True)
         sys.exit(f"factory: could not fetch {tag} from {slug}, so nothing was installed")
@@ -205,22 +211,51 @@ def fetch_github_tree(slug, tag):
     return tree, unpacked_folder
 
 
-def install_tree(tree, release_version, release_source):
-    """Installs the release tree in place of the current one, or ends naming what failed.
+class Release(NamedTuple):
+    """A release newer than the one this Mac runs. `place` is its tree or archive in a local source,
+    and its repo on GitHub."""
 
-    The release's own scripts/install.sh does the work, so an update reaches every
-    place an install does: the release folder whole, the helpers, the prompts, the
-    skills and the core Workflows, while what is the person's own stays as it is the
-    way install leaves it: the Profile, the Chains file, the person's Workflow groups
-    and their projects.
-    """
-    script = os.path.join(tree, "scripts", "install.sh")
-    if not os.path.isfile(script):
+    version: str
+    source: str
+    before: str
+    place: str
+    is_local: bool
+
+
+def newest():
+    """The release an update would install and "", or None and the line that says why there is none."""
+    current, source = read_version_record()
+    if source == "clone" or current.startswith("clone at commit"):
+        return None, (
+            f"factory: this Mac installs from a clone ({current}), so factory update changes nothing. "
+            "Install from a release to update the way a customer does."
+        )
+    channel, tagged = split_release_source(source)
+    is_local = os.path.isdir(channel)
+    if is_local:
+        version, place = local_newest(channel)
+        new_source = source
+    else:
+        place = github_slug(channel)
+        version = github_newest(place)
+        new_source = f"{channel}/releases/tag/{version}" if tagged else source
+    if normalize_version(version) == normalize_version(current):
+        return None, f"factory: already at the newest release {current}, so factory update changes nothing."
+    return Release(version, new_source, current, place, is_local), ""
+
+
+def fetched(release):
+    """The release's tree, and the folder it was unpacked in for the caller to remove, or "" where the
+    tree is the source's own and only read from."""
+    if release.is_local and os.path.isdir(release.place):
+        tree, unpacked_folder = release.place, ""
+    elif release.is_local:
+        tree, unpacked_folder = unpack_archive(release.place)
+    else:
+        tree, unpacked_folder = fetch_github_tree(release.place, release.version)
+    if not os.path.isfile(os.path.join(tree, "scripts", "install.sh")):
         sys.exit(f"factory: the newest release at {tree} holds no install, so nothing was installed")
-    env = dict(os.environ, FACTORY_VERSION=release_version, FACTORY_SOURCE=release_source)
-    done = subprocess.run(["sh", script], cwd=os.path.expanduser("~"), env=env)
-    if done.returncode != 0:
-        sys.exit(f"factory: installing {release_version} failed, so this Mac still runs its earlier release")
+    return tree, unpacked_folder
 
 
 def factory_pi():
@@ -288,15 +323,15 @@ def chains_file():
     return os.path.expanduser(settings.get_value("CHAINS"))
 
 
-def report_missing_model_roles():
-    """Names each Factory role with no model in this Mac's Chains file, as the update's last output.
+def missing_model_roles():
+    """The line that names each Factory role with no model in this Mac's Chains file, the last an
+    update says, or "" with every role set.
 
     bin/missing-model-roles is the one check of which roles are missing, read against the
     Chains file the Profile names. It is run by its lasting path, which leads to the new
     release once an update has installed it, because only that one knows a role the new
-    release added. With every role set it prints nothing. A missing role, and a check that
-    cannot run or cannot answer, never fail the update: the check says so in one line
-    instead (fac-as77.139.5).
+    release added. A missing role, and a check that cannot run or cannot answer, never fail
+    the update: the line says so instead (fac-as77.139.5).
     """
     chains = chains_file()
     helper = os.path.join(LASTING_FOLDER, "bin", "missing-model-roles")
@@ -307,15 +342,13 @@ def report_missing_model_roles():
     if done is not None:
         missing = done.stdout.split()
         if done.returncode == 0 and not missing:
-            return
+            return ""
         if done.returncode == 1 and missing:
-            print(
+            return (
                 f"factory: these Factory roles have no model in {chains}: {', '.join(missing)}. "
-                f"Run {SETUP_MODELS_COMMAND} in a terminal, press Enter at a role to keep the models it already has.",
-                flush=True,
+                f"Run {SETUP_MODELS_COMMAND} in a terminal, press Enter at a role to keep the models it already has."
             )
-            return
-    print("factory: the missing model roles could not be checked, so this update does not say whether every role has a model.", flush=True)
+    return "factory: the missing model roles could not be checked, so this update does not say whether every role has a model."
 
 
 def update_extensions():
@@ -345,64 +378,6 @@ def update_extensions():
     done = subprocess.run([refresh_models])
     if done.returncode != 0:
         sys.exit(done.returncode if done.returncode > 0 else 1)
-    report_missing_model_roles()
-
-
-def update(argv):
-    """Brings this Mac to the newest release, or refreshes its extensions with `--extensions`.
-
-    A release takes its turn when Runs are going, rather than refusing: `--now` is how the turn
-    itself calls this. See the top of this module and factory_core/upkeep.py.
-    """
-    now = "--now" in argv
-    rest = [word for word in argv if word != "--now"]
-    # With --now too: a turn begun by an earlier version asks for a refresh so, once this one is in.
-    if rest == ["--extensions"]:
-        update_extensions()
-        return
-    if rest:
-        sys.exit(f"factory: update takes no arguments, or --extensions alone\n{UPDATE_USAGE}")
-    current, source = read_version_record()
-    if source == "clone" or current.startswith("clone at commit"):
-        print(
-            f"factory: this Mac installs from a clone ({current}), so factory update changes nothing. "
-            "Install from a release to update the way a customer does."
-        )
-        return
-    channel, tagged = split_release_source(source)
-    is_local = os.path.isdir(channel)
-    if is_local:
-        newest, found = local_newest(channel)
-        new_source = source
-    else:
-        slug = github_slug(channel)
-        newest = github_newest(slug)
-        new_source = f"{channel}/releases/tag/{newest}" if tagged else source
-    if normalize_version(newest) == normalize_version(current):
-        print(f"factory: already at the newest release {current}, so factory update changes nothing.")
-        return
-    if not now:
-        quiet = upkeep.quiet_for("update")
-        if quiet is None:
-            sys.exit("factory: Archon could not be read, so no Run could be ruled out and factory update changes nothing")
-        if not quiet:
-            upkeep.ask_for("update")
-            print(f"factory: Runs are going, so release {newest} takes its turn when they have ended; new Runs wait meanwhile. See: factory upkeep")
-            return
-    unpacked_folder = None
-    if is_local:
-        if os.path.isdir(found):
-            tree = found
-        else:
-            tree, unpacked_folder = unpack_archive(found)
-    else:
-        tree, unpacked_folder = fetch_github_tree(slug, newest)
-    try:
-        install_tree(tree, newest, new_source)
-    finally:
-        # An unpacked tree is this update's scratch, installed or refused: the local
-        # source's own tree (never unpacked here) is the person's and stays.
-        if unpacked_folder:
-            shutil.rmtree(unpacked_folder, ignore_errors=True)
-    print(f"factory: updated from {current} to {newest} from {new_source}. Managers whose files changed restart themselves once they are quiet.", flush=True)
-    report_missing_model_roles()
+    missing = missing_model_roles()
+    if missing:
+        print(missing, flush=True)

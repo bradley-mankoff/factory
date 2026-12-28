@@ -34,6 +34,24 @@ void test("each Run going is named with its project, step, Bead and the Manager 
 	]);
 });
 
+void test("a Run that Archon starts between two questions is still in the answer, once", () => {
+	const mac = factoryHome();
+	mac.project("app");
+	mac.runs([{ id: "r1", status: "pending", codebase_name: "person/app" }, { id: "r2", status: "running", codebase_name: "person/app" }]);
+	mac.stand("starts-after-a-question", "");
+	const { runs } = listed(mac);
+	assert.deepEqual(runs.map((run) => `${run.id} ${run.status}`).sort(), ["r1 running", "r2 running"]);
+});
+
+void test("a paused Run that goes on after the paused question is still in the answer, once, as running", () => {
+	const mac = factoryHome();
+	mac.project("app");
+	mac.runs([{ id: "r1", status: "paused", codebase_name: "person/app" }]);
+	mac.stand("resumes-after-a-question", "");
+	const { runs } = listed(mac);
+	assert.deepEqual(runs.map((run) => `${run.id} ${run.status}`), ["r1 running"]);
+});
+
 /** A build Run as Archon lists it while on the work step inside its loop. */
 const onWorkInLoop = (id: string, bead: string, root: string, nodes: Array<ReturnType<typeof loopStep>>) => ({
 	id, status: "running", workflow_name: "factory-build", user_message: `em-app-app-1 · ${bead}`, codebase_name: "person/app", active_nodes: ["rounds", "rounds.work"], nodes,

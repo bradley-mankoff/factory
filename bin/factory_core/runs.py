@@ -5,9 +5,13 @@ watchdog, `factory update` and the installer all ask here, and so does any progr
 another language, through `factory runs --json` (the menu bar app that shows Runs is one).
 Two of them reading Archon for themselves is how two screens came to disagree.
 
-`going()` asks Archon once per status for the whole Mac, never once per project, and names
-each Run's project from the Run itself: in a folder Archon has not registered it lists every
-project's Runs, so the folder asked from decides nothing. A project goes by its name in the
+`going()` asks Archon once per status for the whole Mac, never once per project. It asks in the
+order a Run goes through them -- pending, running, paused, and running once more -- so one that
+moves on between two questions is found under the later one, and is named once, as it was seen
+last. The second running question catches a paused Run that an answer at its gate set going, which
+takes no place in the queue, after the paused one.
+It names each Run's project from the Run itself: in a folder Archon has not registered it lists
+every project's Runs, so the folder asked from decides nothing. A project goes by its name in the
 projects file, which the Run's own folder leads to, because the repo Archon names may be called
 something else. A Run whose project is on no list of this Mac's keeps the name Archon records for it.
 
@@ -26,6 +30,7 @@ down" for "nothing is building".
                           and why none may take one now
     factory runs --json   {"runs": [...], "waiting": [...], "held_back": "<why>" or ""}
 """
+import fcntl
 import functools
 import json
 import os
@@ -43,6 +48,8 @@ from factory_core.reads import archon_json, run_bounded, text_or_none
 # A Run in one of these states has a project in motion. A paused Run waits on a person or on
 # a resume: it holds its project's place, though it uses no processor and holds no slot.
 GOING = ("running", "paused", "pending")
+# The order Archon is asked in, for the reason at the top.
+ASKED = ("pending", "running", "paused", "running")
 # Well above what a Mac can hold going at once, so none is crowded out of the answer.
 GOING_LIMIT = 200
 RECENT_LIMIT = 100
@@ -303,13 +310,13 @@ def _named(rows):
 def going(limits=None, statuses=GOING):
     """Every Run running, paused or about to run on this Mac, or in the `statuses` named alone, or
     None when Archon cannot say."""
-    found = []
-    for status in statuses:
+    found = {}
+    for status in (each for each in ASKED if each in statuses):
         rows = _rows("--verbose", "--status", status, "--limit", str(GOING_LIMIT), limits=limits)
         if rows is None:
             return None
-        found += [row for row in rows if row.get("status") == status]
-    return _named(found)
+        found.update((row["id"], row) for row in rows if row.get("status") == status)
+    return _named(sorted(found.values(), key=lambda row: GOING.index(row["status"])))
 
 
 def recent(limit=RECENT_LIMIT):
@@ -318,8 +325,9 @@ def recent(limit=RECENT_LIMIT):
     return None if rows is None else _named(rows)
 
 
-def waiting():
-    """The starts waiting for a building slot, best first, as bin/run-slots keeps them."""
+def _starts(state):
+    """The starts in the Run queue that are in one state, as bin/run-slots keeps them, without those
+    whose holder has died."""
     folder = os.path.join(FACTORY_ROOT, "run-queue")
     entries = []
     try:
@@ -337,8 +345,29 @@ def waiting():
             pass
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        if entry.get("state") == "waiting":
+        if entry.get("state") == state:
             entries.append(entry)
+    return entries
+
+
+def being_started():
+    """How many starts have their place and are not yet accepted by Archon, which so does not list them.
+
+    Asked under the queue's lock: a start that looked for a hold just before one was written has
+    then written down that it has its place.
+    """
+    try:
+        lock = open(os.path.join(FACTORY_ROOT, "run-queue", "lock"), "a")
+    except OSError:
+        return 0
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return len(_starts("running"))
+
+
+def waiting():
+    """The starts waiting for a building slot, best first."""
+    entries = _starts("waiting")
     entries.sort(key=queue_key)
     by_folder, by_pane = _projects_by_folder(), {}
     projects = [_listed_project(each.get("folder"), by_folder) for each in entries]

@@ -186,6 +186,8 @@ install) exec python3 -E -S - "$PI_CODING_AGENT_DIR" "$2" <<'PYTHON' ;;
 import json, os, sys
 
 folder, source = sys.argv[1:]
+if source == "npm:gone-from-npm":
+    sys.exit("npm error 404 gone-from-npm")
 file = os.path.join(folder, "settings.json")
 settings = json.load(open(file)) if os.path.exists(file) else {}
 # pi records the source in the agent folder's settings.json, so a test reads the list a
@@ -218,7 +220,7 @@ if source.startswith("git:github.com/"):
     # folder settings' npmCommand or plain npm: the --omit=dev on that command line
     # replaces the npm_config_omit the pi process inherited, so only an --omit in npmCommand
     # itself, beside it, skips the optional ones. A download also leaves a line in the folder's
-    # bundled-downloads.log in the folder root, outside the platform
+    # bundled-downloads.log in the git folder, outside the platform
     # package, so a test can tell never-downloaded from downloaded-then-removed.
     if "pi-claude-bridge" in source:
         sdk = os.path.join(package, "node_modules", "@anthropic-ai")
@@ -230,7 +232,7 @@ if source.startswith("git:github.com/"):
             machine = {"x86_64": "x64"}.get(os.uname().machine, os.uname().machine)
             platform = f"claude-agent-sdk-{sys.platform}-{machine}"
             put(os.path.join(sdk, platform, "claude"), "the bundled Claude Code")
-            put(os.path.join(folder, "bundled-downloads.log"), platform)
+            put(os.path.join(folder, "git", "bundled-downloads.log"), platform)
 elif source.startswith("npm:"):
     name = source[4:]
     os.makedirs(os.path.join(folder, "npm", "node_modules", name[:name.index("@", 1)] if "@" in name[1:] else name), exist_ok=True)
@@ -1421,7 +1423,10 @@ export const logOf = (path: string): string => (existsSync(path) ? readFileSync(
  * decide whether to fetch pi, and the stand-in records that probe with an empty folder.
  * The parse stays total over those lines (folder "", command the probe), because
  * trimming the log would eat the leading tab that marks the empty folder and leave a
- * line with no command to read (fac-8rq). */
+ * line with no command to read (fac-8rq).
+ *
+ * An install gets the Runs' packages in a copy that then takes the place of theirs
+ * (factory_core/run_packages.py), so a call for that copy is given as one for the Runs' folder. */
 export const piCalls = (log: string): Array<{ folder: string; command: string }> =>
 	log
 		.split("\n")
@@ -1429,7 +1434,7 @@ export const piCalls = (log: string): Array<{ folder: string; command: string }>
 		.map((line) => {
 			const tab = line.indexOf("\t");
 
-			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
+			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab).replace(/run-packages\/next$/, "pi-agent"), command: line.slice(tab + 1) };
 		});
 
 /** Runs a test's body on a Mac, and removes the Mac whether or not it held. */
