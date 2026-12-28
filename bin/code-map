@@ -1,11 +1,11 @@
 #!/bin/sh
-# code-map: the code map report an Epic review Run's standards review reads (fac-1vm6.2).
+# code-map: the code map, and the report of it, that the Workflows' reviews read (fac-1vm6.2).
 #
 #   code-map
 #
 # Rebuilds code-review-graph's map in the Run's worktree and prints
 # `detect-changes --base $BASE_BRANCH --brief`: the report of what the Run's diff
-# touches, which the standards review prompt splices in as $code-map.output. The same
+# touches, which a Workflow can splice into a review's prompt as $code-map.output. The same
 # text is written to $ARTIFACTS_DIR/code-map.md for the Run's record. The map is rebuilt
 # in every Run rather than copied from the main checkout, whose graph the tool refuses:
 # it stores absolute paths and is locked to the schema of the version that built it.

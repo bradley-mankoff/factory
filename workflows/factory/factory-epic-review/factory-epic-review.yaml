@@ -2,10 +2,11 @@ name: factory-epic-review
 description: |
   Reviews a whole Epic as one change and lands it. The Epic branch is joined with the base named by
   --base; a spec review judges the joined tree against the Epic's Spec and every Bead under it, and a
-  standards review fixes the small things it finds and commits them. On both approvals and a passed full
-  check the approval is recorded on the Epic and `factory land` lands it on that base, unless this Mac's
-  Profile protects the base: then the Run ends with its verdict. A withheld review ends the Run with its
-  findings on the Epic. The Epic's Owner starts it when the Epic Manager says the Epic is ready to land:
+  standards review settles the broken written rules and small things it is handed, and whatever else would
+  hold the Epic up, and commits what it changed. On both approvals and a passed full check the approval is
+  recorded on the Epic and `factory land` lands it on that base, unless this Mac's Profile protects the
+  base: then the Run ends with its verdict. A withheld review ends the Run with its findings on the Epic.
+  The Epic's Owner starts it when the Epic Manager says the Epic is ready to land:
   archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"
   The person is asked nothing here: what he judges by looking, he judged at each piece's demo.
 provider: pi

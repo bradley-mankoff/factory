@@ -552,7 +552,7 @@ install_antigravity_bridge() {
 	write_antigravity_bridge_settings "$folder"
 }
 
-# code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
+# code-review-graph for the reviews' code map (fac-1vm6.2): the tool bin/code-map
 # reads in a Run's worktree. install ensures a build with the embeddings extra is where that
 # helper looks: a tool the helper already finds, on PATH or in a Mac's tool folders, is left
 # alone, so both Macs keep the build fac-1vm6.1 put in ~/.local/bin and no network is spent;
