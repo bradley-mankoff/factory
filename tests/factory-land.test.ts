@@ -2491,7 +2491,7 @@ void test("an answer that follows an earlier acted-on comment counts alone in fa
 		assert.equal(mac.run(["answer", bead, "the long one"], { pmAgent: null }).status, 0);
 
 		const secondDate = answerDateOf(
-			mac.comments(bead).filter((text) => text.startsWith("The Human's answer") || text.startsWith("The GM's answer")).at(-1) ?? "",
+			mac.comments(bead).filter((text) => text.startsWith("The Human's answer")).at(-1) ?? "",
 		);
 
 		assert.ok(secondDate, "the second answer carries its date");
@@ -2528,32 +2528,6 @@ void test("factory acted on an older answer leaves a newer open Ask waiting and 
 			["open"],
 			"the newer Ask stays listed as open",
 		);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("a GM-marked answer counts as an answer in factory acted", () => {
-	const mac = makeMac();
-	const bead = "fac-9.1";
-
-	try {
-		mkdirSync(join(mac.home, ".local", "state", "factory", "gm"), { recursive: true });
-		writeFileSync(join(mac.home, ".local", "state", "factory", "gm", "grants"), "spec approval\n");
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "spec-review", "Approve this Spec?"]).status, 0);
-		assert.equal(mac.run(["answer", "--gm", bead, "Approved."], { pmAgent: null }).status, 0);
-		assert.ok(mac.comments(bead).some((text) => text.startsWith("The GM's answer")), "the answer stands on the Bead as the GM's");
-
-		const gmDate = answerDateOf(mac.comments(bead).find((text) => text.startsWith("The GM's answer")) ?? "");
-
-		assert.ok(gmDate, "the GM-marked answer carries its date");
-
-		const result = mac.run(["acted", bead]);
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.ok(!mac.bead(bead).labels.includes("answered"), "the answered label is removed");
-		assert.ok(mac.comments(bead).at(-1)?.includes(`Acted on ${gmDate}'s answer`), "the comment names the GM-marked answer acted on");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

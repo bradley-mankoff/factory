@@ -86,14 +86,6 @@ export PI_CHAINS_FILE
 # (factory_core/news.py) until the person asks. What does is a line from the other Mac's GM and
 # one a Manager is asked to send.
 FACTORY_NOTICES_FILE=$HOME/.local/share/factory/notices/$pane.md
-# The GM's grants list, in its state folder beside its councils (fac-as77.31.7): the
-# kinds of decision the person has granted it, one a line, which it changes only on
-# the person's word. Install makes the file empty on a new install; starting the GM
-# makes it stand here too, so a Mac whose install predates the list, or whose file
-# was taken away, starts with no grants rather than deciding on an unwritten word.
-# Touch never overwrites: a list the person granted stands as it was.
-mkdir -p "$HOME/.local/state/factory/gm" 2>/dev/null || true
-touch "$HOME/.local/state/factory/gm/grants" 2>/dev/null || true
 BEADS_BOARD_PORT=${BOARD_PORT:-3917}
 export FACTORY_NOTICES_FILE BEADS_BOARD_PORT
 
