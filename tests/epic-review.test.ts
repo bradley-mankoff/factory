@@ -39,9 +39,10 @@ import { copyOf, putStandInBd } from "./fixtures/copy-template.ts";
 import { promised } from "./fixtures/factory-home.ts";
 import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
-import { nodeBody } from "./fixtures/workflow.ts";
+import { nodeBody, nodeField } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
+const workflowFile = join(root, "workflows", "factory", "factory-epic-review", "factory-epic-review.yaml");
 const epic = "fac-9";
 const epicBranch = "fac-9-epic-work";
 
@@ -61,7 +62,7 @@ const standInForLand = (run: { factoryBin: string }, lands: string): void => {
 const yamlBlock = (
 	id: string,
 	key: "bash" | "prompt",
-	workflow = join(root, "workflows", "factory", "factory-epic-review", "factory-epic-review.yaml"),
+	workflow = workflowFile,
 ): string => nodeBody(workflow, id, key);
 
 type EpicReviewNode = {
@@ -78,7 +79,7 @@ type EpicReviewNode = {
  * reads rather than from a hand-written list that can drift from it.
  */
 const epicReviewNodes = (): Array<EpicReviewNode> => {
-	const lines = readFileSync(join(root, "workflows", "factory", "factory-epic-review", "factory-epic-review.yaml"), "utf8").split("\n");
+	const lines = readFileSync(workflowFile, "utf8").split("\n");
 	const nodes: Array<EpicReviewNode> = [];
 	let current: EpicReviewNode | undefined;
 
@@ -256,6 +257,7 @@ const runIn = (dir: string): Run => {
 	delete env.ADOPTED_RUN_DIR;
 	delete env.BASE_BRANCH;
 	delete env.FACTORY_CHECK;
+	delete env.FACTORY_BEAD_CHECK;
 	delete env.FACTORY_LANDING;
 	delete env.INPUTS_CHECK_COMMAND;
 	delete env.FULL_CHECK_NODE;
@@ -1687,6 +1689,171 @@ void test("a standards review that commits nothing sees no second check, no push
 		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 		assert.equal(checkLog(log), "c", "the landing ran no further full check: it reused the checks node's pass on the joined tree");
 		assert.equal(run.status(), "closed", "the real landing closed the Epic");
+	} finally {
+		run.remove();
+	}
+});
+
+/**
+ * A project that names a Bead check (ADR 006). Its full check writes down the commit it ran on, and
+ * its Bead check, which has no part in a final review, would write `bead`.
+ */
+const withBeadCheck = (run: Run) => ({ ...flaggedCheck(run.dir), FACTORY_BEAD_CHECK: 'echo bead >> "$CHECK_LOG"' });
+
+/** The commits the checks of `withBeadCheck` ran on, in order. */
+const checkedCommits = (run: Run): Array<string> => checkLog(join(run.dir, "check.log")).split("\n").filter(Boolean);
+
+/** Runs `ids` in order, each of which must succeed. */
+const runNodes = (run: Run, ids: ReadonlyArray<string>, env: Record<string, string>, splices: Record<string, string> = {}): void => {
+	for (const id of ids) {
+		const result = run.node(id, env, splices);
+		assert.equal(result.status, 0, `${id}: ${result.stderr || result.stdout}`);
+	}
+};
+
+const approvedEndings = [
+	{ did: "changed a file", landing: commitStandardsFix },
+	{ did: "changed nothing", landing: (run: Run) => git(run.repo, ["rev-parse", "HEAD"]).trim() },
+];
+
+for (const { did, landing } of approvedEndings) {
+	void test(`in a project that names a Bead check, an Epic both reviews approve gets one full check, on the commit that lands, when the standards review ${did}`, () => {
+		const run = joinedRun();
+
+		try {
+			addEpicManagerWorktree(run);
+			const env = withBeadCheck(run);
+			runChecksAndSaveWorktree(run, env);
+			assert.deepEqual(checkedCommits(run), [], "no check runs before the reviews");
+
+			const wouldLand = landing(run);
+
+			runNodes(run, ["git-config", "recheck", "approve-epic", "restore-worktree", "record-verdict", "land-epic"], env);
+
+			assert.deepEqual(checkedCommits(run), [wouldLand]);
+			assert.match(run.comments()[0], /Check: PASSED\. Spec review: approved\. Standards review: approved\./);
+			assert.equal(run.status(), "closed", "the Epic landed");
+		} finally {
+			run.remove();
+		}
+	});
+}
+
+void test("in a project that names a Bead check, files the spec review left are set aside for the one full check, so the landing needs no second one", () => {
+	const run = joinedRun();
+
+	try {
+		addEpicManagerWorktree(run);
+		const env = { ...withBeadCheck(run), FACTORY_CHECK: 'git rev-parse HEAD >> "$CHECK_LOG"; test ! -e left.txt && test "$(cat one.txt)" = one' };
+		assert.equal(run.node("checks", env).status, 0);
+		writeFileSync(join(run.repo, "left.txt"), "left by the spec review\n");
+		writeFileSync(join(run.repo, "one.txt"), "changed by the spec review\n");
+
+		runNodes(run, ["save-worktree-before-standards", "git-config", "recheck", "approve-epic", "restore-worktree", "record-verdict", "land-epic"], env);
+
+		assert.equal(checkedCommits(run).length, 1);
+		assert.equal(run.status(), "closed", "the Epic landed");
+		const aside = readFileSync(join(run.artifacts, "left-by-reviews.patch"), "utf8");
+		assert.match(aside, /\+left by the spec review/, "a new file's text is kept");
+		assert.match(aside, /\+changed by the spec review/, "a changed file's text is kept");
+	} finally {
+		run.remove();
+	}
+});
+
+const withheldEndings = [
+	{ review: "spec", nodes: ["spec-withheld"], splices: { "$spec.output.feedback": "Half is missing.", "$spec.output.findings": "[]" } },
+	{ review: "standards", nodes: ["git-config", "standards-withheld"], splices: { "$standards.output.feedback": "Half is missing." } },
+];
+
+for (const { review, nodes, splices } of withheldEndings) {
+	void test(`in a project that names a Bead check, a final review the ${review} review withholds runs no full check, and its comment points to no output`, () => {
+		const run = joinedRun();
+
+		try {
+			const env = withBeadCheck(run);
+			runChecksAndSaveWorktree(run, env);
+			runNodes(run, [...nodes, "restore-worktree", "record-verdict"], env, splices);
+
+			assert.deepEqual(checkedCommits(run), []);
+			assert.equal(run.comments().length, 1);
+			assert.match(run.comments()[0], /Check: not run\./);
+			assert.match(run.comments()[0], /Half is missing\./);
+			assert.match(run.comments()[0], /The full check did not run, because it waits for both reviews to approve\./);
+			assert.doesNotMatch(run.comments()[0], /checks-output/, "no output was saved, so none is named");
+		} finally {
+			run.remove();
+		}
+	});
+}
+
+void test("no full check runs for a withheld review because the recheck waits for the standards review's approval, which waits for the spec review's", () => {
+	assert.equal(nodeField(workflowFile, "recheck", "when").scalar, '"$standards.output.approved == true"');
+	assert.equal(nodeField(workflowFile, "standards", "when").scalar, '"$spec.output.approved == true"');
+});
+
+void test("in a project that names a Bead check, a failing full check approves and lands nothing, and the comment names its saved output", () => {
+	const run = joinedRun();
+
+	try {
+		const reviewed = run.head();
+		const base = git(run.remote, ["rev-parse", "main"]);
+		const env = { ...withBeadCheck(run), FACTORY_CHECK: "echo 'not ok 7 - the broken test'; exit 1" };
+		runChecksAndSaveWorktree(run, env);
+
+		// Every node from the recheck on, as Archon runs them: it skips approve-epic after a failed recheck.
+		const completed = new Set([...modelledNodes].filter((id) => !["recheck", "approve-epic", "restore-worktree", "record-verdict"].includes(id)));
+		assert.equal(run.node("git-config", env).status, 0);
+		const { ran } = runModelledPass(completed, new Set([...modelledNodes, "land-epic"]), epicReviewNodes(), (id) => nodeOutcomeOf(run.node(id, env)));
+
+		assert.deepEqual(ran.filter((id) => id !== "stand-on-joined"), ["recheck", "restore-worktree", "record-verdict"], "neither the approval nor the landing ran");
+		assertNothingApproved(run, reviewed, "a failed full check");
+		assert.equal(git(run.remote, ["rev-parse", "main"]), base, "nothing landed");
+		const saved = join(run.artifacts, "recheck-output");
+		assert.match(run.comments()[0], /Check: FAILED/);
+		assert.ok(run.comments()[0].includes(saved), "the comment names the saved output");
+		assert.match(readFileSync(saved, "utf8"), /not ok 7 - the broken test/);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("in a project that names a Bead check, a resumed Run does not repeat the full check that passed on the same commit", () => {
+	const run = joinedRun();
+
+	try {
+		addEpicManagerWorktree(run);
+		const env = withBeadCheck(run);
+		runChecksAndSaveWorktree(run, env);
+		const fix = commitStandardsFix(run);
+		assert.equal(run.node("git-config", env).status, 0);
+		assert.equal(run.node("recheck", env).status, 0);
+		// The Run stopped before Archon noted that the recheck had ended, so the resumed one starts it again.
+		assert.equal(run.node("restore-worktree", env).status, 0);
+
+		runNodes(run, ["stand-on-joined", "recheck", "approve-epic", "restore-worktree", "record-verdict", "land-epic"], env);
+
+		assert.deepEqual(checkedCommits(run), [fix]);
+		assert.equal(run.status(), "closed", "the Epic landed");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("in a project that names a Bead check, both reviewers are told that no check ran, why, and that this is no finding", () => {
+	const run = joinedRun();
+
+	try {
+		const checks = run.node("checks", withBeadCheck(run));
+		assert.equal(checks.status, 0, checks.stderr);
+
+		for (const id of ["spec", "standards"]) {
+			const given = yamlBlock(id, "prompt").replace("$checks.output", checks.stdout).replaceAll(/\s+/g, " ");
+			assert.match(given, /no check ran before the reviews/i, `${id}: that none ran`);
+			assert.match(given, /names a Bead check.*full check runs once, after both reviews approve/, `${id}: why`);
+			assert.match(given, /missing check is no finding/, `${id}: what follows from it`);
+			assert.match(given, /Where a check ran, the checks output above shows only/, `${id}: the saved output is promised only where a check ran`);
+		}
 	} finally {
 		run.remove();
 	}

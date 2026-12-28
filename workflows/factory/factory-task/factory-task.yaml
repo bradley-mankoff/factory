@@ -3,22 +3,25 @@ description: |
   Does one Bead in a single step, with no review: an answer (research, a brainstorm, a plan) or a
   change the Bead spells out exactly. When it commits, the checks run and it lands the way this Mac's
   Profile chooses. Start it with "<pane> · <bead id>". Needs FACTORY_CHECK in the project's
-  .archon/.env; a Bead whose honest check is narrower takes --input check_command='<command>' instead,
-  which its landing then uses too.
+  .archon/.env. The project's Bead check judges it, or the full check where it names none; a Bead whose
+  honest check is another takes --input check_command='<command>', which its landing then uses too.
 provider: pi
 inputs:
   check_command:
     default: ""
-    description: The check for this Run in place of the project's FACTORY_CHECK.
+    description: The check for this Run and its landing, in place of the project's own.
 nodes:
   # A Run shares the main checkout's git config, so it is noted here and put back after the work.
+  # A Bead that is not on its open Epic's branch ends the Run here, before any agent works.
   - id: bead
     bash: |
       "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
-      "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
+      "$HOME/.local/share/factory/bin/bead" --build "$ARGUMENTS"
 
   - id: prompts
-    bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-task"'
+    bash: |
+      check=$("$HOME/.local/share/factory/bin/run-check" command)
+      FACTORY_CHECK="$check" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-task"
 
   - id: task
     depends_on: [bead, prompts]
@@ -42,20 +45,10 @@ nodes:
   - id: checks
     depends_on: [git-config]
     bash: |
-      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
-      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
-      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
-      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
-        if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-        trap '' TERM INT HUP
-        out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
-        trap - TERM INT HUP
-        if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then printf 'CHECKS STOPPED\n'; fi
-        printf '%s\n' "$out"
-        exit $status
+        "$HOME/.local/share/factory/bin/run-check" task
       fi
 
   # Lands the way this Mac's Profile says, and refuses a branch the Profile protects.
@@ -63,7 +56,7 @@ nodes:
     depends_on: [checks]
     bash: |
       [ -e "$ARTIFACTS_DIR/no-commits" ] && exit 0
-      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" FULL_CHECK_NODE=land "$HOME/.local/share/factory/bin/land"
+      FULL_CHECK_NODE=land "$HOME/.local/share/factory/bin/land" ${INPUTS_CHECK_COMMAND:+--check "$INPUTS_CHECK_COMMAND"}
 
   # Every ending of every pass sends its own Notice, read from the Run's notes.
   - id: tell-project-manager
