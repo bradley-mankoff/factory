@@ -69,28 +69,11 @@ def remotes_folder():
     return os.path.join(FACTORY_ROOT, "remotes")
 
 
-def keep_settings_out_of_git(folder):
-    """Keeps a project's `.archon/.env` out of git, as `setup_project` in scripts/install.sh does:
-    one line, added once, in the exclude file of the git folder every worktree shares,
-    so that no `.gitignore` changes and the checkout stays clean."""
-    common = run_or_stop(folder, "find the project's git folder", ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]).strip()
-    exclude = os.path.join(common, "info", "exclude")
-    held = open(exclude).read() if os.path.exists(exclude) else ""
-    if ".archon/.env" in held.splitlines():
-        return
-    os.makedirs(os.path.dirname(exclude), exist_ok=True)
-    with open(exclude, "a") as handle:
-        if held and not held.endswith("\n"):
-            handle.write("\n")
-        handle.write(".archon/.env\n")
-
-
 def set_landing(folder, landing):
     """The project's landing, as its `.archon/.env` names it for a landing to prefer over the
     Profile, written by the one writer of a project's own values (`factory_core/settings`).
     A refusal there ends this command in its one plain sentence. A project made by hand has
-    no `.archon/` folder yet, and that writer makes it."""
-    keep_settings_out_of_git(folder)
+    no `.archon/` folder yet, and that writer makes it and keeps it out of git."""
     try:
         settings.set_value_here("LANDING", landing, folder)
     except settings.Refused as error:

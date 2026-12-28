@@ -11,11 +11,11 @@ First read what a Spec is checked for, in `~/.local/share/factory/skills/to-spec
 
 The task names the project folder and the Epic. In that folder, read:
 
-- The Epic with its comments: the Spec is the Epic's description, with `bd show <epic>`, and its rounds, the Human's answers and words, and the choices made without asking are its comments, with `bd comments <epic>`. Take no answer from a comment recording an earlier check: those are a checker's words, not the Human's.
+- The Epic with its comments: the Spec is the Epic's description, with `bd show <epic>`, and its rounds, the Human's answers and words, and the choices made without asking are its comments, with `bd comments <epic>`. Take no answer from a comment recording an earlier check: those are a checker's words, not the Human's. Where the Epic names the Map it came from, his answers on that Map's Beads count too: `bd show <map id>`, then the comments of the Beads it lists.
 - The root Bead, which says what the project owns: find it with `bd list --label project-root`, then `bd show <its id>`.
 - The whole Spec of every other open Epic: `bd list --type epic --limit 0`, then `bd show <id>` for each other Epic.
 - The project's `GLOSSARY.md`, `docs/design.md` and `docs/adr/`, where it has them.
-- The saved memories that bear on the Spec: `bd memories <word>` for the subjects the Spec names.
+- The saved memories that bear on the Spec: `bd memories <word>` for the subjects the Spec names, then `bd recall <key>` for the whole of one that bears on it.
 - The Project Manager's latest conversation, found with `factory sessions --all --json`: take the most recently changed Manager row whose pane is `pm-<folder>`, `<folder>` being the basename of the project folder, running or not, and search the session file named for its session id under `~/.local/share/factory/pm-agent/sessions/` for the Spec's subjects, and never read the conversation whole. If no such row exists, go on without that conversation and say so in one sentence at the end of the verdict.
 
 Read no code, no other project and nothing else, and use no web search.

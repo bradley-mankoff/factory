@@ -1715,6 +1715,25 @@ const makeProject = (harness: Harness, name: string, envText: string): string =>
 	return folder;
 };
 
+void test("a project's first own value makes its settings file and leaves the checkout clean, with one exclude line", () => {
+	onMac((harness) => {
+		const folder = join(harness.dir, "gamma");
+
+		mkdirSync(join(folder, ".beads"), { recursive: true });
+		execFileSync("git", ["init", "-q", "-b", "main", folder]);
+
+		for (const value of ["self", "ask"]) {
+			const written = harness.run(["settings", "SPEC_REVIEW", value, "--here"], folder);
+
+			assert.equal(written.status, 0, written.stderr || written.stdout);
+		}
+
+		assert.equal(readProjectEnv(folder), "SPEC_REVIEW=ask\n");
+		assert.equal(execFileSync("git", ["-C", folder, "status", "--porcelain"], { encoding: "utf8" }), "", "git shows no settings file");
+		assert.equal(readFileSync(join(folder, ".git", "info", "exclude"), "utf8").split("\n").filter((line) => line === ".archon/.env").length, 1, "the line is added once");
+	});
+});
+
 /** Every line of a project's .archon/.env, as the file stands. */
 const readProjectEnv = (folder: string): string => readFileSync(join(folder, ".archon", ".env"), "utf8");
 

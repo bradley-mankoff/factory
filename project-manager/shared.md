@@ -23,7 +23,7 @@ A fault in another project, the Factory included, is that project's to fix: do n
 
 When what you run on has changed, your pane restarts on this same conversation once you are idle and nobody has typed here for minutes. Nothing is lost or asked of you. While any Factory role has no model you are blocked, and the warning names the command that sets it.
 
-Change a setting of this Mac only on the Human's word, with `factory settings <KEY> <value>`, and tell him the old and new value. A Manager inside a project adds `--here` for SPEC_REVIEW and LANDING, which sets that project's own value (`--default --here` takes it away); the GM changes this Mac's.
+Change a setting of this Mac only on the Human's word, with `factory settings <KEY> <value>`, and tell him the old and new value. A Manager inside a project adds `--here` for SPEC_REVIEW and LANDING, which sets that project's own value (`--default --here` takes it away); the GM changes this Mac's, and sends a choice for one project to its Project Manager.
 
 ## Putting work down
 

@@ -70,6 +70,7 @@ import textwrap
 
 from factory_core import addons as addons_module
 from factory_core.place import file_value, value_in_text
+from factory_core.reads import git_at
 
 
 class Refused(Exception):
@@ -1168,6 +1169,25 @@ def _check_project_rewrite(main, setting, canonical):
     return resolved, content, updated, existed, mode
 
 
+def _keep_out_of_git(main):
+    """Keeps a project's settings file out of git, as `setup_project` in scripts/install.sh does:
+    one line, added once, in the exclude file of the git folder every worktree shares, so that
+    no `.gitignore` changes and the checkout stays clean."""
+    status, common = git_at(main, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=10)
+    if status != 0 or not common:
+        raise Refused(f"could not find the git folder of {main}, so its settings file cannot be kept out of git")
+    exclude = os.path.join(common, "info", "exclude")
+    try:
+        os.makedirs(os.path.dirname(exclude), exist_ok=True)
+        with open(exclude, "a+", encoding="utf-8", errors="surrogateescape") as handle:
+            handle.seek(0)
+            held = handle.read()
+            if ".archon/.env" not in held.splitlines():
+                handle.write(("\n" if held and not held.endswith("\n") else "") + ".archon/.env\n")
+    except OSError as error:
+        raise Refused(f"could not write {exclude} ({error.strerror or error})")
+
+
 def _write_project_value(main, setting, canonical):
     """Writes a project's own value, or takes it away, in its main checkout's settings file.
 
@@ -1179,7 +1199,7 @@ def _write_project_value(main, setting, canonical):
     in the project. Taking a value away
     from a project with no settings file changes nothing and makes none; writing one makes
     the `.archon` folder when it is missing, so a project never set up for the Factory gains
-    its first settings file here. The one writer of a project's own values: `factory
+    its first settings file here, kept out of git. The one writer of a project's own values: `factory
     settings ... --here` and the landing `factory publish` writes both come through it.
     """
     path = _project_settings_file(main)
@@ -1194,6 +1214,8 @@ def _write_project_value(main, setting, canonical):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         resolved, content, updated, existed, mode = _check_project_rewrite(main, setting, canonical)
+        if canonical is not None:
+            _keep_out_of_git(main)
         if updated != content:
             _write_atomic(resolved, updated, mode, existed, _PROJECT_FILE)
     finally:
