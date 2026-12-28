@@ -93,7 +93,7 @@ void test("starts that wait are listed best first, under the Runs, and a file th
 	}
 
 	writeFileSync(join(mac.factory, "run-requests", "1.json"), "{");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 
 	assert.deepEqual(listed(mac).waiting, [
 		{ project: "app", asked: "app-1.2", bead: "app-1.2", pane: "em-app-app-1", workflow: "factory-build", what: "factory-build Run for Bead app-1.2", why: "Its project is P2, its Epic is P1 and the piece is P1." },
