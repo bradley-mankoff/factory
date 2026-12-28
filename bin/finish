@@ -391,8 +391,9 @@ fi
 # The failed checks stay out of the Notice, which is one line, and go in the Run's log
 # beside it; a build's are also on the Bead, where bin/work-finished comments them. The
 # changed-files failure bin/work-finished spends for an adopted Run whose work on the
-# branch was never reviewed (fac-as77.103) is not among them: that node empties the file, so a Run that went
-# on to its reviews carries no failed-checks line for a failure the reviews judged.
+# branch no review judged as it stands (fac-as77.103) is not among them: that node empties
+# the file, so a Run that went on to its reviews carries no failed-checks line for a
+# failure the reviews judged.
 [ -z "$failures" ] || printf 'failed checks:\n%s\n' "$failures"
 
 printf '%s\n' "$notice"

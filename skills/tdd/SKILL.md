@@ -25,6 +25,6 @@ Refactoring the Bead asks for is part of this loop; refactoring it does not ask 
 - A test that is hard to write means the module is the wrong shape: pass the dependency in or return the result rather than reaching inside it.
 - When the Bead moves a seam, replace the tests at it rather than layering new tests over old.
 
-Read `~/.local/share/factory/prompts/work.md` for the full convention: what a good test is, the seams, the commit message it asks for, and the closing account of the Bead's acceptance criteria that ends the work.
+Read `~/.local/share/factory/prompts/good-work.md` for what a good test is and where its seam stands, and `~/.local/share/factory/prompts/work.md` for the loop, the commit message it asks for, and the closing account of the Bead's acceptance criteria that ends the work.
 
 Read `~/.local/share/factory/prompts/guides/test-design.md` when a test must reach something that is not plain computation: a database, a network service, the file system, a clock or another module's internals.

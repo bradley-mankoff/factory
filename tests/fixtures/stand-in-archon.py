@@ -3,7 +3,8 @@
 filters, `workflow get`, `workflow attention`, and `workflow approve` and `reject`.
 
 A paused Run with a `question` waits at a Human gate, in its `working_path` project's queue, until it
-is approved or rejected. Every call is written to $STAND_INS/archon.log. It fails every call while
+is approved or rejected. A Run's nodes are left out unless --verbose is given, as the real Archon
+leaves them out. Every call is written to $STAND_INS/archon.log. It fails every call while
 $STAND_INS/archon-broken stands; where that file names a project, only that project's queue fails.
 $STAND_INS/archon-slow holds the seconds an answer about a queue takes to arrive once it is read.
 """
@@ -25,6 +26,12 @@ def text_of(name):
         return None
 
 
+def shown(run):
+    if "--verbose" in args or not isinstance(run, dict):
+        return run
+    return {key: value for key, value in run.items() if key != "nodes"}
+
+
 def gate(run):
     return {"kind": "attention", "form": "approval", "message": run["question"], "pausedAt": run.get("started_at"), "run": {"id": run["id"]}}
 
@@ -44,9 +51,9 @@ if args[:2] == ["workflow", "attention"]:
 if args[:2] == ["workflow", "runs"]:
     if "--status" in args:
         runs = [run for run in runs if run["status"] == args[args.index("--status") + 1]]
-    print(json.dumps({"runs": runs[: int(args[args.index("--limit") + 1])]}))
+    print(json.dumps({"runs": [shown(run) for run in runs[: int(args[args.index("--limit") + 1])]]}))
 elif args[:2] == ["workflow", "get"]:
-    print(json.dumps(next((run for run in runs if run["id"].startswith(args[2])), {"ok": False, "error": "no such run"})))
+    print(json.dumps(shown(next((run for run in runs if run["id"].startswith(args[2])), {"ok": False, "error": "no such run"}))))
 elif args[:2] == ["workflow", "attention"]:
     waiting = [run for run in runs if run["status"] == "paused" and run.get("question")]
     if len(args) > 2 and not args[2].startswith("-"):

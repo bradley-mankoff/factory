@@ -14,9 +14,7 @@
  * decided-without-asking acceptance rule and the two bd commands. A Spec checker
  * prompt that dropped one of them gets an unscripted-prompt fail instead of a
  * correct verdict, so a test through this provider fails when such a
- * rule is edited out. What it cannot prove is that a real model follows the prompt; the
- * env-gated live tests in tests/prompt-guidance.test.ts run the real chain/spec-review
- * model on the same fixtures for that.
+ * rule is edited out. What it cannot prove is that a real model follows the prompt.
  *
  * SPEC_CHECK_LOG: one JSON object a line per request, holding the text of each message
  * pi sent, system prompt included, so a test can see what the checker was sent.

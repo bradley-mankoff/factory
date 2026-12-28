@@ -63,6 +63,9 @@ const runArchon = (home: string, args: Array<string>, cwd: string = home) =>
 /** The core Workflows, each named as the folder and the YAML file that hold it. */
 const coreWorkflows = ["factory-build", "factory-epic-review", "factory-register", "factory-research", "factory-resolver", "factory-task"];
 
+/** One core Workflow's YAML text, from the folder and file that hold it. */
+const readWorkflow = (name: string): string => readFileSync(join(coreGroup, name, `${name}.yaml`), "utf8");
+
 /**
  * Asserts that `archon workflow test` printed a passing line for every core Workflow and that
  * no fixture failed. A Workflow's line ends with its name, and so does the match:
@@ -99,6 +102,7 @@ void test("install replaces the core Workflows and leaves the person's own group
 		}
 
 		for (const flow of [
+			"factory-build/flows/mend",
 			"factory-build/flows/work",
 			"factory-research/flows/look-a",
 			"factory-research/flows/look-b",
@@ -138,6 +142,25 @@ void test("the landing Workflows land with bin/land, so this Mac's Profile decid
 		}
 	} finally {
 		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+void test("the resolver settles a clash on the landing role", () => {
+	const resolver = readWorkflow("factory-resolver");
+	const resolve = resolver.slice(resolver.indexOf("  - id: resolve\n"), resolver.indexOf("  - id: opposite\n"));
+	assert.match(resolve, /model: \["@landing", medium\]/, "the resolve step runs on the landing role");
+});
+
+void test("every review step runs on the review role: the build's reviewer, both final reviewers and the clash's reviewer", () => {
+	const resolver = readWorkflow("factory-resolver");
+	const clashReview = resolver.slice(resolver.indexOf("  - id: review\n"), resolver.indexOf("  - id: review-withheld\n"));
+	assert.match(clashReview, /model: \["@review", large\]/, "the settled clash's reviewer runs on the review role");
+	assert.match(readWorkflow("factory-build"), /model: \["@review", large\]/, "the build's reviewer runs on the review role");
+	const epicReview = readWorkflow("factory-epic-review");
+	assert.equal(epicReview.match(/model: \["@review", large\]/g)?.length, 2, "both reviewers of an Epic's final review run on the review role");
+
+	for (const name of ["factory-build", "factory-epic-review", "factory-resolver"]) {
+		assert.doesNotMatch(readWorkflow(name), /@(spec-review|standards-review)\b/, `${name} names neither old review role`);
 	}
 });
 
