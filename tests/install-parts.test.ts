@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { installed, makeMac, profileValue, shippedProfile, squashProfile, withMac } from "./fixtures/install-mac.ts";
+import { installed, makeMac, profileValue, shippedProfile, squashProfile, withMac, withoutCommand } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The names in a folder under the Mac's home, sorted, or none when it is not there. */
@@ -42,6 +42,9 @@ const withLines = (...lines: Array<string>): string => squashProfile.replace(/^P
 
 void test("the first install carries the names that did something into PARTS, does what it did before, and names the rest in one line", () => {
 	withMac(makeMac({ profile: withLines(...oldLines) }), (mac) => {
+		// No other gm on PATH, as on a Mac install has not linked one on yet: this Mac's own
+		// gm stands in its folder of links, and install links no gm over another.
+		withoutCommand(mac, "gm");
 		const printed = installed(mac);
 
 		assert.deepEqual(

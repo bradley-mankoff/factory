@@ -219,7 +219,7 @@ const folders = ["pi-agent", "pm-agent"] as const;
 /** A Mac with two Claude Codes, one on PATH and one where Anthropic's installer puts it, after an install
  * with --claude that found in both pi folders settings of the person's own, and what it said. */
 const ownSettingsInstall = once(() => {
-	const mac = makeMac({ bare: true, claudeOnPath: true, claudeInLocalBin: true });
+	const mac = makeMac({ bare: true, claudeInLocalBin: true });
 
 	for (const agent of folders) {
 		const folder = piFolder(mac.home, agent);
@@ -241,7 +241,7 @@ const seedNullProvider = (mac: Mac): void => {
 
 /** A Mac with Claude Code only where Anthropic's installer puts it, installed with --claude over bridge settings whose provider is not an object. */
 const localBinInstall = once(() => {
-	const mac = makeMac({ bare: true, claudeInLocalBin: true });
+	const mac = makeMac({ bare: true, noClaudeOnPath: true, claudeInLocalBin: true });
 	seedNullProvider(mac);
 	installOk(mac, ["--claude"]);
 
@@ -250,14 +250,14 @@ const localBinInstall = once(() => {
 
 /** The same settings on a Mac that gets no Claude Code, because Anthropic's installer fails, and what install said. */
 const missingClaudeInstall = once(() => {
-	const mac = makeMac({ bare: true, claudeInstallerFails: true });
+	const mac = makeMac({ bare: true, noClaudeOnPath: true, claudeInstallerFails: true });
 	seedNullProvider(mac);
 
 	return { mac, result: installOk(mac, ["--claude"]) };
 });
 
 void test("install with --claude turns Claude Code's preset prompt off in both Factory pi folders, so a Claude model sees pi's own prompt", () => {
-	const mac = installedMac({ bare: true, claudeOnPath: true, installArgs: ["--claude"] });
+	const mac = installedMac({ bare: true, installArgs: ["--claude"] });
 
 	try {
 		for (const agent of folders) {
@@ -311,7 +311,7 @@ void test("install with no Claude Code found over a bridge settings file whose p
 });
 
 void test("bridge settings that cannot be read as JSON stop the step that writes them, and leave no saved copy behind", () => {
-	const mac = installedMac({ bare: true, claudeOnPath: true, installArgs: ["--claude"] });
+	const mac = installedMac({ bare: true, installArgs: ["--claude"] });
 	const folder = piFolder(mac.home, "pm-agent");
 	writeFileSync(join(folder, "claude-bridge.json"), "not json\n");
 
@@ -323,7 +323,7 @@ void test("bridge settings that cannot be read as JSON stop the step that writes
 });
 
 void test("install with --claude on a Mac whose PATH has claude installs the bridge with no bundled copy and names that claude in both folders", () => {
-	const mac = installedMac({ bare: true, claudeOnPath: true, installArgs: ["--claude"] });
+	const mac = installedMac({ bare: true, installArgs: ["--claude"] });
 
 	try {
 		for (const agent of folders) {
@@ -418,7 +418,7 @@ void test("install finds the claude on PATH before the one in Anthropic installe
 });
 
 void test("install with --claude on a Mac with no claude anywhere runs Anthropic's installer, then names the claude it put in place in both folders", () => {
-	const mac = installedMac({ bare: true, installArgs: ["--claude"] });
+	const mac = installedMac({ bare: true, noClaudeOnPath: true, installArgs: ["--claude"] });
 
 	try {
 		assert.ok(
@@ -482,7 +482,7 @@ void test("when Claude Code is still missing after the installer, install says s
 });
 
 void test("a folder an earlier install left with a bridge and no bundled copy loads no bridge when Claude Code is still missing after the installer", () => {
-	const mac = makeMac({ bare: true, claudeInstallerFails: true });
+	const mac = makeMac({ bare: true, noClaudeOnPath: true, claudeInstallerFails: true });
 
 	try {
 		seedBridgeWithoutBundled(mac.home, "pi-agent");

@@ -1,8 +1,11 @@
 /**
  * One temporary Mac, for the tests whose seam is installation: a HOME with the files a Mac
  * already has, and stand-ins on PATH for the commands scripts/install.sh calls outside the
- * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew, uv and
- * bdui) and for bd, whose database costs seconds to make. A test reads back the files install
+ * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew, uv,
+ * bdui and claude) and for bd, whose database costs seconds to make. No folder of the real Mac
+ * is on its PATH: its other commands come from links inside the check's scratch folder, leaving
+ * out every program that has a stand-in, so a stand-in that is gone is "command not found" and
+ * never the real program (fac-as77.180.3). A test reads back the files install
  * leaves on that Mac and the log each stand-in wrote; nothing looks inside install.sh. `bare`
  * gives a Mac before the Factory's core is on it, which setup must bring up.
  *
@@ -297,11 +300,11 @@ export type MakeMacOptions = {
 	// has; without it the stand-in Mac has none, even when the Mac running the test
 	// does, because install adds the Gemini bridge only where agy is (fac-as77.98).
 	agy?: boolean;
-	// A claude program on the Mac's PATH (its first folder), as a Mac that already has
-	// Claude Code installed where the person's shell finds it.
-	claudeOnPath?: boolean;
-	// A claude program only in ~/.local/bin, where Anthropic's installer puts it: not
-	// on the stand-in Mac's PATH, so install finds it in that folder alone.
+	// No claude on the Mac's PATH, so install looks where Anthropic's installer puts it, or
+	// fetches it (fac-as77.19.3). Every other Mac has a stand-in there.
+	noClaudeOnPath?: boolean;
+	// A claude program in ~/.local/bin, where Anthropic's installer puts it: that folder
+	// is not on the stand-in Mac's PATH.
 	claudeInLocalBin?: boolean;
 	// Anthropic's installer, as the stand-in curl serves it, fails: no claude is put
 	// in place, so a test sees what install does when Claude Code is still missing
@@ -350,6 +353,31 @@ const macIn = (dir: string, env: NodeJS.ProcessEnv): Mac => {
 };
 
 /**
+ * Every program that has a stand-in on a pretend Mac, by name: archon's stand-in stands at
+ * its absolute path in Archon's home, the rest in the Mac's stand-in folder. The links folder
+ * leaves every one of these out, so a missing stand-in is never the real program.
+ */
+const standInCommands = [
+	"agy",
+	"archon",
+	"bd",
+	"bdui",
+	"brew",
+	"claude",
+	"codesign",
+	"curl",
+	"gh",
+	"herdr",
+	"launchctl",
+	"npm",
+	"openclaw",
+	"pi",
+	"swift",
+	"tailscale",
+	"uv",
+];
+
+/**
  * A folder of links to this Mac's own commands on `path`, all but those named. It holds some three
  * thousand links, so it is made once and read by every Mac that needs it, in the folder the check's test
  * files share, because a template made in one of them is copied in another.
@@ -362,7 +390,7 @@ const commandsWithout = (absent: Array<string>, path: string): string => {
 	const made = scratchDir("factory-commands-");
 	const linked = new Set(absent);
 
-	for (const from of path.split(":")) {
+	for (const from of path.split(":").filter(Boolean)) {
 		let names: Array<string>;
 
 		try {
@@ -724,9 +752,9 @@ esac`,
 	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
 
-	// A claude program where the test asks for one (fac-as77.19.2): on PATH, or only in
-	// ~/.local/bin where Anthropic's installer puts it.
-	if (options.claudeOnPath) {stub(join(bin, "claude"), "exit 0");}
+	// A stand-in claude is on PATH unless the test asks for none, because install fetches
+	// Claude Code on a Mac without one.
+	if (!options.noClaudeOnPath) {stub(join(bin, "claude"), "exit 0");}
 
 	if (options.claudeInLocalBin) {stub(join(home, ".local", "bin", "claude"), "exit 0");}
 
@@ -1011,38 +1039,27 @@ exit 0`;
 	stub(join(bin, "swift"), `printf '%s\\n' "$*" >> "$SWIFT_LOG"\nexit 1`);
 	stub(join(bin, "codesign"), `printf '%s\\n' "$*" >> "$CODESIGN_LOG"\nexit 1`);
 
-	// The PATH every stand-in sits on, Homebrew's folder beside it, and, for a Mac before
-	// the core is on it, a folder of links to this Mac's own commands except the ones the
-	// core installs and the pi and brew the person may already have: setup must miss each
-	// of them until it installs one. A blank Mac also hides the JavaScript runtime with
-	// npm (fac-y6zb.2), so the installer must bring node. A non-bare, non-blank Mac keeps
-	// this Mac's PATH, as it has them already.
+	// The PATH every stand-in sits on, Homebrew's folder beside it, and a folder of links to
+	// this Mac's own other commands inside the check's scratch folder (fac-as77.180.3): no
+	// folder of the real Mac is on a pretend Mac's PATH, so when the scratch folder goes,
+	// nothing is found. The links leave out every program that has a stand-in, so a missing
+	// stand-in is "command not found" and never the real program; a Mac before the core is
+	// on it has no stand-in for the core's commands, a blank one also none for node and npm,
+	// and one without Homebrew none for brew, so setup must miss each of them until it
+	// installs one (fac-y6zb.2).
 	const homebrewBin = join(home, ".homebrew", "bin");
 
-	// This Mac's own agy never reaches the stand-in Mac: a test Mac has agy exactly when
-	// its test asks (options.agy), so the same tests give the same result on a Mac with
-	// agy and one without (fac-as77.98).
-	const inheritedPath = (process.env.PATH ?? "")
-		.split(":")
-		.filter((folder) => folder !== "" && !existsSync(join(folder, "agy")))
-		.join(":");
+	// `ps` has a stand-in only when a test names the Mac's processes, so only then is the real
+	// one left out. Node is no stand-in Mac's program to miss: the stand-ins themselves run on
+	// it, so the links keep it except on a blank Mac, which has no JavaScript runtime until
+	// Homebrew's node brings one (fac-y6zb.2).
+	const absent = [
+		...standInCommands,
+		...(options.processListing !== undefined ? ["ps"] : []),
+		...(options.blank === true ? ["node", "npx"] : []),
+	];
 
-	let searchPath = `${bin}:${homebrewBin}:${inheritedPath}`;
-
-	// A Mac with no Homebrew anywhere on PATH links this Mac's own commands except brew:
-	// the stub is left out above, and the system's own brew is filtered here, so the
-	// installer must refuse (fac-y6zb.2). It starts from the same links as a Mac before
-	// the core is on it, which hides the commands the core installs instead.
-	const hideBrew = withoutCore || options.noBrew === true;
-
-	if (hideBrew) {
-		// claude is absent too: a Mac built from this Mac's own commands does not inherit
-		// this Mac's own Claude Code, so a test that wants one there asks for it with
-		// claudeOnPath or claudeInLocalBin.
-		const absent = ["brew", "claude", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])];
-
-		searchPath = `${bin}:${homebrewBin}:${commandsWithout(absent, inheritedPath)}`;
-	}
+	const searchPath = `${bin}:${homebrewBin}:${commandsWithout(absent, process.env.PATH ?? "")}`;
 
 	// The shell a test runs in may itself run inside a Project Manager's pane or a Run,
 	// so none of its HERDR_ variables reach the Mac: project-manager/start would rename
@@ -1101,6 +1118,14 @@ exit 0`;
 		// The stand-in by its path, so an install still running after this folder is deleted
 		// fails instead of finding the real launchctl on PATH (fac-as77.176.1).
 		FACTORY_LAUNCHCTL: join(bin, "launchctl"),
+		// Its own Homebrew and Tailscale by their paths, so install never looks for them at
+		// this Mac's real places (fac-as77.180.3): a Homebrew found at its usual prefixes
+		// would put this Mac's own programs back on the stand-in Mac's PATH, and the
+		// Tailscale in the Mac app is this Mac's real one. A Mac with no Homebrew has no
+		// brew stand-in to name, so its variable names nothing inside its scratch folder
+		// and install looks for no other.
+		FACTORY_BREW_CANDIDATES: join(bin, "brew"),
+		FACTORY_TAILSCALE: join(bin, "tailscale"),
 	};
 
 	if (options.claudeInstallerFails) {env.CLAUDE_INSTALLER_FAILS = "1";}
@@ -1125,6 +1150,20 @@ exit 0`;
 	for (const profileKey of profileKeys) {delete env[profileKey];}
 
 	return macIn(dir, env);
+};
+
+/**
+ * Takes this Mac's own <name> off the stand-in Mac's PATH, for a test that needs a Mac without
+ * it. The folder of links is swapped for one without <name>, never changed, because other Macs
+ * read it too. The Mac's own stand-ins stay.
+ */
+export const withoutCommand = (mac: Mac, name: string): void => {
+	const own = `${dirname(mac.home)}/`;
+
+	mac.env.PATH = (mac.env.PATH ?? "")
+		.split(":")
+		.map((folder) => (folder.startsWith(own) ? folder : commandsWithout([name], folder)))
+		.join(":");
 };
 
 /** A Mac no test is handed: the folder it stands in, the environment its commands run with, and the
