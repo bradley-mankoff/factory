@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from factory_core.asks import LABEL, beside_question, comment_text, normalize_round, parse_ask
 from factory_core.epics import epic_branch_of
 from factory_core.page.reading import (
-    PARALLEL_LIMIT, beads_by_id, beads_folder, closed_beads_under, project_beads, run_json, run_json_partial,
+    PARALLEL_LIMIT, beads_by_id, beads_folder, closed_beads_under, project_beads, read_of_a_bead, run_json_partial,
 )
 from factory_core.place import BIN, FACTORY_DEMOS, file_value
 from factory_core.projects import is_root_bead, same_repo
@@ -93,10 +93,10 @@ def gates_reader_covers(reader, repo):
 def gate_asks_by_repo():
     """Every listed project's Human gates in one bin/factory read, by reader repo.
 
-    `factory asks --gates --json` with no project asks each project's queue
-    inside bin/factory, in parallel there, and names the reader each gate
-    came from, so a whole page build pays one factory start instead of one
-    per project (fac-as77.24.14). Beside the gates by reader it hands back
+    `factory asks --gates --json` with no project asks the queue of each
+    project with a paused Run inside bin/factory, in parallel there, and
+    names the reader each gate came from, so a whole page build pays one
+    factory start instead of one per project (fac-as77.24.14). Beside the gates by reader it hands back
     the readers whose gates read did not finish — Archon refused the
     queue or a Run behind a gate, or the read was cut off — named by
     bin/factory on its standard error (`factory: unfinished gates:`),
@@ -126,6 +126,25 @@ def gate_asks_by_repo():
             if isinstance(named, list) and all(isinstance(reader, str) for reader in named):
                 return shaped, set(named)
     return shaped, set() if complete else None
+
+
+# The Runs last named by runs_waiting_on_a_question, by the reader each gate was read through.
+_LAST_WAITING_RUNS = {}
+
+
+def runs_waiting_on_a_question():
+    """The Runs an open question on the main page waits for, for the Runs page to link to.
+
+    Only a gate waits on a Run, so this reads the gates alone and makes no picture of the main
+    page, which would read every project's Beads first. A project whose gates read did not finish
+    keeps the Runs last named for it, as the main page keeps its gates.
+    """
+    global _LAST_WAITING_RUNS
+    gates, unfinished = gate_asks_by_repo()
+    kept = _LAST_WAITING_RUNS if unfinished is None else {reader: _LAST_WAITING_RUNS.get(reader, set()) for reader in unfinished}
+    named = {reader: {ask["run"] for ask in asks if ask["run"]} for reader, asks in gates.items()}
+    _LAST_WAITING_RUNS = {reader: named.get(reader, set()) | kept.get(reader, set()) for reader in {*named, *kept}}
+    return set().union(*_LAST_WAITING_RUNS.values())
 
 
 # The last Ask read for each Bead, by (Beads folder, Bead id), and the last
@@ -290,7 +309,7 @@ class BeadAsks(NamedTuple):
 
     asks: list
     complete: bool  # every comments read finished
-    fresh: set  # the Beads whose comments were read now
+    fresh: set  # the Beads whose comments are read as they stand now
     labelled: set  # the Beads still carrying the label
 
 
@@ -331,8 +350,8 @@ def bead_asks(repo, beads):
         return BeadAsks([], True, set(), set())
 
     def entry_for(bead_id):
-        comments = run_json(["bd", "-C", repo, "comments", bead_id, "--json"])
-        if not isinstance(comments, list):
+        comments = read_of_a_bead(repo, "comments", bead_id)
+        if comments is None:
             with _LAST_BEAD_ASK_LOCK:
                 kept = _LAST_BEAD_ASK.get((folder, bead_id))
             if kept is None:
@@ -593,8 +612,8 @@ def ask_context(asks, beads, repo):
                 # — the last finished read predates it, or none ever
                 # finished — for not naming it says nothing about whether
                 # its own show read answers (fac-as77.24.14).
-                shown = run_json(["bd", "-C", repo, "show", ask["bead"], "--json"])
-                shown_bead = shown[0] if isinstance(shown, list) and shown else shown
+                shown = read_of_a_bead(repo, "show", ask["bead"])
+                shown_bead = shown[0] if shown else None
                 if isinstance(shown_bead, dict) and isinstance(shown_bead.get("description"), str):
                     ask["spec"] = shown_bead["description"]
                 elif isinstance(shown_bead, dict):

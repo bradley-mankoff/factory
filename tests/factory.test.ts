@@ -498,7 +498,8 @@ args = sys.argv[1:]
 here = os.path.realpath(os.getcwd())
 with open(os.environ["ARCHON_LOG"], "a") as log:
     log.write(json.dumps({"args": args, "cwd": here, "path": os.environ.get("PATH", "")}) + "\n")
-project = json.load(open(os.environ["ARCHON_FIXTURE"])).get(here, {})
+shown = json.load(open(os.environ["ARCHON_FIXTURE"]))
+project = shown.get(here, {})
 sub = args[1] if len(args) > 1 else ""
 named = args[2] if len(args) > 2 and not args[2].startswith("--") else None
 items = project.get("items", [])
@@ -521,6 +522,9 @@ elif sub == "attention":
     if project.get("queueRefused"):
         refuse("could not read its attention queue")
     print(json.dumps({"ok": True, "action": "attention", "scope": {"kind": "project"}, "items": items}))
+elif sub == "runs":
+    print(json.dumps({"runs": [{"id": item.get("run", {}).get("id", item.get("runId")), "status": "paused", "working_path": repo}
+                               for repo, one in shown.items() for item in one.get("items", [])]}))
 elif sub == "get":
     refused = project.get("getRefused", {}).get(named)
     if refused is not None or named not in runs:

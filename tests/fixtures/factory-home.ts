@@ -62,6 +62,8 @@ export type Home = {
 	env: NodeJS.ProcessEnv;
 	/** Makes a project on this Mac's list, with a root Bead of the priority named, unless it is to have none, and the Beads given. */
 	project: (name: string, options?: { priority?: number; state?: string; beads?: Array<Bead>; due?: string; rootless?: boolean }) => string;
+	/** Makes these folders the Mac's project list. */
+	listed: (folders: Array<string>) => void;
 	/** The Beads a project holds now. */
 	beads: (name: string) => Array<Bead>;
 	runs: (runs: Array<ArchonRun>) => void;
@@ -185,6 +187,7 @@ export const factoryHome = (): Home => {
 		HOME: home,
 		PATH: `${bin}:${process.env.PATH ?? ""}`,
 		STAND_INS: standIns,
+		BD_CALLS_LOG: join(standIns, "bd.log"),
 		TMPDIR: process.env.TMPDIR,
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		// A gate's answer asks the person's login shell for its PATH, and the stand-ins must stay first on it.
@@ -231,6 +234,7 @@ export const factoryHome = (): Home => {
 
 			return folder;
 		},
+		listed: (folders) => writeFileSync(join(config, "projects"), `${folders.join("\n")}\n`),
 		beads: (name) => {
 			return promised<Array<Bead>>(readFileSync(join(folderOf(name), ".beads", "stand-in.json"), "utf8"));
 		},
