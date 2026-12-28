@@ -21,6 +21,7 @@ import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -1444,10 +1445,11 @@ void test("a helper agent in print mode hands back its answer and never looks up
 	delete env.WORKFLOW_ID;
 	delete env.FACTORY_RUN_PID;
 
+	// Detached, so the finally below can stop the helper whole — pi and anything it spawned, in its group.
 	const child: ChildProcess = spawn(
 		piOnPath(),
 		[...piArgs(["--mode", "json", "-p", "--no-session"], [blockedMark, testProvider, herdrIntegration]), "say what you found"],
-		{ cwd: machine.repo, stdio: ["ignore", "pipe", "pipe"], env },
+		{ cwd: machine.repo, detached: true, stdio: ["ignore", "pipe", "pipe"], env },
 	);
 
 	// Hold the model's reply, so the helper's turn stays open while the test watches for a
@@ -1473,10 +1475,14 @@ void test("a helper agent in print mode hands back its answer and never looks up
 		// reaching the provider, breaking at once on a lookup's log line: a helper that looked
 		// up its Manager's Asks has written that line by then, and one that did not has had
 		// the same time to do it. Only then is the reply let go to end the turn. The request
-		// itself, and the helper's exit after it, are waited for with no limit of this test's
-		// own, only until they are there or the helper has exited: how long pi takes to start
-		// and answer on a busy Mac is pi's time, not a deadline this test may fail on.
+		// itself, and the helper's exit after it, take the five-minute hang limit in
+		// tests/fixtures/hang-limit.ts, so a helper hung for good fails this test naming the
+		// wait instead of holding the check, and the finally below stops it whole.
+		const hang = hangLimit();
+
 		while (lines(machine.providerLog).length === 0 && !exited()) {
+			hang.failIfHung(`the helper's request never reached the test provider\nstderr: ${stderr}`);
+
 			await new Promise((resolve) => {
 				setTimeout(resolve, 20);
 			});
@@ -1492,14 +1498,12 @@ void test("a helper agent in print mode hands back its answer and never looks up
 
 		release(machine.replyHold);
 
-		const code = await new Promise<number | null>((resolve) => {
+		const exitedPromise = new Promise<number | null>((resolve) => {
 			if (exited()) {resolve(child.exitCode);}
-			else {
-				child.once("exit", (exitCode) => {
-					resolve(exitCode);
-				});
-			}
+			else {child.once("exit", (exitCode) => {resolve(exitCode);});}
 		});
+
+		const code = await hang.untilEnded(exitedPromise, "the helper never exited after its reply was let go");
 
 		assert.equal(code, 0, `the helper exits 0, not crashed on its Manager's waiting mark\nstderr: ${stderr}\nstdout: ${stdout}`);
 		assert.ok(stdout.includes("answered"), `the helper's answer is printed\nstdout: ${stdout}`);
@@ -1509,8 +1513,7 @@ void test("a helper agent in print mode hands back its answer and never looks up
 	} finally {
 		release(machine.replyHold);
 		release(machine.factoryHold);
-
-		if (child.exitCode === null) {child.kill("SIGKILL");}
+		stopProgram(child);
 	}
 });
 

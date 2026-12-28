@@ -18,10 +18,11 @@
  * them — naming one would make every change in that folder pick this test.
  *
  * A stand-in for Node writes down each test file it is handed, end as well as start, in every
- * test but the two that are about how Node itself runs files: how many run at once, and every
- * file under no option with the closing report. A handed file holding `process.exit(1)` fails
- * the stand-in, as a failing test would fail Node. The report's own findings — which file took
- * longest — are asserted only where real Node and the real reporter ran.
+ * test but the three that are about how Node itself runs files: how many run at once, every
+ * file under no option, and a failing file's closing report. A handed file holding
+ * `process.exit(1)` fails either one, as a failing test would fail Node. The report's own
+ * findings — which file took longest — are asserted only where real Node and the real
+ * reporter ran.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -32,40 +33,30 @@ import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
-/** A test file that notes when it starts and ends, and holds `text` as the names it uses. Between them it waits until at least SAMPLE_HOLD_STARTS files are running at once (three unless the test names fewer) and no new file has started for a second, so every file Node started together is in the log before any of them ends, and none ends early enough to hide another. A ten-second deadline ends the wait where fewer than that many end up running together, including the last file or two of an ordinary run. */
-const testFile = (name: string, text: string): string => `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+/** What an ordinary sample waits for, over the counts in its log (`starts`, `ends` and `running` are their numbers, and `togetherPeak` the most ever running at one poll): at least `wanted` files running together at some poll — SAMPLE_HOLD_STARTS, three unless the test names fewer — with no new file started for a second since, so every file Node started together is in the log before any of them ends and a fourth or fifth cannot hide; or every file of its run started, SAMPLE_TOTAL, which the test names. After that second arm no file can start to join it, so it is what ends the last files of a run, which may never see that many running together once an earlier file of their wave has ended. */
+const togetherOrAllStarted = "(total > 0 && starts >= total) || (togetherPeak >= wanted && Date.now() - lastStartAt >= 1000)";
+
+/** A test file that notes when it starts and ends and holds `text` as the names it uses. Between them it waits until `condition` holds over those counts, polling the log it writes itself. A deadline — `deadlineMs`, ten seconds unless the sample waits across every wave — ends a wait whose condition can no longer hold because the files that would satisfy it are waiting for a slot this file's ending would free: only a broken concurrency reaches it, never a run that goes well, where the condition or, for an ordinary file, every file having started ends the wait. */
+const sampleFile = (name: string, text: string, condition: string, deadlineMs = 10_000): string => `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 /* ${text} */
 void test("${name}", async () => {
 	const log = process.env.RAN ?? "";
 	const wanted = Number(process.env.SAMPLE_HOLD_STARTS ?? "3");
+	const total = Number(process.env.SAMPLE_TOTAL ?? "0");
 	appendFileSync(log, "start ${name}\\n");
-	const until = Date.now() + 10000;
+	const until = Date.now() + ${deadlineMs};
+	let togetherPeak = 0;
 	let lastStartCount = -1;
 	let lastStartAt = Date.now();
 	while (Date.now() < until) {
 		const seen = existsSync(log) ? readFileSync(log, "utf8").split("\\n") : [];
 		const starts = seen.filter((line) => line.startsWith("start ")).length;
-		const running = starts - seen.filter((line) => line.startsWith("end ")).length;
+		const ends = seen.filter((line) => line.startsWith("end ")).length;
+		const running = starts - ends;
+		if (running > togetherPeak) {togetherPeak = running;}
 		if (starts !== lastStartCount) {lastStartCount = starts; lastStartAt = Date.now();}
-		if (running >= wanted && Date.now() - lastStartAt >= 1000) {break;}
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-	appendFileSync(log, "end ${name}\\n");
-});
-`;
-
-/** The slowest sample: alphabetically first, so Node starts it in the first wave, and it ends only once every other sample has ended, so its file takes longest however the Mac is loaded. */
-const slowTestFile = (name: string, text: string, others: number): string => `import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { test } from "node:test";
-/* ${text} */
-void test("${name}", async () => {
-	const log = process.env.RAN ?? "";
-	appendFileSync(log, "start ${name}\\n");
-	const until = Date.now() + 30000;
-	while (Date.now() < until) {
-		const seen = existsSync(log) ? readFileSync(log, "utf8").split("\\n") : [];
-		if (seen.filter((line) => line.startsWith("end ")).length >= ${others}) {break;}
+		if (${condition}) {break;}
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	}
 	appendFileSync(log, "end ${name}\\n");
@@ -103,6 +94,17 @@ const testTexts = {
 const always = ["core-names", "flows-marker", "instructions", "prompt-arguments", "skills", "version-set"];
 
 const everyTest = Object.keys(testTexts).sort();
+
+/** The closing report in a check's output: from its slowest-files line to the end, without the picked-files lines the harness joins on from its other stream. */
+const closingLines = (output: string): Array<string> => {
+	const lines = output.split("\n");
+	const at = lines.findIndex((line) => line.includes("five slowest test files"));
+
+	return lines.slice(at).filter((line) => line !== "" && !line.startsWith("reach:"));
+};
+
+/** How many of the closing report's lines name a test file with its time. */
+const namedSlowest = (output: string): number => closingLines(output).filter((line) => /^check: tests\/[^ ]+\.test\.ts \(\d+ms\)$/.test(line)).length;
 
 type Repo = {
 	dir: string;
@@ -185,7 +187,8 @@ const scratchRepo = ({ realNode = false, cores = 10 } = {}): Repo => {
 	write("tests/fixtures/sample-stand.ts", "export const sampleStand = 1;\n");
 	write("tests/fixtures/sample-home.ts", `export { sampleStand } from "./sample-stand.ts";\n`);
 
-	for (const [name, text] of Object.entries(testTexts)) {write(`tests/${name}.test.ts`, name === "aaa-slow" ? slowTestFile(name, text, Object.keys(testTexts).length - 1) : testFile(name, text));}
+	// aaa-slow is alphabetically first, so Node starts it in the first wave, and it waits until every other sample has ended, so its file takes longest however the Mac is loaded; its deadline spans every wave.
+	for (const [name, text] of Object.entries(testTexts)) {write(`tests/${name}.test.ts`, name === "aaa-slow" ? sampleFile(name, text, `ends >= ${Object.keys(testTexts).length - 1}`, 30_000) : sampleFile(name, text, togetherOrAllStarted));}
 
 	git("init", "-q", "-b", "main");
 	commit();
@@ -223,7 +226,7 @@ const reachedBy = (path: string, text: string): Array<string> => {
 };
 
 void test("a test file that changed runs, and one that names no changed file does not", () => {
-	assert.deepEqual(reachedBy("tests/alone.test.ts", testFile("alone", "changed")), ["alone"]);
+	assert.deepEqual(reachedBy("tests/alone.test.ts", sampleFile("alone", "changed", togetherOrAllStarted)), ["alone"]);
 });
 
 void test("a test file that names a changed program runs", () => {
@@ -275,8 +278,8 @@ void test("changed means since FACTORY_BASE_COMMIT, with uncommitted, untracked 
 	const base = repo.commit();
 	repo.write("bin/zorpland", "#!/bin/sh\necho committed\n");
 	repo.commit();
-	repo.write("tests/alone.test.ts", testFile("alone", "uncommitted"));
-	repo.write("tests/new.test.ts", testFile("new", "untracked"));
+	repo.write("tests/alone.test.ts", sampleFile("alone", "uncommitted", togetherOrAllStarted));
+	repo.write("tests/new.test.ts", sampleFile("new", "untracked", togetherOrAllStarted));
 	renameSync(join(repo.dir, "tests/fixtures/sample-home.ts"), join(repo.dir, "elsewhere.ts"));
 
 	const { status, output, ran } = repo.check(["--reach"], { FACTORY_BASE_COMMIT: base });
@@ -335,11 +338,12 @@ void test("every test runs, and one line says so, on a branch made from its own 
 });
 
 void test("with --reach test files run three at a time on ten cores, a third of them and never fewer than two", () => {
-	const ten = scratchRepo({ realNode: true }).check(["--reach"]);
+	const ten = scratchRepo({ realNode: true }).check(["--reach"], { SAMPLE_TOTAL: String(always.length) });
 	assert.equal(ten.status, 0, ten.output);
 	assert.equal(ten.atOnce, 3, `${ten.atOnce} test files ran at once on ten cores`);
+	assert.equal(namedSlowest(ten.output), 5, "five slowest test files are named under --reach too");
 
-	const three = scratchRepo({ realNode: true, cores: 3 }).check(["--reach"], { SAMPLE_HOLD_STARTS: "2" });
+	const three = scratchRepo({ realNode: true, cores: 3 }).check(["--reach"], { SAMPLE_HOLD_STARTS: "2", SAMPLE_TOTAL: String(always.length) });
 	assert.equal(three.status, 0, three.output);
 	assert.equal(three.atOnce, 2, `${three.atOnce} test files ran at once on three cores`);
 });
@@ -347,7 +351,7 @@ void test("with --reach test files run three at a time on ten cores, a third of 
 void test("the output names each picked test file and why it was picked", () => {
 	const repo = scratchRepo();
 	repo.write("bin/zorpland", "#!/bin/sh\necho changed\n");
-	repo.write("tests/alone.test.ts", testFile("alone", "changed"));
+	repo.write("tests/alone.test.ts", sampleFile("alone", "changed", togetherOrAllStarted));
 	const { status, output } = repo.check(["--reach"]);
 	assert.equal(status, 0, output);
 	assert.match(output, /tests\/names-zorpland\.test\.ts: it names bin\/zorpland/);
@@ -362,34 +366,28 @@ void test("with the option no full-check slot is taken", () => {
 	assert.equal(existsSync(join(repo.home, ".local", "share", "factory", "check-slots")), false);
 });
 
-/** The closing report in a check's output: from its slowest-files line to the end, without the picked-files lines the harness joins on from its other stream. */
-const closingLines = (output: string): Array<string> => {
-	const lines = output.split("\n");
-	const at = lines.findIndex((line) => line.includes("five slowest test files"));
-
-	return lines.slice(at).filter((line) => line !== "" && !line.startsWith("reach:"));
-};
-
 void test("a failing test still closes with the report, and the check keeps its failing status", () => {
-	const repo = scratchRepo();
-	repo.write("tests/alone.test.ts", `${testFile("alone", "changed, so it runs")}\nprocess.exit(1);\n`);
-	const { status, output } = repo.check(["--reach"]);
+	const repo = scratchRepo({ realNode: true });
+	repo.write("tests/alone.test.ts", `${sampleFile("alone", "changed, so it runs", togetherOrAllStarted)}\nprocess.exit(1);\n`);
+	// alone exits at the top level, before its test body can log a start, so the log holds six starts: SAMPLE_TOTAL counts the files that log.
+	const { status, output } = repo.check(["--reach"], { SAMPLE_TOTAL: String(always.length) });
 	assert.equal(status, 1, output);
 	const lines = closingLines(output);
 	assert.match(lines.join("\n"), /five slowest test files.*can share one/);
+	assert.equal(namedSlowest(output), 5, "five slowest test files are named after a failure");
 	assert.match(lines.at(-1) ?? "", /check: processor time: [0-9.]+s/);
 });
 
 void test("without the option every test file runs, under a full-check slot", () => {
 	const repo = scratchRepo({ realNode: true });
-	const { status, output, ran } = repo.check([]);
+	const { status, output, ran } = repo.check([], { SAMPLE_TOTAL: String(everyTest.length) });
 	assert.equal(status, 0, output);
 	assert.deepEqual(ran, everyTest);
 	assert.equal(existsSync(join(repo.home, ".local", "share", "factory", "check-slots")), true);
 
 	const lines = closingLines(output);
 	assert.match(lines.join("\n"), /five slowest test files.*can share one/);
-	assert.equal(lines.filter((line) => /^check: tests\/[^ ]+\.test\.ts \(\d+ms\)$/.test(line)).length, 5, "five slowest test files are named");
+	assert.equal(namedSlowest(output), 5, "five slowest test files are named");
 	assert.match(lines[lines.findIndex((line) => line.includes("five slowest")) + 1], /tests\/aaa-slow\.test\.ts \(\d+ms\)/, "the slowest file is the one that ended last");
 	assert.match(lines.join("\n"), /check: processor time: [0-9.]+s/);
 });

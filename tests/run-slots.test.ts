@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised, root } from "./fixtures/factory-home.ts";
+import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
 import type { Answer, ArchonRun, Home } from "./fixtures/factory-home.ts";
 
 type Start = { folder?: string; env?: NodeJS.ProcessEnv };
@@ -192,14 +193,25 @@ void test("factory unqueue while a look is starting that request takes nothing o
 	// between the look's asking and the unqueue reaching that lock.
 	mac.stand("archon-hold-start", "");
 	const heldStart = join(mac.env.STAND_INS ?? "", "archon-hold-start");
-	const looking = spawn(join(root, "bin", "run-slots"), ["--", archonOf(mac), "factory", "look"], { cwd: mac.home, env: { ...mac.env, FACTORY_RUN_SPACING_SECONDS: "0" }, stdio: "ignore" });
+	// Both programs are spawned detached, so the finally below can stop each in its group. The
+	// Archon the look starts is not among them: bin/run-slots starts it with
+	// start_new_session=True, in a session of its own, so stopProgram(looking) does not reach
+	// it. What lets that held stand-in Archon go in the finally is its rmSync(heldStart)
+	// before stopProgram(looking): with the hold file gone, it stops waiting and ends.
+	const looking = spawn(join(root, "bin", "run-slots"), ["--", archonOf(mac), "factory", "look"], { cwd: mac.home, detached: true, env: { ...mac.env, FACTORY_RUN_SPACING_SECONDS: "0" }, stdio: "ignore" });
 	const looked = new Promise((resolve) => {looking.on("close", resolve);});
 	let unqueuing: ReturnType<typeof spawn> | undefined;
 	let unqueuedOut = "";
 	let unqueuedErr = "";
 
 	try {
+		// The waits below take the five-minute hang limit in tests/fixtures/hang-limit.ts, so a
+		// program hung for good fails this test naming the wait instead of holding the check,
+		// and the finally below stops both programs in their groups and lets the held Archon go.
+		const hang = hangLimit();
+
 		while (started(mac).length === 0 && looking.exitCode === null) {
+			hang.failIfHung("waiting for the look to ask Archon for the start of appa-epic1.1");
 			await new Promise((resolve) => {setTimeout(resolve, 20);});
 		}
 
@@ -207,7 +219,7 @@ void test("factory unqueue while a look is starting that request takes nothing o
 		// meanwhile: without unqueue taking that lock, the request would be there to take out.
 		assert.deepEqual(waitingBeads(mac), ["appa-epic1.1"]);
 
-		unqueuing = spawn(join(root, "bin", "factory"), ["unqueue", "appa-epic1.1"], { cwd: mac.home, env: mac.env, stdio: ["ignore", "pipe", "pipe"] });
+		unqueuing = spawn(join(root, "bin", "factory"), ["unqueue", "appa-epic1.1"], { cwd: mac.home, detached: true, env: mac.env, stdio: ["ignore", "pipe", "pipe"] });
 		unqueuing.stdout.on("data", (chunk: Buffer) => {unqueuedOut += chunk.toString();});
 		unqueuing.stderr.on("data", (chunk: Buffer) => {unqueuedErr += chunk.toString();});
 		const unqueued = new Promise<number | null>((resolve) => {unqueuing!.on("close", (code) => {resolve(code);});});
@@ -226,22 +238,22 @@ void test("factory unqueue while a look is starting that request takes nothing o
 		};
 
 		while (!atTheLock() && unqueuing.exitCode === null) {
+			hang.failIfHung("waiting for the unqueue command to reach the run-requests lock");
 			await new Promise((resolve) => {setTimeout(resolve, 20);});
 		}
 
 		rmSync(heldStart);
-		const status = await unqueued;
-		await looked;
+		const status = await hang.untilEnded(unqueued, "waiting for the unqueue command to end");
+		await hang.untilEnded(looked, "waiting for the look to end");
 		assert.notEqual(status, 0, unqueuedOut);
 		assert.match(unqueuedErr, /has started as Run 00000000-1111-1111-1111-111111111111 .*archon workflow cancel 00000000-1111-1111-1111-111111111111/);
 		assert.deepEqual(started(mac), ["appa-epic1.1"]);
 		assert.deepEqual(waiting(mac), []);
 	} finally {
 		rmSync(heldStart, { force: true });
+		stopProgram(looking);
 
-		if (looking.exitCode === null) {looking.kill("SIGKILL");}
-
-		if (unqueuing && unqueuing.exitCode === null) {unqueuing.kill("SIGKILL");}
+		if (unqueuing) {stopProgram(unqueuing);}
 	}
 });
 
