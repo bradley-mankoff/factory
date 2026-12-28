@@ -511,20 +511,35 @@ def run_or_stop(folder, what, args):
     return out
 
 
-def git_at(repo, *args):
-    """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable."""
+def git_at(repo, *args, timeout=None):
+    """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable.
+
+    Git is cut off at a timeout, where one is given, and then counts as unreadable. Only reads take one, since run_bounded lets a signal end what it runs.
+    """
+    command = ["git", "-C", repo, *args]
     try:
-        done = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+        if timeout is None:
+            done = subprocess.run(command, capture_output=True, text=True)
+        else:
+            done = run_bounded(command, default_timeout=timeout)
     except OSError:
         return None, ""
+    if done is None:
+        return None, ""
     return done.returncode, done.stdout.strip()
+
+
+def object_id(repo, revision):
+    """The id of the object a revision names, or '' where it names none."""
+    status, found = git_at(repo, "rev-parse", "--verify", "-q", revision)
+    return found if status == 0 else ""
 
 
 def branch_head(repo, branch):
     """The head sha of a branch where the repo names it locally or on origin, or ''."""
     for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
-        status, head = git_at(repo, "rev-parse", "--verify", "-q", ref)
-        if status == 0 and head:
+        head = object_id(repo, ref)
+        if head:
             return head
     return ""
 

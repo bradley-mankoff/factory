@@ -3,7 +3,7 @@
 filters, `workflow status` naming the `owner` of each running or paused Run (reachable, unless the
 test gave the Run another), `workflow get`, `workflow attention`, `workflow approve` and
 `reject`, and a detached `workflow run` and `resume`, whose Run is listed as running once the call
-returns, as Archon's is, stamped with when it began and last moved.
+returns, as Archon's is, stamped with when it began and last moved, with its project and `follows` input.
 
 A paused Run with a `question` waits at a Human gate, in its `working_path` project's queue, until it
 is approved or rejected. A Run's nodes are left out unless --verbose is given, as the real Archon
@@ -151,6 +151,8 @@ elif args[:2] in (["workflow", "run"], ["workflow", "resume"]):
             old = next(each for each in runs if each["id"] == args[args.index("--supersedes") + 1])
             workflow, message = old["workflow_name"], old["user_message"]
         run = {"id": f"{len(runs):08d}-1111-1111-1111-111111111111", "workflow_name": workflow, "user_message": message, "started_at": stamp, "last_activity_at": stamp}
+        run["codebase_name"] = os.path.basename(os.getcwd())
+        run["metadata"] = {"inputs": {"follows": next((word.partition("follows=")[2] for word in args if word.startswith("follows=")), "")}}
         if hanging != "silent":
             print(f"[workflow] Transcript: /runs/{run['id']}.jsonl", flush=True)
     save([each for each in runs if each["id"] != run["id"]] + [{**run, "status": "running", "owner": "reachable", "last_activity_at": now_iso()}])

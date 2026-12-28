@@ -139,7 +139,7 @@ void test("a job launchd loaded from another home's folder is left running when 
 
 		for (const line of elsewhere) {assert.ok(loaded(mac).includes(line), `still loaded: ${line}`);}
 
-		assert.deepEqual(Object.keys(jobFiles(mac)), ["factory.gm", "factory.run-look", "factory.tmp-sweep"], "this home's own files are gone");
+		assert.deepEqual(Object.keys(jobFiles(mac)), ["factory.daily-promotion", "factory.gm", "factory.run-look", "factory.tmp-sweep"], "this home's own files are gone");
 	});
 });
 
