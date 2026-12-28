@@ -16,7 +16,7 @@ import threading
 import time
 from factory_core.page import actions
 from factory_core.page.actions import (
-    ACTION_KEY, answer_ask, authorized, change_priority_floor, set_all_projects_going, set_priority,
+    action_key, answer_ask, change_priority_floor, refusal, set_all_projects_going, set_priority,
     set_project_going,
 )
 from factory_core.page.bars import (
@@ -59,7 +59,7 @@ def screen(name, **filled):
     """A screen as it is served: its HTML with the shared script and its own in it, and the words
     this answer fills in. One request brings the whole screen, which suits a phone on a slow link."""
     script = f"<script>\n{file_of('shared.js')}{file_of(name + '.js')}</script>"
-    shown = file_of(name + ".html").replace("__SCRIPTS__", script).replace("__HUB_ACTION_KEY__", ACTION_KEY)
+    shown = file_of(name + ".html").replace("__SCRIPTS__", script).replace("__HUB_ACTION_KEY__", action_key())
     for place, words in filled.items():
         shown = shown.replace(place, words)
     return shown
@@ -199,15 +199,15 @@ class Hub(BaseHTTPRequestHandler):
         Every action is refused — and changes nothing — unless it carries the
         key the page was served with and arrives at the loopback address at this
         server's port or at this Mac's recorded Tailscale name with the
-        person's recorded login (authorized). The writes this server ever
+        person's recorded login (refusal). The writes this server ever
         takes are POST /answer, POST /priority, POST /floor, POST /go,
         POST /go-all and POST /<page>/settings, which hands a bar page's
         settings save to that bar's settings program and writes nothing
         itself (fac-as77.24.3); every other POST is refused as before.
         """
         path = urlsplit(self.path).path
-        # Every write this server takes, with the refusal its guard answers in
-        # its own words: one map, so a new action is named once, here.
+        # Every write this server takes, with what its guard answers someone who
+        # is not the person: one map, so a new action is named once, here.
         actions = {
             "/answer": (answer_ask, "only the person can answer from this page"),
             "/priority": (set_priority, "only the person can change a priority from this page"),
@@ -227,8 +227,9 @@ class Hub(BaseHTTPRequestHandler):
         if path not in actions:
             self.answer(405, "text/plain; charset=utf-8", b"read only\n", headers=(("Allow", "GET"),))
             return
-        handler, refused = actions[path]
-        if not authorized(self):
+        handler, not_the_person = actions[path]
+        refused = refusal(self, not_the_person)
+        if refused:
             self.answer(403, "application/json", json.dumps({"message": refused}).encode())
             return
         try:
@@ -298,5 +299,6 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: hub-serve <port>")
     actions.HUB_PORT = int(sys.argv[1])
+    action_key()  # Now, so two first requests at once cannot each make one.
     threading.Thread(target=start_again_when_replaced, args=(os.path.dirname(HERE),), daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", actions.HUB_PORT), Hub).serve_forever()
