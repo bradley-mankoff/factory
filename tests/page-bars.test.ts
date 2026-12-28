@@ -5,9 +5,9 @@
  * bar-kit's own, which every program that draws one tests against.
  */
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { factoryHome, loopStep, promised } from "./fixtures/factory-home.ts";
 import type { ArchonRun, Bead, Home, Json } from "./fixtures/factory-home.ts";
 import { all, button, keyIn, openScreen, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
@@ -176,14 +176,18 @@ const going = (id: string, message: string, more: Partial<ArchonRun> = {}): Arch
 	id, status: "running", workflow_name: "factory-build", codebase_name: "x/alpha", user_message: message, started_at: "2026-12-25T10:00:00Z", ...more,
 });
 
-/** Puts starts in the Run queue, in this order. */
-const queued = (mac: Home, starts: Array<Record<string, string>>): void => {
-	const queue = join(mac.factory, "run-queue");
-	mkdirSync(queue);
+/** A build of a Bead as `queued` takes it. */
+const build = (pane: string, bead: string, from: string) => ({ args: ["run", "factory-build", `${pane} · ${bead}`], folder: from, pane });
 
-	for (const [place, each] of starts.entries()) {
-		writeFileSync(join(queue, `0000000${place}-${process.pid}`), JSON.stringify({ state: "waiting", pid: process.pid, order: place, workflow: "factory-build", ...each }));
+/** Asks for starts that have to wait, in this order: each the arguments of `archon workflow`, the folder and the pane. */
+const queued = (mac: Home, starts: Array<{ args: Array<string>; folder: string; pane: string }>): void => {
+	mac.run("factory", ["pause"]);
+
+	for (const { args, folder, pane } of starts) {
+		assert.match(mac.run("run-slots", ["--", "archon", "workflow", ...args], { cwd: folder, env: { FACTORY_PM_AGENT: pane } }).stderr, /queued for a free Run slot/);
 	}
+
+	mac.run("factory", ["resume"]);
 };
 
 /** Changes a Bead, which moves the project's store on. */
@@ -385,13 +389,16 @@ void test("the Runs page names the builds that wait for their turn as it names R
 	mac.git(folder, "worktree", "add", "-q", "--detach", worktree);
 	const beta = mac.project("beta", { beads: [{ id: "beta-1", title: "Beta's own", parent: "beta-root" }] });
 	mac.runs([]);
+	const gone = join(mac.home, "epics", "gone");
+	mac.git(folder, "worktree", "add", "-q", "--detach", gone);
 	queued(mac, [
-		{ pane: "em-alpha-alpha-1", bead: "alpha-1.2", folder: worktree, message: "em-alpha-alpha-1 · alpha-1.2" },
-		{ pane: "pm-beta", bead: "beta-1", folder: beta, message: "pm-beta · beta-1" },
-		{ pane: "pm-beta", workflow: "factory-research", folder: beta, message: "pm-beta · Which feed?" },
-		{ pane: "pm-beta", workflow: "", folder: beta, description: "resume of Run 1234" },
-		{ pane: "em-alpha-alpha-1", bead: "alpha-1.1" },
+		build("em-alpha-alpha-1", "alpha-1.2", worktree),
+		build("pm-beta", "beta-1", beta),
+		{ args: ["run", "factory-research", "pm-beta · Which feed?"], folder: beta, pane: "pm-beta" },
+		{ args: ["resume", "1234"], folder: beta, pane: "pm-beta" },
+		build("em-alpha-alpha-1", "alpha-1.1", gone),
 	]);
+	rmSync(gone, { recursive: true });
 	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder: worktree });
 	const page = await servePage(mac);
 	await onceNamed(page, "The page folds", "Beta's own");
@@ -410,22 +417,18 @@ void test("the Runs page names the builds that wait for their turn as it names R
 		assert.deepEqual(await waits(query), ["the Factory is paused: the Mac is needed", [first, last]]);
 	}
 
-	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 4 {2}resume of Run 1234: It was queued before the update.*\nwaiting 5 {2}: It was queued before the update.*\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
+	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 4 {2}resume of Run 1234: .*\nwaiting 5 {2}factory-build Run for Bead alpha-1\.1: .*\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
 });
 
 void test("a resumed Run that waits for its turn is named as Runs are, with its Workflow, once Archon has said what it is", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: alphaBeads });
-	const queue = join(mac.factory, "run-queue");
 	const stopped = { working_path: folder, status: "failed" };
 	mac.runs([
 		going("11111111-build", "em-alpha-alpha-1 · alpha-1.1", stopped),
 		going("22222222-review", "eo-alpha-alpha-1 · alpha-1", { ...stopped, workflow_name: "factory-epic-review" }),
 	]);
 	mac.run("factory", ["pause", "the Mac is needed"]);
-	after(() => {
-		for (const name of readdirSync(queue).filter((each) => /^\d+-\d+$/.test(each))) {process.kill(Number(name.split("-")[1]));}
-	});
 
 	for (const run of ["11111111-build", "22222222-review"]) {
 		const { stderr } = mac.run("run-slots", ["--", "archon", "workflow", "resume", run], { cwd: folder });
