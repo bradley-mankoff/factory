@@ -21,7 +21,7 @@ import sys
 from factory_core import news
 from factory_core.managers import START, ManagerNotStarted, find, label_for, open_in_new_space, refusal_inside_a_run
 from factory_core.place import BIN
-from factory_core.projects import priority_floor, project_name, project_roadmap
+from factory_core.projects import below_priority_floor, priority_floor, project_name, project_roadmap
 
 
 def why_it_waits(folder):
@@ -31,8 +31,8 @@ def why_it_waits(folder):
     entry = project_roadmap(folder)
     if entry.get("state") in ("paused", "retired"):
         return f"is {entry['state']}"
-    floor, priority = priority_floor(), entry.get("priority")
-    return f"is below the priority floor P{floor}" if floor is not None and isinstance(priority, int) and priority > floor else ""
+    floor = priority_floor()
+    return f"is below the priority floor P{floor}" if below_priority_floor(entry, floor) else ""
 
 
 def leave(label, line, *how):

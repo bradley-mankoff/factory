@@ -1,24 +1,23 @@
 /**
- * The status page's other screens: Runs, from the Factory itself, and Memory and Usage, from the menu
- * bar apps' own snapshots (bars.py and runs_page.py in bin/factory_core/page/, drawn by bar.js). The
- * example snapshots are bar-kit's own, which every program that draws one tests against.
+ * The status page's other screens: Memory and Usage, from the menu bar apps' own snapshots (bars.py in
+ * bin/factory_core/page/, drawn by bar.js), and the facts of Runs, from the Factory itself
+ * (runs_facts.py there; what its page shows is tests/page-runs-view.test.ts). The example snapshots are
+ * bar-kit's own, which every program that draws one tests against.
  */
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { factoryHome, loopStep, promised } from "./fixtures/factory-home.ts";
-import type { Home, Json } from "./fixtures/factory-home.ts";
+import type { ArchonRun, Bead, Home, Json } from "./fixtures/factory-home.ts";
 import { all, button, keyIn, openScreen, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
 import type { PageElement } from "./fixtures/page-browser.ts";
-import { servePage } from "./fixtures/page-server.ts";
-import type { PageServer } from "./fixtures/page-server.ts";
+import { pause, servePage } from "./fixtures/page-server.ts";
+import type { PageServer, RunsData } from "./fixtures/page-server.ts";
 
-type Snapshot = { title: string; label?: { text: string }; sections: Array<{ kind: string; title?: string; subtitle?: string; items?: Array<Item> }> };
+type Snapshot = { title: string; label?: { text: string }; sections: Array<{ kind: string; title?: string; subtitle?: string; items?: Array<{ title: string }> }> };
 
-type Item = { id: string; title: string; detail?: string; children?: Array<{ title: string; detail?: string; value?: { text: string; since?: string } }>; actions?: Array<{ url: string; serverLink?: boolean }> };
-
-type BarData = { title: string; pages: Array<{ title: string; href: string; current: boolean }>; snapshot: Snapshot | null; message: string | null; filter: { project?: string; pane?: string } | null };
+type BarData = { title: string; pages: Array<{ title: string; href: string; current: boolean }>; snapshot: Snapshot | null; message: string | null };
 
 const example = (name: string): string => readFileSync(join(import.meta.dirname, "fixtures", "bar-snapshots", `${name}.json`), "utf8");
 const barsFolder = (mac: Home): string => join(mac.home, ".local", "state", "bars");
@@ -40,24 +39,71 @@ const program = (mac: Home, name: string, body: string): void => {
 	chmodSync(join(bin, name), 0o755);
 };
 
+/** A home whose PARTS has these switches on. */
+const macWith = (parts: string): Home => {
+	const mac = factoryHome();
+	mac.profile(`PARTS="${parts}"\n`);
+
+	return mac;
+};
+
+/** A home with both apps' pages switched on. */
+const macWithPages = (): Home => macWith("memory-page usage-page");
+
 const calls = (mac: Home, name: string): number => {
 	const file = join(barsFolder(mac), `${name}.calls`);
 
 	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").length : 0;
 };
 
-const barData = async (page: PageServer, path: string): Promise<BarData> => promised<BarData>((await page.ask(`${path.split("?")[0]}data.json${path.includes("?") ? `?${path.split("?")[1]}` : ""}`)).body);
+const barData = async (page: PageServer, path: string): Promise<BarData> => promised<BarData>((await page.ask(`${path}data.json`)).body);
+const runsData = async (page: PageServer, query = ""): Promise<RunsData> => promised<RunsData>((await page.ask(`/runs/data.json${query}`)).body);
 
 type Setting = { id: string; value: Json };
 
 /** What the server hands a bar page over for a snapshot. */
-const handedOver = (text: string) => () => ({ pages: [], snapshot: promised<object>(text), message: null, filter: null });
+const handedOver = (text: string) => () => ({ pages: [], snapshot: promised<object>(text), message: null });
 
 const drawn = async (text: string): Promise<PageElement> => (await openScreen("bar", { "data.json": handedOver(text) }, "http://mac.test/usage/")).body;
 const inputIn = (root: PageElement): PageElement => the(root, "an input", (each) => each.tagName === "INPUT");
 
+for (const { path, title, app } of [{ path: "memory", title: "Memory", app: "memory-bar" }, { path: "usage", title: "Usage", app: "usage-bar" }]) {
+	void test(`the ${title} page is in the sidebar and answers while its switch is on, and is gone while it is off`, async () => {
+		const mac = macWith(`${path}-page`);
+		snapshot(mac, app, example(app));
+		program(mac, `${app}-config`, `cat <<'END'\n${example("usage-bar-settings")}\nEND`);
+		const page = await servePage(mac);
+		const inSidebar = async (): Promise<boolean> => (await page.data()).pages?.some((each) => each.title === title) ?? false;
+		const addresses = [`/${path}/`, `/${path}/data.json`, `/${path}/settings.json`, `/${path}`];
+		const statuses = (): Promise<Array<number>> => Promise.all(addresses.map(async (address) => (await page.ask(address)).status));
+
+		assert.equal(await inSidebar(), true);
+		assert.deepEqual(await statuses(), [200, 200, 200, 301]);
+
+		// The app itself, and the other page, are on: neither stands for this page's switch.
+		mac.profile(`PARTS="usage-app memory-app ${path === "usage" ? "memory" : "usage"}-page"\n`);
+		assert.equal(await inSidebar(), false);
+		assert.deepEqual(await statuses(), [404, 404, 404, 404]);
+		assert.equal((await page.ask(`/${path}/settings`, { method: "POST", body: "{}" })).status, 405, "and takes no change of settings");
+	});
+}
+
+void test("with the usage app off and nothing saved, the Usage page shows every login the snapshot program reports", async () => {
+	const mac = macWith("usage-page");
+	program(mac, "usage-bar-snapshot", `cat <<'END'\n${JSON.stringify({
+		schema: "bar-snapshot/1", title: "Usage", sections: ["Claude", "Codex one", "Codex two", "OpenCode Go"].map((title) => ({
+			kind: "meters", title, items: [{ id: "five-hour", title: "5 Hour", value: { text: "12% used" }, percent: 12 }],
+		})),
+	})}\nEND`);
+	const page = await servePage(mac);
+	const { snapshot: shown } = await barData(page, "/usage/");
+	assert.deepEqual(shown?.sections.map((each) => each.title), ["Claude", "Codex one", "Codex two", "OpenCode Go"]);
+	const screen = await drawn(JSON.stringify(shown));
+	assert.deepEqual(["Claude", "Codex one", "Codex two", "OpenCode Go"].filter((login) => !seen(screen).includes(login)), [], "and each is on the screen");
+});
+
 void test("a fresh snapshot is read as it stands, and one that is old or missing is made anew once", async () => {
-	const mac = factoryHome();
+	const mac = macWithPages();
 	program(mac, "memory-bar-snapshot", `cat <<'END'\n${example("memory-bar")}\nEND`);
 	snapshot(mac, "memory-bar", example("usage-bar"));
 	const page = await servePage(mac);
@@ -74,7 +120,7 @@ void test("a fresh snapshot is read as it stands, and one that is old or missing
 });
 
 void test("the main page never tells an app somebody looks, and does not wait for a slow one", async () => {
-	const mac = factoryHome();
+	const mac = macWithPages();
 	mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
 	program(mac, "usage-bar-snapshot", `sleep 4; cat <<'END'\n${example("usage-bar")}\nEND`);
 	const page = await servePage(mac);
@@ -85,7 +131,7 @@ void test("the main page never tells an app somebody looks, and does not wait fo
 });
 
 void test("a Mac without the app has no such page to open, and one whose app fails says so in a line", async () => {
-	const mac = factoryHome();
+	const mac = macWithPages();
 	const page = await servePage(mac);
 	assert.deepEqual((await page.data()).pages?.map((each) => [each.title, each.href, each.current]), [["Main", "./", true], ["Runs", "runs/", false]]);
 
@@ -118,15 +164,65 @@ void test("a Manager on the main page carries what is left of the login it runs 
 	}
 });
 
-void test("the Runs page groups every Run under its project and Manager, waiting ones first, each with its steps and its question", async () => {
+/** A project alpha of one Epic called "runs page", with two Beads, and a Bead under no Epic. */
+const alphaBeads: Array<Bead> = [
+	{ id: "alpha-1", title: "The Runs page names what is built", issue_type: "epic", parent: "alpha-root", metadata: { short_name: "runs page" } },
+	{ id: "alpha-1.1", title: "Every Run is named", parent: "alpha-1" },
+	{ id: "alpha-1.2", title: "The page folds", parent: "alpha-1" },
+	{ id: "alpha-2", title: "A Bead of its own", parent: "alpha-root" },
+];
+
+const going = (id: string, message: string, more: Partial<ArchonRun> = {}): ArchonRun => ({
+	id, status: "running", workflow_name: "factory-build", codebase_name: "x/alpha", user_message: message, started_at: "2026-12-25T10:00:00Z", ...more,
+});
+
+/** Puts starts in the Run queue, in this order. */
+const queued = (mac: Home, starts: Array<Record<string, string>>): void => {
+	const queue = join(mac.factory, "run-queue");
+	mkdirSync(queue);
+
+	for (const [place, each] of starts.entries()) {
+		writeFileSync(join(queue, `0000000${place}-${process.pid}`), JSON.stringify({ state: "waiting", pid: process.pid, order: place, workflow: "factory-build", ...each }));
+	}
+};
+
+/** Changes a Bead, which moves the project's store on. */
+const change = (mac: Home, folder: string): void => { assert.equal(mac.run("factory", ["ask", "alpha-2", "decision", "--replace", "Which one?"], { cwd: folder }).status, 0); };
+
+/** How often bd was asked for every Bead of a project. */
+const lists = (mac: Home): number => mac.log("bd").split("\n").filter((line) => line.startsWith("list --all")).length;
+
+/** The Runs page's facts once they hold every one of these names: a slow bd or Archon leaves ids standing for a moment. */
+const onceNamed = async (page: PageServer, ...names: Array<string>): Promise<RunsData> => {
+	for (let tries = 0; tries < 100; tries += 1) {
+		const data = await runsData(page);
+
+		if (names.every((name) => JSON.stringify(data).includes(name))) {return data;}
+
+		await pause(0.1);
+	}
+
+	throw new Error(`the Runs page never named ${names.join(" and ")}`);
+};
+
+/** Each project's Runs as a person reads them: the names of those under no Epic, then each Epic's with the names of its own. */
+const runNames = (data: RunsData): Array<[string, Array<string | [string, Array<string>]>]> =>
+	(data.projects ?? []).map((each) => [each.name, [...each.runs.map((run) => run.title), ...each.epics.map((epic): [string, Array<string>] => [epic.name, epic.runs.map((run) => run.title)])]]);
+
+/** Every Run the page's facts hold. */
+const everyRun = (data: RunsData) => (data.projects ?? []).flatMap((each) => [...each.runs, ...each.epics.flatMap((epic) => epic.runs)]);
+
+void test("the Runs page puts every Run under its Epic and project, whichever pane started it, each name once", async () => {
 	const mac = factoryHome();
-	const folder = mac.project("alpha", { beads: [{ id: "alpha-1.1" }, { id: "alpha-1.2" }] });
-	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
-	const run = { workflow_name: "factory-build", codebase_name: "x/alpha", working_path: folder, started_at: "2026-12-25T10:00:00Z", metadata: { terminal_graph: { node_ids: ["work", "review", "land"] } } };
+	const folder = mac.project("alpha", { beads: alphaBeads });
+	const graph = { working_path: folder, metadata: { terminal_graph: { node_ids: ["work", "review", "land"] } } };
 	mac.runs([
-		{ ...run, id: "run-1", status: "running", user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["review"] },
-		{ ...run, id: "run-2", status: "paused", user_message: "em-alpha-alpha-1 · alpha-1.2", question: "Right?" },
-		{ ...run, id: "run-3", status: "running", user_message: "pm-alpha · Which feed?", workflow_name: "factory-research" },
+		going("run-1", "em-alpha-alpha-1 · alpha-1.1", { ...graph, active_nodes: ["review"] }),
+		going("run-2", "em-alpha-alpha-1 · alpha-1.2", { ...graph, status: "paused", question: "Right?" }),
+		going("run-3", "eo-alpha-alpha-1 · alpha-1", { ...graph, workflow_name: "factory-epic-review" }),
+		going("run-4", "em-alpha-alpha-1 · Which feed?\nLook at both.", { ...graph, workflow_name: "factory-research" }),
+		going("run-5", "pm-alpha · alpha-2", graph),
+		going("run-6", "Compare one · two", { ...graph, workflow_name: "other" }),
 	]);
 
 	const step = (node: string, model: string) => mac.run("record", ["session", `s-${node}`, "run-step", "", "alpha", "work", "", "alpha-1.1", "run-1", "factory-build", node, "codex-a", model, "high", "1", "x", "2026-12-25T10:00:00Z", "", "", ""]);
@@ -134,19 +230,22 @@ void test("the Runs page groups every Run under its project and Manager, waiting
 	step("work", "gpt-6.1-lumen");
 	step("review", "claude-opus-5-6");
 	const page = await servePage(mac);
-	const every = await barData(page, "/runs/");
-	assert.deepEqual(every.snapshot?.sections.map((each) => [each.title, each.subtitle, each.items?.map((item) => [item.title, item.detail])]), [
-		["alpha", "em-alpha-alpha-1", [["factory-build · alpha-1 · alpha-1.2", undefined], ["factory-build · alpha-1 · alpha-1.1", "review · codex-a/claude-opus-5-6/high"]]],
-		["alpha", "pm-alpha", [["factory-research", undefined]]],
+	const every = await onceNamed(page, "Every Run is named");
+	assert.deepEqual(runNames(every), [["alpha", ["Which feed?", "A Bead of its own", "Compare one · two", ["runs page", ["Every Run is named", "Epic review", "The page folds"]]]]]);
+	const [building, review, waiting] = every.projects?.[0].epics[0].runs ?? [];
+	assert.deepEqual([building.note, building.step, building.on, review.note], ["alpha-1.1 · factory-build", "review", "codex-a/claude-opus-5-6/high", "alpha-1 · factory-epic-review"]);
+	const served = JSON.stringify(every.projects);
+	assert.deepEqual(["Every Run is named", "runs page", '"alpha"', "alpha-1.1", "The Runs page names"].map((each) => served.split(each).length - 1), [1, 1, 1, 1, 0], "each is written once");
+	assert.doesNotMatch(served, /(em|eo|pm)-alpha/, "no pane is named");
+	assert.deepEqual([waiting.state, building.state], ["asks", "building"]);
+	assert.deepEqual(building.steps, [
+		{ name: "work", on: "codex-a/gpt-6.1-lumen/high", state: "done" },
+		{ name: "review", on: "codex-a/claude-opus-5-6/high", state: "now", since: "2026-12-25T10:00:00Z" }, { name: "land", on: "", state: "next" },
 	]);
-	const [waiting, building] = every.snapshot?.sections[0].items ?? [];
-	assert.deepEqual(waiting.actions?.map((each) => [each.url, each.serverLink]), [["../#ask-run-2", true]], "the waiting Run opens its question on the main page");
-	assert.deepEqual(building.children?.map((each) => [each.title, each.detail, each.value?.text]), [["work", "· codex-a/gpt-6.1-lumen/high", "done"], ["review", "· codex-a/claude-opus-5-6/high", "now"], ["land", undefined, undefined]]);
-	assert.equal(every.snapshot?.label?.text, "▶ 3");
 
-	const one = await barData(page, "/runs/?project=alpha&pane=pm-alpha");
-	assert.deepEqual([one.filter, one.snapshot?.label?.text, one.snapshot?.sections.map((each) => each.subtitle)], [{ project: "alpha", pane: "pm-alpha" }, "▶ 1", ["pm-alpha"]]);
-	assert.deepEqual([(await barData(page, "/runs/?project=nothing")).snapshot].map((each) => [each?.label?.text, each?.sections]), [["Nothing is building", []]]);
+	const one = await runsData(page, "?project=alpha&epic=alpha-1");
+	assert.deepEqual([one.filter, runNames(one)], [{ project: "alpha", epic: "runs page" }, [["alpha", [["runs page", ["Every Run is named", "Epic review", "The page folds"]]]]]]);
+	assert.deepEqual((await runsData(page, "?project=nothing")).projects, []);
 });
 
 /** A Mac with one build Run on a step inside its loop, and `session` to record what one of its AI steps runs on. */
@@ -170,75 +269,178 @@ void test("the Runs page lists a loop Run's steps inside it in their order, mark
 	session("rounds.work", "gpt-6.1-lumen", "2026-12-25T09:00:00Z");
 	session("rounds.spec", "claude-opus-5-6", "2026-12-25T09:30:00Z");
 	const page = await servePage(mac);
-	const every = await barData(page, "/runs/");
-	const [building] = every.snapshot?.sections[0].items ?? [];
-	assert.equal(building.detail, "spec, round 2 · codex-a/claude-opus-5-6/high");
-	assert.deepEqual(building.children?.map((each) => [each.title, each.detail, each.value?.text]), [
-		["bead", undefined, "done"],
-		["prompts", undefined, "done"],
-		["work", "· codex-a/gpt-6.1-lumen/high", "done"],
-		["git-config", undefined, "done"],
-		["checks", undefined, "done"],
-		["work-finished", undefined, "done"],
-		["spec", "· codex-a/claude-opus-5-6/high", "now"],
-		["verdict", undefined, undefined],
-		["standards", undefined, undefined],
-		["land", undefined, undefined],
+	const [building] = everyRun(await runsData(page));
+	assert.deepEqual([building.step, building.on], ["spec, round 2", "codex-a/claude-opus-5-6/high"]);
+	assert.deepEqual(building.steps.map((each) => [each.name, each.on, each.state]), [
+		["bead", "", "done"],
+		["prompts", "", "done"],
+		["work", "codex-a/gpt-6.1-lumen/high", "done"],
+		["git-config", "", "done"],
+		["checks", "", "done"],
+		["work-finished", "", "done"],
+		["spec", "codex-a/claude-opus-5-6/high", "now"],
+		["verdict", "", "next"],
+		["standards", "", "next"],
+		["land", "", "next"],
 	]);
-	assert.deepEqual(building.children?.find((each) => each.title === "spec")?.value, { text: "now", since: "2026-12-25T11:00:00Z" }, "now counts from this round's step, not its first round's session");
+	assert.equal(building.steps.find((each) => each.name === "spec")?.since, "2026-12-25T11:00:00Z", "now counts from this round's step, not its first round's session");
 });
 
-void test("the Runs page lists every loop step from a first round still on its work, the ones ahead unmarked", async () => {
+void test("the Runs page lists every loop step from a first round still on its work, the ones ahead still to come", async () => {
 	const { mac, session } = loopRun("work", [loopStep("work", 1, "running", "2026-12-25T10:05:00Z")]);
 	session("rounds.work", "gpt-6.1-lumen", "2026-12-25T10:00:00Z");
 
 	const page = await servePage(mac);
-	const every = await barData(page, "/runs/");
-	const [building] = every.snapshot?.sections[0].items ?? [];
-	assert.equal(building.detail, "work · codex-a/gpt-6.1-lumen/high");
-	assert.deepEqual(building.children?.map((each) => [each.title, each.detail, each.value?.text]), [
-		["bead", undefined, "done"],
-		["prompts", undefined, "done"],
-		["work", "· codex-a/gpt-6.1-lumen/high", "now"],
-		["git-config", undefined, undefined],
-		["checks", undefined, undefined],
-		["work-finished", undefined, undefined],
-		["spec", undefined, undefined],
-		["verdict", undefined, undefined],
-		["standards", undefined, undefined],
-		["land", undefined, undefined],
+	const [building] = everyRun(await runsData(page));
+	assert.deepEqual([building.step, building.on], ["work", "codex-a/gpt-6.1-lumen/high"]);
+	assert.deepEqual(building.steps.map((each) => [each.name, each.on, each.state]), [
+		["bead", "", "done"],
+		["prompts", "", "done"],
+		["work", "codex-a/gpt-6.1-lumen/high", "now"],
+		["git-config", "", "next"],
+		["checks", "", "next"],
+		["work-finished", "", "next"],
+		["spec", "", "next"],
+		["verdict", "", "next"],
+		["standards", "", "next"],
+		["land", "", "next"],
 	]);
 });
 
-void test("the Runs page names the builds that wait for their turn, and what holds them back", async () => {
+void test("a Run whose Bead cannot be read is named by the Bead's id, and an Epic without a short name by its title", async () => {
 	const mac = factoryHome();
-	const folder = mac.project("alpha");
-	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
-	mac.runs([]);
-	const queue = join(mac.factory, "run-queue");
-	mkdirSync(queue);
+	const alpha = mac.project("alpha", { beads: alphaBeads });
+	const beta = mac.project("beta", { beads: [{ id: "beta-1", title: "The list", issue_type: "epic", parent: "beta-root" }, { id: "beta-1.1", title: "It is sorted", parent: "beta-1" }] });
+	writeFileSync(join(alpha, ".beads", "broken"), "");
+	mac.runs([
+		going("run-1", "em-alpha-alpha-1 · alpha-1.1", { working_path: alpha }),
+		going("run-2", "em-beta-beta-1 · beta-1.1", { working_path: beta }), going("run-3", "em-beta-beta-1 · beta-1.9", { working_path: beta }),
+	]);
+	const page = await servePage(mac);
+	const data = await onceNamed(page, "It is sorted");
+	assert.deepEqual(runNames(data), [["alpha", ["alpha-1.1"]], ["beta", ["beta-1.9", ["The list", ["It is sorted"]]]]]);
+	assert.equal(data.projects?.[0].runs[0].note, "factory-build", "the id is written once");
+	assert.deepEqual((await page.data()).projects.find((each) => each.project === "alpha")?.runs?.map((each) => each.title), ["alpha-1.1"]);
+});
 
-	for (const [order, pane, bead] of [[1, "em-alpha-alpha-1", "alpha-1.1"], [2, "pm-beta", ""]] as const) {
-		writeFileSync(join(queue, `0000000${order}-${process.pid}`), JSON.stringify({ state: "waiting", pid: process.pid, order, pane, bead, workflow: bead ? "factory-build" : "", description: "resume Run" }));
+void test("the Runs page answers within seconds while bd hangs, and has the names once it answers", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: alphaBeads });
+	change(mac, folder);
+	writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ list: 5 }));
+	mac.runs([going("run-1", "em-alpha-alpha-1 · alpha-1.1", { working_path: folder })]);
+	const page = await servePage(mac);
+	const began = Date.now();
+	assert.deepEqual(runNames(await runsData(page)), [["alpha", ["alpha-1.1"]]]);
+	assert.ok(Date.now() - began < 4500);
+	await onceNamed(page, "Every Run is named");
+	assert.equal(lists(mac), 1, "the polls meanwhile waited on the one read");
+});
+
+void test("polls of the Runs page read a project's Beads again only once one changed", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: alphaBeads });
+	mac.runs([going("run-1", "em-alpha-alpha-1 · alpha-1.1", { working_path: folder })]);
+	const page = await servePage(mac, { HUB_CACHE_SECONDS: "0" });
+	change(mac, folder);
+	await onceNamed(page, "Every Run is named");
+	await runsData(page);
+	await runsData(page);
+	assert.equal(lists(mac), 1);
+	await page.data();
+	assert.equal(lists(mac), 1, "the main page names its Runs from the same reading");
+	change(mac, folder);
+	await runsData(page);
+	assert.equal(lists(mac), 2);
+});
+
+void test("the first answer of the Runs page says which Run waits for him without making the main page's picture", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [{ id: "alpha-1" }] });
+	mac.project("beta", { beads: [{ id: "beta-1" }] });
+	const run = { status: "paused", workflow_name: "factory-build", codebase_name: "x/alpha", working_path: folder, started_at: "2026-12-25T10:00:00Z" };
+	mac.runs([{ ...run, id: "run-1", user_message: "pm-alpha · alpha-1", question: "Right?" }, { ...run, id: "run-2", user_message: "pm-alpha · alpha-1" }]);
+	const page = await servePage(mac);
+	assert.deepEqual(everyRun(await runsData(page)).map((each) => [each.id, each.state]), [["run-1", "asks"], ["run-2", "paused"]], "one paused for another reason asks nothing");
+	assert.equal(mac.log("bd").trim().split("\n").length, 1, "only the Beads of the project that has Runs were read, and every project's are for a picture of the main page");
+});
+
+void test("while one project's gates cannot be read, another project's Run whose question was answered no longer waits for him", async () => {
+	const mac = factoryHome();
+	const run = (name: string) => ({ id: `run-${name}`, status: "paused", workflow_name: "factory-build", codebase_name: `x/${name}`, working_path: mac.project(name, { beads: [{ id: `${name}-1` }] }), user_message: `pm-${name} · ${name}-1`, started_at: "2026-12-25T10:00:00Z" });
+	const [alpha, beta] = [run("alpha"), run("beta")];
+	mac.runs([{ ...alpha, question: "Alpha?" }, { ...beta, question: "Beta?" }]);
+	const page = await servePage(mac);
+	const states = async () => everyRun(await runsData(page)).map((each) => [each.id, each.state]);
+	assert.deepEqual(await states(), [["run-alpha", "asks"], ["run-beta", "asks"]]);
+	mac.stand("archon-broken", "alpha");
+	mac.runs([alpha, beta]);
+	assert.deepEqual(await states(), [["run-alpha", "asks"], ["run-beta", "paused"]]);
+});
+
+void test("the Runs page names the builds that wait for their turn as it names Runs, in their order, and what holds them back", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: alphaBeads });
+	const worktree = join(mac.home, "epics", "alpha-1");
+	mac.git(folder, "worktree", "add", "-q", "--detach", worktree);
+	const beta = mac.project("beta", { beads: [{ id: "beta-1", title: "Beta's own", parent: "beta-root" }] });
+	mac.runs([]);
+	queued(mac, [
+		{ pane: "em-alpha-alpha-1", bead: "alpha-1.2", folder: worktree, message: "em-alpha-alpha-1 · alpha-1.2" },
+		{ pane: "pm-beta", bead: "beta-1", folder: beta, message: "pm-beta · beta-1" },
+		{ pane: "pm-beta", workflow: "factory-research", folder: beta, message: "pm-beta · Which feed?" },
+		{ pane: "pm-beta", workflow: "", folder: beta, description: "resume of Run 1234" },
+		{ pane: "em-alpha-alpha-1", bead: "alpha-1.1" },
+	]);
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder: worktree });
+	const page = await servePage(mac);
+	await onceNamed(page, "The page folds", "Beta's own");
+
+	const waits = async (query = "") => {
+		const { starts, held_back } = await runsData(page, query);
+
+		return [held_back, starts?.map((each) => [each.place, each.title, each.project, each.epic, each.note])];
+	};
+
+	const [first, last] = [[1, "The page folds", "alpha", "runs page", "alpha-1.2 · factory-build"], [5, "Every Run is named", "alpha", "runs page", "alpha-1.1 · factory-build"]];
+	assert.deepEqual(await waits(), ["", [first, [2, "Beta's own", "beta", "", "beta-1 · factory-build"], [3, "Which feed?", "beta", "", "factory-research"], [4, "resume of Run 1234", "beta", "", ""], last]], "one whose folder leads to no project is of its Manager's");
+	mac.run("factory", ["pause", "the Mac is needed"]);
+
+	for (const query of ["?project=alpha", "?project=alpha&epic=alpha-1"]) {
+		assert.deepEqual(await waits(query), ["the Factory is paused: the Mac is needed", [first, last]]);
+	}
+
+	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 4 {2}resume of Run 1234: It was queued before the update.*\nwaiting 5 {2}: It was queued before the update.*\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
+});
+
+void test("a resumed Run that waits for its turn is named as Runs are, with its Workflow, once Archon has said what it is", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: alphaBeads });
+	const queue = join(mac.factory, "run-queue");
+	const stopped = { working_path: folder, status: "failed" };
+	mac.runs([
+		going("11111111-build", "em-alpha-alpha-1 · alpha-1.1", stopped),
+		going("22222222-review", "eo-alpha-alpha-1 · alpha-1", { ...stopped, workflow_name: "factory-epic-review" }),
+	]);
+	mac.run("factory", ["pause", "the Mac is needed"]);
+	after(() => {
+		for (const name of readdirSync(queue).filter((each) => /^\d+-\d+$/.test(each))) {process.kill(Number(name.split("-")[1]));}
+	});
+
+	for (const run of ["11111111-build", "22222222-review"]) {
+		const { stderr } = mac.run("run-slots", ["--", "archon", "workflow", "resume", run], { cwd: folder });
+		assert.match(stderr, /queued for a free Run slot/);
 	}
 
 	const page = await servePage(mac);
-	const waits = async (address: string) => (await barData(page, address)).snapshot?.sections.map((each) => [each.title, each.subtitle, each.items?.map((item) => [item.title, item.detail])]);
-	assert.deepEqual(await waits("/runs/"), [["Waiting to start", "", [["factory-build · alpha-1.1", "em-alpha-alpha-1"], ["resume Run", "pm-beta"]]]]);
-	mac.run("factory", ["pause", "the Mac is needed"]);
-	assert.deepEqual(await waits("/runs/?project=alpha"), [["Waiting to start", "the Factory is paused: the Mac is needed", [["factory-build · alpha-1.1", "em-alpha-alpha-1"]]]]);
-	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 2 {2}resume Run\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
+	const { starts } = await onceNamed(page, "Every Run is named", "Epic review");
+	assert.deepEqual(starts?.map((each) => [each.title, each.project, each.epic, each.note]), [
+		["Every Run is named", "alpha", "runs page", "alpha-1.1 · factory-build"],
+		["Epic review", "alpha", "runs page", "alpha-1 · factory-epic-review"],
+	]);
 });
 
-void test("the filter a Runs page was opened with is shown, and one tap takes it away", async () => {
-	const answer = { pages: [], snapshot: { title: "Runs", sections: [] }, message: null, filter: { project: "alpha", pane: "pm-alpha" } };
-	const screen = await openScreen("bar", { "data.json": () => answer }, "http://mac.test/hub/runs/?project=alpha&pane=pm-alpha");
-	assert.deepEqual(screen.asked, ["/hub/runs/data.json?project=alpha&pane=pm-alpha"]);
-	assert.ok(seen(screen.body).includes("Showing only alpha · pm-alpha Runs"));
-	assert.equal(the(screen.body, "the way back", (each) => each.textContent === "Show all Runs").href, "http://mac.test/hub/runs/");
-});
-
-void test("figures, meters, lists, groups, links and notices are drawn from the example snapshots", async () => {
+void test("figures, meters, lists and links are drawn from the example snapshots, and a notice in its colour", async () => {
 	const memory = await drawn(example("memory-bar"));
 	const figures = withClass(memory, "snapshot-figure").map((each) => seen(each));
 	assert.deepEqual([figures[0], figures.at(-1)], [["Memory Used", "47.21 GB"], ["Total CPU Used", "46%"]]);
@@ -252,13 +454,8 @@ void test("figures, meters, lists, groups, links and notices are drawn from the 
 	assert.equal(withClass(usage, "snapshot-meter").length - withClass(usage, "snapshot-meter-fill").length, 1, "a meter nobody could read draws no bar");
 	assert.equal(the(usage, "a link", (each) => each.tagName === "A" && each.textContent.startsWith("OpenAI status")).href, "https://status.openai.com/");
 
-	const runs = await drawn(example("archon-bar"));
-	const waiting = withClass(runs, "snapshot-group-item")[0];
-	assert.ok(["factory", "fac-example", "waiting 3m", "Approve landing the change?", "Muse Spark · max"].every((each) => seen(waiting).includes(each)), String(seen(waiting)));
-	assert.deepEqual(withClass(runs, "snapshot-group-title-struck").map((each) => each.textContent), ["review"]);
-	assert.ok(withClass(runs, "snapshot-notice")[0].className.includes("snapshot-color-red"));
-	assert.equal(the(runs, "a Run's link", (each) => each.tagName === "A" && each.textContent === "Open this Run").href, "https://example.invalid/runs/run-example-waiting");
-	assert.doesNotMatch(runs.textContent, /Approve and land the change/, "what only the app itself can do is not offered");
+	const [notice] = withClass(await drawn(JSON.stringify({ title: "Usage", sections: [{ kind: "notice", color: "red", text: "Codex could not be read" }] })), "snapshot-notice");
+	assert.deepEqual([notice.textContent, notice.className.includes("snapshot-color-red")], ["Codex could not be read", true]);
 });
 
 void test("a time ticks in the words every app uses", async () => {
@@ -273,15 +470,10 @@ void test("a time ticks in the words every app uses", async () => {
 	assert.deepEqual(withClass(body, "snapshot-value").map((each) => each.textContent), cases.map((each) => each.text));
 });
 
-void test("only a full web address opens, or a link the server itself added", async () => {
-	const addresses = ["https://example.test/a", "../relative/", "//example.test/b", "javascript:alert(1)"];
-	const items = [{ title: "One", actions: addresses.map((url) => ({ kind: "link", label: url, url })) }, { title: "Two", actions: [{ kind: "link", label: "joined", url: "../#ask-1", serverLink: true }] }];
-	const body = await drawn(JSON.stringify({ title: "Links", sections: [{ kind: "groups", items }] }));
-	assert.deepEqual(withClass(body, "snapshot-action").map((each) => [each.textContent, each.tagName]), [["https://example.test/a", "A"], ["../relative/", "SPAN"], ["//example.test/b", "SPAN"], ["javascript:alert(1)", "SPAN"], ["joined", "A"]]);
-
-	const mac = factoryHome();
-	snapshot(mac, "memory-bar", JSON.stringify({ schema: "bar-snapshot/1", title: "Memory", sections: [{ kind: "groups", items: [{ title: "One", actions: [{ kind: "link", url: "../#x", serverLink: true }] }] }] }));
-	assert.doesNotMatch(JSON.stringify(await barData(await servePage(mac), "/memory/")), /serverLink/, "and an app cannot pass its own link for the server's");
+void test("only a full web address opens", async () => {
+	const items = ["https://example.test/a", "../relative/", "//example.test/b", "javascript:alert(1)"].map((url) => ({ title: url, url }));
+	const body = await drawn(JSON.stringify({ title: "Links", sections: [{ kind: "links", items }] }));
+	assert.deepEqual(withClass(body, "snapshot-link").map((each) => [each.textContent, each.tagName]), [["https://example.test/a", "A"], ["../relative/", "SPAN"], ["//example.test/b", "SPAN"], ["javascript:alert(1)", "SPAN"]]);
 });
 
 void test("a list is searched as the person types, and a refresh keeps the words and the keyboard", async () => {
@@ -338,7 +530,7 @@ void test("an app's settings open in a window with each kind of control, and go 
 });
 
 void test("a change of settings needs the person's key, and the app's program accepts it or says why not", async () => {
-	const mac = factoryHome();
+	const mac = macWithPages();
 	snapshot(mac, "usage-bar", example("usage-bar"));
 	const page = await servePage(mac);
 	assert.doesNotMatch((await page.ask("/usage/")).body, /id="settings-button"/, "no program, no button");

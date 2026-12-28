@@ -9,12 +9,16 @@ project whose Beads cannot be read, or one with no root Bead is named with its r
 and does not fail the command, so one broken project never hides the rest; a listed
 folder with no Beads carries the reason that it is not a Factory project yet (it has
 no Beads), in place of bd's error (fac-as77.78). When this
-Mac's Profile names a priority floor, the text form draws a line between the last
-project at or above the floor and the first below it in each group, and the JSON form
-says for each project, as `at_or_above_floor`, whether it is at or above the floor: a
-project's priority is its root Bead's, P2 when the root Bead names none, and a project
-with no root Bead counts as at or above the floor. With no floor, or the key missing
-or empty, both forms print exactly as they did before the floor existed.
+Mac's Profile names a priority floor, the text form draws a line above the first
+project below it in each group, and the JSON form says for each project, as
+`at_or_above_floor`, whether it is at or above the floor: a project's priority is its
+root Bead's, P2 when the root Bead names none, and a project with no root Bead counts
+as at or above the floor. A project with an open Epic at P0 counts as P0, so it is never
+below the floor and never causes the line to be drawn. Its row says it has a P0 Epic,
+and adds that the floor does not hold it when it stands under a line another project
+caused, because the order stays the person's own; its JSON entry carries
+`has_open_p0_epic`. With no floor, or the key missing or empty, no line is drawn and no
+entry carries `at_or_above_floor`.
 
 `factory floor` shows this Mac's priority floor: the lowest project priority the
 Factory wakes, kept as the PRIORITY_FLOOR line of the Profile (fac-as77.22.1). With
@@ -36,7 +40,8 @@ import re
 import subprocess
 import sys
 
-from factory_core.reads import bd_json, git_at, has_branch, run_bounded
+from factory_core.build_order import project_level
+from factory_core.reads import bd_json, has_branch, run_bounded
 from factory_core import settings
 from factory_core.place import BIN, USAGE, file_value
 
@@ -82,32 +87,39 @@ def same_repo(one, other):
     return os.path.realpath(os.path.expanduser(one)) == os.path.realpath(os.path.expanduser(other))
 
 
-# The main checkout each folder resolved to, so a command that asks for one folder several
-# times starts git once for it. A folder git could not answer for is asked about again,
-# because the status page's process lives for days.
-_main_checkouts = {}
-
-
 def main_checkout(folder):
-    """The main checkout of the repo a linked worktree belongs to, or the folder itself.
+    """The main checkout of the repo a folder lies in, which for a linked worktree is another
+    folder, or the folder itself when it is gone or in no repo git could read.
 
-    An EM leads its Epic's linked worktree and names that folder, while
-    ~/.config/factory/projects can list a linked checkout beside the main
-    checkout itself. So a folder handed to --project resolves to the worktree's
-    main checkout before it is matched: the first worktree `git worktree list`
-    names in the folder, as bin/epic-owner-pane --main-checkout answers through
-    this one lookup. A folder that is no repo, and a lookup that cannot run, are
-    their own main checkout, so an ordinary project matches as it did.
+    Everything in factory_core asks here, and it starts no program: the status page asks for every
+    folder a Manager has ever run in, and one `git worktree list` for each of them took seconds
+    (fac-as77.24.17). git itself keeps the answer in files. A linked worktree's .git file names its
+    own git folder, and the `commondir` file there names the repo's. A submodule has a .git file
+    too, but no `commondir`, and is its own main checkout.
     """
     folder = os.path.expanduser(folder)
-    if folder in _main_checkouts:
-        return _main_checkouts[folder]
-    status, listed = git_at(folder, "worktree", "list", "--porcelain")
-    first = listed.splitlines()[0] if status == 0 and listed else ""
-    if not first.startswith("worktree "):
+    if not os.path.isdir(folder):
         return folder
-    _main_checkouts[folder] = os.path.realpath(first[len("worktree "):])
-    return _main_checkouts[folder]
+    top = os.path.realpath(folder)
+    while not os.path.exists(os.path.join(top, ".git")):
+        if top == os.path.dirname(top):
+            return folder
+        top = os.path.dirname(top)
+    git_folder = os.path.join(top, ".git")
+    try:
+        if os.path.isfile(git_folder):
+            with open(git_folder, encoding="utf8") as handle:
+                git_folder = os.path.join(top, handle.read().removeprefix("gitdir:").strip())
+        if not os.path.isfile(os.path.join(git_folder, "HEAD")):
+            return folder
+        with open(os.path.join(git_folder, "commondir"), encoding="utf8") as handle:
+            shared = os.path.realpath(os.path.join(git_folder, handle.read().strip()))
+    except FileNotFoundError:
+        return top
+    except (OSError, ValueError):
+        return folder
+    # A repo without a checkout of its own, a bare one, stands for itself, as `git worktree list` has it.
+    return os.path.dirname(shared) if os.path.basename(shared) == ".git" else shared
 
 
 def repo_groups(repos):
@@ -236,25 +248,52 @@ def is_root_bead(bead):
     return not bead.get("parent")
 
 
-def root_beads(repo):
+def root_beads(repo, hard_deadline=None):
     """A project's root Beads, earliest first: the labelled Epics bd lists that have no parent.
 
     None when bd could not answer, so a caller can tell an unreadable project from one
-    holding no root Bead. One project holds one root; where a project somehow holds
+    holding no root Bead; a read still running at `hard_deadline` is one bd could not
+    answer. One project holds one root; where a project somehow holds
     more, the earliest is the one setup made, and callers take it as they always did.
     """
-    listed = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
+    listed = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0", hard_deadline=hard_deadline)
     if not isinstance(listed, list):
         return None
-    roots = [bead for bead in listed if is_root_bead(bead)]
-    roots.sort(key=lambda root: str(root.get("created_at", "")))
-    return roots
+    return roots_among(listed)
+
+
+def roots_among(beads):
+    """The root Beads among Beads already read, earliest first."""
+    return sorted((bead for bead in beads if is_root_bead(bead)), key=lambda root: str(root.get("created_at", "")))
+
+
+def has_open_p0_epic(beads):
+    """Whether Beads already read hold an open Epic at P0 beside the root Bead.
+
+    Open means neither closed nor deferred. The root Bead itself never counts: it is the
+    project, not an Epic within it, and a P0 root already makes the project P0 by its own
+    priority. A piece at P0 is no Epic either, so it never counts here.
+    """
+    for bead in beads:
+        if not isinstance(bead, dict) or bead.get("issue_type") != "epic":
+            continue
+        if is_root_bead(bead):
+            continue
+        priority = bead.get("priority")
+        if isinstance(priority, bool) or priority != 0:
+            continue
+        if bead.get("status") in ("closed", "deferred"):
+            continue
+        return True
+    return False
 
 
 def project_roadmap(repo):
     """One project's roadmap entry, read from its root Bead, or the reason it has none.
 
-    The root Bead is the Epic labelled as the project's root that has no parent (a child
+    One read of the project's Beads (`bd list --all`) finds both the root Bead and any
+    open Epic at P0, so a project never costs two reads of seconds each. The root Bead
+    is the Epic labelled as the project's root that has no parent (a child
     that inherited the label is never taken for it, fac-mre8.31); the earliest one wins
     when a project holds more than one, the way the first one kept is the one setup made.
     Its priority orders the project, its due date breaks
@@ -271,10 +310,11 @@ def project_roadmap(repo):
             "state": "unreadable",
             "note": NO_BEADS_NOTE,
         }
-    roots = root_beads(repo)
-    if roots is None:
+    listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0")
+    if not isinstance(listed, list):
         print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
         return {"project": project, "state": "unreadable", "note": "bd could not read its Beads"}
+    roots = roots_among(listed)
     if not roots:
         return {"project": project, "state": "no-root", "note": "has no root Bead"}
     bead = roots[0]
@@ -296,7 +336,7 @@ def project_roadmap(repo):
         state = "active"
     moment = due_moment(due)
     overdue = state != "retired" and moment is not None and moment < datetime.now(timezone.utc)
-    return {
+    entry = {
         "project": project,
         "state": state,
         "bead": bead.get("id"),
@@ -305,20 +345,56 @@ def project_roadmap(repo):
         "tags": tags,
         "overdue": overdue,
     }
+    # Left out when there is none, so no other project's JSON entry gains a key.
+    if has_open_p0_epic(listed):
+        entry["has_open_p0_epic"] = True
+    return entry
 
 
-def roadmap_row(entry):
-    """One roadmap entry as a text row: the project, its priority, due date and marks."""
+def roadmap_row(entry, below_floor_line=False):
+    """One roadmap entry as a text row: the project, its priority, due date and marks.
+
+    `below_floor_line` says whether the floor line stands above this row in its group,
+    where a project with a P0 Epic would read as waiting unless its row said otherwise.
+    """
     parts = [entry["project"], f"P{entry['priority']}"]
     if entry.get("due"):
         parts.append(f"due {entry['due'][:10]}")
     if entry.get("overdue"):
         parts.append("OVERDUE")
+    if entry.get("has_open_p0_epic"):
+        parts.append("has a P0 Epic, so the floor does not hold it" if below_floor_line else "has a P0 Epic")
     if entry["state"] in ("paused", "retired"):
         parts.append(entry["state"])
     if entry.get("tags"):
         parts.append("tags: " + ", ".join(entry["tags"]))
     return "  ".join(parts)
+
+
+def effective_project_level(entry):
+    """A roadmap entry's project level, from the module that holds the build order.
+
+    The root Bead's priority, counted as P0 while the project has an open Epic at P0.
+    """
+    return project_level(entry.get("priority"), bool(entry.get("has_open_p0_epic")))
+
+
+def below_priority_floor(entry, floor_value):
+    """Whether one roadmap entry stands below a priority floor: the one question every caller asks.
+
+    Waking, the watchdog, a report to another project's Manager, the status page's button
+    and the line `factory roadmap` draws all ask here, so a project one of them treats as
+    above the floor is above it for the next. No floor means nothing stands below it. An
+    entry naming no priority — no root Bead, or Beads bd could not read — counts as at or
+    above the floor, so the floor never hides a project nobody could place. While the
+    project has an open Epic at P0 its level is P0, so it never stands below any floor.
+    """
+    if floor_value is None or not isinstance(entry, dict):
+        return False
+    priority = entry.get("priority")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        return False
+    return effective_project_level(entry) > floor_value
 
 
 def priority_floor():
@@ -375,7 +451,7 @@ def floor(argv):
         if old is None:
             print("factory: no priority floor (every project is woken)")
         else:
-            print(f"factory: priority floor is P{old} (only projects at or above P{old} are woken)")
+            print(f"factory: priority floor is P{old} (only projects at or above P{old}, or one with an open P0 Epic, are woken)")
         return
     number = priority_number(argv[0])
     if argv[0].lower() == "none":
@@ -410,12 +486,11 @@ def roadmap(argv):
     their reasons, in the order the projects file names them. --json prints the same
     entries as data, in the same order, for the GM to read. When the Profile names a
     priority floor, the text form draws a line above the first project below it in
-    each group (between the last project at or above the floor and the first below
-    it, or above the whole group when none sits above it) and the JSON form carries
-    `at_or_above_floor` for each project; with no floor both forms print exactly as
-    they did before. It only reads Beads and
-    the projects file, never writes, and never reaches the network: the GM's first
-    look across projects stays cheap and the same every time.
+    each group (or above the whole group when none sits above it) and the JSON form
+    carries `at_or_above_floor` for each project; what an open P0 Epic changes in both
+    is said at the top of this module. It only reads Beads and the projects file, never
+    writes, and never reaches the network: the GM's first look across projects stays
+    cheap and the same every time.
     """
     as_json = False
     while argv:
@@ -448,20 +523,10 @@ def roadmap(argv):
     ordered = active + paused + retired + problems
     floor_value = priority_floor()
 
-    def at_or_above(entry):
-        # A project's priority is its root Bead's, P2 when the root Bead names none
-        # (project_roadmap already reads it so); a project with no roadmap entry has
-        # no priority to fail the floor, so it counts as at or above it and the floor
-        # never hides a project the roadmap cannot place (fac-as77.22.1).
-        priority = entry.get("priority")
-        if floor_value is None or not isinstance(priority, int):
-            return True
-        return priority <= floor_value
-
     if as_json:
         if floor_value is not None:
             for entry in ordered:
-                entry["at_or_above_floor"] = at_or_above(entry)
+                entry["at_or_above_floor"] = not below_priority_floor(entry, floor_value)
         print(json.dumps(ordered, indent=2))
         return
     if not ordered:
@@ -483,10 +548,10 @@ def roadmap(argv):
             # The line goes above the first project below the floor, even when no
             # project in the group sits above it, so a group set entirely aside
             # still shows the floor (fac-as77.22.1, spec review 2026-12-12).
-            if floor_value is not None and not floor_drawn and not at_or_above(entry):
+            if not floor_drawn and below_priority_floor(entry, floor_value):
                 print(f"--- priority floor P{floor_value}: projects below this line wait ---")
                 floor_drawn = True
-            print(roadmap_row(entry))
+            print(roadmap_row(entry, floor_drawn))
     if problems:
         if sections:
             print()

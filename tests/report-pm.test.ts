@@ -81,6 +81,17 @@ void test("a line left with --now keeps its mark while it waits for a Manager th
 	assert.deepEqual([linesOf(mac, "pm-radio.held"), linesOf(mac, "pm-radio.md")], [["[now] Stop."], []]);
 });
 
+void test("a project below the floor with an open P0 Epic is opened for a report, and the line does not wait", () => {
+	const mac = factoryHome();
+	mac.profile("PRIORITY_FLOOR=P1\n");
+	const folder = mac.project("radio", { priority: 4, beads: [{ id: "radio-1", issue_type: "epic", priority: 0 }] });
+	mac.panesRun();
+	const left = mac.run("report-pm", [folder, "The archive is out of date."]);
+	assert.equal(left.status, 0, left.stderr);
+	assert.match(opened(mac)[0] ?? "", /^workspace create/);
+	assert.deepEqual([linesOf(mac, "pm-radio.md"), linesOf(mac, "pm-radio.held")], [["The archive is out of date."], []]);
+});
+
 void test("a Manager that cannot be started leaves nothing behind, and the reason and the way by hand are said", () => {
 	const mac = factoryHome();
 	const folder = mac.project("radio");

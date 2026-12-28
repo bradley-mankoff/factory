@@ -93,7 +93,7 @@ const npmBridgeMac = (): Mac =>
 	});
 
 void test("install pins the Factory's fork of the bridge at v0.13.4-factory.3", () => {
-	assert.equal(pinnedValue("bridge"), forkBridge);
+	assert.equal(pinnedValue("CLAUDE_BRIDGE"), forkBridge);
 });
 
 void test("on the stand-in Mac, install takes the fork into both Factory pi folders and leaves no npm bridge in either", () => {

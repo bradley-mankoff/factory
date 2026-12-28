@@ -75,8 +75,9 @@
  * Manager that has never run may have a build's ending or an answer from the person there
  * (fac-as77.179.3).
  *
- * A report kept for a project below the Mac's priority floor lies in `<pane>.held` beside
- * the Notice file instead (bin/report-pm with bin/tell-pm --held, fac-as77.22.2). The
+ * A line kept for a Manager that was not brought up lies in `<pane>.held` beside the Notice
+ * file instead (bin/tell-pm --held): a report bin/report-pm keeps, such as one for a project
+ * below the Mac's priority floor, or an answer `factory answer` keeps (fac-as77.22.2). The
  * session holding the pane's lock moves each kept line into the Notice file on its reads,
  * so a kept report reaches its next session as a Notice like any other waiting line. Each
  * kept file is claimed by renaming it before its lines are appended, and the claim is

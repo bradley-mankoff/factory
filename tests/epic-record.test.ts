@@ -29,7 +29,8 @@ void test("any Bead under an Epic leads to that Epic's facts, whole or one at a 
 	assert.deepEqual([id, title, priority, approved, landed], ["app-1", "An Epic", 1, [], ""]);
 	assert.equal(epic("app-9").status, 1, "a Bead under no Epic");
 	assert.equal(epic("app-1", "no-such-field").status, 1);
-	assert.equal(epic("--open").stdout, "app-root\t\tapp\napp-1\tapp-1-work\tAn Epic\n");
+	assert.equal(epic("--on", "app-1-work").stdout, "app-1\n");
+	assert.equal(epic("--on", "another-branch").status, 1);
 });
 
 void test("an approval holds for the head and the base it judged, and for one landing", () => {

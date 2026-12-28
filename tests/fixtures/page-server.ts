@@ -10,11 +10,22 @@ import { after } from "node:test";
 import { promised } from "./factory-home.ts";
 import type { Home, Json } from "./factory-home.ts";
 
-export type Run = { id: string; pane: string | null; waiting: boolean; bead: string | null; node: string | null; model: string | null; title: string; detail: string };
+export type Run = {
+	id: string;
+	waiting: boolean;
+	/** What it builds, by name, and the short name of the Epic that holds it where no heading above it says so. */
+	title: string;
+	epic: string;
+	detail: string;
+	/** Its Bead's id and its Workflow. */
+	note: string;
+};
 
 export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
 
 export type Ask = {
+	/** The question's own id, as `factory asks` gives it. An answer sent for it carries this as `ask`. */
+	id?: string;
 	bead: string;
 	run: string | null;
 	kind: string;
@@ -59,6 +70,30 @@ export type PageData = {
 	projects: Array<Project>;
 };
 
+/** A Run as the Runs page's facts give it. `asks` waits for the person's answer. */
+export type RunFacts = {
+	id: string;
+	title: string;
+	/** Its Bead's id and its Workflow. */
+	note: string;
+	state: "asks" | "building" | "paused";
+	since: string;
+	step: string;
+	/** The login, model and thinking level its step runs on. */
+	on: string;
+	steps: Array<{ name: string; on: string; state: "done" | "now" | "next"; since?: string }>;
+};
+
+export type RunsData = {
+	pages: Array<{ title: string; href: string; current: boolean }>;
+	/** null while Archon cannot say what is going, with the reason as `message`. */
+	projects: Array<{ name: string; runs: Array<RunFacts>; epics: Array<{ id: string; name: string; runs: Array<RunFacts> }> }> | null;
+	starts?: Array<{ place: number; project: string; epic: string; title: string; note: string }>;
+	held_back?: string;
+	message: string | null;
+	filter: { project?: string; epic?: string } | null;
+};
+
 export type Reply = { status: number; headers: IncomingHttpHeaders; body: string };
 
 export type PageServer = {
@@ -70,6 +105,10 @@ export type PageServer = {
 	until: <Found>(what: string, find: (data: PageData) => Found | false | null | undefined, seconds?: number) => Promise<Found>;
 	/** An act of the person's own from this Mac's browser: the key the page carries, at the loopback address. */
 	act: (path: string, payload: Json, headers?: Record<string, string>) => Promise<{ status: number; message: string }>;
+	/** The key a page opened now carries. */
+	key: () => Promise<string>;
+	/** Ends this server, as an update does before the next one starts. */
+	stop: () => Promise<void>;
 };
 
 /** Every Ask a project's section shows, at its own level and under its Epic Managers. */
@@ -130,7 +169,8 @@ export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}): Promise
 		});
 
 	const data: PageServer["data"] = async () => promised<PageData>((await ask("/data.json")).body);
-	let key: string | undefined;
+	const key: PageServer["key"] = async () => /const ACTION_KEY = "([^"]+)"/.exec((await ask("/")).body)?.[1] ?? "";
+	let opened: string | undefined;
 
 	return {
 		port,
@@ -146,10 +186,16 @@ export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}): Promise
 			}
 		},
 		act: async (path, payload, headers = {}) => {
-			key ??= /const ACTION_KEY = "([^"]+)"/.exec((await ask("/")).body)?.[1] ?? "";
-			const reply = await ask(path, { method: "POST", body: JSON.stringify(payload), headers: { "Content-Type": "application/json", "X-Hub-Key": key, ...headers } });
+			opened ??= await key();
+			const reply = await ask(path, { method: "POST", body: JSON.stringify(payload), headers: { "Content-Type": "application/json", "X-Hub-Key": opened, ...headers } });
 
 			return { status: reply.status, message: promised<{ message: string }>(reply.body).message };
+		},
+		key,
+		stop: async () => {
+			const ended = new Promise((resolve) => { server.once("exit", resolve); });
+			server.kill("SIGKILL");
+			await ended;
 		},
 	};
 };

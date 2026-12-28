@@ -8,7 +8,7 @@ taking no focus, and runs project-manager/gm there. It opens nothing when a GM a
 herdr is bringing the GM's own pane back after a restart.
 
 On many Macs nothing else starts herdr at login: its own login job is written only where the Profile
-names the login-jobs add-on. So when herdr does not answer, this starts its server, once, and waits
+names the login-jobs part. So when herdr does not answer, this starts its server, once, and waits
 up to half a minute for it. The job's plist carries AbandonProcessGroup, or launchd would end that
 server together with this helper.
 
