@@ -24,7 +24,6 @@ Write down what the conversation already settled, and what you know of the code.
 
    - `ask`: put it to the Human with `factory ask <epic id> spec-review "<the question>"`, shown in full in this pane and framed so one word answers it. Make each change he asks for in the Epic, and ask again.
    - `self`: approve it yourself, and ask him only where you want his judgment.
-   - `auto`: ask nothing.
 
    Without a question, say in this pane that the Spec is written and where it can be read.
 

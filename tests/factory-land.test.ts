@@ -1262,6 +1262,49 @@ void test("with the epic review's approval, factory land lands the Epic branch b
 	}
 });
 
+void test("factory land started with an old FACTORY_LANDING in its environment lands by the changed value in the project's file", () => {
+	const mac = makeMac();
+
+	try {
+		// This Mac lands by squash, and the shell carries squash from when the pane
+		// started; the project has since changed its own landing to pull-request.
+		writeFileSync(join(mac.repo, ".archon", ".env"), "FACTORY_PM_AGENT=pm-repo\nFACTORY_LANDING=pull-request\n");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { FACTORY_LANDING: "squash" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(mac.ghCalls(), /pr create --base develop /, "a pull request into develop is opened, by the value in the project's file");
+		assert.notEqual(ref(mac, "develop"), before, "develop moved");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land started with an old FACTORY_LANDING in its environment lands by this Mac's value once the project's own is taken away", () => {
+	const mac = makeMac();
+
+	try {
+		// The project named pull-request when the shell took its copy, and has since
+		// taken that value away; this Mac lands by squash.
+		writeFileSync(join(mac.repo, ".archon", ".env"), "FACTORY_PM_AGENT=pm-repo\n");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { FACTORY_LANDING: "pull-request" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(mac.ghCalls(), "", "no pull request is opened, by this Mac's value");
+		assert.notEqual(ref(mac, "develop"), before, "develop moved");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+		assert.equal(subjectAt(mac, "develop"), "Epic fac-9: Build the Epic work, landed by factory land", "the squash commit titles the landing");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory land still closes the Epic and marks its approval used when origin refuses to delete the merged Epic branch", () => {
 	// The merge already happened when the branch delete is refused: the Epic is closed with
 	// the landing as its reason and the approval is marked used, as a landing that deleted

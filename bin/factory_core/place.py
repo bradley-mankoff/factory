@@ -46,7 +46,7 @@ USAGE = (
     "| factory roadmap [--json] "
     "| factory floor [<priority>|none] "
     "| factory motion [--json] "
-    "| factory settings [--json] [<key> [<value>|--default]] "
+    "| factory settings [--json] [<key> [<value>|--default] [--here]] "
     "| factory spaces [--close] "
     "| factory land <epic id> [--onto <branch>] | factory land --promote "
     "| factory live [--json] [<bead or epic id>] "

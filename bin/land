@@ -1,6 +1,7 @@
 #!/bin/sh
 # land [--hold] [--base <branch>]: lands the Run's commits, the way the project says (its own
-# FACTORY_LANDING first) or else the way this Mac's Profile says
+# FACTORY_LANDING, read from its main checkout's .archon/.env when the landing starts) or
+# else the way this Mac's Profile says
 # (fac-qpv.6.4). A build Workflow's last shell node before telling the Project Manager runs
 # it, so the one rule for landing is here rather than in each Workflow.
 #
@@ -276,19 +277,47 @@ git_failure_reason() {
 	printf '%s' "$git_reason" | sed 's/[[:space:]]*$//; s/\.$//'
 }
 
+# env_value <key> <file>: the value the file names for the key, with surrounding quotes
+# taken off the way install quotes one that carries a space or a quote, or nothing when
+# the file or the key is absent. The last line for the key wins, as a shell sourcing the
+# file leaves it, in whatever form a hand-written line takes — indented, or carrying an
+# `export` the writer keeps — and a carriage return from a CRLF ending is no part of the
+# value. It reads the main checkout's `.archon/.env` for the landing below and
+# for AFTER_LAND, the keys a landing reads out of the file itself rather than out of the
+# shell that carries the Run's settings, because those values belong to the checkout
+# being landed from or updated and a Run's shell need not carry them -- and a copy it
+# does carry was taken when its pane started, so a value changed or taken away since
+# would never reach it.
+env_value() {
+	value=$(grep "^[[:space:]]*\(export[[:space:]][[:space:]]*\)\?$1=" "$2" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r')
+	case $value in
+	\"*\") value=${value#\"}; value=${value%\"} ;;
+	\'*\') value=${value#\'}; value=${value%\'} ;;
+	esac
+	printf '%s' "$value"
+}
+
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || refuse "$PWD is not in a git repo"
 repo=$(basename "$(dirname "$common")")
+main_checkout=$(dirname "$common")
 # The project's own landing wins over the Mac's: `factory new` writes FACTORY_LANDING into
 # the project's .archon/.env (squash for a local start, pull-request on GitHub), and
 # `factory publish` switches it to pull-request, so a project keeps landing the way it
-# started until it is published (fac-amz.5). A project set up before per-project landings
-# falls back to the Profile, which defaults to pull-request; only a Mac whose Profile
-# chooses otherwise lands by squash. Set the landing with `scripts/setup github --yes`
-# (connecting GitHub) or `factory publish` (moving a local project there).
-landing=${FACTORY_LANDING:-${LANDING:-pull-request}}
+# started until it is published (fac-amz.5). It is read from the main checkout's file --
+# the one settings file every worktree of the project shares -- when this landing starts,
+# never from $FACTORY_LANDING in the environment, which a Manager's pane copied from that
+# file when it started and which a change made since would not reach. A project set up
+# before per-project landings, and one whose own value was taken away, falls back to the
+# Profile, which defaults to pull-request; only a Mac whose Profile chooses otherwise
+# lands by squash. Set the landing with `scripts/setup github --yes` (connecting GitHub),
+# `factory publish` (moving a local project there), or `factory settings LANDING <value>
+# --here` inside the project.
+# A landing is one bare word, so a trailing comment and any quotes around it are dropped.
+project_landing=$(env_value FACTORY_LANDING "$main_checkout/.archon/.env" | awk '{print $1}' | tr -d "\"'")
+landing=${project_landing:-${LANDING:-pull-request}}
 case $landing in
 pull-request | squash) ;;
-*) refuse "FACTORY_LANDING=${FACTORY_LANDING:-nothing} and LANDING=${LANDING:-nothing} in $profile are neither pull-request nor squash" ;;
+*) refuse "FACTORY_LANDING=${project_landing:-nothing} in $main_checkout/.archon/.env and LANDING=${LANDING:-nothing} in $profile are neither pull-request nor squash" ;;
 esac
 
 # Whether this is the landing's turn in the queue, started by the wrapper in the squash
@@ -376,21 +405,6 @@ fi
 # A caller naming the landing's title titles its squash commit after it, whatever
 # Bead or Run the message above names (fac-as77.70.1).
 if [ -n "$landing_title" ]; then message=$landing_title; fi
-
-# env_value <key> <file>: the value the file names for the key, with surrounding quotes
-# taken off the way install quotes one that carries a space or a quote, or nothing when
-# the file or the key is absent. It reads the main checkout's `.archon/.env` for
-# AFTER_LAND below, the one key a landing reads out of the file itself rather than the
-# shell that carries the Run's settings, because the command belongs to the checkout
-# being updated and a Run's shell need not carry it.
-env_value() {
-	value=$(grep "^$1=" "$2" 2>/dev/null | head -n 1 | cut -d= -f2-)
-	case $value in
-	\"*\") value=${value#\"}; value=${value%\"} ;;
-	\'*\') value=${value#\'}; value=${value%\'} ;;
-	esac
-	printf '%s' "$value"
-}
 
 # checkout_left_alone <kind> <path> <why>: the one plain sentence saying why a
 # checkout was not updated, for each of update_landed_worktree's skips below to

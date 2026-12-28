@@ -61,25 +61,20 @@ def remotes_folder():
 
 
 def set_landing(folder, landing):
-    """The project's landing, as its `.archon/.env` names it for bin/land to prefer over the Profile."""
-    path = os.path.join(folder, ".archon", ".env")
-    lines = open(path).read().splitlines() if os.path.exists(path) else []
-    landing_at = [i for i, line in enumerate(lines) if line.startswith("FACTORY_LANDING=")]
-    if landing_at:
-        lines[landing_at[0]] = "FACTORY_LANDING=" + landing
-    else:
-        lines.append("FACTORY_LANDING=" + landing)
-    with open(path, "w") as handle:
-        handle.write("\n".join(lines) + "\n")
+    """The project's landing, as its `.archon/.env` names it for a landing to prefer over the
+    Profile, written by the one writer of a project's own values (`factory_core/settings`).
+    A refusal there ends this command in its one plain sentence."""
+    try:
+        settings.set_value_here("LANDING", landing, folder)
+    except settings.Refused as error:
+        sys.exit(f"factory: {error}, so {folder}'s landing was not changed")
 
 
 def write_landing(folder, landing):
     """The project's first landing, kept when the project already names one."""
-    path = os.path.join(folder, ".archon", ".env")
-    lines = open(path).read().splitlines() if os.path.exists(path) else []
     # A landing the project already names stays, so a publish that already switched
     # never flips back; a project set up before per-project landings gains one now.
-    if any(line.startswith("FACTORY_LANDING=") for line in lines):
+    if settings.own_project_value("LANDING", folder) is not None:
         return
     set_landing(folder, landing)
 
@@ -235,7 +230,9 @@ def publish(argv):
     keeps its folder, its git history and its Beads; only its remote moves, from the Mac's
     remote folder to GitHub, and its landing switches from squash to pull requests. What it will push is
     worked out before anything is made or changed: main, develop and the landing branch the project
-    names. A project with no main and no named landing branch is refused with both ways forward. GitHub
+    names, and whether the project's settings file can take its new landing — a file that cannot
+    refuses in one plain sentence while nothing has moved. A project with no main and no named
+    landing branch is refused with both ways forward. GitHub
     receives each of them at whichever of the local branch and the old origin
     holds the newer tip, because a promotion landed while this checkout stood on develop
     left origin's main ahead of the local one; where the two have diverged, the command
@@ -314,6 +311,15 @@ def publish(argv):
             f"factory: {name} has no main branch{f' and is on {on}' if on else ''}, so nothing was published. "
             f"Rename its branch (git branch -m {on or '<its branch>'} main), or name it as FACTORY_LANDING_BRANCH in {folder}/.archon/.env, then run this again."
         )
+    # Whether the project's landing can be written is settled before anything on GitHub
+    # is made: a settings file that cannot take the new landing refuses here, in one
+    # plain sentence, while nothing has moved — after the repo exists and the branches
+    # are pushed, the same refusal would strand the project on GitHub still landing by
+    # squash, with a second publish refused as already on GitHub.
+    try:
+        settings.check_value_here("LANDING", "pull-request", folder)
+    except settings.Refused as error:
+        sys.exit(f"factory: {error}, so nothing was published")
     os.environ.update(GIT_AUTHOR_NAME=author, GIT_COMMITTER_NAME=author, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_EMAIL=email)
     run_or_stop(folder, "set the commit identity", ["git", "config", "user.name", author])
     run_or_stop(folder, "set the commit identity", ["git", "config", "user.email", email])

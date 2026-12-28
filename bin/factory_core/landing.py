@@ -36,7 +36,7 @@ import subprocess
 import sys
 
 from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch
-from factory_core.place import BIN, USAGE, file_value
+from factory_core.place import BIN, USAGE
 from factory_core.projects import (
     is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
 )
@@ -215,16 +215,16 @@ def land_main_checkout():
 LAND_CLASH_STATUS = 76
 
 
-def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
+def run_bin_land(worktree, base, arguments, extra=(), title=""):
     """Lands the worktree's branch on the base through bin/land, the project's way.
 
     The landing runs as bin/land's own caller, not as a Run: no Run id rides along, and
     the Bead the pull request or commit names is the one in the arguments. `--factory-land`
     says so to bin/land explicitly, so a real Run that lacks a workflow id keeps the
-    refusal a pull-request landing owes it (fac-as77.1.5). A project
-    landing the shell does not carry comes from its `.archon/.env`, the way a Run's
-    shell carries it (fac-amz.5). bin/land leaves how a landing ended in one line in
-    `$ARTIFACTS_DIR/landing`, the note a Run's last node reads back. When the
+    refusal a pull-request landing owes it (fac-as77.1.5). bin/land reads
+    the landing in force from the project's main checkout itself, so a copy the caller's
+    shell carries decides nothing. bin/land leaves how a landing ended in
+    one line in `$ARTIFACTS_DIR/landing`, the note a Run's last node reads back. When the
     caller names an artifacts folder that stands — the epic review's landing node,
     in its Run — bin/land is given that folder itself as its artifacts folder, so
     the squash check's whole output (`squash-check-output`, fac-as77.67.1) stands
@@ -263,9 +263,6 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     env.pop("WORKFLOW_ID", None)
     env.pop("ADOPTED_RUN_DIR", None)
     env["ARGUMENTS"] = arguments
-    landing = env.get("FACTORY_LANDING") or file_value(os.path.join(main, ".archon", ".env"), "FACTORY_LANDING")
-    if landing:
-        env["FACTORY_LANDING"] = landing
     caller_artifacts = env.get("ARTIFACTS_DIR", "")
     if caller_artifacts:
         # Made absolute against this command's folder, since bin/land runs in the
@@ -609,7 +606,7 @@ def land_epic(epic, onto=None):
     # the Epic; where bin/pm-pane names no pane it is the Epic alone.
     epic_manager_pane = label_for(main, epic)
     landed, landing_note, land_left_steps, land_clashed = run_bin_land(
-        worktree, target, run_message(epic_manager_pane, epic), main, title=landing_title
+        worktree, target, run_message(epic_manager_pane, epic), title=landing_title
     )
     if not landed:
         # A landing that does not apply cleanly to the destination's latest tip — the
@@ -770,7 +767,7 @@ def land_promote():
         # The root Bead names the landing in its pull request or commit, as an Epic does.
         pm_pane = label_for(main)
         landed, landing_note, land_left_steps, _land_clashed = run_bin_land(
-            worktree, "main", run_message(pm_pane, root_id), main, ("--keep-branch",)
+            worktree, "main", run_message(pm_pane, root_id), ("--keep-branch",)
         )
     finally:
         if made_here:
