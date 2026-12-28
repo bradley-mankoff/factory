@@ -36,6 +36,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Run**: one Workflow at work on one Bead, in a worktree of its own.
 - **Node**: one step of a Workflow. An agent does it, or a shell command.
 - **Round**: one pass of the work, the checks and the spec review inside a build Run. When the review refuses, the work agent reworks its findings in the next one, and a Run has three at most.
+- **Playbook**: a short way of working for one kind of Bead: a fault, a tidy-up, instructions for agents, or data and reports. The work agent opens the one that fits before it starts, and no review judges whether it did.
 - **Flow**: the checks an agent's work must pass before that agent may finish its node.
 - **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a broken written rule, a small thing, or a note. The first four withhold approval, except that in the final review of an Epic the first reviewer leaves broken written rules to the second.
 - **Full check**: everything a project checks, the command `FACTORY_CHECK` in its `.archon/.env`. It judges an Epic before it lands.
