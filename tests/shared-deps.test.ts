@@ -826,3 +826,18 @@ void test("a full check in a fresh worktree has the project's locked dependencie
 	assert.notEqual(check(other.repo).status, 0);
 	assert.equal(installs(other), 0, "a project with no lockfile is left alone");
 });
+
+void test("a Bead check has the project's locked dependencies in a fresh worktree too", () => {
+	const scratch = makeScratch("1.0.0");
+	const fresh = join(scratch.dir, "fresh-worktree");
+	git(scratch.repo, "worktree", "add", "-q", "--detach", fresh);
+
+	const result = spawnSync(join(root, "bin", "run-check"), ["recheck"], {
+		cwd: fresh,
+		encoding: "utf8",
+		env: { PATH: `${scratch.stubBin}:${process.env.PATH ?? ""}`, HOME: join(scratch.dir, "home"), ARTIFACTS_DIR: scratch.dir, FACTORY_BASE_BRANCH: "main", FACTORY_CHECK: "false", FACTORY_BEAD_CHECK: "node_modules/.bin/oxlint ." },
+	});
+
+	assert.equal(result.status, 0, result.stdout);
+	assert.match(result.stdout, /the stub linter ran/);
+});

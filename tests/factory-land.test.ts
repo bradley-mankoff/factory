@@ -68,7 +68,7 @@ type Mac = {
 	herdrLog: string;
 	run: (args: Array<string>, options?: { pmAgent?: string | null; env?: Record<string, string>; input?: string }) => { status: number | null; stdout: string; stderr: string };
 	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic, or another parent where one is named, carrying the labels named where given, at the status named where given. */
-	addBead: (id: string, parent?: string, options?: { labels?: Array<string>; status?: string }) => void;
+	addBead: (id: string, parent?: string, options?: { labels?: Array<string>; status?: string; type?: string }) => void;
 	/** Closes a Bead through the stand-in bd, as a Manager settling it would. */
 	closeBead: (id: string) => void;
 	/** Makes bd fail to answer for one Bead's record, as a broken Beads read would. */
@@ -476,9 +476,9 @@ const finishMac = (dir: string, options: MacOptions): Mac => {
 		writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
 	};
 
-	const addBead = (id: string, parent: string = epic, options: { labels?: Array<string>; status?: string } = {}): void => {
+	const addBead = (id: string, parent: string = epic, options: { labels?: Array<string>; status?: string; type?: string } = {}): void => {
 		editState((state) => {
-			const bead: BeadState = { id, issue_type: "task", title: `${id} work`, status: options.status ?? "open", parent, labels: options.labels ?? [], comments: [] };
+			const bead: BeadState = { id, issue_type: options.type ?? "task", title: `${id} work`, status: options.status ?? "open", parent, labels: options.labels ?? [], comments: [] };
 			const at = state.beads.findIndex((each) => each.id === id);
 
 			if (at >= 0) {state.beads[at] = bead;}
@@ -1603,6 +1603,23 @@ void test("factory land skips the squash check when the caller names a pass reco
 		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic still lands");
 		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n");
 		assert.match(mac.bead(epic).close_reason ?? "", /skipping the full check because this tree and check command already passed in this Run/, "the landing note carried to the close reason says the check was skipped for that reason");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land runs the full check on an Epic, though the project names a Bead check and the Epic lands on another Epic's branch", () => {
+	const mac = makeMac({ landingBranch: "fac-99-larger" });
+
+	try {
+		const log = join(mac.dir, "check.log");
+		mac.approveEpicReview(undefined, "fac-99-larger");
+		mac.addBead("fac-99", "", { type: "epic", labels: ["epic-branch:fac-99-larger"] });
+
+		const result = mac.run(["land", epic], { env: { CHECK_LOG: log, FACTORY_CHECK: 'printf full >> "$CHECK_LOG"', FACTORY_BEAD_CHECK: 'printf bead >> "$CHECK_LOG"' } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(readFileSync(log, "utf8"), "full");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

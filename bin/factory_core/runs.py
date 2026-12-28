@@ -7,8 +7,9 @@ Two of them reading Archon for themselves is how two screens came to disagree.
 
 `going()` asks Archon once per status for the whole Mac, never once per project, and names
 each Run's project from the Run itself: in a folder Archon has not registered it lists every
-project's Runs, so the folder asked from decides nothing. A Run whose project is on no list
-of this Mac's keeps the name Archon records for it.
+project's Runs, so the folder asked from decides nothing. A project goes by its name in the
+projects file, which the Run's own folder leads to, because the repo Archon names may be called
+something else. A Run whose project is on no list of this Mac's keeps the name Archon records for it.
 
 Inside a loop Archon names the group as one step, so the steps in it are read from the
 Workflow file Archon captured for the Run: every one is listed from the first moment of the
@@ -21,7 +22,8 @@ A read Archon could not answer is None and never an empty list, so nothing takes
 down" for "nothing is building".
 
     factory runs          one line a Run: its state, Workflow, step, Bead and who started it,
-                          then the starts waiting for a slot, and why none may take one now
+                          then the starts waiting for a slot, why each stands where it does,
+                          and why none may take one now
     factory runs --json   {"runs": [...], "waiting": [...], "held_back": "<why>" or ""}
 """
 import functools
@@ -32,8 +34,10 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field
 
+from factory_core import managers
+from factory_core.build_order import queue_key, why as build_order_why
 from factory_core.place import BIN, FACTORY_ROOT
-from factory_core.projects import listed_repos, project_name
+from factory_core.projects import listed_repos, main_checkout, project_name
 from factory_core.reads import archon_json, run_bounded, text_or_none
 
 # A Run in one of these states has a project in motion. A paused Run waits on a person or on
@@ -55,6 +59,7 @@ class Run:
     project: str = ""
     pane: str = ""
     bead: str = ""
+    asked: str = ""
     steps: list = field(default_factory=list)
     step: str = ""
     # 1 too in a Run with no loop. Only `going()` reads past 1, and only it reads the start
@@ -139,18 +144,41 @@ def pane_and_bead(message):
     return pane, last if is_bead else ""
 
 
-def _project_of(row, by_folder, names):
+def what_was_asked(message):
+    """A message without the pane that heads it: a research Run's question, say. No pane's name holds a space."""
+    head, separator, rest = message.partition(" · ")
+    return (rest if separator and " " not in head.strip() else message).strip()
+
+
+def _projects_by_folder():
+    """The listed projects' names by folder: each listed one's own, and the main checkout it belongs to."""
+    listed = {os.path.realpath(repo): project_name(repo) for repo in listed_repos()}
+    by_folder = {}
+    for repo, name in listed.items():
+        by_folder.setdefault(os.path.realpath(main_checkout(repo)), name)
+    return {**by_folder, **listed}
+
+
+def _listed_project(folder, by_folder):
+    """The listed project a folder belongs to, through its main checkout or by lying inside one, or ""."""
+    if not folder:
+        return ""
+    main, real = os.path.realpath(main_checkout(folder)), os.path.realpath(folder)
+    return by_folder.get(main) or next((name for repo, name in by_folder.items() if real == repo or real.startswith(repo + os.sep)), "")
+
+
+def _project_of(row, by_folder):
     """Which project a Run belongs to, from what the Run itself records."""
+    folder = text_or_none(row.get("working_path"))
+    listed = _listed_project(folder, by_folder)
+    if listed:
+        return listed
+    names = by_folder.values()
     codebase = (text_or_none(row.get("codebase_name")) or "").rsplit("/", 1)[-1]
     if codebase in names:
         return codebase
-    folder = text_or_none(row.get("working_path"))
     if folder:
-        real = os.path.realpath(folder)
-        for repo, name in by_folder.items():
-            if real == repo or real.startswith(repo + os.sep):
-                return name
-        parts = real.split(os.sep)
+        parts = os.path.realpath(folder).split(os.sep)
         if "workspaces" in parts and len(parts) > parts.index("workspaces") + 2:
             workspace = parts[parts.index("workspaces") + 2]
             return workspace if workspace in names or not codebase else codebase
@@ -235,8 +263,9 @@ def step_label(run):
     return f"{run.step}, round {run.round}" if run.step and run.round > 1 else run.step
 
 
-def _run(row, by_folder, names):
-    pane, bead = pane_and_bead(str(row.get("user_message") or ""))
+def _run(row, by_folder):
+    message = str(row.get("user_message") or "")
+    pane, bead = pane_and_bead(message)
     metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     graph = metadata.get("terminal_graph") if isinstance(metadata.get("terminal_graph"), dict) else {}
     graph_ids = [step for step in graph.get("node_ids") or [] if isinstance(step, str)]
@@ -247,9 +276,10 @@ def _run(row, by_folder, names):
         id=str(row["id"]),
         status=str(row.get("status") or ""),
         workflow=str(row.get("workflow_name") or ""),
-        project=_project_of(row, by_folder, names),
+        project=_project_of(row, by_folder),
         pane=pane,
         bead=bead,
+        asked=what_was_asked(message),
         steps=_steps_of(graph_ids, nodes, _captured_loops(metadata)),
         step=step,
         round=round_number,
@@ -263,16 +293,15 @@ def _run(row, by_folder, names):
 
 
 def _named(rows):
-    repos = listed_repos()
-    by_folder = {os.path.realpath(repo): project_name(repo) for repo in repos}
-    names = set(by_folder.values())
-    return [_run(row, by_folder, names) for row in rows]
+    by_folder = _projects_by_folder()
+    return [_run(row, by_folder) for row in rows]
 
 
-def going(limits=None):
-    """Every Run running, paused or about to run on this Mac, or None when Archon cannot say."""
+def going(limits=None, statuses=GOING):
+    """Every Run running, paused or about to run on this Mac, or in the `statuses` named alone, or
+    None when Archon cannot say."""
     found = []
-    for status in GOING:
+    for status in statuses:
         rows = _rows("--verbose", "--status", status, "--limit", str(GOING_LIMIT), limits=limits)
         if rows is None:
             return None
@@ -307,10 +336,19 @@ def waiting():
             continue
         if entry.get("state") == "waiting":
             entries.append(entry)
-    entries.sort(key=lambda each: (each.get("bead_priority", 2), each.get("epic_priority", 2), each.get("order", 0)))
+    entries.sort(key=queue_key)
+    by_folder, by_pane = _projects_by_folder(), {}
+    projects = [_listed_project(each.get("folder"), by_folder) for each in entries]
+    if not all(projects):
+        # An Epic's worktree can go while its start waits; the Manager that asked still knows the project.
+        by_pane = {manager.label: manager.project for manager in managers.every()}
     return [
-        {"bead": each.get("bead", ""), "pane": each.get("pane", ""), "workflow": each.get("workflow", ""), "what": each.get("description", "")}
-        for each in entries
+        {
+            "project": project or by_pane.get(each.get("pane"), ""), "bead": each.get("bead", ""), "pane": each.get("pane", ""),
+            "workflow": each.get("workflow", ""), "asked": what_was_asked(each.get("message", "")), "what": each.get("description", ""),
+            "why": build_order_why(each),
+        }
+        for project, each in zip(projects, entries)
     ]
 
 
@@ -382,7 +420,7 @@ def runs(argv):
     for one in found:
         print(f"{one.status}  {one.project}  {one.workflow}  {step_label(one) or '-'}  {one.bead or '-'}  {one.pane or '-'}  {one.id[:8]}")
     for place, entry in enumerate(queued, start=1):
-        print(f"waiting {place}  {entry['what']}")
+        print(f"waiting {place}  {entry['what']}: {entry['why']}")
     if why:
         print(f"nothing that waits may start now: {why}")
     if not found and not queued:

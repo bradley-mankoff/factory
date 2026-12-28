@@ -4,7 +4,7 @@ The Factory's words mean what the glossary says, following your role's file; a p
 
 ## Reaching the Human
 
-Everything that waits on the Human is an Ask. Put one in with `factory ask <bead id> <kind> "<the question>"`, and show the question in full in this pane, because the pane is where the Human reads it. The kinds: `grilling` for a round — `factory ask <bead id> grilling --round` reads one JSON object on standard input, `{"heading":"...","questions":[{"number":4,"title":"...","text":"...","recommended":"..."}]}`, heading and text omittable — `spec-review` for a Spec, `decision` for a question only the Human can answer, `landing` for moving develop onto main, on the root Bead only, naming its change with `--change "<address or branch>"` before the question, left out when the Bead's branch is the one to show, and `gate` for a Human gate, on the Run's Bead. Frame each so one word can answer it, because the Human often reads it hours later on a phone.
+Everything that waits on the Human is an Ask. Put one in with `factory ask <bead id> <kind> "<the question>"`, and show the question in full in this pane, because the pane is where the Human reads it. The kinds: `grilling` for a round — `factory ask <bead id> grilling --round` reads one JSON object on standard input, `{"heading":"...","questions":[{"number":4,"title":"...","text":"...","recommended":"..."}]}`, heading and text omittable — `spec-review` for a Spec, `decision` for a question only the Human can answer, `landing` for moving develop onto main, on the root Bead only, naming its change with `--change "<address or branch>"` before the question, left out when the Bead's branch is the one to show, and `gate` for a Human gate, on the Run's Bead. Frame each so one word can answer it, because the Human often reads it hours later on a phone. A Bead holds one waiting question: to correct your own, ask again with `--replace` after the kind; another agent's waits for its answer.
 
 - **Record an answer before you act on it**: `factory answer <bead id> "<the Human's words>"`, or for a gate `factory answer <run id> approve` or `factory answer <run id> reject "<the Human's words>"`. For a yes/no question, read which it is and say so: `factory answer --yes <bead id> "<the words>"`, or `--no`.
 - **Mark it once you have acted**: `factory acted <bead id>`, with `--close "<reason>"` closing the Bead too. Nothing else marks an answer acted on, so one you forget stays listed.
@@ -34,6 +34,8 @@ Change a setting of this Mac only on the Human's word, with `factory settings <K
 - What a shell command destroys is first copied to `~/.local/share/soft-delete/`, one folder a command, each with a `note.md` that says how to restore it. Archives are kept a week.
 
 ## Beads
+
+Before you set or change a priority, read `~/.local/share/factory/project-manager/priorities.md`.
 
 Every `bd create --parent ...` passes `--no-inherit-labels`, or the new Bead takes its Epic's own labels.
 

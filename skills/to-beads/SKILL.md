@@ -15,6 +15,8 @@ A Bead is a narrow but complete path through every layer the Spec touches, that 
 
 **Say what is asked, whole.** The Bead states its own requirement, without sending the reader to the Spec. Each criterion can be met and judged inside the Run, and names the test, fixture, command or observation that shows it. Never write "existing behaviour" or "every input the old code accepted": name one real input, its published result, what it is compared with and the check that compares them. Behaviour the Spec does not name is out of scope, and nothing checks it. Ask for words in a document only where the Bead changes what that one document says.
 
+**A way the Beads share is built once.** Where the Spec's `## Shared design` part names a new way, the first Bead that needs it builds it, together with the behaviour it serves, and every other Bead that uses it waits for that one. No Bead repeats that part: every Run prints it after the Bead.
+
 **Two labels change how a Bead is built:**
 
 - `demo`, only where taste decides: a screen, a message or a layout the person will use himself, whose look or wording could well have gone another way. Behaviour with a right and a wrong answer, errors, and what runs behind the screen never get it, even when they can be seen. A change of speed is shown as numbers from before and after, in the Bead's criteria. The Run waits for the Human's yes before it lands. What he is shown goes under `## What the demo shows` and is not a criterion, because it is made after the work is judged, in this shape:
@@ -39,7 +41,7 @@ Blockers first, one command for each Bead in exactly this shape:
 IFS= read -r -d '' acceptance <<'AC' || true
 - [ ] <criterion>, judged by <the test, fixture, command or observation>
 AC
-bd create --silent --parent=<epic id> --no-inherit-labels --title="<Bead title>" --acceptance="$acceptance" --stdin <<'BEAD'
+bd create --silent --parent=<epic id> --no-inherit-labels --priority=<P0-P4> --title="<Bead title>" --acceptance="$acceptance" --stdin <<'BEAD'
 ## What to build
 
 <The behaviour this Bead makes work, as its users meet it, not a list of changes by layer.>
