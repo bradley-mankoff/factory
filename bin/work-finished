@@ -30,9 +30,9 @@
 # (fac-as77.24.7). So a changed-files failure alone, with work already on the branch, passes
 # and the reviews run on that work — when it was never reviewed. Whether it was is read from
 # the chain's records (`archon workflow get --verbose`): the latest review in the chain — a
-# spec or standards node that ran, any state but pending or skipped — records the commit it
-# started on in its invocation's checkoutStart, and the work was reviewed only when HEAD
-# still is that commit. A later Run that committed past a withheld review leaves a HEAD the
+# spec node that ran, or a standards node in a record from before builds lost their second
+# review, any state but pending or skipped — records the commit it started on in its
+# invocation's checkoutStart, and the work was reviewed only when HEAD still is that commit. A later Run that committed past a withheld review leaves a HEAD the
 # review never judged, so the adopting pass goes on to its reviews; a withheld Run's adopting
 # pass whose HEAD equals that commit still ends here, as it always has, because the reviews
 # judged this work already. When no Run in the chain ever ran a review, the work was never
@@ -58,9 +58,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 # excuses_changed_files: holds when the fac-as77.103 shape above stands. It walks the
 # chain of adopted Runs from the adopted one to the first, because a chain of second passes
 # continues the branch that Run started from, and takes the latest review the chain ran: the
-# first spec or standards node that ran, walking back, rounds.spec among them. HEAD against
-# that review's starting commit says whether the work standing on the branch was ever
-# reviewed.
+# first spec node that ran, walking back, rounds.spec among them, or a standards node in an
+# older Run's record. HEAD against that review's starting commit says whether the work
+# standing on the branch was ever reviewed.
 # A shell function shares the caller's variables, so every name here is its own:
 # clobbering the Run id the comment names would have it name the adopted Run instead.
 excuses_changed_files() {
@@ -79,13 +79,13 @@ excuses_changed_files() {
 		excuse_record=$(archon workflow get "$excuse_run" --json --verbose 2>/dev/null) || return 1
 		[ -n "$excuse_record" ] || return 1
 		# Two lines from the one record: the commit the latest review of this Run began at, and the Run
-		# it adopted. A review is a spec or standards node that ran, any state but pending or skipped,
-		# since the record lists every node: spec and rounds.spec for the spec review, standards for
-		# the one after the loop, and standards stands later in the record than the spec it follows,
-		# so it governs when it ran. With none in the nodes, loop_rounds may still hold an earlier
-		# round's spec, as the header says. No review in nodes or rounds prints "none", and the walk
-		# goes on to the Run before; a review that ran but records no starting commit exits nonzero,
-		# so it excuses nothing.
+		# it adopted. A review is a spec node that ran, any state but pending or skipped, since the
+		# record lists every node: spec and rounds.spec for the spec review. A standards node stands
+		# only in a record from before builds lost their second review. It came after the spec, so it
+		# governs when it ran. With none in the nodes, loop_rounds may still hold an earlier round's
+		# spec, as the header says. No review in nodes or rounds prints "none", and the walk goes on
+		# to the Run before; a review that ran but records no starting commit exits nonzero, so it
+		# excuses nothing.
 		excuse_facts=$(printf '%s' "$excuse_record" | python3 -c '
 import json, sys
 try:

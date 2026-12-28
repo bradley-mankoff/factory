@@ -23,7 +23,7 @@ A question goes from the agent that has it to the one that can answer it, once. 
 1. The Project Manager gives the Idea to the Owner of the Epic that covers it, or opens a new Epic with `em <epic id>`.
 2. The Epic Owner grills the Human, writes the Spec into the Epic, splits it into Beads and starts its Epic Manager.
 3. The Epic Manager starts one Run for each ready Bead. Each Run has its own worktree, cut from the Epic's branch.
-4. The Run builds, checks, reviews twice in fresh sessions (first, does it do what the Bead asked and keep the project's written rules; then, is it written as the project writes code, and that review mends what it finds), runs the full check on the finished tree and lands on the Epic's branch. A Bead labelled `demo` also records a video and waits for the Human's yes.
+4. The Run builds, checks and reviews once in a fresh session (does it do what the Bead asked and keep the project's written rules). The builder then mends any small things that review listed, in one more pass with no review after it. The Run then runs the full check on the finished tree and lands on the Epic's branch. A Bead labelled `demo` also records a video and waits for the Human's yes.
 5. When every Bead is done the Epic Owner starts the final review, which judges the whole Epic as one change and lands it on the project's landing branch.
 6. The Project Manager moves develop onto main on the Human's word.
 

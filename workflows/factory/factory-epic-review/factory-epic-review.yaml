@@ -237,10 +237,15 @@ nodes:
       $prompts.output.review_standards
 
       One change to that convention for this Run: you fix findings yourself and commit
-      them here, on the local commit that joins the Epic branch with its base
-      as in a build. Commit all your fixes as one commit whose message
-      names the Epic and says it is the standards review's fixes, and change only
-      the files the diff touches, except for the spec review's findings below.
+      them here, on the local commit that joins the Epic branch with its base.
+      Commit all your fixes as one commit whose message names the Epic and says it is
+      the standards review's fixes, and change only the files the diff touches, except
+      for the spec review's findings below.
+
+      Settle what you are handed below and what would otherwise hold the Epic up: a
+      broken written rule that stands, or a fault a person can reach. Leave other
+      tidying alone, even where the page names a better way; say in your feedback
+      what you left and why.
 
       The broken written rules and the small findings the spec review left to you are
       below, each with its file and line; when there are none, the lines below that heading

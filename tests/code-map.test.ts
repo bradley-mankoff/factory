@@ -1,5 +1,5 @@
 /**
- * bin/code-map builds the code map report a build Run's standards review reads
+ * bin/code-map builds the code map report an Epic review Run's standards review reads
  * (fac-1vm6.2): it rebuilds code-review-graph's map in the Run's worktree and prints
  * `detect-changes --base $BASE_BRANCH --brief`, writing the same text to
  * $ARTIFACTS_DIR/code-map.md for the Run's record. The seam is the command: a temporary

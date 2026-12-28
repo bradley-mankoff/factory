@@ -9,8 +9,10 @@ input holds instead of their lines, counting the JSON entries themselves, so a f
 text quotes a printed line is still one finding; empty input then prints 0.
 
 Given `next <approved>`, the review's own true or false, it prints what a build does after that
-review: `done` when it approved; `withheld` when a finding that withholds approval needs the
-Bead or the Spec changed, which is the Epic Owner's to decide; and otherwise `rework`.
+review: `done` when it approved and no finding that withholds approval stands in its list;
+`withheld` when such a finding needs the Bead or the Spec changed, which is the Epic Owner's
+to decide; and otherwise `rework`. A review that says it approves while listing such a finding
+is a refusal either way, so the finding is never lost.
 
 An input that is not findings JSON, or a finding without a class from the list, a boolean
 needs_manager or a text, fails with a message on standard error rather than print a comment
@@ -64,8 +66,9 @@ def main() -> None:
             sys.exit(f"review-findings: a finding needs a boolean needs_manager and a text: {finding!r}")
 
     if verb == "next":
-        blocked = any(finding["class"] in WITHHOLDING and finding["needs_manager"] for finding in findings)
-        print("done" if args == ["true"] else "withheld" if blocked else "rework")
+        withholding = [finding for finding in findings if finding["class"] in WITHHOLDING]
+        blocked = any(finding["needs_manager"] for finding in withholding)
+        print("done" if args == ["true"] and not withholding else "withheld" if blocked else "rework")
         return
     chosen = [finding for finding in findings if finding["class"] in (args or CLASSES)]
     if verb == "count":

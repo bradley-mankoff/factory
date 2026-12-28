@@ -99,6 +99,7 @@ void test("install replaces the core Workflows and leaves the person's own group
 		}
 
 		for (const flow of [
+			"factory-build/flows/mend",
 			"factory-build/flows/work",
 			"factory-research/flows/look-a",
 			"factory-research/flows/look-b",

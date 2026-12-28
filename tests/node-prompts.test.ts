@@ -385,7 +385,7 @@ void test("in a second round the work prompt holds the findings and the narrow c
 void test("every core Workflow's marker names the node Archon runs", () => {
 	// The checked nodes of each core Workflow, as its YAML declares them (fac-wtw).
 	const checkedNodes = {
-		"factory-build": ["work"],
+		"factory-build": ["mend", "work"],
 		"factory-research": ["combine", "look-a", "look-b"],
 		"factory-task": ["task"],
 	} satisfies Record<string, Array<string>>;

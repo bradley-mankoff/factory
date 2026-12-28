@@ -2351,6 +2351,10 @@ void test("the final review's standards prompt lets it fix and commit", () => {
 	assert.match(prompt, /fix findings yourself and commit/, "the standards prompt tells it to fix and commit in this Run");
 	assert.match(prompt, /one commit whose message\s+names the Epic/, "the standards prompt keeps the one-commit convention, naming the Epic");
 	assert.doesNotMatch(prompt, /fix\s+nothing|commit\s+nothing|read-only/, "the standards prompt carries no wording refusing fixes");
+	assert.match(prompt, /Settle what you are handed/, "the standards prompt tells it to settle what it is handed");
+	assert.match(prompt, /hold the Epic up/, "the standards prompt tells it to settle what would otherwise hold the Epic up");
+	assert.match(prompt, /Leave other\s+tidying alone/, "the standards prompt tells it to leave other tidying alone");
+	assert.doesNotMatch(prompt, /as in a build/, "the standards prompt does not borrow a fixing reviewer a build no longer has");
 });
 
 void test("the final review's standards prompt receives the findings handed to it and not the spec review's whole feedback", () => {
