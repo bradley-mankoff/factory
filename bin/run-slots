@@ -156,6 +156,7 @@ def new_request(arguments):
         "message": "" if is_resume else message,
         "resumes": resumed,
         "supersedes": supersedes_of(arguments),
+        "follows": follows_of(arguments),
         "description": f"resume of Run {resumed[:8]}" if is_resume else run_words(workflow, bead),
         **build_order.default_levels(answered=False),
         "levels_asked_at": 0,
@@ -301,6 +302,15 @@ def supersedes_of(arguments):
             return arguments[place + 1]
         if word.startswith("--supersedes="):
             return word.split("=", 1)[1]
+    return ""
+
+
+def follows_of(arguments):
+    """The branch a factory-resolver start is told the landing branch follows, from its `follows` input, or ""."""
+    for word in arguments:
+        name, _, value = word.removeprefix("--input=").partition("=")
+        if name == "follows":
+            return value
     return ""
 
 

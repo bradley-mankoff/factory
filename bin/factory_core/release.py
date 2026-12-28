@@ -11,10 +11,15 @@ both know. Pinned versions move only through a Factory change.
 
 Either ends by naming each Factory role with no model in the Chains file, with the command that
 sets it, so a release that brings a new role says so at once.
+
+`factory release <version>` cuts a release from main with the project's own scripts/release and, where
+GM_PEER names another Mac, sends it there as a file and tells that Mac to update. `factory land
+--promote` does the same once main has moved, and names this command where a step of it failed.
 """
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -22,6 +27,8 @@ import tempfile
 
 from factory_core.place import BIN, FACTORY_ROOT, SETUP_MODELS_COMMAND, UPDATE_USAGE, USAGE
 from factory_core import managers, settings, upkeep
+from factory_core.projects import main_checkout
+from factory_core.reads import git_at, run_bounded
 
 
 def read_version_record():
@@ -411,3 +418,277 @@ def update(argv):
             shutil.rmtree(unpacked_folder, ignore_errors=True)
     print(f"factory: updated from {current} to {newest} from {new_source}. Managers whose files changed restart themselves once they are quiet.", flush=True)
     report_missing_model_roles()
+
+
+class ReleaseStepFailed(Exception):
+    """A step of cutting or delivering a release that failed, in words that say which and why."""
+
+
+def valid_release_version(value):
+    """Whether a word can name a release: one word starting with a letter or digit, that git takes as a tag.
+
+    A leading dash is refused, so a version is never read as a flag of the release script or of `gh`.
+    """
+    return bool(value) and value[0].isalnum() and ".." not in value and not value.endswith(".") and all(char.isalnum() or char in "._+-" for char in value)
+
+
+def origin_was_read(repo):
+    """Fetches origin's branches and tags, or False when origin cannot be read.
+
+    Every question below about main or a tag is asked only after this answered True: the refs a
+    repo still holds from an earlier fetch would name a stale main, or miss a tag that stands.
+    """
+    from factory_core.live import fetch_origin  # here, because live.py imports this module
+
+    return fetch_origin(repo)
+
+
+def commit_at(repo, ref):
+    """The commit a ref names in this repo, or "" where the ref does not stand."""
+    status, commit = git_at(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
+    return commit if status == 0 else ""
+
+
+def holds_release_script(repo, ref):
+    """Whether the tree at a ref or commit holds scripts/release."""
+    return git_at(repo, "cat-file", "-e", f"{ref}:scripts/release")[0] == 0
+
+
+def next_minor_version(repo):
+    """The next minor version after the newest released tag, or "" where no tag names a release.
+
+    0.15.0 gives 0.16.0. A leading v, as the oldest tags carry, is kept.
+    """
+    _status, listed = git_at(repo, "tag", "--list")
+    released = [tag for tag in listed.splitlines() if re.fullmatch(r"v?\d+\.\d+(\.\d+)?", tag)]
+    if not released:
+        return ""
+    major, minor = max(released, key=version_key).split(".")[:2]
+    return f"{major}.{int(minor) + 1}.0"
+
+
+def promotion_release_version(repo, named_version):
+    """The version a promotion will cut, or "" where the project has no release script.
+
+    The version is the named one, or else the next minor. It is settled before main moves, so a
+    version that cannot be cut ends the command here, while the Human's yes is still unused.
+    A promotion joins main and develop, so a script on either may be the one main will hold.
+    """
+    if not origin_was_read(repo):
+        sys.exit(f"factory: origin could not be read in {repo}, so nothing was landed")
+    if not any(holds_release_script(repo, f"refs/remotes/origin/{branch}") for branch in ("main", "develop")):
+        return ""
+    version = named_version or next_minor_version(repo)
+    if not version:
+        sys.exit(
+            f"factory: no tag in {repo} names a release to count from, so nothing was landed. "
+            "Name the version: factory land --promote --release <version>."
+        )
+    if commit_at(repo, f"refs/tags/{version}"):
+        sys.exit(
+            f"factory: release {version} is already tagged in {repo}, so nothing was landed. "
+            "Name another version: factory land --promote --release <version>."
+        )
+    return version
+
+
+# The titles of the Epics main gained since a repo's last release, by repo. A promotion takes the
+# carried marks off its Epics, so where its release then fails, nothing in Beads still lists them.
+PENDING_TITLES = os.path.join(FACTORY_ROOT, "pending-releases.json")
+
+
+def read_pending_titles():
+    """Every repo's kept titles, or {} where none are kept."""
+    try:
+        with open(PENDING_TITLES) as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return held if isinstance(held, dict) else {}
+
+
+def write_pending_titles(held):
+    """Writes the kept titles whole. A failure loses only words of a later release's text, so it stops nothing."""
+    temporary = f"{PENDING_TITLES}.{os.getpid()}.new"
+    try:
+        with open(temporary, "w") as handle:
+            json.dump(held, handle, indent=1)
+        os.replace(temporary, PENDING_TITLES)
+    except OSError:
+        pass
+
+
+def keep_pending_titles(repo, titles):
+    """Adds titles to the ones kept for a repo, each once, and hands back all of them, first kept first.
+
+    A release cut from main holds the Epics of every earlier promotion whose release failed, so its
+    text names theirs too, whatever version either was given.
+    """
+    held = read_pending_titles()
+    lines = [" ".join(title.split()) for title in titles]
+    merged = list(dict.fromkeys([*held.get(repo, []), *filter(None, lines)]))
+    if merged != held.get(repo, []):
+        write_pending_titles({**held, repo: merged})
+    return merged
+
+
+def clear_pending_titles(repo):
+    """Drops a repo's kept titles, once a release that names them is cut."""
+    held = read_pending_titles()
+    if held.pop(repo, None):
+        write_pending_titles(held)
+
+
+def release_notes(version, titles):
+    """The release's text, for somebody who uses the Factory: the titles of the Epics it carries."""
+    if not titles:
+        return f"Factory {version}\n\nThis release moves develop onto main.\n"
+    return "\n".join([f"Factory {version}", "", "This release carries:", *(f"- {title}" for title in titles)]) + "\n"
+
+
+def last_line(text):
+    """The last line of an answer that holds words, or ""."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else ""
+
+
+def run_step(step, command, stdin=subprocess.DEVNULL, cwd=None):
+    """Runs one step of a release, showing what it says, or raises ReleaseStepFailed with its reason.
+
+    It has no time limit: how long a full check, a file on its way or an update takes is the work itself.
+    """
+    try:
+        done = subprocess.run(command, stdin=stdin, cwd=cwd, capture_output=True, text=True, errors="replace")
+    except OSError as failure:
+        raise ReleaseStepFailed(f"{step} failed ({failure})")
+    sys.stdout.write(done.stdout)
+    sys.stdout.flush()
+    sys.stderr.write(done.stderr)
+    if done.returncode != 0:
+        reason = last_line(done.stderr) or last_line(done.stdout) or f"exit status {done.returncode}"
+        raise ReleaseStepFailed(f"{step} failed ({reason})")
+
+
+def cut_release(repo, version, titles, folder):
+    """Cuts a release with main's own script and hands back the commit it tagged.
+
+    The script runs in a worktree of its own under `folder`, so no checkout is moved and the release
+    is main's whatever they stand on. It refuses a branch without an upstream, and git gives a new
+    branch one only when it is made from the remote-tracking ref, never from a bare commit.
+    """
+    from factory_core.landing import remove_worktree  # here, because landing.py imports this module
+
+    notes = os.path.join(folder, "release-notes.txt")
+    with open(notes, "w") as handle:
+        handle.write(release_notes(version, titles))
+    tree = os.path.join(folder, "tree")
+    branch = os.path.basename(folder)
+    status, _ = git_at(repo, "worktree", "add", "-q", "-b", branch, tree, "refs/remotes/origin/main")
+    if status != 0:
+        raise ReleaseStepFailed(f"cutting release {version} failed because no worktree could stand on main")
+    try:
+        commit = commit_at(tree, "HEAD")
+        run_step(f"cutting release {version}", [os.path.join(tree, "scripts", "release"), version, notes], cwd=tree)
+    finally:
+        remove_worktree(repo, tree)
+        git_at(repo, "branch", "-D", branch)
+    clear_pending_titles(repo)
+    return commit
+
+
+def peer_command(peer, remote):
+    """The ssh call that runs a command on the other Mac: no prompt, and seconds to connect, as the GM link calls it."""
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", peer, remote]
+
+
+def peer_release_folder(peer):
+    """The folder the other Mac's install names as its source, read from that Mac's version record.
+
+    Only an absolute folder is one: `factory update` there reads any other source as a GitHub repo.
+    """
+    step = f"reading the release folder of the other Mac at {peer}"
+    done = run_bounded(peer_command(peer, 'cat "$HOME/.local/share/factory/version.json"'), default_timeout=15)
+    if done is None:
+        raise ReleaseStepFailed(f"{step} failed (it did not answer)")
+    if done.returncode != 0:
+        raise ReleaseStepFailed(f"{step} failed ({last_line(done.stderr) or f'exit status {done.returncode}'})")
+    try:
+        folder, _tagged = split_release_source(json.loads(done.stdout)["source"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise ReleaseStepFailed(f"{step} failed (its version record names no source)")
+    if not os.path.isabs(folder):
+        raise ReleaseStepFailed(f"{step} failed (its install names {folder}, which is no folder)")
+    return folder
+
+
+def deliver_release(peer, version, archive):
+    """Puts the release file in the folder the other Mac installs from, and tells that Mac to update.
+
+    An update there may look at any moment, so the file takes its name only once it is whole. Its
+    size is checked first, because a connection that drops looks to `cat` like the end of the file.
+    A `latest` file, where the folder has one, moves the same way and last.
+    """
+    remote = (
+        f"d={shlex.quote(peer_release_folder(peer))}; v={shlex.quote(version)}; "
+        't="$d/.$v.tar.gz.uploading"; trap \'rm -f "$t"\' EXIT; mkdir -p "$d" && cat > "$t" && '
+        f'test "$(wc -c < "$t")" -eq {os.path.getsize(archive)} && mv "$t" "$d/$v.tar.gz" && '
+        'if [ -f "$d/latest" ]; then printf \'%s\\n\' "$v" > "$d/.latest.uploading" && mv "$d/.latest.uploading" "$d/latest"; fi'
+    )
+    with open(archive, "rb") as handle:
+        run_step(f"sending release {version} to the other Mac at {peer}", peer_command(peer, remote), stdin=handle)
+    # By its whole path, because a command run over ssh has only the bare PATH.
+    run_step(f"telling the other Mac at {peer} to update", peer_command(peer, '"$HOME/.local/share/factory/bin/factory" update'))
+
+
+def cut_and_deliver_release(repo, version, titles):
+    """Cuts a release from origin's main, and brings the other Mac to it where GM_PEER names one.
+
+    Where the version's tag already stands the release is cut, so only the delivery is done, from
+    the tagged commit: the file never differs from the release it names, and running this again
+    finishes whatever an earlier try left.
+
+    Returns (clause, left_steps). The clause says what was done, and is "" where main holds no
+    release script. A failure is one left step, ending with the command that finishes the release.
+    """
+    try:
+        if not origin_was_read(repo):
+            raise ReleaseStepFailed(f"cutting release {version} failed (origin could not be read)")
+        commit = commit_at(repo, f"refs/tags/{version}")
+        if not commit and not holds_release_script(repo, "refs/remotes/origin/main"):
+            return "", []
+        with tempfile.TemporaryDirectory(prefix="factory-release-") as folder:
+            commit = commit or cut_release(repo, version, titles, folder)
+            peer = settings.get_value("GM_PEER").strip()
+            if not peer:
+                return f"cut release {version}", []
+            archive = os.path.join(folder, f"{version}.tar.gz")
+            if git_at(repo, "archive", "--format=tar.gz", f"--output={archive}", commit)[0] != 0:
+                raise ReleaseStepFailed(f"making the file of release {version} failed")
+            deliver_release(peer, version, archive)
+        return f"cut release {version}, sent it to the other Mac at {peer} and told it to update", []
+    except ReleaseStepFailed as failure:
+        reason = str(failure)
+    except (OSError, SystemExit) as failure:
+        reason = f"finishing release {version} failed ({failure})"
+    return "", [f"{reason}, left to do: run factory release {version} in {repo}"]
+
+
+def release(argv):
+    """`factory release <version>`: cuts a release from main and brings the other Mac to it.
+
+    The command a promotion's last line names where its release failed. Its text names the titles
+    kept for this repo, and none where none are kept: the Epics develop carries are not on main.
+    """
+    if len(argv) != 1 or not valid_release_version(argv[0]):
+        sys.exit(f"factory: release needs one version, like 0.16.0\n{USAGE}")
+    version = argv[0]
+    status, top = git_at(os.getcwd(), "rev-parse", "--show-toplevel")
+    if status != 0:
+        sys.exit("factory: release runs in a project, and this folder is not in a git repo, so nothing was cut")
+    repo = main_checkout(top)
+    clause, left_steps = cut_and_deliver_release(repo, version, keep_pending_titles(repo, []))
+    if left_steps:
+        sys.exit(f"factory: {'; '.join(left_steps)}")
+    if not clause:
+        sys.exit(f"factory: main holds no release script in {repo} and {version} is not tagged there, so nothing was cut")
+    print(f"factory: in {repo}, {clause}.")

@@ -12,8 +12,10 @@ has, unless that branch has landed. Then, and for a new Epic, a new branch is cu
 landing branch (bin/landing-branch) as origin has it now. When the landing branch follows another,
 that one is merged into it first, so every Epic begins from current work. An origin that cannot be
 fetched refuses a new branch, because nothing is cut from old references; a standing worktree and a
-branch that exists start anyway. A merge that conflicts, or a push origin refuses, ends here with
-one sentence, before anything is made for the Epic.
+branch that exists start anyway. A merge that conflicts starts the factory-resolver Workflow on
+the landing branch to settle it there, and says so in one sentence, before anything is made for
+the Epic. Where Archon is missing, refuses that start or cannot say whether a resolver already runs,
+the command ends by naming the conflict. A push origin refuses ends here with one sentence likewise.
 
 Archon cuts Runs from origin, so the Epic's branch is pushed before its Manager starts.
 """
@@ -32,6 +34,7 @@ import json  # noqa: E402
 
 from factory_core import managers  # noqa: E402
 from factory_core.epics import LANDING_USED, bead_record, epic_branch_of  # noqa: E402
+from factory_core.landing import resolver_under_way, start_resolver  # noqa: E402
 from factory_core.projects import project_name  # noqa: E402
 
 BIN = os.path.join(FACTORY, "bin")
@@ -65,6 +68,23 @@ class Repo:
         return self.git("rev-parse", "--verify", "-q", reference)[0]
 
 
+def settle_clash(repo, epic, landing, follows, conflict):
+    """Leaves the clash to a resolver on the landing branch, one at a time, and ends the command.
+
+    `conflict` is the sentence it ends with where no resolver can be started.
+    """
+    under_way = resolver_under_way(repo.name, follows)
+    if under_way is None:
+        stop(f"{conflict}; Archon did not say whether a resolver is already settling it, so none was started")
+    if under_way:
+        print(f"em: a factory-resolver Run is already under way merging {follows} into {landing}, so {epic} has no Epic branch yet and can be opened once that lands.")
+    elif start_resolver(repo.main, epic, landing, landing, managers.label_for(repo.main), follows=follows):
+        print(f"em: merging {follows} into {landing} conflicts, so em started the factory-resolver Workflow on {landing} to merge {follows} into it and land the result there, and {epic} can be opened once that lands.")
+    else:
+        stop(conflict)
+    sys.exit(0)
+
+
 def landing_base(repo, epic):
     """What a new Epic's branch is cut from, with the followed branch merged in first."""
     told, landing = run(os.path.join(BIN, "landing-branch"), repo.main)
@@ -84,6 +104,7 @@ def landing_base(repo, epic):
     if repo.git("merge-base", "--is-ancestor", f"origin/{follows}", f"origin/{landing}")[0]:
         return f"origin/{landing}"
     unmade = f"so {epic} has no Epic branch and {landing} is unmoved"
+    clashes = []
     with tempfile.TemporaryDirectory(prefix="factory-em-merge.") as folder:
         tree = os.path.join(folder, "tree")
         if not repo.git("worktree", "add", "-q", "--detach", tree, f"origin/{landing}")[0]:
@@ -91,14 +112,18 @@ def landing_base(repo, epic):
         try:
             if not repo.git("merge", "--no-ff", "-m", f"Merge {follows} into {landing}", f"origin/{follows}", at=tree)[0]:
                 clashes = repo.git("diff", "--name-only", "--diff-filter=U", at=tree)[1].split()
-                stop(f"merging {follows} into {landing} {'conflicts in ' + ', '.join(clashes) if clashes else 'failed'}, {unmade}")
-            merged = repo.git("rev-parse", "HEAD", at=tree)[1]
-            pushed, refusal = repo.git("push", "origin", f"{merged}:refs/heads/{landing}", at=tree)
-            if not pushed:
-                said = next((line.strip() for line in refusal.splitlines() if re.search("reject|refus|denied|error|fatal", line, re.I)), "")
-                stop(f"origin refused the push of {landing} merged with {follows}{f' ({said})' if said else ''}, {unmade}")
+                if not clashes:
+                    stop(f"merging {follows} into {landing} failed, {unmade}")
+            else:
+                merged = repo.git("rev-parse", "HEAD", at=tree)[1]
+                pushed, refusal = repo.git("push", "origin", f"{merged}:refs/heads/{landing}", at=tree)
+                if not pushed:
+                    said = next((line.strip() for line in refusal.splitlines() if re.search("reject|refus|denied|error|fatal", line, re.I)), "")
+                    stop(f"origin refused the push of {landing} merged with {follows}{f' ({said})' if said else ''}, {unmade}")
         finally:
             repo.git("worktree", "remove", "--force", tree)
+    if clashes:
+        settle_clash(repo, epic, landing, follows, f"merging {follows} into {landing} conflicts in {', '.join(clashes)}, {unmade}")
     repo.git("update-ref", f"refs/remotes/origin/{landing}", merged)
     return merged
 
