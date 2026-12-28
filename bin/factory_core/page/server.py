@@ -16,42 +16,25 @@ import threading
 import time
 from factory_core.page import actions
 from factory_core.page.actions import (
-    ACTION_KEY, answer_ask, authorized, change_priority_floor, set_all_projects_going, set_priority,
+    action_key, answer_ask, change_priority_floor, refusal, set_all_projects_going, set_priority,
     set_project_going,
 )
 from factory_core.page.bars import (
-    BAR_PAGES, bar_page_has_settings, bar_settings, bar_snapshot, save_bar_settings, sidebar_pages,
-    touch_bar_wanted, without_server_link_marks,
+    bar_page_has_settings, bar_settings, bar_snapshot, pages_on, save_bar_settings, sidebar_pages,
+    touch_bar_wanted,
 )
 from factory_core.page.freshness import page_data
-from factory_core.page.runs_facts import filter_in, runs_page
+from factory_core.page.questions import runs_waiting_on_a_question
+from factory_core.page.runs_facts import runs_page
 from factory_core.place import FACTORY_DEMOS
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
 
-def runs_waiting_on_a_question():
-    """The Runs an open question on the main page waits for. A build that cannot be read names none:
-    the Runs page then shows its Runs without the link."""
-    try:
-        projects = page_data()["projects"]
-    except Exception:
-        return set()
-    asks = [ask for project in projects for level in (project, *project["epic_managers"]) for ask in level["asks"]]
-    return {ask["run"] for ask in asks if ask.get("run")}
-
-
-def bar_page_data(page, query):
-    """One such page's facts: its sidebar, its snapshot, a plain line when it has none, and its filter."""
-    kept = None
-    if page["source"] == "factory":
-        kept = filter_in(query)
-        snapshot = runs_page(kept, runs_waiting_on_a_question)
-        message = None if snapshot is not None else "Archon could not be read, so which Runs are going is not known right now."
-    else:
-        snapshot, message = bar_snapshot(page)
-        snapshot = without_server_link_marks(snapshot)
-    return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message, "filter": kept}
+def bar_page_data(page):
+    """One menu bar app's page: its sidebar, its snapshot, and a plain line when it has none."""
+    snapshot, message = bar_snapshot(page)
+    return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message}
 
 
 # A Range request's bytes, in the three forms a player uses: a span (bytes=2-5), everything
@@ -76,7 +59,7 @@ def screen(name, **filled):
     """A screen as it is served: its HTML with the shared script and its own in it, and the words
     this answer fills in. One request brings the whole screen, which suits a phone on a slow link."""
     script = f"<script>\n{file_of('shared.js')}{file_of(name + '.js')}</script>"
-    shown = file_of(name + ".html").replace("__SCRIPTS__", script).replace("__HUB_ACTION_KEY__", ACTION_KEY)
+    shown = file_of(name + ".html").replace("__SCRIPTS__", script).replace("__HUB_ACTION_KEY__", action_key())
     for place, words in filled.items():
         shown = shown.replace(place, words)
     return shown
@@ -85,7 +68,8 @@ def screen(name, **filled):
 class Hub(BaseHTTPRequestHandler):
     """Answers GET / with the page, GET /data.json with its data, GET /style.css with
     the one shared stylesheet every page links and GET /open-props-license.txt with
-    that stylesheet's Open Props licence (fac-as77.24.8), GET /<page>/,
+    that stylesheet's Open Props licence (fac-as77.24.8), GET /runs/ and
+    GET /runs/data.json with the Runs page and its facts, GET /<page>/,
     GET /<page>/data.json with each bar page and its snapshot (fac-as77.24.1),
     GET /<page>/settings.json with a bar page's settings (fac-as77.24.3)
     and GET /demos/<file> with a demo video this server itself serves, records an answer at
@@ -109,10 +93,23 @@ class Hub(BaseHTTPRequestHandler):
             payload = dict(page_data())
             payload["pages"] = sidebar_pages("", "main")
             self.answer(200, "application/json", json.dumps(payload).encode())
+        elif path == "/runs/":
+            self.answer(200, "text/html; charset=utf-8", screen("runs").encode())
+        elif path == "/runs/data.json":
+            facts = {"pages": sidebar_pages("../", "runs"), **runs_page(parsed.query, runs_waiting_on_a_question)}
+            self.answer(200, "application/json", json.dumps(facts).encode())
+        elif path in ("/runs", *(f"/{page['path']}" for page in pages_on())):
+            # Without its trailing slash the page's relative links would
+            # resolve outside the mount it was reached through (under
+            # /hub/, to /), so send the browser to the relative
+            # <page>/, which stays inside it, carrying any filter the
+            # bare address named (fac-as77.24.2) with it.
+            location = f"{path[1:]}/" + (f"?{parsed.query}" if parsed.query else "")
+            self.answer(301, "text/plain; charset=utf-8", b"", headers=(("Location", location),))
         elif path == "/style.css":
             # The one shared stylesheet (fac-as77.24.8), named by each page
             # relative to its own address — style.css from Main, ../style.css
-            # from a Bar page — so it resolves inside this server's root on
+            # from every other page — so it resolves inside this server's root on
             # the Mac and inside the /hub/ mount on the phone alike.
             self.answer(200, "text/css; charset=utf-8", file_of("style.css").encode())
         elif path == "/open-props-license.txt":
@@ -121,24 +118,14 @@ class Hub(BaseHTTPRequestHandler):
             self.serve_demo(path)
         else:
             served = False
-            for page in BAR_PAGES:
+            for page in pages_on():
                 if path == f"/{page['path']}/settings.json":
                     settings, message = bar_settings(page)
                     self.answer(200, "application/json", json.dumps({"title": page["title"], "settings": settings, "message": message}).encode())
                     served = True
                     break
                 if path == f"/{page['path']}/data.json":
-                    self.answer(200, "application/json", json.dumps(bar_page_data(page, parsed.query)).encode())
-                    served = True
-                    break
-                if path == f"/{page['path']}":
-                    # Without its trailing slash the page's relative links would
-                    # resolve outside the mount it was reached through (under
-                    # /hub/, to /), so send the browser to the relative
-                    # <page>/, which stays inside it, carrying any filter the
-                    # bare address named (fac-as77.24.2) with it.
-                    location = f"{page['path']}/" + (f"?{parsed.query}" if parsed.query else "")
-                    self.answer(301, "text/plain; charset=utf-8", b"", headers=(("Location", location),))
+                    self.answer(200, "application/json", json.dumps(bar_page_data(page)).encode())
                     served = True
                     break
                 if path == f"/{page['path']}/":
@@ -212,15 +199,15 @@ class Hub(BaseHTTPRequestHandler):
         Every action is refused — and changes nothing — unless it carries the
         key the page was served with and arrives at the loopback address at this
         server's port or at this Mac's recorded Tailscale name with the
-        person's recorded login (authorized). The writes this server ever
+        person's recorded login (refusal). The writes this server ever
         takes are POST /answer, POST /priority, POST /floor, POST /go,
         POST /go-all and POST /<page>/settings, which hands a bar page's
         settings save to that bar's settings program and writes nothing
         itself (fac-as77.24.3); every other POST is refused as before.
         """
         path = urlsplit(self.path).path
-        # Every write this server takes, with the refusal its guard answers in
-        # its own words: one map, so a new action is named once, here.
+        # Every write this server takes, with what its guard answers someone who
+        # is not the person: one map, so a new action is named once, here.
         actions = {
             "/answer": (answer_ask, "only the person can answer from this page"),
             "/priority": (set_priority, "only the person can change a priority from this page"),
@@ -232,7 +219,7 @@ class Hub(BaseHTTPRequestHandler):
         # page's own path, guarded exactly as an answer is, handing the new
         # values to that bar's settings program. Its handler also hands back
         # the program's new settings document, answered beside the message.
-        for bar_page in BAR_PAGES:
+        for bar_page in pages_on():
             actions[f"/{bar_page['path']}/settings"] = (
                 lambda payload, page=bar_page: save_bar_settings(page, payload),
                 "only the person can change settings from this page",
@@ -240,8 +227,9 @@ class Hub(BaseHTTPRequestHandler):
         if path not in actions:
             self.answer(405, "text/plain; charset=utf-8", b"read only\n", headers=(("Allow", "GET"),))
             return
-        handler, refused = actions[path]
-        if not authorized(self):
+        handler, not_the_person = actions[path]
+        refused = refusal(self, not_the_person)
+        if refused:
             self.answer(403, "application/json", json.dumps({"message": refused}).encode())
             return
         try:
@@ -311,5 +299,6 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: hub-serve <port>")
     actions.HUB_PORT = int(sys.argv[1])
+    action_key()  # Now, so two first requests at once cannot each make one.
     threading.Thread(target=start_again_when_replaced, args=(os.path.dirname(HERE),), daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", actions.HUB_PORT), Hub).serve_forever()

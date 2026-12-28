@@ -11,8 +11,8 @@
  * the level the answer ran at, and can move a session from one Chain role to another
  * while an answer is still in flight. Each request is logged to `REPLY_TEST_LOG` as the
  * reply test provider logs its own, so a test can wait until a routed request is under
- * way, and each answer is built when its request arrives — timestamped then, as a real
- * provider builds its message — before any hold lets it land.
+ * way. Each answer is built, with its time, before its request is logged, so a test that
+ * has seen the line knows the answer's time has passed; any hold only delays its landing.
  *
  * RECORD_TEST_CHAIN_PROVIDER and RECORD_TEST_CHAIN_MODEL: the login and model of the
  * seat each request routes to. Unset, the seat is `claude-bridge`/`claude-opus-served`.
@@ -87,12 +87,12 @@ const released = async (signal?: AbortSignal): Promise<boolean> => {
 };
 
 const streamSimple = (requested: Model<Api>, _context: TranscriptContext, options?: SimpleStreamOptions) => {
+	const answer = reply(requested);
 	const log = process.env.REPLY_TEST_LOG;
 
 	if (log) {appendFileSync(log, `${JSON.stringify({ messages: [requested.id] })}\n`);}
 
 	const stream = createAssistantMessageEventStream();
-	const answer = reply(requested);
 
 	void (async () => {
 		if (!await released(options?.signal)) {return;}

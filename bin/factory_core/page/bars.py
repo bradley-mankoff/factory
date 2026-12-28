@@ -1,5 +1,6 @@
 """The pages drawn from the menu bar apps' own snapshots, usage and memory. Each app is the one writer of
-its numbers, and a Mac without the app has no such page.
+its numbers, and a Mac without the app has no such page. PARTS switches each page on or off, apart from
+the app itself: a page draws from the app's snapshot program while the app is closed.
 """
 import json
 import os
@@ -7,13 +8,16 @@ import subprocess
 import threading
 import time
 
+from factory_core import settings as settings_module
 
-# The pages the sidebar can open beside Main: the app each is drawn from, the path it answers under,
-# and its name. The Runs page's facts are the Factory's own (runs_facts.py), drawn by the same script.
+
+# The bar pages: the app each is drawn from, the path it answers under, and its name; then the app's
+# login job and the names PARTS takes for the app and for its page.
 BAR_PAGES = (
-    {"source": "memory-bar", "path": "memory", "title": "Memory"},
-    {"source": "usage-bar", "path": "usage", "title": "Usage"},
-    {"source": "factory", "path": "runs", "title": "Runs"},
+    {"source": "memory-bar", "path": "memory", "title": "Memory",
+     "job": "com.bradley-mankoff.memory-bar", "app_part": "memory-app", "page_part": "memory-page"},
+    {"source": "usage-bar", "path": "usage", "title": "Usage",
+     "job": "com.bradley-mankoff.usagebar", "app_part": "usage-app", "page_part": "usage-page"},
 )
 
 
@@ -56,11 +60,19 @@ def bar_page_has_settings(page):
     return os.path.isfile(bar_config_program(page["source"]))
 
 
+def app_pages():
+    """The pages drawn from an app, each with its app's login job and its switches."""
+    return BAR_PAGES
+
+
+def pages_on():
+    """The bar pages this server answers for: those PARTS switches on."""
+    parts = settings_module.words_in(settings_module.get_value("PARTS"))
+    return [page for page in BAR_PAGES if page["page_part"] in parts]
+
+
 def bar_page_available(page):
     """Whether this Mac can serve one bar page: its snapshot file is there, or its snapshot program is."""
-    if page["source"] == "factory":
-        # The Runs come from the Factory itself, so every Mac has this page.
-        return True
     return os.path.isfile(bar_snapshot_path(page["source"])) or os.path.isfile(bar_snapshot_program(page["source"]))
 
 
@@ -70,13 +82,13 @@ def sidebar_pages(prefix, current):
     Main's address is the page's own path; a bar page under it is named from
     the same root, so the links work on the Mac and through the Tailscale
     /hub/ mount alike. `current` names the page open ("main", or a bar
-    page's path segment), and a bar page with neither file nor program on
-    this Mac is left out.
+    page's path segment), and a bar page that is switched off, or has neither
+    file nor program on this Mac, is left out. The Runs are the Factory's own,
+    so every Mac has their page and nothing switches it off.
     """
     pages = [{"title": "Main", "href": prefix or "./", "current": current == "main"}]
-    for page in BAR_PAGES:
-        if bar_page_available(page):
-            pages.append({"title": page["title"], "href": f"{prefix}{page['path']}/", "current": current == page["path"]})
+    for page in [*filter(bar_page_available, pages_on()), {"path": "runs", "title": "Runs"}]:
+        pages.append({"title": page["title"], "href": f"{prefix}{page['path']}/", "current": current == page["path"]})
     return pages
 
 
@@ -255,16 +267,6 @@ def bar_snapshot(page, wanted=True):
     if snapshot is not None:
         return snapshot, None
     return None, f"{page['title']} is not available right now."
-
-
-def without_server_link_marks(value):
-    """A snapshot with every serverLink mark taken out. A page opens an address inside this server only on
-    a link the server itself marked, and a mark in an app's own snapshot is never the server's."""
-    if isinstance(value, dict):
-        return {key: without_server_link_marks(item) for key, item in value.items() if key != "serverLink"}
-    if isinstance(value, list):
-        return [without_server_link_marks(item) for item in value]
-    return value
 
 
 def parse_bar_config(text):

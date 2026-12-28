@@ -6,7 +6,8 @@ import contextvars
 import io
 import os
 from concurrent.futures import ThreadPoolExecutor
-from factory_core import managers
+from factory_core import managers, runs as runs_reader
+from factory_core.asks import named_manager_pane
 from factory_core.managers import label_for
 from factory_core.page.manager_facts import latest_manager_turns, manager_fact, manager_usage_snapshot
 from factory_core.page.questions import (
@@ -18,7 +19,6 @@ from factory_core.page.reading import (
     project_beads_with_signature,
 )
 from factory_core.page.runs_facts import run_lines_by_project
-from factory_core.place import file_value
 from factory_core.projects import listed_repos, priority_floor, project_name, project_roadmap
 
 
@@ -50,21 +50,6 @@ def roadmap_entry(repo):
     return entry if isinstance(entry, dict) else None
 
 
-def entry_below_floor(entry, floor):
-    """Whether a roadmap entry stands below a priority floor.
-
-    No floor means nothing stands below it. An entry naming no priority — no
-    root Bead, or Beads bd could not read — counts as at or above the floor, so
-    the floor never hides a project the roadmap cannot place.
-    """
-    if floor is None or not isinstance(entry, dict):
-        return False
-    priority = entry.get("priority")
-    if isinstance(priority, bool) or not isinstance(priority, int):
-        return False
-    return priority > floor
-
-
 def project_state(repo, em_panes, gates_read=None, beads_read=None):
     """One project's roadmap entry, open Epics, open Asks and Epic Managers.
 
@@ -80,7 +65,7 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
     through their shared Beads folder, the store both checkouts read.
     `beads_read` stands beside it: handed Beads are read as this project's
     own, never the bin/factory fallback below. Runs are not read here: the
-    page takes them from one read for the whole build (run_lines_by_project, from build_data).
+    page takes them from one read for the whole build (build_data).
 
     The priority is the root Bead's, read the way `factory roadmap` reads it
     (earliest_root_bead, through is_root_bead on the Beads already
@@ -98,7 +83,7 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
         # A fallback read that did not finish shows what it printed beside
         # the Asks last shown, or those alone when it printed nothing
         # readable, so a failed read never drops a project's questions.
-        _read, asks, _complete = fallback_asks(repo)
+        asks = fallback_asks(repo)
         # The last Beads read that finished stands below for everything
         # except which questions are open — the project's priority, due
         # date and open-Epic count, an Epic Manager section's title, and
@@ -114,7 +99,7 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
         # (fac-as77.24.14).
         beads = last_successful_beads(repo)
     else:
-        bead_now = bead_asks(repo, beads).asks
+        bead_now = bead_asks(repo, beads)
         gates = []
         if gates_read is not None:
             by_repo, unfinished_readers = gates_read.result()
@@ -208,14 +193,16 @@ def build_data():
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
     em_total, em_by_project = epic_managers_up(repos)
-    # The Runs snapshot, each Manager section's latest turn and account
-    # usage (fac-as77.24.6) are read beside the project states below, not
-    # before them: a stale bar snapshot is refreshed by running its program
-    # once, which took longer than every project's Beads together when the
-    # build waited on it first (fac-as77.24.14). None of the three feeds a
-    # project state, and the tail below joins all three before it draws.
+    # The Runs going, from one read of Archon, each Manager section's latest
+    # turn and account usage (fac-as77.24.6), and the gates are read beside
+    # the project states below, not before them: a stale usage snapshot is
+    # refreshed by running its program once, which took longer than every
+    # project's Beads together when the build waited on it first
+    # (fac-as77.24.14). Only the gates feed a project state, which waits for
+    # them itself. The Run lines take their names from the Beads the project
+    # states read, so they are made once both those and the Runs are here.
     with ThreadPoolExecutor(max_workers=4) as side_reads:
-        runs_read = side_reads.submit(run_lines_by_project)
+        runs_read = side_reads.submit(runs_reader.going)
         turns_read = side_reads.submit(latest_manager_turns)
         usage_read = side_reads.submit(manager_usage_snapshot)
         gates_read = side_reads.submit(gate_asks_by_repo)
@@ -226,7 +213,8 @@ def build_data():
         with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos)) or 1) as pool:
             states = list(pool.map(state_for, repos))
 
-        runs_by_project = runs_read.result()
+        beads_by_project = {project_name(repo): state["beads"] for repo, state in zip(repos, states)}
+        runs_by_project = run_lines_by_project(runs_read.result(), beads_by_project)
         turns = turns_read.result()
         usage_snapshot = usage_read.result()
 
@@ -244,13 +232,13 @@ def build_data():
         if ems or runs:
             projects_in_motion += 1
         if state["open_epics"] or ems or runs or state["open_asks"]:
-            # Each live Run sits under the Manager pane that started it: an
-            # Epic Manager's under its section when that pane is up, every
-            # other Run — a Project Manager's, or an Epic Manager's whose pane
-            # is down — at the project's own level.
-            em_labels = {pane["label"] for pane in em_panes_up}
-            runs_by_em = {label: [run for run in runs if run["pane"] == label] for label in em_labels}
-            project_runs = [run for run in runs if run["pane"] not in em_labels]
+            # Each live Run sits under the Epic that holds its Bead, whichever
+            # pane started it, when that Epic has a section, whose heading names
+            # the Epic. Every other Run stands at the project's own level and
+            # names its Epic itself.
+            epics_up = {pane["epic"] for pane in em_panes_up if pane["epic"]}
+            runs_by_epic = {epic: [{**run, "epic": ""} for run in runs if run["epic_id"] == epic] for epic in epics_up}
+            project_runs = [run for run in runs if run["epic_id"] not in epics_up]
             # The Epic a pane leads is headed by that Epic Bead's title, read
             # from this project's Beads by the id its folder names; a folder
             # naming no Bead here leaves the title to fall back to the id.
@@ -273,8 +261,8 @@ def build_data():
                     "epic_title": titles_by_id.get(pane["epic"]),
                     "label": pane["label"],
                     "manager": manager_fact(pane["label"], turns, usage_snapshot),
-                    "run_count": len(runs_by_em[pane["label"]]),
-                    "runs": runs_by_em[pane["label"]],
+                    "run_count": len(runs_by_epic.get(pane["epic"], [])),
+                    "runs": runs_by_epic.get(pane["epic"], []),
                     "asks": em_asks.get(pane["label"], []),
                 }
                 for pane in sorted(em_panes_up, key=lambda pane: (pane["epic"] or "", pane["label"]))
@@ -324,8 +312,4 @@ def project_manager_pane(repo):
     The project's .archon/.env FACTORY_PM_AGENT when it names one, else the
     pane bin/pm-pane names for the project's folder, else pm-<project>.
     """
-    pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT")
-    if pane:
-        return pane
-    named = label_for(repo)
-    return named or f"pm-{project_name(repo)}"
+    return named_manager_pane(repo) or label_for(repo) or f"pm-{project_name(repo)}"
