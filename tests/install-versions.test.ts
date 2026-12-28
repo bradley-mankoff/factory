@@ -48,6 +48,9 @@ const factoryOf = (home: string): string => join(home, ".local", "share", "facto
 /** The folder of the version in use. */
 const inUse = (home: string): string => dirname(realpathSync(join(factoryOf(home), "bin")));
 
+/** The folder of the set of packages that Runs load now. */
+const setInUse = (home: string): string => dirname(realpathSync(join(factoryOf(home), "pi-agent", "npm")));
+
 /** Has a version's folder say that it went out of use, or was made, so many days ago. */
 const outOfUseFor = (folder: string, days: number): void => {
 	const since = Date.now() / 1000 - days * 86_400;
@@ -226,17 +229,16 @@ void test("an install that fails leaves the earlier version, its Workflows and i
 	assert.deepEqual(forNewRuns(mac.home), before);
 });
 
-void test("an install that fails after the new version went in puts the earlier version, its Workflows, its set, its settings and its release tree back", () => {
+/** A Mac on release 1.1 whose install of 1.2 failed after the switch, with what it had before. The list of projects is whole again, so the next try can go in. */
+const afterFailedInstall = () => {
 	const mac = makeMac({ profile: squashProfile.replaceAll("factory-local/.archon", ".local/share/factory/archon") });
 	projectRepo(mac);
 	installFrom(mac, release("1.1"));
 
-	const pi = join(factoryOf(mac.home), "pi-agent");
-
 	const before = {
 		version: inUse(mac.home),
-		set: dirname(realpathSync(join(pi, "npm"))),
-		settings: readFileSync(join(pi, "settings.json"), "utf8"),
+		set: setInUse(mac.home),
+		settings: readFileSync(join(factoryOf(mac.home), "pi-agent", "settings.json"), "utf8"),
 		workflows: treeContents(join(factoryOf(mac.home), "archon", "workflows", "factory")),
 		record: readFileSync(join(factoryOf(mac.home), "version.json"), "utf8"),
 	};
@@ -249,20 +251,62 @@ void test("an install that fails after the new version went in puts the earlier 
 	writeFileSync(mac.profile, `${readFileSync(mac.profile, "utf8")}ADDONS='npm:pi-one-more runs'\n`);
 	const broken = join(mac.home, "broken");
 	mkdirSync(broken);
-	writeFileSync(join(mac.home, ".config", "factory", "projects"), `${readFileSync(join(mac.home, ".config", "factory", "projects"), "utf8")}${broken}\n`);
+	const projects = join(mac.home, ".config", "factory", "projects");
+	const listed = readFileSync(projects, "utf8");
+	writeFileSync(projects, `${listed}${broken}\n`);
 
 	const failed = spawnSync(join(tree, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env: { ...mac.env, FACTORY_VERSION: "1.2", FACTORY_SOURCE: "a test" } });
 	assert.notEqual(failed.status, 0, "the install fails");
 	assert.match(failed.stderr, /needs git and Beads/, "at the project setup after the switch");
+	assert.equal(setInUse(mac.home), before.set, "the earlier set is in use again");
+	writeFileSync(projects, listed);
+
+	return { mac, tree, before };
+};
+
+/** What Archon lists while one Run is going. */
+const oneRunGoing = JSON.stringify({ runs: [{ id: "run-1", status: "running" }] });
+
+void test("an install that fails after the new version went in puts back all the earlier version had, and the next one keeps the set a Run has loaded since until that Run ends", () => {
+	const { mac, tree, before } = afterFailedInstall();
+	const pi = join(factoryOf(mac.home), "pi-agent");
 
 	assert.equal(inUse(mac.home), before.version, "the earlier version is in use again");
 	assert.equal(execFileSync(join(factoryOf(mac.home), "bin", "bead"), { encoding: "utf8" }), "1.1\n", "and answers as it did");
-	assert.equal(dirname(realpathSync(join(pi, "npm"))), before.set, "the earlier set is in use again");
 	assert.equal(existsSync(join(before.set, "npm", "node_modules", "pi-one-more")), false, "the new package is not in it");
 	assert.equal(readFileSync(join(pi, "settings.json"), "utf8"), before.settings, "the Runs' settings are as they were");
 	assert.deepEqual(treeContents(join(factoryOf(mac.home), "archon", "workflows", "factory")), before.workflows, "the core Workflows are the earlier version's");
 	assert.equal(readFileSync(join(factoryOf(mac.home), "version.json"), "utf8"), before.record, "and the version record never claimed the new release");
 	assert.match(readFileSync(join(factoryOf(mac.home), "release", "bin", "bead"), "utf8"), /echo 1\.1/, "the release tree is the earlier one again, so an apply retries from it");
+
+	// A Run starts on the set that was put back, and the person tries the same release again.
+	mac.env.ARCHON_STUB_RUNS_JSON = oneRunGoing;
+	installFrom(mac, tree);
+	assert.ok(existsSync(join(setInUse(mac.home), "npm", "node_modules", "pi-one-more")), "the next try puts a new set in use");
+	assert.ok(existsSync(before.set), "the set the Run loaded is still there");
+
+	// The Run has ended when the packages change once more.
+	delete mac.env.ARCHON_STUB_RUNS_JSON;
+	writeFileSync(mac.profile, readFileSync(mac.profile, "utf8").replace("npm:pi-one-more runs", "npm:pi-one-more runs\nnpm:pi-one-more-again runs"));
+	installFrom(mac, tree);
+	assert.ok(existsSync(join(setInUse(mac.home), "npm", "node_modules", "pi-one-more-again")), "that install puts a new set in use too");
+	assert.equal(existsSync(before.set), false, "and the ended Run's set is gone");
+});
+
+void test("the set a Run loaded after a failed install stays when Archon does not answer at the next one, and at the refresh after it", () => {
+	const { mac, tree, before } = afterFailedInstall();
+
+	mac.env.ARCHON_STUB_RUNS_JSON = "no answer";
+	installFrom(mac, tree);
+	const next = setInUse(mac.home);
+	assert.notEqual(next, before.set, "the next try puts a new set in use");
+	assert.ok(existsSync(before.set), "the set the Run loaded is still there while Archon does not answer");
+
+	mac.env.ARCHON_STUB_RUNS_JSON = oneRunGoing;
+	const refreshed = spawnSync(join(factoryOf(mac.home), "bin", "factory"), ["update", "--extensions"], { cwd: mac.home, encoding: "utf8", env: mac.env });
+	assert.equal(refreshed.status, 0, refreshed.stderr || refreshed.stdout);
+	assert.notEqual(setInUse(mac.home), next, "the refresh puts a new set in use");
+	assert.ok(existsSync(before.set), "the set the Run loaded is still there once Archon answers");
 });
 
 void test("an install that fails between moving the version link and putting the new set in place puts the earlier version back", () => {

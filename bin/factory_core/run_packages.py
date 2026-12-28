@@ -70,6 +70,7 @@ def _make_next():
 def _use_next(with_settings=False):
     changed = any(not _same(os.path.join(IN_USE, kind), os.path.join(NEXT, kind)) for kind in KINDS)
     if changed:
+        previous = os.path.basename(os.readlink(IN_USE))
         new = str(max(map(int, _sets())) + 1)
         folder = os.path.join(SETS, new)
         os.mkdir(folder)
@@ -81,7 +82,7 @@ def _use_next(with_settings=False):
         os.replace(os.path.join(NEXT, "settings.json"), os.path.join(RUNS_FOLDER, "settings.json"))
     shutil.rmtree(NEXT, ignore_errors=True)
     if changed:
-        _delete_unused(new)
+        _delete_unused(new, previous)
 
 
 def _same(one, other):
@@ -115,35 +116,33 @@ def _point_at(name):
     os.replace(link, IN_USE)
 
 
-def _delete_unused(in_use):
+def _delete_unused(in_use, previous):
     """Deletes each replaced set that no Run still going can have loaded.
 
     Archon is asked after the link moved, so a Run that began just before is in the answer. A set
-    replaced while Archon could not say gets the Runs of the next answer, which are at least those
-    of the earlier moment that still go.
+    without an entry gets the Runs of the next answer, which are at least those of the moment it was
+    replaced that still go. `previous`, the set replaced now, loses an older entry first: a failed
+    install that was rolled back or killed wrote it, and Runs that started since are not in it.
     """
-    going = runs.going()
-    if going is None:
-        return
-    going = {run.id for run in going}
     try:
         with open(REPLACED, encoding="utf8") as handle:
             replaced = json.load(handle)
     except (OSError, ValueError):
         replaced = {}
-    kept = {}
-    for name in _sets():
-        if name == in_use:
-            continue
-        loaded_by = replaced.get(name)
-        if loaded_by is None:
-            kept[name] = sorted(going)
-        elif going.intersection(loaded_by):
-            kept[name] = loaded_by
-        else:
-            shutil.rmtree(os.path.join(SETS, name), ignore_errors=True)
+    replaced.pop(previous, None)
+    going = runs.going()
+    if going is not None:
+        going = {run.id for run in going}
+        for name in _sets():
+            if name == in_use:
+                continue
+            if name not in replaced:
+                replaced[name] = sorted(going)
+            elif not going.intersection(replaced[name]):
+                shutil.rmtree(os.path.join(SETS, name), ignore_errors=True)
+                del replaced[name]
     with open(REPLACED + ".new", "w", encoding="utf8") as handle:
-        json.dump(kept, handle, indent=1)
+        json.dump(replaced, handle, indent=1)
     os.replace(REPLACED + ".new", REPLACED)
 
 
