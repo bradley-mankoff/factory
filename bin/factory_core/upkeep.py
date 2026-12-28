@@ -9,7 +9,8 @@ One kind of install needs the Mac to itself: one with another version of Archon,
 share the Factory's records with the version in use. The new release's own installer says so
 (scripts/install.sh --beside-runs). That install waits until no Run is going or paused. While going
 Runs alone are in its way it holds starts back, or its moment might never come. While a paused Run is,
-only the person can end the wait, so it holds back nothing and looks once a minute.
+only the person can end the wait, so it holds back nothing and looks once a minute. While its newest
+release cannot be read, it holds back nothing either, because there is nothing to install.
 
     factory update                         bring the newest release, and wait while it goes in
     factory upkeep                         what waits, what runs, and how the last ones ended
@@ -162,9 +163,9 @@ def _look_up(job, installs, afresh=False):
     cannot be read, or "".
 
     A newer release takes the place of the one that waited, and `afresh` fetches even the same one
-    again. While the newest cannot be read, as when the network is not up at login, the job keeps the
-    install it had, or none, and waits on. With nothing to install, or a release that cannot be
-    fetched, the job ends here.
+    again. While the newest cannot be read, as when the network is not up at login, the job drops the
+    install it had, if any, and waits on: a job that kept it would look ready once no Run is going.
+    With nothing to install, or a release that cannot be fetched, the job ends here.
     """
     if job == "apply":
         installs[job] = Install(os.path.join(FACTORY_ROOT, "release", "scripts", "install.sh"))
@@ -172,6 +173,8 @@ def _look_up(job, installs, afresh=False):
     try:
         newest, why_none = release.newest()
     except SystemExit as refused:
+        if job in installs:
+            _clear(installs.pop(job))
         return (str(refused.code).strip().splitlines() or ["it gave no reason"])[0]
     if job in installs:
         if installs[job].newest == newest and not afresh:
@@ -243,7 +246,10 @@ def _do_what_waits():
                 judged = installs[ready].newest
                 unreadable = _look_up(ready, installs, afresh=True)
                 if unreadable or ready not in installs or installs[ready].newest != judged:
-                    _rest(LOOK_EVERY, waiting)
+                    # The next round begins at once. It judges a newer release, or says why none can be
+                    # read and rests. Only an unreadable one lets starts go: a newer one is there to install.
+                    if unreadable:
+                        _let_go()
                     continue
             _hold(f"upkeep is running: {ready}")
             if _may_begin(ready, alone=bool(why[ready])):

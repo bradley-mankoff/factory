@@ -248,6 +248,34 @@ void test("an update whose newest release cannot be read yet keeps waiting, and 
 	assert.match(mac.log("installer"), /installed-1\.1/);
 });
 
+void test("an update that needs the Mac to itself lets starts go when its release cannot be read once going builds have ended, says why, and goes in when it can be read again", async () => {
+	const mac = quickHome();
+	runsAre(mac, "running");
+	releaseTree(mac, "1.1", anotherArchon);
+
+	assert.match(mac.run("factory", ["update"]).stdout, /release 1\.1 waits until 1 Run has ended, going and paused ones, because it brings another Archon/);
+	await until(() => held(mac), "holds starts back while a going Run is in its way");
+
+	// The source goes away, and the going Run ends.
+	renameSync(join(mac.home, "releases"), join(mac.home, "releases-gone"));
+	runsAre(mac);
+
+	await until(() => !held(mac), "lets starts go when the release cannot be read once going builds have ended");
+
+	for (let look = 0; look < 40; look += 1) {
+		await new Promise((resolve) => {setTimeout(resolve, 50);});
+		assert.equal(held(mac), false, `no hold stands between the looks (look ${look + 1})`);
+	}
+
+	assert.equal(mac.log("installer"), "", "and nothing was installed while the release could not be read");
+	assert.match(upkeep(mac), /waiting: update waits, because its newest release could not be read yet: factory: the release source .*releases names no GitHub repo, so nothing was installed/);
+
+	renameSync(join(mac.home, "releases-gone"), join(mac.home, "releases"));
+	await until(() => /update done/.test(upkeep(mac)), "went in by itself once the release could be read again");
+	assert.match(mac.log("installer"), /installed-1\.1/);
+	await until(() => !held(mac), "starts go again after it went in");
+});
+
 void test("factory update --now installs at once while a turn holds the lock, as a turn begun by an earlier version asks it to", async () => {
 	const mac = quickHome();
 	runsAre(mac, "running");
