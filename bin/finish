@@ -9,7 +9,8 @@
 # notes the Run left in its artifacts folder, because a node's own output cannot be read back after
 # that node fails:
 #
-#   landing, landed        bin/land: how the landing ended, and whether it happened.
+#   landing, landed        bin/land: how the landing ended, and whether it happened. bin/bead leaves
+#                          `landing` too, for a Run whose Bead may not be built where it started.
 #   held                   bin/land: what a Human gate holds, while it is undecided.
 #   rejected               the Human's reason, or empty when he gave none. It wins over both above,
 #                          which were written before the gate.
