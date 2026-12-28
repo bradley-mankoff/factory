@@ -250,9 +250,11 @@ const makeMac = (options: {
 	// An adopting Run: its artifacts folder and the base its own dispatch recorded, and, when
 	// it continues a chain, the Run it adopted with that Run's base.
 	adopted?: { run: string; base: string; adoptedFrom?: { run: string; base: string } };
-	// The project's own landing, as its `.archon/.env` names it for a Run's shell to carry:
+	// The project's own landing, as its `.archon/.env` names it in the main checkout:
 	// `factory new` writes squash for a local start and `factory publish` switches it to
-	// pull-request, and bin/land prefers it over the Mac's Profile (fac-amz.5).
+	// pull-request, and bin/land reads it there, over the Mac's Profile (fac-amz.5). A
+	// Run's shell also carries the same value, as Archon carries the file's keys into it;
+	// a test that wants the stale copy a pane took at its start overrides it at the land.
 	projectLanding?: string;
 	// The branch an open Epic in this project names in its epic-branch label, when the Run
 	// lands on one: the stand-in bd answers bd list with that Epic, and the branch exists
@@ -331,9 +333,15 @@ esac
 
 	if (options.upstream) {execFileSync("git", ["-C", main, "remote", "add", "upstream", options.upstream]);}
 
-	if (options.afterLand !== undefined) {
+	if (options.projectLanding !== undefined || options.afterLand !== undefined) {
 		mkdirSync(join(main, ".archon"), { recursive: true });
-		writeFileSync(join(main, ".archon", ".env"), `AFTER_LAND=${JSON.stringify(options.afterLand)}\n`);
+
+		const lines = [
+			...(options.projectLanding === undefined ? [] : [`FACTORY_LANDING=${options.projectLanding}`]),
+			...(options.afterLand === undefined ? [] : [`AFTER_LAND=${JSON.stringify(options.afterLand)}`]),
+		];
+
+		writeFileSync(join(main, ".archon", ".env"), `${lines.join("\n")}\n`);
 		writeFileSync(join(main, ".git", "info", "exclude"), ".archon/\n", { flag: "a" });
 	}
 
@@ -375,9 +383,10 @@ esac
 	// none leaves it unset (fac-as77.73.2).
 	delete env.FULL_CHECK_NODE;
 
-	// The project's own landing reaches a Run's shell from its `.archon/.env`, the way
+	// A Run's shell carries the project's own landing from its `.archon/.env`, the way
 	// Archon carries that file's keys; a test names it directly. An unset key stays unset,
-	// so a Mac whose Profile chooses otherwise lands the Profile's way.
+	// so a Mac whose Profile chooses otherwise lands the Profile's way. bin/land reads the
+	// file itself either way, so this copy alone never decides the landing.
 	if (options.projectLanding === undefined) {
 		delete env.FACTORY_LANDING;
 	} else {
@@ -961,6 +970,128 @@ void test("a project's own pull-request landing wins over a Profile that says sq
 		assert.notEqual(ref(mac, "pm/branch"), before, "the merge landed the Run's work");
 		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n");
 		assert.equal(landingNote(mac), "merged pull request https://github.com/test-newcomer/myrepo/pull/7 into pm/branch\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing started with an old FACTORY_LANDING in its environment lands by the changed value in the project's file", () => {
+	// The project's landing was changed to pull-request after the Run's shell took its
+	// copy, squash, at its start; the landing goes by the file as it stands now.
+	const mac = makeMac({
+		profile: squashProfile,
+		repo: "myrepo",
+		base: "pm/branch",
+		origin: "https://github.com/test-newcomer/myrepo.git",
+		projectLanding: "pull-request",
+	});
+
+	try {
+		writeFileSync(join(mac.main, ".archon", ".env"), "FACTORY_LANDING=pull-request # published\n");
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land([], { FACTORY_LANDING: "squash" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(ghCalls(mac), /^pr create --base pm\/branch /m, "a pull request is opened, by the value in the project's file");
+		assert.notEqual(ref(mac, "pm/branch"), before, "the merge landed the Run's work");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n");
+		assert.equal(landingNote(mac), "merged pull request https://github.com/test-newcomer/myrepo/pull/7 into pm/branch\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing started with an old FACTORY_LANDING in its environment lands by this Mac's value once the project's own is taken away", () => {
+	// The project named pull-request when the Run's shell took its copy, and has since
+	// taken that value away; the landing goes by this Mac's squash, not by the copy.
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land([], { FACTORY_LANDING: "pull-request" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ghCalls(mac), "", "no pull request is opened, by this Mac's value");
+		assert.notEqual(ref(mac, "pm/branch"), before, "the squash landed the Run's work");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n");
+		assert.equal(
+			execFileSync("git", ["-C", mac.remote, "rev-list", "--count", "pm/branch"], { encoding: "utf8" }).trim(),
+			"2",
+			"the Run's commits are one commit over the base",
+		);
+		assert.equal(landingNote(mac), "squashed onto pm/branch and pushed it\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing whose project's file writes FACTORY_LANDING with export lands by that value, not by the environment's copy", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		repo: "myrepo",
+		base: "pm/branch",
+		origin: "https://github.com/test-newcomer/myrepo.git",
+		projectLanding: "squash",
+	});
+
+	try {
+		writeFileSync(join(mac.main, ".archon", ".env"), "export FACTORY_LANDING=pull-request\n");
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land([], { FACTORY_LANDING: "squash" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(ghCalls(mac), /^pr create --base pm\/branch /m, "a pull request is opened, by the export line in the project's file");
+		assert.notEqual(ref(mac, "pm/branch"), before, "the merge landed the Run's work");
+		assert.equal(landingNote(mac), "merged pull request https://github.com/test-newcomer/myrepo/pull/7 into pm/branch\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing whose project's file indents FACTORY_LANDING lands by that value, not by the environment's copy", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		repo: "myrepo",
+		base: "pm/branch",
+		projectLanding: "pull-request",
+	});
+
+	try {
+		writeFileSync(join(mac.main, ".archon", ".env"), "  FACTORY_LANDING=squash\n");
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land([], { FACTORY_LANDING: "pull-request" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ghCalls(mac), "", "no pull request is opened, by the indented line in the project's file");
+		assert.notEqual(ref(mac, "pm/branch"), before, "the squash landed the Run's work");
+		assert.equal(landingNote(mac), "squashed onto pm/branch and pushed it\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing whose project's file ends FACTORY_LANDING with a carriage return lands by that value", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		repo: "myrepo",
+		base: "pm/branch",
+		origin: "https://github.com/test-newcomer/myrepo.git",
+		projectLanding: "squash",
+	});
+
+	try {
+		writeFileSync(join(mac.main, ".archon", ".env"), "FACTORY_LANDING=pull-request\r\n");
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land([], { FACTORY_LANDING: "squash" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(ghCalls(mac), /^pr create --base pm\/branch /m, "a pull request is opened, by the CRLF line in the project's file");
+		assert.notEqual(ref(mac, "pm/branch"), before, "the merge landed the Run's work");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
