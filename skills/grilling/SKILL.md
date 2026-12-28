@@ -8,6 +8,8 @@ Interview the Human until you share one understanding of the Idea; `to-spec` the
 
 Use `domain-modeling` throughout, as the Spec uses the project's words. Say at once when a word conflicts with `GLOSSARY.md`, propose a precise word for a vague one, and write each word there as soon as it is settled.
 
+Before the first round, read "What a Spec is checked for" in the `to-spec` skill, so your questions settle what that fresh reading will look for.
+
 ## Rounds
 
 Every decision branches into those hanging off it. Ask, in one round, every question whose prerequisites are settled; one depending on another still open belongs to a later round. Then wait: each round's answers settle some decisions and open others, so work out the next afresh.

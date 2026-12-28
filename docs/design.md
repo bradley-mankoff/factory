@@ -10,7 +10,7 @@ It is made for one person on one computer. A second Mac named by `GM_PEER` recei
 
 | Agent | One for each | Decides | Asks the Human |
 |---|---|---|---|
-| GM | Mac | where an idea without a project goes, and what the Human granted it | before it makes a new project |
+| GM | Mac | where an idea without a project goes | before it makes a new project |
 | Project Manager | project | which Epic an Idea belongs to, its priority | to move develop onto main |
 | Epic Owner | Epic | the Spec, its Beads, every question from its Epic Manager, the landing | the grilling, the Spec, a Decision |
 | Epic Manager | Epic | which ready Bead to start, with which Workflow | whether a demo looks and feels right |

@@ -10,6 +10,14 @@ in factory_core/addons.py finds them.
 value; `factory settings <KEY> --default` returns one to its default, removing
 its line. `factory settings <KEY> --here`, run in a project's folder, prints the one word in
 force there: the project's own choice from its .archon/.env where it made one, else the Mac's.
+`factory settings <KEY> <value> --here` writes the project's own value for one of the two
+settings a project may choose (SPEC_REVIEW, and LANDING as FACTORY_LANDING), and
+`factory settings <KEY> --default --here` takes it away, so this Mac's value stands again.
+Both read and write the one settings file in the project's main checkout, from any of its
+worktrees or subfolders, changing only that key's line there. A `--here` change to any other
+setting, with a value that is not allowed, or outside a project is refused with the reason
+and changes nothing. Under SPEC_REVIEW and LANDING the list names every project whose own
+value differs from this Mac's, with its value, in text and as data.
 When another line refers to the setting being changed, that line is
 left as it is and the output names the other setting whose value moved with
 it, with its old and new value. A value that is not allowed changes nothing
@@ -98,6 +106,10 @@ def _setting_block(setting):
     ]
     if setting["allows_none"] and setting["none_means"]:
         lines.append(f"  None means: {setting['none_means']}")
+    if setting.get("projects"):
+        lines.append("  Projects with their own value:")
+        for project in setting["projects"]:
+            lines.append(f"    {project['project']}: {project['value']}")
     if setting["confirmation"]:
         lines.append(f"  Ask first: {setting['confirmation']}")
     return "\n".join(lines)
@@ -109,7 +121,10 @@ def settings(argv):
     With no argument it prints every setting (see the module docstring at the top);
     `--json` prints the same list as data for other programs. One key shows that
     setting; a key and a value sets it; a key and `--default` returns it to its
-    default, removing its line. Each change prints the old and new value, and
+    default, removing its line. A key and `--here` prints the value in force in the
+    project the command runs in; a key, a value and `--here` writes that project's own
+    value, and `--default --here` takes it away, each in the project's main checkout.
+    Each change prints the old and new value, and
     names each other setting whose value moved with it because its line refers
     to the changed one, with its old and new value too. A value that is not
     allowed, and a key the list does not hold, change nothing and are refused
@@ -126,8 +141,8 @@ def settings(argv):
         return
     as_json = "--json" in argv
     args = [word for word in argv if word != "--json"]
-    if len(args) > 2:
-        sys.exit(f"factory: settings takes no argument, --json, a setting key, a key and a value, or a key and --default\n{USAGE}")
+    if len(args) > 3 or (len(args) == 3 and args[2] != "--here"):
+        sys.exit(f"factory: settings takes no argument, --json, a setting key, a key and a value, a key and --default, a key and --here, or a key, a value or --default and --here\n{USAGE}")
     try:
         if not args:
             if as_json:
@@ -145,10 +160,17 @@ def settings(argv):
                 print(_setting_block(setting))
             return
         entry = settings_module.entry(key)
-        if args[1] == "--here":
+        if len(args) == 3:
+            # A project's own value, written or taken away in its main checkout's file.
+            if args[1] == "--default":
+                old, new = settings_module.reset_value_here(key, os.getcwd())
+            else:
+                old, new = settings_module.set_value_here(key, args[1], os.getcwd())
+            moved = []
+        elif args[1] == "--here":
             print(settings_module.value_here(key, os.getcwd()))
             return
-        if args[1] == "--default":
+        elif args[1] == "--default":
             old, new, moved = settings_module.reset_value(key)
         else:
             old, new, moved = settings_module.set_value(key, args[1])
