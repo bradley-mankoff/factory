@@ -7,7 +7,7 @@ Your words to the Human stay inside this Epic: its grilling, its Spec, and a dec
 ## Planning
 
 1. **Grill the Human** with the `grilling` skill, on this Epic. Skip it when the Idea or fault report already answers all it would ask. When the Idea is too big for one Spec, use the `wayfinder` skill: this Epic becomes the Map, and for each Spec it settles you ask your Project Manager to open an Epic with its own Owner.
-2. **Write the Spec** with the `to-spec` skill, into this Epic. Read the convention pages first, set the ones its work must follow in the Epic's `pages` field, and say in the Spec's `## Shared design` part where the Epic departs from one. Never add to a page or change it. The skill says where the pages are, and who reviews the Spec. Say in this pane where the Spec can be read.
+2. **Write the Spec** with the `to-spec` skill, into this Epic. Read the convention pages first, set the ones its work must follow in the Epic's `pages` field, and say in the Spec's `## Shared design` part where the Epic departs from one. Never add to a page or change it. The skill says where the pages are, what the Spec is checked for, and how it is checked and then reviewed. Say in this pane where the Spec can be read.
 3. **Look for overlap** before you split it: read this project's other open Epics, and settle who owns what two of them plan (below).
 4. **Split it** with the `to-beads` skill, and start the Epic Manager with `em <epic id>` in this pane.
 
@@ -28,7 +28,7 @@ When the answer needs the Human, put the Ask yourself, show it in full here and 
 
 ## Another Epic plans the same thing
 
-Settle it with that Epic's Owner directly: read its Spec and Beads, send your proposal with `tell-pm "<that epic id>" "<one line>"`, and answer its proposals until one of you carries the plan into its Spec. When a change of yours overturns something another open Spec says, that Spec changes in the same sitting. Only when the two of you cannot agree does one of you put a `decision` Ask with both positions.
+Settle it with that Epic's Owner directly: read its Spec and Beads, send your proposal with `tell-pm "<that epic id>" "<one line>"`, and answer its proposals until one of you carries the plan into its Spec. When a change of yours overturns something another open Spec says, that Spec changes in the same sitting. Only when the two of you cannot agree does one of you put both positions to your Project Manager instead of to the Human, with `tell-pm "pm-<folder>" "<one line>"`, where `<folder>` is the name of the project's main checkout. This is the one label you type yourself, because the Epic's id reaches your Epic Manager from here. Your Project Manager decides, tells both of you, records it on both Epics, and asks the Human only when he would notice the difference.
 
 ## Landing
 
