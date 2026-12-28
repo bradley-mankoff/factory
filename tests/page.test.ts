@@ -602,6 +602,7 @@ void test("a linked checkout listed beside its main checkout shows the main chec
 
 void test("the page is served on this Mac alone, each screen with the one stylesheet, and names no other host", async () => {
 	const mac = factoryHome();
+	mac.profile('PARTS="memory-page usage-page"\n');
 	mac.project("alpha", { beads: [epic("alpha-1")] });
 	const page = await servePage(mac);
 

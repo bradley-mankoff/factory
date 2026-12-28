@@ -39,6 +39,17 @@ const program = (mac: Home, name: string, body: string): void => {
 	chmodSync(join(bin, name), 0o755);
 };
 
+/** A home whose PARTS has these switches on. */
+const macWith = (parts: string): Home => {
+	const mac = factoryHome();
+	mac.profile(`PARTS="${parts}"\n`);
+
+	return mac;
+};
+
+/** A home with both apps' pages switched on. */
+const macWithPages = (): Home => macWith("memory-page usage-page");
+
 const calls = (mac: Home, name: string): number => {
 	const file = join(barsFolder(mac), `${name}.calls`);
 
@@ -56,8 +67,43 @@ const handedOver = (text: string) => () => ({ pages: [], snapshot: promised<obje
 const drawn = async (text: string): Promise<PageElement> => (await openScreen("bar", { "data.json": handedOver(text) }, "http://mac.test/usage/")).body;
 const inputIn = (root: PageElement): PageElement => the(root, "an input", (each) => each.tagName === "INPUT");
 
+for (const { path, title, app } of [{ path: "memory", title: "Memory", app: "memory-bar" }, { path: "usage", title: "Usage", app: "usage-bar" }]) {
+	void test(`the ${title} page is in the sidebar and answers while its switch is on, and is gone while it is off`, async () => {
+		const mac = macWith(`${path}-page`);
+		snapshot(mac, app, example(app));
+		program(mac, `${app}-config`, `cat <<'END'\n${example("usage-bar-settings")}\nEND`);
+		const page = await servePage(mac);
+		const inSidebar = async (): Promise<boolean> => (await page.data()).pages?.some((each) => each.title === title) ?? false;
+		const addresses = [`/${path}/`, `/${path}/data.json`, `/${path}/settings.json`, `/${path}`];
+		const statuses = (): Promise<Array<number>> => Promise.all(addresses.map(async (address) => (await page.ask(address)).status));
+
+		assert.equal(await inSidebar(), true);
+		assert.deepEqual(await statuses(), [200, 200, 200, 301]);
+
+		// The app itself, and the other page, are on: neither stands for this page's switch.
+		mac.profile(`PARTS="usage-app memory-app ${path === "usage" ? "memory" : "usage"}-page"\n`);
+		assert.equal(await inSidebar(), false);
+		assert.deepEqual(await statuses(), [404, 404, 404, 404]);
+		assert.equal((await page.ask(`/${path}/settings`, { method: "POST", body: "{}" })).status, 405, "and takes no change of settings");
+	});
+}
+
+void test("with the usage app off and nothing saved, the Usage page shows every login the snapshot program reports", async () => {
+	const mac = macWith("usage-page");
+	program(mac, "usage-bar-snapshot", `cat <<'END'\n${JSON.stringify({
+		schema: "bar-snapshot/1", title: "Usage", sections: ["Claude", "Codex one", "Codex two", "OpenCode Go"].map((title) => ({
+			kind: "meters", title, items: [{ id: "five-hour", title: "5 Hour", value: { text: "12% used" }, percent: 12 }],
+		})),
+	})}\nEND`);
+	const page = await servePage(mac);
+	const { snapshot: shown } = await barData(page, "/usage/");
+	assert.deepEqual(shown?.sections.map((each) => each.title), ["Claude", "Codex one", "Codex two", "OpenCode Go"]);
+	const screen = await drawn(JSON.stringify(shown));
+	assert.deepEqual(["Claude", "Codex one", "Codex two", "OpenCode Go"].filter((login) => !seen(screen).includes(login)), [], "and each is on the screen");
+});
+
 void test("a fresh snapshot is read as it stands, and one that is old or missing is made anew once", async () => {
-	const mac = factoryHome();
+	const mac = macWithPages();
 	program(mac, "memory-bar-snapshot", `cat <<'END'\n${example("memory-bar")}\nEND`);
 	snapshot(mac, "memory-bar", example("usage-bar"));
 	const page = await servePage(mac);
@@ -74,7 +120,7 @@ void test("a fresh snapshot is read as it stands, and one that is old or missing
 });
 
 void test("the main page never tells an app somebody looks, and does not wait for a slow one", async () => {
-	const mac = factoryHome();
+	const mac = macWithPages();
 	mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
 	program(mac, "usage-bar-snapshot", `sleep 4; cat <<'END'\n${example("usage-bar")}\nEND`);
 	const page = await servePage(mac);
@@ -85,7 +131,7 @@ void test("the main page never tells an app somebody looks, and does not wait fo
 });
 
 void test("a Mac without the app has no such page to open, and one whose app fails says so in a line", async () => {
-	const mac = factoryHome();
+	const mac = macWithPages();
 	const page = await servePage(mac);
 	assert.deepEqual((await page.data()).pages?.map((each) => [each.title, each.href, each.current]), [["Main", "./", true], ["Runs", "runs/", false]]);
 
@@ -484,7 +530,7 @@ void test("an app's settings open in a window with each kind of control, and go 
 });
 
 void test("a change of settings needs the person's key, and the app's program accepts it or says why not", async () => {
-	const mac = factoryHome();
+	const mac = macWithPages();
 	snapshot(mac, "usage-bar", example("usage-bar"));
 	const page = await servePage(mac);
 	assert.doesNotMatch((await page.ask("/usage/")).body, /id="settings-button"/, "no program, no button");
