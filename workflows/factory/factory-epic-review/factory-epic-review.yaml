@@ -2,10 +2,11 @@ name: factory-epic-review
 description: |
   Reviews a whole Epic as one change and lands it. The Epic branch is joined with the base named by
   --base; a spec review judges the joined tree against the Epic's Spec and every Bead under it, and a
-  standards review fixes the small things it finds and commits them. On both approvals and a passed full
-  check the approval is recorded on the Epic and `factory land` lands it on that base, unless this Mac's
-  Profile protects the base: then the Run ends with its verdict. A withheld review ends the Run with its
-  findings on the Epic. The Epic's Owner starts it when the Epic Manager says the Epic is ready to land:
+  standards review settles the broken written rules and small things it is handed, and whatever else would
+  hold the Epic up, and commits what it changed. On both approvals and a passed full check the approval is
+  recorded on the Epic and `factory land` lands it on that base, unless this Mac's Profile protects the
+  base: then the Run ends with its verdict. A withheld review ends the Run with its findings on the Epic.
+  The Epic's Owner starts it when the Epic Manager says the Epic is ready to land:
   archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"
   The person is asked nothing here: what he judges by looking, he judged at each piece's demo.
 provider: pi
@@ -147,7 +148,7 @@ nodes:
   - id: spec
     depends_on: [checks, epic-target, code-map, stand-on-joined]
     context: fresh
-    model: ["@spec-review", large]
+    model: ["@review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -159,6 +160,12 @@ nodes:
       judge the diff criterion by criterion against the Spec and every child's
       acceptance criteria together: no less than the Spec asks, no more than it asks,
       and nothing left half-done in one Bead that another was to finish.
+
+      One change to your convention for this Run: a second reviewer follows you, who
+      holds the change against the written rules and settles what breaks one. Leave
+      broken written rules to that review and do not look for them. One you come across
+      is still listed as a `broken_rule`, but it does not withhold approval here: the
+      second reviewer gets it listed.
 
       The Epic branch, its base branch, the base commit, the Epic head and the joined
       tree are:
@@ -188,19 +195,19 @@ nodes:
           items:
             type: object
             properties:
-              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, document, note]}
+              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, broken_rule, small, note]}
               needs_manager: {type: boolean}
               text: {type: string}
             required: [class, needs_manager, text]
       required: [approved, feedback, findings]
 
-  # Wrong sentences the spec review found, for the standards review to correct.
-  - id: document-findings
+  # The broken written rules and the small things the spec review found, for the standards review to settle.
+  - id: handed-findings
     depends_on: [spec]
     when: "$spec.output.approved == true"
     bash: |
       findings=$spec.output.findings
-      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
+      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" broken_rule small
 
   # The rest an approved spec review noticed goes on the Epic, for its Owner to decide on.
   - id: spec-notes
@@ -228,27 +235,32 @@ nodes:
   # Fixes what it finds and commits it on the joined commit. approve-epic brings that commit to the Epic
   # branch once the check has passed on it.
   - id: standards
-    depends_on: [spec, save-worktree-before-standards, code-map, document-findings, spec-notes, stand-on-joined]
+    depends_on: [spec, save-worktree-before-standards, code-map, handed-findings, spec-notes, stand-on-joined]
     when: "$spec.output.approved == true"
     context: fresh
-    model: ["@standards-review", large]
+    model: ["@review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
       $prompts.output.review_standards
 
       One change to that convention for this Run: you fix findings yourself and commit
-      them here, on the local commit that joins the Epic branch with its base
-      as in a build. Commit all your fixes as one commit whose message
-      names the Epic and says it is the standards review's fixes, and change only
-      the files the diff touches, except for the spec review's document findings
-      below.
+      them here, on the local commit that joins the Epic branch with its base.
+      Commit all your fixes as one commit whose message names the Epic and says it is
+      the standards review's fixes, and change only the files the diff touches, except
+      for the spec review's findings below.
 
-      The spec review's document findings are below, each with its file and line; when
-      there are none, the lines below that heading are empty. Correct every one, even in a
-      file the diff does not touch, and withhold approval if you cannot correct one:
+      Settle what you are handed below and what would otherwise hold the Epic up: a
+      broken written rule that stands, or a fault a person can reach. Leave other
+      tidying alone, even where the page names a better way; say in your feedback
+      what you left and why.
 
-      $document-findings.output
+      The broken written rules and the small findings the spec review left to you are
+      below, each with its file and line; when there are none, the lines below that heading
+      are empty. Settle every one, even in a file the diff does not touch, and withhold
+      approval if you cannot settle one:
+
+      $handed-findings.output
 
       This Run reviews a whole Epic as one change. The Epic branch, its base branch,
       the base commit, the Epic head and the joined tree are:

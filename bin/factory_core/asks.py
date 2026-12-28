@@ -305,25 +305,27 @@ def beside_question(fields):
     return {name: fields[name] for name in ("round", "change") if fields.get(name)}
 
 
-def ask_record(bead, kind, question, round_parts=None, change=None):
+def ask_record(bead, kind, question, round_parts=None, change=None, asked=None, pane=None):
     """An Ask as it is written: its fields, its project and folder.
 
     A gate records no how to answer: a gate is answered with its Run's id, which only
     Archon's queue names, so its comment is a record rather than a listable Ask. A
     grilling round's parts and a landing's change ride beside the readable question.
+    `asked` and `pane` are for bin/daily-promotion, which runs in no Manager's pane: the
+    morning it runs under, and the Project Manager the answer's Notice goes to.
     """
     repo = os.getcwd()
     return {
         "project": project_name(repo),
         "repo": repo,
-        "asking_pane": os.environ.get("FACTORY_PM_AGENT") or None,
+        "asking_pane": pane or os.environ.get("FACTORY_PM_AGENT") or None,
         "bead": bead,
         "kind": kind,
         "question": question,
         "round": round_parts,
         "change": change,
         "how_to_answer": None if kind == GATE else f'factory answer {bead} "<your answer>"',
-        "asked": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "asked": asked or datetime.now().strftime("%Y-%m-%d %H:%M"),
     }
 
 
@@ -400,7 +402,7 @@ def _refuse_a_second_question(bead, kind):
     )
 
 
-def ask(argv):
+def ask(argv, asked=None, pane=None):
     if len(argv) < 2:
         sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
     bead, kind, *words = argv
@@ -432,7 +434,7 @@ def ask(argv):
         question = " ".join(words)
         if not question:
             sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
-    record = ask_record(bead, kind, question, round_parts, change)
+    record = ask_record(bead, kind, question, round_parts, change, asked, pane)
     with one_at_a_time(bead):
         if kind != GATE and not replace:
             _refuse_a_second_question(bead, kind)
@@ -1129,6 +1131,33 @@ def read_answer(text):
     None when it is no answer."""
     found = ANSWER_PATTERN.match(text)
     return Answer(found.group("date"), found.group("mark") or "", found.group("words").strip()) if found else None
+
+
+def ask_and_its_answer(comments, kind):
+    """The latest Ask of one kind on a Bead and the answer that belongs to it, as (fields, answer).
+
+    An answer belongs to the question it follows, up to the next question on the same Bead:
+    only an answer written after this Ask and before the next Ask of any kind is its answer,
+    so a yes to a later question of another kind neither answers this Ask nor is read as its
+    answer. Both are None where the Bead carries no Ask of the kind, and the answer is None
+    where this Ask is still open or where a later question covered it before it was answered.
+    """
+    fields = None
+    place = None
+    for index, comment in enumerate(comments):
+        found = parse_ask(comment_text(comment))
+        if found and found.get("kind") == kind:
+            fields, place = found, index
+    if fields is None:
+        return None, None
+    for comment in comments[place + 1:]:
+        text = comment_text(comment)
+        if parse_ask(text):
+            break
+        answer = read_answer(text)
+        if answer:
+            return fields, answer
+    return fields, None
 
 
 def parse_answer(text):

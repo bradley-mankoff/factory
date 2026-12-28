@@ -506,18 +506,18 @@ void test("a build whose spec review withheld approval for the first time says s
 	);
 });
 
-void test("a standards review's withholding in factory-build names that review", () => {
+void test("the final review's standards withholding names that review", () => {
 	const h = makeHarness();
 	h.note("withheld", "the standards review\n");
 
-	const result = h.run("factory-build", h.beadComments([
-		"Standards review withheld approval in Run run-123; the commits stay on its branch:\nA wrong sentence.\nThe whole output of the checks step is saved at /tmp/checks-output.",
+	const result = h.run("factory-epic-review", h.beadComments([
+		"Standards review withheld approval in Run run-123; the Epic branch stays unlanded:\nA wrong sentence.\nThe whole output of the checks step is saved at /tmp/checks-output.",
 	]));
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval (its first attempt on this Bead); the findings are on Bead fac-1.",
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the standards review, which withheld approval; the findings are on Bead fac-1.",
 	);
 });
 
@@ -528,8 +528,8 @@ void test("factory-build's verdict node, which records a spec refusal inside the
 	assert.equal(withheldNote("factory-build", "verdict"), "the spec review");
 });
 
-void test("factory-build's standards-withheld node leaves bin/finish the standards review's name", () => {
-	assert.equal(withheldNote("factory-build", "standards-withheld"), "the standards review");
+void test("the final review's standards-withheld node leaves bin/finish the standards review's name", () => {
+	assert.equal(withheldNote("factory-epic-review", "standards-withheld"), "the standards review");
 });
 
 void test("a Bead refused twice in one Run and once in an earlier one gives a withheld Notice that says attempt 3 (fac-as77.45.2)", () => {
@@ -997,16 +997,16 @@ void test("a withheld epic review whose Epic Owner pane still runs leaves its No
 void test("a withheld Run's Notice says to adopt or drop its work, as the answer Notice names, before removing the worktree (fac-as77.81.7)", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000021");
-	h.note("withheld", "the standards review\n");
+	h.note("withheld", "the spec review\n");
 
 	const result = h.run("factory-build", h.beadComments([
-		"Standards review withheld approval in Run run-123; the commits stay on its branch:\nA wrong sentence.",
+		"Spec review withheld approval in Run run-123; the commits stay on its branch:\nA wrong sentence.",
 	]));
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval (its first attempt on this Bead); " +
+		"Run run-123 (factory-build) for Bead fac-1 ended at the spec review, which withheld approval (its first attempt on this Bead); " +
 			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, as the answer Notice names, " +
 			"then remove its worktree: archon complete factory-build-1795000000021. " +
 			REFUSAL,

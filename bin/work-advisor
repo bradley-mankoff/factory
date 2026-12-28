@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Asks one fresh agent for advice, for a builder that knows it is stuck (fac-as77.191).
+
+    work-advisor <bead id> "<question>"
+
+It starts one fresh pi in this Run's worktree, on the work-advisor role
+(chain/work-advisor), with tools for reading only, and prints the answer the
+advisor gives: what is wrong, and what to try. The advisor is given the
+builder's question, the Bead (read with `bd show`) and where the change is:
+this folder, every file changed since the commit the Run started from —
+committed and uncommitted, new files included — and the whole diff in a
+scratch file it can read. That starting commit is the one FACTORY_BASE_COMMIT
+names; where it is absent, this folder's first checkout when it is a linked
+worktree, else its merge base with the landing branch. Where git cannot
+tell where the change is, the prompt says so instead of naming nothing.
+The advisor changes nothing. The builder then goes on building itself,
+and decides what to do with the answer.
+
+The advisor starts without the Run's own variables, which name its record
+and its checks: ARTIFACTS_DIR, WORKFLOW_ID and the like, and pi's session
+variables, go no further than this command. Its pi folder is the Runs' own
+(FACTORY_ROOT/pi-agent, beside this command's install), whatever folder the
+builder's pi started in, so it reads the Mac's Chains and sign-in from there.
+Nothing this command does writes into the Run's artifacts folder or runs the
+Run's check, and no other program calls it: the builder calls it when it
+knows it is stuck, and never by itself.
+
+Where no help could be had — pi gives no answer, its login is refused, pi
+cannot be started, or ten minutes pass — it prints one line saying no help
+could be had and ends with status 0, so the builder's work does not fail.
+On every way out it kills the advisor's process group and the watchdog's,
+whatever state pi itself is in, so neither is still running when this command
+ends. Where this command is stopped first, the watchdog kills the advisor's
+group at the limit. The one exception is a process that pi starts in a session
+of its own: it is outside that group, and lives on.
+
+Two environment variables are for a test: WORK_ADVISOR_PI is the pi to run (the
+Factory's own pi, commands/pi beside the install, by default), and
+WORK_ADVISOR_TIMEOUT is how many seconds the advisor may take (600 by
+default, and where it is no positive number).
+"""
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from factory_core.place import FACTORY_ROOT  # noqa: E402 (found through the line above)
+from factory_core.projects import landing_branch, main_checkout  # noqa: E402
+from factory_core.reads import _deadline_seconds_from_env, branch_head, run_bounded  # noqa: E402
+
+NO_HELP = "work-advisor: no help could be had — building on alone."
+
+# The Run's own variables: they name the Run's record and its checks, so the
+# advisor starts without them, whatever this command was started with.
+RUN_VARIABLES = (
+    "ARTIFACTS_DIR",
+    "WORKFLOW_ID",
+    "ARGUMENTS",
+    "INPUTS_CHECK_COMMAND",
+    "FACTORY_BASE_BRANCH",
+    "FACTORY_BASE_COMMIT",
+    "FACTORY_BEAD_CHECK",
+    "FACTORY_CHECK",
+    "FACTORY_PM_AGENT",
+    "FACTORY_EM_EPIC",
+    "FACTORY_EO_EPIC",
+    "ADOPTED_RUN_DIR",
+    "ARCHON_NODE_EXECUTION",
+    "PI_SESSION_FILE",
+    "PI_SESSION_ID",
+    "PI_CHAINS_FILE",
+    "PI_MODEL",
+    "PI_PROVIDER",
+    "PI_REASONING_LEVEL",
+    "PI_PACKAGE_DIR",
+)
+
+SYSTEM_PROMPT = """\
+You are a fresh advisor to a builder who knows it is stuck. You have not spent
+an hour on the wrong idea, so look at the Bead, the change so far and the code
+with fresh eyes. You change nothing: you have tools for reading only, and you
+must not try to build the fix yourself. Answer two things only: what is wrong,
+and what to try next. Name the files and lines that matter, and be short. The
+builder decides what to do with your answer and goes on building itself.
+"""
+
+DEFAULT_TIMEOUT = 600
+
+# How long one read of the Bead or of git may take.
+READ_SECONDS = 60
+
+
+def advisor_env():
+    """This command's environment without the Run's own variables, in the Runs' pi folder."""
+    env = {name: value for name, value in os.environ.items() if name not in RUN_VARIABLES}
+    env["PI_CODING_AGENT_DIR"] = os.path.join(FACTORY_ROOT, "pi-agent")
+    env["PI_SKIP_VERSION_CHECK"] = "1"
+    return env
+
+
+def answer_of(*command, cwd=None, answered=(0,)):
+    """What a program prints, or None where it cannot start, refuses or does not answer in time."""
+    try:
+        done = run_bounded(command, cwd=cwd, default_timeout=READ_SECONDS)
+    except OSError:
+        return None
+    return done.stdout if done and done.returncode in answered else None
+
+
+def base_commit(root):
+    """The commit the change is measured from, in the order the top of this file gives, or ""."""
+    named = os.environ.get("FACTORY_BASE_COMMIT")
+    if named and answer_of("git", "rev-parse", "-q", "--verify", f"{named}^{{commit}}", cwd=root):
+        return named
+    main = main_checkout(root)
+    if main != os.path.realpath(root):
+        # The builder's own shell has none of the Run's variables. A Run's worktree starts at the
+        # commit the Run was cut from, so the oldest entry in its HEAD's log still names that commit.
+        checkouts = (answer_of("git", "log", "--walk-reflogs", "--format=%H", "HEAD", "--", cwd=root) or "").split()
+        if checkouts:
+            return checkouts[-1]
+    landing = branch_head(root, landing_branch(main))
+    return (answer_of("git", "merge-base", "HEAD", landing, cwd=root) or "").strip() if landing else ""
+
+
+def write_change(root, base, path):
+    """Writes the whole change since base to path, and returns the changed files, or None where git cannot answer.
+
+    git writes the diff itself, so a file that is not UTF-8 reaches the advisor as it is. A plain diff
+    never shows a new file, so each untracked one's diff is added after it.
+    """
+    changed = answer_of("git", "diff", "--name-status", base, cwd=root)
+    untracked = answer_of("git", "ls-files", "--others", "--exclude-standard", "-z", cwd=root)
+    if changed is None or untracked is None or answer_of("git", "diff", f"--output={path}", base, cwd=root) is None:
+        return None
+    new_files = [name for name in untracked.split("\0") if name]
+    part = f"{path}.part"
+    with open(path, "ab") as whole:
+        for name in new_files:
+            # Between two files that differ, git diff --no-index ends with 1.
+            if answer_of("git", "diff", "--no-index", f"--output={part}", "--", "/dev/null", name, cwd=root, answered=(0, 1)) is None:
+                return None
+            with open(part, "rb") as added:
+                shutil.copyfileobj(added, whole)
+    return changed.splitlines() + [f"A\t{name}" for name in new_files]
+
+
+def where_the_change_is(scratch):
+    """The part of the prompt that names this folder, the changed files and the diff's file in scratch."""
+    root = (answer_of("git", "rev-parse", "--show-toplevel") or "").strip()
+    base = base_commit(root) if root else ""
+    diff_file = os.path.join(scratch, "change.diff")
+    names = write_change(root, base or "HEAD", diff_file) if root else None
+    if names is None:
+        return "Where the change is: git could not tell where the change is in this folder."
+    since = f"since commit {base[:7]}" if base else "since the last commit; committed work may be missing, as no starting commit was found"
+    if not names:
+        return f"Where the change is: {root}. No file has been changed {since}."
+    return (
+        f"Where the change is: {root}. {diff_file} holds the whole change {since}. "
+        "Read it first, then the code it names.\nChanged files:\n" + "\n".join(names)
+    )
+
+
+def advisor_prompt(bead_id, question, scratch):
+    """What the advisor is given: the question, the Bead, and where the change is."""
+    bead = (answer_of("bd", "show", bead_id) or "").strip() or "(the Bead could not be read)"
+    return (
+        f"Question from the builder, who knows it is stuck:\n\n{question}\n\n"
+        f"The Bead:\n\n{bead}\n\n"
+        f"{where_the_change_is(scratch)}\n\n"
+        "Read the change and the code it touches, then answer what is wrong and what to try."
+    )
+
+
+def start_watchdog(advisor_pid, timeout):
+    """A detached sleeper that kills the advisor's group at the limit, even where this command was stopped.
+
+    It is its own session's leader and holds none of this command's pipes, so stopping this
+    command — a bash timeout's SIGKILL included — cannot stop it, and the advisor's limit
+    does not depend on this command being alive. When the advisor ends first, this command
+    kills the watchdog's whole group, sleep included, and waits for it.
+    """
+    return subprocess.Popen(
+        ["/bin/sh", "-c", f"sleep {timeout}; kill -KILL -{advisor_pid} 2>/dev/null"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def end_group(leader):
+    """Kills the process group a started program leads, and waits for that program."""
+    try:
+        os.killpg(leader.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # The group is empty, or holds only processes that have ended.
+    leader.wait()
+
+
+def ask(bead_id, question, timeout):
+    """Runs the advisor and prints its answer, returning 0; where no help could be had it
+    prints the one no-help line instead, and still returns 0."""
+    pi = os.environ.get("WORK_ADVISOR_PI") or os.path.join(FACTORY_ROOT, "commands", "pi")
+    with tempfile.TemporaryDirectory() as scratch:
+        system_file = os.path.join(scratch, "system-prompt.md")
+        with open(system_file, "w", encoding="utf-8") as handle:
+            handle.write(SYSTEM_PROMPT)
+        try:
+            started = subprocess.Popen(
+                [
+                    pi, "-p", "--no-session", "--no-mcp",
+                    "--tools", "read,grep,find,ls",
+                    "--model", "chain/work-advisor",
+                    "--append-system-prompt", system_file,
+                    "--", advisor_prompt(bead_id, question, scratch),
+                ],
+                env=advisor_env(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+                start_new_session=True,
+            )
+        except OSError:
+            print(NO_HELP)
+            return 0
+        watchdog = start_watchdog(started.pid, timeout)
+        try:
+            answer, _refused = started.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            answer = ""
+        finally:
+            # The group, whatever pi's own state: a child may outlive pi. And no second communicate:
+            # a child in a session of its own that holds pi's output would hold this command too.
+            end_group(started)
+            end_group(watchdog)
+    helped = started.returncode == 0 and answer.strip()
+    print(answer.strip() if helped else NO_HELP)
+    return 0
+
+
+def main():
+    if len(sys.argv) < 3:
+        print('usage: work-advisor <bead id> "<question>"', file=sys.stderr)
+        return 2
+    timeout = _deadline_seconds_from_env("WORK_ADVISOR_TIMEOUT", DEFAULT_TIMEOUT)
+    return ask(sys.argv[1], " ".join(sys.argv[2:]), timeout)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

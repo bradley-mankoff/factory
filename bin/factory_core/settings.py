@@ -231,10 +231,10 @@ SETTINGS = [
     ),
     _entry(
         "GM_PEER", "The other Mac",
-        "The other Mac, for the two-computer GM link: its ssh host, or user@host over the ssh access this Mac already has. Each Mac's GM can then leave a line as a Notice for the other Mac's GM with `factory gm-send`; `factory live` reads the same setting to ask that Mac's version record over ssh.",
+        "The other Mac, for the two-computer GM link: its ssh host, or user@host over the ssh access this Mac already has. Each Mac's GM can then leave a line as a Notice for the other Mac's GM with `factory gm-send`; `factory live` reads the same setting to ask that Mac's version record over ssh. A release cut when the Factory's develop moves onto main is sent to that Mac too, into the folder its install names as its source, and that Mac is told to update.",
         "address", "", "Phone and peer", "at once",
         allows_none=True,
-        none_means="this Mac has no peer, so there is no GM link and `factory live` says nothing of another Mac",
+        none_means="this Mac has no peer, so there is no GM link, `factory live` says nothing of another Mac, and a promotion's release stops on this Mac",
     ),
     _entry(
         "SPEC_REVIEW", "Whether a Spec waits for review",
@@ -487,8 +487,8 @@ def _require_parses(path, shown_as=None):
         raise Refused(f"the Profile at {shown} is not a shell file the shell can read ({error.replace(path, shown)})")
 
 
-# The last reading of each Profile, with the state of the file it was read from. A start that waits
-# for a slot looks again every two seconds, and each reading starts two shells.
+# The last reading of each Profile, with the state of the file it was read from. A full check that
+# waits for a slot (bin/full-check) asks for its limit four times a second, and each reading starts two shells.
 _LAST_READING = {}
 
 

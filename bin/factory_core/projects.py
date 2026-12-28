@@ -122,7 +122,7 @@ def main_checkout(folder):
     return os.path.dirname(shared) if os.path.basename(shared) == ".git" else shared
 
 
-def repo_groups(repos):
+def repo_groups(repos, limits=None):
     """Listed repos grouped by the Beads database each one reads, in listed order.
 
     Checkouts sharing one git common dir are one database and form one group, so a
@@ -131,13 +131,11 @@ def repo_groups(repos):
     its database is read through (the main checkout when listed, else the first
     listed), is bin/beads-groups' one rule, shared with bin/board (fac-uf8d.3):
     each group comes back as the reader and its member checkouts in listed order.
-    A helper that cannot be run groups every repo on its own, read through itself,
-    so a broken helper lists Asks twice rather than not at all.
+    A helper that cannot be run, or that `limits` cuts off, groups every repo on its own,
+    read through itself, so a broken helper lists Asks twice rather than not at all.
     """
     try:
-        grouped = subprocess.run(
-            [os.path.join(BIN, "beads-groups"), *repos], capture_output=True, text=True
-        )
+        grouped = run_bounded([os.path.join(BIN, "beads-groups"), *repos], limits=limits)
     except OSError:
         grouped = None
     if grouped is None or grouped.returncode != 0:
@@ -288,7 +286,7 @@ def has_open_p0_epic(beads):
     return False
 
 
-def project_roadmap(repo):
+def project_roadmap(repo, limits=None):
     """One project's roadmap entry, read from its root Bead, or the reason it has none.
 
     One read of the project's Beads (`bd list --all`) finds both the root Bead and any
@@ -310,7 +308,7 @@ def project_roadmap(repo):
             "state": "unreadable",
             "note": NO_BEADS_NOTE,
         }
-    listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0")
+    listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0", limits=limits)
     if not isinstance(listed, list):
         print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
         return {"project": project, "state": "unreadable", "note": "bd could not read its Beads"}
@@ -560,9 +558,18 @@ def roadmap(argv):
             print(f"{entry['project']}: {entry['note']}")
 
 
+def named_landing_branch(repo):
+    """The landing branch the project's own settings name, or "" where they name none.
+
+    A caller that fetches origin can read this part of `landing_branch` first: the rest
+    reads origin's refs, which may be stale until the fetch.
+    """
+    return file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_LANDING_BRANCH") or ""
+
+
 def landing_branch(repo):
     """The project's landing branch, by the choice the top of bin/landing-branch states."""
-    named = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_LANDING_BRANCH")
+    named = named_landing_branch(repo)
     if named:
         return named
     return "develop" if has_branch(repo, "develop") else "main"
@@ -574,10 +581,9 @@ def followed_branch(repo):
     A project that names no landing branch follows none: the followed branch would
     otherwise merge into develop or main by fallback, which no setting asked for.
     """
-    env_file = os.path.join(repo, ".archon", ".env")
-    if not file_value(env_file, "FACTORY_LANDING_BRANCH"):
+    if not named_landing_branch(repo):
         return ""
-    return file_value(env_file, "FACTORY_LANDING_BRANCH_FOLLOWS") or ""
+    return file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_LANDING_BRANCH_FOLLOWS") or ""
 
 
 def landing_branch_protection(repo, branch):

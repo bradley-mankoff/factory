@@ -1,6 +1,6 @@
 # Module design for a Run
 
-Read this when the change adds a module, changes an interface or moves a seam. The spec review reads it for its vocabulary only, never as a standard to enforce.
+Read this when the change adds a module, changes an interface or moves a seam. What a review finds by it alone is a note.
 
 ## The words
 
@@ -49,11 +49,11 @@ Implement the interface the Spec decided. State its invariants, ordering constra
 
 ## Composition inside a module
 
-A deep module may be built from small parts private to its implementation: internal composition is not a speculative seam, and the standards review must not treat it as one.
+A deep module may be built from small parts private to its implementation: internal composition is not a speculative seam, and no review treats it as one.
 
 ## The four judgements
 
-The standards review names these when it judges a module the diff adds, changes or reshapes:
+A review names these when it judges a module the diff adds, changes or reshapes:
 
 - **Shallow module**: its interface is nearly as complex as its implementation. Deepen it or merge it into its caller.
 - **Interface grown to match its implementation**: the signature lists what the code happens to need instead of what a caller knows. Shrink it to the caller's view.

@@ -11,7 +11,7 @@ Write down what the conversation already settled, and what you know of the code.
 Read this before your first grilling round. A fresh agent, the Spec checker, reads every Spec after you write it and before you approve it or put it to the Human, the ones he approves included. It looks for these three things:
 
 1. **An answer the Human gave that the Spec leaves out or contradicts.**
-2. **A promise he would notice and was never asked about.** He notices what he gets, waits for, pays, risks or must do himself. A choice listed as made without asking is still his when he would notice it. Restating the problem or the Idea is not by itself such a promise. Where it is unclear whether he would notice, the check fails and names the case, so that he can be asked.
+2. **A promise he would notice and was never asked about.** He notices what he gets, waits for, pays, risks or must do himself. A choice listed as made without asking is still his when he would notice it. Restating the problem or the Idea is not by itself such a promise. The check names one only when it can say what he would see, wait for, pay, risk or have to do; where it cannot, the choice is the Owner's.
 3. **A place where the Spec pulls against another open Epic of the project, a recorded decision, or what the project owns.** Two Specs that do one thing in two different ways pull against each other. Where both have a part named `## Shared design`, those two parts are compared as well. A Spec does not fail for lacking that part, and it is not judged against the code.
 
 Tests, file names, documents and internal choices are the Owner's and are left out. A Spec with none of the three passes.

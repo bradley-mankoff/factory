@@ -2,7 +2,7 @@
 # finish <workflow name>: how a Run ended, as the one Notice line its Manager reads. Each Workflow's
 # last node calls it with the Workflow's own name:
 #
-#     "$HOME/.local/share/factory/bin/finish" factory-build
+#     finish factory-build
 #
 # The Run gives it $ARGUMENTS, $WORKFLOW_ID and $ARTIFACTS_DIR. The pane comes from the first field
 # of the Run's message, "<pane> · <bead id>", and the Bead from the last. How it ended comes from the
@@ -43,8 +43,9 @@
 # The Notice goes to the pane the Run started from, with three exceptions. After a rejected demo it
 # goes to the Epic's Owner when that one runs, because the rework is his to decide. A final review
 # that landed closed its Owner's tab, so it goes to the Project Manager. A resolver was started by a
-# landing: one that landed goes to the Project Manager too, and one that did not goes to the Epic's
-# Owner, who lands the Epic, or to the Project Manager where none runs.
+# landing, or by em clearing a landing branch's clash before its Epic opens: one that landed goes
+# to the Project Manager, and one that did not goes to the Epic's Owner, who lands the Epic (or, where
+# em started it and no Owner runs yet, to the Project Manager, who runs em again once it has landed).
 #
 # This node runs again on each pass of a resumed Run, and each pass sends one Notice. On a resumed
 # pass a note older than the resume is an earlier pass's, and is left out; what describes the whole
@@ -391,8 +392,9 @@ fi
 # The failed checks stay out of the Notice, which is one line, and go in the Run's log
 # beside it; a build's are also on the Bead, where bin/work-finished comments them. The
 # changed-files failure bin/work-finished spends for an adopted Run whose work on the
-# branch was never reviewed (fac-as77.103) is not among them: that node empties the file, so a Run that went
-# on to its reviews carries no failed-checks line for a failure the reviews judged.
+# branch no review judged as it stands (fac-as77.103) is not among them: that node empties
+# the file, so a Run that went on to its reviews carries no failed-checks line for a
+# failure the reviews judged.
 [ -z "$failures" ] || printf 'failed checks:\n%s\n' "$failures"
 
 printf '%s\n' "$notice"

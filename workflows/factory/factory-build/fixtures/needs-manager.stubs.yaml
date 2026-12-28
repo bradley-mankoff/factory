@@ -1,6 +1,6 @@
 exec-code: true
 bead: "fac-1 · Add subtraction [P2 · OPEN]"
-prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}"}'
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}", "marker_mend": "FLOWS {}"}'
 fixture:
   reached: [rounds, verdict, tell-project-manager]
   iteration-stubs:

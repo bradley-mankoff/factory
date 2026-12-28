@@ -104,6 +104,19 @@ const publishProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac)) =
 		env: { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log },
 	});
 
+/** The landing in force for a project, as `factory settings LANDING --here` prints it in its folder. */
+const landingHere = (mac: Mac, folder: string): string => {
+	const landing = spawnSync(join(factoryRoot(mac), "bin", "factory"), ["settings", "LANDING", "--here"], {
+		cwd: folder,
+		encoding: "utf8",
+		env: mac.env,
+	});
+
+	assert.equal(landing.status, 0, landing.stderr || landing.stdout);
+
+	return landing.stdout.trim();
+};
+
 /** Read one git fact of a project's repo, as git prints it. */
 const git = (folder: string, ...args: Array<string>): string =>
 	execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" }).trim();
@@ -181,6 +194,24 @@ const githubStandin = (mac: Mac): string => {
 	execFileSync("git", ["config", "--global", `url.${standin}.insteadOf`, `https://github.com/test-newcomer/${name}`], { env: mac.env });
 
 	return standin;
+};
+
+/** How many repos of the project's name GitHub was asked to make. */
+const reposMade = (mac: Mac): number =>
+	logOf(mac.logs.gh).split("\n").filter((call) => call.startsWith(`repo create ${name}`)).length;
+
+/**
+ * The project's name on GitHub as the old name of a repo since renamed: asking for it answers
+ * with the renamed repo, which is empty. Hands back the bare repo standing for that one.
+ */
+const renamedRepo = (mac: Mac, visibility: "private" | "public"): string => {
+	const renamed = join(mac.home, "github-standin", "renamed-repo");
+	execFileSync("git", ["init", "-q", "--bare", `${renamed}.git`], { env: mac.env });
+	execFileSync("git", ["config", "--global", `url.${renamed}.git.insteadOf`, "https://github.com/test-newcomer/renamed-repo"], { env: mac.env });
+	writeFileSync(`${renamed}.visibility`, `${visibility}\n`);
+	writeFileSync(join(mac.home, "github-standin", `${name}.redirect`), "test-newcomer/renamed-repo\n");
+
+	return `${renamed}.git`;
 };
 
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
@@ -622,6 +653,39 @@ void test("publishing a project whose settings file cannot be written refuses in
 	});
 });
 
+void test("publishing a hand-made project with no .archon folder finishes, lands by pull request, and leaves the checkout clean", () => {
+	onMac(connectedMac(), (mac) => {
+		const folder = folderOf(mac, name);
+		mkdirSync(folder, { recursive: true });
+		execFileSync("git", ["init", "-q", "-b", "main", folder], { env: mac.env });
+		writeFileSync(join(folder, "README.md"), `# ${name}\n`);
+		execFileSync("git", ["-C", folder, "add", "README.md"]);
+		commitAsTestNewcomer(folder, `Start ${name}`);
+		// bd init commits the Beads files, so the hand-made repo carries the newcomer's
+		// identity as a person's repo would; the scratch Mac's environment names none.
+		execFileSync("git", ["-C", folder, "config", "user.name", "Test Newcomer"]);
+		execFileSync("git", ["-C", folder, "config", "user.email", "4242+test-newcomer@users.noreply.github.com"]);
+		execFileSync("bd", ["init", "--non-interactive", "--quiet"], { cwd: folder, env: mac.env });
+		const exclude = join(folder, ".git", "info", "exclude");
+		assert.equal(readFileSync(exclude, "utf8").split("\n").includes(".archon/.env"), false, "the exclude file names no .archon/.env beforehand");
+		const main = git(folder, "rev-parse", "main");
+		const standin = githubStandin(mac);
+		const published = publishProject(mac, [name]);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.match(
+			`${published.stdout}${published.stderr}`,
+			/is now private on GitHub at https:\/\/github\.com\/test-newcomer\/demo-project with pull-request landing\./,
+			"the command says the project is private on GitHub with pull-request landing",
+		);
+		assert.equal(remoteRef(standin, "refs/heads/main"), main, "GitHub's main names the project's main");
+		assert.equal(readFileSync(join(folder, ".archon", ".env"), "utf8"), "FACTORY_LANDING=pull-request\n", "publishing writes the landing and nothing else, and asks for no check command");
+		assert.equal(landingHere(mac, folder), "pull-request", "the project's landing in force is pull-request, over this Mac's squash");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "main@{upstream}"), "origin/main", "main follows its branch on origin, though the project had no remote to follow before");
+		assert.equal(readFileSync(exclude, "utf8").split("\n").filter((line) => line === ".archon/.env").length, 1, "the exclude file now keeps the settings file out of git, once");
+		assert.equal(git(folder, "status", "--porcelain"), "", "the checkout is clean after publishing");
+	});
+});
+
 void test("publishing sends origin's promoted main and develop tips to GitHub, not the local branches behind them, and keeps the local remote folder, naming where it stands", () => {
 	onMac(localProject(), (mac) => {
 		const folder = folderOf(mac, name);
@@ -777,6 +841,182 @@ void test("publishing a project already on GitHub is refused with nothing sent",
 		assert.notEqual(result.status, 0, "the command stops on a project already on GitHub");
 		assert.match(result.stderr, /already on GitHub/, "the person is told it is already there");
 		assert.equal(logOf(mac.logs.gh).includes("repo create", before.length), false, "no new repo is created");
+	});
+});
+
+void test("publishing stopped by a refused develop push leaves origin and landing as they were, and running it again finishes", () => {
+	onMac(localProject(), (mac) => {
+		const folder = folderOf(mac, name);
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		// GitHub, as the stand-in git at the edge, refuses the push of develop while the
+		// marker file stands, and accepts it once the file is gone.
+		const herdr = herdrStub(mac);
+		const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+		const refuseDevelop = join(mac.home, "refuse-develop-push");
+		stub(
+			join(herdr.dir, "git"),
+			`for arg in "$@"; do
+	if [ "$arg" = "develop" ] && [ -f "${refuseDevelop}" ]; then echo "stand-in git refuses to push develop" >&2; exit 1; fi
+done
+exec ${realGit} "$@"`,
+		);
+		writeFileSync(refuseDevelop, "");
+		const beforeOrigin = git(folder, "remote", "get-url", "origin");
+		const beforeLanding = landingHere(mac, folder);
+		const mainTip = git(folder, "rev-parse", "main");
+		const developTip = git(folder, "rev-parse", "develop");
+		const failed = publishProject(mac, [name], herdr);
+		assert.notEqual(failed.status, 0, "the command stops when GitHub refuses the push of develop");
+		assert.match(failed.stderr, /could not push develop to GitHub/, "the person is told the push of develop failed");
+		assert.equal(git(folder, "remote", "get-url", "origin"), beforeOrigin, "origin is what it was before the stopped publish");
+		assert.equal(landingHere(mac, folder), beforeLanding, "the landing in force is what it was before the stopped publish");
+		assert.equal(reposMade(mac), 1, "the stopped publish made the one GitHub repo");
+
+		rmSync(refuseDevelop);
+		const published = publishProject(mac, [name], herdr);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.equal(reposMade(mac), 1, "running publish again makes no second repo");
+		assert.equal(remoteRef(standin, "refs/heads/main"), mainTip, "GitHub's main names the project's main");
+		assert.equal(remoteRef(standin, "refs/heads/develop"), developTip, "GitHub's develop names the project's develop");
+		assert.equal(git(folder, "remote", "get-url", "origin"), `https://github.com/test-newcomer/${name}`, "origin is now GitHub's address");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "main@{upstream}"), "origin/main", "main follows its branch on origin");
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "develop@{upstream}"), "origin/develop", "develop follows its branch on origin");
+		assert.equal(landingHere(mac, folder), "pull-request", "the landing in force is now pull-request");
+	});
+});
+
+void test("publishing stops before making or changing anything when GitHub does not say whether it holds the repo", () => {
+	onMac(localProject(), (mac) => {
+		const folder = folderOf(mac, name);
+		connectGitHub(mac);
+		const herdr = herdrStub(mac);
+		const standinGh = execFileSync("which", ["gh"], { encoding: "utf8", env: mac.env }).trim();
+		stub(
+			join(herdr.dir, "gh"),
+			`if [ "$1 $2" = "repo view" ]; then echo "error connecting to api.github.com" >&2; exit 1; fi
+exec ${standinGh} "$@"`,
+		);
+		const beforeOrigin = git(folder, "remote", "get-url", "origin");
+		const beforeLanding = landingHere(mac, folder);
+		const result = publishProject(mac, [name], herdr);
+		assert.notEqual(result.status, 0, "the command stops when the repo cannot be read");
+		assert.match(result.stderr, /could not read whether GitHub holds demo-project, so nothing was published: error connecting to api\.github\.com/, "the person is told what could not be read, and why");
+		assert.equal(reposMade(mac), 0, "no repo is made");
+		assert.equal(git(folder, "remote", "get-url", "origin"), beforeOrigin, "origin stays what it was");
+		assert.equal(landingHere(mac, folder), beforeLanding, "the landing in force stays what it was");
+	});
+});
+
+void test("publishing refuses a public GitHub repo of the project's name before anything is pushed or changed", () => {
+	onMac(localProject(), (mac) => {
+		const folder = folderOf(mac, name);
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		// GitHub already holds a repo of this name, and it is public: the stand-in's
+		// visibility file is the one repo create would have written for it.
+		writeFileSync(join(mac.home, "github-standin", `${name}.visibility`), "public\n");
+		const beforeOrigin = git(folder, "remote", "get-url", "origin");
+		const beforeLanding = landingHere(mac, folder);
+		const result = publishProject(mac, [name]);
+		assert.notEqual(result.status, 0, "the command stops on a public repo of the project's name");
+		assert.equal(result.stderr.trim().split("\n").length, 1, "the refusal is one sentence");
+		assert.ok(result.stderr.includes(name) && result.stderr.includes(`https://github.com/test-newcomer/${name}`), "the refusal names the repo");
+		assert.match(result.stderr, /public/, "the refusal names the reason: the repo is public");
+		assert.equal(logOf(mac.logs.gh).includes("repo create"), false, "no repo is made");
+		assert.equal(remoteRef(standin, "refs/heads/main"), null, "nothing is pushed: GitHub has no main");
+		assert.equal(remoteRef(standin, "refs/heads/develop"), null, "nothing is pushed: GitHub has no develop");
+		assert.equal(git(folder, "remote", "get-url", "origin"), beforeOrigin, "origin stays what it was");
+		assert.equal(landingHere(mac, folder), beforeLanding, "the landing in force stays what it was");
+	});
+});
+
+void test("publishing refuses a private GitHub repo holding a branch at a commit the project lacks, before anything is pushed or changed", () => {
+	onMac(localProject(), (mac) => {
+		const folder = folderOf(mac, name);
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		writeFileSync(join(mac.home, "github-standin", `${name}.visibility`), "private\n");
+		// Another repo's work stands on GitHub's main: a commit this project has never held.
+		const foreign = join(mac.home, "foreign-repo");
+		mkdirSync(foreign, { recursive: true });
+		execFileSync("git", ["init", "-q", "-b", "main", foreign], { env: mac.env });
+		writeFileSync(join(foreign, "README.md"), "not this project\n");
+		execFileSync("git", ["-C", foreign, "add", "README.md"]);
+		commitAsTestNewcomer(foreign, "foreign work");
+		execFileSync("git", ["-C", foreign, "push", "-q", standin, "HEAD:refs/heads/main"]);
+		const foreignTip = remoteRef(standin, "refs/heads/main");
+		assert.ok(foreignTip, "GitHub's main holds the foreign commit");
+		const beforeOrigin = git(folder, "remote", "get-url", "origin");
+		const beforeLanding = landingHere(mac, folder);
+		const result = publishProject(mac, [name]);
+		assert.notEqual(result.status, 0, "the command stops on a repo holding a commit the project lacks");
+		assert.equal(result.stderr.trim().split("\n").length, 1, "the refusal is one sentence");
+		assert.ok(result.stderr.includes(name) && result.stderr.includes(`https://github.com/test-newcomer/${name}`), "the refusal names the repo");
+		assert.match(result.stderr, /commit this project does not have/, "the refusal names the reason: a branch stands at a commit the project lacks");
+		assert.equal(logOf(mac.logs.gh).includes("repo create"), false, "no repo is made");
+		assert.equal(remoteRef(standin, "refs/heads/main"), foreignTip, "nothing is pushed: GitHub's main is unmoved");
+		assert.equal(remoteRef(standin, "refs/heads/develop"), null, "nothing is pushed: GitHub has no develop");
+		assert.equal(git(folder, "remote", "get-url", "origin"), beforeOrigin, "origin stays what it was");
+		assert.equal(landingHere(mac, folder), beforeLanding, "the landing in force stays what it was");
+	});
+});
+
+void test("publishing goes on to make its own repo when the project's old GitHub name now answers with a renamed private repo, and leaves that repo alone", () => {
+	onMac(localProject(), (mac) => {
+		const folder = folderOf(mac, name);
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		const renamedStandin = renamedRepo(mac, "private");
+		const mainTip = git(folder, "rev-parse", "main");
+		const developTip = git(folder, "rev-parse", "develop");
+		const published = publishProject(mac, [name]);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.equal(reposMade(mac), 1, "publishing makes its own repo under the project's name");
+		assert.equal(remoteRef(standin, "refs/heads/main"), mainTip, "the project's main arrived in its own repo");
+		assert.equal(remoteRef(standin, "refs/heads/develop"), developTip, "the project's develop arrived in its own repo");
+		assert.equal(remoteRef(renamedStandin, "refs/heads/main"), null, "nothing was pushed into the renamed repo");
+		assert.equal(remoteRef(renamedStandin, "refs/heads/develop"), null, "nothing was pushed into the renamed repo");
+		assert.equal(git(folder, "remote", "get-url", "origin"), `https://github.com/test-newcomer/${name}`, "origin is the project's own repo");
+		assert.equal(landingHere(mac, folder), "pull-request", "the landing in force is pull-request");
+	});
+});
+
+void test("publishing is not refused when the project's old GitHub name now answers with a renamed public repo", () => {
+	onMac(localProject(), (mac) => {
+		const folder = folderOf(mac, name);
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		const renamedStandin = renamedRepo(mac, "public");
+		const mainTip = git(folder, "rev-parse", "main");
+		const developTip = git(folder, "rev-parse", "develop");
+		const published = publishProject(mac, [name]);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.equal(reposMade(mac), 1, "publishing makes its own repo under the project's name");
+		assert.equal(remoteRef(standin, "refs/heads/main"), mainTip, "the project's main arrived in its own repo");
+		assert.equal(remoteRef(standin, "refs/heads/develop"), developTip, "the project's develop arrived in its own repo");
+		assert.equal(remoteRef(renamedStandin, "refs/heads/main"), null, "nothing was pushed into the renamed public repo");
+		assert.equal(git(folder, "remote", "get-url", "origin"), `https://github.com/test-newcomer/${name}`, "origin is the project's own repo");
+	});
+});
+
+void test("publishing goes on to make its own repo when the project's GitHub repo was transferred to another owner under the same name", () => {
+	onMac(localProject(), (mac) => {
+		const folder = folderOf(mac, name);
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		// A repo once called test-newcomer/demo-project now stands under another owner
+		// with the same name: asking for the old owner/name answers with that repo,
+		// which is not a repo of this project's name for this owner.
+		writeFileSync(join(mac.home, "github-standin", `${name}.redirect`), "other-owner/demo-project\n");
+		const mainTip = git(folder, "rev-parse", "main");
+		const developTip = git(folder, "rev-parse", "develop");
+		const published = publishProject(mac, [name]);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.equal(reposMade(mac), 1, "publishing makes its own repo under the project's name");
+		assert.equal(remoteRef(standin, "refs/heads/main"), mainTip, "the project's main arrived in its own repo");
+		assert.equal(remoteRef(standin, "refs/heads/develop"), developTip, "the project's develop arrived in its own repo");
+		assert.equal(git(folder, "remote", "get-url", "origin"), `https://github.com/test-newcomer/${name}`, "origin is the project's own repo");
 	});
 });
 

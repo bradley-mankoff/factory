@@ -3,12 +3,14 @@
 
     node-prompts [<workflow folder>]
 
-Each Markdown file in ~/.local/share/factory/prompts/ is the convention for one kind of AI node:
+Each Markdown file in prompts/, beside this program's folder, is the convention for one kind of AI node:
 `work`, `task`, `review_spec`, `review_standards`, `resolve`. A Workflow runs this as a bash node with
 the id `prompts`, and each AI node's prompt starts with its convention, `$prompts.output.work` for
-example, followed by what is particular to that Workflow. Two files are not conventions:
+example, followed by what is particular to that Workflow. Three files are not conventions:
 
 - `every-agent.md` holds what is the same for all of them, and is added to each.
+- `good-work.md` says what good work is. It is added to every kind that builds or reviews, so that a
+  builder is judged by the very page it was given.
 - `second-pass.md` is added to `work` when Archon started the Run with `--adopt`, which sets
   ADOPTED_RUN_DIR, because the branch then holds an earlier attempt that a review withheld.
 
@@ -36,9 +38,11 @@ import sys
 
 bin_dir = pathlib.Path(__file__).resolve().parent
 texts = {path.stem: path.read_text().strip() for path in sorted((bin_dir.parent / "prompts").glob("*.md"))}
-every_agent, second_pass = texts.pop("every-agent"), texts.pop("second-pass")
+every_agent, second_pass, good_work = (texts.pop(name) for name in ("every-agent", "second-pass", "good-work"))
 if os.environ.get("ADOPTED_RUN_DIR"):
     texts["work"] += f"\n\n{second_pass}"
+for kind in ("work", "task", "review_spec", "review_standards"):
+    texts[kind] += f"\n\n{good_work}"
 prompts = {kind: f"{text}\n\n{every_agent}\n" for kind, text in texts.items()}
 
 

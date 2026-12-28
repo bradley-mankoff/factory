@@ -27,9 +27,14 @@
 # gives the whole run one parent folder there, `factory-check-<pid>-<rand>`, and exports it
 # as $TMPDIR: the trap below removes it when the check ends, by signal as by exit, and the
 # sweep at the start removes the parents of checks already gone, which a check killed
-# outright (SIGKILL, a cancel) could not remove itself (fac-as77.53). A parent whose pid
-# still runs is another check's live scratch — checks run in parallel on this Mac — and
-# stays. A direct factory-* folder carries no pid to judge — the folders checks from before
+# outright (SIGKILL, a cancel) could not remove itself (fac-as77.53). A check is gone once
+# its shell and every process of its process group have ended: when the shell alone is
+# killed, its tests run on in the group and still need their stand-ins (fac-as77.180.2).
+# The check writes its group in a `pgid` file in its parent, because its shell's pid is the
+# group's id only when the shell leads the group; a parent without that file, as older
+# branches make, is judged by its pid as its group. A parent in use is another check's live
+# scratch — checks run in parallel on this Mac — and stays. A direct factory-* folder
+# carries no pid to judge — the folders checks from before
 # one parent per check left when killed outright — so one untouched for six hours is swept
 # as a leftover, while a fresh one stands. The six-hour sweep is not limited to test
 # folders: it also takes the Factory's production scratch in $TMPDIR (factory-land-*,
@@ -94,9 +99,17 @@ for key in $(env | awk -F= '/^GIT_CONFIG_(KEY|VALUE)_[0-9]+=/ {print $1}'); do
 done
 cd "$(dirname "$0")/.."
 outer_tmp=${TMPDIR:-/tmp}
-# Whether pid $1 still runs: ps catches another person's process, which kill -0 refuses.
-running() {
-	kill -0 "$1" 2>/dev/null || [ -n "$(ps -p "$1" -o comm= 2>/dev/null)" ]
+# Whether the check parent in folder $2, named for pid $1, is still in use. ps catches
+# another person's process or group, which kill -0 refuses.
+in_use() {
+	if kill -0 "$1" 2>/dev/null || [ -n "$(ps -p "$1" -o comm= 2>/dev/null)" ]; then
+		return 0
+	fi
+	pgid=$(cat "$2/pgid" 2>/dev/null || true)
+	case "$pgid" in
+		''|0*|*[!0-9]*) pgid=$1 ;;
+	esac
+	kill -0 -- "-$pgid" 2>/dev/null || [ -n "$(ps -o pid= -g "$pgid" 2>/dev/null)" ]
 }
 sweep_tmp=$outer_tmp
 walk_tmp=${outer_tmp%/}
@@ -110,7 +123,7 @@ while :; do
 			case "$owner_pid" in
 				''|*[!0-9]*) ;;
 				*)
-					if running "$owner_pid"; then
+					if in_use "$owner_pid" "$walk_tmp"; then
 						sweep_tmp=$(dirname "$walk_tmp")
 					fi
 					;;
@@ -130,7 +143,7 @@ for entry in "$sweep_tmp"/factory-check-*; do
 	case "$pid" in
 		''|*[!0-9]*) continue ;;
 	esac
-	if running "$pid"; then
+	if in_use "$pid" "$entry"; then
 		continue
 	fi
 	rm -rf "$entry" || true
@@ -138,6 +151,8 @@ done
 find "$sweep_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
 factory_check_tmp=$(mktemp -d "$outer_tmp/factory-check-$$-XXXXXX")
 export TMPDIR=$factory_check_tmp
+# Written now, because nobody can ask a dead shell for its group.
+ps -o pgid= -p $$ | tr -d ' ' > "$factory_check_tmp/pgid"
 # A test sends nobody usage statistics. bd's writer of them also runs on after its command has ended,
 # and a test then could not remove its folder (2026-12-25).
 export DO_NOT_TRACK=1
