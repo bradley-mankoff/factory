@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { factoryHome } from './fixtures/factory-home.ts';
+import { factoryHome, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
 
 const atAShellPrompt = JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "-zsh" }] } } });
@@ -25,6 +25,13 @@ const watchdogLog = (mac: Home): string => {
 	const file = join(mac.home, "Library", "Logs", "factory", "watchdog.log");
 
 	return existsSync(file) ? readFileSync(file, "utf8") : "";
+};
+
+/** The watchdog's fault notes, one per repair it recorded. */
+const faultsOf = (mac: Home): Array<{ kind?: string; trouble?: string }> => {
+	const file = join(mac.factory, "watchdog", "faults.jsonl");
+
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised<{ kind?: string; trouble?: string }>(line)) : [];
 };
 
 const noticesOf = (mac: Home, label: string): string => {
@@ -175,6 +182,29 @@ void test("a closed starter is opened for a Run that ended unheard and for one t
 	assert.equal(typed(mac).length, 1, "the closed starter was opened once for both lines");
 });
 
+void test("when herdr refuses to open a closed Manager for a Run line, the watchdog's log and fault note hold tell-pm's sentence that nobody reads it yet", async () => {
+	// tell-pm ends well with the line safe in its Notice file and a sentence saying nobody reads it
+	// yet; the watchdog must record that sentence as the trouble, not only that the pane was told.
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] });
+	const session = join(mac.home, "conversation.jsonl");
+	writeFileSync(session, "{}\n");
+	const stands = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session });
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.2", codebase_name: "p/app", completed_at: hoursAgo(1) },
+	]);
+	mac.stand("herdr-broken", "");
+	await died(stands);
+
+	mac.run("watchdog");
+
+	const sentence = "tell-pm: the line is in em-app-app-1's Notice file, but nobody reads it yet: no server is running.";
+	assert.match(noticesOf(mac, "em-app-app-1"), /Run 22222222-bbbb \(factory-build\).*ended failed and its own Notice never came/, "the line was kept where the Manager will read it");
+	assert.ok(watchdogLog(mac).includes(`but it failed: ${sentence}`), "the log holds tell-pm's sentence as what went wrong, not only that the pane was told");
+	const fault = faultsOf(mac).find((each) => each.kind === "run-unheard");
+	assert.equal(fault?.trouble, sentence, "the fault note holds tell-pm's sentence as what went wrong");
+});
+
 void test("a dead Manager brought back in its own pane is not opened again for a Run line in the same look", async () => {
 	// The Epic is open and has an open piece, so the watchdog brings its dead Epic Manager back
 	// in p7 itself; the Run line that follows in the same look must find that start noted and
@@ -268,4 +298,33 @@ void test("a kind of fault met three times in a day is reported to the Factory's
 	const told = noticesOf(mac, "pm-factory").trim().split("\n");
 	assert.equal(told.length, 1);
 	assert.match(told[0] ?? "", /The watchdog met the same fault 3 times in a day: run-unheard/);
+});
+
+void test("when herdr refuses to open the factory Project Manager for a repeated-fault report, the log and fault note hold tell-pm's sentence and the report is tried again at the next look", async () => {
+	// The report leaves through report-pm, which goes through tell-pm: when herdr refuses there,
+	// tell-pm ends well with the line safe and a sentence saying nobody reads it yet. That sentence
+	// is the trouble in the log and the fault note, and does not count as reported-and-read: the
+	// next look with a fault of this kind tries it again, once in that look.
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory");
+	const stands = mac.manager("pm-factory", { role: "pm", folder: factory, pane: "p9", state: "idle" });
+	mac.stand("herdr-broken", "");
+	await died(stands);
+
+	mac.runs(unheard(1, 3));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory"), "");
+
+	mac.runs(unheard(1, 6));
+	mac.run("watchdog");
+	const sentence = "tell-pm: the line is in pm-factory's Notice file, but nobody reads it yet: no server is running.";
+	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "one report was left, once in this look");
+	assert.ok(watchdogLog(mac).includes(sentence), "the log holds tell-pm's sentence for the report");
+	const reported = faultsOf(mac).filter((each) => each.kind === "reported");
+	assert.deepEqual(reported.map((each) => each.trouble), [sentence], "the fault note holds tell-pm's sentence, and no report is recorded as read");
+
+	mac.runs(unheard(1, 9));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 2, "the next look with this fault tries the report again");
 });

@@ -4,7 +4,7 @@
  * restart`, `factory spaces`, pm-find-manager, epic-owner-pane, manager-resume and tell-pm.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -617,6 +617,37 @@ void test("bring_back keeps the focus in the Owner's new pane when the person is
 	assert.equal(back.stdout, "started eo-app-app-1\n", back.stderr);
 	assert.match(mac.log("herdr"), /^pane swap --source-pane split-pane --target-pane p2$/m, "the person's own pane is the swap's source, so the swap focuses where he already is");
 	assert.deepEqual(herdrSocket.asked, ["pane.focus split-pane"]);
+});
+
+/** Calls factory_core.managers.open_in_new_space without waiting for readiness, as a caller whose line is already safe does. */
+const openInNewSpaceCall = `import sys
+sys.path.insert(0, ${JSON.stringify(join(root, "bin"))})
+from factory_core import managers
+print(managers.open_in_new_space(sys.argv[1], sys.argv[2], managers.START, "test", wait=False))`;
+
+const openInNewSpace = (mac: Home, folder: string, label: string): Answer => spawnSync("python3", ["-c", openInNewSpaceCall, folder, label], { cwd: mac.home, env: mac.env, encoding: "utf8" });
+
+void test("on a fresh home the first Manager opened in a new space leaves its start note, so a second line opens no second Manager", async () => {
+	// factory new opens a project's first Manager through open_in_new_space directly, not under
+	// bring_back's lock, so no lock has made the start-locks folder yet on a fresh home: the note
+	// written as the start command is typed is the only thing that stops the next line opening
+	// the same Manager again before its record exists.
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	assert.equal(existsSync(join(mac.factory, "start-locks")), false, "a fresh home has no folder for start locks yet");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle" }));
+
+	const opened = openInNewSpace(mac, folder, "pm-app");
+	assert.equal(opened.status, 0, opened.stderr);
+	assert.equal(opened.stdout, "new-pane\n");
+	assert.equal(existsSync(join(mac.factory, "start-locks", "pm-app.starting")), true, "the first start leaves the note that its start is under way");
+
+	const second = mac.run("tell-pm", ["pm-app", "second line"], { cwd: folder });
+	assert.equal(second.status, 0, second.stderr);
+	assert.match(second.stdout, /pm-app is being started/, "the second line finds the first start under way");
+	const asked = mac.log("herdr").split("\n");
+	assert.equal(asked.filter((line) => line.startsWith("workspace create")).length, 1, "one space was made");
+	assert.equal(asked.filter((line) => line.startsWith("pane run ")).length, 1, "one start was typed");
 });
 
 void test("two processes asking for the same stopped Manager at the same moment start it once", async () => {

@@ -270,21 +270,17 @@ def why_it_waits(manager, never_ran=False, allow_in_run=False):
     if manager.role == "gm":
         return "is the GM, whose start belongs to other work"
     if never_ran and manager.role == "em":
-        starts = f" with em {manager.epic}" if manager.epic else ""
-        return f"has never run, and its Epic Owner starts it{starts}"
-    if never_ran and manager.role == "eo":
-        return "has never run"
-    if manager.folder and not os.path.isdir(manager.folder):
+        return f"has never run, and its Epic Owner starts it with em {manager.epic}"
+    if not os.path.isdir(manager.folder):
         return f"has a folder that is gone ({manager.folder})"
     if not allow_in_run and refusal_inside_a_run("tell-pm"):
         return "is not opened from inside a Run, because agents in a Run open nothing in the person's herdr"
-    if manager.folder:
-        entry = project_roadmap(main_checkout(manager.folder))
-        if entry.get("state") in ("paused", "retired"):
-            return f"is in a project that is {entry['state']}"
-        floor = priority_floor()
-        if below_priority_floor(entry, floor):
-            return f"is in a project that is below the priority floor P{floor}"
+    entry = project_roadmap(main_checkout(manager.folder))
+    if entry.get("state") in ("paused", "retired"):
+        return f"is in a project that is {entry['state']}"
+    floor = priority_floor()
+    if below_priority_floor(entry, floor):
+        return f"is in a project that is below the priority floor P{floor}"
     return ""
 
 
@@ -539,8 +535,12 @@ def _recorded_after(moment, epoch):
 
 
 def _note_start(label):
-    """Notes that this Manager's start command is being typed."""
+    """Notes that this Manager's start command is being typed.
+
+    Makes the start-locks folder first: a first start opened without _locked_start (factory new's
+    open_in_new_space) is the one that leaves the first note here, on a Mac that has none yet."""
     try:
+        os.makedirs(START_LOCKS, exist_ok=True)
         with open(_start_note(label), "w", encoding="utf8") as handle:
             handle.write(f"{time.time()}\n")
     except OSError:
