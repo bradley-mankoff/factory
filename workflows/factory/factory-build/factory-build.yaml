@@ -3,10 +3,10 @@ description: |
   Builds one Bead in up to three rounds: work, checks, a spec review that only reads, and a
   verdict read from the review's classes. A refusal for something inside the Bead reworks in the
   next round of the same Run; a standards review then fixes what it finds, the project's Bead
-  check runs, or its full check where it names none, and the work lands the way this Mac's Profile chooses. A Bead that carries the `demo` label also records a
-  video and waits for the Human's yes before it lands. A withheld review ends the Run with its
-  findings on the Bead. Start it with "<pane> · <bead id>". Needs FACTORY_CHECK in the project's
-  .archon/.env.
+  check runs, or its full check where it names none, and the work lands the way this Mac's Profile
+  chooses. A Bead that carries the `demo` label also records a video and waits for the Human's yes
+  before it lands. A withheld review ends the Run with its findings on the Bead. Start it with
+  "<pane> · <bead id>". Needs FACTORY_CHECK in the project's .archon/.env.
 provider: pi
 inputs:
   check_command:

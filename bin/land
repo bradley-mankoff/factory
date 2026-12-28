@@ -26,8 +26,9 @@
 #                 FACTORY_CHECK, or on an Epic branch its FACTORY_BEAD_CHECK where it
 #                 names one; an Epic that `factory land` lands always gets FACTORY_CHECK.
 #                 It opens no pull request, for a repo where only the Human opens one.
-#                 The squash is built on origin's tip for the base branch, fetched fresh, so a main checkout nobody pulled since the last
-#                 landing cannot strand it on a stale local branch and have the push
+#                 The squash is built on origin's tip for the base branch, fetched
+#                 fresh, so a main checkout nobody pulled since the last landing
+#                 cannot strand it on a stale local branch and have the push
 #                 refused; a repo with no origin has no such tip, so its local base
 #                 branch is the one. The push names that fetched tip as its expected
 #                 old value, so a base that changed after the fetch is never overwritten —
