@@ -1,4 +1,4 @@
-"""Where this Mac keeps the Factory: its folders, its settings module, and the words each command is used with."""
+"""Where this Mac keeps the Factory: its folders and the links into them, its settings module, and the words each command is used with."""
 import os
 import pwd
 import subprocess
@@ -6,6 +6,28 @@ import subprocess
 
 # The folder the Factory's commands stand in, beside this package.
 BIN = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+# The folder whose paths last from version to version. The programs run from their own version's folder
+# (scripts/install-version), so whatever outlives the call, such as a Manager it starts, is named through
+# this one, which leads to the version in use. A checkout is its own.
+OWN_FOLDER = os.path.dirname(BIN)
+LASTING_FOLDER = (
+    os.path.dirname(os.path.dirname(OWN_FOLDER))
+    if os.path.islink(os.path.join(os.path.dirname(OWN_FOLDER), "in-use")) else OWN_FOLDER
+)
+
+
+def lead_link(link, target):
+    """Has a link lead to its target, by a rename, so no moment has none."""
+    new = link + ".new"
+    if os.path.lexists(new):
+        # A move that was cut short left it.
+        os.unlink(new)
+    if os.path.islink(link) and os.readlink(link) == target:
+        return
+    os.symlink(target, new)
+    os.replace(new, link)
 
 
 # Every Profile value comes through factory_core/settings.py, which also names the

@@ -54,7 +54,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **P0**: an emergency, the one priority that jumps the build order. The priority guide says what counts as one, and what every other level means.
 - **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it, or while it has an open Epic at P0.
 - **Waking**: setting a project's Manager to work. When a project runs out of work, the next in the Human's order is woken, counting one with an open Epic at P0 as P0.
-- **Upkeep**: a change to what Runs or Managers run on. It waits in the Run queue for a moment when nothing builds.
+- **Upkeep**: a new version of the Factory, or an install that applies a changed setting. It goes in beside the version that going Runs finish on, and no Run starts while the installer works.
 - **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, and what it cost. Each agent writes its own part.
 - **News**: what happened across the projects, kept until somebody asks. Each reader has a bookmark.
 - **Status page**: the web page that shows what is going and what waits on the Human, and takes his answers.

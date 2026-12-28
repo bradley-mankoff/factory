@@ -227,7 +227,7 @@ void test("requests that stand after a restart start each exactly once, by proje
 	build(mac, appa, "appa-epic1.1");
 	build(mac, appb, "appb-epic2.1");
 	build(mac, appb, "appb-epic1.1");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	assert.deepEqual(started(mac), []);
 
 	look(mac);
@@ -295,7 +295,7 @@ void test("a Run Archon lists as pending counts as building, and a paused one do
 /** What keeps a look from starting anything, how it is lifted, and what a start asked for meanwhile is told. */
 const holds: Array<{ what: string; hold: (mac: Home) => void; lift: (mac: Home) => void; said: RegExp }> = [
 	{ what: "Archon does not answer how many Runs build", hold: (mac) => {mac.stand("archon-broken", "");}, lift: (mac) => {rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));}, said: /Archon does not answer/ },
-	{ what: "the Factory is paused", hold: (mac) => {mac.run("factory", ["pause", "a move"]);}, lift: (mac) => {mac.run("factory", ["resume"]);}, said: /the Factory is paused: a move/ },
+	{ what: "the Factory is paused", hold: (mac) => {mac.run("factory", ["pause", "a move"]);}, lift: (mac) => {mac.unpause();}, said: /the Factory is paused: a move/ },
 	{ what: "upkeep holds starts back", hold: (mac) => {writeFileSync(join(mac.factory, "run-queue.held"), JSON.stringify({ pid: process.pid, why: "an install" }));}, lift: (mac) => {writeFileSync(join(mac.factory, "run-queue.held"), JSON.stringify({ pid: 2 ** 30, why: "an install that died" }));}, said: /an install/ },
 ];
 
@@ -743,7 +743,7 @@ const oneWaiting = () => {
 	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root"), piece("appa-1.2", 2, "appa-root")] });
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	mac.runs([]);
 
 	return { mac, appa };
@@ -766,7 +766,7 @@ void test("a look killed after Archon accepted a resume is followed by looks tha
 	mac.runs([{ id: paused, status: "paused", user_message: "pm-appa · appa-1.1" }]);
 	mac.run("factory", ["pause"]);
 	ask(mac, ["resume", paused], { folder: appa });
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	await lookAfterAKilledLook(mac);
 	assert.deepEqual(waiting(mac), [], "the request is deleted, though the resumed Run holds the one place");
 	assert.deepEqual(started(mac), ["resume"], "Archon was asked to resume it once, by the look that was killed");
@@ -788,7 +788,7 @@ for (const { what, args } of typedStarts) {
 		mac.runs([{ id: "33333333-3333-3333-3333-333333333333", status: "failed", workflow_name: "factory-build", user_message: "pm-appa · appa-1.1", started_at: isoMinutesAgo(60) }]);
 		mac.run("factory", ["pause"]);
 		ask(mac, ["run", ...args], { folder: appa });
-		mac.run("factory", ["resume"]);
+		mac.unpause();
 		await lookAfterAKilledLook(mac);
 		assert.deepEqual(waiting(mac), [], "the request is deleted");
 		assert.equal(started(mac).length, 1, "Archon was asked to start it once, by the look that was killed");
@@ -808,7 +808,7 @@ void test("two waiting starts with the same Workflow and message in two folders 
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
 	build(mac, appb, "appa-1.1");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	look(mac);
 	look(mac);
 	assert.deepEqual(started(mac), ["appa-1.1", "appa-1.1"], "both starts were handed to Archon");
@@ -822,7 +822,7 @@ void test("two waiting starts in one folder that differ only in an --input each 
 	mac.run("factory", ["pause"]);
 	ask(mac, ["run", "factory-build", "pm-appa · appa-1.1", "--input", "colour=red"], { folder: appa });
 	ask(mac, ["run", "factory-build", "pm-appa · appa-1.1", "--input", "colour=blue"], { folder: appa });
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	look(mac);
 	look(mac);
 	assert.deepEqual(started(mac), ["appa-1.1", "appa-1.1"], "both starts were handed to Archon");
@@ -856,7 +856,7 @@ void test("a look killed after the mark but before Archon accepted the start is 
 	assert.equal(requestsOnDisk(mac)[0]?.starting_at, undefined, "the mark is taken off when no Run began since it");
 	assert.equal(started(mac).length, 1, "only the killed look handed it to Archon, and Archon accepted nothing");
 
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	look(mac);
 	look(mac);
 	assert.deepEqual(started(mac).slice(1), ["appa-1.1"], "the looks after it start the request once");
@@ -889,7 +889,7 @@ void test("a look killed after Archon accepted a fresh start deletes its request
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
 	build(mac, appa, "appa-1.2");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	mac.runs([]);
 	await lookKilledWhileArchonHangs(mac, "accepted");
 	assert.deepEqual(started(mac), ["appa-1.1"], "the killed look handed the first start to Archon");
@@ -920,7 +920,7 @@ void test("a look killed after Archon accepted a resume deletes its request even
 	mac.run("factory", ["pause"]);
 	ask(mac, ["resume", paused], { folder: appa });
 	build(mac, appa, "appa-1.1");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	await lookKilledWhileArchonHangs(mac, "accepted");
 	assert.deepEqual(started(mac), ["resume"], "the killed look handed the resume to Archon");
 
@@ -964,7 +964,7 @@ void test("factory unqueue of a marked resume whose Run builds again says that i
 	mac.runs([{ id: paused, status: "paused", user_message: "pm-appa · appa-1.1" }]);
 	mac.run("factory", ["pause"]);
 	ask(mac, ["resume", paused], { folder: appa, env: { FACTORY_PM_AGENT: "pm-appa" } });
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	await lookKilledWhileArchonHangs(mac, "accepted");
 
 	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
@@ -1031,7 +1031,7 @@ void test("a waiting resume of a Run Archon does not have is refused, and the ne
 	mac.run("factory", ["pause"]);
 	ask(mac, ["resume", "44444444-4444-4444-4444-444444444444"], { folder: appa, env: { FACTORY_PM_AGENT: "pm-appa" } });
 	setPriority(appa, "appa-1.1", 4);
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	mac.stand("archon-refuses", "44444444-4444-4444-4444-444444444444");
 	assert.deepEqual(goInTurn(mac), ["resume", "appa-1.1"]);
 	assert.match(notices(mac, "pm-appa")[0] ?? "", /Archon never started resume of Run 44444444/);
@@ -1153,7 +1153,7 @@ void test("two waiting starts with the same message in different Workflows both 
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
 	ask(mac, ["run", "factory-research", "pm-appa · appa-1.1"], { folder: appa });
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	mac.runs([]);
 	look(mac);
 	look(mac);

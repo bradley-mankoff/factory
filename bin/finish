@@ -2,7 +2,7 @@
 # finish <workflow name>: how a Run ended, as the one Notice line its Manager reads. Each Workflow's
 # last node calls it with the Workflow's own name:
 #
-#     "$HOME/.local/share/factory/bin/finish" factory-build
+#     finish factory-build
 #
 # The Run gives it $ARGUMENTS, $WORKFLOW_ID and $ARTIFACTS_DIR. The pane comes from the first field
 # of the Run's message, "<pane> · <bead id>", and the Bead from the last. How it ended comes from the

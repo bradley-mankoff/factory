@@ -24,9 +24,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { factoryRoot, whoAmI } from "./who.ts";
-
-const recordCommand = join(factoryRoot, "bin", "record");
+import { programs, whoAmI } from "./who.ts";
 
 /** The assistant fields the writes read: pi's own message shape, kept small so this file
  * does not depend on a type that may move. */
@@ -88,6 +86,8 @@ export default function record(pi: ExtensionAPI): void {
 	const who = whoAmI();
 
 	if (who.kind === "person") {return;}
+
+	const recordCommand = join(programs(), "record");
 
 	// The session record's state for this process (fac-as77.144). A Chain session
 	// has one remembered seat, `seat`, set whole by whichever of an announcement

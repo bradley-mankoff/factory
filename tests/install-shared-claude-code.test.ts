@@ -125,9 +125,9 @@ const bundledPlatformPackages = (folder: string): Array<string> => {
 		.map((entry) => entry.name);
 };
 
-/** The bundled platform packages the stand-in pi downloaded into one folder, as it recorded them in the folder root. */
+/** The bundled platform packages the stand-in pi downloaded into one folder, as it recorded them in its git folder. */
 const downloadedBundled = (folder: string): Array<string> => {
-	const log = join(folder, "bundled-downloads.log");
+	const log = join(folder, "git", "bundled-downloads.log");
 
 	return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
 };
