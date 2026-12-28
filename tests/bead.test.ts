@@ -36,10 +36,14 @@ const shown = (epic: Pick<Bead, "metadata" | "description">, files: Record<strin
 const screens = { ".agents/skills/conventions/screens.md": "# Screens\n\n1. One column – sized for a thumb.\n" };
 const tools = { "projects/app/docs/conventions/tools.md": "# Tools\n\n1. One function runs a command.\n" };
 
+/** The same two pages as an agent is shown them. */
+const screensShown = "\nConvention page ~/.agents/skills/conventions/screens.md:\n\n# Screens\n\n1. One column – sized for a thumb.\n";
+const toolsShown = "\nConvention page docs/conventions/tools.md:\n\n# Tools\n\n1. One function runs a command.\n";
+
 void test("a shared page follows the Bead, under the sentence that says what a page decides", () => {
 	assert.deepEqual(shown({ metadata: { pages: "~/.agents/skills/conventions/screens.md" } }, screens), {
 		status: 0,
-		stdout: `${theBead}\n${sentence}\n\nConvention page ~/.agents/skills/conventions/screens.md:\n\n# Screens\n\n1. One column – sized for a thumb.\n`,
+		stdout: `${theBead}\n${sentence}\n${screensShown}`,
 		stderr: "",
 	});
 });
@@ -47,7 +51,7 @@ void test("a shared page follows the Bead, under the sentence that says what a p
 void test("a page without ~/ is read from the root of the project's repo", () => {
 	assert.deepEqual(shown({ metadata: { pages: "docs/conventions/tools.md" } }, tools), {
 		status: 0,
-		stdout: `${theBead}\n${sentence}\n\nConvention page docs/conventions/tools.md:\n\n# Tools\n\n1. One function runs a command.\n`,
+		stdout: `${theBead}\n${sentence}\n${toolsShown}`,
 		stderr: "",
 	});
 });
@@ -57,9 +61,7 @@ void test("several pages are printed in the order the Epic names them, under one
 
 	assert.equal(
 		stdout,
-		`${theBead}\n${sentence}\n`
-			+ "\nConvention page docs/conventions/tools.md:\n\n# Tools\n\n1. One function runs a command.\n"
-			+ "\nConvention page ~/.agents/skills/conventions/screens.md:\n\n# Screens\n\n1. One column – sized for a thumb.\n",
+		`${theBead}\n${sentence}\n${toolsShown}${screensShown}`,
 	);
 });
 
@@ -81,7 +83,7 @@ void test("a page that is not there fails, and the error names its path", () => 
 void test("an Epic in place of a Bead is followed by its own pages", () => {
 	const { stdout } = shown({ metadata: { pages: "docs/conventions/tools.md" } }, tools, "eo-app-app-1 · app-1");
 
-	assert.equal(stdout, `${theEpic}\n${sentence}\n\nConvention page docs/conventions/tools.md:\n\n# Tools\n\n1. One function runs a command.\n`);
+	assert.equal(stdout, `${theEpic}\n${sentence}\n${toolsShown}`);
 });
 
 void test("a Bead whose Epic cannot be read fails, so no agent starts as if it named no pages", () => {
@@ -112,8 +114,7 @@ void test("the shared design comes after the pages", () => {
 
 	assert.equal(
 		stdout,
-		`${theBead}\n${sentence}\n\nConvention page docs/conventions/tools.md:\n\n# Tools\n\n1. One function runs a command.\n`
-			+ `\n${designSentence}\n\n${design}\n`,
+		`${theBead}\n${sentence}\n${toolsShown}\n${designSentence}\n\n${design}\n`,
 	);
 });
 
