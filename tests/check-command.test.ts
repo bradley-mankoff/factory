@@ -1,7 +1,9 @@
 /**
  * Which check a Run runs at each of its steps, and what that check sees. A Run can be given one scoped
  * to its Bead with `--input check_command='<command>'`: the work agent's finish and the `checks` step
- * then run that one, while `recheck` and the landing always run the project's FACTORY_CHECK.
+ * then run that one. `recheck` and the landing on an Epic's branch run the project's
+ * FACTORY_BEAD_CHECK, or its FACTORY_CHECK where it names none; factory-task's landing runs the given
+ * command too, because that Workflow has no reviews.
  *
  * The seam is the Run's shell steps as the Workflow file writes them: each is read out of the real
  * YAML and run in a real repository, with the real bin/run-check, bin/full-check and bin/land, and
@@ -183,6 +185,7 @@ const makeRun = (): Run => {
 
 		delete env.INPUTS_CHECK_COMMAND;
 		delete env.FACTORY_CHECK;
+		delete env.FACTORY_BEAD_CHECK;
 		// The Run this test shapes adopts nothing, so it must not inherit the folder of
 		// whatever Run started the shell the tests run in (fac-02k).
 		delete env.ADOPTED_RUN_DIR;
@@ -232,7 +235,7 @@ const buildScopedCheckNodes = {
 	"factory-build": ["checks"],
 } satisfies Record<string, Array<string>>;
 
-/** A build's recheck node, which always runs the project's full check. */
+/** A build's recheck node, which never runs a command given to the Run: in a project that names no Bead check it runs the full check. */
 const buildFullCheckNodes = {
 	"factory-build": ["recheck"],
 } satisfies Record<string, Array<string>>;
@@ -951,4 +954,198 @@ void test("a Run given no check_command runs the ambient FACTORY_CHECK at every 
 	for (const [workflow, nodes] of Object.entries(buildLandingNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
 
 	for (const [workflow, nodes] of Object.entries(taskLandingNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
+});
+
+/** What a Run gets in a project that names both checks: each writes its word, and so does a command given to the Run, if any. */
+const bothChecks = (run: Run, given = "") => {
+	const stubs = join(run.dir, "beads-stub");
+	mkdirSync(stubs, { recursive: true });
+	git(run.repo, ["branch", "-f", "fac-9-epic", "main"]);
+	git(run.repo, ["push", "-q", "origin", "fac-9-epic"]);
+	// Beads, at the edge: the one open Epic, whose branch is the one this Run lands on.
+	writeFileSync(join(stubs, "bd"), `#!/bin/sh\nprintf '%s\\n' '[{"id":"fac-9","issue_type":"epic","status":"open","labels":["epic-branch:fac-9-epic"]}]'\n`, { mode: 0o755 });
+
+	return {
+		PATH: `${stubs}:${process.env.PATH ?? ""}`,
+		BASE_BRANCH: "fac-9-epic",
+		FACTORY_CHECK: checkCommand("full,", run.checkLog),
+		FACTORY_BEAD_CHECK: checkCommand("bead,", run.checkLog),
+		INPUTS_CHECK_COMMAND: given && checkCommand(given, run.checkLog),
+	};
+};
+
+/** Moves the Epic's branch a Run lands on, so its squash is a tree no check has seen. */
+const moveTheBase = (run: Run): void => {
+	git(run.repo, ["checkout", "-q", "fac-9-epic"]);
+	writeFileSync(join(run.repo, "three.txt"), "three\n");
+	git(run.repo, ["add", "three.txt"]);
+	git(run.repo, ["commit", "-q", "-m", "three"]);
+	git(run.repo, ["push", "-q", "origin", "fac-9-epic"]);
+	git(run.repo, ["checkout", "-q", "pm/work"]);
+};
+
+/** Runs one step that must pass. */
+const passes = (run: Run, workflow: string, node: string, given: Record<string, string>): void => {
+	const result = run.node(workflow, node, given);
+	assert.equal(result.status, 0, `${workflow}'s ${node}: ${result.stdout}${result.stderr}`);
+};
+
+for (const [workflow, node] of Object.entries(markerNodes)) {
+	for (const [given, expected] of [["given,", "given,"], ["", "bead,"]]) {
+		void test(`where the project names a Bead check, ${workflow}'s finish and its checks step each run ${given ? "the command given to the Run" : "the Bead check"}`, () => {
+			const finish = makeRun();
+			const checks = makeRun();
+
+			try {
+				assert.equal(finishingCheck(finish, workflow, node, bothChecks(finish, given)).status, 0);
+				assert.equal(finish.ran(), expected);
+				passes(checks, workflow, "checks", bothChecks(checks, given));
+				assert.equal(checks.ran(), expected);
+			} finally {
+				finish.remove();
+				checks.remove();
+			}
+		});
+	}
+}
+
+for (const given of ["given,", ""]) {
+	void test(`the Bead check judges a build after its reviews and, on an Epic's branch that has moved, its landing${given ? ", also when the Run was given a command" : ""}`, () => {
+		const run = makeRun();
+
+		try {
+			const env = bothChecks(run, given);
+			passes(run, "factory-build", "recheck", env);
+			assert.equal(run.ran(), "bead,");
+			moveTheBase(run);
+			passes(run, "factory-build", "land", env);
+			assert.equal(run.ran(), "bead,bead,");
+		} finally {
+			run.remove();
+		}
+	});
+}
+
+void test("factory-task's landing runs the command given to its Run, else the Bead check", () => {
+	for (const [given, expected] of [["given,", "given,given,"], ["", "bead,bead,"]]) {
+		const run = makeRun();
+
+		try {
+			const env = bothChecks(run, given);
+			passes(run, "factory-task", "checks", env);
+			moveTheBase(run);
+			passes(run, "factory-task", "land", env);
+			assert.equal(run.ran(), expected);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+void test("with nothing changed between them, a finish, every check and the landing run each command once", () => {
+	const sites = [
+		["factory-build", "", "bead,"],
+		["factory-build", "given,", "given,bead,"],
+		["factory-task", "", "bead,"],
+		["factory-task", "given,", "given,"],
+	] as const;
+
+	for (const [workflow, given, expected] of sites) {
+		const run = makeRun();
+
+		try {
+			const env = bothChecks(run, given);
+			assert.equal(finishingCheck(run, workflow, markerNodes[workflow], env).status, 0);
+
+			for (const node of workflow === "factory-build" ? ["checks", "recheck", "land"] : ["checks", "land"]) {passes(run, workflow, node, env);}
+
+			assert.equal(run.ran(), expected, `${workflow}, given '${given}'`);
+			assert.match(readFileSync(join(run.artifacts, "landing"), "utf8"), /pushed it, skipping the check because this tree and check command already passed/);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+void test("a landing on a branch that is no open Epic's runs the full check, though the project names a Bead check", () => {
+	const run = makeRun();
+
+	try {
+		const env = bothChecks(run);
+		writeFileSync(join(run.dir, "beads-stub", "bd"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+		passes(run, "factory-build", "land", env);
+		assert.equal(run.ran(), "full,");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("an Epic's final review and the resolver run the full check, though the project names a Bead check", () => {
+	for (const [workflow, node] of [["factory-epic-review", "recheck"], ["factory-resolver", "checks"]]) {
+		const run = makeRun();
+
+		try {
+			passes(run, workflow, node, bothChecks(run));
+			assert.equal(run.ran(), "full,", `${workflow}'s ${node}`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+void test("a Bead check takes no full-check slot at any step or landing: it runs while a full check holds the slot", async () => {
+	for (const [workflow, node] of [["factory-build", "checks"], ["factory-build", "recheck"], ["factory-build", "land"], ["factory-task", "checks"], ["factory-task", "land"]]) {
+		const run = makeRun();
+		const holder = await holdTheSlot(run);
+
+		try {
+			const running = run.nodeAsync(workflow, node, bothChecks(run));
+			const ranWithoutSlot = await settledWithin(running.done, 10_000);
+			holder.release();
+			const result = await running.done;
+			assert.ok(ranWithoutSlot, `${workflow}'s ${node} waited for the slot`);
+			assert.equal(result.status, 0, result.stderr);
+			assert.equal(run.ran(), "bead,");
+		} finally {
+			holder.release();
+			await holder.done;
+			run.remove();
+		}
+	}
+});
+
+void test("a Bead check that fails keeps the Bead from landing", () => {
+	const run = makeRun();
+
+	try {
+		const env = bothChecks(run);
+		const before = git(run.repo, ["ls-remote", "origin", "fac-9-epic"]);
+		const failed = run.node("factory-build", "land", { ...env, FACTORY_BEAD_CHECK: failingCheck });
+		assert.notEqual(failed.status, 0);
+		assert.match(failed.stderr, /the check failed on the squashed tree/);
+		assertWholeOutputSaved(run, "squash-check-output", "the landing");
+		assert.equal(git(run.repo, ["ls-remote", "origin", "fac-9-epic"]), before, "nothing landed");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a Bead check stopped with its Run keeps the Bead from landing, and the landing says it was stopped", async () => {
+	const run = makeRun();
+
+	try {
+		const env = bothChecks(run);
+		const before = git(run.repo, ["ls-remote", "origin", "fac-9-epic"]);
+		const started = join(run.dir, "bead-check-started");
+		const running = run.nodeAsync("factory-build", "land", { ...env, FACTORY_BEAD_CHECK: `touch '${started}'; sleep 30` });
+		assert.ok(await waitUntil(() => existsSync(started), 10_000), "the Bead check started");
+		running.stop();
+		assert.ok(await settledWithin(running.done, 10_000), "the landing ends with its check");
+		const stopped = await running.done;
+		assert.notEqual(stopped.status, 0);
+		assert.match(readFileSync(join(run.artifacts, "landing"), "utf8"), /the check was stopped before it finished/);
+		assert.equal(git(run.repo, ["ls-remote", "origin", "fac-9-epic"]), before, "nothing landed");
+	} finally {
+		run.remove();
+	}
 });
