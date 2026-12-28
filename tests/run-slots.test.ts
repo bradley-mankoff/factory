@@ -224,6 +224,20 @@ void test("a raised limit counts at once for a start that waits, and a lowered o
 	await placesGivenBack(mac);
 });
 
+void test("a start that waits says which project it is of and what it was asked, from an Epic's worktree too", async () => {
+	const { mac, archonAt } = withArchon(1);
+	const folder = mac.project("app");
+	const worktree = join(mac.home, "epics", "app-1");
+	mac.git(folder, "worktree", "add", "-q", "--detach", worktree);
+	start(mac, archonAt, "workflow", "run", "factory-build", "pm-app · app-1");
+	startIn(mac, archonAt, worktree, "workflow", "run", "factory-research", "em-app-app-1 · Which feed is best?");
+	const { waiting: starts } = promised<{ waiting: Array<{ project: string; asked: string; workflow: string }> }>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.deepEqual(starts.map((each) => [each.project, each.asked, each.workflow]), [["app", "Which feed is best?", "factory-research"]]);
+	ends(mac, 0);
+	await until(() => startedRuns(mac) === 2, "it went in its turn");
+	ends(mac, 1);
+});
+
 void test("a call for help goes straight to Archon as it was written, and the same letters in a message wait like any start", async () => {
 	const { mac, archonAt } = withArchon(1);
 	start(mac, archonAt, "workflow", "run", "factory-build", "pm-app · app-1");
@@ -426,8 +440,8 @@ void test("the queued line, the waiting lines and the JSON why name the three le
 
 	const listed = waitingListed(mac);
 	assert.deepEqual(listed.map((entry) => entry.bead), ["appd-epic0.1", "appb-epic1.1"], "factory runs lists the lifted start first");
-	assert.deepEqual(listed[0], { bead: "appd-epic0.1", pane: "pm-appd", workflow: "factory-build", what: "factory-build Run for Bead appd-epic0.1", why: liftedWhy }, "the lifted entry keeps its fields and gains why");
-	assert.deepEqual(listed[1], { bead: "appb-epic1.1", pane: "pm-appb", workflow: "factory-build", what: "factory-build Run for Bead appb-epic1.1", why: ordinaryWhy }, "the ordinary entry keeps its fields and gains why");
+	assert.deepEqual(listed[0], { project: "appd", asked: "appd-epic0.1", bead: "appd-epic0.1", pane: "pm-appd", workflow: "factory-build", what: "factory-build Run for Bead appd-epic0.1", why: liftedWhy }, "the lifted entry keeps its fields and gains why");
+	assert.deepEqual(listed[1], { project: "appb", asked: "appb-epic1.1", bead: "appb-epic1.1", pane: "pm-appb", workflow: "factory-build", what: "factory-build Run for Bead appb-epic1.1", why: ordinaryWhy }, "the ordinary entry keeps its fields and gains why");
 
 	const text = mac.run("factory", ["runs"]).stdout;
 	assert.ok(text.includes(`waiting 1  factory-build Run for Bead appd-epic0.1: ${liftedWhy}\n`), "the first waiting line names the lifted levels");

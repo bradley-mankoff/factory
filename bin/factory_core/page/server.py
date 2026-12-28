@@ -21,37 +21,20 @@ from factory_core.page.actions import (
 )
 from factory_core.page.bars import (
     bar_page_has_settings, bar_settings, bar_snapshot, pages_on, save_bar_settings, sidebar_pages,
-    touch_bar_wanted, without_server_link_marks,
+    touch_bar_wanted,
 )
 from factory_core.page.freshness import page_data
-from factory_core.page.runs_facts import filter_in, runs_page
+from factory_core.page.questions import runs_waiting_on_a_question
+from factory_core.page.runs_facts import runs_page
 from factory_core.place import FACTORY_DEMOS
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
 
-def runs_waiting_on_a_question():
-    """The Runs an open question on the main page waits for. A build that cannot be read names none:
-    the Runs page then shows its Runs without the link."""
-    try:
-        projects = page_data()["projects"]
-    except Exception:
-        return set()
-    asks = [ask for project in projects for level in (project, *project["epic_managers"]) for ask in level["asks"]]
-    return {ask["run"] for ask in asks if ask.get("run")}
-
-
-def bar_page_data(page, query):
-    """One such page's facts: its sidebar, its snapshot, a plain line when it has none, and its filter."""
-    kept = None
-    if page["source"] == "factory":
-        kept = filter_in(query)
-        snapshot = runs_page(kept, runs_waiting_on_a_question)
-        message = None if snapshot is not None else "Archon could not be read, so which Runs are going is not known right now."
-    else:
-        snapshot, message = bar_snapshot(page)
-        snapshot = without_server_link_marks(snapshot)
-    return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message, "filter": kept}
+def bar_page_data(page):
+    """One menu bar app's page: its sidebar, its snapshot, and a plain line when it has none."""
+    snapshot, message = bar_snapshot(page)
+    return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message}
 
 
 # A Range request's bytes, in the three forms a player uses: a span (bytes=2-5), everything
@@ -85,7 +68,8 @@ def screen(name, **filled):
 class Hub(BaseHTTPRequestHandler):
     """Answers GET / with the page, GET /data.json with its data, GET /style.css with
     the one shared stylesheet every page links and GET /open-props-license.txt with
-    that stylesheet's Open Props licence (fac-as77.24.8), GET /<page>/,
+    that stylesheet's Open Props licence (fac-as77.24.8), GET /runs/ and
+    GET /runs/data.json with the Runs page and its facts, GET /<page>/,
     GET /<page>/data.json with each bar page and its snapshot (fac-as77.24.1),
     GET /<page>/settings.json with a bar page's settings (fac-as77.24.3)
     and GET /demos/<file> with a demo video this server itself serves, records an answer at
@@ -109,10 +93,23 @@ class Hub(BaseHTTPRequestHandler):
             payload = dict(page_data())
             payload["pages"] = sidebar_pages("", "main")
             self.answer(200, "application/json", json.dumps(payload).encode())
+        elif path == "/runs/":
+            self.answer(200, "text/html; charset=utf-8", screen("runs").encode())
+        elif path == "/runs/data.json":
+            facts = {"pages": sidebar_pages("../", "runs"), **runs_page(parsed.query, runs_waiting_on_a_question)}
+            self.answer(200, "application/json", json.dumps(facts).encode())
+        elif path in ("/runs", *(f"/{page['path']}" for page in pages_on())):
+            # Without its trailing slash the page's relative links would
+            # resolve outside the mount it was reached through (under
+            # /hub/, to /), so send the browser to the relative
+            # <page>/, which stays inside it, carrying any filter the
+            # bare address named (fac-as77.24.2) with it.
+            location = f"{path[1:]}/" + (f"?{parsed.query}" if parsed.query else "")
+            self.answer(301, "text/plain; charset=utf-8", b"", headers=(("Location", location),))
         elif path == "/style.css":
             # The one shared stylesheet (fac-as77.24.8), named by each page
             # relative to its own address — style.css from Main, ../style.css
-            # from a Bar page — so it resolves inside this server's root on
+            # from every other page — so it resolves inside this server's root on
             # the Mac and inside the /hub/ mount on the phone alike.
             self.answer(200, "text/css; charset=utf-8", file_of("style.css").encode())
         elif path == "/open-props-license.txt":
@@ -128,17 +125,7 @@ class Hub(BaseHTTPRequestHandler):
                     served = True
                     break
                 if path == f"/{page['path']}/data.json":
-                    self.answer(200, "application/json", json.dumps(bar_page_data(page, parsed.query)).encode())
-                    served = True
-                    break
-                if path == f"/{page['path']}":
-                    # Without its trailing slash the page's relative links would
-                    # resolve outside the mount it was reached through (under
-                    # /hub/, to /), so send the browser to the relative
-                    # <page>/, which stays inside it, carrying any filter the
-                    # bare address named (fac-as77.24.2) with it.
-                    location = f"{page['path']}/" + (f"?{parsed.query}" if parsed.query else "")
-                    self.answer(301, "text/plain; charset=utf-8", b"", headers=(("Location", location),))
+                    self.answer(200, "application/json", json.dumps(bar_page_data(page)).encode())
                     served = True
                     break
                 if path == f"/{page['path']}/":

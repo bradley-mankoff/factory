@@ -2,9 +2,10 @@
 """The Epic a Bead sits under and its Epic Owner, for the shell programs that write to one.
 
     epic-owner-pane <bead id>          epic=, pane= (the Owner's label) and state= (running or stopped)
-    epic-owner-pane --main-checkout    the project's main checkout, from any of its worktrees
+    epic-owner-pane --main-checkout    the project's main checkout, from any of its worktrees,
+                                       or the folder this runs in when that is in no repo
 
-It exits 1 when bd names no Epic for the Bead. Outside a repo the main checkout is the folder itself.
+It exits 1 when bd names no Epic for the Bead.
 """
 import os
 import sys
