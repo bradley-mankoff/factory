@@ -9,7 +9,8 @@ One kind of install needs the Mac to itself: one with another version of Archon,
 share the Factory's records with the version in use. The new release's own installer says so
 (scripts/install.sh --beside-runs). That install waits until no Run is going or paused. While going
 Runs alone are in its way it holds starts back, or its moment might never come. While a paused Run is,
-only the person can end the wait, so it holds back nothing and looks once a minute. While its newest
+or one whose process was killed, as by a restart of the Mac, that Run ends only when somebody answers,
+resumes or cancels it, so the install holds back nothing and looks once a minute. While its newest
 release cannot be read, it holds back nothing either, because there is nothing to install.
 
     factory update                         bring the newest release, and wait while it goes in
@@ -54,6 +55,8 @@ HOLD = os.path.join(FACTORY_ROOT, "run-queue.held")
 JOBS = ("update", "apply")
 LOOK_EVERY = float(os.environ.get("FACTORY_UPKEEP_LOOK_SECONDS") or 10)
 LOOK_EVERY_WHILE_PAUSED = 6 * LOOK_EVERY
+# How long Archon may take to say which Runs are dead.
+ASK_SECONDS = 60
 # Why a job waits whose release is not known, so neither is whether Runs are in its way.
 NOT_READ = "its newest release could not be read yet"
 USAGE = "usage: factory upkeep [update|apply|cancel]"
@@ -229,11 +232,11 @@ def _do_what_waits():
             _state(lambda state, known=known: state.update(waits_for=known))
             ready = next((job for job in waiting if job in installs and known[job]["runs"] == 0), None)
             if ready is None:
-                if going and any(job in installs and why[job] for job in waiting) and all(run.status != "paused" for run in going):
+                if going and any(job in installs and why[job] for job in waiting) and _end_by_themselves(going):
                     _hold(f"upkeep waits for the builds going now to end: {', '.join(waiting)}")
                     _rest(LOOK_EVERY, waiting)
                 else:
-                    # A question of the person's, an Archon that does not answer, or a release that
+                    # A question of the person's, a dead Run, an Archon that does not answer, or a release that
                     # cannot be read yet is in the way. None is a reason to keep builds from starting.
                     _let_go()
                     _rest(LOOK_EVERY_WHILE_PAUSED if going else LOOK_EVERY, waiting)
@@ -259,6 +262,11 @@ def _do_what_waits():
     finally:
         for install in installs.values():
             _clear(install)
+
+
+def _end_by_themselves(going):
+    """Whether every Run in the way is building, so that waiting is all it takes."""
+    return all(run.status != "paused" for run in going) and not runs_module.dead(going, ASK_SECONDS)
 
 
 def _rest(seconds, waiting):

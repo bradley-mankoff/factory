@@ -148,6 +148,32 @@ void test("while a paused Run is in the way of an install that needs the Mac to 
 	mac.run("factory", ["upkeep", "cancel"]);
 });
 
+const longAgo = "2026-01-01T00:00:00.000Z";
+
+for (const { what, run } of [
+	{ what: "a running Run whose process was killed", run: { id: "run-2", status: "running", owner: "unreachable", last_activity_at: longAgo } },
+	{ what: "a pending Run whose process was killed", run: { id: "run-2", status: "pending", last_activity_at: longAgo } },
+]) {
+	void test(`while ${what} is in the way of an install that needs the Mac to itself, no start is held back, and the install still waits for it`, async () => {
+		const mac = quickHome();
+		const going = { id: "run-1", status: "running", last_activity_at: longAgo };
+		mac.runs([going]);
+		installerDoes(mac, "exit 0", anotherArchon);
+		mac.run("factory", ["upkeep", "apply"]);
+		await until(() => held(mac), "holds starts back while a living Run alone is in the way, however long ago it moved");
+
+		mac.runs([going, run]);
+		await until(() => !held(mac), "lets them go");
+		mac.runs([run]);
+		await until(() => asJson(mac).waits_for.apply?.runs === 1, "looked again");
+		assert.equal(held(mac), false);
+		assert.equal(timesInstalled(mac), 0, "the dead Run can still be resumed, on the version it started with");
+
+		mac.runs([]);
+		await until(() => /apply done/.test(upkeep(mac)), "went in once it was cancelled");
+	});
+}
+
 void test("while an install waits for a paused Run, another that can go in beside it does so at once", async () => {
 	const mac = quickHome();
 	runsAre(mac, "paused");

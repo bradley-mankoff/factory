@@ -391,6 +391,13 @@ def building(archon, timeout):
     return _named([row for row in found.values() if not _is_dead(row, owners.get(row["id"]), now)])
 
 
+def dead(found, timeout):
+    """Those of the Runs `going()` found that `building` would leave out, because their process was
+    killed (`_is_dead`). While Archon names no owners within `timeout` seconds, a running one is none."""
+    owners, now = _owners(find_archon(), timeout) or {}, time.time()
+    return [run for run in found if _is_dead(vars(run), owners.get(run.id), now)]
+
+
 def asked_of(archon, run, timeout):
     """What a Run was started with, as a request holds it: its `bead`, "" when its message names none,
     its `message` and its `workflow`. None when the Archon named cannot say within `timeout` seconds."""
