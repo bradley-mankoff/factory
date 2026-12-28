@@ -1,10 +1,4 @@
 {
-  "packages": [
-    "git:github.com/bradley-mankoff/pi-chains",
-    "git:github.com/bradley-mankoff/pi-flows",
-    "git:github.com/bradley-mankoff/pi-bash-timeout",
-    "npm:pi-web-access@0.48.0"
-  ],
   "defaultThinkingLevel": "high",
   "modelThinkingLevels": {
     "claude-bridge/claude-opus-5-6": "high",

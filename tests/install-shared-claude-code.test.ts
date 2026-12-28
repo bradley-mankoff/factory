@@ -53,7 +53,7 @@ import { installedMac, logOf, makeMac, pinnedValue } from "./fixtures/install-ma
 import type { Mac } from "./fixtures/install-mac.ts";
 import { once } from "./fixtures/once.ts";
 
-const bridge = pinnedValue("bridge");
+const bridge = pinnedValue("CLAUDE_BRIDGE");
 
 /** A guard that checks a string before the test reads it as text. */
 function isString(value: unknown): value is string {

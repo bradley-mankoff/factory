@@ -1,5 +1,7 @@
-/** The settings files the Factory ships, and that the glossary names the versions install pins. */
+/** The settings files the Factory ships, the package list the one add-on list ships, and
+ * that the glossary names the versions install pins. */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,20 +14,13 @@ function isString(value: unknown): value is string {
 	return typeof value === "string";
 }
 
-/** The pi settings this test reads: a package list, and optionally the cache-warming switch and each model's thinking level. */
-type PiSettings = { packages: Array<string>; cacheWarming?: string; modelThinkingLevels?: Record<string, string> };
+/** The pi settings this test reads: optionally the cache-warming switch and each model's
+ * thinking level. The shipped files name no packages any more; the one add-on list does. */
+type PiSettings = { cacheWarming?: string; modelThinkingLevels?: Record<string, string> };
 
 /** A guard that checks the pi settings before the test reads the bridge they name. */
 function isSettings(value: unknown): value is PiSettings {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		return false;
-	}
-
-	if (!("packages" in value)) {
-		return false;
-	}
-
-	if (!Array.isArray(value.packages) || !value.packages.every(isString)) {
 		return false;
 	}
 
@@ -61,14 +56,30 @@ void test("the glossary names the versions install pins", () => {
 	for (const pin of ["archon_version", "build_pi_version", "manager_pi_version"]) {assert.ok(words.includes(pinnedValue(pin)), pin);}
 });
 
-void test("the Run folder's shipped settings name no bridge, which install adds only on a Mac that chose Claude", () => {
-	const settings = settingsOf("pi-agent/settings.json");
-	assert.ok(!settings.packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3"), `the Run folder ships no bridge: ${JSON.stringify(settings.packages)}`);
+/** The shipped packages one pi loads from the one add-on list, through its own interface:
+ * an empty Profile, so this Mac's own additions add none, and the flags say which conditional
+ * programs the Mac has. */
+const shippedPackages = (pi: "managers" | "runs", flags: Array<string> = []): Array<string> =>
+	execFileSync("python3", ["-m", "factory_core.addons", "packages", "--profile", "/dev/null", "--pi", pi, "--only", "all", ...flags], {
+		cwd: repoRoot,
+		encoding: "utf8",
+		env: { ...process.env, PYTHONPATH: join(repoRoot, "bin") },
+	}).split("\n").filter((each) => each.length > 0);
+
+void test("the shipped list names no bridge unconditionally, which install adds only on a Mac that has its program", () => {
+	for (const pi of ["managers", "runs"] as const) {
+		assert.ok(!shippedPackages(pi).includes(pinnedValue("CLAUDE_BRIDGE")), `the ${pi} ship no Claude bridge without Claude`);
+		assert.ok(!shippedPackages(pi).includes(pinnedValue("GEMINI_BRIDGE")), `the ${pi} ship no Gemini bridge without agy`);
+	}
+
+	assert.equal(shippedPackages("runs", ["--claude"])[0], pinnedValue("CLAUDE_BRIDGE"), "with Claude, the Runs' bridge stands first in their list");
+	assert.equal(shippedPackages("managers", ["--agy"])[0], pinnedValue("GEMINI_BRIDGE"), "with agy, the Gemini bridge stands first among the Managers' unconditional list");
 });
 
-void test("the Managers' shipped agent settings name no bridge, which install adds only on a Mac that chose Claude", () => {
-	const settings = settingsOf("project-manager/agent-settings.json");
-	assert.ok(!settings.packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3"), `the Managers ship no bridge: ${JSON.stringify(settings.packages)}`);
+void test("the shipped settings files name no packages, which the one add-on list now holds", () => {
+	for (const path of ["pi-agent/settings.json", "project-manager/agent-settings.json"]) {
+		assert.ok(!("packages" in settingsOf(path)), `${path} names no packages`);
+	}
 });
 
 void test("the Managers' agent settings turn pi's background cache warming off", () => {

@@ -20,7 +20,7 @@ from factory_core.page.actions import (
     set_project_going,
 )
 from factory_core.page.bars import (
-    BAR_PAGES, bar_page_has_settings, bar_settings, bar_snapshot, save_bar_settings, sidebar_pages,
+    bar_page_has_settings, bar_settings, bar_snapshot, pages_on, save_bar_settings, sidebar_pages,
     touch_bar_wanted, without_server_link_marks,
 )
 from factory_core.page.freshness import page_data
@@ -121,7 +121,7 @@ class Hub(BaseHTTPRequestHandler):
             self.serve_demo(path)
         else:
             served = False
-            for page in BAR_PAGES:
+            for page in pages_on():
                 if path == f"/{page['path']}/settings.json":
                     settings, message = bar_settings(page)
                     self.answer(200, "application/json", json.dumps({"title": page["title"], "settings": settings, "message": message}).encode())
@@ -232,7 +232,7 @@ class Hub(BaseHTTPRequestHandler):
         # page's own path, guarded exactly as an answer is, handing the new
         # values to that bar's settings program. Its handler also hands back
         # the program's new settings document, answered beside the message.
-        for bar_page in BAR_PAGES:
+        for bar_page in pages_on():
             actions[f"/{bar_page['path']}/settings"] = (
                 lambda payload, page=bar_page: save_bar_settings(page, payload),
                 "only the person can change settings from this page",

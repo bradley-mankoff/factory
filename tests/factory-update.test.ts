@@ -521,7 +521,7 @@ void test("factory update --extensions reports a local checkout the Profile chos
 		"the exception the Profile chose is named instead of silently passed over",
 	);
 
-	for (const [folder, kept] of [[managersFolder(mac), localCheckout], [managersFolder(mac), `npm:${pinnedValue("web_search")}`], [runsFolder(mac), `npm:${pinnedValue("web_search")}`]]) {
+	for (const [folder, kept] of [[managersFolder(mac), localCheckout], [managersFolder(mac), pinnedValue("PI_WEB_ACCESS")], [runsFolder(mac), pinnedValue("PI_WEB_ACCESS")]]) {
 		const after: unknown = JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
 		assert.ok(isPackageList(after) && after.packages.includes(kept), `${kept} still stands in ${folder}, a pinned one at its version`);
 	}
@@ -555,6 +555,91 @@ void test("factory update --extensions with extra arguments is refused before an
 		assert.notEqual(result.status, 0, "extra arguments refuse");
 		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory spelling");
 		assert.deepEqual(piCalls(mac), [], "nothing is refreshed when the command is not exactly factory update --extensions");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("on a Mac with no registered project, factory update --extensions still reads Archon's Runs and refreshes the Runs' folder", () => {
+	const { mac, releases } = installedReleaseMac();
+
+	try {
+		// No project is registered, as on a newcomer's Mac before their first project:
+		// the projects file install left is emptied, and the command runs from a
+		// folder inside no git repository.
+		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
+		const outside = join(dirname(mac.home), "outside");
+		mkdirSync(outside, { recursive: true });
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"], outside);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: runsFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
+			],
+			"with no project registered and no Run in flight, both folders' extensions and model catalogs are refreshed",
+		);
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions refreshes the Factory's folders whatever PI_CODING_AGENT_DIR the calling shell holds", () => {
+	const { mac, releases } = installedReleaseMac();
+
+	try {
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"], undefined, {
+			// In a Manager's pane this variable names the Managers' folder; the
+			// refresh must ignore it and refresh the Factory's own folders.
+			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
+		});
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: runsFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
+			],
+			"both Factory folders are refreshed, never the folder the calling shell named",
+		);
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions keeps the pinned packages at their versions", () => {
+	const { mac, releases } = installedReleaseMac();
+
+	try {
+		const pinned = pinnedValue("PI_WEB_ACCESS");
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		for (const folder of [managersFolder(mac), runsFolder(mac)]) {
+			const parsed: unknown = JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
+			assert.ok(
+				isPackageList(parsed) && parsed.packages.includes(pinned),
+				`the pinned package stays at its installed version in ${folder}`,
+			);
+		}
+
+		for (const call of piCalls(mac)) {
+			assert.ok(
+				call.args === "update --extensions" || call.args === "update --models",
+				"no call moves pi itself or forces a pinned source: " + call.args,
+			);
+		}
 	} finally {
 		cleanUp(mac, releases);
 	}
