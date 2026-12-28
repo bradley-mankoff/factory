@@ -26,18 +26,18 @@ seconds old, and fewer Runs build than MAX_RUNS. `building` in factory_core/runs
 count. When Archon does not answer, nothing starts. The spacing is there because four builds that
 began in one minute once took this Mac's load past 60.
 
-**The mark.** Starting a request and deleting it are two steps, and a look cut off
-between them (a restart of the Mac does it) would start the same thing twice at the next look. So
-just before a look calls Archon it writes `starting_at` into the request, under the one lock it
-already holds. A request carrying that mark when a look begins was cut off in that gap, and the look
-settles it before anything else starts, wherever it stands in the order: for a fresh start it asks
-Archon for a Run of that Workflow begun since the mark, and for a resume, whether that Run builds
-again. When there is one, the request is deleted as one an earlier look started, its pane is told
-the Run's id, and nothing starts. When there is none, the mark is taken off and the request waits
-like any other. When Archon does not answer, the mark stays, nothing starts, and only the levels
-of what waits are refreshed for the screens. A request without a mark was never handed to Archon,
-so a look asks Archon nothing about it at all: two starts asked for in the same words, in two
-folders or differing only in an `--input`, are therefore both built, each in its turn.
+**The mark.** Starting a request and deleting it are two steps, and a look cut off between them (a
+restart of the Mac does it) would start the same thing twice at the next look. So just before a look
+calls Archon it writes `starting_at` into the request, under the one lock it already holds. A
+request carrying that mark when a look begins was cut off in that gap, and the look settles it
+before anything else starts, wherever it stands in the order: for a fresh start it asks Archon for a
+Run of that Workflow begun since the mark, and for a resume, whether that Run builds again. When
+there is one, the request is deleted as one an earlier look started, its pane is told the Run's id,
+and nothing starts. When there is none, the mark is taken off and the request waits like any other.
+When Archon does not answer, the mark stays, nothing starts, and only the levels of what waits are
+refreshed for the screens. A request without a mark was never handed to Archon, so a look asks
+Archon nothing about it at all: two starts asked for in the same words, in two folders or differing
+only in an `--input`, are therefore both built, each in its turn.
 
 **The order** is the build order (factory_core/build_order.py). With room the look reads the levels of
 all that wait from Beads, one listing for each project, and starts the first; a request that waits
@@ -321,7 +321,6 @@ def look(archon, spacing, own=None):
         start_requests.remove(request)
         Path(LAST_START).touch()
         os.utime(LAST_START, (began, began))
-        Path(start_requests.path_of(request, "log")).unlink(missing_ok=True)
         tell(request, runs.begun_notice(request, run_id))
         return Looked(request, run_id=run_id)
 
@@ -361,7 +360,7 @@ def look(archon, spacing, own=None):
         return accepted(request, run_id)
     # Told first, so that a look cut off here leaves the request rather than a refusal nobody heard.
     tell(request, f"run-slots: Archon never started {request['description']} after it was queued: {said}. Its log is kept at {start_requests.path_of(request, 'log')}; fix the cause and start it again.")
-    start_requests.remove(request)
+    start_requests.remove(request, keep_log=True)
     return Looked(request, refusal=said)
 
 
@@ -381,10 +380,6 @@ def start(archon, request):
     What Archon says goes to a file and not through a pipe, because its detached owner keeps the pipe
     open for as long as the Run lives. It gets a session of its own, so that neither the end of the
     login job nor of the asking pane's shell command ends it.
-
-    The mark is written first, under the lock this look holds: a look cut off after Archon accepts
-    the start but before the request is deleted leaves a marked request, which the next look settles
-    by asking for a Run begun since the mark.
     """
     request["starting_at"] = time.time()
     start_requests.write(request)

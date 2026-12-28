@@ -750,12 +750,7 @@ const oneWaiting = () => {
 };
 
 void test("a look killed after Archon accepted a fresh start is followed by looks that delete the request and start nothing again", async () => {
-	const mac = withPlaces(1);
-	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
-	mac.run("factory", ["pause"]);
-	build(mac, appa, "appa-1.1");
-	mac.run("factory", ["resume"]);
-	mac.runs([]);
+	const { mac } = oneWaiting();
 	await lookAfterAKilledLook(mac);
 	assert.deepEqual(waiting(mac), [], "the request is deleted");
 	assert.deepEqual(started(mac), ["appa-1.1"], "Archon was asked to start it once, by the look that was killed");

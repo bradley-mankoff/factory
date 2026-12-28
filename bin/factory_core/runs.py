@@ -38,7 +38,6 @@ import functools
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from contextlib import suppress
@@ -393,7 +392,7 @@ def asked_of(archon, run, timeout):
     return {"bead": pane_and_bead(message)[1], "message": message, "workflow": str(row.get("workflow_name") or "")}
 
 
-def started_after(archon, workflow, since, timeout):
+def _started_after(archon, workflow, since, timeout):
     """The id of a Run of this Workflow that began at or after `since`, "" when there is none, or
     None when the Archon named cannot say within `timeout` seconds. Archon stamps a start to the
     second, so a Run begun in the very second of `since` counts."""
@@ -407,7 +406,7 @@ def started_after(archon, workflow, since, timeout):
     return ""
 
 
-def building_again(archon, run, timeout):
+def _building_again(archon, run, timeout):
     """Whether a Run somebody asked to resume builds already, or None when the Archon named cannot say
     within `timeout` seconds. One listed as running with an unreachable owner does not: its process
     was killed, and the resume is what starts it again. A pending one has no owner yet and does."""
@@ -420,28 +419,22 @@ def building_again(archon, run, timeout):
     return None if owner is None else owner != "unreachable"
 
 
-def recorded_workflow(archon, run, timeout):
-    """The Workflow Archon recorded for a Run, "" when it has no such Run, or None when the Archon
-    named cannot say within `timeout` seconds."""
-    row = _answer(archon, "get", run, timeout=timeout)
-    return None if row is None else str(row.get("workflow_name") or "")
-
-
 def started_from_mark(archon, request, timeout):
     """The Run a marked request (bin/run-slots) was already started as, "" when Archon says it was
     not, or None when it cannot say within `timeout` seconds for one question."""
     if archon is None:
         return None
     if request["resumes"]:
-        again = building_again(archon, request["resumes"], timeout)
+        again = _building_again(archon, request["resumes"], timeout)
         return None if again is None else request["resumes"] if again else ""
     workflow = request["workflow"]
     if not workflow and request["supersedes"]:
         # With `--supersedes` alone, Archon starts the old Run again under its Workflow.
-        workflow = recorded_workflow(archon, request["supersedes"], timeout)
-        if workflow is None:
+        old = _answer(archon, "get", request["supersedes"], timeout=timeout)
+        if old is None:
             return None
-    return started_after(archon, workflow, request["starting_at"], timeout) if workflow else ""
+        workflow = str(old.get("workflow_name") or "")
+    return _started_after(archon, workflow, request["starting_at"], timeout) if workflow else ""
 
 
 def recent(limit=RECENT_LIMIT):
@@ -547,10 +540,8 @@ def tell_pane(pane, line):
     """Leaves a Notice for the Manager pane that asked for a start, through bin/tell-pm, best
     effort: the pane may be closed, and the start it is told of has already happened either way."""
     if pane:
-        try:
-            subprocess.run([os.path.join(BIN, "tell-pm"), "--known", pane, line], capture_output=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        with suppress(OSError):
+            run_bounded([os.path.join(BIN, "tell-pm"), "--known", pane, line], default_timeout=30, track=False)
 
 
 def begun_notice(request, run_id):
@@ -578,9 +569,6 @@ def unqueue(argv):
                 taken.append(each)
         for each in [*taken, *(request for request, _ in begun)]:
             start_requests.remove(each)
-            # A start that Archon hung on leaves its log beside a request that still waits.
-            with suppress(FileNotFoundError):
-                os.unlink(start_requests.path_of(each, "log"))
     took = "took out of the queue: " + "; ".join(each["description"] for each in taken)
     if begun:
         # Told here, whoever ran this command, because no later look will find the request.

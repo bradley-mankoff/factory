@@ -5,9 +5,10 @@ what `bin/run-slots` needs to make the start later (`arguments`, `folder`, `envi
 and when (`pane`, `asked_at`), what the screens name it by (`bead`, `workflow`, `description`), and
 the levels Beads last gave for it, in the fields `factory_core/build_order.py` reads. `message` is
 the words after its Workflow's name, which the Runs page shows for a start that names no Bead; a
-resume gets the message and Workflow of its Run once Archon has named them. `resumes` and `supersedes` name the Run a start
-continues or replaces, and are empty for any other. A look that is handing a request to Archon writes
-`starting_at`, when it began; a request still carrying that mark when a look begins was cut off.
+resume gets the message and Workflow of its Run once Archon has named them. `resumes` and
+`supersedes` name the Run a start continues or replaces, and are empty for any other. A look that is
+handing a request to Archon writes `starting_at`, when it began; a request still carrying that mark
+when a look begins was cut off.
 
 Whoever writes, starts or removes a request holds `locked()` meanwhile. Reading needs no lock,
 because each file is replaced whole.
@@ -16,7 +17,7 @@ import fcntl
 import json
 import os
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from factory_core import build_order
 from factory_core.place import FACTORY_ROOT
@@ -48,8 +49,13 @@ def write(request):
     os.replace(new, path_of(request))
 
 
-def remove(request):
+def remove(request, keep_log=False):
+    """Takes a request off the list, and its log with it, unless the log says why Archon refused it."""
     os.unlink(path_of(request))
+    if not keep_log:
+        # Only a request that was handed to Archon has one.
+        with suppress(FileNotFoundError):
+            os.unlink(path_of(request, "log"))
 
 
 def waiting():
