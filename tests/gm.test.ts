@@ -849,10 +849,8 @@ function assertGmDisclosure(
   );
 }
 
-const grantsIn = (home: string): string => path.join(home, ".local", "state", "factory", "gm", "grants");
-
 /** A Mac without another gm, installed with the commands on PATH over an earlier release: that release left
- * commands and a page this one no longer has, and the person a link and grants of his own. */
+ * commands and a page this one no longer has, and the person a link of his own. */
 const commandsInstall = once(() => {
   const mac = makeMac({ profile: profileWithParts("commands") });
   const factory = path.join(mac.home, ".local", "share", "factory");
@@ -867,8 +865,6 @@ const commandsInstall = once(() => {
 
   fs.writeFileSync(path.join(factory, "map.html"), "the map page of an earlier release");
   fs.symlinkSync("/elsewhere/their-own-command", path.join(bin, "their-own"));
-  fs.mkdirSync(path.dirname(grantsIn(mac.home)), { recursive: true });
-  fs.writeFileSync(grantsIn(mac.home), "spec approval\n");
 
   const result = mac.install();
   assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -948,27 +944,20 @@ void test("install leaves a person's own link in ~/.local/bin alone", () => {
   assert.equal(fs.readlinkSync(path.join(commandsInstall().bin, "their-own")), "/elsewhere/their-own-command", "a link not into the Factory is left alone");
 });
 
-void test("starting the GM makes its grants list stand empty when missing and leaves a granted list as it was", () => {
-  // The grants list is the person's word on what the GM may decide: a start that
-  // finds none makes it empty — no grants, as on a new install — and a start that
-  // finds the person's list leaves every line untouched (fac-as77.31.7).
+void test("starting the GM makes no grants list", () => {
   const h = makeHarness();
   const grants = path.join(h.home, ".local", "state", "factory", "gm", "grants");
 
   const first = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
   assert.equal(first.status, 0, first.stderr);
-  assert.equal(fs.readFileSync(grants, "utf8"), "", "a missing grants list is made empty");
+  assert.equal(fs.existsSync(grants), false, "starting the GM makes no grants list");
 
-  fs.writeFileSync(grants, "spec approval\n");
   const second = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
   assert.equal(second.status, 0, second.stderr);
-  assert.equal(fs.readFileSync(grants, "utf8"), "spec approval\n", "a list the person granted stands as it was");
+  assert.equal(fs.existsSync(grants), false, "starting the GM again still makes no grants list");
 });
 
-void test("install makes a new Mac's GM grants list empty and leaves a granted list as it was", () => {
-  // A new install grants the GM nothing: install makes the grants file empty, and
-  // an install over a Mac whose person already granted a kind leaves that
-  // line standing (fac-as77.31.7).
-  assert.equal(fs.readFileSync(grantsIn(installedMac().home), "utf8"), "", "a new install's grants list is empty");
-  assert.equal(fs.readFileSync(grantsIn(commandsInstall().mac.home), "utf8"), "spec approval\n", "install never overwrites a granted list");
+void test("install makes no grants list on a new Mac", () => {
+  const grants = path.join(installedMac().home, ".local", "state", "factory", "gm", "grants");
+  assert.equal(fs.existsSync(grants), false, "installing on a scratch Mac makes no grants list");
 });

@@ -1314,6 +1314,70 @@ void test("with the epic review's approval, factory land lands the Epic branch b
 	}
 });
 
+void test("factory land lands on the last landing branch the project's file names, whatever form its hand-written line has", () => {
+	const mac = makeMac({ landingBranch: "owner/poc" });
+
+	try {
+		writeFileSync(
+			join(mac.repo, ".archon", ".env"),
+			"FACTORY_PM_AGENT=pm-repo\nFACTORY_LANDING_BRANCH=main\n  export FACTORY_LANDING_BRANCH=owner/poc # until the proof is done\n",
+		);
+		mac.approveEpicReview();
+		const [main, before] = [ref(mac, "main"), ref(mac, "owner/poc")];
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "owner/poc"), before, "the branch the last line names moved");
+		assert.equal(ref(mac, "main"), main, "the branch the earlier line names did not");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land started with an old FACTORY_LANDING in its environment lands by the changed value in the project's file", () => {
+	const mac = makeMac();
+
+	try {
+		// This Mac lands by squash, and the shell carries squash from when the pane
+		// started; the project has since changed its own landing to pull-request.
+		writeFileSync(join(mac.repo, ".archon", ".env"), "FACTORY_PM_AGENT=pm-repo\nFACTORY_LANDING=pull-request\n");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { FACTORY_LANDING: "squash" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(mac.ghCalls(), /pr create --base develop /, "a pull request into develop is opened, by the value in the project's file");
+		assert.notEqual(ref(mac, "develop"), before, "develop moved");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land started with an old FACTORY_LANDING in its environment lands by this Mac's value once the project's own is taken away", () => {
+	const mac = makeMac();
+
+	try {
+		// The project named pull-request when the shell took its copy, and has since
+		// taken that value away; this Mac lands by squash.
+		writeFileSync(join(mac.repo, ".archon", ".env"), "FACTORY_PM_AGENT=pm-repo\n");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { FACTORY_LANDING: "pull-request" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(mac.ghCalls(), "", "no pull request is opened, by this Mac's value");
+		assert.notEqual(ref(mac, "develop"), before, "develop moved");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+		assert.equal(subjectAt(mac, "develop"), "Epic fac-9: Build the Epic work, landed by factory land", "the squash commit titles the landing");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory land still closes the Epic and marks its approval used when origin refuses to delete the merged Epic branch", () => {
 	// The merge already happened when the branch delete is refused: the Epic is closed with
 	// the landing as its reason and the approval is marked used, as a landing that deleted
@@ -3417,7 +3481,7 @@ void test("an answer that follows an earlier acted-on comment counts alone in fa
 		assert.equal(mac.run(["answer", bead, "the long one"], { pmAgent: null }).status, 0);
 
 		const secondDate = answerDateOf(
-			mac.comments(bead).filter((text) => text.startsWith("The Human's answer") || text.startsWith("The GM's answer")).at(-1) ?? "",
+			mac.comments(bead).filter((text) => text.startsWith("The Human's answer")).at(-1) ?? "",
 		);
 
 		assert.ok(secondDate, "the second answer carries its date");
@@ -3454,32 +3518,6 @@ void test("factory acted on an older answer leaves a newer open Ask waiting and 
 			["open"],
 			"the newer Ask stays listed as open",
 		);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("a GM-marked answer counts as an answer in factory acted", () => {
-	const mac = makeMac();
-	const bead = "fac-9.1";
-
-	try {
-		mkdirSync(join(mac.home, ".local", "state", "factory", "gm"), { recursive: true });
-		writeFileSync(join(mac.home, ".local", "state", "factory", "gm", "grants"), "spec approval\n");
-		mac.addBead(bead);
-		assert.equal(mac.run(["ask", bead, "spec-review", "Approve this Spec?"]).status, 0);
-		assert.equal(mac.run(["answer", "--gm", bead, "Approved."], { pmAgent: null }).status, 0);
-		assert.ok(mac.comments(bead).some((text) => text.startsWith("The GM's answer")), "the answer stands on the Bead as the GM's");
-
-		const gmDate = answerDateOf(mac.comments(bead).find((text) => text.startsWith("The GM's answer")) ?? "");
-
-		assert.ok(gmDate, "the GM-marked answer carries its date");
-
-		const result = mac.run(["acted", bead]);
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.ok(!mac.bead(bead).labels.includes("answered"), "the answered label is removed");
-		assert.ok(mac.comments(bead).at(-1)?.includes(`Acted on ${gmDate}'s answer`), "the comment names the GM-marked answer acted on");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

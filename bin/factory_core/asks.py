@@ -181,37 +181,6 @@ LABEL = "waiting-on-human"
 ANSWERED = "answered"
 
 
-# The GM's own state folder, beside its councils: `grants` is the one short list
-# of the kinds of decision the person has granted the GM, one kind a line, which
-# the GM changes only on the person's word, and `decided` beside it holds one
-# receipt line for every decision the GM makes under a grant (fac-as77.31.7).
-# A new install's grants list is empty: install creates the file empty, and a
-# missing file reads as no grants at all.
-GM_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "state", "factory", "gm")
-
-
-GM_GRANTS = os.path.join(GM_STATE_DIR, "grants")
-
-
-GM_DECIDED = os.path.join(GM_STATE_DIR, "decided")
-
-
-# The one standing grant there is today, spec approval, and the standing grant each
-# kind of Ask can be answered under, by the kind's name on the grants list: a
-# spec-review Ask is answered under spec approval, and an Ask of any other kind has
-# no grant to stand on (fac-as77.31.7).
-SPEC_APPROVAL_GRANT = "spec approval"
-
-
-GM_GRANTS_BY_KIND = {"spec-review": SPEC_APPROVAL_GRANT}
-
-
-# How a GM-marked answer opens on the Bead, as "The Human's answer" opens the
-# person's: `factory asks` reads a GM answer back by this opening and the grant
-# it names, so an answered Ask shows as the GM's rather than the person's.
-GM_ANSWER_PREFIX = "The GM's answer, "
-
-
 # How an acted-on comment opens on the Bead, written by `factory acted`. The opening alone
 # never counts: only the exact whole-comment shape below marks an answer acted on.
 ACTED_ON_PREFIX = "Acted on "
@@ -222,13 +191,12 @@ ACTED_ON_PREFIX = "Acted on "
 _DATE_STAMP = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}"
 
 
-# One answer comment as `factory answer` writes it, the person's or the GM's on its grant:
-# its date and its words, which `factory acted` names when it marks the answer acted on.
+# One answer comment as `factory answer` writes it: its date and its words, which
+# `factory acted` names when it marks the answer acted on.
 ANSWER_PATTERN = re.compile(
-    r"^The (?:Human|GM)'s answer, "
+    r"^The Human's answer, "
     r"(?P<date>" + _DATE_STAMP + r")"
-    r"(?: \((?P<mark>yes|no)\))?"
-    r"(?:, on the standing grant \"[^\"]*\")?: (?P<words>.*)$",
+    r"(?: \((?P<mark>yes|no)\))?: (?P<words>.*)$",
     re.DOTALL,
 )
 
@@ -578,15 +546,6 @@ def project_asks(repo, open_only=False, limits=None):
                     "asking_pane": fields.get("asking_pane") or manager_pane,
                 }
                 entry.update(beside_question(fields))
-                # A GM-marked answer after the Ask shows the Ask as the GM's, on its standing
-                # grant, in both forms of the list; the person's own answer carries neither
-                # field (fac-as77.31.7). An open-only list shows no answered Ask, so it checks
-                # none, as the open-only read before it did.
-                if not open_only:
-                    grant = gm_grant_of_answers(comments[index + 1 :])
-                    if grant:
-                        entry["answered_by"] = "gm"
-                        entry["grant"] = grant
                 found.append(entry)
     return found, False
 
@@ -880,8 +839,6 @@ def asks(argv):
             heading = f"{ask['project']}  {ask['bead']}  {ask['kind']}  {ask['status']}  asked {ask['asked']}"
             if ask.get("asking_pane"):
                 heading += f"  asked by {ask['asking_pane']}"
-            if ask.get("answered_by") == "gm":
-                heading += f"  answered by the GM on the standing grant {ask.get('grant', '')}".rstrip()
             print(heading)
             for line in ask["question"].split("\n"):
                 print(f"  {line}")
@@ -1107,93 +1064,21 @@ def gate_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
     return [found_by_key[key] for key in order if key in found_by_key], complete
 
 
-def gm_grants():
-    """The kinds of decision the person has granted the GM, one a line in `grants`.
-
-    A grants list no one can read — a new install's before install made it, say —
-    grants nothing: the GM has no standing to decide, and a GM-marked answer is
-    refused rather than taken on trust (fac-as77.31.7).
-    """
-    try:
-        with open(GM_GRANTS) as handle:
-            return [line.strip() for line in handle.read().splitlines() if line.strip()]
-    except OSError:
-        return []
-
-
-def on_the_standing_grant(grant):
-    """How an answer names the standing grant it stood on, in the Bead, the Decided
-    list and the Notice to the asking pane (fac-as77.31.7)."""
-    return f'on the standing grant "{grant}"'
-
-
-def answer_comment(text, grant=None, mark=""):
+def answer_comment(text, mark=""):
     """An answer as the Bead records it, dated, for every kind of Ask, with its yes or no beside
-    the date where it has one.
-
-    The person's answer opens "The Human's answer"; a GM-marked answer opens
-    "The GM's answer" and names the standing grant it stood on, so the Bead
-    itself tells the two from each other (fac-as77.31.7).
+    the date where it has one. It opens "The Human's answer".
     """
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M") + (f" ({mark})" if mark else "")
-    if grant:
-        return f"{GM_ANSWER_PREFIX}{stamp}, {on_the_standing_grant(grant)}: {text}"
     return f"The Human's answer, {stamp}: {text}"
 
 
-def record_gm_decision(bead, kind, words, grant, reason):
-    """Appends one GM decision to the Decided list beside the grants.
-
-    One line carries what was decided, when, why — the reason the GM gave, or the
-    standing grant itself when it gave none — and the undo where one exists:
-    reopening the Ask, which for a Spec approval puts the spec-review Ask back
-    to the person. The answer is already on the Bead when this runs, so a list
-    that cannot be written warns and changes nothing else (fac-as77.31.7).
-    """
-    def one_line(text):
-        return " ".join(str(text).split())
-
-    why = f"{one_line(reason)} ({on_the_standing_grant(grant)})" if reason else on_the_standing_grant(grant)
-    line = (
-        f"{datetime.now().strftime('%Y-%m-%d %H:%M')}; "
-        f"what: GM answered {kind} Ask {bead} in {project_name(os.getcwd())}: {one_line(words)}; "
-        f"why: {why}; undo: reopen the {kind} Ask on {bead}\n"
-    )
-    try:
-        os.makedirs(GM_STATE_DIR, exist_ok=True)
-        with open(GM_DECIDED, "a") as handle:
-            handle.write(line)
-    except OSError as failure:
-        sys.stderr.write(
-            f"factory: warning: recorded the GM's answer on {bead}, but the Decided list "
-            f"at {GM_DECIDED} could not be written: {failure}\n"
-        )
-
-
-def gm_grant_of_answers(comments):
-    """The standing grant words of a GM-marked answer among later comments, or None.
-
-    `factory asks` reads an answered Ask's showing from the answer comment that
-    follows its Ask: a GM-marked one opens with GM_ANSWER_PREFIX and names its
-    grant, and that grant is what the list shows; one naming none reads as spec
-    approval, the only grant there is today (fac-as77.31.7).
-    """
-    for comment in comments:
-        text = comment_text(comment)
-        if text.startswith(GM_ANSWER_PREFIX):
-            named = re.search(r'on the standing grant "([^"]+)"', text)
-            return named.group(1) if named else SPEC_APPROVAL_GRANT
-    return None
-
-
-def record_answer(bead, words, grant=None, mark=""):
+def record_answer(bead, words, mark=""):
     """Writes an answer into state: the dated comment, then the label swap.
 
     The answer goes on the Bead before the label moves, so an Ask labelled answered always
-    carries the words its status promises. A grant names a GM-marked answer, recorded
-    as the GM's on that standing grant rather than as the person's.
+    carries the words its status promises.
     """
-    bd_write(bead, "comments", "add", bead, answer_comment(words, grant, mark))
+    bd_write(bead, "comments", "add", bead, answer_comment(words, mark))
     bd_write(bead, "label", "remove", bead, LABEL)
     bd_write(bead, "label", "add", bead, ANSWERED)
 
@@ -1278,9 +1163,7 @@ def ask_and_its_answer(comments, kind):
 def parse_answer(text):
     """One answer comment as its date and words, or None when it is no answer.
 
-    `factory answer` writes every answer dated, the person's as "The Human's answer,
-    <date>: <words>" and a GM-marked one as "The GM's answer, <date>, on the standing
-    grant \"<grant>\": <words>", so one pattern reads both back (fac-as77.31.7).
+    `factory answer` writes every answer dated, as "The Human's answer, <date>: <words>".
     """
     found = read_answer(text)
     return (found.date, found.words) if found else None
