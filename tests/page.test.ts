@@ -305,11 +305,12 @@ void test("a question's comments and Spec are read once while no Bead changes, a
 	await more(3);
 	assert.deepEqual(reads(), before.map((count) => count + 1));
 	assert.equal(mac.run("factory", ["ask", "alpha-2", "decision", "--replace", "And now?"], { cwd: folder }).status, 0);
-	const replaced = reads();
-	assert.equal(askOn(await page.data(), "alpha", "alpha-2")?.question, "And now?", "the next answer shows it");
+	// Waited for, because a poll that has waited its two seconds for the re-read serves the last build.
+	await page.until("the replaced question", (data) => askOn(data, "alpha", "alpha-2")?.question === "And now?");
 	const data = await more(3);
 	assert.deepEqual([askOn(data, "alpha", "alpha-2")?.question, askOn(data, "alpha", "alpha-1")?.spec], ["And now?", "The Spec."]);
-	assert.deepEqual(reads(), replaced.map((count) => count + 1));
+	// Counted from before the first picture, because a build already running may read the change before the ask returns.
+	assert.deepEqual(reads(), before.map((count) => count + 2));
 });
 
 void test("a read of comments that failed is tried again in the next picture, though no Bead changed", async () => {

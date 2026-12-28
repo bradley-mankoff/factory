@@ -3,16 +3,16 @@
  * with the embeddings extra, in the Factory's own tools folder, leaving a tool the Run
  * would already find alone. The seam is installation: scripts/install.sh runs on a
  * temporary Mac with stand-ins at the system's edges, and the test reads back the tool
- * it leaves and the uv calls it made. Nothing here looks inside install.sh. The PATH is
- * scrubbed of any folder holding a real code-review-graph, so a Mac with none is really
- * one without it; the absolute tool folders the helper checks are this Mac's own, which
- * hold no tool.
+ * it leaves and the uv calls it made. Nothing here looks inside install.sh. The real
+ * code-review-graph is taken off the Mac's PATH, so a Mac with none is really one without
+ * it, as a Run's shell with launchd's bare PATH is; the absolute tool folders the helper checks are this Mac's own,
+ * which hold no tool.
  */
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, preparedMac } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, preparedMac, withoutCommand } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The Factory's own tools folder, where install puts the embeddings build. */
@@ -21,41 +21,17 @@ const toolsBin = (mac: Mac): string => join(mac.home, ".local", "share", "factor
 /** The embeddings build install leaves there. */
 const installedTool = (mac: Mac): string => join(toolsBin(mac), "code-review-graph");
 
-/** Every PATH folder holding a real <name> is dropped, except the temporary Mac's own
- * stub folders, which never hold one. */
-const dropDirsWith = (mac: Mac, name: string): void => {
-	const keep = new Set([join(dirname(mac.home), "bin"), join(mac.home, ".homebrew", "bin")]);
-	const entries = (mac.env.PATH ?? "").split(":").filter(Boolean);
-	mac.env.PATH = entries
-		.filter((dir) => {
-			if (keep.has(dir) || dir.startsWith(`${mac.home}/`)) {return true;}
-
-			try {
-				return !existsSync(join(dir, name));
-			} catch {
-				return true;
-			}
-		})
-		.join(":");
-};
-
-/** A Mac whose shell finds no real code-review-graph. A Run's shell with launchd's bare
- * PATH finds none either, so this is the Mac the Bead names. */
-const withoutRealTool = (mac: Mac): void => {
-	dropDirsWith(mac, "code-review-graph");
-};
-
-/** A Mac with no uv: the stand-in removed and every PATH folder holding a real one
- * dropped, so `command -v uv` fails the way it does on a Mac without one. */
+/** A Mac with no uv: the stand-in removed and the real one left out of its links, so
+ * `command -v uv` fails the way it does on a Mac without one. */
 const withoutUv = (mac: Mac): void => {
 	rmSync(join(dirname(mac.home), "bin", "uv"), { force: true });
-	dropDirsWith(mac, "uv");
+	withoutCommand(mac, "uv");
 };
 
 /** A Mac that held no code-review-graph until its install fetched one. */
 const toolInstalledMac = (): Mac =>
 	preparedMac("no-tool", (template) => {
-		withoutRealTool(template);
+		withoutCommand(template, "code-review-graph");
 		assert.equal(template.install().status, 0);
 	});
 
@@ -88,7 +64,7 @@ void test("a second install makes no new uv call, leaving the tool in place", ()
 
 void test("a Mac that already has ~/.local/bin/code-review-graph gets no uv call and no second copy", () => {
 	const mac = makeMac();
-	withoutRealTool(mac);
+	withoutCommand(mac, "code-review-graph");
 	const owned = join(mac.home, ".local", "bin", "code-review-graph");
 	mkdirSync(dirname(owned), { recursive: true });
 	writeFileSync(owned, "#!/bin/sh\nexit 0\n");
@@ -109,7 +85,7 @@ void test("a Mac that already has ~/.local/bin/code-review-graph gets no uv call
 
 void test("a Mac without uv still installs with exit 0, leaving a note and no tool", () => {
 	const mac = makeMac();
-	withoutRealTool(mac);
+	withoutCommand(mac, "code-review-graph");
 	withoutUv(mac);
 
 	try {
