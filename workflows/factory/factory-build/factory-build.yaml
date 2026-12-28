@@ -14,10 +14,11 @@ inputs:
     description: A narrower check for this Run's work and reviews. The full FACTORY_CHECK still runs before anything lands.
 nodes:
   # A Run shares the main checkout's git config, so it is noted here and put back after the work.
+  # A Bead that is not on its open Epic's branch ends the Run here, before any agent works.
   - id: bead
     bash: |
       "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
-      "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
+      "$HOME/.local/share/factory/bin/bead" --build "$ARGUMENTS"
 
   # The Factory's conventions for each kind of agent (prompts/), and the check the work agent's own
   # finish must pass. An adopting Run's work agent is told here that it is a second pass.

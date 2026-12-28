@@ -12,10 +12,11 @@ inputs:
     description: The check for this Run in place of the project's FACTORY_CHECK.
 nodes:
   # A Run shares the main checkout's git config, so it is noted here and put back after the work.
+  # A Bead that is not on its open Epic's branch ends the Run here, before any agent works.
   - id: bead
     bash: |
       "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
-      "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
+      "$HOME/.local/share/factory/bin/bead" --build "$ARGUMENTS"
 
   - id: prompts
     bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-task"'

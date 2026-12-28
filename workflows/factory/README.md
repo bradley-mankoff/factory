@@ -11,6 +11,8 @@ Pick the one that fits the Bead. Each file says at its steps why they are so. To
 | `factory-resolver` | An Epic that no longer fits onto newer work. `factory land` starts it. | not by hand |
 | `factory-register` | Registers a repo with Archon. Install starts it. | not by hand |
 
+**Where a Bead starts.** `factory-build` and `factory-task` land on the branch of the open Epic that holds the Bead. Started from any other branch, or for a Bead under no Epic, the Run ends at its first step, and its Notice says what to do.
+
 **What a build gives back.** The Notice says how it ended and gives the command that removes its worktree. Each round's refusal leaves its findings on the Bead, each with its class: an unmet criterion, an error a person can reach, or a test that does not test what it claims withholds approval, and the next round reworks what is inside the Bead; a wrong sentence is corrected in the same Run; a note goes to the Epic Owner. To go on from a withheld Run, start the same Workflow with `--adopt <run id>` and the same message and check.
 
 **A narrower check** for the work and the reviews: `--input check_command='<command>'`. The project's full check still runs before anything lands. A check sees the branch and commit it is judged against as `FACTORY_BASE_BRANCH` and `FACTORY_BASE_COMMIT`.

@@ -229,16 +229,12 @@ bd_command() {
 	done
 	return 1
 }
-# is_epic_branch <branch>: whether <branch> is the branch some open Epic in this project
-# names in its epic-branch label (fac-as77.1.2). main and develop are never Epic branches,
-# so they are answered here without asking bd, and a bd that cannot be read names no Epic
-# branch, so a project bd cannot read lands exactly as it did before Epic branches existed.
+# is_epic_branch <branch>: whether <branch> is an open Epic's, as factory_core/epics.py
+# answers it. A bd that cannot be read names no Epic branch here, so a project bd cannot
+# read lands exactly as it did before Epic branches existed.
 is_epic_branch() {
-	case $1 in
-	main | develop) return 1 ;;
-	esac
 	bd_exe=$(bd_command) || return 1
-	PATH="$PATH:$(dirname "$bd_exe")" "$here/factory" epic --open 2>/dev/null | cut -f2 | grep -qxF "$1"
+	PATH="$PATH:$(dirname "$bd_exe")" "$here/factory" epic --on "$1" >/dev/null 2>&1
 }
 # fail <output> <reason>: show the end of what the command printed, where the reason is,
 # then refuse, so a failure reads as one message instead of a bare exit. For the check
