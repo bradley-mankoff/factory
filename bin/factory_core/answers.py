@@ -64,7 +64,8 @@ import sys
 from factory_core import managers
 from factory_core.asks import (
     APPROVE, GM_GRANTS_BY_KIND, LANDING, REJECT, answer_comment, comment_text, gate_ask_id, gm_grants,
-    is_human_gate, latest_ask_in, on_the_standing_grant, one_at_a_time, open_question, read_answer, record_answer, record_gm_decision,
+    is_human_gate, latest_ask_in, on_the_standing_grant, one_at_a_time, open_question,
+    read_answer, record_answer, record_gm_decision,
 )
 from factory_core.epics import epic_of_bead
 from factory_core.place import BIN, adopt_person_path
@@ -73,7 +74,6 @@ from factory_core.reads import _deadline_seconds_from_env, archon_json, bd_json,
 from factory_core.runs import run_details
 
 USAGE = "usage: factory answer [--ask <ask id>] [--yes|--no] [--gm [--reason <why>]] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers | factory answer [--ask <ask id>] <run id> approve|reject <words>"
-
 
 # What an answer given with --ask is refused with when its question is not the one waiting.
 QUESTION_GONE = "factory: the question has changed or is no longer open, so nothing was recorded"

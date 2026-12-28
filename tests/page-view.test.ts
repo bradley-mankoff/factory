@@ -45,8 +45,8 @@ const [first, second] = [ask(), ask({ id: "q-9", bead: "alpha-9", question: "The
 const answerLine = (screen: Pick<Screen, "document">): string | undefined => screen.document.getElementById("answer-message")?.textContent;
 
 /** The main screen whose answers wait until the test replies, `reply` giving the oldest one its own and `lose` losing it on the way. */
-const openHeld = async (first: PageData) => {
-	let now = first;
+const openHeld = async (opening: PageData) => {
+	let now = opening;
 	const waiting: Array<{ resolve: (said: { status: number; message: string }) => void; reject: (why: Error) => void }> = [];
 	const screen = await openScreen("main", { "data.json": () => now, "answer": () => new Promise<{ status: number; message: string }>((resolve, reject) => { waiting.push({ resolve, reject }); }) });
 

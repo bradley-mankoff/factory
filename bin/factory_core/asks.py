@@ -389,7 +389,7 @@ def one_at_a_time(name):
         yield
 
 
-def _project_manager_pane(repo):
+def named_manager_pane(repo):
     """The pane a project names for its Project Manager, who asked whatever records no asker; None without one."""
     return file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
 
@@ -416,7 +416,7 @@ def _refuse_a_second_question(bead, kind):
         return
     asker = (
         waiting.get("asking_pane")
-        or _project_manager_pane(main_checkout(os.getcwd()))
+        or named_manager_pane(main_checkout(os.getcwd()))
         or "the project's Project Manager"
     )
     question = "\n".join(f"  {line}" for line in waiting["question"].split("\n"))
@@ -538,7 +538,7 @@ def project_asks(repo, open_only=False, limits=None):
     project = project_name(repo)
     # An Ask with no recorded asker is the project's Project Manager's, the way every Ask was
     # before asking panes were recorded, so the list names that pane for it (fac-as77.1.1).
-    manager_pane = _project_manager_pane(repo)
+    manager_pane = named_manager_pane(repo)
     beads = exported_beads(repo, limits=limits)
     if beads is None:
         # The one export is the whole read: report it once, and every open
@@ -652,7 +652,7 @@ def project_gates(repo, limits=None):
         return [], False
     project = project_name(repo)
     # The project's Project Manager, read once for the gates naming no pane of their own.
-    manager_pane = _project_manager_pane(repo)
+    manager_pane = named_manager_pane(repo)
     queue = archon_list(repo, "items", "workflow", "attention", "--json", limits=limits)
     if queue is None:
         print(f"factory: skipped {project} gates: archon could not read its attention queue", file=sys.stderr)

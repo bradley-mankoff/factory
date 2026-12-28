@@ -270,7 +270,10 @@ def set_priority(payload):
     whose Beads could not be read at all — bd refused, or its list was cut
     off at this server's limit — is refused as unreadable, never as having
     no root Bead: slowness alone must not answer a fact the read never
-    reached. Returns (status, message) as answer_ask does.
+    reached.
+
+    Returns (status, message): the status the page is answered with, and the
+    project's new priority in a sentence, or why it was not changed.
     """
     if not isinstance(payload, dict):
         return 400, "the change must name a project and its new priority"
@@ -353,8 +356,10 @@ def change_priority_floor(payload):
     PRIORITY_FLOOR line through the settings list, as `factory settings` does
     and changing no other line, so the page holds no second rule for writing
     the floor, as it holds none for reading it (fac-ook.14). A floor that is
-    neither a priority nor null is refused and changes nothing. Returns
-    (status, message) as answer_ask does.
+    neither a priority nor null is refused and changes nothing.
+
+    Returns (status, message): the status the page is answered with, and what
+    `factory floor` says the floor is now, or why it was not changed.
     """
     if not isinstance(payload, dict) or "floor" not in payload:
         return 400, "the floor change must name the new priority floor"

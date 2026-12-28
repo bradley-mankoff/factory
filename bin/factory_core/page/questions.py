@@ -7,18 +7,18 @@ import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from factory_core.asks import LABEL, beside_question, latest_ask_in, normalize_round
+from factory_core.asks import LABEL, latest_ask_in, named_manager_pane, normalize_round
 from factory_core.epics import epic_branch_of
 from factory_core.page.reading import (
     PARALLEL_LIMIT, beads_by_id, beads_folder, closed_beads_under, run_json, run_json_partial,
 )
-from factory_core.place import BIN, FACTORY_DEMOS, file_value
+from factory_core.place import BIN, FACTORY_DEMOS
 from factory_core.projects import is_root_bead, same_repo
 from factory_core.reads import text_or_none
 
 
 def shaped_asks(asks):
-    """Asks as `factory asks` gives them, in the page's own shape.
+    """Asks as `factory asks` or a Bead's own comment gives them, in the page's own shape.
 
     Each Ask rides along as factory asks gives it: its id, its Bead, its Run when it is a
     gate, its kind, its question word for word, its demo video link when it has
@@ -270,7 +270,7 @@ def bead_asks(repo, beads):
     here — and keep the Beads' order, so re-reading one project waits on the
     slowest of them, not their sum.
     """
-    manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    manager_pane = named_manager_pane(repo)
     candidates = [
         bead_id
         for bead in beads
@@ -319,18 +319,7 @@ def bead_asks(repo, beads):
             with _LAST_BEAD_ASK_LOCK:
                 _LAST_BEAD_ASK.pop((folder, bead_id), None)
             return None
-        entry = {
-            "id": text_or_none(fields.get("id")),
-            "bead": bead_id,
-            "run": None,
-            "kind": fields.get("kind") if isinstance(fields.get("kind"), str) else "",
-            "question": fields.get("question") if isinstance(fields.get("question"), str) else "",
-            "video": text_or_none(fields.get("video")),
-            "asking_pane": text_or_none(fields.get("asking_pane")) or manager_pane,
-            "asked": text_or_none(fields.get("asked")),
-        }
-        entry.update(beside_question(fields))
-        entry["video"], entry["video_gone"] = ask_video_address(entry)
+        [entry] = shaped_asks([{**fields, "bead": bead_id, "asking_pane": fields.get("asking_pane") or manager_pane}])
         with _LAST_BEAD_ASK_LOCK:
             # A fresh comments entry carries no judging context —
             # ask_context recomputes it from the project's Beads — so

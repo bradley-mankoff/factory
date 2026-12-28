@@ -7,6 +7,7 @@ import io
 import os
 from concurrent.futures import ThreadPoolExecutor
 from factory_core import managers
+from factory_core.asks import named_manager_pane
 from factory_core.managers import label_for
 from factory_core.page.manager_facts import latest_manager_turns, manager_fact, manager_usage_snapshot
 from factory_core.page.questions import (
@@ -18,7 +19,6 @@ from factory_core.page.reading import (
     project_beads_with_signature,
 )
 from factory_core.page.runs_facts import run_lines_by_project
-from factory_core.place import file_value
 from factory_core.projects import listed_repos, priority_floor, project_name, project_roadmap
 
 
@@ -309,8 +309,4 @@ def project_manager_pane(repo):
     The project's .archon/.env FACTORY_PM_AGENT when it names one, else the
     pane bin/pm-pane names for the project's folder, else pm-<project>.
     """
-    pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT")
-    if pane:
-        return pane
-    named = label_for(repo)
-    return named or f"pm-{project_name(repo)}"
+    return named_manager_pane(repo) or label_for(repo) or f"pm-{project_name(repo)}"
