@@ -71,20 +71,18 @@
  * Notice again: at worst the Project Manager reads one twice, which its instructions already
  * allow for, and never none (fac-618, fac-c94).
  *
- * The first session a pane has, after the Factory is installed, records the Notices already
- * in the file as `acted on`: the earlier reader delivered them and the status check finds any
- * that ran while the pane was closed, so taking their missing statuses for pending would
- * start a turn on every one of them again (fac-618).
+ * A pane's first session delivers what already waits in its file as any later one does: a
+ * Manager that has never run may have a build's ending or an answer from the person there
+ * (fac-as77.179.3).
  *
  * A report kept for a project below the Mac's priority floor lies in `<pane>.held` beside
  * the Notice file instead (bin/report-pm with bin/tell-pm --held, fac-as77.22.2). The
  * session holding the pane's lock moves each kept line into the Notice file on its reads,
- * which run only after `session_start` has taken the pane's Notices in the way above, so a
- * kept report is delivered and read rather than recorded as acted on at a first session
- * that never read it. Each kept file is claimed by renaming it before its lines are
- * appended, and the claim is removed only once they are in the file, so a report is
- * delivered once; a claim a crashed session left is moved by the next holder the same way,
- * and were a line ever appended twice it would still be one Notice, named by its hash.
+ * so a kept report reaches its next session as a Notice like any other waiting line. Each
+ * kept file is claimed by renaming it before its lines are appended, and the claim is
+ * removed only once they are in the file, so a report is delivered once; a claim a crashed
+ * session left is moved by the next holder the same way, and were a line ever appended twice
+ * it would still be one Notice, named by its hash.
  *
  * Only one session takes a pane's Notices at a time, the one holding `<pane>.lock`, which
  * holds its process id: two sessions have run under one pane name and both acted on every
@@ -97,7 +95,6 @@
  */
 import {
 	appendFileSync,
-	existsSync,
 	mkdirSync,
 	readFileSync,
 	readdirSync,
@@ -278,45 +275,27 @@ const readStatuses = (statusFile: string): Map<string, StatusRecord> => {
 	return statuses;
 };
 
-/** One record's line in the status file: an id, its status and when it was recorded. */
-const recordLine = (id: string, status: RecordedStatus): string =>
-	`${JSON.stringify({ id, status, at: Date.now() })}\n`;
-
 /** Appends one record to the status file, so a status is never rewritten over one a reader
  * may be halfway through. */
 const record = (statusFile: string, id: string, status: RecordedStatus): void => {
-	appendFileSync(statusFile, recordLine(id, status));
+	appendFileSync(statusFile, `${JSON.stringify({ id, status, at: Date.now() })}\n`);
 };
 
 /**
- * Records every Notice already in the file as `acted on` when the status file does not exist
- * yet, and makes the status file even when the Notice file has none. The first session after
- * the Factory is installed otherwise finds a pane's file holding months of Notices the earlier
- * reader delivered or the status check found, and an id with no record is pending, so every
- * one of them would start a turn again (fac-618). The file is written in one call with `wx`, so
- * a session that starts at the same moment as another makes no half-recorded file: whichever
- * writes first records every line it read, and the other finds the file already there.
+ * Makes the status file when it is not there yet, and sets its write time to now either way.
+ * Programs that open a Manager wait for a status file written after they opened it
+ * (`wait_until_ready` in bin/factory_core/managers.py), and a session with nothing to
+ * deliver writes no record that would show it. Appending nothing makes the file and leaves
+ * the records of an earlier session, or of one starting at the same moment, as they are.
  */
-const markExistingActedOn = (statusFile: string, noticeFile: string): void => {
-	if (existsSync(statusFile)) {return;}
-
-	let contents = "";
-
-	try {
-		contents = readFileSync(noticeFile, "utf8");
-	} catch {
-		// No Notice file yet: the empty status file still says the pane has been taken.
-	}
-
-	const records = wholeLines(contents)
-		.map((text) => recordLine(idOf(text), "acted on"))
-		.join("");
-
+const refreshStatusFile = (statusFile: string): void => {
 	try {
 		mkdirSync(dirname(statusFile), { recursive: true });
-		writeFileSync(statusFile, records, { flag: "wx" });
+		appendFileSync(statusFile, "");
+		const now = new Date();
+		utimesSync(statusFile, now, now);
 	} catch {
-		// Another session made it first, from the same lines; the next read goes on as before.
+		// No sign of this start, so whoever waits for it sees the first record written instead.
 	}
 };
 
@@ -381,10 +360,10 @@ const drainClaimedFiles = (file: string, base: string, handleLines: (lines: Arra
 /**
  * Moves the reports kept beside the Notice file in `<pane>.held` into the Notice file.
  * Called only from `deliver`, which only the session holding the pane's lock runs, and
- * only on the timer `session_start` starts after it has taken the pane's Notices, so a
- * kept line is never in the file when the first-session recording reads it. A report
- * whose lines reached the file is in; one whose append failed keeps its claim for the
- * next read rather than losing the report.
+ * only on the timer `session_start` starts, so a kept line reaches the Notice file during
+ * a session and is delivered like any other waiting line from there. A report whose lines
+ * reached the file is in; one whose append failed keeps its claim for the next read rather
+ * than losing the report.
  */
 const drainHeldReports = (noticeFile: string): void => {
 	const { dir, name } = parse(noticeFile);
@@ -730,19 +709,7 @@ export default function notices(pi: ExtensionAPI): void {
 		held = new Set();
 		runFailed = false;
 		agentEndSeen = false;
-		markExistingActedOn(statusFile, noticeFile);
-
-		// Every session refreshes the status file's write time at start, even when the
-		// file already exists and there is nothing pending to record. bin/report-pm waits
-		// for a status file written after it opened the Project Manager, so without this
-		// a file an earlier session left would either end the wait at once (before the
-		// fix) or never end it, because no record is written for an empty start.
-		try {
-			const now = new Date();
-			utimesSync(statusFile, now, now);
-		} catch {
-			// No marker, so a report waits for the next read's records instead.
-		}
+		refreshStatusFile(statusFile);
 
 		/**
 		 * How many Notices one batch delivers at most: a session that restarts into a backlog,

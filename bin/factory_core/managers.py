@@ -240,9 +240,9 @@ def refusal_inside_a_run(name):
 
 
 def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):
-    """Waits until a started Manager has taken its pane's Notices. It records those already in the
-    file as acted on, so a Notice left sooner would be lost; the status file beside the Notice
-    file, written after the start, is the sign."""
+    """Waits until a started Manager has taken its pane's Notices: its session makes the status
+    file beside the Notice file at its start, so that file, written after the Manager was
+    opened, is the sign."""
     status = os.path.join(NOTICES, f"{label}.status")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

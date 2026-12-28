@@ -170,11 +170,12 @@ const statusFileOf = (machine: Machine): string => {
 	return path.join(dir, `${name}.status`);
 };
 
-/** The last status the status file records for each id: the last record for an id wins. */
-const readStatuses = (statusFile: string): Map<string, string> => {
-	const statuses = new Map<string, string>();
+/** Every record in the status file, oldest first. A run's end shows here as Notices recorded
+ * `acted on` before later ones are recorded `delivered`. */
+const readStatusRecords = (statusFile: string): Array<{ id: string; status: string }> => {
+	const records: Array<{ id: string; status: string }> = [];
 
-	if (!fs.existsSync(statusFile)) {return statuses;}
+	if (!fs.existsSync(statusFile)) {return records;}
 
 	for (const line of fs.readFileSync(statusFile, "utf8").split("\n")) {
 		if (!line.trim()) {continue;}
@@ -185,11 +186,15 @@ const readStatuses = (statusFile: string): Map<string, string> => {
 
 		const { id, status } = parsed;
 
-		if (isString(id) && isString(status)) {statuses.set(id, status);}
+		if (isString(id) && isString(status)) {records.push({ id, status });}
 	}
 
-	return statuses;
+	return records;
 };
+
+/** The last status the status file records for each id: the last record for an id wins. */
+const readStatuses = (statusFile: string): Map<string, string> =>
+	new Map(readStatusRecords(statusFile).map(({ id, status }) => [id, status]));
 
 /** The test provider's record of one session's requests, in a folder of its own so a test
  * that runs two sessions can tell them apart. */
@@ -199,10 +204,10 @@ void test("a report kept for a project below the priority floor arrives at its n
 	// bin/report-pm keeps a report to a project below the Mac's priority floor whose
 	// Manager is not running instead of opening that Manager (fac-as77.22.2). The kept
 	// report must reach the next session as a Notice even when that session is the
-	// pane's first: a Notice already in the file then is recorded as acted on and
-	// never read, so the kept report is delivered only after the session has taken
-	// the pane's Notices. This test drives both public seams: report-pm with a
-	// stand-in herdr on PATH, then a real pi session with this extension.
+	// pane's first: the session moves it from the kept file into the Notice file on its
+	// reads and delivers it like any other waiting line. This test drives both public
+	// seams: report-pm with a stand-in herdr on PATH, then a real pi session with this
+	// extension.
 	const machine = makeMachine();
 	const project = path.join(machine.dir, "Projects", "calc");
 	fs.mkdirSync(project, { recursive: true });
@@ -242,7 +247,7 @@ exit 0
 	);
 	fs.chmodSync(stubHerdr, 0o755);
 	// A Notice already in the file when the pane is first taken: the first session
-	// records it as acted on, and the kept report must still be read after that.
+	// delivers it like any other waiting line, and the kept report too.
 	const old = "2026-11-18 09:00 Run 50ae54e5 (factory-build) for Bead fac-30 ended merged.";
 	writeNotice(machine, old);
 	const report = "The board export is broken in calc.";
@@ -278,9 +283,10 @@ exit 0
 
 	try {
 		await first.ready();
-		const [request] = await waitForRequests(firstLog, 1);
-		assert.ok(conversation(request).includes(report), `the next session is sent the kept report: ${conversation(request)}`);
-		assert.ok(!conversation(request).includes(old), "the Notice already in the file at the first take is not delivered");
+		const delivered = await waitForLines(firstLog, [old, report], 15_000);
+
+		assert.ok(delivered.includes(report), `the next session is sent the kept report: ${delivered}`);
+		assert.ok(delivered.includes(old), `the Notice already in the file at the first take is delivered too: ${delivered}`);
 		await first.idle();
 	} finally {
 		await first.stop();
@@ -682,30 +688,129 @@ void test("a GM Notice written while the person is talking to the GM waits for t
 	}
 });
 
-void test("Notices already in the file when the Factory first takes a pane are not delivered", async (t) => {
-	// An install finds a pane's file holding Notices from Runs handled long ago. The status
-	// file has just been made, so its absence is no sign that those are pending: the first
-	// session records them as acted on rather than working through them again (fac-618).
+void test("a Manager's first session is delivered the Notices already in its file, oldest first, and records them acted on", async (t) => {
+	// A Manager that has never run may already have lines waiting for it: a build's ending, or
+	// an answer from the person. With no status file beside them they are pending like any
+	// other waiting lines, so the first session delivers them in file order rather than
+	// recording them acted on unseen (fac-as77.179.3).
 	const machine = makeMachine();
-	const old = "2026-11-18 09:00 Run 50ae54e5 (factory-build) for Bead fac-12 ended merged.";
-	const alsoOld = "2026-11-18 10:00 Run 61bf65f6 (factory-build) for Bead fac-13 ended failed.";
-	writeNotice(machine, old);
-	writeNotice(machine, alsoOld);
+
+	const lines = [
+		"2026-11-18 09:00 Run 50ae54e5 (factory-build) for Bead fac-12 ended merged.",
+		"2026-11-18 10:00 Run 61bf65f6 (factory-build) for Bead fac-13 ended failed.",
+	];
+
+	for (const line of lines) {writeNotice(machine, line);}
+
+	assert.equal(fs.existsSync(statusFileOf(machine)), false, "no status file stands beside the lines before the first session");
 	const pi = startPi(machine, {}, t);
 
 	try {
 		await pi.ready();
+		await waitForLines(machine.log, lines, 15_000);
+		await pi.idle();
 		await sleep(QUIET_MS);
-		assert.equal(readRequests(machine.log).length, 0, "no Notice already in the file was delivered");
 
-		// A Notice written once the pane is taken arrives, so the session is reading the file
-		// and the quiet above is the recording rather than a reader that never ran.
-		const fresh = "2026-11-19 10:00 Run 72c07607 (factory-build) for Bead fac-14 ended merged.";
-		writeNotice(machine, fresh);
-		const [request] = await waitForRequests(machine.log, 1);
-		assert.ok(conversation(request).includes(fresh), `the Notice written after the start arrives: ${conversation(request)}`);
+		const requests = readRequests(machine.log);
+		const last = requests.at(-1);
+
+		assert.ok(last !== undefined, "the first session was sent the waiting lines");
+		assert.deepEqual(lines.map((line) => timesIn(last, line)), [1, 1], `each line reached the conversation once: ${conversation(last)}`);
+		const positions = lines.map((line) => conversation(last).indexOf(line));
+
+		assert.deepEqual(positions, positions.toSorted((a, b) => a - b), "the lines stand in the conversation in file order");
+		const statuses = readStatuses(statusFileOf(machine));
+
+		for (const line of lines) {assert.equal(statuses.get(idOf(line)), "acted on", `the line is recorded acted on once its run ends well: ${line}`);}
+	} finally {
+		await pi.stop();
+	}
+});
+
+/** Five Notices that wait in the file before a session starts. */
+const BACKLOG = [
+	"2026-11-19 10:00 Run 11111111 (factory-build) for Bead fac-20 ended merged.",
+	"2026-11-19 10:01 Run 22222222 (factory-build) for Bead fac-21 ended merged.",
+	"2026-11-19 10:02 Run 33333333 (factory-build) for Bead fac-22 ended merged.",
+	"2026-11-19 10:03 Run 44444444 (factory-build) for Bead fac-23 ended merged.",
+	"2026-11-19 10:04 Run 55555555 (factory-build) for Bead fac-24 ended merged.",
+];
+
+/** Leaves BACKLOG in the file, starts a session on it, and asserts that its first run gets the
+ * oldest three and later runs the rest, each Notice once and all of them acted on. */
+async function assertBacklogIsPaced(machine: Machine, log: string, t: Parameters<typeof startPi>[2]): Promise<void> {
+	for (const line of BACKLOG) {writeNotice(machine, line);}
+
+	// The reply is held, so the first batch's run never settles while later reads happen.
+	fs.writeFileSync(machine.replyHold, "");
+	const pi = startPi(machine, { log }, t);
+
+	try {
+		await pi.ready();
+		await waitForRequests(log, 1);
+		// Several reads pass while the first batch's run is still open.
 		await sleep(QUIET_MS);
-		assert.equal(readRequests(machine.log).length, 1, `only the new Notice was delivered: ${JSON.stringify(readRequests(machine.log))}`);
+		assert.equal(readRequests(log).length, 1, "no new turn starts while the first batch's run is still open");
+
+		// The rest of the batch waits in pi's follow-up queue behind that turn: pi has not
+		// pulled them into the conversation, so they stay pending with no record until
+		// their turns start, and lines past the batch likewise (fac-as77.139.6).
+		assert.deepEqual(
+			readStatusRecords(statusFileOf(machine)),
+			[{ id: idOf(BACKLOG[0]), status: "delivered" }],
+			"only the oldest Notice, which pi pulled into the running turn, has a record",
+		);
+
+		// Once the run settles the rest arrives in a later batch: paced, not dropped.
+		fs.rmSync(machine.replyHold);
+		await waitForRequests(log, 5);
+		await pi.idle();
+		await sleep(QUIET_MS);
+
+		const last = readRequests(log).at(-1);
+		assert.deepEqual(BACKLOG.map((line) => timesIn(last, line)), [1, 1, 1, 1, 1], "each Notice arrived once");
+		const statuses = readStatuses(statusFileOf(machine));
+		assert.deepEqual(BACKLOG.map((line) => statuses.get(idOf(line))), BACKLOG.map(() => "acted on"));
+
+		// Only the order of the records shows the size of the first batch: a batch of any size
+		// ends with every Notice acted on.
+		const records = readStatusRecords(statusFileOf(machine));
+		const firstRun = records.slice(0, records.findIndex(({ status }) => status === "acted on"));
+		assert.deepEqual(firstRun.map(({ id }) => id), BACKLOG.slice(0, 3).map(idOf), "the first run is delivered the oldest three, in order");
+	} finally {
+		fs.rmSync(machine.replyHold, { force: true });
+		await pi.stop();
+	}
+}
+
+void test("a Manager's first session is delivered at most three of five waiting Notices in its first run, and the rest in later runs", async (t) => {
+	// A new Manager must not wake to five turns at once (fac-as77.179.3).
+	const machine = makeMachine();
+	await assertBacklogIsPaced(machine, machine.log, t);
+});
+
+void test("a first session with no Notice file still makes the status file at its start", async (t) => {
+	// Programs that open a Manager wait for the status file beside its Notice file, written
+	// after the start, as the sign its session has taken the pane: the file is made at the
+	// session's start even when no Notice waits to be recorded in it (fac-as77.179.3).
+	const machine = makeMachine();
+	const statusFile = statusFileOf(machine);
+
+	assert.equal(fs.existsSync(machine.noticeFile), false, "no Notice file stands before the first session");
+	assert.equal(fs.existsSync(statusFile), false, "no status file stands before the first session");
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		const start = Date.now();
+		let made = fs.existsSync(statusFile);
+
+		while (!made && Date.now() - start <= 5000) {
+			await sleep(50);
+			made = fs.existsSync(statusFile);
+		}
+
+		assert.equal(made, true, "the first session made the status file at its start");
 	} finally {
 		await pi.stop();
 	}
@@ -716,8 +821,7 @@ void test("a Notice written while no session was open is delivered when the sess
 	// ending: the session pulls what is still pending on its way up rather than leaving the
 	// Run to the status check.
 	const machine = makeMachine();
-	// The pane's status file is made by the session that takes the pane; the Notice below
-	// belongs to the pane after that, so it is pending rather than one of the file's old ones.
+	// A session has run in this pane before and gone: the Notice below is left after it closed.
 	const first = startPi(machine, { log: logFile(machine, "first") }, t);
 	await first.ready();
 	await first.stop();
@@ -952,58 +1056,13 @@ void test("a Notice whose turn ends in a provider error is delivered again to th
 });
 
 void test("a session restart delivers only a small bounded batch, oldest first", async (t) => {
-	// A pane closed with five Notices pending must not wake to five turns at once: the session
-	// restarting into a backlog delivers a small batch, oldest first, and delivers nothing
-	// more until that batch's run settles, so the backlog paces itself one batch per turn
-	// instead of filling the queue in the first seconds (fac-1qi).
+	// A pane closed with five Notices pending must not wake to five turns at once: the backlog
+	// paces itself one batch per run instead of filling the queue in the first seconds (fac-1qi).
 	const machine = makeMachine();
 	const first = startPi(machine, { log: logFile(machine, "first") }, t);
 	await first.ready();
 	await first.stop();
-
-	const lines = [
-		"2026-11-19 10:00 Run 11111111 (factory-build) for Bead fac-20 ended merged.",
-		"2026-11-19 10:01 Run 22222222 (factory-build) for Bead fac-21 ended merged.",
-		"2026-11-19 10:02 Run 33333333 (factory-build) for Bead fac-22 ended merged.",
-		"2026-11-19 10:03 Run 44444444 (factory-build) for Bead fac-23 ended merged.",
-		"2026-11-19 10:04 Run 55555555 (factory-build) for Bead fac-24 ended merged.",
-	];
-
-	for (const line of lines) {writeNotice(machine, line);}
-
-	// The reply is held, so the first batch's run never settles while later reads happen.
-	fs.writeFileSync(machine.replyHold, "");
-	const nextLog = logFile(machine, "next");
-	const next = startPi(machine, { log: nextLog }, t);
-
-	try {
-		await next.ready();
-		await waitForRequests(nextLog, 1);
-		// Several reads pass while the first batch's run is still open.
-		await sleep(QUIET_MS);
-		assert.equal(readRequests(nextLog).length, 1, "no new turn starts while the first batch's run is still open");
-		const delivered = readRequests(nextLog).map(conversation).join("\n");
-		assert.ok(delivered.includes(lines[0]), "the oldest pending Notice is in the first batch");
-		const statuses = readStatuses(statusFileOf(machine));
-
-		assert.equal(statuses.get(idOf(lines[0])), "delivered", "the Notice pi pulled into the running turn is recorded delivered");
-
-		// The rest of the batch waits in pi's follow-up queue behind that turn: pi has not
-		// pulled them into the conversation, so they stay pending with no record until
-		// their turns start, and lines past the batch likewise (fac-as77.139.6).
-		for (const line of lines.slice(1))
-			{assert.equal(statuses.has(idOf(line)), false, `no record until pi pulls it into the conversation: ${line}`);}
-
-		// Once the run settles the rest arrives in a later batch: paced, not dropped.
-		fs.rmSync(machine.replyHold);
-		await waitForRequests(nextLog, 5);
-		const all = readRequests(nextLog).map(conversation).join("\n");
-
-		for (const line of lines) {assert.ok(all.includes(line), `the paced Notice still arrives: ${line}`);}
-	} finally {
-		fs.rmSync(machine.replyHold, { force: true });
-		await next.stop();
-	}
+	await assertBacklogIsPaced(machine, logFile(machine, "next"), t);
 });
 
 void test("a delivered Notice stranded past its retry window is not delivered again", async (t) => {

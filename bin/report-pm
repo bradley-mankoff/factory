@@ -5,10 +5,10 @@
 
 The line reaches it as a Notice, and --now means what it does in bin/tell-pm. When no Project Manager
 runs there, one is opened in a new herdr space that takes no focus, and the line is left only once
-its session has taken its pane's Notices, because an earlier one would be recorded as already acted
-on. Three cases start nothing: a project below this Mac's priority floor, one that is paused or
-retired, and any project when the caller is inside a Run, which opens nothing in the person's own
-herdr. The line is then kept beside the Notice file and delivered when that Manager next starts.
+its session has taken its pane's Notices. Three cases start nothing: a project below this Mac's
+priority floor, one that is paused or retired, and any project when the caller is inside a Run,
+which opens nothing in the person's own herdr. The line is then kept beside the Notice file and
+delivered when that Manager next starts.
 
 A line one Manager sends another also goes into the news, for the person's catch-up. When the line
 cannot be left the command says why and exits nonzero. --woken marks the Factory's own waking

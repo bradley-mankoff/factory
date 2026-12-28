@@ -1803,10 +1803,9 @@ void test("an answer whose project names no pane still goes to the project's Pro
 });
 
 void test("factory answer for a Project Manager that is not running starts it in a new herdr space and leaves the Notice only once it is ready", () => {
-	// No Manager runs in pm-calc: the answer would wait unread in its Notice file, marked
-	// acted on by the first session that ever takes the pane, so factory answer opens the
-	// Project Manager the way bin/report-pm does and tells it which Manager it started
-	// (fac-mre8.35).
+	// No Manager runs in pm-calc: the answer would wait unread in its Notice file, so factory
+	// answer opens the Project Manager the way bin/report-pm does and tells it which Manager
+	// it started (fac-mre8.35).
 	const mac = makeMac();
 
 	try {
