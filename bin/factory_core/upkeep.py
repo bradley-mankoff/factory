@@ -15,7 +15,7 @@ until no Run is paused, and holds no start back while it waits for the person.
     factory upkeep update|apply            add one and return; the turn runs by itself
     factory upkeep cancel                  drop what still waits; a job that has begun finishes
     factory pause ["<why>"]                start no new Run and wake no project
-    factory resume                         let them go again
+    factory resume                         let them go again, and set the next projects going
 
 `update` brings the newest release, and `apply` runs the installed release's own installer again,
 which is what a changed setting needs. A refresh of the Runs' extensions waits for nothing, so it
@@ -36,7 +36,7 @@ import time
 
 from factory_core import news, runs as runs_module
 from factory_core.place import BIN, FACTORY_ROOT
-from factory_core.waking import PAUSED, paused
+from factory_core.waking import PAUSED, hand_on, paused
 
 STATE = os.path.join(FACTORY_ROOT, "upkeep.json")
 LOCK = os.path.join(FACTORY_ROOT, "upkeep.lock")
@@ -234,4 +234,5 @@ def resume(argv):
     except OSError:
         print("the Factory was not paused")
         return
-    print("resumed: waiting Runs start again, one at a time")
+    hand_on()
+    print("resumed: waiting Runs start again, one at a time, and free places go to the next projects")
