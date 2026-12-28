@@ -306,6 +306,7 @@ void test("a brought-back Owner that does not open its conversation is reported 
 
 	assert.equal(failed.status, 1);
 	assert.match(failed.stderr, /eo-app-app-1 was started in pane new-pane, but its session did not take its Notices within 1 seconds; look at that pane/);
+	assert.doesNotMatch(failed.stderr, /could not be brought back/, "a Manager that was started is not said to have not been brought back");
 });
 
 void test("a Manager that never opens its conversation is reported with the pane to look at", () => {

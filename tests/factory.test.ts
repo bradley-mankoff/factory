@@ -2151,7 +2151,9 @@ void test("factory answer whose Manager takes longer to start than the command w
 		);
 		assert.match(mac.heldNotice("pm-calc"), keptAnswer);
 		assert.equal(mac.notice("pm-calc"), "", "nothing is in the file a first session records as acted on");
-		assert.match(result.stderr, /no Manager runs yet/);
+		assert.match(result.stderr, /pm-calc was started in pane \S+, but its session did not take its Notices/);
+		assert.match(result.stderr, /look at that pane/);
+		assert.doesNotMatch(result.stderr, /no Manager runs yet/, "a Manager that was started is not said to not run");
 		assert.match(result.stderr, /the answer waits for pm-calc/);
 		assert.equal(result.stdout, "factory: recorded the Human's answer on fac-1.\n");
 	} finally {

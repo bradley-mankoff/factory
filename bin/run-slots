@@ -577,13 +577,13 @@ def accepted_run_id(acceptance_verb, archon_output):
     return ""
 
 
-def tell_pane(pane, line):
+def tell_pane(pane, line, *options):
     """Leave a line in a Manager pane's Notices through bin/tell-pm, when it is there."""
     tell_pm = Path(__file__).resolve().with_name("tell-pm")
     if pane and tell_pm.is_file():
         try:
             subprocess.run(
-                [str(tell_pm), "--known", pane, line],
+                [str(tell_pm), "--known", *options, pane, line],
                 capture_output=True, text=True, timeout=30,
             )
         except (OSError, subprocess.TimeoutExpired):
@@ -892,7 +892,8 @@ def note_accepted_start(queue_folder, entry_path, log_path, description, pane, r
             f"run-slots: the {description} you queued is now Run {run_id}, "
             "holding a Run slot."
         )
-        tell_pane(pane, line)
+        # Nobody has to act on a queued Run having started, so its line opens nobody.
+        tell_pane(pane, line, "--no-open")
     log_path.unlink(missing_ok=True)
 
 

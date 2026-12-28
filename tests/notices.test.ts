@@ -265,7 +265,7 @@ exit 0
 	});
 
 	assert.equal(kept.status, 0, kept.stderr);
-	assert.match(kept.stdout, /waits until that Manager next starts/);
+	assert.match(kept.stdout, /the line was kept for pm-calc, but nobody reads it yet:/);
 	const herdrCalls = fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : [];
 	assert.deepEqual(herdrCalls, [], "report-pm opens no herdr space and starts no Manager");
 	assert.deepEqual(

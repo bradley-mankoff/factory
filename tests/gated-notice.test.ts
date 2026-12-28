@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { herdrStandIn, recordManagers, stopManager } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -90,7 +91,7 @@ const makeMac = (profile: string): Mac => {
 };
 
 /** That Mac's `ask-human` node, run as Archon runs it. */
-const runGate = (mac: Mac): Run => {
+const runGate = (mac: Mac, extraEnv: Record<string, string> = {}): Run => {
 	const env = {
 		...process.env,
 		HOME: mac.home,
@@ -98,6 +99,7 @@ const runGate = (mac: Mac): Run => {
 		WORKFLOW_ID: "run-123",
 		ARGUMENTS: "pm-calc · fac-1",
 		FACTORY_DEMOS: mac.demos,
+		...extraEnv,
 	};
 
 	// A DEMOS_URL the test's own shell inherited must not reach the node.
@@ -147,6 +149,32 @@ void test("a Profile that names no DEMOS_URL leaves the Notice naming the video'
 		assert.doesNotMatch(notice, /https?:\/\/\S*\/demos\/run-123\.mp4/, "no link to the video is named");
 	} finally {
 		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
+void test("the Notice that a demo waits opens the closed Project Manager it goes to, from inside a Run", async () => {
+	// ask-human runs inside a Run, where an agent opens nothing in the person's herdr; the
+	// step is a fixed program, so its Notice opens the stopped Project Manager on the
+	// stand-in herdr (fac-as77.179.5).
+	const mac = makeMac("# This Mac names no DEMOS_URL.\n");
+	writeFileSync(join(mac.demos, "run-123.mp4"), "the video");
+	const standBin = join(mac.home, "stand-bin");
+	const standIns = join(mac.home, "stand-ins");
+	mkdirSync(standBin, { recursive: true });
+	mkdirSync(standIns, { recursive: true });
+	writeFileSync(join(standBin, "herdr"), herdrStandIn, { mode: 0o755 });
+	const [standing] = recordManagers(mac.home, [{ label: "pm-calc", role: "pm", folder: mac.dir, pane: "p1", state: "idle" }]);
+	await stopManager(standing);
+
+	try {
+		const run = runGate(mac, { PATH: `${standBin}:${process.env.PATH ?? ""}`, STAND_INS: standIns });
+		assert.equal(run.status, 0, run.stderr);
+		assert.match(run.notice(), /waits for the Human's taste-and-fit check/);
+		const log = readFileSync(join(standIns, "herdr.log"), "utf8");
+		assert.match(log, /^workspace create/m);
+		assert.match(log, /^pane run new-pane/m);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 

@@ -152,6 +152,49 @@ void test("a Manager stuck on a prompt nobody was shown is started again and tol
 	}
 });
 
+void test("a closed starter is opened for a Run that ended unheard and for one that stands still", async () => {
+	// The Epic is closed, so the watchdog has no dead-Manager repair to make in the pane
+	// itself; its two Run lines go through tell-pm, which opens the stopped Epic Manager
+	// once for both (fac-as77.179.5 review).
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] });
+	const session = join(mac.home, "conversation.jsonl");
+	writeFileSync(session, "{}\n");
+	const stands = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session });
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.2", codebase_name: "p/app", completed_at: hoursAgo(1) },
+		{ id: "55555555-eeee", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.5", codebase_name: "p/app", last_activity_at: hoursAgo(1.5), active_nodes: ["rounds", "rounds.work"] },
+	]);
+	await died(stands);
+
+	mac.run("watchdog");
+
+	const told = noticesOf(mac, "em-app-app-1");
+	assert.match(told, /Run 22222222-bbbb \(factory-build\).*ended failed and its own Notice never came/);
+	assert.match(told, /Run 55555555-eeee .* has not moved for 90 minutes/);
+	assert.equal(typed(mac).length, 1, "the closed starter was opened once for both lines");
+});
+
+void test("a dead Manager brought back in its own pane is not opened again for a Run line in the same look", async () => {
+	// The Epic is open and has an open piece, so the watchdog brings its dead Epic Manager back
+	// in p7 itself; the Run line that follows in the same look must find that start noted and
+	// open nobody: one start typed, and herdr is never asked to focus anything (fac-as77.179.5).
+	const mac = factoryHome();
+	const { folder, stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.1", codebase_name: "p/app", completed_at: hoursAgo(1) },
+	]);
+	await died(stands);
+
+	mac.run("watchdog");
+
+	assert.equal(typed(mac).length, 1, "one start was typed");
+	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run p7 cd ${folder} && FACTORY_EM_EPIC=app-1`));
+	assert.match(noticesOf(mac, "em-app-app-1"), /Run 22222222-bbbb \(factory-build\).*ended failed and its own Notice never came/);
+	assert.doesNotMatch(mac.log("herdr"), /workspace create|pane split|tab create|focus/, "no second pane was made and no focus was taken");
+});
+
 void test("a Run that ended with no Notice is told of once, and one its Manager heard of is not", () => {
 	const mac = factoryHome();
 	mac.project("app");

@@ -555,7 +555,7 @@ void test("the page's key is kept where its owner alone can read and write it, a
 	assert.ok(third.length >= 32, "an empty file is no key");
 });
 
-void test("the server says nothing about an answer when all went well, and what went wrong when no Manager runs to act on it", async () => {
+void test("the server says nothing about an answer when all went well, and names the pane a started but slow Manager waits in", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
 	ask(mac, folder, "alpha-1", "decision", "Which one?", "em-alpha-alpha-1");
@@ -565,7 +565,8 @@ void test("the server says nothing about an answer when all went well, and what 
 	assert.deepEqual(await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "The second." }), { status: 200, message: "" });
 	const kept = await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-2"), answer: "Tonight." });
 	assert.equal(kept.status, 200);
-	assert.match(kept.message, /^factory: no Manager runs yet to act on it .*the answer waits for pm-alpha/);
+	assert.match(kept.message, /^factory: the answer waits for pm-alpha.*was started in pane .*look at that pane/, "a Manager that was started is named in its pane, never said to not run");
+	assert.doesNotMatch(kept.message, /no Manager runs yet|did not start|Start it by hand/);
 	assert.ok(bead(mac, "alpha", "alpha-2").labels?.includes("answered"));
 });
 

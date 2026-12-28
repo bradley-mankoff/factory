@@ -214,6 +214,8 @@ def main(argv):
             stopped = max(past, key=lambda each: each.started_at)
             try:
                 said = managers.bring_back(replace(stopped, folder=folder, branch=branch), asked_as="em", timeout=START_TIMEOUT)
+            except managers.ManagerStartedNotReady as failure:
+                stop(failure)
             except managers.ManagerNotStarted as failure:
                 stop(f"{labels['eo']} could not be brought back: {failure}")
             print(said, file=sys.stderr)

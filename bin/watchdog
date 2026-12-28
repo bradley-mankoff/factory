@@ -36,7 +36,6 @@ The Profile's WATCHDOG line: `on`, `record` (writes what it would do, and does n
 import datetime
 import json
 import os
-import shlex
 import signal
 import subprocess
 import sys
@@ -45,7 +44,7 @@ import time
 from factory_core import managers, runs, settings
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import below_priority_floor, listed_repos, priority_floor, project_name, project_roadmap
-from factory_core.reads import bd_json, find_herdr
+from factory_core.reads import bd_json
 
 FOLDER = os.path.join(FACTORY_ROOT, "watchdog")
 FAULTS = os.path.join(FOLDER, "faults.jsonl")
@@ -159,11 +158,14 @@ class Look:
 
 
 def bring_back(manager):
-    typed = subprocess.run(
-        [find_herdr() or "herdr", "pane", "run", manager.pane, f"cd {shlex.quote(manager.folder)} && {managers.command_to_bring_back(manager)}"],
-        capture_output=True, text=True,
-    )
-    return "" if typed.returncode == 0 else (typed.stderr or typed.stdout).strip() or "herdr refused"
+    """Starts a dead Manager in its own pane, under the same lock and start note as every other
+    start (factory_core.managers.restart_in_own_pane), so a line left right after this repair
+    finds the start under way instead of opening the Manager again."""
+    try:
+        managers.restart_in_own_pane(manager)
+    except managers.ManagerNotStarted as failure:
+        return str(failure)
+    return ""
 
 
 def end(manager):
@@ -204,14 +206,19 @@ def end_and_bring_back(manager):
     return trouble or bring_back(manager)
 
 
-def tell(pane, line):
-    told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", pane, line], capture_output=True, text=True)
+def tell(pane, line, *options):
+    """Leaves a line through bin/tell-pm, which opens a closed Manager itself unless told not to.
+
+    Only close_the_prompt passes --no-open: it restarted the Manager in its own pane itself,
+    so the line waits in its Notice file for that session, and opening it would type a second
+    start. The Run lines pass nothing, so a closed starter is opened for them."""
+    told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", *options, pane, line], capture_output=True, text=True)
     return "" if told.returncode == 0 else (told.stderr or told.stdout).strip()
 
 
 def close_the_prompt(manager):
     trouble = end_and_bring_back(manager)
-    return trouble or tell(manager.label, "A prompt stood open in your pane that nobody was shown, so it was closed and you were started again on this conversation. Carry on from your last instructions.")
+    return trouble or tell(manager.label, "A prompt stood open in your pane that nobody was shown, so it was closed and you were started again on this conversation. Carry on from your last instructions.", "--no-open")
 
 
 def look_at_managers(look):

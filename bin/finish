@@ -41,10 +41,13 @@
 #   removes that worktree itself once this node has run, and a second removal would collide with it.
 #
 # The Notice goes to the pane the Run started from, with three exceptions. After a rejected demo it
-# goes to the Epic's Owner when that one runs, because the rework is his to decide. A final review
+# goes to the Epic's Owner when that Owner runs, whatever the Epic's status, or when he has run and
+# stopped on an Epic that is not closed (bin/tell-pm opens a stopped one), because the rework is his
+# to decide; where no Owner qualifies it stays with the pane the Run started from. A final review
 # that landed closed its Owner's tab, so it goes to the Project Manager. A resolver was started by a
 # landing: one that landed goes to the Project Manager too, and one that did not goes to the Epic's
-# Owner, who lands the Epic, or to the Project Manager where none runs.
+# Owner on the same terms, who lands the Epic, or to the Project Manager where no Owner qualifies:
+# a stopped Owner on a closed Epic, or an Owner this Mac has no record of.
 #
 # This node runs again on each pass of a resumed Run, and each pass sends one Notice. On a resumed
 # pass a note older than the resume is an earlier pass's, and is left out; what describes the whole
@@ -397,9 +400,19 @@ fi
 
 printf '%s\n' "$notice"
 # Where the Notice goes, as the header says. What cannot be worked out leaves it with the starter.
-running_owner() {
+# The Owner takes it when he runs, or when he has run and stopped on an Epic still open: tell-pm
+# opens a stopped Owner it is allowed to open, and finish's --allow-in-run below allows it. A
+# closed Epic, or an Owner this Mac has no record of, keeps the routing it always had.
+epic_owner() {
 	resolved=$("$here/epic-owner-pane" "$bead" 2>/dev/null) || return 0
-	[ "$(printf '%s\n' "$resolved" | sed -n 's/^state=//p')" != running ] || printf '%s\n' "$resolved" | sed -n 's/^pane=//p'
+	owner_state=$(printf '%s\n' "$resolved" | sed -n 's/^state=//p')
+	epic_status=$(printf '%s\n' "$resolved" | sed -n 's/^status=//p')
+	case $owner_state in
+	running) ;;
+	stopped) [ "$epic_status" != closed ] || return 0 ;;
+	*) return 0 ;;
+	esac
+	printf '%s\n' "$resolved" | sed -n 's/^pane=//p'
 }
 project_manager() {
 	main_dir=$("$here/epic-owner-pane" --main-checkout) || main_dir=$PWD
@@ -408,13 +421,15 @@ project_manager() {
 notice_pane=$pane
 if [ "$workflow" = factory-resolver ]; then
 	owner=
-	[ -n "$landed" ] || owner=$(running_owner)
+	[ -n "$landed" ] || owner=$(epic_owner)
 	notice_pane=${owner:-$(project_manager)}
 elif [ -n "$rejected_ending" ]; then
-	owner=$(running_owner)
+	owner=$(epic_owner)
 	notice_pane=${owner:-$pane}
 elif [ "$workflow" = factory-epic-review ] && [ -n "$landed" ] && [ "$("$here/pm-pane" --kind "$pane")" = eo ]; then
 	notice_pane=$(project_manager)
 fi
 # --known: a program named this pane, so tell-pm does not check it for a typing mistake.
-"$here/tell-pm" --known "$notice_pane" "$notice"
+# --allow-in-run: finish is a fixed program and not an agent, so it may open the closed Manager
+# its Notice goes to from inside a Run, where an agent may open nothing (fac-as77.179.5).
+"$here/tell-pm" --known --allow-in-run "$notice_pane" "$notice"

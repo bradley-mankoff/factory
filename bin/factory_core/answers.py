@@ -117,10 +117,7 @@ def _manager_for(bead, label, repo):
     main = main_checkout(repo)
     label = managers.label_for(main)
     running = managers.find(label)
-    return running or managers.Manager(
-        label=label, role="pm", project=project_name(main), folder=main, epic="", branch="", pane="", pid=0, state="gone",
-        state_at="", started_at="", session_id="", session_file="", running=False, ended=True,
-    )
+    return running or managers.never_run(label, "pm", main)
 
 
 def _leave_notice(label, notice, done, held=False):
@@ -157,6 +154,10 @@ def _tell(bead, notice, done, label, repo):
             waits = f"the answer waits for {manager.label}, whose next session takes it up."
             if isinstance(failure, managers.ManagerStartRefused):
                 sys.exit(f"{failure}\nfactory: {waits}")
+            if isinstance(failure, managers.ManagerStartedNotReady):
+                # It was started, so say in which pane, never that no Manager runs yet.
+                print(f"factory: {waits} {failure}", file=sys.stderr)
+                return
             print(f"factory: no Manager runs yet to act on it ({failure}); {waits}", file=sys.stderr)
             return
     _leave_notice(manager.label, notice, done)

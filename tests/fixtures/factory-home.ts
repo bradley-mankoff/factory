@@ -152,7 +152,8 @@ export const stopManager = async (manager: ChildProcess): Promise<void> => {
 	await gone;
 };
 
-const herdr = `#!/bin/sh
+/** The stand-in herdr every pretend Mac uses: it logs each call, refuses while `herdr-broken` stands, and runs a pane's typed command where `panes-run` stands. */
+export const herdrStandIn = `#!/bin/sh
 echo "$*" >> "$STAND_INS/herdr.log"
 [ ! -e "$STAND_INS/herdr-broken" ] || { echo "no server is running" >&2; exit 1; }
 opened() {
@@ -186,7 +187,7 @@ export const factoryHome = (): Home => {
 
 	putStandInBd(bin);
 	putProgram(join(bin, "archon"), readFileSync(join(import.meta.dirname, "stand-in-archon.py"), "utf8"));
-	putProgram(join(bin, "herdr"), herdr);
+	putProgram(join(bin, "herdr"), herdrStandIn);
 
 	writeFileSync(join(config, "projects"), "");
 	writeFileSync(join(config, "profile"), "");

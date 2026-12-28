@@ -22,7 +22,7 @@ import re
 import shutil
 import sys
 
-from factory_core.reads import git_at, is_ancestor, run_command, run_or_stop
+from factory_core.reads import _deadline_seconds_from_env, git_at, is_ancestor, run_command, run_or_stop
 from factory_core import settings
 from factory_core.place import (
     DEVELOP_USAGE, FACTORY_ROOT, NEW_USAGE, PUBLISH_USAGE, SETUP_COMMAND,
@@ -30,7 +30,7 @@ from factory_core.place import (
 )
 from factory_core.projects import main_checkout, project_name
 from factory_core.managers import (
-    FIRST_SESSION_TIMEOUT, ManagerNotStarted, label_for, open_in_new_space, refusal_inside_a_run,
+    FIRST_SESSION_TIMEOUT, ManagerNotStarted, ManagerStartedNotReady, label_for, open_in_new_space, refusal_inside_a_run,
 )
 from factory_core.landing import protected_for
 
@@ -119,7 +119,11 @@ def open_manager(folder, name):
     try:
         if not label:
             raise ManagerNotStarted("bin/pm-pane named no pane for it")
-        open_in_new_space(folder, label, start, "factory new", FIRST_SESSION_TIMEOUT)
+        open_in_new_space(folder, label, start, "factory new", _deadline_seconds_from_env("FACTORY_NEW_START_SECONDS", FIRST_SESSION_TIMEOUT))
+    except ManagerStartedNotReady as failure:
+        # The Manager was started in its pane and has not come up yet, so starting it by
+        # hand would start a second one there: say where it stands and to look there.
+        sys.exit(f"factory: the project is made, and its Project Manager was started but is not ready ({failure}).")
     except ManagerNotStarted as failure:
         sys.exit(f"factory: the project is made, but its Project Manager did not open: {failure}\nStart it by hand: cd {folder} && {start}")
 

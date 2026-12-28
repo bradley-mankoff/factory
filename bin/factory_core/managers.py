@@ -15,6 +15,7 @@ to here. So no program types into a Manager's pane, and nothing the person is wr
     factory managers [--json]              who runs, in which state, on which model
     factory restart <label>|--all [<why>]  ask Managers to restart themselves once they are quiet
 """
+import datetime
 import fcntl
 import json
 import os
@@ -23,12 +24,13 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 
 from factory_core import record
 from factory_core.epics import bead_record
 from factory_core.place import BIN, FACTORY_ROOT
-from factory_core.projects import main_checkout, project_name
+from factory_core.projects import below_priority_floor, main_checkout, priority_floor, project_name, project_roadmap
 from factory_core.reads import find_herdr, run_bounded, run_command
 
 NOTICES = os.path.join(FACTORY_ROOT, "notices")
@@ -51,6 +53,13 @@ class ManagerNotStarted(Exception):
 class ManagerStartRefused(ManagerNotStarted):
     """bin/herdr-default-guard refused to open a space in the person's own herdr from inside a
     Run. Its message is the guard's one sentence, which a caller exits with."""
+
+
+class ManagerStartedNotReady(ManagerNotStarted):
+    """herdr typed a Manager's start command into its pane, but the session did not take its
+    Notices within the wait. Its message names the pane the Manager was started in, so a
+    caller says to look there, never that the Manager did not start or is to be started by
+    hand: a second start there would start another."""
 
 
 @dataclass
@@ -86,6 +95,14 @@ def project_of_folder(folder):
     # An Epic's worktree that is gone still names its project: epics/<project>/<epic id>.
     parts = folder.split(os.sep)
     return parts[parts.index("epics") + 1] if "epics" in parts and len(parts) > parts.index("epics") + 1 else os.path.basename(folder)
+
+
+def never_run(label, role, folder, epic=""):
+    """A Manager this Mac has no record of, as far as it is known: no pane, process or conversation."""
+    return Manager(
+        label=label, role=role, project=project_of_folder(folder), folder=folder, epic=epic, branch="", pane="", pid=0,
+        state="gone", state_at="", started_at="", session_id="", session_file="", running=False, ended=True,
+    )
 
 
 def every():
@@ -243,6 +260,39 @@ def refusal_inside_a_run(name):
     return None if error is None else error
 
 
+def why_it_waits(manager, never_ran=False, allow_in_run=False):
+    """Why this Manager is not to be opened for a Notice, as words that follow its label, or "".
+
+    The one rule bin/tell-pm and bin/report-pm ask, so a Manager one of them would open is
+    opened by the other: the GM, whose start belongs to other work; an Epic Manager that never
+    ran, which its Epic Owner starts with em; a Manager whose folder is gone; a sender inside
+    a Run, where agents open nothing in the person's herdr, unless `allow_in_run` says the
+    sender is a fixed program at a Run's end (bin/finish, the demo-waits step), which may open
+    one; and a Manager of a project that is paused, retired, or below this Mac's priority
+    floor, judged by below_priority_floor so a project with an open P0 Epic is opened. A
+    Project Manager that never ran is not refused here: `bring_back` opens it like any other,
+    on a new conversation. `never_ran` says the Manager has no record on this Mac."""
+    if manager.role == "gm":
+        return "is the GM, whose start belongs to other work"
+    if never_ran and manager.role == "em":
+        starts = f" with em {manager.epic}" if manager.epic else ""
+        return f"has never run, and its Epic Owner starts it{starts}"
+    if never_ran and manager.role == "eo":
+        return "has never run"
+    if manager.folder and not os.path.isdir(manager.folder):
+        return f"has a folder that is gone ({manager.folder})"
+    if not allow_in_run and refusal_inside_a_run("tell-pm"):
+        return "is not opened from inside a Run, because agents in a Run open nothing in the person's herdr"
+    if manager.folder:
+        entry = project_roadmap(main_checkout(manager.folder))
+        if entry.get("state") in ("paused", "retired"):
+            return f"is in a project that is {entry['state']}"
+        floor = priority_floor()
+        if below_priority_floor(entry, floor):
+            return f"is in a project that is below the priority floor P{floor}"
+    return ""
+
+
 def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):
     """Waits until a started Manager has taken its pane's Notices: its session makes the status
     file beside the Notice file at its start, so that file, written after the Manager was
@@ -259,15 +309,20 @@ def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):
     raise ManagerNotStarted(f"its session did not take its Notices within {timeout:g} seconds")
 
 
-def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT, tab_label=""):
-    """Opens a Manager in a new herdr space that takes no focus, and returns once it is ready.
+def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT, tab_label="", wait=True, allow_in_run=False):
+    """Opens a Manager in a new herdr space that takes no focus, and returns its pane.
 
-    A tab_label names the new space's tab, which herdr otherwise numbers instead of naming;
-    naming it is best effort, because what its tab is called must never stop this Manager
-    starting under it."""
-    refusal = refusal_inside_a_run(asked_as)
-    if refusal:
-        raise ManagerStartRefused(refusal)
+    With `wait` it returns once the Manager is ready, and raises ManagerStartedNotReady,
+    naming the pane, when it is not ready within `timeout`; without it, it returns as soon as
+    the start command is typed, for a caller whose line is already safe in the Notice file.
+    `allow_in_run` says the caller is a fixed program at a Run's end, not an agent in a Run,
+    so bin/herdr-default-guard does not refuse it. A tab_label names the new space's tab,
+    which herdr otherwise numbers instead of naming; naming it is best effort, because what
+    its tab is called must never stop this Manager starting under it."""
+    if not allow_in_run:
+        refusal = refusal_inside_a_run(asked_as)
+        if refusal:
+            raise ManagerStartRefused(refusal)
     opened_at = time.time()
     created = _run_herdr("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus")
     try:
@@ -281,16 +336,30 @@ def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=
             _run_herdr("tab", "rename", tab, tab_label)
         except ManagerNotStarted:
             pass
-    _start_in(pane, label, command, opened_at, timeout)
+    return _start_in(pane, label, command, opened_at, timeout, wait)
 
 
-def _start_in(pane, label, command, opened_at, timeout):
-    """Types a Manager's start command into the pane made for it, and waits until it is ready."""
-    _run_herdr("pane", "run", pane, command)
+def _start_in(pane, label, command, opened_at, timeout, wait=True):
+    """Types a Manager's start command into the pane made for it, and returns the pane.
+
+    With `wait` it waits until the Manager is ready, raising ManagerStartedNotReady naming
+    the pane when it is not; without it, typing the command is the whole start. The start
+    is noted before it is typed, and the note goes once the Manager is ready or herdr
+    refuses, so a Manager that was ready and ended again can be opened at once."""
+    _note_start(label)
+    try:
+        _run_herdr("pane", "run", pane, command)
+    except ManagerNotStarted:
+        _clear_start_note(label)
+        raise
+    if not wait:
+        return pane
     try:
         wait_until_ready(label, opened_at, timeout)
     except ManagerNotStarted as failure:
-        raise ManagerNotStarted(f"{label} was started in pane {pane}, but {failure}; look at that pane")
+        raise ManagerStartedNotReady(f"{label} was started in pane {pane}, but {failure}; look at that pane")
+    _clear_start_note(label)
+    return pane
 
 
 def short_name_of(bead):
@@ -388,7 +457,7 @@ def _restore_focus(place):
             pass
 
 
-def put_above(label, counterpart, pane):
+def put_above(label, counterpart, pane, say_pane=False):
     """Puts the started Epic Owner with this label above its Epic Manager, and says what became of it.
 
     herdr's swap focuses its source pane and the space holding it, and the swap has no
@@ -406,39 +475,135 @@ def put_above(label, counterpart, pane):
     except ManagerNotStarted as failure:
         words = f", but it stands below {counterpart.label} because herdr would not put it above: {failure}"
     _restore_focus(place)
-    return f"started {label}{words}"
+    return f"started {label}{' in pane ' + pane if say_pane else ''}{words}"
 
 
-def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT):
+def _start_note(label):
+    """Names the file noting a typed start for this Manager, beside its start lock."""
+    return os.path.join(START_LOCKS, f"{label}.starting")
+
+
+def _start_noted(label):
+    """Whether a fresh note says a start for this Manager was typed and may not be recorded yet.
+
+    A Manager's record is written near the end of its launcher, after the start command is
+    typed, so without this note a second caller in that window would open the same Manager
+    again in another pane. The note is spent once a record for this Manager started later
+    than the note: that start has reported itself, so if it has ended again the Manager may
+    be opened at once, and the spent note goes. A note older than SESSION_TIMEOUT is spent
+    too, for a start that never recorded itself."""
+    try:
+        noted_at = os.path.getmtime(_start_note(label))
+    except OSError:
+        return False
+    if time.time() - noted_at >= SESSION_TIMEOUT:
+        return False
+    if any(_recorded_after(each.started_at, noted_at) for each in every() if each.label == label):
+        _clear_start_note(label)
+        return False
+    return True
+
+
+def _recorded_after(moment, epoch):
+    """Whether a record's start moment, as worded in the record, falls after the given time."""
+    try:
+        started = datetime.datetime.fromisoformat(moment.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return False
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=datetime.timezone.utc)
+    return started.timestamp() > epoch
+
+
+def _note_start(label):
+    """Notes that this Manager's start command is being typed."""
+    try:
+        with open(_start_note(label), "w", encoding="utf8") as handle:
+            handle.write(f"{time.time()}\n")
+    except OSError:
+        pass
+
+
+def _clear_start_note(label):
+    try:
+        os.unlink(_start_note(label))
+    except OSError:
+        pass
+
+
+def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT, wait=True, allow_in_run=False):
     """Opens a stopped Manager again on its last conversation, Epic and branch
     (`command_to_bring_back`), and returns words saying what became of the opening:
-    `started <label>`, or `<label> already runs` when one is already on record running.
+    `started <label>`, or `<label> already runs` when one is on record running, or
+    `<label> is being started` when a fresh note says its start was typed moments ago and
+    its record may not be written yet.
     What stops it raises ManagerNotStarted with the reason in words, ManagerStartRefused
-    where bin/herdr-default-guard refuses it inside a Run.
+    where bin/herdr-default-guard refuses it inside a Run, and ManagerStartedNotReady,
+    naming the pane, when the Manager was started but is not ready within `timeout`.
+
+    Without `wait` it returns as soon as the start command is typed, its words naming the
+    pane (`started <label> in pane <pane>`), for a caller whose line is already safe in the
+    Notice file and need not wait for the Manager to be ready. `allow_in_run` says the
+    caller is a fixed program at a Run's end, not an agent in a Run, so the guard does not
+    refuse it.
 
     A lock named for the Manager is held from the look whether it runs until the
-    started Manager is ready, so two callers asking at the same moment start it once:
-    the second finds it running when its turn comes. The new pane opens in a split
-    beside the other Manager of the same Epic when that one runs (an Epic Owner above
-    its Epic Manager, by put_above once it has started), else in a tab in the herdr
-    space where another Manager of the project runs, named with the Epic's short name.
-    A new space is made, through open_in_new_space, only when no Manager of the project
-    runs, and its tab is named the same way. Every herdr call that makes a pane carries
-    --no-focus, and the one swap an Owner above its Epic Manager needs hands the focus
-    back (put_above), so opening a Manager never takes the person's focus.
+    started Manager is ready, or, without `wait`, until its start command is typed, so a
+    second caller waits its turn and then finds it running or its start noted. Every start
+    is noted in a file named for the Manager as it is typed (`_start_in`), with `wait` or
+    without. The note covers the time until the Manager's record appears, so two lines at
+    the same moment open one Manager, not two. It goes once the Manager is ready, once a
+    record of this Manager started later than the note, or once it is older than
+    SESSION_TIMEOUT.
+
+    The new pane opens in a split beside the other Manager of the same Epic when
+    that one runs (an Epic Owner above its Epic Manager, by put_above once it has
+    started), else in a tab in the herdr space where another Manager of the project runs,
+    named with the Epic's short name. A new space is made, through open_in_new_space, only
+    when no Manager of the project runs, and its tab is named the same way. Every herdr call
+    that makes a pane carries --no-focus, and the one swap an Owner above its Epic Manager
+    needs hands the focus back (put_above), so opening a Manager never takes the person's
+    focus.
     """
+    with _locked_start(manager.label):
+        return _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run)
+
+
+@contextmanager
+def _locked_start(label):
+    """The per-Manager start lock every typed start takes, in a file named for the Manager."""
     os.makedirs(START_LOCKS, exist_ok=True)
-    with open(os.path.join(START_LOCKS, f"{manager.label}.lock"), "a+") as lock:
+    with open(os.path.join(START_LOCKS, f"{label}.lock"), "a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _bring_back_locked(manager, asked_as, timeout)
+        yield
 
 
-def _bring_back_locked(manager, asked_as, timeout):
+def restart_in_own_pane(manager):
+    """Types a dead Manager's start into the pane it died in, on its own conversation, and returns.
+
+    The watchdog's way back (bin/watchdog), whose pane still stands at a shell prompt, so no new
+    pane is made. It takes the same per-Manager lock and leaves the same start note as
+    `bring_back` (`_start_in`, without waiting), so a line left for this Manager at once after
+    finds the start under way instead of opening it again in another pane and taking the
+    person's focus. A Manager already on record running, or whose start is already noted, is
+    left alone. What herdr refuses raises ManagerNotStarted with herdr's reason."""
+    with _locked_start(manager.label):
+        if find(manager.label) or _start_noted(manager.label):
+            return
+        command = f"cd {shlex.quote(manager.folder)} && {command_to_bring_back(manager)}"
+        _start_in(manager.pane, manager.label, command, time.time(), SESSION_TIMEOUT, wait=False)
+
+
+def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run):
     if find(manager.label):
+        _clear_start_note(manager.label)
         return f"{manager.label} already runs"
-    refusal = refusal_inside_a_run(asked_as)
-    if refusal:
-        raise ManagerStartRefused(refusal)
+    if _start_noted(manager.label):
+        return f"{manager.label} is being started"
+    if not allow_in_run:
+        refusal = refusal_inside_a_run(asked_as)
+        if refusal:
+            raise ManagerStartRefused(refusal)
     command = command_to_bring_back(manager)
     running_now = running()
     other = {"eo": "em", "em": "eo"}.get(manager.role)
@@ -455,8 +620,8 @@ def _bring_back_locked(manager, asked_as, timeout):
     else:
         others = [each for each in running_now if each.project == manager.project and each.label != manager.label]
         if not others:
-            open_in_new_space(manager.folder, manager.label, command, asked_as, timeout, tab_label=_tab_label(manager))
-            return f"started {manager.label}"
+            pane = open_in_new_space(manager.folder, manager.label, command, asked_as, timeout, tab_label=_tab_label(manager), wait=wait, allow_in_run=allow_in_run)
+            return f"started {manager.label}" if wait else f"started {manager.label} in pane {pane}"
         # The Project Manager's space first, then the others': a running Manager herdr
         # cannot place (one started in a plain terminal, say) has no space to open in,
         # but another of the project's Managers may well have one.
@@ -472,10 +637,10 @@ def _bring_back_locked(manager, asked_as, timeout):
             "open a tab", "tab", "create", "--workspace", space, "--cwd", manager.folder,
             "--label", _tab_label(manager), "--no-focus",
         )
-    _start_in(pane, manager.label, command, opened_at, timeout)
+    _start_in(pane, manager.label, command, opened_at, timeout, wait)
     if counterpart and manager.role == "eo":
-        return put_above(manager.label, counterpart, pane)
-    return f"started {manager.label}"
+        return put_above(manager.label, counterpart, pane, say_pane=not wait)
+    return f"started {manager.label}" if wait else f"started {manager.label} in pane {pane}"
 
 
 def ask_to_restart(manager, why):

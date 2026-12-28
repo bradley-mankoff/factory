@@ -9,7 +9,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised, root } from "./fixtures/factory-home.ts";
+import { factoryHome, promised, root, stopManager } from "./fixtures/factory-home.ts";
 import type { Home } from "./fixtures/factory-home.ts";
 import { putStandInBd } from "./fixtures/copy-template.ts";
 
@@ -236,6 +236,29 @@ void test("a start that waits says which project it is of and what it was asked,
 	ends(mac, 0);
 	await until(() => startedRuns(mac) === 2, "it went in its turn");
 	ends(mac, 1);
+});
+
+void test("a queued Run that has started tells its pane without opening its stopped Manager", async () => {
+	// Nobody has to act on a queued Run having started, so run-slots leaves that line with
+	// --no-open: it is in the stopped Project Manager's Notice file, and herdr is never asked
+	// to open it (fac-as77.179.5).
+	const { mac, archonAt } = withArchon(1);
+	const folder = mac.project("app");
+	start(mac, archonAt, "workflow", "run", "factory-build", "pm-app · app-1");
+	assert.match(start(mac, archonAt, "workflow", "run", "factory-build", "pm-app · app-2"), /queued/, "the second start waits for the only place");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle" }));
+
+	ends(mac, 0);
+	const notice = join(mac.factory, "notices", "pm-app.md");
+	// note_accepted_start unlinks the queued start's log right after tell_pane returns, so
+	// waiting for that file to go is waiting until tell-pm has ended: only then could herdr
+	// have been asked, and the assertion below can catch it opening the Manager.
+	const queueFolder = join(mac.factory, "run-queue");
+	await until(() => existsSync(notice) && readFileSync(notice, "utf8").includes("is now Run") && (!existsSync(queueFolder) || readdirSync(queueFolder).every((name) => !name.endsWith(".log"))), "the queued start's Run id reached pm-app and tell-pm ended");
+	assert.equal(mac.log("herdr"), "", "the started line opened nobody");
+
+	ends(mac, 1);
+	await placesGivenBack(mac);
 });
 
 void test("a call for help goes straight to Archon as it was written, and the same letters in a message wait like any start", async () => {
