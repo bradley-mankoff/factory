@@ -8,7 +8,7 @@ Pick the one that fits the Bead. Each file says at its steps why they are so. To
 | `factory-task` | One step with no review: a question answered, or a change the Bead spells out exactly. | the same way |
 | `factory-research` | A question that needs reading: two Scouts look, a third combines what they found. Changes nothing. | the message ends in the question |
 | `factory-epic-review` | A whole Epic, judged as one change before it lands, and then landed. | `--from <epic branch> --base <landing branch>`, the message ends in the Epic's id |
-| `factory-resolver` | An Epic that no longer fits onto newer work. `factory land` starts it. | not by hand |
+| `factory-resolver` | An Epic that no longer fits onto newer work: it does not apply cleanly, or the two fail the full check only together. `factory land` starts it. | not by hand |
 | `factory-register` | Registers a repo with Archon. Install starts it. | not by hand |
 
 **What a build gives back.** The Notice says how it ended and gives the command that removes its worktree. A withheld review leaves its findings on the Bead, each with its class: an unmet criterion, an error a person can reach, or a test that does not test what it claims withholds approval; a wrong sentence is corrected in the same Run; a note goes to the Epic Owner. To go on from a withheld Run, start the same Workflow with `--adopt <run id>` and the same message and check.

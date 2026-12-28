@@ -3285,23 +3285,29 @@ void test("factory acted refuses a pending-empty Bead with no genuine acted-on c
 	}
 });
 
-/** A clash on develop: the same file added on both sides with other content. */
-const clashOnDevelop = (mac: Mac): void => {
+/** Another Epic's work lands on develop, as one file with this content. */
+const landOnDevelop = (mac: Mac, file: string, content: string): void => {
 	const writer = concurrentWriter(mac, "develop");
-	writeFileSync(join(writer, "epic.txt"), "another Epic's work on develop\n");
-	git(writer, "add", "epic.txt");
+	writeFileSync(join(writer, file), content);
+	git(writer, "add", file);
 	git(writer, "commit", "-qm", "destination work");
 	git(writer, "push", "-q", "origin", "develop");
 };
 
+/** A clash on develop: the same file added on both sides with other content. */
+const clashOnDevelop = (mac: Mac): void => landOnDevelop(mac, "epic.txt", "another Epic's work on develop\n");
+
+const resolverStarts = (mac: Mac): Array<string> =>
+	mac.archonCalls().filter((call) => call.startsWith("workflow run factory-resolver"));
+
 /** Lands the approved Epic into the clash, and checks the resolver started and nothing else moved. */
-const assertLandingStartsResolver = (mac: Mac): void => {
+const assertLandingStartsResolver = (mac: Mac, env: Record<string, string> = {}): void => {
 	mac.approveEpicReview();
 	const approvedHead = git(mac.epicWorktree, "rev-parse", "HEAD");
 	const developBefore = ref(mac, "develop");
 	const epicBranchBefore = ref(mac, epicBranch);
 
-	const result = mac.run(["land", epic]);
+	const result = mac.run(["land", epic], { env });
 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	const line = lastLandingLine(result.stdout);
@@ -3309,7 +3315,7 @@ const assertLandingStartsResolver = (mac: Mac): void => {
 	assert.match(line, /against develop/, "the last line names the destination");
 	assert.match(line, /nothing was landed/, "the last line says nothing landed yet");
 
-	const starts = mac.archonCalls().filter((call) => call.startsWith("workflow run factory-resolver"));
+	const starts = resolverStarts(mac);
 	assert.equal(starts.length, 1, "one resolver Run was started");
 	assert.match(starts[0], new RegExp(`--from ${epicBranch} --base develop`), "the resolver starts from the Epic branch against the destination");
 	assert.ok(starts[0].endsWith(`· ${epic}`), "the resolver's message names the Epic for bin/finish");
@@ -3362,8 +3368,146 @@ void test("factory land starts no resolver when the squash check fails, even whe
 		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: "echo \"the Run's commits do not apply cleanly to develop\"; false" } });
 
 		assert.notEqual(result.status, 0, "a failed check is a failed landing");
-		assert.equal(mac.archonCalls().filter((call) => call.startsWith("workflow run factory-resolver")).length, 0, "no resolver Run was started");
+		assert.equal(resolverStarts(mac).length, 0, "no resolver Run was started");
 		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** A check that passes wherever the Epic's work or develop's new work stands alone, fails where both stand, and counts its runs. */
+const failsOnlyTogether = (mac: Mac) => {
+	const count = join(mac.dir, "check-count.txt");
+	const check = join(mac.dir, "together-check.sh");
+	writeFileSync(check, `#!/bin/sh\nprintf 'ran\\n' >> "$CHECK_COUNT"\nif [ -e epic.txt ] && [ -e renamed.txt ] && ! grep -q 'new name' epic.txt; then echo 'test fails: epic.txt reads the old name'; exit 1; fi\n`, { mode: 0o755 });
+
+	return { count, env: { CHECK_COUNT: count, FACTORY_CHECK: check } };
+};
+
+/** Another Epic's work lands on develop in a file of its own, so the Epic still applies cleanly. */
+const landBesideOnDevelop = (mac: Mac): void => {
+	landOnDevelop(mac, "renamed.txt", "a new name\n");
+	git(mac.repo, "fetch", "-q", "origin");
+};
+
+/** A Run's artifacts folder beside the others of its project, holding the record of one passed check. */
+const runWithPass = (mac: Mac, run: string, commit: string, command: string): string => {
+	const artifacts = join(mac.dir, "runs", run);
+	mkdirSync(artifacts, { recursive: true });
+	execFileSync(join(root, "bin", "full-check-record"), ["write", artifacts, git(mac.repo, "rev-parse", `${commit}^{tree}`), command]);
+
+	return artifacts;
+};
+
+for (const pullRequest of [false, true]) {
+	void test(`factory land starts the resolver once where the Epic and develop each pass the check and fail it joined, in a project that lands by ${pullRequest ? "pull request" : "squash"}`, () => {
+		const mac = makeMac({ pullRequest });
+
+		try {
+			landBesideOnDevelop(mac);
+			assertLandingStartsResolver(mac, failsOnlyTogether(mac).env);
+
+			const saved = /whole output is saved at (\S+)/.exec(mac.comments(epic).join("\n"))?.[1] ?? "";
+			assert.match(readFileSync(saved, "utf8"), /epic\.txt reads the old name/, "the Epic names the file that shows the resolver what failed");
+			assert.doesNotMatch(mac.ghCalls(), /pr (create|merge)/, "no pull request was opened or merged");
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+
+	void test(`an Epic whose own head fails the check is refused as a failed check and starts no resolver, in a project that lands by ${pullRequest ? "pull request" : "squash"}`, () => {
+		const mac = makeMac({ pullRequest });
+
+		try {
+			landBesideOnDevelop(mac);
+			mac.approveEpicReview();
+			const developBefore = ref(mac, "develop");
+
+			const result = mac.run(["land", epic], { env: { FACTORY_CHECK: "test ! -e epic.txt" } });
+
+			assert.notEqual(result.status, 0, "a failed check is a failed landing");
+			assert.match(result.stderr, /the check failed/);
+			assert.equal(resolverStarts(mac).length, 0, "no resolver Run was started");
+			assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+			assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval was not spent");
+			assert.doesNotMatch(mac.ghCalls(), /pr (create|merge)/, "no pull request was opened or merged");
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
+
+void test("an Epic that lands onto a develop whose own tip fails the check starts no resolver, and the refusal names develop", () => {
+	const mac = makeMac();
+
+	try {
+		landBesideOnDevelop(mac);
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: "test ! -e renamed.txt" } });
+
+		assert.notEqual(result.status, 0, "a failed check is a failed landing");
+		assert.match(result.stderr, /the check does not pass on develop .* by itself/);
+		assert.equal(resolverStarts(mac).length, 0, "no resolver Run was started");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an Epic that already holds develop's tip and fails the check is refused after that one check", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const { check, count } = countingCheck(mac);
+
+		const result = mac.run(["land", epic], { env: { CHECK_COUNT: count, FACTORY_CHECK: `${check}; false` } });
+
+		assert.notEqual(result.status, 0, "a failed check is a failed landing");
+		assert.equal(checkRuns(count), 1, "the joined tree is the Epic's own, so its check already answered");
+		assert.equal(resolverStarts(mac).length, 0, "no resolver Run was started");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("the passes on record, the final review's and the one develop's tip landed on, answer for each side, so only the joined tree is checked", () => {
+	const mac = makeMac();
+
+	try {
+		const { count, env } = failsOnlyTogether(mac);
+		const reviewed = git(mac.epicWorktree, "rev-parse", "HEAD");
+		// The final review passed the tree the Epic made with the develop of its day,
+		// which is not the tree of the Epic's own head, and approved that head.
+		git(mac.repo, "checkout", "-q", "--detach", "develop");
+		writeFileSync(join(mac.repo, "epic.txt"), "the tree the review joined\n");
+		git(mac.repo, "add", "epic.txt");
+		git(mac.repo, "commit", "-qm", "joined for the review");
+		const review = runWithPass(mac, "review", "HEAD", env.FACTORY_CHECK);
+		writeFileSync(join(review, "approved"), `${reviewed}\n`);
+		git(mac.repo, "checkout", "-q", "main");
+		landBesideOnDevelop(mac);
+		runWithPass(mac, "earlier-landing", "origin/develop", env.FACTORY_CHECK);
+
+		assertLandingStartsResolver(mac, { ...env, ARTIFACTS_DIR: review });
+		assert.equal(checkRuns(count), 1, "neither side was checked again");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pass on record under another check command answers for neither side, so each is checked once", () => {
+	const mac = makeMac();
+
+	try {
+		const { count, env } = failsOnlyTogether(mac);
+		landBesideOnDevelop(mac);
+		const review = runWithPass(mac, "review", epicBranch, "a narrower check");
+		writeFileSync(join(review, "approved"), `${git(mac.epicWorktree, "rev-parse", "HEAD")}\n`);
+		runWithPass(mac, "earlier-landing", "origin/develop", "a narrower check");
+
+		assertLandingStartsResolver(mac, { ...env, ARTIFACTS_DIR: review });
+		assert.equal(checkRuns(count), 3, "the joined tree and each side");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -3505,6 +3649,37 @@ void test("a stub resolver Run settles the clash, moves the approval to the reso
 		labels = mac.bead(epic).labels;
 		assert.ok(labels.includes("landing-used"), "the moved approval was spent by the landing");
 		assert.match(readFileSync(join(artifacts, "landing"), "utf8"), /^landed fac-9 on develop/, "the landing note is factory land's last line, for bin/finish");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a stub resolver Run told that the two merge without a conflict settles what they fail together, and lands the Epic on one full check", () => {
+	const mac = makeMac();
+
+	try {
+		landBesideOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const { count, env } = failsOnlyTogether(mac);
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		const target = runResolverNode(mac, worktree, artifacts, "resolver-target", { env });
+		assert.equal(target.status, 0, target.stderr);
+		assert.match(target.stdout, /^The clash: the two merge without a conflict/m, "the agent is told which kind of clash it settles");
+
+		git(worktree, "merge", "-q", "--no-edit", "refs/remotes/origin/develop");
+		writeFileSync(join(worktree, "epic.txt"), "the Epic's work, by its new name\n");
+		git(worktree, "commit", "-qam", `settled the clash with develop on ${epic}`);
+
+		for (const node of ["checks", "approve-epic", "land-epic"]) {
+			const done = runResolverNode(mac, worktree, artifacts, node, { env });
+			assert.equal(done.status, 0, `${node}: ${done.stderr}`);
+		}
+
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work, by its new name\n", "develop carries the settlement");
+		assert.equal(fileAt(mac, "develop", "renamed.txt"), "a new name\n", "and the work it clashed with");
+		assert.equal(mac.bead(epic).status, "closed", "the landing closed the Epic");
+		assert.equal(checkRuns(count), 1, "the checks step's pass answered for the landing");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

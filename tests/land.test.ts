@@ -1197,6 +1197,73 @@ void test("bin/land skips the full check when the squash tree and check command 
 	}
 });
 
+void test("a Bead's landing on its Epic branch that fails its check runs no further check", () => {
+	const mac = makeMac({
+		profile: shippedProfile(),
+		repo: "myrepo",
+		base: "fac-9-three-tiers",
+		epicBranch: "fac-9-three-tiers",
+		projectLanding: "pull-request",
+		check: 'printf ran >> "$CHECK_LOG"; false',
+	});
+
+	try {
+		const before = ref(mac, "fac-9-three-tiers");
+		const log = join(mac.dir, "check.log");
+
+		const result = mac.land([], { CHECK_LOG: log });
+
+		assert.notEqual(result.status, 0, "a failed check is a failed landing");
+		assert.equal(checkLog(log), "ran", "the squash was checked once, and nothing after it");
+		assert.equal(ref(mac, "fac-9-three-tiers"), before, "the Epic branch did not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("under the pull-request landing a joined tree this Run already checked with the same command is not checked again", () => {
+	const check = 'printf ran >> "$CHECK_LOG"';
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", check });
+
+	try {
+		const log = join(mac.dir, "check.log");
+		const recheck = recheckPasses(mac, check, { CHECK_LOG: log });
+		assert.equal(recheck.status, 0, recheck.stderr || recheck.stdout);
+
+		const result = mac.land([], { CHECK_LOG: log });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(checkLog(log), "ran", "the recheck's one run answered for the landing");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("under the pull-request landing a base that moves while its join is checked is joined and checked again, and a failure there merges nothing", () => {
+	// The first check moves main on the remote, as another landing would, to a commit whose
+	// file fails this check beside the Run's own.
+	const check = [
+		'printf ran >> "$CHECK_LOG"',
+		"[ ! -e late.txt ] || exit 1",
+		"git clone -q \"$REMOTE\" \"$CHECK_LOG.writer\" && cd \"$CHECK_LOG.writer\" && git checkout -q main && echo late > late.txt && git add late.txt",
+		"git -c user.name='Factory Test' -c user.email='factory-test@example.invalid' commit -qm late && git push -q origin main",
+	].join("\n");
+
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", check });
+
+	try {
+		const log = join(mac.dir, "check.log");
+
+		const result = mac.land([], { CHECK_LOG: log });
+
+		assert.equal(result.status, 77, "the refusal says the joined tree failed its check");
+		assert.equal(checkLog(log), "ranran", "the join with the newer main was checked too");
+		assert.doesNotMatch(ghCalls(mac), /^pr merge /m, "nothing was merged");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("bin/land runs the full check when the check command differs from the one the Run's recheck passed, even on the same tree", () => {
 	const checked = 'printf ran >> "$CHECK_LOG"';
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: checked });
@@ -1568,7 +1635,7 @@ const pullRequests = (mac: Mac) => ({
 });
 
 void test("a branch that lands a second time gets a pull request of its own, also after a gate", () => {
-	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", check: "test -e squash.txt" });
 	assert.equal(mac.land().status, 0);
 	commitInRun(mac, "the second landing\n");
 	assert.equal(mac.land(["--hold"]).status, 0);
@@ -1799,7 +1866,7 @@ void test("under the squash landing a Run whose work is already on the base is r
 });
 
 void test("an adopted Run whose branch was rebased past main lands its rebased history on the pull request", () => {
-	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", check: "test -e squash.txt" });
 
 	try {
 		const held = mac.land(["--hold"]);

@@ -15,7 +15,10 @@
 #                 landing's does — the Run's commits do not apply cleanly, exit 76 — so no
 #                 pull request is opened for a branch that cannot merge and `factory
 #                 land` starts the resolver on an Epic landing that way too
-#                 (fac-as77.92.2); a merge waits briefly for the pull request's head
+#                 (fac-as77.92.2). The full check then runs on the tree the merge will
+#                 make, before the push, unless this Run already passed that tree with that
+#                 check command, and once more when the base moved before the merge
+#                 (fac-as77.92.3). A merge waits briefly for the pull request's head
 #                 to name the worktree's HEAD (GitHub serving the previous head for a
 #                 short while after a force-push)
 #                 and refuses when the two are still apart once the wait passes.
@@ -109,6 +112,12 @@
 # know. How it ended is left in "$ARTIFACTS_DIR/landing", one line, for the Workflow's
 # last node, through bin/finish, to tell the Project Manager: a node's own output cannot be
 # read back after it fails (Archon refuses to splice it).
+#
+# Two refusals have a status of their own, for `factory land` to start the resolver by: 76
+# where the commits do not apply cleanly, and 77 where the check ran on the joined tree and
+# failed. Beside a 77 the note `failed-check-base` names the base commit that was joined.
+# Whether the two sides pass alone is asked there, after this landing has left its queue,
+# so a Bead's landing that fails its check runs no other (fac-as77.92.3).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -334,8 +343,15 @@ check_tree() {
 			[ -n "$missing" ] || missing="a command the check needs"
 			fail "$out" "the check could not run because $missing is not on PATH, so $6"
 		fi
+		note failed-check-base "$4"
+		refusal_status=77
 		fail "$out" "the check failed on $5, so $6"
 	fi
+}
+# passed_already <tree>: whether this Run already passed this very tree with this very
+# check command. bin/full-check-record is the one holder of that record.
+passed_already() {
+	[ -n "${ARTIFACTS_DIR:-}" ] && "$here/full-check-record" matches "$ARTIFACTS_DIR" "$1" "$FACTORY_CHECK"
 }
 # promote_push_refused: refuses a promotion whose push origin refused, in one sentence
 # and moving neither branch. Which branch moved is read back from origin first: the
@@ -605,8 +621,9 @@ pull-request)
 	# for a branch GitHub would only refuse as conflicted (fac-as77.92.2). A fetch that
 	# fails, or a merge-tree exit above 1, refuses in other words naming the untested
 	# join, so the resolver is not started for a clash nobody saw. The one test serves
-	# both calls: before the push, and again when GitHub refuses a merge the first test
-	# passed, a clash that arrived meanwhile.
+	# every call: before the push, right before the merge, and again when GitHub refuses a
+	# merge the earlier tests passed, a clash that arrived meanwhile. It leaves the tip it
+	# joined in base_tip and the tree the merge will make in joined_tree.
 	refuse_unless_applies_cleanly() {
 		# Fetch the base from origin's push address first, as the push below goes there
 		# and as update_landed_worktree fetches after a landing: a test's origin can name
@@ -623,14 +640,29 @@ pull-request)
 		fi
 		[ -n "$clash_fetched" ] || refuse "could not fetch $base from origin to test whether this branch applies cleanly to it, so nothing was landed"
 		clash_status=0
-		git merge-tree --write-tree "refs/remotes/origin/$base" HEAD >/dev/null 2>&1 || clash_status=$?
+		base_tip=$(git rev-parse "refs/remotes/origin/$base")
+		joined_tree=$(git merge-tree --write-tree "$base_tip" HEAD 2>/dev/null) || clash_status=$?
 		if [ "$clash_status" -eq 1 ]; then
 			refuse_clash
 		elif [ "$clash_status" -ne 0 ]; then
 			refuse "whether this branch applies cleanly to $base could not be tested (git merge-tree exited $clash_status), so nothing was landed"
 		fi
 	}
+	# check_joined_tree: the full check on the tree the merge will make, in a worktree of
+	# its own. A merge that would change no file of the base, as one run again after its
+	# answer was lost, has nothing to check.
+	check_joined_tree() {
+		[ "$joined_tree" != "$(git rev-parse "$base_tip^{tree}")" ] || return 0
+		if passed_already "$joined_tree"; then return 0; fi
+		tmp=$(mktemp -d)
+		trap 'rm -rf "$tmp"; git worktree prune 2>/dev/null' EXIT
+		git worktree add -q --detach "$tmp/tree" "$(git commit-tree "$joined_tree" -p "$base_tip" -m "$message")"
+		check_tree "squash check" "$tmp/tree" "$base" "$base_tip" "the squashed tree" "nothing was landed on $base"
+		rm -rf "$tmp"
+		git worktree prune
+	}
 	refuse_unless_applies_cleanly
+	check_joined_tree
 	git push -q -u --force-with-lease origin HEAD
 	if [ -z "$url" ]; then
 		if [ -n "$factory_land_alone" ]; then
@@ -676,6 +708,18 @@ pull-request)
 	done
 	if [ "$pr_head" != "$worktree_head" ]; then
 		refuse "the pull request $url is at ${pr_head:-no head gh named}, not the worktree's HEAD $worktree_head, so it was not merged"
+	fi
+	# The base may have moved since its join was checked, while the check ran or while a
+	# gate held the pull request. The new join is checked once, as a squash landing goes back
+	# in its queue once. GitHub takes no expected base for a merge, so the read stands right
+	# before it.
+	checked_tip=$base_tip
+	refuse_unless_applies_cleanly
+	if [ "$base_tip" != "$checked_tip" ]; then
+		check_joined_tree
+		checked_tip=$base_tip
+		refuse_unless_applies_cleanly
+		[ "$base_tip" = "$checked_tip" ] || refuse "$base moved again while the landing was checked, so the pull request $url was not merged"
 	fi
 	# A landing that named its title also gives it to the merge as the squash
 	# commit's subject: the pull request's title alone does not settle that
@@ -816,9 +860,7 @@ squash)
 	# runs on every tree that can land.
 	squash_tree=$(git -C "$tmp/tree" rev-parse 'HEAD^{tree}')
 	skipped_check=
-	if [ -n "${ARTIFACTS_DIR:-}" ] && "$here/full-check-record" matches "$ARTIFACTS_DIR" "$squash_tree" "$FACTORY_CHECK"; then
-		skipped_check=1
-	fi
+	if passed_already "$squash_tree"; then skipped_check=1; fi
 	# The words a skipped check adds to a landing note, in one place: the hold note
 	# and the pushed note below both carry them, and a wording change edits one line.
 	skipped_words=

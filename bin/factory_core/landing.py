@@ -17,7 +17,11 @@ once, so the next landing needs a new review.
 
 The Epic Manager's worktree lands through bin/land, the way the project lands. A landing that does not
 apply cleanly to the destination's newest tip is no failure: a factory-resolver Run starts on the Epic
-branch, settles the clash and lands the Epic through this command again, and the approval waits.
+branch, settles the clash and lands the Epic through this command again, and the approval waits. The
+same happens when the two join cleanly, each passes the project's check, and the joined tree fails it.
+Whether a side passes alone is read from the passes the project's Runs recorded: the final review's for
+the Epic's approved head, and any Run's for the destination's tip, whose tree the landing before this
+one checked. Only a side with no such record is checked here, after bin/land has left its queue.
 
 After a landing the Epic Bead is closed with the landing as its reason, its tab is closed and its
 worktree is removed. Two things are kept: an Epic whose open children all carry `after-landing` stays
@@ -38,8 +42,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
-from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch
+from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch, is_ancestor
 from factory_core.place import BIN, USAGE, file_value
 from factory_core.projects import (
     is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
@@ -227,8 +232,19 @@ def land_main_checkout():
     return main_checkout(top.stdout.strip())
 
 
-# The status bin/land's refuse_clash exits with: the Run's commits do not apply cleanly.
+# What bin/land exits with where the commits do not apply cleanly, and where the check ran
+# on the joined tree and failed.
 LAND_CLASH_STATUS = 76
+LAND_CHECK_FAILED_STATUS = 77
+
+
+class Landing(NamedTuple):
+    """How bin/land ended: its exit status, its own line on the landing, the steps it left, and its artifacts folder."""
+
+    status: int
+    note: str
+    left_steps: list
+    folder: str
 
 
 def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
@@ -251,13 +267,11 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     ends — except that a refused landing which
     left a check's whole output there (`squash-check-output` or
     `promotion-check-output`) keeps that folder standing, at the path the refusal
-    names, for the caller to read the failure from (fac-as77.67.2). This returns
-    (True, that line, left_steps, False) — the merged pull request or the squash, and the
+    names, for the caller to read the failure from (fac-as77.67.2). This returns a
+    Landing: that line — the merged pull request or the squash — and the
     steps bin/land itself left after the landing (the merged branch left on origin
-    when deleting it was refused, in bin/land's own sentence with git's reason) —
-    or (False, '', [], clashed) when bin/land refused, clashed being True only when
-    it exited LAND_CLASH_STATUS, its commits not applying cleanly to the base, so a
-    caller can tell that from any other refusal (fac-as77.92.2). Its output is passed through to this
+    when deleting it was refused, in bin/land's own sentence with git's reason).
+    Its output is passed through to this
     command's own, so a caller reads the landing as bin/land told it.
     The note is the wording a Run's Bead record and an
     Epic's close reason share, read from the place bin/land writes it for a
@@ -343,12 +357,12 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
                 left_steps.append(sentence[:1].lower() + sentence[1:])
         if done.returncode != 0:
             refused = True
-            return False, "", [], done.returncode == LAND_CLASH_STATUS
+            return Landing(done.returncode, "", [], landing_artifacts_dir)
         try:
             with open(os.path.join(landing_artifacts_dir, "landing")) as note:
-                return True, note.read().strip(), left_steps, False
+                return Landing(0, note.read().strip(), left_steps, landing_artifacts_dir)
         except OSError:
-            return True, "", left_steps, False
+            return Landing(0, "", left_steps, landing_artifacts_dir)
     finally:
         # The refusal named the file holding a check's whole output, so a folder
         # holding one must outlast it.
@@ -357,13 +371,84 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
             shutil.rmtree(landing_artifacts_dir, ignore_errors=True)
 
 
+def first_line(path):
+    """A note's first line, or "" where there is none."""
+    try:
+        with open(path, encoding="utf8") as note:
+            return note.readline().strip()
+    except OSError:
+        return ""
+
+
+def recorded_pass(main, commit, folder, check, approved=False):
+    """Whether a Run of this project recorded that the commit passed the check.
+
+    The records stand in the Runs' artifacts folders, which are the ones beside `folder` when a Run is
+    landing. A landing by hand has a folder of its own and reads none. The pass is on the commit's own
+    tree, or, for an `approved` head, the one its final review recorded on the tree it joined, in the
+    Run whose `approved` note names that head. The approval's label alone would not do, because a review
+    may have been given a narrower check.
+    """
+    if os.path.realpath(folder) != os.path.realpath(os.environ.get("ARTIFACTS_DIR") or os.devnull):
+        return False
+    record = os.path.join(BIN, "full-check-record")
+    _, tree = git_at(main, "rev-parse", f"{commit}^{{tree}}")
+    runs = os.path.join(glob.escape(os.path.dirname(os.path.realpath(folder))), "*")
+    for run in glob.glob(runs):
+        if subprocess.run([record, "matches", run, tree, check]).returncode == 0:
+            return True
+        if approved and first_line(os.path.join(run, "approved")) == commit:
+            if subprocess.run([record, "ran", run, check]).returncode == 0:
+                return True
+    return False
+
+
+def passes_alone(main, commit, label, check, env):
+    """Runs the check on one side by itself, in a worktree of its own."""
+    tmp = tempfile.mkdtemp(prefix="factory-land-side-")
+    tree = os.path.join(tmp, "tree")
+    try:
+        if git_at(main, "worktree", "add", "-q", "--detach", tree, commit)[0] != 0:
+            sys.exit(f"factory: no worktree could stand on {commit} to check it by itself, so nothing was landed")
+        done = subprocess.run(
+            [os.path.join(BIN, "full-check"), label, check], cwd=tree, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        )
+        if done.returncode != 0:
+            sys.stderr.write(done.stdout)
+        return done.returncode == 0
+    finally:
+        remove_worktree(main, tree)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def failing_side(main, branch, head, target, folder):
+    """The side that does not pass the check by itself, in words, or "" where only the two joined fail."""
+    tip = first_line(os.path.join(folder, "failed-check-base"))
+    epic_side = f"{branch} at {head}"
+    # An Epic that already holds the tip is the joined tree, which has just failed.
+    if is_ancestor(main, tip, head):
+        return epic_side
+    check = os.environ["FACTORY_CHECK"]
+    # Each side is judged as what it changed since the two went apart.
+    _, forked = git_at(main, "merge-base", tip, head)
+    env = {**os.environ, "ARTIFACTS_DIR": folder, "FACTORY_BASE_BRANCH": target, "FACTORY_BASE_COMMIT": forked}
+    for side, commit, label, approved in (
+        (epic_side, head, "epic side check", True),
+        (f"{target} at {tip}", tip, "destination side check", False),
+    ):
+        if not recorded_pass(main, commit, folder, check, approved) and not passes_alone(main, commit, label, check, env):
+            return side
+    return ""
+
+
 def start_resolver(main, epic, branch, target, pane):
-    """Starts the factory-resolver Workflow on an Epic whose landing did not apply.
+    """Starts the factory-resolver Workflow on an Epic that does not fit its destination.
 
     The resolver merges the destination's latest tip into the Epic branch, resolves
     the clash and, on its review's approval, moves the Epic's approval to the resolved
     head and lands the Epic through this command again (fac-as77.92.2). It starts from
-    the Epic branch against the destination it could not apply to, named the way an
+    the Epic branch against that destination, named the way an
     epic review starts, with the Epic Manager's pane and the Epic id as the Run's
     message, so bin/finish can compose its Notice. True only when Archon accepted the
     start or queued it; a start Archon refuses, or no Archon to ask, is False, and the
@@ -617,10 +702,10 @@ def land_epic(epic, onto=None):
     # The Run message bin/land reads the Bead from names the Epic Manager's pane before
     # the Epic; where bin/pm-pane names no pane it is the Epic alone.
     epic_manager_pane = label_for(main, epic)
-    landed, landing_note, land_left_steps, land_clashed = run_bin_land(
+    landing = run_bin_land(
         worktree, target, run_message(epic_manager_pane, epic), main, title=landing_title
     )
-    if not landed:
+    if landing.status != 0:
         # A landing that does not apply cleanly to the destination's latest tip — the
         # squash landing's refusal, or the pull-request landing's same one for the
         # merge it tests before pushing or again after GitHub refuses it — is a
@@ -628,13 +713,26 @@ def land_epic(epic, onto=None):
         # that tip into the Epic branch and settles it, so no Epic Manager stops and no
         # person merges by hand. The approval stands unused and the Epic stays open
         # here; the resolver's approval moves it to the resolved head when it lands
-        # the Epic through this command again (fac-as77.92.2). A start Archon refused
-        # falls through to the landing's own refusal below.
-        if land_clashed and start_resolver(
-            main, epic, branch, target, epic_manager_pane
-        ):
+        # the Epic through this command again (fac-as77.92.2). Two sides that pass the
+        # check apart and fail it joined are the same case; the comment tells the resolver
+        # which failure to settle. A start Archon refused falls through to the landing's
+        # own refusal below.
+        misfit = ""
+        if landing.status == LAND_CLASH_STATUS:
+            misfit = "did not apply cleanly"
+        elif landing.status == LAND_CHECK_FAILED_STATUS:
+            side = failing_side(main, branch, head, target, landing.folder)
+            if side:
+                sys.exit(f"factory: the check does not pass on {side} by itself, so nothing was landed")
+            misfit = "failed the check, which each of the two passes by itself"
+            comment_bead(main, epic, (
+                f"factory land joined {branch} at {head} with {target} and the full check failed, though each "
+                "of the two passes it by itself. The failing check's whole output is saved at "
+                f"{os.path.join(landing.folder, 'squash-check-output')}"
+            ))
+        if misfit and start_resolver(main, epic, branch, target, epic_manager_pane):
             print(
-                f"factory: {epic}'s branch onto {target} did not apply cleanly, so factory land started "
+                f"factory: {epic}'s branch onto {target} {misfit}, so factory land started "
                 f"the factory-resolver Workflow on {branch} against {target}; the Epic stays open with "
                 "its approval unused, and nothing was landed"
             )
@@ -647,7 +745,7 @@ def land_epic(epic, onto=None):
     # review's land-epic node keeps for bin/finish, so it carries every step left --
     # bin/land's own first (the merged branch left on origin), then these -- with the
     # landing's reason and the outcome (fac-as77.77).
-    left_steps = list(land_left_steps)
+    left_steps = list(landing.left_steps)
     # The approval is spent: mark it used on the Epic, and where it landed on develop,
     # record that develop carries the Epic until a promotion.
     if not label_bead(main, epic, LANDING_USED):
@@ -657,7 +755,7 @@ def land_epic(epic, onto=None):
     # ...and the Epic itself is done: close it with the landing as its reason, the pull
     # request or the squash bin/land named.
     # A landing bin/land did not name still closes it, naming where it landed.
-    reason = landing_note or f"landed on {target} by factory land"
+    reason = landing.note or f"landed on {target} by factory land"
     # An Epic whose every open child waits only for its after-landing steps cannot be
     # closed by this landing: bd refuses to close a parent while a child stands open,
     # and stopping there left the tab and worktree for a hand removal (fac-mre8.49).
@@ -774,21 +872,21 @@ def land_promote():
     worktree, made_here = branch_worktree(main, "develop")
     try:
         pm_pane = label_for(main)
-        landed, landing_note, land_left_steps, _land_clashed = run_bin_land(
+        landing = run_bin_land(
             worktree, "main", run_message(pm_pane, root_id), main, ("--promote",)
         )
     finally:
         if made_here:
             remove_worktree(main, worktree)
             shutil.rmtree(os.path.dirname(worktree), ignore_errors=True)
-    if not landed:
+    if landing.status != 0:
         sys.exit(1)
     # The promotion happened, so its approval is spent, and the Epics it carried are
     # main's now: take their carried-on-develop labels off (fac-as77.1.5). As after an
     # Epic's landing, each of these steps runs even when an earlier one fails, and a
     # failure is named in the last line as left rather than failing a promotion that
     # already happened (fac-as77.77).
-    left_steps = list(land_left_steps)
+    left_steps = list(landing.left_steps)
     if not label_bead(main, root_id, LANDING_USED):
         left_steps.append(f"marking {root_id}'s promotion approval used failed")
     for epic_id, _title in carried:
@@ -797,9 +895,9 @@ def land_promote():
     carried_part = f" carrying {', '.join(epic_id for epic_id, _title in carried)}" if carried else ""
     news.happened(
         news.LANDED, project,
-        f"Work reached main in {project}: develop promoted onto main{carried_part} ({landing_note or 'promoted by factory land --promote'})",
+        f"Work reached main in {project}: develop promoted onto main{carried_part} ({landing.note or 'promoted by factory land --promote'})",
     )
-    reason_part = f" ({landing_note})" if landing_note else ""
+    reason_part = f" ({landing.note})" if landing.note else ""
     summary = f"factory: promoted develop onto main for {project}{reason_part}{carried_part}"
     print_landing_line(summary, left_steps)
 
