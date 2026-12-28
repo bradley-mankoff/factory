@@ -1431,10 +1431,23 @@ void test("a helper agent in print mode hands back its answer and never looks up
 	// mark or tab, and hands back its answer instead.
 	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "every", tabId: "w1:t1" });
 
+	// The Manager's pane variables, as a helper sent by a Manager inherits them (who.ts):
+	// FACTORY_PM_AGENT names the Manager's pane and FACTORY_MANAGER_PID is the Manager's own
+	// number — this runner's number stands in here, never the helper's own. childEnv takes the
+	// pane name away when a fixture names none and the harness strips the runner's marks, so
+	// without these the session reads as the person's own and the extension races a lookup
+	// against its shutdown instead of standing down as a helper. The Run marks go too, so the
+	// Manager inheritance alone tells who this session is.
+	const env = childEnv(machine);
+	env.FACTORY_PM_AGENT = "pm-calc";
+	env.FACTORY_MANAGER_PID = String(process.pid);
+	delete env.WORKFLOW_ID;
+	delete env.FACTORY_RUN_PID;
+
 	const child: ChildProcess = spawn(
 		piOnPath(),
 		[...piArgs(["--mode", "json", "-p", "--no-session"], [blockedMark, testProvider, herdrIntegration]), "say what you found"],
-		{ cwd: machine.repo, stdio: ["ignore", "pipe", "pipe"], env: childEnv(machine) },
+		{ cwd: machine.repo, stdio: ["ignore", "pipe", "pipe"], env },
 	);
 
 	let stdout = "";

@@ -196,15 +196,15 @@ SETTINGS = [
     ),
     _entry(
         "MAX_RUNS", "Runs building at once",
-        "How many Runs may build at the same moment on this Mac, machine-wide across every project, research Runs and epic reviews included, so the Mac stays responsive. A start that finds every slot held queues in the build order and starts by itself when a slot frees.",
+        "How many Runs may build at the same moment on this Mac, machine-wide across every project, research Runs and epic reviews included, so the Mac stays responsive. A start that finds every slot held queues in the build order and starts by itself when a slot frees. 0 lets no new start begin while the Runs already building finish, and raising it again lets the waiting starts go at once.",
         "whole number", "4", "Runs and checks", "at once",
-        minimum=1,
+        minimum=0,
     ),
     _entry(
         "MAX_PROJECTS", "Projects going at once",
-        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free, counting one with an open Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set going whatever it says.",
+        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free, counting one with an open Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set going whatever it says. 0 sets no project going by itself while those already going carry on, and one the person names still starts.",
         "whole number", "4", "Runs and checks", "at once",
-        minimum=1,
+        minimum=0,
         allows_none=True,
         none_means="every project that has work is set going",
     ),
@@ -367,7 +367,7 @@ def entry(key):
 
 
 def _refuse_value(entry, value):
-    raise Refused(f"'{value}' is not allowed for {entry['name']} ({entry['key']}): it takes {allowed_words(entry)}")
+    raise Refused(f"'{value}' is not allowed for {entry['name']}: it takes {allowed_words(entry)}")
 
 
 def _decimal_compare(text, bound):
@@ -857,7 +857,7 @@ _PLAIN_ASSIGNMENT = re.compile(
 )
 
 
-def _plain_assignments(content, key, profile):
+def _plain_assignments(content, name, profile):
     """Every plain assignment in the Profile text, in the order they stand.
 
     Each record holds the assignment's key, its prefix (leading blanks and any
@@ -878,7 +878,7 @@ def _plain_assignments(content, key, profile):
             if matched is None:
                 line = content.count("\n", 0, position) + 1
                 raise Refused(
-                    f"the Profile at {profile} has a line {line} that is not a blank line, a comment or a plain assignment, so change {key} in the file by hand"
+                    f"the Profile at {profile} has a line {line} that is not a blank line, a comment or a plain assignment, so change {name} in the file by hand"
                 )
             found.append({
                 "key": matched.group("key"),
@@ -924,7 +924,7 @@ def _rewritten(content, entry, canonical, profile):
     line either way.
     """
     key = entry["key"]
-    assignments = [one for one in _plain_assignments(content, key, profile) if one["key"] == key]
+    assignments = [one for one in _plain_assignments(content, entry["name"], profile) if one["key"] == key]
     if canonical == _default(entry):
         splices = [(one["start"], one["end"], "") for one in assignments]
     elif assignments:
@@ -1024,18 +1024,18 @@ def _checked(setting, canonical, content, updated, splices, profile):
     for start, end, replacement in splices:
         before = content[at_old:start]
         if updated[at_new : at_new + len(before)] != before or updated[at_new + len(before) : at_new + len(before) + len(replacement)] != replacement:
-            raise Refused(f"changing {setting['name']} ({setting['key']}) would also change another line in the Profile")
+            raise Refused(f"changing {setting['name']} would also change another line in the Profile")
         at_new += len(before) + len(replacement)
         at_old = end
     if updated[at_new:] != content[at_old:]:
-        raise Refused(f"changing {setting['name']} ({setting['key']}) would also change another line in the Profile")
+        raise Refused(f"changing {setting['name']} would also change another line in the Profile")
     try:
         new_values = _sourced_from_text(updated, profile)
     except OSError:
-        raise Refused(f"the changed Profile for {setting['key']} could not be checked before writing it")
+        raise Refused(f"the changed Profile for {setting['name']} could not be checked before writing it")
     expected = _default(setting) if canonical == "" else canonical
     if _in_use_value(setting, new_values) != expected:
-        raise Refused(f"changing {setting['name']} ({setting['key']}) would not leave it at the new value in the Profile")
+        raise Refused(f"changing {setting['name']} would not leave it at the new value in the Profile")
     return new_values
 
 

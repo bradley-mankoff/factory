@@ -15,6 +15,25 @@ function makeElement(tag, className, text) {
   return element;
 }
 
+// One small message marked as its own kind: 'error' for a refusal or a
+// failure, 'saved' for a change the server did, and 'help' for words that
+// only say what is happening, as Sending… does. The one style in style.css
+// (.small-message and its kinds) makes every such message smaller than the
+// text around it and colours it by this mark, whatever screen or control
+// speaks through it; the base classes that place a message are left
+// standing, and a message with no kind carries none. Saying words and
+// marking them are one step here, so no caller can write a small message
+// unmarked.
+function markMessage(element, kind) {
+  const kept = element.className.split(' ').filter((name) => name && !name.startsWith('small-message'));
+  element.className = kind ? [...kept, 'small-message', 'small-message-' + kind].join(' ') : kept.join(' ');
+}
+
+function sayMessage(element, words, kind) {
+  markMessage(element, kind);
+  element.textContent = words;
+}
+
 // The sidebar's pages, drawn fresh with each data arrival so a page this
 // Mac gains or loses appears and goes without a reload: Main itself, and
 // each other page it can serve, each address relative to this page (the

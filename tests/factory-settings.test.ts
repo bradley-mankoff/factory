@@ -353,7 +353,28 @@ void test("factory settings refuses a whole number that is not a whole number", 
 void test("factory settings refuses a whole number below the smallest allowed", () => {
 	onMac((harness) => {
 		harness.setProfile("MAX_RUNS=4\n");
-		refused(harness, ["settings", "MAX_RUNS", "0"], /at least 1/, "zero Runs would queue every start forever");
+		refused(harness, ["settings", "MAX_RUNS", "-1"], /'-1' is not allowed for Runs building at once: it takes a whole number of at least 0/, "a negative number of Runs is below the smallest allowed");
+		const again = harness.run(["settings", "MAX_RUNS", "-1"]);
+		assert.ok(!`${again.stdout}${again.stderr}`.includes("MAX_RUNS"), "the refusal names the setting by its plain name, never its key");
+	});
+});
+
+void test("factory settings saves 0 for both limits, and an emptied project limit is still no limit", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=4\nMAX_PROJECTS=4\n");
+		const runs = harness.run(["settings", "MAX_RUNS", "0"]);
+		assert.equal(runs.status, 0, runs.stderr || runs.stdout);
+		assert.match(runs.stdout, /MAX_RUNS changed from 4 to 0/, "0 Runs building at once is saved, so no new start begins");
+		const projects = harness.run(["settings", "MAX_PROJECTS", "0"]);
+		assert.equal(projects.status, 0, projects.stderr || projects.stdout);
+		assert.equal(harness.readProfile(), "MAX_RUNS=0\nMAX_PROJECTS=0\n", "0 stands in the Profile for each limit, not none");
+		assert.match(blockFor(harness.run(["settings"]).stdout, "MAX_RUNS"), /Value: 0/, "0 reads back as 0");
+		assert.match(blockFor(harness.run(["settings"]).stdout, "MAX_PROJECTS"), /Value: 0/, "0 projects going at once reads back as 0, not no limit");
+		const none = harness.run(["settings", "MAX_PROJECTS", "none"]);
+		assert.equal(none.status, 0, none.stderr || none.stdout);
+		assert.equal(harness.readProfile(), "MAX_RUNS=0\nMAX_PROJECTS=none\n", "none still saves as no limit, beside a saved 0");
+		refused(harness, ["settings", "MAX_PROJECTS", "-1"], /'-1' is not allowed for Projects going at once: it takes a whole number of at least 0, or none/, "a negative number of projects is below the smallest allowed");
+		refused(harness, ["settings", "FULL_CHECKS", "0"], /'0' is not allowed for Full checks at once: it takes a whole number of at least 1/, "0 full checks would land nothing, so that limit keeps 1 as its smallest");
 	});
 });
 
@@ -609,7 +630,7 @@ void test("a mistyped Run limit with no good value ever noted uses the default, 
 
 		assert.equal(entry["value"], "4", "the default Run limit is in use");
 		assert.match(String(entry["warning"] ?? ""), /MAX_RUNS='lots'/, "the warning names what the file holds");
-		assert.match(String(entry["warning"] ?? ""), /whole number of at least 1/, "the warning names what is allowed");
+		assert.match(String(entry["warning"] ?? ""), /whole number of at least 0/, "the warning names what is allowed");
 		assert.match(String(entry["warning"] ?? ""), /no good value was ever noted/, "the warning says no good value was noted");
 		assert.match(String(entry["warning"] ?? ""), /default '4'/, "the warning names the default in use");
 		assert.equal(harness.readProfile(), "MAX_RUNS=lots\n", "the mistyped line stands as it was");

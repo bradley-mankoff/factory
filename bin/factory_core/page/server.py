@@ -16,8 +16,8 @@ import threading
 import time
 from factory_core.page import actions
 from factory_core.page.actions import (
-    action_key, answer_ask, change_priority_floor, refusal, set_all_projects_going, set_priority,
-    set_project_going,
+    action_key, answer_ask, change_priority_floor, change_project_limit, change_run_limit, refusal,
+    set_all_projects_going, set_priority, set_project_going,
 )
 from factory_core.page.bars import (
     bar_page_has_settings, bar_settings, bar_snapshot, pages_on, save_bar_settings, sidebar_pages,
@@ -74,7 +74,8 @@ class Hub(BaseHTTPRequestHandler):
     GET /<page>/settings.json with a bar page's settings (fac-as77.24.3)
     and GET /demos/<file> with a demo video this server itself serves, records an answer at
     POST /answer, changes a priority at POST /priority, changes the priority
-    floor at POST /floor, sets projects going at POST /go and POST /go-all and
+    floor at POST /floor, sets projects going at POST /go and POST /go-all,
+    changes the Run limit at POST /runs-limit and the project limit at POST /project-limit,
     hands a settings save at POST /<page>/settings to that page's Bar settings
     program, from the person alone, and refuses the rest."""
 
@@ -194,14 +195,14 @@ class Hub(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
-        """Records one Ask's answer, changes a priority or the floor, sets projects going or hands a Bar page's settings save to its settings program, from the person alone.
+        """Records one Ask's answer, changes a priority, the floor or a limit, sets projects going or hands a Bar page's settings save to its settings program, from the person alone.
 
         Every action is refused — and changes nothing — unless it carries the
         key the page was served with and arrives at the loopback address at this
         server's port or at this Mac's recorded Tailscale name with the
         person's recorded login (refusal). The writes this server ever
-        takes are POST /answer, POST /priority, POST /floor, POST /go,
-        POST /go-all and POST /<page>/settings, which hands a bar page's
+        takes are POST /answer, POST /priority, POST /floor, POST /runs-limit,
+        POST /project-limit, POST /go, POST /go-all and POST /<page>/settings, which hands a bar page's
         settings save to that bar's settings program and writes nothing
         itself (fac-as77.24.3); every other POST is refused as before.
         """
@@ -214,6 +215,8 @@ class Hub(BaseHTTPRequestHandler):
             "/go": (set_project_going, "only the person can set a project going from this page"),
             "/go-all": (set_all_projects_going, "only the person can set projects going from this page"),
             "/floor": (change_priority_floor, "only the person can change the priority floor from this page"),
+            "/runs-limit": (change_run_limit, "only the person can change the Run limit from this page"),
+            "/project-limit": (change_project_limit, "only the person can change the project limit from this page"),
         }
         # A bar page's settings save (fac-as77.24.3): one POST under each bar
         # page's own path, guarded exactly as an answer is, handing the new

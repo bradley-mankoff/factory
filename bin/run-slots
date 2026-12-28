@@ -82,7 +82,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple
 
-from factory_core import build_order, projects, runs, settings, start_requests, starting
+from factory_core import build_order, projects, runs, settings, start_requests, starting, waking
 from factory_core.reads import bd_json
 
 LOOK = ["factory", "look"]
@@ -253,13 +253,15 @@ def why_no_room(archon, spacing):
     if building is None:
         return "Archon does not answer how many Runs build"
     value, warning = settings.get_with_warning("MAX_RUNS")
-    most = min(int(value.lstrip("+")[-18:]), 10**9)
+    most = waking.limit_number(value)
     if warning:
         say(f"run-slots: {warning}; so {most} {'Run builds' if most == 1 else 'Runs build'} at once")
     if len(building) < most:
         return ""
     names = "; ".join(run_words(run.workflow, run.bead) for run in building)
-    return f"{most} {'Run' if most == 1 else 'Runs'} may build at once and {len(building)} already {'does' if len(building) == 1 else 'do'}: {names}"
+    sentence = f"{most} {'Run' if most == 1 else 'Runs'} may build at once and {len(building)} already {'does' if len(building) == 1 else 'do'}"
+    # Nothing building (a limit of 0) names no Runs after a colon.
+    return f"{sentence}: {names}" if names else sentence
 
 
 # Archon flags of a workflow run call that take the word after them as their value, not as the message.

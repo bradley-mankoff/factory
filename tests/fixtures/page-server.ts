@@ -67,6 +67,11 @@ export type PageData = {
 	counts: { projects: number; ems: number; runs: number };
 	pages?: Array<{ title: string; href: string; current: boolean }>;
 	priority_floor?: number | null;
+	/** The Run limit and the project limit (null for none), each with how many go now, null while Archon cannot be read. */
+	run_limit?: number;
+	runs_building?: number | null;
+	project_limit?: number | null;
+	projects_going?: number | null;
 	projects: Array<Project>;
 };
 

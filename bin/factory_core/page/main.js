@@ -182,11 +182,14 @@ async function postAction(say, path, body, unsent, refused) {
   await reloadAfterAction();
 }
 
-// Words said in an entry's own message span, where the person is looking. The
-// spans are kept across refreshes, like the blocks holding them, so the words
-// stand through the polls after them.
+// Words said in an entry's own message span, where the person is looking,
+// marked by sayMessage (shared.js) as saved or an error. The spans are kept
+// across refreshes, like the blocks holding them, so the words stand through
+// the polls after them. How it went comes with the words from postAction —
+// true when the server did it, false or null when it refused or no reply
+// came — and marks the message as saved or as an error.
 function sayBeside(entry) {
-  return (words) => { entry.message.textContent = words; };
+  return (words, ok) => { sayMessage(entry.message, words, ok ? 'saved' : 'error'); };
 }
 
 // Which questions stood on the page at the last refresh, in their order and
@@ -218,7 +221,7 @@ function noteQuestions(shownAsks) {
 // typed words stay in their box.
 async function sendAnswer(entry, said) {
   if (performance.now() - questionsMovedAt <= 1000) {
-    entry.message.textContent = 'The questions changed just before your tap, so nothing was sent. Look again, then tap again.';
+    sayMessage(entry.message, 'The questions changed just before your tap, so nothing was sent. Look again, then tap again.', 'error');
 
     return;
   }
@@ -231,34 +234,37 @@ async function sendAnswer(entry, said) {
     // The line may have broken after the server took the answer, and a question that is gone cannot be tried again.
     const onceGone = ok === null ? 'No reply came to an answer whose question is gone now. It may have been recorded.' : words;
 
+    const kind = ok ? 'saved' : 'error';
+
     if (!stands()) {
-      sayAtTop(onceGone);
+      sayAtTop(onceGone, kind);
 
       return;
     }
 
     entry.said = onceGone;
+    entry.saidKind = kind;
 
     if (ok) { recorded = words; }
     else { setSending(entry, false); }
 
-    if (words) { entry.message.textContent = words; }
+    if (words) { sayMessage(entry.message, words, kind); }
   };
 
-  document.getElementById('answer-message').textContent = '';
+  sayMessage(document.getElementById('answer-message'), '', null);
 
   // What was said before this answer never comes to the top after it.
-  for (const other of askEntries.values()) { other.said = ''; }
+  for (const other of askEntries.values()) { other.said = ''; other.saidKind = null; }
 
   setSending(entry, true);
-  entry.message.textContent = 'Sending…';
+  sayMessage(entry.message, 'Sending…', 'help');
   await postAction(say, 'answer',
     { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, ask: id, ...said },
     'The answer could not be sent. Try again.', 'The answer was refused.');
 
   if (recorded !== null && stands()) {
     setSending(entry, false);
-    entry.message.textContent = recorded;
+    sayMessage(entry.message, recorded, 'saved');
   }
 }
 
@@ -271,21 +277,30 @@ function setSending(entry, sending) {
 }
 
 // The one line at the top of the page. Two answers can be under way at once, so
-// words join what stands there; only sending the next answer clears it.
-function sayAtTop(words) {
+// words join what stands there; only sending the next answer clears it. The
+// line is marked by the words joining it, except that a refusal already
+// standing there stays marked as one until the line is cleared, so a later
+// saved change never recolours a failure still being shown.
+function sayAtTop(words, kind) {
   const line = document.getElementById('answer-message');
 
-  if (words) { line.textContent = line.textContent ? line.textContent + ' · ' + words : words; }
+  if (words) {
+    const standing = line.textContent;
+    const refusedStanding = line.className.split(' ').includes('small-message-error');
+    line.textContent = standing ? standing + ' · ' + words : words;
+    markMessage(line, standing && refusedStanding ? 'error' : kind || 'error');
+  }
 }
 
 // The question a block showed is gone from it: answered, or another stands in
 // its place. What was said about its answer moves to the top of the page.
 function questionLeft(entry) {
-  if (entry.said) { sayAtTop(entry.said); }
+  if (entry.said) { sayAtTop(entry.said, entry.saidKind || 'error'); }
 
   entry.said = '';
+  entry.saidKind = null;
   entry.sending = false;
-  entry.message.textContent = '';
+  sayMessage(entry.message, '', null);
 }
 
 // One priority change sent to the server, then the page reloads its data so
@@ -320,6 +335,21 @@ async function sendGoAll(entry) {
 async function sendFloor(entry, floor) {
   await postAction(sayBeside(entry), 'floor', { floor },
     'The floor change could not be sent. Try again.', 'The floor change was refused.');
+}
+
+// One change of a limit control: the server changes the limit through the
+// settings list, and the page reloads its data so the control shows the
+// limit the Profile now names. A refusal shows the server's own reason —
+// what the new value is not allowed to be, and what the limit takes — in
+// the message span beside that control.
+async function sendRunLimit(entry, runs) {
+  await postAction(sayBeside(entry), 'runs-limit', { runs },
+    'The Run limit change could not be sent. Try again.', 'The Run limit change was refused.');
+}
+
+async function sendProjectLimit(entry, projects) {
+  await postAction(sayBeside(entry), 'project-limit', { projects },
+    'The project limit change could not be sent. Try again.', 'The project limit change was refused.');
 }
 
 // The information icon that opens the Runs page (fac-as77.24.2): one on an
@@ -395,10 +425,10 @@ function projectControls(projectName, header, current) {
     const go = document.createElement('button');
     go.textContent = 'go';
     const goMessage = document.createElement('span');
-    goMessage.className = 'go-message';
+    goMessage.className = 'go-message small-message';
     const counts = document.createElement('span');
     const message = document.createElement('span');
-    message.className = 'priority-message';
+    message.className = 'priority-message small-message';
     entry = { control, go, goMessage, counts, message, project: projectName, header: null };
     // The go speaks through its own entry, whose message span is where its
     // answer shows, on the line below the header row: not in the priority
@@ -568,7 +598,7 @@ function grillingRoundView(entry, round, sameAsk) {
     const answers = roundAnswers(cards);
 
     if (!answers.length) {
-      entry.message.textContent = 'Answer at least one question, or choose Yes to all.';
+      sayMessage(entry.message, 'Answer at least one question, or choose Yes to all.', 'error');
 
       return;
     }
@@ -838,9 +868,9 @@ function askBlock(projectName, ask, parent, position) {
     if (ask.run) {block.setAttribute('id', 'ask-' + ask.run);}
 
     const message = document.createElement('p');
-    message.className = 'ask-message';
+    message.className = 'ask-message small-message';
     block.append(message);
-    entry = { block, question: null, controls: null, context: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, buttons: [], sending: false, said: '', shownId: null, shownSignature: null };
+    entry = { block, question: null, controls: null, context: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, buttons: [], sending: false, said: '', saidKind: null, shownId: null, shownSignature: null };
     askEntries.set(key, entry);
   }
 
@@ -933,23 +963,68 @@ function clearAsks(shown) {
 }
 
 // The global section at the top of the page (fac-ook.14): only this Mac's
-// priority floor control and the one global go button. The button runs factory
+// priority floor control, the two limits beside it — how many Runs may build
+// at once and how many projects may be going at once, each with how many
+// there are now — and the one global go button. The button runs factory
 // wake, which sets going only as many projects as there are free places, from
 // those the priority floor does not hold back; an open P0 Epic lifts its
-// project over the floor. No project stands here: each project's own
-// go rides in its section's header. The control and the button are kept
+// project over the floor. No other setting stands here: the full Settings
+// page is reached elsewhere, and no project stands here, each project's own
+// go rides in its section's header. The controls and the button are kept
 // across refreshes, like an Ask block, so a refusal's message stays beside
-// them through the next poll and a choice open in the control is not dropped.
-// Showing them sends nothing: only tapping the go calls sendGoAll, and only
-// changing the control calls sendFloor. The Runs page's information icon
-// stands here too (fac-as77.24.2), opening every Run: beside the go, kept
-// across refreshes with the controls above.
+// the control it refused through the next poll and a choice open in a control
+// is not dropped; a limit box being typed in is not written over by a poll
+// either, so half-typed numbers survive, while its now count beside it
+// follows the facts. Showing them sends nothing: only tapping the go calls
+// sendGoAll, only changing the floor calls sendFloor, and only changing a
+// limit box calls sendRunLimit or sendProjectLimit — an emptied project box
+// sends no limit. The Runs page's information icon stands here too
+// (fac-as77.24.2), opening every Run: beside the go in the floor's row, above
+// the two limits, kept across refreshes with the controls above.
 let globalEntry = null;
+
+// One limit beside the floor, in its own place on its own line: its name,
+// the box holding the number standing, how many there are now, its own
+// message span, so a refusal stands inside this limit's place and never
+// runs into the next control, and a line saying what 0 does while the limit
+// stands at 0. The box is text with a numeric keyboard, not
+// a number box: a browser empties a number box holding unreadable text
+// (a slip like `5-`), and an emptied project box would read as no limit
+// and silently remove it. As text, exactly what was typed is sent and the
+// server refuses what is not allowed, naming the typed words. The placeholder
+// is what the box says while it is empty, and zeroWords stands under it
+// while the limit stands at 0.
+function limitBoxes(name, placeholder, zeroWords) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'global-limit';
+  const limitLabel = document.createElement('span');
+  limitLabel.className = 'limit-label';
+  limitLabel.textContent = name;
+  const box = document.createElement('input');
+  box.setAttribute('type', 'text');
+  box.setAttribute('inputmode', 'numeric');
+  box.setAttribute('aria-label', name);
+  box.setAttribute('placeholder', placeholder);
+  const now = document.createElement('span');
+  now.className = 'limit-now';
+  const limitMessage = document.createElement('span');
+  limitMessage.className = 'global-message small-message';
+  const zero = document.createElement('span');
+  zero.className = 'limit-zero small-message small-message-help';
+  wrapper.append(limitLabel);
+  wrapper.append(box);
+  wrapper.append(now);
+  wrapper.append(zero);
+  wrapper.append(limitMessage);
+
+  return { wrapper, box, now, zero, zeroWords, entry: { message: limitMessage } };
+}
 
 function renderGlobal(data, container) {
   if (!container) { return; }
 
   if (!globalEntry) {
+    const floorRow = document.createElement('div');
     const label = document.createElement('span');
     label.textContent = 'Priority floor';
     const control = document.createElement('select');
@@ -964,8 +1039,13 @@ function renderGlobal(data, container) {
     const go = document.createElement('button');
     go.textContent = 'go';
     const message = document.createElement('span');
-    message.className = 'global-message';
-    globalEntry = { control, message };
+    message.className = 'global-message small-message';
+
+    const runsLimit = limitBoxes('Runs building at once', '', 'No new build starts. Those going finish.');
+    // No limit is said in the empty box and not after the count, where it would
+    // push the count under its box on a phone.
+    const projectsLimit = limitBoxes('Projects going at once', 'no limit', 'No new project is set going. Those going carry on.');
+    globalEntry = { floorRow, control, message, runsLimit, projectsLimit };
     go.onclick = async () => { await sendGoAll(globalEntry); };
 
     control.onclick = (event) => { if (event) { event.stopPropagation(); } };
@@ -976,16 +1056,47 @@ function renderGlobal(data, container) {
       if (floor === null || Number.isInteger(floor)) { await sendFloor(globalEntry, floor); }
     };
 
-    container.append(label);
-    container.append(control);
-    container.append(go);
-    container.append(message);
+    runsLimit.box.onchange = async () => { await sendRunLimit(runsLimit.entry, runsLimit.box.value.trim()); };
+
+    projectsLimit.box.onchange = async () => {
+      const value = projectsLimit.box.value.trim();
+
+      await sendProjectLimit(projectsLimit.entry, value === '' ? null : value);
+    };
+
+    floorRow.append(label);
+    floorRow.append(control);
+    floorRow.append(go);
+    floorRow.append(message);
+    container.append(floorRow);
+    container.append(runsLimit.wrapper);
+    container.append(projectsLimit.wrapper);
   }
 
   globalEntry.control.value =
     data.priority_floor === null || data.priority_floor === undefined ? '' : String(data.priority_floor);
+
+  // A limit box being typed in keeps its typed value through the poll; the
+  // box beside it and both now counts follow the facts.
+  if (document.activeElement !== globalEntry.runsLimit.box && data.run_limit !== null && data.run_limit !== undefined) {
+    globalEntry.runsLimit.box.value = String(data.run_limit);
+  }
+
+  if (document.activeElement !== globalEntry.projectsLimit.box && data.project_limit !== undefined) {
+    globalEntry.projectsLimit.box.value = data.project_limit === null ? '' : String(data.project_limit);
+  }
+
+  globalEntry.runsLimit.now.textContent = typeof data.runs_building === 'number' ? data.runs_building + ' building now' : '';
+  globalEntry.projectsLimit.now.textContent = typeof data.projects_going === 'number'
+    ? data.projects_going + ' going now'
+    : '';
+  // While a limit stands at 0 its line says so under its control, on every
+  // poll alike, so it stays through refreshes and goes once the limit is
+  // raised; no limit (an emptied project box) is not 0 and says nothing.
+  globalEntry.runsLimit.zero.textContent = data.run_limit === 0 ? globalEntry.runsLimit.zeroWords : '';
+  globalEntry.projectsLimit.zero.textContent = data.project_limit === 0 ? globalEntry.projectsLimit.zeroWords : '';
   const runsHref = runsPageHref(data);
-  runsInfoIcon('global\0runs', container, runsHref, null, null);
+  runsInfoIcon('global\0runs', globalEntry.floorRow, runsHref, null, null);
 }
 
 // A count with the word that agrees with it: '1 project', '2 projects'.

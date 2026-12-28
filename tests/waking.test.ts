@@ -167,6 +167,25 @@ void test("a project with an answer nobody acted on goes though no Bead is ready
 	assert.equal(mac.run("factory", ["wake"]).stdout, "answered was set going: an answer waits to be acted on\n");
 });
 
+void test("with 0 projects going at once a wake sets none going by itself, those going carry on, and one named still starts", () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=0\n");
+	mac.project("going");
+	mac.runs([{ id: "r1", status: "running", codebase_name: "person/going" }]);
+	withManager(mac, "ready-one");
+	withManager(mac, "ready-two");
+
+	const woken = mac.run("factory", ["wake"]);
+	assert.equal(woken.status, 0, woken.stderr);
+	assert.equal(woken.stdout, "nothing to set going: no place is free, or no project has anything ready\n");
+	assert.deepEqual([noticesOf(mac, "ready-one"), noticesOf(mac, "ready-two")], ["", ""], "no project is set going by itself");
+	assert.deepEqual([motion(mac).limit, motion(mac).free, motion(mac).projects.map(({ project }) => project)], [0, 0, ["going"]], "the project already going still holds its place and carries on");
+
+	assert.equal(mac.run("factory", ["wake", "ready-one"]).stdout, "ready-one was set going: the person named it\n");
+	assert.match(noticesOf(mac, "ready-one"), /Get to work/);
+	assert.equal(noticesOf(mac, "ready-two"), "", "and the other ready project is still not set going");
+});
+
 void test("a project named goes whatever the limit, the floor or a pause says", () => {
 	const mac = factoryHome();
 	mac.profile("PRIORITY_FLOOR=P1\nMAX_PROJECTS=1\n");

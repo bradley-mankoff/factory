@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import subprocess
+from factory_core import settings
 from factory_core.page.freshness import invalidate_cache
 from factory_core.page.main_screen import roadmap_entry
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
@@ -379,3 +380,36 @@ def change_priority_floor(payload):
     # serve the data built before the change.
     invalidate_cache()
     return 200, (result.stdout.strip() or f"priority floor is now {'no floor' if floor is None else f'P{floor}'}")
+
+
+def _change_limit(payload, field, key):
+    """Changes one of this Mac's two limits from the page's global controls, through the settings list.
+
+    The payload names the new limit under `field`, or null for no limit, which the list writes as
+    the word none. Any other value is first turned into a string here with str(value), so true,
+    1.5 and [5] reach the list as 'True', '1.5' and '[5]' and are refused in that form; for the
+    string it receives, factory_core/settings.py alone decides what is allowed: a value it refuses
+    changes nothing, and its refusal stands beside the control. Returns (status, message) as
+    answer_ask does.
+    """
+    if not isinstance(payload, dict) or field not in payload:
+        return 400, "the limit change must name the new limit"
+    value = payload[field]
+    try:
+        _old, new, _moved = settings.set_value(key, "none" if value is None else str(value))
+    except settings.Refused as error:
+        return 409, str(error)
+    # The limit stands elsewhere now, so the next poll must rebuild rather than
+    # serve the data built before the change.
+    invalidate_cache()
+    return 200, f"{settings.entry(key)['name']} is now {'no limit' if new == 'none' else new}"
+
+
+def change_run_limit(payload):
+    """Changes how many Runs may build at once (MAX_RUNS), from the page's global control."""
+    return _change_limit(payload, "runs", "MAX_RUNS")
+
+
+def change_project_limit(payload):
+    """Changes how many projects may be going at once (MAX_PROJECTS), or none for no limit."""
+    return _change_limit(payload, "projects", "MAX_PROJECTS")
