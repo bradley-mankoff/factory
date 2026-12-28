@@ -53,7 +53,7 @@ from factory_core.epics import (
     require_epic_review_approved, require_epic_review_approved_on,
 )
 from factory_core.epic_ready import ready_to_land
-from factory_core.runs import find_archon, run_message
+from factory_core.runs import find_archon, going, run_message, waiting
 from factory_core import news
 from factory_core.managers import label_for
 from factory_core.asks import open_ask_beads, open_ask_kind
@@ -434,7 +434,7 @@ def failing_side(main, branch, head, target, folder):
     return ""
 
 
-def start_resolver(main, epic, branch, target, pane):
+def start_resolver(main, epic, branch, target, pane, follows=""):
     """Starts the factory-resolver Workflow on an Epic that does not fit its destination.
 
     The resolver merges the destination's latest tip into the Epic branch, resolves
@@ -445,21 +445,55 @@ def start_resolver(main, epic, branch, target, pane):
     message, so bin/finish can compose its Notice. True only when Archon accepted the
     start or queued it; a start Archon refuses, or no Archon to ask, is False, and the
     caller reports the landing's own refusal instead of a start that never happened.
+
+    With `follows` named, the start is the other kind (fac-as77.92.10): no Epic branch
+    exists yet, because the landing branch `branch` follows `follows` and the two
+    clash before a new Epic can be cut from the landing branch. The Run is cut from
+    `origin/<branch>`, the landing branch as origin has it, so no local copy of it
+    need stand or be current, and the `follows` input names the branch to merge into
+    it. The resolver then asks for no Epic branch and no Epic approval; it lands the
+    merged landing branch, and the Epic opens after it.
     """
     archon = find_archon()
     if not archon:
         return False
     message = run_message(pane, epic)
+    arguments = [
+        archon, "workflow", "run", "factory-resolver",
+        "--from", f"origin/{branch}" if follows else branch, "--base", target,
+    ]
+    if follows:
+        arguments += ["--input", f"follows={follows}"]
+    arguments += ["--detach", message]
     try:
-        done = subprocess.run(
-            [archon, "workflow", "run", "factory-resolver", "--from", branch, "--base", target, "--detach", message],
-            cwd=main,
-            capture_output=True,
-            text=True,
-        )
+        done = subprocess.run(arguments, cwd=main, capture_output=True, text=True)
     except OSError:
         return False
     return done.returncode == 0
+
+
+def resolver_under_way(project, follows):
+    """Whether a landing-follows factory-resolver Run is already going or waiting to start.
+
+    This clash belongs to the project's landing branch, not to any one Epic: a second
+    em for another unopened Epic of the same project must start no second resolver on
+    it, while an ordinary resolver for an already approved Epic (no `follows` input)
+    settling that Epic against the landing branch is a different start and never
+    counts here. A waiting start whose project is not known counts, because a second
+    resolver costs more than a wait. None when Archon could not say which Runs go; a Mac
+    with no Archon has none, so there it is False.
+    """
+    if any(
+        entry["workflow"] == "factory-resolver" and entry["follows"] == follows and entry["project"] in ("", project)
+        for entry in waiting()
+    ):
+        return True
+    if not find_archon():
+        return False
+    found = going()
+    if found is None:
+        return None
+    return any(run.workflow == "factory-resolver" and run.project == project and run.follows == follows for run in found)
 
 
 def close_epic_tab(main, epic):

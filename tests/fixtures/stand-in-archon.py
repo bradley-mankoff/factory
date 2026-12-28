@@ -6,6 +6,9 @@ A paused Run with a `question` waits at a Human gate, in its `working_path` proj
 is approved or rejected. Every call is written to $STAND_INS/archon.log. It fails every call while
 $STAND_INS/archon-broken stands; where that file names a project, only that project's queue fails.
 $STAND_INS/archon-slow holds the seconds an answer about a queue takes to arrive once it is read.
+While $STAND_INS/archon-starts-runs stands, `workflow run` starts a Run in runs.json and says so;
+while $STAND_INS/archon-refuses-run stands, a start it names (or every start, naming none) is
+refused with an error. Without either file a start gets no answer, as it always has here.
 """
 import fcntl
 import json
@@ -54,6 +57,31 @@ elif args[:2] == ["workflow", "attention"]:
     else:
         here = os.path.realpath(os.getcwd())
         print(json.dumps({"ok": True, "items": [gate(run) for run in waiting if os.path.realpath(run["working_path"]) == here]}))
+elif args[:2] == ["workflow", "run"]:
+    refuses = text_of("archon-refuses-run")
+    if refuses is not None and (not refuses.strip() or " ".join(args).startswith(refuses.strip())):
+        sys.exit("archon: the start was refused")
+    if text_of("archon-starts-runs") is None:
+        sys.exit(f"stand-in archon: no answer for {' '.join(args)}")
+    number = 1
+    while f"started-run-{number}" in {run.get("id") for run in runs}:
+        number += 1
+    run_id = f"started-run-{number}"
+    follows = next((argument.split("=", 1)[1] for argument in args if argument.startswith("follows=") or argument.startswith("--input=follows=")), "")
+    runs.append({
+        "id": run_id,
+        "metadata": {"inputs": {"follows": follows}},
+        "status": "running",
+        "workflow_name": args[2] if len(args) > 2 else "",
+        "user_message": args[-1] if args and not args[-1].startswith("-") else "",
+        "working_path": os.getcwd(),
+        "codebase_name": os.path.basename(os.getcwd()),
+        "started_at": "2026-12-28T00:00:00Z",
+    })
+    with open(f"{store}.new", "w", encoding="utf8") as handle:
+        json.dump(runs, handle)
+    os.replace(f"{store}.new", store)
+    print(f"started {run_id}")
 elif args[:2] in (["workflow", "approve"], ["workflow", "reject"]):
     for run in runs:
         if run["id"] == args[2]:

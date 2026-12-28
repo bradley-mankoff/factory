@@ -8,7 +8,7 @@ Pick the one that fits the Bead. Each file says at its steps why they are so. To
 | `factory-task` | One step with no review: a question answered, or a change the Bead spells out exactly. | the same way |
 | `factory-research` | A question that needs reading: two Scouts look, a third combines what they found. Changes nothing. | the message ends in the question |
 | `factory-epic-review` | A whole Epic, judged as one change before it lands, and then landed. | `--from <epic branch> --base <landing branch>`, the message ends in the Epic's id |
-| `factory-resolver` | An Epic that no longer fits onto newer work: it does not apply cleanly, or the two fail the full check only together. `factory land` starts it. | not by hand |
+| `factory-resolver` | An Epic that no longer fits onto newer work: it does not apply cleanly, or the two fail the full check only together. Or, before an Epic opens, a landing branch and the branch it follows clashing with each other. `factory land` starts the first kind, `em` the second. | not by hand |
 | `factory-register` | Registers a repo with Archon. Install starts it. | not by hand |
 
 **Where a Bead starts.** `factory-build` and `factory-task` land on the branch of the open Epic that holds the Bead. Started from any other branch, or for a Bead under no Epic, the Run ends at its first step, and its Notice says what to do.

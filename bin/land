@@ -47,9 +47,10 @@
 #                 request (fac-as77.1.2): the gate guards the whole Epic's landing on
 #                 develop or main later, never a single Bead's landing on its Epic branch.
 #
-# Every squash landing waits its turn in one queue for its repo and destination branch on
-# the Mac, a lock under the Factory root held around the whole landing: reading the
-# destination's tip, building the squash on it, running its check and pushing it.
+# Every squash landing, and every --merge landing, waits its turn in one queue for its repo
+# and destination branch on the Mac, a lock under the Factory root held around the whole
+# landing: reading the destination's tip, building the squash on it, running its check and
+# pushing it.
 # Two landings onto one branch never race, and the second builds on the first. The push
 # names the tip the landing read as the expected value, so it never overwrites a
 # destination that moved, was rewound or was rewritten meanwhile. A destination that only
@@ -75,6 +76,17 @@
 #                 would change no file on main, nothing moves, no check runs and the
 #                 approval stays unused. It holds the queues of both branches it may
 #                 move (below) from that read to its push: develop's first, then main's.
+#   --merge       land this worktree's HEAD exactly as it stands, as the merge commit it
+#                 already is, onto --base, whatever the project's own landing is, and never
+#                 through a pull request or a squash: the factory-resolver's landing-follows
+#                 kind lands this way, because a squash would leave the followed branch
+#                 unmerged in git's ancestry and the next em would settle the same clash
+#                 again. It waits its turn in the same queue a squash landing waits in,
+#                 checks the merged tree there (unless this Run already passed it), and
+#                 pushes HEAD naming the fetched tip of --base as its expected old value,
+#                 so a base that moved after the resolution was made is refused rather
+#                 than overwritten: no merge is rebuilt here, because the settlement was
+#                 made against the tip it names.
 #   --title       title the pull request and the squash commit after this text,
 #                 instead of the first commit's message: `factory land` passes
 #                 the Epic's own title for an Epic's landing, so main's history
@@ -137,11 +149,13 @@ base=
 factory_land=
 landing_title=
 promote=
+merge=
 check=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--hold) hold=1 ;;
 	--promote) promote=1 ;;
+	--merge) merge=1 ;;
 	--factory-land) factory_land=1 ;;
 	--title) landing_title=${2:?land: --title needs a title} && shift ;;
 	--check) check=${2:?land: --check needs a command} && shift ;;
@@ -182,6 +196,12 @@ fi
 # the two branches it names, so another base would move the wrong pair.
 if [ -n "$promote" ] && [ "$base" != main ]; then
 	refuse "--promote moves develop onto main, not $base, so nothing was moved"
+fi
+if [ -n "$merge" ] && [ -n "$promote" ]; then
+	refuse "--merge and --promote name two landings, so nothing was moved"
+fi
+if [ -n "$merge" ] && [ -n "$hold" ]; then
+	refuse "--merge has no hold for a gate, so nothing was pushed"
 fi
 
 # origin_repo: the repo behind origin as owner/name, so a gh call can say which repo it means.
@@ -392,8 +412,8 @@ pull-request | squash) ;;
 *) refuse "FACTORY_LANDING=${FACTORY_LANDING:-nothing} and LANDING=${LANDING:-nothing} in $profile are neither pull-request nor squash" ;;
 esac
 
-# Whether this is the landing's turn in the queue, started by the wrapper in the squash
-# landing below. Only that wrapper may say so, and it proves it by this process's parent:
+# Whether this is the landing's turn in the queue, started by the wrapper in
+# enter_queue below. Only that wrapper may say so, and it proves it by this process's parent:
 # lockf, holding this branch's lock file. A shell that happens to carry the queued marker
 # (a Run that spawned a landing, a stray export) has no such parent, so it still waits its
 # turn instead of slipping past a queue the first landing holds. (A lock probe cannot prove
@@ -453,7 +473,7 @@ else
 	# squash landing only, since a pull-request project names no repo in PROTECTED_TARGETS
 	# and its Epic Runs must still land.
 	epic=
-	if is_epic_branch "$base"; then
+	if [ -z "$merge" ] && is_epic_branch "$base"; then
 		epic=1
 		landing=squash
 		# A Bead on its way to its Epic's branch is judged by the project's Bead check, when it
@@ -599,9 +619,35 @@ update_landed_worktree() {
 	return 0
 }
 
-# Set only here, so the protected and named checks above still judge a promotion by
-# the project's own landing.
+# enter_queue <flags>: this landing's turn in the queue for $base. Outside it, the landing
+# runs itself again under the lock and ends with that landing's status, going back in once
+# where it exits 75. Inside it, it returns, with queue_attempt saying which turn this is.
+# The arguments were shifted away by the parsing above, so the child is given the landing
+# this one resolved: the flags named here, and the branch and check already settled.
+enter_queue() {
+	mkdir -p "$(dirname "$queue_file")"
+	if [ -z "$queued" ]; then
+		command -v lockf >/dev/null 2>&1 || refuse "the landing queue needs lockf, which is not on PATH"
+		[ -z "$factory_land" ] || set -- "$@" --factory-land
+		[ -z "$landing_title" ] || set -- "$@" --title "$landing_title"
+		set -- "$@" --base "$base" --check "$check"
+		queue_attempt=1
+		while :; do
+			queue_status=0
+			FACTORY_LAND_QUEUED=1 FACTORY_LAND_ATTEMPT=$queue_attempt lockf -k "$queue_file" "$0" "$@" || queue_status=$?
+			[ "$queue_status" -eq 75 ] || exit "$queue_status"
+			queue_attempt=$((queue_attempt + 1))
+			[ "$queue_attempt" -le 2 ] || exit 1
+		done
+	fi
+	queue_attempt=${FACTORY_LAND_ATTEMPT:-1}
+	unset FACTORY_LAND_ATTEMPT
+}
+
+# Set only here, so the protected and named checks above still judge a promotion or a
+# merge by the project's own landing.
 if [ -n "$promote" ]; then landing=promote; fi
+if [ -n "$merge" ]; then landing=merge; fi
 
 case $landing in
 pull-request)
@@ -790,29 +836,9 @@ squash)
 	# lockf lock on one file under the Factory root, so the operating system frees it when
 	# the landing's process dies, and a held one makes the next landing wait here. The
 	# landing runs itself under the lock, so the wait happens before any of its work; a
-	# failed push that may succeed on a newer tip exits 75 and the wrapper below puts it
-	# back in the queue once.
-	mkdir -p "$(dirname "$queue_file")"
-	if [ -z "$queued" ]; then
-		command -v lockf >/dev/null 2>&1 || refuse "the landing queue needs lockf, which is not on PATH"
-		# The arguments were shifted away by the parsing above, so the child is given the
-		# landing this one resolved: the same flags, and the branch and check already settled.
-		set --
-		[ -z "$hold" ] || set -- "$@" --hold
-		[ -z "$factory_land" ] || set -- "$@" --factory-land
-		[ -z "$landing_title" ] || set -- "$@" --title "$landing_title"
-		set -- "$@" --base "$base" --check "$check"
-		queue_attempt=1
-		while :; do
-			queue_status=0
-			FACTORY_LAND_QUEUED=1 FACTORY_LAND_ATTEMPT=$queue_attempt lockf -k "$queue_file" "$0" "$@" || queue_status=$?
-			[ "$queue_status" -eq 75 ] || exit "$queue_status"
-			queue_attempt=$((queue_attempt + 1))
-			[ "$queue_attempt" -le 2 ] || exit 1
-		done
-	fi
-	queue_attempt=${FACTORY_LAND_ATTEMPT:-1}
-	unset FACTORY_LAND_ATTEMPT
+	# failed push that may succeed on a newer tip exits 75 and enter_queue puts it back in
+	# the queue once.
+	enter_queue ${hold:+--hold}
 	# The squash is built on origin's tip, fetched here, never on the main checkout's local
 	# base branch: that branch moves only when somebody pulls, so a landing since the last
 	# pull leaves it behind, and a squash built on it is refused at the push as a
@@ -909,6 +935,59 @@ squash)
 	note landing "squashed onto $base and pushed it$skipped_words"
 	note landed yes
 	printf 'squashed onto %s and pushed it%s\n' "$base" "$skipped_words"
+	update_landed_worktree "$base"
+	;;
+merge)
+	# The merge landed as itself, through the same queue a squash landing waits in: the
+	# lock is held around the fetch, the check and the push below, and this landing runs
+	# itself under it, so the wait happens before any of its work. HEAD is pushed exactly
+	# as it stands, so the branch it merged stands as an ancestor of --base afterwards;
+	# a squash or a pull-request squash-merge would take its tree and leave its ancestry
+	# behind, and whoever asks next whether it merged would settle the clash again.
+	enter_queue --merge
+	# The tip is fetched here, inside the queue, and read once: the push below names it as
+	# its expected old value, so a base that changes after this read is refused, never
+	# overwritten. A repo with no origin has no such tip, so a merge landing, which must
+	# put its commit on origin's landing branch, refuses there.
+	git remote get-url origin >/dev/null 2>&1 || refuse "this repo has no origin, so there is no $base tip to land the merge on and nothing was pushed"
+	git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" || refuse "could not fetch $base from origin, so there is no origin tip to land the merge on"
+	base_tip=$(git rev-parse --verify -q "refs/remotes/origin/$base") || refuse "there is no $base branch to land on"
+	head_commit=$(git rev-parse HEAD)
+	# The resolution was made against the tip it merged from. Where --base has moved past
+	# that tip, HEAD does not contain it, and landing HEAD would either be refused at the
+	# push as a non-fast-forward or, worse, move --base backwards over the new work: so it
+	# refuses here, and a fresh em starts a fresh resolver against the newer tip.
+	git merge-base --is-ancestor "$base_tip" "$head_commit" || refuse "$base moved on origin after the resolution was made, so the merge was not pushed"
+	# A settlement may leave $base's files exactly as they are: the landing side wins where
+	# the two clashed, or $base already holds everything the followed side has. Its tree then
+	# equals the tip's, and what lands is not a change of files but the ancestry, which is
+	# what the next reader asks about. So only a HEAD that is the tip itself refuses here.
+	[ "$head_commit" != "$base_tip" ] || refuse "the merge commit is already $base's tip, so nothing was pushed"
+	# The merged tree is checked in a worktree of its own, as a squash is, unless this Run
+	# already passed that tree with that check command.
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"; git worktree prune 2>/dev/null' EXIT
+	git worktree add -q --detach "$tmp/tree" "$head_commit"
+	check_tree "$tmp/tree" "$base" "$base_tip" "the merged tree" "$base is not pushed"
+	if ! push_out=$(git -C "$tmp/tree" push -q origin --force-with-lease="refs/heads/$base:$base_tip" "HEAD:refs/heads/$base" 2>&1); then
+		moved_to=
+		destination_read=
+		if git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null; then
+			destination_read=1
+			moved_to=$(git rev-parse --verify -q "refs/remotes/origin/$base" || true)
+		fi
+		if [ -n "$destination_read" ] && [ "$moved_to" != "$base_tip" ]; then
+			fail "$push_out" "$base changed after it was fetched, so the merge was not pushed and nothing was landed"
+		fi
+		push_reason=$(git_failure_reason "$push_out")
+		if [ -n "$push_reason" ]; then
+			fail "$push_out" "the merge was not pushed to $base: $push_reason"
+		fi
+		fail "$push_out" "the merge was not pushed to $base"
+	fi
+	note landing "merged onto $base and pushed it$skipped_words"
+	note landed yes
+	printf 'merged onto %s and pushed it%s\n' "$base" "$skipped_words"
 	update_landed_worktree "$base"
 	;;
 promote)

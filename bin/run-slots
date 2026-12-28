@@ -363,6 +363,20 @@ def start_message(arguments):
     return next((argument for argument in arguments if " · " in argument), "")
 
 
+def follows_of(arguments):
+    """The follows input a start carries, `follows=<branch>` handed to --input, or "".
+
+    Read from the arguments alone, as start_details reads the rest, so a waiting
+    factory-resolver start names the kind it is in its queue entry.
+    """
+    for argument in arguments:
+        if argument.startswith("follows="):
+            return argument[len("follows="):]
+        if argument.startswith("--input=follows="):
+            return argument[len("--input=follows="):]
+    return ""
+
+
 def start_details(arguments):
     """What a start is called and the pane that asked, read from its arguments alone.
 
@@ -940,6 +954,7 @@ def holder_main(
         "description": description,
         # The project and the question, for what shows the queue (factory_core/runs.py).
         "folder": os.getcwd(),
+        "follows": follows_of(arguments),
         "message": start_message(arguments),
         "slot": 0,
         "target": resumed_run_id,

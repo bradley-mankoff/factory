@@ -9,7 +9,17 @@ description: |
   `factory land` starts it when an Epic does not apply cleanly, or when the Epic and the newer work each
   pass the full check and fail it joined; nobody starts it by hand:
   archon workflow run factory-resolver --from <epic branch> --base <destination> --detach "<pane> · <epic id>"
+  `em` starts it in the other kind, when the landing branch follows another branch and the two clash
+  before a new Epic can be cut from the landing branch: there is no Epic branch and no Epic approval
+  in that start. It merges the followed branch into the landing branch so that both sides' work
+  stands, checks and reviews the result the same way, and lands it on the landing branch through
+  bin/land, after which the Epic can be opened:
+  archon workflow run factory-resolver --from origin/<landing branch> --base <landing branch> --input follows=<followed branch> --detach "<pane> · <epic id>"
 provider: pi
+inputs:
+  follows:
+    default: ""
+    description: The branch the landing branch (--base) follows, whose clash with it this Run settles before an Epic opens. Empty for the ordinary start on an approved Epic, which merges its destination instead.
 nodes:
   # A Run shares the main checkout's git config, so it is noted here and put back after the agents.
   - id: bead
@@ -20,17 +30,56 @@ nodes:
   - id: prompts
     bash: '"$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-resolver"'
 
-  # The Epic branch and its destination, as origin has them now. The Epic's head must still carry an unused
-  # approval for this destination, because a start may wait long in the queue and nobody has reviewed a
-  # commit pushed meanwhile. A repo with no origin, an origin that cannot be fetched and a head without
+  # The two sides, as origin has them now. In the ordinary kind that is the Epic branch and its
+  # destination, and the Epic's head must still carry an unused approval for this destination,
+  # because a start may wait long in the queue and nobody has reviewed a commit pushed meanwhile.
+  # In the landing-follows kind (the follows input named) it is the landing branch and the branch
+  # it follows, and no Epic branch or approval is asked for, because the Epic has not opened yet.
+  # A repo with no origin, an origin that cannot be fetched and a head without
   # that approval each end the Run here, in one sentence that is also left on the Epic.
   - id: resolver-target
     depends_on: [bead]
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      base_branch=${BASE_BRANCH:-main}
+      follows_branch=${INPUTS_FOLLOWS:-}
+      if [ -n "$follows_branch" ]; then
+        # The landing-follows kind: no Epic branch and no Epic approval are asked for here. The
+        # landing branch and the branch it follows are read from origin as they stand now, so a
+        # local copy that is behind, or none at all, settles nothing from this repo.
+        if ! git remote get-url origin >/dev/null 2>&1; then
+          no_origin_sentence="This repo has no origin, so the clash between $base_branch and the branch it follows, $follows_branch, cannot be settled by factory-resolver, which puts its resolution on $base_branch on origin."
+          bd comments add "$epic_id" "$no_origin_sentence" || true
+          echo "factory-resolver: $no_origin_sentence" >&2
+          exit 1
+        fi
+        if ! git fetch -q origin "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" "+refs/heads/$follows_branch:refs/remotes/origin/$follows_branch" 2>/dev/null; then
+          fetch_sentence="Origin could not be fetched, so $base_branch and $follows_branch could not be read before the clash between them can be settled."
+          bd comments add "$epic_id" "$fetch_sentence" || true
+          echo "factory-resolver: $fetch_sentence" >&2
+          exit 1
+        fi
+        landing_head=$(git rev-parse --verify -q "refs/remotes/origin/$base_branch" 2>/dev/null || true)
+        follows_commit=$(git rev-parse --verify -q "refs/remotes/origin/$follows_branch" 2>/dev/null || true)
+        [ -n "$landing_head" ] || { echo "factory-resolver: $epic_id names landing branch $base_branch, which this repo cannot name, so there is no clash to settle" >&2; exit 1; }
+        [ -n "$follows_commit" ] || { echo "factory-resolver: $epic_id names followed branch $follows_branch, which this repo cannot name, so there is no clash to settle" >&2; exit 1; }
+        # This Run's worktree was cut from the landing branch as this repo last fetched it,
+        # and a start may wait long for a slot: where the landing branch has moved on origin
+        # since, this branch does not stand on the head named here, so stop now instead of
+        # spending the Run settling a tip it cannot land on. A fresh em starts a fresh resolver.
+        [ "$(git rev-parse HEAD)" = "$landing_head" ] || { moved_sentence="Landing branch $base_branch moved to $landing_head on origin after this Run was cut from it, so a fresh em must start a fresh resolver before its clash with $follows_branch can be settled."; bd comments add "$epic_id" "$moved_sentence" || true; echo "factory-resolver: $moved_sentence" >&2; exit 1; }
+        printf '%s\n' "landing-follows" >"$ARTIFACTS_DIR/resolver-kind"
+        printf '%s\n' "$base_branch" >"$ARTIFACTS_DIR/resolver-landing-branch"
+        printf '%s\n' "$landing_head" >"$ARTIFACTS_DIR/resolver-landing-head"
+        printf '%s\n' "$follows_branch" >"$ARTIFACTS_DIR/resolver-follows-branch"
+        printf '%s\n' "$follows_commit" >"$ARTIFACTS_DIR/resolver-follows-commit"
+        misfit="the two changed the same lines, so the merge stops at conflicts"
+        if git merge-tree --write-tree "$landing_head" "$follows_commit" >/dev/null 2>&1; then misfit="the two merge without a conflict now, so the merge alone is the resolution"; fi
+        printf 'Kind: the landing branch follows %s, and the two clash before Epic %s opens; there is no Epic branch and no Epic approval in this start\nEpic: %s (not opened yet)\nLanding branch: %s\nLanding branch head: %s\nFollowed branch: %s\nFollowed branch head: %s\nStart head: %s\nCommit to merge into this branch: %s\nThe clash: %s\n' "$follows_branch" "$epic_id" "$epic_id" "$base_branch" "$landing_head" "$follows_branch" "$follows_commit" "$landing_head" "$follows_commit" "$misfit"
+        exit 0
+      fi
       epic_branch=$("$HOME/.local/share/factory/bin/factory" epic "$epic_id" branch)
       [ -n "$epic_branch" ] || { echo "factory-resolver: $epic_id names no Epic branch, so there is no clash to settle" >&2; exit 1; }
-      base_branch=${BASE_BRANCH:-main}
       if ! git remote get-url origin >/dev/null 2>&1; then
         no_origin_sentence="This repo has no origin, so the clash on Epic branch $epic_branch cannot be settled by factory-resolver, which puts its resolution on that branch on origin."
         bd comments add "$epic_id" "$no_origin_sentence" || true
@@ -59,13 +108,14 @@ nodes:
         echo "factory-resolver: $unapproved_sentence" >&2
         exit 1
       fi
+      printf '%s\n' "epic" >"$ARTIFACTS_DIR/resolver-kind"
       printf '%s\n' "$epic_branch" >"$ARTIFACTS_DIR/resolver-epic-branch"
       printf '%s\n' "$base_branch" >"$ARTIFACTS_DIR/resolver-epic-target"
       printf '%s\n' "$epic_head" >"$ARTIFACTS_DIR/resolver-epic-head"
       printf '%s\n' "$base_commit" >"$ARTIFACTS_DIR/resolver-base-commit"
       misfit="the two changed the same lines, so the merge stops at conflicts"
       if git merge-tree --write-tree "$epic_head" "$base_commit" >/dev/null 2>&1; then misfit="the two merge without a conflict, and only the merged tree fails the full check"; fi
-      printf 'Epic: %s\nEpic branch: %s\nEpic branch head: %s\nBase branch: %s\nBase commit: %s\nThe clash: %s\n' "$epic_id" "$epic_branch" "$epic_head" "$base_branch" "$base_commit" "$misfit"
+      printf 'Epic: %s\nEpic branch: %s\nEpic branch head: %s\nBase branch: %s\nBase commit: %s\nStart head: %s\nCommit to merge into this branch: %s\nThe clash: %s\n' "$epic_id" "$epic_branch" "$epic_head" "$base_branch" "$base_commit" "$epic_head" "$base_commit" "$misfit"
 
   # Merges the destination into this Run's own branch and commits, or gives the merge up and answers that
   # the two changes want opposite things, with the question to ask the person.
@@ -77,9 +127,9 @@ nodes:
     prompt: |
       $prompts.output.resolve
 
-      This Run stands on its own branch at the Epic branch head named below. Merge
-      the base commit named below into this branch and commit the resolution here;
-      push nothing and move no named branch.
+      This Run stands on its own branch at the start head named below. Merge the
+      commit named below as the one to merge into this branch and commit the
+      resolution here; push nothing and move no named branch.
 
       $resolver-target.output
 
@@ -103,7 +153,11 @@ nodes:
       main_checkout=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
       [ -n "$main_checkout" ] || { echo "factory-resolver: the main checkout could not be found, so no decision Ask was put on $epic_id" >&2; exit 1; }
       (cd "$main_checkout" && "$HOME/.local/share/factory/bin/factory" ask "$epic_id" decision "$question") || exit $?
-      printf 'put one decision Ask on Bead %s and landed nothing, with the Epic branch and %s as they were; the Ask words what each side would change for the person\n' "$epic_id" "$(cat "$ARTIFACTS_DIR/resolver-epic-target")" >"$ARTIFACTS_DIR/resolver-ending"
+      if [ "$(cat "$ARTIFACTS_DIR/resolver-kind" 2>/dev/null)" = "landing-follows" ]; then
+        printf 'put one decision Ask on Bead %s and landed nothing, with the landing branch %s and the followed branch %s as they were; the Ask words what each side would change for the person\n' "$epic_id" "$(cat "$ARTIFACTS_DIR/resolver-landing-branch")" "$(cat "$ARTIFACTS_DIR/resolver-follows-branch")" >"$ARTIFACTS_DIR/resolver-ending"
+      else
+        printf 'put one decision Ask on Bead %s and landed nothing, with the Epic branch and %s as they were; the Ask words what each side would change for the person\n' "$epic_id" "$(cat "$ARTIFACTS_DIR/resolver-epic-target")" >"$ARTIFACTS_DIR/resolver-ending"
+      fi
 
   # Always the project's full check, because this tree is what lands.
   - id: checks
@@ -134,32 +188,35 @@ nodes:
     prompt: |
       $prompts.output.review_spec
 
-      This Run settles one clash between an approved Epic and the latest work on its
-      destination. It does not review the Epic again, and it does not review the
-      destination's work: read only the resolution — the commits this branch gained
-      over the Epic branch head named below — against both sides' Specs. The Bead
-      below is the Epic itself, so its own description is the Epic's Spec.
-      The destination side's Specs are the Specs of the Epics whose commits stand in
-      the base commit past the Epic head (`git log --oneline <epic head>..<base
+      This Run settles one clash between the two sides the target below names. It
+      does not review either side's own work again: read only the resolution — the
+      commits this branch gained over the start head named below — against both
+      sides' Specs, where they have them. Where the target names an Epic branch,
+      the Bead below is that Epic, so its own description is the Epic's Spec, and
+      the destination side's Specs are the Specs of the Epics whose commits stand
+      in the base commit past the Epic head (`git log --oneline <epic head>..<base
       commit>` names each landed Epic in its subjects; read each one's Spec the same
-      way). Approve only when the resolution keeps each side's behaviour where the
+      way). Where the target names a landing branch and the branch it follows, the
+      Bead below is the Epic waiting to open and is not a side: the sides are the
+      two branches' work, judged by the Specs of the Epics their commits name the
+      same way, and by the commits themselves where the followed branch names no
+      Epic. Approve only when the resolution keeps each side's behaviour where the
       two can stand together, drops no side's work silently, and changes nothing the
       clash did not require. When the two merged without a conflict and only failed the
       full check together, the resolution is what makes that failure pass: withhold one
       that weakens a test or takes a side's behaviour away to get there. Where the two changes want opposite behaviour, the
       resolver has already asked the person instead of resolving, so a resolution
       that picks a side there withholds — unless the person's answered Ask on the
-      Epic already chose that side: a resolution that follows the answer the
+      Bead below already chose that side: a resolution that follows the answer the
       person gave approves on that point, because the person settled that clash
       themselves.
 
-      The Epic branch, its head, the base branch and the base commit are:
+      The two sides and their heads are:
 
       $resolver-target.output
 
-      The resolution is the diff from the Epic branch head to this branch's HEAD, and
-      the merged tree it makes with the base commit is the diff from the base commit
-      to HEAD; the commits are `git log --oneline` over those spans. This Run stands
+      The resolution is the diff from the start head to this branch's HEAD; the
+      commits are `git log --oneline` over that span. This Run stands
       on its own branch at the resolved head, so the tree in this folder is the
       merged tree the landing will check.
 
@@ -197,12 +254,27 @@ nodes:
 
   # Moves the approval to the settled head and puts that head on the Epic branch, on origin and in the
   # Epic Manager's worktree. Whatever fails before the push stands leaves both branches and the approval
-  # as they were.
+  # as they were. In the landing-follows kind there is no approval and no Epic branch: this step only
+  # checks the resolution builds on the landing head and contains the followed commit.
   - id: approve-epic
     depends_on: [review, git-config]
     when: "$review.output.approved == true"
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      if [ "$(cat "$ARTIFACTS_DIR/resolver-kind" 2>/dev/null)" = "landing-follows" ]; then
+        # No approval moves here: there is no Epic branch to move one to. The resolution
+        # must only build on the landing head it stood at and contain the followed commit;
+        # the next node lands it on the landing branch through bin/land.
+        landing_branch=$(cat "$ARTIFACTS_DIR/resolver-landing-branch")
+        landing_head=$(cat "$ARTIFACTS_DIR/resolver-landing-head")
+        follows_branch=$(cat "$ARTIFACTS_DIR/resolver-follows-branch")
+        follows_commit=$(cat "$ARTIFACTS_DIR/resolver-follows-commit")
+        resolved_head=$(git rev-parse HEAD)
+        git merge-base --is-ancestor "$landing_head" "$resolved_head" || { echo "factory-resolver: the resolution at $resolved_head does not build on landing branch $landing_branch at $landing_head, so nothing was landed" >&2; exit 1; }
+        git merge-base --is-ancestor "$follows_commit" "$resolved_head" || { echo "factory-resolver: the resolution at $resolved_head did not merge followed branch $follows_branch at $follows_commit, so nothing was landed" >&2; exit 1; }
+        printf 'settled the merge of %s into %s at %s\n' "$follows_branch" "$landing_branch" "$resolved_head"
+        exit 0
+      fi
       epic_branch=$(cat "$ARTIFACTS_DIR/resolver-epic-branch")
       base_branch=$(cat "$ARTIFACTS_DIR/resolver-epic-target")
       epic_head=$(cat "$ARTIFACTS_DIR/resolver-epic-head")
@@ -237,13 +309,26 @@ nodes:
       printf 'epic-review-approved:%s\n' "$resolved_head"
 
   # Lands the Epic as its review would have. When the destination moved and clashes again, `factory land`
-  # starts another resolver and this Run's ending says so.
+  # starts another resolver and this Run's ending says so. In the landing-follows kind it lands the
+  # settled merge on the landing branch through bin/land instead, and no Epic is landed or closed.
   - id: land-epic
     depends_on: [approve-epic]
     bash: |
       export FULL_CHECK_NODE=land-epic
       export FULL_CHECK_PASSED_FILE=$("$HOME/.local/share/factory/bin/full-check-record" path "$ARTIFACTS_DIR")
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      if [ "$(cat "$ARTIFACTS_DIR/resolver-kind" 2>/dev/null)" = "landing-follows" ]; then
+        # Lands the settled merge on the landing branch through bin/land --merge, the queue
+        # and all, as the merge itself and never as a squash: a squash would take its tree
+        # and leave the followed branch unmerged in git's ancestry, so the next em would
+        # settle the same clash again. Leaves the landing note bin/finish reports saying
+        # the Epic can open.
+        landing_branch=$(cat "$ARTIFACTS_DIR/resolver-landing-branch")
+        follows_branch=$(cat "$ARTIFACTS_DIR/resolver-follows-branch")
+        "$HOME/.local/share/factory/bin/land" --merge --base "$landing_branch" || exit $?
+        printf 'landed the merge of %s into %s, so Epic %s can be opened\n' "$follows_branch" "$landing_branch" "$epic_id" >"$ARTIFACTS_DIR/landing"
+        exit 0
+      fi
       base_branch=$(cat "$ARTIFACTS_DIR/resolver-epic-target")
       out=$("$HOME/.local/share/factory/bin/factory" land "$epic_id" --onto "$base_branch") || exit $?
       printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"

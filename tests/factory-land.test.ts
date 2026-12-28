@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { copyOf, putStandInBd } from "./fixtures/copy-template.ts";
@@ -3404,7 +3404,7 @@ const linkFactoryBin = (mac: Mac): void => {
 	const factoryBin = join(mac.home, ".local", "share", "factory", "bin");
 	mkdirSync(factoryBin, { recursive: true });
 
-	for (const name of ["bead", "epic-branch-fetch", "factory", "full-check", "full-check-record"]) {
+	for (const name of readdirSync(join(root, "bin"))) {
 		symlinkSync(join(root, "bin", name), join(factoryBin, name));
 	}
 };
@@ -3445,6 +3445,9 @@ const runResolverNode = (
 	};
 
 	delete env.INPUTS_CHECK_COMMAND;
+
+	if (!options.env?.INPUTS_FOLLOWS) {delete env.INPUTS_FOLLOWS;}
+
 	delete env.ADOPTED_RUN_DIR;
 
 	return spawnSync("bash", ["-c", body], { cwd: worktree, encoding: "utf8", env });
@@ -3888,6 +3891,197 @@ void test("a resolution review that withholds leaves its findings on the Epic an
 		assert.equal(ref(mac, epicBranch), epicBranchBefore, "the Epic branch did not move");
 		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
 		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** The stub resolver agent's merge for the landing-follows kind: merge origin's develop into a branch standing at base, settle clash.txt keeping both sides, commit. */
+const stubResolveFollowsMerge = (worktree: string): string => {
+	git(worktree, "fetch", "-q", "origin", "develop");
+	const merged = spawnSync("git", ["-C", worktree, "merge", "--no-commit", "refs/remotes/origin/develop"], { encoding: "utf8" });
+	assert.notEqual(merged.status, 0, "the stub merge meets the clash it settles");
+	writeFileSync(join(worktree, "clash.txt"), "the landing branch's work\nthe followed branch's work\n");
+	git(worktree, "add", "clash.txt");
+	git(worktree, "commit", "-qm", `settled the clash between base and develop for ${epic}`);
+
+	return git(worktree, "rev-parse", "HEAD");
+};
+
+/**
+ * A resolver Run of the landing-follows kind, as it stands before its first node: the landing
+ * branch base follows develop and the two clash in clash.txt on origin, fac-9 names no Epic
+ * branch and carries no approval, and the Run's worktree stands at origin's base.
+ */
+const startLandingFollowsRun = (mac: Mac, reference = "origin/base") => {
+	git(mac.repo, "checkout", "-q", "-b", "base", "main");
+	writeFileSync(join(mac.repo, "clash.txt"), "the landing branch's work\n");
+	git(mac.repo, "add", "clash.txt");
+	git(mac.repo, "commit", "-qm", "landing branch work");
+	git(mac.repo, "push", "-q", "origin", "base");
+	git(mac.repo, "checkout", "-q", "develop");
+	writeFileSync(join(mac.repo, "clash.txt"), "the followed branch's work\n");
+	git(mac.repo, "add", "clash.txt");
+	git(mac.repo, "commit", "-qm", "followed branch work");
+	git(mac.repo, "push", "-q", "origin", "develop");
+	git(mac.repo, "checkout", "-q", "main");
+	runBd(mac, "update", epic, "--remove-label", `epic-branch:${epicBranch}`);
+
+	linkFactoryBin(mac);
+	const artifacts = join(mac.dir, "landing-follows-artifacts");
+	mkdirSync(artifacts, { recursive: true });
+	const worktree = join(mac.dir, "landing-follows-worktree");
+	execFileSync("git", ["-C", mac.repo, "worktree", "add", "-q", "-b", "landing-follows-run", worktree, reference]);
+
+	return { artifacts, worktree, env: { BASE_BRANCH: "base", INPUTS_FOLLOWS: "develop" } };
+};
+
+void test("a stub resolver Run of the landing-follows kind settles the clash, lands it on the landing branch and leaves the unopened Epic untouched", () => {
+	const mac = makeMac();
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+		const baseTip = ref(mac, "base");
+		const developTip = ref(mac, "develop");
+		const epicBranchTip = ref(mac, epicBranch);
+
+		const target = runResolverNode(mac, worktree, artifacts, "resolver-target", { env });
+		assert.equal(target.status, 0, target.stderr);
+		assert.match(target.stdout, /Landing branch: base/, "the agent is told the landing branch");
+		assert.match(target.stdout, /Followed branch: develop/, "the agent is told the branch it follows");
+		assert.equal(readFileSync(join(artifacts, "resolver-landing-head"), "utf8").trim(), baseTip, "the target read the landing branch as origin has it");
+		assert.equal(readFileSync(join(artifacts, "resolver-follows-commit"), "utf8").trim(), developTip, "the target read the followed branch as origin has it");
+		assert.ok(!existsSync(join(artifacts, "resolver-epic-head")), "no agent is handed an Epic head, because there is none");
+
+		stubResolveFollowsMerge(worktree);
+
+		for (const node of ["checks", "approve-epic"]) {
+			const done = runResolverNode(mac, worktree, artifacts, node, { env });
+			assert.equal(done.status, 0, `${node}: ${done.stderr}`);
+		}
+
+		assert.equal(ref(mac, "base"), baseTip, "the approval step alone lands nothing");
+		assert.ok(!mac.bead(epic).labels.some((label) => label.startsWith("epic-review-approved")), "no Epic approval was asked for or moved");
+
+		const landed = runResolverNode(mac, worktree, artifacts, "land-epic", { env });
+
+		assert.equal(landed.status, 0, landed.stderr);
+		assert.equal(fileAt(mac, "base", "clash.txt"), "the landing branch's work\nthe followed branch's work\n", "the landing branch carries the settlement");
+		assert.match(readFileSync(join(artifacts, "landing"), "utf8"), /Epic fac-9 can be opened/, "the landing note bin/finish reports says the Epic can be opened");
+		assert.equal(ref(mac, epicBranch), epicBranchTip, "the Epic branch the bead no longer names did not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open to be opened");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "no Epic landing was spent");
+
+		// What em asks next: is the followed branch an ancestor of the landing branch on
+		// origin, so no merge is attempted again? A squash landing leaves it unmerged.
+		git(mac.repo, "fetch", "-q", "origin", "base", "develop");
+		assert.equal(spawnSync("git", ["-C", mac.repo, "merge-base", "--is-ancestor", "origin/develop", "origin/base"]).status, 0, "the followed branch stands merged into the landing branch");
+		assert.equal(spawnSync("git", ["-C", mac.repo, "merge-tree", "--write-tree", "origin/base", "origin/develop"]).status, 0, "merging the followed branch again asks for no settlement");
+
+		// The real finish node on the real landing note: the Notice the Project Manager
+		// gets says the Epic can be opened.
+		const finished = spawnSync(join(root, "bin", "finish"), ["factory-resolver"], {
+			cwd: worktree,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				HOME: mac.home,
+				PATH: `${join(mac.dir, "bin")}:${process.env.PATH ?? ""}`,
+				BD_STATE: join(mac.dir, "beads.json"),
+				HERDR_LOG: join(mac.dir, "herdr.log"),
+				ARCHON_LOG: join(mac.dir, "archon.log"),
+				ARTIFACTS_DIR: artifacts,
+				WORKFLOW_ID: "resolver-run-1",
+				ARGUMENTS: `pm-repo · ${epic}`,
+			},
+		});
+
+		assert.equal(finished.status, 0, finished.stderr);
+		assert.match(mac.notice("pm-repo"), /Epic fac-9 can be opened/, "the Notice says the Epic can be opened");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing-follows resolver in a project that lands by pull request still lands a merge the followed branch stands merged in, and opens no pull request", () => {
+	const mac = makeMac({ pullRequest: true });
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target", { env }).status, 0);
+		stubResolveFollowsMerge(worktree);
+
+		for (const node of ["checks", "approve-epic", "land-epic"]) {
+			const done = runResolverNode(mac, worktree, artifacts, node, { env });
+			assert.equal(done.status, 0, `${node}: ${done.stderr}`);
+		}
+
+		assert.equal(mac.ghCalls(), "", "no pull request was opened for a merge landing");
+		assert.equal(fileAt(mac, "base", "clash.txt"), "the landing branch's work\nthe followed branch's work\n", "the landing branch carries the settlement");
+		git(mac.repo, "fetch", "-q", "origin", "base", "develop");
+		assert.equal(spawnSync("git", ["-C", mac.repo, "merge-base", "--is-ancestor", "origin/develop", "origin/base"]).status, 0, "the followed branch stands merged into the landing branch");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open to be opened");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing-follows resolver that judges the two sides opposite puts one decision Ask on the unopened Epic and lands nothing", () => {
+	const mac = makeMac();
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+		const baseBefore = ref(mac, "base");
+		const developBefore = ref(mac, "develop");
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target", { env }).status, 0);
+		git(worktree, "fetch", "-q", "origin", "develop");
+		const merged = spawnSync("git", ["-C", worktree, "merge", "--no-commit", "refs/remotes/origin/develop"], { encoding: "utf8" });
+		assert.notEqual(merged.status, 0, "the stub merge meets the clash it judges");
+		git(worktree, "merge", "--abort");
+
+		const question = "If the landing branch wins, you won't see the followed work's prompt. If the followed branch wins, every save asks first. Which should you see?";
+		const result = runResolverNode(mac, worktree, artifacts, "opposite", { env, splice: { "$resolve.output.question": question } });
+
+		assert.equal(result.status, 0, result.stderr);
+		const asks = mac.comments(epic).filter((comment) => comment.startsWith("Ask: "));
+		assert.equal(asks.length, 1, "exactly one Ask stands on the Epic");
+		assert.equal(asks[0].split("\n").at(-1), `Question: ${question}`, "the Ask holds the resolver's question exactly as worded");
+		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /put one decision Ask on Bead fac-9 and landed nothing, with the landing branch base and the followed branch develop as they were/, "the ending note bin/finish reports");
+		assert.equal(ref(mac, "base"), baseBefore, "the landing branch did not move");
+		assert.equal(ref(mac, "develop"), developBefore, "the followed branch did not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing-follows settlement that leaves the landing branch's files as they are still lands, so the followed branch stands merged", () => {
+	const mac = makeMac();
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+		const baseTip = ref(mac, "base");
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target", { env }).status, 0);
+
+		// The settlement the landing side wins outright: a merge commit of the two tips
+		// carrying the landing branch's own tree, as when the person answers that side
+		// wins where the two clashed and nothing else differs.
+		const settled = git(worktree, "commit-tree", `${baseTip}^{tree}`, "-p", baseTip, "-p", ref(mac, "develop"), "-m", `settled the clash between base and develop for ${epic}`);
+		git(worktree, "reset", "-q", "--hard", settled);
+
+		for (const node of ["checks", "approve-epic", "land-epic"]) {
+			const done = runResolverNode(mac, worktree, artifacts, node, { env });
+			assert.equal(done.status, 0, `${node}: ${done.stderr}`);
+		}
+
+		assert.notEqual(ref(mac, "base"), baseTip, "the merge commit landed on the landing branch");
+		assert.equal(fileAt(mac, "base", "clash.txt"), "the landing branch's work\n", "the landing branch's files stand as they were");
+		git(mac.repo, "fetch", "-q", "origin", "base", "develop");
+		assert.equal(spawnSync("git", ["-C", mac.repo, "merge-base", "--is-ancestor", "origin/develop", "origin/base"]).status, 0, "the followed branch stands merged into the landing branch, so em opens the Epic");
+		assert.match(readFileSync(join(artifacts, "landing"), "utf8"), /Epic fac-9 can be opened/, "the landing note bin/finish reports says the Epic can be opened");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
