@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { installed, logOf, makeMac, profileValue, profileWithParts, shippedProfile, squashProfile, stub, withMac } from "./fixtures/install-mac.ts";
+import { installed, installedMac, logOf, makeMac, profileValue, profileWithParts, shippedProfile, squashProfile, stepped, stub, withMac } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 const usage = { name: "UsageBar", label: "com.bradley-mankoff.usagebar", part: "usage-app" };
@@ -50,31 +50,40 @@ const jobOf = (mac: Mac, app: App): Job => ({
 
 const partsOf = (mac: Mac): Array<string> => profileValue(mac.home, mac.profile, "PARTS").split(" ").filter(Boolean).sort();
 
+/** Runs the test's body on a copy of an installed Mac, whose Profile is then rewritten as
+ * given and whose launchctl log of the template install is cleared. */
+const onInstalledMac = (profile: string, body: (mac: Mac) => void): void => {
+	const mac = installedMac({ profile: squashProfile });
+	writeFileSync(mac.profile, profile);
+	writeFileSync(mac.logs.launchctl, "");
+	withMac(mac, body);
+};
+
 for (const [app, other] of [[usage, memory], [memory, usage]]) {
 	void test(`${app.part} opens its app at login while it is on and not while it is off, and leaves the app's files alone`, () => {
-		onMac(profileWithParts(app.part), (mac) => {
+		onInstalledMac(profileWithParts(app.part), (mac) => {
 			addApp(mac, app);
 			addApp(mac, other);
 			const before = [app, other].map((each) => bytesOf(mac, each));
 
-			installed(mac);
+			stepped(mac, "set_login_jobs");
 			assert.deepEqual(jobOf(mac, app), { disabled: false, loaded: true }, "on");
 			assert.deepEqual(jobOf(mac, other), { disabled: true, loaded: false }, "the other app's switch is off");
 
 			writeFileSync(mac.profile, profileWithParts(other.part));
-			assert.match(installed(mac), new RegExp(`${app.label}.*${app.part}`), "install says what it stopped, and the switch that brings it back");
+			assert.match(stepped(mac, "set_login_jobs"), new RegExp(`${app.label}.*${app.part}`), "install says what it stopped, and the switch that brings it back");
 			assert.deepEqual(jobOf(mac, app), { disabled: true, loaded: false }, "off");
 			assert.deepEqual(jobOf(mac, other), { disabled: false, loaded: true }, "a disabled job is on again");
 
-			assert.doesNotMatch(installed(mac), /com\.bradley-mankoff/, "a second install has nothing to say of either");
+			assert.doesNotMatch(stepped(mac, "set_login_jobs"), /com\.bradley-mankoff/, "a second run of the login-job step has nothing to say of either");
 			assert.deepEqual([app, other].map((each) => bytesOf(mac, each)), before, "no byte of either app changed");
 		});
 	});
 }
 
 void test("a switch that is on does nothing on a Mac without the app, and install says so", () => {
-	onMac(profileWithParts("usage-app"), (mac) => {
-		const printed = installed(mac);
+	onInstalledMac(profileWithParts("usage-app"), (mac) => {
+		const printed = stepped(mac, "set_login_jobs");
 		assert.match(printed, /usage-app.*com\.bradley-mankoff\.usagebar/);
 		assert.doesNotMatch(printed, /memory-app/, "a switch that is off has nothing to say");
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /(enable|disable|bootstrap|bootout).*com\.bradley-mankoff/);
@@ -82,12 +91,12 @@ void test("a switch that is on does nothing on a Mac without the app, and instal
 });
 
 void test("an app's job that launchd loaded from another home's folder is left alone, on or off", () => {
-	onMac(profileWithParts("usage-app"), (mac) => {
+	onInstalledMac(profileWithParts("usage-app"), (mac) => {
 		addApp(mac, usage);
 		addApp(mac, memory);
 		const elsewhere = [usage, memory].map(({ label }) => `${label}\t/Users/somebody/Library/LaunchAgents/${label}.plist`);
 		writeFileSync(loadedFile(mac), `${elsewhere.join("\n")}\n`);
-		installed(mac);
+		stepped(mac, "set_login_jobs");
 
 		for (const line of elsewhere) {assert.ok(logOf(loadedFile(mac)).split("\n").includes(line), `still loaded: ${line}`);}
 

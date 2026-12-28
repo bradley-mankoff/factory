@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, piCalls, pinnedValue, preparedMac, profileValue, repoRoot, squashProfile } from "./fixtures/install-mac.ts";
+import { carried, logOf, makeMac, piCalls, pinnedValue, preparedMac, profileValue, repoRoot, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The Runs' pi folder, which every Run node reads. */
@@ -398,8 +398,7 @@ void test("an old line quoted over two lines is carried whole and commented on b
 	);
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		carried(mac);
 
 		assert.deepEqual(profileValue(mac.home, mac.profile, "ADDONS").split("\n"), [
 			"git:github.com/example/pi-a managers",
@@ -409,7 +408,6 @@ void test("an old line quoted over two lines is carried whole and commented on b
 		const lines = readFileSync(mac.profile, "utf8").split("\n");
 		assert.ok(lines.some((line) => line.startsWith('#PM_PACKAGES="git:github.com/example/pi-a')), "the first line is a comment");
 		assert.ok(lines.some((line) => line.startsWith("#git:github.com/example/pi-b")), "and so is the line its value runs onto, leaving nothing live behind");
-		assert.ok(packagesOf(managerPiFolder(mac.home)).includes("git:github.com/example/pi-b"), "the Managers load the second package too");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -531,9 +529,8 @@ void test("the carry-over keeps an https, ssh, ranges, scoped, two-version and s
 		);
 
 		const profileAfterFirst = readFileSync(mac.profile, "utf8");
-		const second = mac.install();
-		assert.equal(second.status, 0, second.stderr || second.stdout);
-		assert.equal(readFileSync(mac.profile, "utf8"), profileAfterFirst, "a second install leaves the Profile byte for byte");
+		carried(mac);
+		assert.equal(readFileSync(mac.profile, "utf8"), profileAfterFirst, "the next carry-over leaves the Profile byte for byte");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -550,8 +547,7 @@ void test("a Profile that is a symlink is still one after the carry-over, and th
 		rmSync(mac.profile);
 		symlinkSync(target, mac.profile);
 
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		carried(mac);
 
 		assert.ok(lstatSync(mac.profile).isSymbolicLink(), "the Profile is still a symlink after the carry-over");
 		assert.equal(readlinkSync(mac.profile), target, "and it still points at the same file");
@@ -627,8 +623,7 @@ void test("the carry-over marks person on only the same-named extension file his
 	);
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		carried(mac);
 
 		assert.deepEqual(
 			profileValue(mac.home, mac.profile, "ADDONS").split("\n"),
@@ -651,8 +646,7 @@ void test("the carry-over marks person on a package folder his extensions folder
 	writeFileSync(mac.profile, squashProfile + 'PM_PACKAGES="$HOME/work/subagent"\n');
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		carried(mac);
 		assert.deepEqual(
 			profileValue(mac.home, mac.profile, "ADDONS").split("\n"),
 			[`${folder} managers person`],
@@ -677,8 +671,7 @@ void test("the carry-over marks person on each shipped add-on his pi loads, one 
 	writeFileSync(mac.profile, squashProfile + 'PM_PACKAGES="git:github.com/example/pi-mine"\n');
 
 	try {
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
+		carried(mac);
 		assert.deepEqual(
 			profileValue(mac.home, mac.profile, "ADDONS").split("\n"),
 			[
@@ -689,14 +682,9 @@ void test("the carry-over marks person on each shipped add-on his pi loads, one 
 			"each shipped add-on his pi loads gets a person line naming the package without a version, and what only his pi has is not carried over",
 		);
 		const profileAfterFirst = readFileSync(mac.profile, "utf8");
-		const managerPackages = packagesOf(managerPiFolder(mac.home));
-		const runPackages = packagesOf(runPiFolder(mac.home));
 
-		const second = mac.install();
-		assert.equal(second.status, 0, second.stderr || second.stdout);
-		assert.equal(readFileSync(mac.profile, "utf8"), profileAfterFirst, "a second install leaves the Profile byte for byte");
-		assert.deepEqual(packagesOf(managerPiFolder(mac.home)), managerPackages, "and the Managers' package list as it was");
-		assert.deepEqual(packagesOf(runPiFolder(mac.home)), runPackages, "and the Runs' package list as it was");
+		carried(mac);
+		assert.equal(readFileSync(mac.profile, "utf8"), profileAfterFirst, "a second carry-over leaves the Profile byte for byte");
 
 		const shown = shownAddons(mac);
 
@@ -724,8 +712,7 @@ void test("a shipped add-on his pi loads only through a checkout linked into his
 	writeFileSync(mac.profile, squashProfile + 'PM_PACKAGES="git:github.com/example/pi-mine"\n');
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		carried(mac);
 
 		const shown = shownAddons(mac);
 

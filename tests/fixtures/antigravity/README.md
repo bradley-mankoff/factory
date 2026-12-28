@@ -2,8 +2,9 @@
 
 Two npm/git packages the tests in `tests/antigravity-bridge.test.ts` load under pi,
 kept here as the exact artifacts rather than fetched, so the tests need no network
-and run the same code on every Mac. Both are unpacked in a scratch folder per test
-by `tests/fixtures/antigravity-mac.ts`.
+and run the same code on every Mac. The bridge is unpacked once in a scratch folder
+for a test file by `tests/fixtures/antigravity-mac.ts`, and pi-soft-delete is unpacked
+per test.
 
 - `pi-antigravity-bridge-1.23.12.tgz`: `@estebanforge/pi-antigravity-bridge`
   1.23.12 from npm, the release `bin/factory_core/addons.py` pins as

@@ -1486,3 +1486,15 @@ export const installed = (mac: Mac): string => {
 
 	return result.stdout + result.stderr;
 };
+
+/** A step of install.sh that must succeed on this Mac, as all it printed. */
+export const stepped = (mac: Mac, commands: string): string => {
+	const result = mac.step(commands);
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout + result.stderr;
+};
+
+/** Brings the old lines over into ADDONS and PARTS, as an install does first, and gives what it printed. */
+export const carried = (mac: Mac): string =>
+	stepped(mac, 'addons_py carry --profile "$profile" --person-dir "$HOME/.pi/agent"');
