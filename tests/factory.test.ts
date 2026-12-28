@@ -2998,6 +2998,7 @@ void test("factory asks --json gives a gate's Where, Now and Judge sentences as 
 		assert.deepEqual(JSON.parse(result.stdout), [
 			{
 				project: "calc",
+				id: "f0a1@2026-11-18T18:51:09.649Z",
 				kind: "gate",
 				bead: "fac-1",
 				run: "f0a1",
@@ -3281,6 +3282,60 @@ void test("a gate's Ask carries no video link when the video is not in the demo 
 		assert.equal(result.status, 0, result.stderr);
 		const [ask] = JSON.parse(result.stdout);
 		assert.equal("video" in ask, false, "a link to a missing video would fail the Human's tap");
+		assert.equal("slideshow" in ask, false, "a link to a missing slideshow would fail the Human's tap");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a gate's Ask in factory asks carries the private link to its slideshow in its own field when the Mac names DEMOS_URL and the slideshow is there", () => {
+	const mac = makeMac();
+
+	try {
+		const demos = projectWithPausedGate(mac);
+		writeFileSync(join(demos, "f0a1.html"), "<html>the slideshow</html>");
+
+		const result = mac.run(["asks", "--json"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		const [ask] = JSON.parse(result.stdout);
+		assert.equal(ask.slideshow, "https://mac.example-tailnet.ts.net/demos/f0a1.html");
+		assert.equal("video" in ask, false, "a slideshow is not carried as a video");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a gate's Ask carries both links when the demo folder holds a slideshow and a video for its Run", () => {
+	const mac = makeMac();
+
+	try {
+		const demos = projectWithPausedGate(mac);
+		writeFileSync(join(demos, "f0a1.html"), "<html>the slideshow</html>");
+		writeFileSync(join(demos, "f0a1.mp4"), "the video");
+
+		const result = mac.run(["asks", "--json"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		const [ask] = JSON.parse(result.stdout);
+		assert.equal(ask.slideshow, "https://mac.example-tailnet.ts.net/demos/f0a1.html");
+		assert.equal(ask.video, "https://mac.example-tailnet.ts.net/demos/f0a1.mp4");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks shows a gate's slideshow link in its text so the Human can tap it", () => {
+	const mac = makeMac();
+
+	try {
+		const demos = projectWithPausedGate(mac);
+		writeFileSync(join(demos, "f0a1.html"), "<html>the slideshow</html>");
+
+		const result = mac.run(["asks"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /^ {2}Slideshow: https:\/\/mac\.example-tailnet\.ts\.net\/demos\/f0a1\.html$/m);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

@@ -18,9 +18,9 @@ BIN = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 FACTORY_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "factory")
 
 
-# The demo folder install makes for the videos a Human gate shows, named in every
+# The demo folder install makes for the demos a Human gate shows, named in every
 # project's .archon/.env as FACTORY_DEMOS. It stands in for a project set up before that
-# key existed, so a gate's video is still found (fac-3mz.7).
+# key existed, so a gate's demo is still found (fac-3mz.7).
 FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
 
 

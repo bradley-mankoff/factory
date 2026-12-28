@@ -244,14 +244,14 @@ SETTINGS = [
         confirmation="A landing refuses these branches, and under the squash landing nothing lands on a repo not named here.",
     ),
     _entry(
-        "DEMOS_URL", "Where demo videos are reached",
-        "Where a Human gate's demo video is reached: the base address `tailscale serve` publishes, so a gate's Ask carries <DEMOS_URL>/<run id>.mp4 and any screen that shows text can play it, while the video stays on this Mac.",
+        "DEMOS_URL", "Where gate demos are reached",
+        "Where a Human gate's demo is reached: the base address `tailscale serve` publishes, so a gate's Ask carries <DEMOS_URL>/<run id>.html for a slideshow, or <DEMOS_URL>/<run id>.mp4 for a video, and any screen that shows text can reach it, while the demo stays on this Mac.",
         "address", "", "Pages and demos", "at once",
         allows_none=True,
-        none_means="a gate's message carries the video's file path instead of a link",
+        none_means="a gate's message carries the demo's file path instead of a link",
     ),
     _entry(
-        "DEMOS_SERVE", "Whether install serves demo videos",
+        "DEMOS_SERVE", "Whether install serves demos",
         "Whether install serves the demo folder from a small local web server at login and forwards it on this Mac's Tailscale address, so demo links work from a phone. Without it, install starts no server and publishes nothing to the tailnet.",
         "choice", "", "Pages and demos", "after Apply",
         choices=["tailscale"],

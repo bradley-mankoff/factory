@@ -83,6 +83,7 @@ const start = async (): Promise<Running> => {
 	const folder = join(root, "demos");
 	mkdirSync(folder);
 	writeFileSync(join(folder, "run.mp4"), video);
+	writeFileSync(join(folder, "run.html"), "<html>the slideshow</html>");
 	writeFileSync(join(root, "secret.txt"), "beside the demo folder");
 	const port = await freePort();
 	const server = spawn(join(repoRoot, "bin", "demos-serve"), [folder, String(port)], { stdio: "ignore" });
@@ -137,6 +138,16 @@ void test("the demo server answers a request for a video with the file's bytes",
 	assert.equal(answer.status, 200);
 	assert.equal(answer.body.toString(), video);
 	assert.equal(answer.headers["accept-ranges"], "bytes", "it says it takes Range requests");
+});
+
+void test("the demo server answers a request for a slideshow with its HTML, as it answers a video", async (t) => {
+	const server = await start();
+	t.after(server.stop);
+
+	const answer = await server.ask({ path: "/run.html" });
+	assert.equal(answer.status, 200);
+	assert.equal(answer.headers["content-type"], "text/html");
+	assert.equal(answer.body.toString(), "<html>the slideshow</html>");
 });
 
 void test("the demo server answers Safari's Range request with 206 and the whole video", async (t) => {

@@ -7,10 +7,10 @@ The Mac App Store and standalone editions of Tailscale cannot serve files from d
 ("Path serving is not supported on macOS due to sandbox restrictions",
 tailscale.com/kb/1065/macos-variants), so install starts this at login as the launchd job
 factory.demos and has `tailscale serve` forward the /demos path of the Mac's Tailscale
-address to http://127.0.0.1:<port>. The server binds 127.0.0.1 alone, so the videos are
+address to http://127.0.0.1:<port>. The server binds 127.0.0.1 alone, so the demos are
 reached through this Mac's tailnet and never from the network around it, and it answers
 Range requests with 206, because Safari on iPhone plays an mp4 only from a server that
-does.
+does. A slideshow arrives as the one HTML file a Run wrote, pictures held inside it.
 """
 import mimetypes
 import os
@@ -43,12 +43,12 @@ class Demos(BaseHTTPRequestHandler):
     do_POST = do_DELETE = do_PATCH = do_PUT
 
     def read_only(self):
-        """Refuses every request that would change the folder: a Run writes its video, a
+        """Refuses every request that would change the folder: a Run writes its demo, a
         request only reads it."""
         self.refuse(405, b"the demo folder is read only\n", headers=(("Allow", "GET, HEAD"),))
 
     def refuse(self, status, body, send_body=True, headers=()):
-        """Answers a request that reaches no video: a status, a plain text body saying why
+        """Answers a request that reaches no demo: a status, a plain text body saying why
         and any header that goes with the status. A HEAD request gets the same answer
         without the body, as HTTP asks."""
         self.send_response(status)
@@ -63,7 +63,7 @@ class Demos(BaseHTTPRequestHandler):
     def file_path(self):
         """The path of the file this request names inside the folder, or None.
 
-        The folder holds a Run's video by its name and nothing else, so a request for the
+        The folder holds a Run's demo by its name and nothing else, so a request for the
         folder itself is not found, and neither is one that climbs out of it with .., an
         absolute path or a link: the folder is the whole of what this server publishes.
         """
@@ -102,11 +102,11 @@ class Demos(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
         if send_body:
-            with open(path, "rb") as video:
-                video.seek(start)
+            with open(path, "rb") as demo:
+                demo.seek(start)
                 remaining = length
                 while remaining:
-                    chunk = video.read(min(remaining, 64 * 1024))
+                    chunk = demo.read(min(remaining, 64 * 1024))
                     if not chunk:
                         break
                     self.wfile.write(chunk)

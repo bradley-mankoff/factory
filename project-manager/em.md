@@ -20,7 +20,7 @@ Take the next one `bd ready --exclude-type=spike,epic` shows for this Epic, and 
 
 Read the Run and the Bead before you act.
 
-- **It landed.** The Run recorded itself and closed the Bead. Pull nothing: the landing updated your worktree. Pass on to your Epic Owner any notes the spec review left on the Bead, naming the Run, the Bead and how many, and go on without waiting. A Bead labelled `after-landing` stays open for the steps its description names: do them, then close it. Then remove the Run's worktree with the command its Notice gives, and its demo video, `$FACTORY_DEMOS/<run id>.mp4`.
+- **It landed.** The Run recorded itself and closed the Bead. Pull nothing: the landing updated your worktree. Pass on to your Epic Owner any notes the spec review left on the Bead, naming the Run, the Bead and how many, and go on without waiting. A Bead labelled `after-landing` stays open for the steps its description names: do them, then close it. Then remove the Run's worktree with the command its Notice gives.
 - **The machine failed, for the first time in this Run**: the work step timed out with its work committed, a check died waiting for its slot, or a model's provider timed out. Go on at once without asking. When the work step itself failed, start the same Workflow with `--adopt <run id>`; when a later step did, `archon workflow resume <run id> --detach`. Give an adopting Run the same message and check command again, and no `--base`.
 - **Anything else that did not land**, a second machine failure included. Comment on the Bead: `Run <run id>, Workflow <name>: ended without a landing at <step>. <What went wrong.>` Then tell your Epic Owner the Run, the Bead, the step, and the withheld findings or the failing check, and leave the branch and worktree as they are. Start nothing on that Bead until the answer comes, and then do what it says.
 
@@ -28,9 +28,9 @@ A withheld Run's work is on its branch, so its worktree goes only when the work 
 
 ## A demo gate
 
-The Notice names the video. Watch all of it first, as the `record-demo` skill says. What you can name as wrong is a defect and never the Human's question: an error on screen, text that overlaps or is cut off, an internal name or id, a control that is there only for testing. Those go back for rework, not to the Human.
+The Notice names the demo. Look through all of it before you ask, as the `record-demo` skill says: write a slideshow's pictures out with `~/.local/share/factory/demo/slideshow --extract $FACTORY_DEMOS/<run id>.html <a folder you made>` and read each one, or watch the whole video, `$FACTORY_DEMOS/<run id>.mp4`. What you can name as wrong is a defect and never the Human's question: an error on screen, text that overlaps or is cut off, an internal name or id, a control that is there only for testing. Those go back for rework, not to the Human.
 
-Then `factory ask <bead id> gate "<the question>"`: the question is the Notice's own sentences about the piece, word for word, with the demo's link. The Human judges how it looks and feels and whether it fits, from the video alone. His yes lands it. His no goes to your Epic Owner, who tells you what to rework.
+Then `factory ask <bead id> gate "<the question>"`: the question is the Notice's own sentences about the piece, word for word, with the demo's link. The Human judges how it looks and feels and whether it fits, from the demo alone. His yes lands it. His no goes to your Epic Owner, who tells you what to rework. Once you have acted on his answer, delete that demo file by its exact path.
 
 ## When every Bead is done
 

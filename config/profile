@@ -159,16 +159,15 @@ PROTECTED_TARGETS=
 
 # --- Pages and demos ---
 
-# Where demo videos are reached. Where a Human gate's demo video is reached: the base address
-# `tailscale serve` publishes, so a gate's Ask carries <DEMOS_URL>/<run id>.mp4 and any screen that
-# shows text can play it, while the video stays on this Mac. It takes an address with no spaces, or
-# none.
+# Where gate demos are reached. Where a Human gate's demo is reached: the base address `tailscale
+# serve` publishes, so a gate's Ask carries <DEMOS_URL>/<run id>.html for a slideshow, or
+# <DEMOS_URL>/<run id>.mp4 for a video, and any screen that shows text can reach it, while the demo
+# stays on this Mac. It takes an address with no spaces, or none.
 #DEMOS_URL=
 
-# Whether install serves demo videos. Whether install serves the demo folder from a small local web
-# server at login and forwards it on this Mac's Tailscale address, so demo links work from a phone.
-# Without it, install starts no server and publishes nothing to the tailnet. It takes tailscale or
-# none.
+# Whether install serves demos. Whether install serves the demo folder from a small local web server
+# at login and forwards it on this Mac's Tailscale address, so demo links work from a phone. Without
+# it, install starts no server and publishes nothing to the tailnet. It takes tailscale or none.
 #DEMOS_SERVE=
 
 # Who may answer on the status page. The person's Tailscale login, recorded by install from

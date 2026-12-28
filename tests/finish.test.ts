@@ -333,22 +333,42 @@ void test("a held landing in the gated Workflow's Notice names what the gate dec
 	);
 });
 
-void test("a gated Run whose demo left no video says the demo failed and the Human gate did not open", () => {
+void test("a gated Run whose demo left neither slideshow nor video says the demo failed and the Human gate did not open", () => {
 	// bin/land --hold leaves `held` and `landing` before the gate, and ask-human writes
 	// `demo-failed` and fails instead of asking the Human. The Notice must report the failed
 	// demo, not the landing the gate never decided.
 	const h = makeHarness();
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
-	h.note("demo-failed", "the demo node failed to record a video\n");
+	h.note("demo-failed", "the demo node failed to leave a demo\n");
 
 	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-build) for Bead fac-1 ended because the demo node failed to record a video, so the Human gate did not open; archon workflow get run-123 names the demo's failure.",
+		"Run run-123 (factory-build) for Bead fac-1 ended because the demo node failed to leave a demo, so the Human gate did not open; archon workflow get run-123 names the demo's failure.",
 	);
+});
+
+void test("a gated Run whose gate question could not be read says the gate did not open because the question could not be read, and never that the work is held", () => {
+	// gate-question writes `gate-question-failed` and fails before any gate opens, while
+	// bin/land --hold has already left `held` and `landing`. The Notice must report the
+	// unread question, not the hold the gate was to decide (fac-as77.170.2).
+	const h = makeHarness();
+	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
+	h.note("gate-question-failed", "the gate's question could not be read\n");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	const notice = noticeText(h);
+	assert.equal(
+		notice,
+		"Run run-123 (factory-build) for Bead fac-1 ended because the gate's question could not be read, so the Human gate did not open; archon workflow get run-123 names the gate-question node's failure.",
+	);
+	assert.doesNotMatch(notice, /\bheld\b/, "the Notice never says the work is held for a gate that did not open");
 });
 
 void test("a rejected gated Run's Notice says the gate rejected it, names the Human's reason and says it did not land", () => {
@@ -1106,7 +1126,7 @@ void test("a demo-failed Run's Notice names the bare removal, because its held w
 	h.branch("factory-build-1795000000025");
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
-	h.note("demo-failed", "the demo node failed to record a video\n");
+	h.note("demo-failed", "the demo node failed to leave a demo\n");
 
 	const result = h.run("factory-build");
 
@@ -1500,7 +1520,7 @@ void test("a resumed pass whose land node refuses names land and says it failed 
 	]);
 });
 
-void test("a resumed pass whose demo left no video names ask-human and says it failed on the resumed pass", () => {
+void test("a resumed pass whose demo left neither slideshow nor video names ask-human and says it failed on the resumed pass", () => {
 	// The gated Workflow's ask-human node leaves demo-failed and fails, a resumed-pass
 	// ending that did not land like a land refusal, so its Notice carries the same
 	// resumed-pass wording rather than only naming the demo's failure
@@ -1513,13 +1533,13 @@ void test("a resumed pass whose demo left no video names ask-human and says it f
 	const resumedAt = new Date(Date.now() - 60_000);
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
-	h.note("demo-failed", "the demo node failed to record a video\n");
+	h.note("demo-failed", "the demo node failed to leave a demo\n");
 	const resumed = h.run("factory-build", { ...h.archonLogs(managerResumedTranscriptAt(resumedAt)), ...h.outcomes("ask-human") });
 	assert.equal(resumed.status, 0, resumed.stderr);
 
 	assert.deepEqual(noticeLines(h), [
 		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed.",
-		"Run run-123 (factory-build) for Bead fac-1 ended because the demo node failed to record a video, so the Human gate did not open; the ask-human node failed on the resumed pass.",
+		"Run run-123 (factory-build) for Bead fac-1 ended because the demo node failed to leave a demo, so the Human gate did not open; the ask-human node failed on the resumed pass.",
 	]);
 });
 

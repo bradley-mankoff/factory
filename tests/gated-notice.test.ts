@@ -1,7 +1,8 @@
 /**
  * factory-build's Notice before its Human gate (GLOSSARY.md, `Notice`): the message
  * the Project Manager reads to know a Run waits on the Human, and the one that carries the
- * demo video the Human judges from (fac-3mz.7). The seam is the Workflow's own shell
+ * demo the Human judges from
+ * (fac-3mz.7, fac-as77.170.2). The seam is the Workflow's own shell
  * steps: the test reads the shell Archon runs from the Workflow file and runs it for a Run,
  * with a temporary home whose notices folder receives the Notice through the real
  * bin/tell-pm, and the Factory's helpers linked where the node finds them. The gate's
@@ -147,19 +148,19 @@ const runGate = (mac: Mac): Run => {
 	};
 };
 
-/** A Run whose demo left the video the Human judges from, for the Bead given or the footer Bead above. */
-const makeRun = (profile: string, bead?: BeadFixture): Run => {
+/** A Run whose demo left the file named for the Human to judge from, for the Bead given or the footer Bead above. */
+const makeRun = (profile: string, bead?: BeadFixture, demo = "run-123.html"): Run => {
 	const mac = makeMac(profile, bead);
-	writeFileSync(join(mac.demos, "run-123.mp4"), "the video");
+	writeFileSync(join(mac.demos, demo), "the demo");
 
 	return runGate(mac);
 };
 
-/** A Run whose demo left no video for the Human to judge. */
-const makeRunWithNoVideo = (profile: string): Run => runGate(makeMac(profile));
+/** A Run whose demo left neither slideshow nor video for the Human to judge. */
+const makeRunWithNoDemo = (profile: string): Run => runGate(makeMac(profile));
 
 void test("the Notice before the gate names the video's private link when the Mac names DEMOS_URL", () => {
-	const run = makeRun("DEMOS_URL=https://mac.example-tailnet.ts.net/demos\n");
+	const run = makeRun("DEMOS_URL=https://mac.example-tailnet.ts.net/demos\n", footerBead, "run-123.mp4");
 
 	try {
 		assert.equal(run.status, 0, run.stderr);
@@ -170,25 +171,66 @@ void test("the Notice before the gate names the video's private link when the Ma
 });
 
 void test("a Profile that names no DEMOS_URL leaves the Notice naming the video's path", () => {
-	const run = makeRun("# This Mac names no DEMOS_URL.\n");
+	const run = makeRun("# This Mac names no DEMOS_URL.\n", footerBead, "run-123.mp4");
 
 	try {
 		assert.equal(run.status, 0, run.stderr);
 		const notice = run.notice();
-		assert.match(notice, /demo video at .*\/demos\/run-123\.mp4/);
+		assert.match(notice, /demo at .*\/demos\/run-123\.mp4/);
 		assert.doesNotMatch(notice, /https?:\/\/\S*\/demos\/run-123\.mp4/, "no link to the video is named");
 	} finally {
 		rmSync(run.dir, { recursive: true, force: true });
 	}
 });
 
-void test("a gate whose demo left no video ends the Run with a demo-failed note, instead of asking the Human", () => {
-	const run = makeRunWithNoVideo("# This Mac names no DEMOS_URL.\n");
+void test("the Notice before the gate names the slideshow's private link when the Run left an HTML demo and the Mac names DEMOS_URL", () => {
+	const run = makeRun("DEMOS_URL=https://mac.example-tailnet.ts.net/demos\n");
+
+	try {
+		assert.equal(run.status, 0, run.stderr);
+		assert.match(run.notice(), /demo at https:\/\/mac\.example-tailnet\.ts\.net\/demos\/run-123\.html/);
+	} finally {
+		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a Profile that names no DEMOS_URL leaves the Notice naming the slideshow's path", () => {
+	const run = makeRun("# This Mac names no DEMOS_URL.\n");
+
+	try {
+		assert.equal(run.status, 0, run.stderr);
+		const notice = run.notice();
+		assert.match(notice, /demo at .*\/demos\/run-123\.html/);
+		assert.doesNotMatch(notice, /https?:\/\/\S*\/demos\/run-123\.html/, "no link to the slideshow is named");
+	} finally {
+		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a gate whose demo left neither slideshow nor video ends the Run with a demo-failed note naming the demo, instead of asking the Human", () => {
+	const run = makeRunWithNoDemo("# This Mac names no DEMOS_URL.\n");
 
 	try {
 		assert.notEqual(run.status, 0, "the node fails, so the Human gate does not open");
-		assert.equal(run.note("demo-failed"), "the demo node failed to record a video\n", "the Run leaves the note bin/finish reads");
+		assert.equal(run.note("demo-failed"), "the demo node failed to leave a demo\n", "the Run leaves the note bin/finish reads, naming the demo and not a video");
 		assert.equal(run.sentNotice(), false, "the Project Manager was not asked to take the gate to the Human");
+	} finally {
+		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a gate whose question could not be read opens no gate and leaves the note bin/finish reads", () => {
+	// No Bead the stand-in bd can show: demo-lines fails, gate-question leaves its note
+	// and fails, and ask-human takes no gate to the Human (fac-as77.170.2).
+	const mac = makeMac("# This Mac names no DEMOS_URL.\n");
+	writeFileSync(join(mac.demos, "run-123.html"), "<html>the slideshow</html>");
+	writeFileSync(join(mac.dir, ".beads", "stand-in.json"), "[]");
+	const run = runGate(mac);
+
+	try {
+		assert.notEqual(run.status, 0, "the gate-question node fails on a Bead bd cannot show");
+		assert.equal(run.note("gate-question-failed"), "the gate's question could not be read\n", "the Run leaves the note bin/finish reads");
+		assert.equal(run.sentNotice(), false, "no gate is taken to the Human on an unread question");
 	} finally {
 		rmSync(run.dir, { recursive: true, force: true });
 	}
@@ -212,7 +254,7 @@ void test("the Notice before the gate carries the same three sentences and the d
 		assert.equal(run.status, 0, run.stderr);
 		const notice = run.notice();
 		assert.ok(notice.includes(footerSentences), "the Notice carries the gate's three sentences word for word");
-		assert.match(notice, /https:\/\/mac\.example-tailnet\.ts\.net\/demos\/run-123\.mp4/, "the Notice carries the demo's link");
+		assert.match(notice, /https:\/\/mac\.example-tailnet\.ts\.net\/demos\/run-123\.html/, "the Notice carries the demo's link");
 	} finally {
 		rmSync(run.dir, { recursive: true, force: true });
 	}

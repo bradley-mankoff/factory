@@ -13,8 +13,9 @@ matching, in the way an EM leading its Epic's worktree reads the same Asks as it
 Project Managers; checkouts sharing one Beads database are read once, grouped by
 bin/beads-groups (fac-uf8d.1, fac-uf8d.3). A gate is listed while its
 project's Archon queue lists the Run paused at it, with the Run's id and the Bead the Run's
-message names, and with the private link to its demo video when the Mac's Profile names
-DEMOS_URL and the video is there, which bin/demos-link owns; the link is named in the text
+message names, and with the private link to its demo when the Mac's Profile names
+DEMOS_URL and the demo is there, as `slideshow` or as `video` by its kind, which
+bin/demos-link owns; the link is named in the text
 list too, so the Human can tap it wherever the list is shown. Its JSON form is what
 screens such as archon-bar read, so they never reimplement the list. An Ask's id there is plain
 text to its callers: the id bd gives the Ask's comment, and for a gate one made from its Run and
@@ -617,25 +618,25 @@ def gate_ask_id(run, paused_at):
     return f"{run}@{paused_at or ''}"
 
 
-def demo_link(repo, run, limits=None):
-    """The private link to a gate's video, or None when the Mac names none or it is gone.
+def demo_link(repo, run, kind, limits=None):
+    """The private link to a gate's demo of one kind, or None when the Mac names none or it is gone.
 
-    The Mac's Profile names the base address and bin/demos-link owns the rule: the link is
-    <DEMOS_URL>/<run id>.mp4, and it is left out when the video file is not there, so a
-    gate never carries a link to a missing file. A project's .archon/.env names the demo
+    bin/demos-link owns which demo a Run left and its address. Where the Profile names no
+    DEMOS_URL it answers with the file's path, which no other screen can open, so only an
+    address with a scheme is carried. A project's .archon/.env names the demo
     folder install made; the Factory's own folder stands in for a project set up before
     that key existed.
     """
     demos = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_DEMOS") or FACTORY_DEMOS
     try:
-        result = run_bounded([os.path.join(BIN, "demos-link"), run, demos], limits=limits)
+        result = run_bounded([os.path.join(BIN, "demos-link"), run, demos, kind], limits=limits)
     except OSError:
-        # A Mac whose install predates the helper still lists its Asks, with no video link.
+        # A Mac whose install predates the helper still lists its Asks, with no demo link.
         return None
     if result is None:
         return None
     link = result.stdout.strip()
-    return link if result.returncode == 0 and link else None
+    return link if result.returncode == 0 and "://" in link else None
 
 
 def project_gates(repo, limits=None):
@@ -689,11 +690,13 @@ def project_gates(repo, limits=None):
             # back to the project's Project Manager, as an unrecorded Ask does (fac-as77.1.1).
             "asking_pane": started_pane or manager_pane,
         }
-        # The video is the one thing a gate's Ask adds beyond a question: the Human judges
-        # taste and fit from it, and a link lets any screen that shows text play it.
-        video = demo_link(repo, run, limits=limits)
-        if video:
-            ask["video"] = video
+        # The demo is the one thing a gate's Ask adds beyond a question: the Human judges
+        # taste and fit from it, and a link lets any screen that shows text reach it. A
+        # slideshow rides in its own field beside the video's, each only for its kind.
+        for kind in ("video", "slideshow"):
+            link = demo_link(repo, run, kind, limits=limits)
+            if link:
+                ask[kind] = link
         found.append(ask)
     return found, gates_unreadable
 
@@ -885,6 +888,8 @@ def asks(argv):
                 print(f"  {line}")
             if ask.get("video"):
                 print(f"  Video: {ask['video']}")
+            if ask.get("slideshow"):
+                print(f"  Slideshow: {ask['slideshow']}")
             print(f"  How to answer: {ask['how_to_answer']}")
     # An incomplete list is a failure, never read as nothing waiting: a project cut
     # off at a limit is named here, and a named project whose failed read an open

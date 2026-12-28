@@ -1137,7 +1137,7 @@ WRAPPER
 			fi
 		done
 	fi
-	# The record-demo skill's tools: trim-idle, and playwright-core driving the Human's
+	# The record-demo skill's tools: trim-idle and slideshow, and playwright-core driving the Human's
 	# own Chrome (channel 'chrome'), so no browser is downloaded.
 	rsync -a --delete --exclude node_modules --exclude package.json --exclude package-lock.json "$src/demo/" "$factory/demo/"
 	[ -d "$factory/demo/node_modules/playwright-core" ] || npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 >/dev/null
@@ -1191,7 +1191,7 @@ WRAPPER
 	# Manager folder's notice above already says it for a Mac with neither.
 	link_login "$pi_dir" || true
 
-	# The demo videos a Run records for a Human gate, in a folder the Factory owns
+	# The demos a Run makes for a Human gate, in a folder the Factory owns
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
 	mkdir -p "$factory/demos"
 	publish_demos
@@ -1246,7 +1246,7 @@ WRAPPER
 
 # Forwards one path of this Mac's Tailscale address to a loopback server, so only the
 # tailnet reaches it: $1 is the path ("/demos" or "/hub/"), $2 the server's port, and $3
-# what is published, named in the messages below ("the demo videos", "the hub page").
+# what is published, named in the messages below ("the demos", "the hub page").
 # The Tailscale CLI ships inside the Mac app and is often not on PATH, so the app's own
 # binary is used when PATH has none, as bin/land finds gh. Setting the same path again
 # changes nothing, so a second install is safe.
@@ -1261,7 +1261,7 @@ serve_on_tailnet() {
 }
 
 # Publishes the Factory's demo folder on this Mac's own tailnet when the Profile asks, so
-# a gate's video link, <DEMOS_URL>/<run id>.mp4, plays wherever the Human taps it
+# a gate's demo link, <DEMOS_URL>/<run id>.html or .mp4, opens wherever the Human taps it
 # (fac-3mz.7). DEMOS_SERVE=tailscale starts a login job that serves the folder on the
 # loopback address at the pinned port, and forwards the /demos path of the Mac's Tailscale
 # address to it with tailscale serve, which only the tailnet can reach; without that key
@@ -1272,19 +1272,19 @@ serve_on_tailnet() {
 publish_demos() {
 	demos_served || return 0
 	demos_job
-	serve_on_tailnet /demos "$demos_port" "the demo videos"
+	serve_on_tailnet /demos "$demos_port" "the demos"
 }
 
-# Whether this Mac serves the demo videos. The demo job is a login job too, so it needs the
+# Whether this Mac serves the demos. The demo job is a login job too, so it needs the
 # login-jobs part as well as the serve key (fac-amz.5).
 demos_served() {
 	[ "${DEMOS_SERVE-}" = tailscale ] && part_on login-jobs
 }
 
 # The local web server for the demo folder, as its own launchd job started at login.
-# Tailscale on this Mac forwards /demos to it (publish_demos), so a gate's video plays from
-# any screen without the video leaving the tailnet. bin/demos-serve binds the loopback
-# address and answers Range requests, which Safari on iPhone needs (fac-3mz.10).
+# Tailscale on this Mac forwards /demos to it (publish_demos), so a gate's demo opens from
+# any screen without the demo leaving the tailnet. bin/demos-serve binds the loopback
+# address and answers Range requests, which Safari on iPhone needs for a video (fac-3mz.10).
 demos_job() {
 	new=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -2445,7 +2445,7 @@ setup_project() {
 	# start gives the pane.
 	pane=$("$src/bin/pm-pane" "$repo")
 	read_profile
-	# Demo videos are the Factory's, so one FACTORY_DEMOS serves every project (fac-3mz.7).
+	# Demos are the Factory's, so one FACTORY_DEMOS serves every project (fac-3mz.7).
 	demos=$factory/demos
 	mkdir -p "$demos"
 
