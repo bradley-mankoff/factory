@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -501,10 +501,13 @@ void test("a demo video plays from the demos folder, with the part a player asks
 });
 
 void test("a server whose files an install has changed starts again on them, once they stand still", async () => {
-	const folder = scratchDir("factory-page-files-");
-	const ran = join(folder, "ran");
-	const server = join(folder, "hub-serve");
-	writeFileSync(join(folder, "screen.py"), "one\n");
+	const place = scratchDir("factory-page-files-");
+	const folder = join(place, "in-use");
+	const ran = join(place, "ran");
+	const server = join(place, "hub-serve");
+	mkdirSync(join(place, "1.0"));
+	writeFileSync(join(place, "1.0", "screen.py"), "one\n");
+	symlinkSync("1.0", folder);
 	writeFileSync(server, `#!/usr/bin/env python3
 import sys
 sys.path.insert(0, ${JSON.stringify(join(root, "bin"))})
@@ -528,6 +531,12 @@ start_again_when_replaced(${JSON.stringify(folder)}, 0.2)
 	assert.equal(times(), 1, "nothing changed, so it stays");
 	writeFileSync(join(folder, "screen.py"), "another\n");
 	await reaches(2);
+
+	// A version whose page is the same is still another folder, and the first will be deleted one day.
+	cpSync(join(place, "1.0"), join(place, "1.1"), { recursive: true, preserveTimestamps: true });
+	symlinkSync("1.1", join(place, "new"));
+	renameSync(join(place, "new"), folder);
+	await reaches(3);
 	assert.equal(up.exitCode, null, "in the same process, which its login job goes on watching");
 });
 

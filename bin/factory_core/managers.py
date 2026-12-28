@@ -24,15 +24,15 @@ import time
 from dataclasses import asdict, dataclass
 
 from factory_core import record
-from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER
 from factory_core.projects import main_checkout, project_name
 from factory_core.reads import find_herdr, run_command
 
 NOTICES = os.path.join(FACTORY_ROOT, "notices")
 RESTART_REQUESTS = os.path.join(FACTORY_ROOT, "restart")
-# The launchers, beside this command's folder, so a checkout starts its own and an install the installed.
-START = os.path.join(os.path.dirname(BIN), "project-manager", "start")
-START_GM = os.path.join(os.path.dirname(BIN), "project-manager", "gm")
+# The launchers, by the paths that last, because a Manager outlives this version. A checkout starts its own.
+START = os.path.join(LASTING_FOLDER, "project-manager", "start")
+START_GM = os.path.join(LASTING_FOLDER, "project-manager", "gm")
 
 # How long a caller waits for a Manager it started to take its pane's Notices: a warm start,
 # and the first start on a Mac, when pi still has its packages to load.

@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 
-from factory_core.place import BIN, FACTORY_ROOT, SETUP_MODELS_COMMAND, UPDATE_USAGE, USAGE
+from factory_core.place import FACTORY_ROOT, LASTING_FOLDER, SETUP_MODELS_COMMAND, UPDATE_USAGE, USAGE
 from factory_core import managers, run_packages, settings, upkeep
 
 
@@ -292,14 +292,14 @@ def report_missing_model_roles():
     """Names each Factory role with no model in this Mac's Chains file, as the update's last output.
 
     bin/missing-model-roles is the one check of which roles are missing, read against the
-    Chains file the Profile names. It runs from BIN, beside this command: after a release
-    update installs, that folder holds the new release's copies, so only that copy can
-    know a role the new release added. With every role set it prints nothing. A missing
-    role, and a check that cannot run or cannot answer, never fail the update: the check
-    says so in one line instead (fac-as77.139.5).
+    Chains file the Profile names. It is run by its lasting path, which leads to the new
+    release once an update has installed it, because only that one knows a role the new
+    release added. With every role set it prints nothing. A missing role, and a check that
+    cannot run or cannot answer, never fail the update: the check says so in one line
+    instead (fac-as77.139.5).
     """
     chains = chains_file()
-    helper = os.path.join(BIN, "missing-model-roles")
+    helper = os.path.join(LASTING_FOLDER, "bin", "missing-model-roles")
     try:
         done = subprocess.run([helper, chains], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):

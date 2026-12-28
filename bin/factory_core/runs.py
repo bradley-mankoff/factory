@@ -39,8 +39,7 @@ from factory_core.projects import listed_repos, project_name
 from factory_core.reads import archon_json, run_bounded, text_or_none
 
 # A Run in one of these states has a project in motion. A paused Run waits on a person or on
-# a resume: it holds its project's place, and a new release would change the programs it will
-# finish on, though it uses no processor and holds no slot.
+# a resume: it holds its project's place, though it uses no processor and holds no slot.
 GOING = ("running", "paused", "pending")
 # Well above what a Mac can hold going at once, so none is crowded out of the answer.
 GOING_LIMIT = 200
@@ -68,6 +67,8 @@ class Run:
     last_activity_at: str = ""
     folder: str = ""
     transcript: str = ""
+    # Archon's own copy of the Workflow library, made when the Run started.
+    workflow_source: str = ""
 
 
 def find_archon():
@@ -241,6 +242,7 @@ def _run(row, by_folder, names):
     pane, bead = pane_and_bead(str(row.get("user_message") or ""))
     metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     graph = metadata.get("terminal_graph") if isinstance(metadata.get("terminal_graph"), dict) else {}
+    source = metadata.get("workflow_source") if isinstance(metadata.get("workflow_source"), dict) else {}
     graph_ids = [step for step in graph.get("node_ids") or [] if isinstance(step, str)]
     active = [step for step in row.get("active_nodes") or [] if isinstance(step, str)]
     nodes = {node["nodeId"]: node for node in row.get("nodes") or [] if isinstance(node, dict) and isinstance(node.get("nodeId"), str)}
@@ -261,6 +263,7 @@ def _run(row, by_folder, names):
         last_activity_at=str(row.get("last_activity_at") or ""),
         folder=str(row.get("working_path") or ""),
         transcript=str(row.get("transcript_path") or ""),
+        workflow_source=str(source.get("root") or ""),
     )
 
 

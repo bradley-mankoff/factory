@@ -220,10 +220,10 @@ void test("a Mac whose Profile chooses the squash landing installs no OpenClaw f
 		assert.equal(wrapped.status, 0, wrapped.stderr);
 		assert.ok(logOf(mac.logs.archon).includes(`ARCHON_HOME=${archon} `), "the wrapper points Archon at the Profile's home");
 		assert.ok(logOf(mac.logs.archon).includes(`LIBRARY=${library} `), "the wrapper points a Run at the Profile's Workflow library");
-		// A core Workflow reads its flows from the library the Profile names, not the
-		// example's path.
+		// A core Workflow reads its flows from its own version's folder, whatever library it is in,
+		// because the next install replaces the library's.
 		const buildYaml = readFileSync(join(library, "factory", "factory-build", "factory-build.yaml"), "utf8");
-		assert.ok(buildYaml.includes("${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"), "the installed Workflow follows the Profile's library");
+		assert.match(buildYaml, /share\/factory\/versions\/[0-9a-f]+\/workflows\/factory\/factory-build"/);
 		assert.equal(buildYaml.includes("~/.local/share/factory/archon/workflows"), false);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

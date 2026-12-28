@@ -1,13 +1,14 @@
 """Upkeep: a change to the programs Runs and Managers run on takes one turn in the Run queue.
 
-A new release and an install that applies a changed setting both need a moment when nothing builds,
-because a build calls the live files an install replaces. Each used to wait for that moment by a
-rule of its own, and on a busy Mac it never came. Here they wait together: the turn holds new
-starts back, lets the builds that are going finish, does all the upkeep that waits, and lets the
+A new release and an install that applies a changed setting both take a moment when nothing builds. A
+build finishes on its own version of the Factory (scripts/install-version), but an install also changes
+what all builds share: Archon, and the packages in the Runs' pi folder. Each used to wait for that
+moment by a rule of its own, and on a busy Mac it never came. Here they wait together: the turn holds
+new starts back, lets the builds that are going finish, does all the upkeep that waits, and lets the
 starts go again, one at a time (bin/run-slots spaces them).
 
 A Run paused at a question of the person's builds nothing, so it holds nothing up, with one
-exception: a new release changes the programs that Run will finish on. So a release also waits
+exception: a new release can change the Archon that Run will finish on. So a release also waits
 until no Run is paused, and holds no start back while it waits for the person.
 
     factory upkeep                         what waits, what runs, and how the last ones ended

@@ -8,6 +8,16 @@ import subprocess
 BIN = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
+# The folder whose paths last from version to version. The programs run from their own version's folder
+# (scripts/install-version), so whatever outlives the call, such as a Manager it starts, is named through
+# this one, which leads to the version in use. A checkout is its own.
+OWN_FOLDER = os.path.dirname(BIN)
+LASTING_FOLDER = (
+    os.path.dirname(os.path.dirname(OWN_FOLDER))
+    if os.path.islink(os.path.join(os.path.dirname(OWN_FOLDER), "in-use")) else OWN_FOLDER
+)
+
+
 # Every Profile value comes through factory_core/settings.py, which also names the
 # Profile's path; no other reader of the Profile stands anywhere (fac-as77.145.2).
 

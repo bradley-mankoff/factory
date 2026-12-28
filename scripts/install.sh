@@ -990,11 +990,9 @@ WRAPPER
 	# Archon's small, medium and large tiers and its @aliases name the Mac's Chain roles, so
 	# a Workflow names a role and never a model or a seat (fac-qpv.1.4).
 	"$src/bin/archon-roles"
-	# The Managers' folder, whose start finds its instructions and GLOSSARY.md beside it; the helpers,
-	# for project-manager/start, the Workflows and the login jobs; the node prompts that
-	# bin/node-prompts reads into every build Workflow; and the skills. One call for the four,
-	# because each rsync waits a tenth of a second on its own processes. --delete stays inside them.
-	rsync -a --delete --exclude __pycache__ "$src/project-manager" "$src/bin" "$src/prompts" "$src/skills" "$factory/"
+	# The programs, prompts, skills and Workflows, in a folder of this version's own, and the paths
+	# used below led to it. The wrapper above answers when it asks which Runs are going.
+	version_folder=$(PATH="$factory/commands:$PATH" "$src/scripts/install-version")
 	# pm: the shorthand a session starts with, in the project folder it is in. The link
 	# goes in only where the Profile names the commands add-on (fac-amz.5).
 	if addon_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
@@ -1003,11 +1001,6 @@ WRAPPER
 	# gm: the one pane over the Project Managers, beside pm on PATH under the same add-on,
 	# linked only where no other gm already answers to that name (link_gm, fac-mre8.14).
 	link_gm
-	# The per-project step, install.sh <repo> <check>, which `factory new` runs for a project it
-	# makes: the repo is not on this Mac's installed path, so the copy here runs the same code
-	# as the repo's own (fac-amz.4).
-	mkdir -p "$factory/scripts"
-	cp "$src/scripts/install.sh" "$factory/scripts/install.sh"
 	# factory: the one command every screen, person and Manager asks the Factory through.
 	if addon_on commands; then
 		ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"
@@ -1164,11 +1157,10 @@ WRAPPER
 		fi
 		printf 'gitdir: %s\n' "$ARCHON_HOME/library.git" > "$LIBRARY/.git"
 	fi
-	# The core Workflows ship with the core (fac-qpv.6.2): they are copied from this repo,
-	# replacing the installed factory group whole. Every other group in the library is the
-	# person's own and install never writes to it.
-	"$src/scripts/install-workflows" "$LIBRARY"
-	cp "$src/GLOSSARY.md" "$factory/GLOSSARY.md"
+	# The core Workflows ship with the core (fac-qpv.6.2): they are copied from this version's
+	# folder, whose programs they name, replacing the installed factory group whole. Every other
+	# group in the library is the person's own and install never writes to it.
+	"$version_folder/scripts/install-workflows" "$LIBRARY"
 	# Retired skills: review happens in Runs, whose review prompts stay under prompts/
 	# (fac-0r6.3), and Managers read Archon's own archon-cli from their pi folder, so the
 	# shared folder's code-review, manage-run and archon skills are retired (fac-w58).
@@ -1186,9 +1178,8 @@ WRAPPER
 			fi
 		done
 	fi
-	# The record-demo skill's tools: trim-idle, and playwright-core driving the Human's
-	# own Chrome (channel 'chrome'), so no browser is downloaded.
-	rsync -a --delete --exclude node_modules --exclude package.json --exclude package-lock.json "$src/demo/" "$factory/demo/"
+	# What the record-demo skill records with: playwright-core driving the Human's own Chrome
+	# (channel 'chrome'), so no browser is downloaded.
 	[ -d "$factory/demo/node_modules/playwright-core" ] || npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 >/dev/null
 
 	# The Factory's pi folder. Both files are merged, not copied: pi adds its own
@@ -1244,7 +1235,7 @@ WRAPPER
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
 	# What earlier releases kept here and nothing reads now.
-	rm -f "$pi_dir/triage-tools.ts" "$factory/map.html"
+	rm -f "$pi_dir/triage-tools.ts" "$factory/map.html" "$factory/demo/trim-idle"
 	# This folder borrows the person's login too. On a computer with no personal pi, log in
 	# once with PI_CODING_AGENT_DIR set to this folder instead (the Human, 2026-10-21); the
 	# Manager folder's notice above already says it for a Mac with neither.

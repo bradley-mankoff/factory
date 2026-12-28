@@ -233,7 +233,7 @@ def main(argv):
     work = "build its Beads in this worktree" if role == "em" else "plan it in this worktree: grill, write the Spec and Beads, and start the Epic Manager when they are ready"
     message = f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then {work}."
     variable = "FACTORY_EM_EPIC" if role == "em" else "FACTORY_EO_EPIC"
-    command = f"{variable}={epic} FACTORY_PM_BRANCH={branch} {os.path.join(HERE, 'start')}" + (f" --session '{session}'" if session else f" '{message}'")
+    command = f"{variable}={epic} FACTORY_PM_BRANCH={branch} {managers.START}" + (f" --session '{session}'" if session else f" '{message}'")
     typed, why = run("herdr", "pane", "run", pane, command)
     if not typed:
         stop(f"{labels[role]} could not be started in its pane: {why}")

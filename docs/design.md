@@ -76,4 +76,4 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 | `scripts/` | install, setup, release and this repo's own check |
 | `tests/` | one file for each program or concern |
 
-`scripts/install.sh` puts it all under `~/.local/share/factory/`. The Human's own choices stay in `~/.config/factory/`, which no update touches. The core stands on pi, Archon, Beads and herdr, and on pi packages in repos of their own: pi-chains, pi-flows, pi-beads, pi-links and pi-bash-timeout.
+`scripts/install.sh` puts it all under `~/.local/share/factory/`. What runs or is read stands there in a folder for each version, so a Run finishes on the one it started with (`scripts/install-version`). The Human's own choices stay in `~/.config/factory/`, which no update touches. The core stands on pi, Archon, Beads and herdr, and on pi packages in repos of their own: pi-chains, pi-flows, pi-beads, pi-links and pi-bash-timeout.
