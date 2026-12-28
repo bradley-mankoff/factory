@@ -1,6 +1,6 @@
 /** The one reader of Archon's Runs (factory_core/runs.py), as `factory runs` gives it to every screen. */
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, loopStep, promised } from './fixtures/factory-home.ts';
@@ -83,28 +83,23 @@ void test("a loop Run whose captured Workflow cannot be read lists the steps ins
 	assert.deepEqual(listed(mac).runs.map((run) => run.steps), [["bead", "prompts", "work", "standards", "land"]]);
 });
 
-void test("starts that wait are listed best first, and one whose holder has gone is not", () => {
+void test("starts that wait are listed best first, under the Runs, and a file that is no whole request is passed over", () => {
 	const mac = factoryHome();
-	const queue = join(mac.factory, "run-queue");
-	mkdirSync(queue, { recursive: true });
+	const app = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", priority: 1, parent: "app-root" }, { id: "app-1.1", priority: 2, parent: "app-1" }, { id: "app-1.2", priority: 1, parent: "app-1" }] });
+	mac.run("factory", ["pause"]);
 
-	const entry = (order: number, bead: string, priority: number, pid: number, state = "waiting"): void =>
-		writeFileSync(join(queue, `0000000${order}-${bead}`), JSON.stringify({ pid, state, bead, bead_priority: priority, epic_priority: 2, order, pane: "em-app-app-1", workflow: "factory-build", description: bead }));
+	for (const bead of ["app-1.1", "app-1.2"]) {
+		mac.run("run-slots", ["--", "archon", "workflow", "run", "factory-build", `em-app-app-1 · ${bead}`], { cwd: app });
+	}
 
-	entry(1, "later", 2, process.pid);
-	entry(2, "first", 1, process.pid);
-	entry(3, "gone", 0, 2 ** 30);
-	entry(4, "started", 0, process.pid, "started");
+	writeFileSync(join(mac.factory, "run-requests", "1.json"), "{");
+	mac.run("factory", ["resume"]);
 
-	// These entries are in the old program's form, with no project level: they keep the old order,
-	// ahead of every start queued since, and their why says that is because they were queued before
-	// the update — the old program never asks for a project, so no answer about it is waited for.
-	// They name no folder, so no project is known (fac-as77.168.1).
 	assert.deepEqual(listed(mac).waiting, [
-		{ project: "", asked: "", bead: "first", pane: "em-app-app-1", workflow: "factory-build", what: "first", why: "It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P1." },
-		{ project: "", asked: "", bead: "later", pane: "em-app-app-1", workflow: "factory-build", what: "later", why: "It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P2." },
+		{ project: "app", asked: "app-1.2", bead: "app-1.2", pane: "em-app-app-1", workflow: "factory-build", what: "factory-build Run for Bead app-1.2", why: "Its project is P2, its Epic is P1 and the piece is P1." },
+		{ project: "app", asked: "app-1.1", bead: "app-1.1", pane: "em-app-app-1", workflow: "factory-build", what: "factory-build Run for Bead app-1.1", why: "Its project is P2, its Epic is P1 and the piece is P2." },
 	]);
-	assert.equal(mac.run("factory", ["runs"]).stdout, "waiting 1  first: It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P1.\nwaiting 2  later: It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P2.\n");
+	assert.equal(mac.run("factory", ["runs"]).stdout, "waiting 1  factory-build Run for Bead app-1.2: Its project is P2, its Epic is P1 and the piece is P1.\nwaiting 2  factory-build Run for Bead app-1.1: Its project is P2, its Epic is P1 and the piece is P2.\n");
 });
 
 void test("an Archon that does not answer is not a Mac where nothing builds", () => {

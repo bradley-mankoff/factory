@@ -2,7 +2,7 @@
  * The upkeep turn (factory_core/upkeep.py): what an install waits for, when it holds starts back, and
  * what happens when something cuts across it. The installer here is a stand-in that says what a real one
  * says of itself; the real one is asked in tests/factory-update.test.ts, on a whole installed Mac. Starts
- * are entries in the Run queue, as bin/run-slots writes them for its holders.
+ * are made by the real bin/run-slots, through the stand-in Archon.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -48,12 +48,16 @@ const releaseTree = (mac: Home, version: string, whyAlone: string): void => {
 
 const held = (mac: Home): boolean => existsSync(join(mac.factory, "run-queue.held"));
 
-/** Puts a start into the Run queue, in the state its holder would write. This test is its holder. */
-const aStartIs = (mac: Home, state: "waiting" | "running" | "accepted"): void => {
-	const queue = join(mac.factory, "run-queue");
-	mkdirSync(queue, { recursive: true });
-	writeFileSync(join(queue, "00000001-1.new"), JSON.stringify({ pid: process.pid, state, bead: "app-1.1", order: 1 }));
-	renameSync(join(queue, "00000001-1.new"), join(queue, `00000001-${process.pid}`));
+/** Has bin/run-slots ask for a start that Archon takes a second and a half to accept, and returns once Archon has
+ * been handed it. `answered` ends when the call has its answer. */
+const startHandedOver = async (mac: Home): Promise<{ answered: Promise<unknown> }> => {
+	mac.stand("archon-slow", "1.5");
+	const archon = join((mac.env.PATH ?? "").split(":")[0] ?? "", "archon");
+	const call = spawn(join(root, "bin", "run-slots"), ["--", archon, "workflow", "run", "factory-build", "pm-app · app-1.1"], { cwd: mac.home, env: mac.env, stdio: "ignore" });
+	const answered = new Promise((resolve) => {call.on("close", resolve);});
+	await until(() => mac.log("archon").includes('"workflow", "run"'), "handed the start to Archon");
+
+	return { answered };
 };
 
 /** What the Runs that are going, paused or about to go are, by their states. */
@@ -101,7 +105,6 @@ void test("a job asked for while a turn runs joins that turn, and a failed one i
 void test("an install goes in at once with one Run going and one paused, and starts are held back only while it runs", async () => {
 	const mac = quickHome();
 	runsAre(mac, "running", "paused");
-	aStartIs(mac, "waiting");
 	installerDoes(mac, 'cp "$HOME/.local/share/factory/run-queue.held" "$STAND_INS/held-meanwhile.log"');
 
 	assert.match(mac.run("factory", ["upkeep", "apply"]).stdout, /goes in now|apply done/);
@@ -159,31 +162,21 @@ void test("while an install waits for a paused Run, another that can go in besid
 	mac.run("factory", ["upkeep", "cancel"]);
 });
 
-void test("the installer does not begin while a start has its place and Archon has not accepted it", async () => {
+void test("the installer does not begin while Archon has not answered a start that began before it", async () => {
 	const mac = quickHome();
-	aStartIs(mac, "running");
-	installerDoes(mac, "exit 0");
-	const asked = spawn(join(root, "bin", "factory"), ["upkeep", "apply"], { env: mac.env, stdio: "ignore" });
-	const answered = new Promise((resolve) => {asked.on("close", resolve);});
-	await until(() => held(mac), "holds back the starts after it");
-	await new Promise((resolve) => {setTimeout(resolve, 1000);});
-	assert.equal(timesInstalled(mac), 0);
-
-	aStartIs(mac, "accepted");
-	await answered;
+	const { answered } = await startHandedOver(mac);
+	installerDoes(mac, 'cp "$STAND_INS/runs.json" "$STAND_INS/runs-meanwhile.log"');
+	mac.run("factory", ["upkeep", "apply"]);
 	await until(() => /apply done/.test(upkeep(mac)), "went in once Archon had accepted it");
+	assert.match(mac.log("runs-meanwhile"), /app-1\.1/, "Archon listed the Run before the installer began");
+	await answered;
 });
 
 void test("a start that Archon accepts while an install waits for the Mac is one more Run in its way", async () => {
 	const mac = quickHome();
-	aStartIs(mac, "running");
+	const { answered } = await startHandedOver(mac);
 	installerDoes(mac, "exit 0", anotherArchon);
-	const asked = spawn(join(root, "bin", "factory"), ["upkeep", "apply"], { env: mac.env, stdio: "ignore" });
-	const answered = new Promise((resolve) => {asked.on("close", resolve);});
-	await until(() => held(mac), "holds back the starts after it");
-
-	runsAre(mac, "running");
-	aStartIs(mac, "accepted");
+	mac.run("factory", ["upkeep", "apply"]);
 	await answered;
 	assert.equal(asJson(mac).waits_for.apply.runs, 1);
 	assert.equal(timesInstalled(mac), 0);

@@ -365,16 +365,17 @@ void test("with one Run going, one paused and one start waiting, factory update 
 		// Paused first, so that the start waits though a place is free.
 		writeFileSync(join(factoryRoot(mac), "paused"), "a test\n");
 
-		const start = spawnSync(join(factoryRoot(mac), "commands", "archon"), ["workflow", "run", "factory-build", "--detach", "a waiting start"], {
-			cwd: join(mac.home, "repo"), encoding: "utf8", env: { ...mac.env, FACTORY_RUN_POLL_SECONDS: "0.05", FACTORY_RUN_SPACING_SECONDS: "0" },
-		});
+		const archon = (...args: Array<string>): string => spawnSync(join(factoryRoot(mac), "commands", "archon"), args, {
+			cwd: join(mac.home, "repo"), encoding: "utf8", env: { ...mac.env, FACTORY_RUN_SPACING_SECONDS: "0" },
+		}).stderr;
 
-		assert.match(start.stderr, /queued/);
+		assert.match(archon("workflow", "run", "factory-build", "--detach", "a waiting start"), /queued/);
 
 		const update = startUpdate(mac, JSON.stringify({ runs: oneGoingOnePaused }));
 		await until(() => existsSync(`${go}.waits`), "begun the installer");
 		rmSync(join(factoryRoot(mac), "paused"));
-		await pause(500);
+		// The look that the login job factory.run-look makes.
+		archon("factory", "look");
 		assert.equal(startsAtArchon(mac), 0, "no Run starts under the installer");
 
 		writeFileSync(go, "");
@@ -382,10 +383,9 @@ void test("with one Run going, one paused and one start waiting, factory update 
 		assert.equal(status, 0, said);
 		assert.match(said, /updated from 1\.0 to 1\.1/);
 		assert.equal(JSON.parse(versionRecord(mac)).version, "1.1");
-		await until(() => startsAtArchon(mac) === 1, "started the one that waited");
-		// The holder that started it still writes in the Mac's folder until it ends; removing the
-		// Mac under it fails at random, so wait until its queue entry is gone.
-		await until(() => readdirSync(join(factoryRoot(mac), "run-queue"), { encoding: "utf8" }).filter((name) => /^\d+-\d+$/.test(name)).length === 0, "the holder finished");
+		await until(() => !queueIsHeld(mac), "let the queue go");
+		archon("factory", "look");
+		assert.equal(startsAtArchon(mac), 1, "the next look starts the one that waited");
 	} finally {
 		cleanUp(mac, releases);
 	}

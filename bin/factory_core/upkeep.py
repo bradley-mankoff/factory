@@ -2,8 +2,8 @@
 
 Each Run finishes on the version and the packages it started with (docs/adr/005), so an install waits
 for none, going or paused. No Run starts while the installer works, because a start would get half of
-each version. So the turn writes a hold, which bin/run-slots looks for, and then waits the few seconds
-until Archon has accepted every start that already had its place.
+each version. So the turn writes a hold, which bin/run-slots looks for, and then waits for the lock a look
+holds until Archon has answered its start: seconds as a rule, and about two minutes when Archon hangs.
 
 One kind of install needs the Mac to itself: one with another version of Archon, or one that cannot
 share the Factory's records with the version in use. The new release's own installer says so
@@ -40,7 +40,7 @@ import sys
 import time
 from typing import NamedTuple, Optional
 
-from factory_core import news, release, runs as runs_module
+from factory_core import news, release, runs as runs_module, start_requests
 from factory_core.place import BIN, FACTORY_ROOT, UPDATE_USAGE
 from factory_core.reads import run_bounded
 from factory_core.waking import PAUSED, hand_on, paused
@@ -48,7 +48,7 @@ from factory_core.waking import PAUSED, hand_on, paused
 STATE = os.path.join(FACTORY_ROOT, "upkeep.json")
 LOCK = os.path.join(FACTORY_ROOT, "upkeep.lock")
 LOG = os.path.join(FACTORY_ROOT, "upkeep.log")
-# bin/run-slots gives no slot while this file names a process that still runs, or while the
+# bin/run-slots starts nothing while this file names a process that still runs, or while the
 # Factory is paused.
 HOLD = os.path.join(FACTORY_ROOT, "run-queue.held")
 JOBS = ("update", "apply")
@@ -269,12 +269,11 @@ def _rest(seconds, waiting):
 
 
 def _may_begin(job, alone):
-    """Whether a job may begin, once Archon has accepted every start that had its place before the hold.
+    """Whether a job may begin, once Archon has answered the start that a look chose before the hold.
     A start accepted meanwhile is a Run now, so one that needs the Mac to itself looks again."""
-    while runs_module.being_started():
-        if job not in _state()["waiting"]:
-            return False
-        time.sleep(0.2)
+    with start_requests.locked():
+        # A look that takes this lock from now on reads the hold first, so the lock need not be kept.
+        pass
     return (not alone or runs_module.going() == []) and job in _state()["waiting"]
 
 
