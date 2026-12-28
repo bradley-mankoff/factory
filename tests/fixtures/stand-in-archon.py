@@ -6,7 +6,8 @@ test gave the Run another), `workflow get`, `workflow attention`, `workflow appr
 returns, as Archon's is, stamped with when it began and last moved.
 
 A paused Run with a `question` waits at a Human gate, in its `working_path` project's queue, until it
-is approved or rejected. Every call is written to $STAND_INS/archon.log. It fails every call while
+is approved or rejected. A Run's nodes are left out unless --verbose is given, as the real Archon
+leaves them out. Every call is written to $STAND_INS/archon.log. It fails every call while
 $STAND_INS/archon-broken stands; where that file names a project, only that project's queue fails. It
 fails a call whose arguments hold the text of $STAND_INS/archon-broken-args, and, once a start has
 begun to hang (below), a call whose arguments hold the text of $STAND_INS/archon-broken-after-start.
@@ -38,6 +39,12 @@ def text_of(name):
             return handle.read()
     except OSError:
         return None
+
+
+def shown(run):
+    if "--verbose" in args or not isinstance(run, dict):
+        return run
+    return {key: value for key, value in run.items() if key != "nodes"}
 
 
 def save(runs):
@@ -106,17 +113,17 @@ if args[:2] == ["workflow", "attention"]:
     time.sleep(float(text_of("archon-slow") or 0))
 if args[:2] == ["workflow", "runs"]:
     listed = [run for run in runs if "--status" not in args or run["status"] == args[args.index("--status") + 1]]
-    print(json.dumps({"runs": listed[: int(args[args.index("--limit") + 1])]}))
+    print(json.dumps({"runs": [shown(run) for run in listed[: int(args[args.index("--limit") + 1])]]}))
     if text_of("starts-after-a-question") is not None:
         save([{**run, "status": "running"} if run["status"] == "pending" else run for run in runs])
     if text_of("resumes-after-a-question") is not None and "--status" in args and args[args.index("--status") + 1] == "paused":
         save([{**run, "status": "running"} if run["status"] == "paused" else run for run in runs])
 elif args[:2] == ["workflow", "status"]:
     going = [run for run in runs if run["status"] in ("running", "paused")]
-    print(json.dumps({"runs": [{**run, "owner": run.get("owner") or "reachable"} for run in going]}))
+    print(json.dumps({"runs": [shown({**run, "owner": run.get("owner") or "reachable"}) for run in going]}))
 elif args[:2] == ["workflow", "get"]:
     found = next((run for run in runs if run["id"].startswith(args[2])), None)
-    print(json.dumps(found or {"ok": False, "runId": args[2], "error": "not_found"}))
+    print(json.dumps(shown(found or {"ok": False, "runId": args[2], "error": "not_found"})))
     sys.exit(0 if found else 1)
 elif args[:2] == ["workflow", "attention"]:
     waiting = [run for run in runs if run["status"] == "paused" and run.get("question")]

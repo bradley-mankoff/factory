@@ -1,0 +1,23 @@
+exec-code: true
+bead: "fac-1 · Add subtraction [P2 · OPEN]"
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}", "marker_mend": "FLOWS {}"}'
+fixture:
+  reached: [land, mend, recheck, rounds]
+  resolved-text-contains:
+    mend: "README.md:4 says the old flag still works"
+  iteration-stubs:
+    work: ["Added test_subtract and subtract(); tests pass; committed."]
+    git-config: ["git-config-guard: no guarded shared git config key changed."]
+    checks: ["CHECKS PASSED"]
+    work-finished: ["work-finished: the work node left no failed checks."]
+    spec: [{approved: true, feedback: "Does what the Bead asks; the test checks subtract at the module's interface.", findings: [{class: small, needs_manager: false, text: "README.md:4 says the old flag still works."}]}]
+    verdict: [{next: done, approved: true, feedback: "Does what the Bead asks; the test checks subtract at the module's interface.", findings: [{class: small, needs_manager: false, text: "README.md:4 says the old flag still works."}], rework_brief: "", earlier_findings: ""}]
+handed-findings: "- small (needs_manager=false): README.md:4 says the old flag still works."
+spec-notes: ""
+mend: "Corrected README.md:4 and committed the mend."
+mend-config: "git-config-guard: no guarded shared git config key changed."
+recheck: "CHECKS PASSED"
+wants-demo: "no"
+land: "merged pull request https://github.com/example/calc/pull/7 into main"
+close-bead: "closed the Bead with its Run record"
+tell-project-manager: ""

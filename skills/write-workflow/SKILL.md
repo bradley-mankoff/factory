@@ -16,8 +16,8 @@ Begin from the nearest one in `$LIBRARY/factory/`, by copying its folder. The YA
 ## What has held here
 
 - **An agent's prompt starts with the Factory's convention for its kind**, `$prompts.output.work`, `.task`, `.review_spec` or `.review_standards`, from a first step that runs `bin/node-prompts` as `factory-build`'s does. What is particular to this Workflow follows.
-- **A review is its own step in a fresh session** (`context: fresh`). The spec review only reads; the standards review may fix. Keep them apart, so a pass on one never hides a failure on the other. Code that will be built on gets both; a single `task` step gets none.
-- **Name a role, never a model or a login**: `model: ["@work", medium]`, `["@spec-review", large]`, `["@standards-review", large]`, `["@demo", medium]` or `["@scout", medium]`. The Mac's Chains decide the rest, and move down when a login runs out, so no step checks usage.
+- **A review is its own step in a fresh session** (`context: fresh`). The spec review only reads. The final review of an Epic keeps a second reviewer, which may fix what it is handed and what would hold the Epic up. Code that will be built on gets the spec review; a single `task` step gets none.
+- **Name a role, never a model or a login**: `model: ["@work", medium]`, `["@landing", medium]` for the step that settles a clash, `["@review", large]`, `["@demo", medium]` or `["@scout", medium]`. The Mac's Chains decide the rest, and move down when a login runs out, so no step checks usage.
 - **What an agent must have done before it may finish** is a file in `flows/` named after its step, one check a line: `changed-files`, `check-passes`, `closing-account`, `file-exists <path>`, `no-changes`. A failing check sends the agent back, twice at most. Reviews get none. A Bead that needs other checks gets a fork, never a sentence in the Bead.
 - **Run the check with `bin/run-check checks` and `bin/run-check recheck`**, which know the base, the slots and what already passed.
 - **Limit an agent with `idle_timeout`** in milliseconds. A `timeout:` on an agent's step does nothing, and neither do `hooks:` or `maxBudgetUsd` with pi. A loop has `max_iterations`.

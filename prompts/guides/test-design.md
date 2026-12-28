@@ -1,6 +1,6 @@
 # Test design for a Run
 
-Read this when a test must reach something that is not plain computation: a database, a network service, the file system, a clock, or another module's internals. The standards review reads it when the diff adds or changes tests, to judge that test as code.
+Read this when a test must reach something that is not plain computation: a database, a network service, the file system, a clock, or another module's internals. A review reads it to judge such a test.
 
 ## Shape the code so a test can reach it
 
@@ -25,7 +25,7 @@ The dependency's category decides how a test stands in for it, never whether the
 
 ## Judge a test as code
 
-The spec review judged whether the tests reach the seam and would fail without the change; the standards review judges the test as code:
+Beside whether it reaches the seam and would fail without the change, a test is judged as code:
 
 - **One thing checked per test**, however many expects that takes. A test that checks six things fails six ways and says nothing about which broke.
 - **A name that says what it checks**, in the project's words, so a failure names the behaviour that broke.

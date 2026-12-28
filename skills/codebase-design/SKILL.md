@@ -15,4 +15,4 @@ Use these words for the design of code, and the project's `GLOSSARY.md` for the 
 
 Whoever writes a Spec chooses its seams with these words, and prefers one that exists and the highest one. A module takes what it depends on as a parameter and returns its result, so that a test crosses the seam like any caller.
 
-Read `~/.local/share/factory/prompts/guides/module-design.md` when the change adds a module, changes an interface or moves a seam: it holds the full design words, how a dependency's category chooses the stand-in, and the four judgements the standards review names.
+Read `~/.local/share/factory/prompts/guides/module-design.md` when the change adds a module, changes an interface or moves a seam: it holds the full design words, how a dependency's category chooses the stand-in, and the four judgements a review names.
