@@ -142,6 +142,14 @@ void test("the landing Workflows land with bin/land, so this Mac's Profile decid
 	}
 });
 
+void test("the resolver settles a clash on the landing role and reviews it on the spec review role", () => {
+	const yaml = readFileSync(join(coreGroup, "factory-resolver", "factory-resolver.yaml"), "utf8");
+	const resolve = yaml.slice(yaml.indexOf("  - id: resolve\n"), yaml.indexOf("  - id: opposite\n"));
+	const review = yaml.slice(yaml.indexOf("  - id: review\n"), yaml.indexOf("  - id: review-withheld\n"));
+	assert.match(resolve, /model: \["@landing", medium\]/, "the resolve step runs on the landing role");
+	assert.match(review, /model: \["@spec-review", large\]/, "the review step keeps the spec review role, as every other spec review");
+});
+
 void test("the library loads when a person's own group holds build.yaml beside the core", () => {
 	const home = makeArchonHome();
 

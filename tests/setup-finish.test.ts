@@ -21,14 +21,16 @@ const testChains = {
 	eo: [{ model: "test-provider/eo-model", thinking: "low" }],
 	gm: [{ model: "test-provider/gm-model", thinking: "low" }],
 	work: [{ model: "test-provider/work-model", thinking: "max" }],
+	landing: [{ model: "test-provider/landing-model", thinking: "medium" }],
 	"spec-review": [{ model: "test-provider/spec-model", thinking: "medium" }],
+	"spec-check": [{ model: "test-provider/spec-check-model", thinking: "low" }],
 	"standards-review": [{ model: "test-provider/standards-model", thinking: "medium" }],
 	demo: [{ model: "test-provider/demo-model", thinking: "low" }],
 	scout: [{ model: "test-provider/scout-model", thinking: "low" }],
 };
 
 /** Every Factory role, in the order bin/archon-roles names them and setup asks them. */
-const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "landing", "spec-review", "spec-check", "standards-review", "demo", "scout"];
 
 /** The only models the stand-in pi-chains-config offers, as a signed-in Mac's program would. */
 const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
@@ -275,8 +277,16 @@ void test("the models step without a yes explains each role with its model, name
 			"the work agent's role and model are one line",
 		);
 		assert.ok(
+			printed.includes("landing: settles a clash between a finished Epic and newer work, so the Epic can land (test-provider/landing-model at medium)"),
+			"the landing agent's role and model are one line",
+		);
+		assert.ok(
 			printed.includes("spec-review: checks that a Run did what its Bead asked (test-provider/spec-model at medium)"),
 			"the spec review's role and model are one line",
+		);
+		assert.ok(
+			printed.includes("spec-check: checks a Spec against what the person was asked and answered (test-provider/spec-check-model at low)"),
+			"the Spec checker's role and model are one line",
 		);
 		assert.ok(
 			printed.includes("standards-review: checks a Run against the coding standards, and fixes what it finds (test-provider/standards-model at medium)"),
@@ -330,11 +340,12 @@ void test("the models step asks for each role's models, offers only the models t
 			"1 low",
 			"2 low",
 			"test-provider/alpha-model max",
+			"2 medium",
 			"1 medium",
+			"1 high",
 			"2 high",
 			"1 low",
 			"2 xhigh",
-			"2 max",
 		].join("\n") + "\n";
 
 		const printed = runModelsAsking(mac, standin, answers);
@@ -343,6 +354,8 @@ void test("the models step asks for each role's models, offers only the models t
 			assert.ok(printed.includes(`${role}:`), `the person is asked for the ${role} role`);
 		}
 
+		assert.ok(printed.includes("landing: settles a clash between a finished Epic and newer work, so the Epic can land"), "the walk says what the landing role does");
+		assert.ok(printed.includes("spec-check: checks a Spec against what the person was asked and answered"), "the walk says what the spec-check role does");
 		assert.ok(printed.includes("test-provider/alpha-model"), "the first signed-in model is offered");
 		assert.ok(printed.includes("test-provider/beta-model"), "the second signed-in model is offered");
 		assert.deepEqual(setDocuments(standin), [
@@ -352,7 +365,9 @@ void test("the models step asks for each role's models, offers only the models t
 			{ schema: "bar-config/1", values: { "chain.eo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.gm": [{ model: "test-provider/beta-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.work": [{ model: "test-provider/alpha-model", thinking: "max", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.landing": [{ model: "test-provider/beta-model", thinking: "medium", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.spec-review": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.spec-check": [{ model: "test-provider/alpha-model", thinking: "high", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.standards-review": [{ model: "test-provider/beta-model", thinking: "high", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.demo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.scout": [{ model: "test-provider/beta-model", thinking: "xhigh", seats: [], fast: false }] } },

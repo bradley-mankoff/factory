@@ -901,18 +901,20 @@ install_factory() {
 	fi
 	# The Chains file the Profile names. Install ships no models: a Mac with no file there
 	# gets a blank one, with no roles, and scripts/setup models asks the person for each
-	# role's models (fac-as77.29.2). An existing file is the Mac's own and is never changed
-	# here; adding --claude to a Mac whose file names roles says how to put Claude in its
-	# model lists, while a blank file gets no such sentence. The Human edits this copy per
-	# Mac, and the pi-chains package reads <agent dir>/chains.json, which install links to
-	# it in both pi folders (fac-qpv.1.1, fac-qpv.8.1).
+	# role's models (fac-as77.29.2). An existing file is the Mac's own, and install only
+	# adds the roles that are new to it, as bin/archon-roles --seed-chains says. Adding --claude
+	# to a Mac whose file names roles says how to put Claude in its model lists, while a
+	# blank file gets no such sentence. The Human edits this copy per Mac, and the pi-chains
+	# package reads <agent dir>/chains.json, which install links to it in both pi folders
+	# (fac-qpv.1.1, fac-qpv.8.1).
 	if [ -f "$CHAINS" ]; then
 		if [ -n "$claude_new" ] && chains_has_roles "$CHAINS"; then
-			echo "Your model lists already exist, so install left them unchanged; run $src/scripts/setup models --yes --edit to put Claude in them."
+			echo "Your model lists already exist, so install added no Claude models to them; run $src/scripts/setup models --yes --edit to put Claude in them."
 		fi
 	else
 		mkdir -p "$(dirname "$CHAINS")"; printf '{}\n' > "$CHAINS"
 	fi
+	"$src/bin/archon-roles" --seed-chains "$CHAINS"
 	touch "$config/projects"
 	# The GM's grants list (fac-as77.31.7): the kinds of decision the person has granted
 	# the GM, one a line in its state folder beside its councils. A new install's list

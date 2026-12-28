@@ -2,6 +2,12 @@
 # The Factory's roles, named once here. Each runs on its own Chain, chain/<role>: `--chain <role>`
 # prints it for a launcher, and `--list` prints every role.
 #
+# `--seed-chains <file>` gives a role added since a Mac's Chains file was written its first models: a
+# copy of those of the role it starts from, named in `seed_roles` below. A role that has a line keeps
+# it, and a file that is missing, blank or not JSON is left as it was, so a new Mac still asks its
+# person for every role. scripts/install.sh runs it before anything can read a new role, because a
+# role with no models blocks every Manager (fac-as77.92.12).
+#
 # With no argument it sets the names Archon's Workflows use (its small, medium and large tiers and the
 # @aliases) to those Chains, so that no Workflow names a model or a login. The tiers, Archon's default
 # and @reviewer run on chain/work. A Manager's role has no alias, because its launcher names its Chain.
@@ -11,6 +17,7 @@
 #   ARCHON_HOME=<Archon's home> bin/archon-roles
 #   bin/archon-roles --list
 #   bin/archon-roles --chain <role>
+#   bin/archon-roles --seed-chains <chains file>
 #
 # scripts/install.sh runs this after it installs Archon. Archon writes its own config.yaml
 # through these commands, so running this twice changes nothing. The Chains themselves are
@@ -18,7 +25,11 @@
 # which the pi-chains package reads when pi starts.
 set -eu
 # Every role the Factory uses, named once (fac-as77.29.1).
-all_roles="pm em eo gm work spec-review standards-review demo scout"
+all_roles="pm em eo gm work landing spec-review spec-check standards-review demo scout"
+# Each role added since the first Chains files were written, and the role it starts from, whose Chain
+# its agent ran on before: landing settles a clash between a finished Epic and newer work, so the Epic
+# can land, and spec-check checks a Spec (fac-as77.92.12).
+seed_roles="landing:work spec-check:spec-review"
 case "${1:-}" in
 	--list)
 		[ "$#" -eq 1 ] || { echo "usage: archon-roles --list" >&2; exit 2; }
@@ -33,8 +44,36 @@ case "${1:-}" in
 		esac
 		exit 0
 		;;
+	--seed-chains)
+		[ "$#" -eq 2 ] || { echo "usage: archon-roles --seed-chains <chains file>" >&2; exit 2; }
+		python3 - "$2" "$seed_roles" <<'PY'
+import copy, json, sys
+
+try:
+    with open(sys.argv[1]) as chains:
+        data = json.load(chains)
+except (OSError, ValueError):
+    raise SystemExit(0)
+if not isinstance(data, dict):
+    raise SystemExit(0)
+changed = False
+for pair in sys.argv[2].split():
+    role, source = pair.split(":")
+    if role in data:
+        continue
+    models = data.get(source)
+    if isinstance(models, list) and models:
+        data[role] = copy.deepcopy(models)
+        changed = True
+if changed:
+    with open(sys.argv[1], "w") as chains:
+        json.dump(data, chains, indent=2)
+        chains.write("\n")
+PY
+		exit 0
+		;;
 	"") ;;
-	*) echo "usage: archon-roles [--list | --chain <role>]" >&2; exit 2 ;;
+	*) echo "usage: archon-roles [--list | --chain <role> | --seed-chains <chains file>]" >&2; exit 2 ;;
 esac
 archon=${ARCHON_HOME:?ARCHON_HOME must name the Archon home}/bin/archon
 # The tiers, Archon's default and @reviewer stay on the work Chain.
@@ -44,9 +83,9 @@ done
 "$archon" ai default pi chain/work --scope install >/dev/null
 # Each install-scope alias and the Chain its role runs on, named once so the unset pass below
 # cannot disagree with what this loop sets. The spec review matters more than the work it
-# reads, so it keeps a Chain of its own, as do the standards review, the demo and the scout
+# reads, so it keeps a Chain of its own, as do the landing, the standards review, the demo and the scout
 # (research Runs share the scout Chain with the Scouts a Manager sends, fac-as77.29.1).
-role_chains="@work:chain/work @spec-review:chain/spec-review @standards-review:chain/standards-review"
+role_chains="@work:chain/work @landing:chain/landing @spec-review:chain/spec-review @standards-review:chain/standards-review"
 role_chains="$role_chains @demo:chain/demo @scout:chain/scout @reviewer:chain/work"
 roles=
 for pair in $role_chains; do
