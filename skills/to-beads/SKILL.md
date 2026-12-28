@@ -17,7 +17,16 @@ A Bead is a narrow but complete path through every layer the Spec touches, that 
 
 **Two labels change how a Bead is built:**
 
-- `demo`, for what a person judges by looking: a screen, a page, a message. The Run records a video and waits for the Human's yes before it lands. Never for data, numbers, schemas or internal tools, where a video gives him nothing to decide. What the video shows goes under `## What the demo shows` and is not a criterion, because the video is made after the work is judged.
+- `demo`, only where taste decides: a screen, a message or a layout the person will use himself, whose look or wording could well have gone another way. Behaviour with a right and a wrong answer, errors, and what runs behind the screen never get it, even when they can be seen. A change of speed is shown as numbers from before and after, in the Bead's criteria. The Run waits for the Human's yes before it lands. What he is shown goes under `## What the demo shows` and is not a criterion, because it is made after the work is judged, in this shape:
+
+  ## What the demo shows
+
+  - **Where**: The bottom line of pi, on your Mac.
+  - **Now**: It names the sign-in your next message will use.
+  - **Judge**: Is that the right amount of text in that corner?
+  - **Slides**: A new pane before its first message, then the same pane after an answer.
+
+  Slides are the rule; a fifth, rare line, `- **Form**: video`, is only for an animation or a full demo of a product shown to outsiders. Where, Now and Judge are one plain sentence each, written to a person who has read nothing: no ids, no code names. They are the question he is asked, word for word.
 - `after-landing`, when somebody has a step to take once it has landed, such as installing it or checking it live. The Bead then stays open for that step, which goes under `## After landing` and is not a criterion either.
 
 **A change that touches everything at once**, such as renaming a shared symbol, cannot be sliced so. Add the new form beside the old in one Bead, move the callers over in batches that each leave the tests passing, and delete the old form in a last Bead that waits for every batch.

@@ -30,7 +30,7 @@ A withheld Run's work is on its branch, so its worktree goes only when the work 
 
 The Notice names the video. Watch all of it first, as the `record-demo` skill says. What you can name as wrong is a defect and never the Human's question: an error on screen, text that overlaps or is cut off, an internal name or id, a control that is there only for testing. Those go back for rework, not to the Human.
 
-Then `factory ask <bead id> gate "<the question>"`: in one plain sentence what the new piece is for, then what the video shows, with its link as the Notice gives it. The Human judges how it looks and feels and whether it fits, from the video alone. His yes lands it. His no goes to your Epic Owner, who tells you what to rework.
+Then `factory ask <bead id> gate "<the question>"`: the question is the Notice's own sentences about the piece, word for word, with the demo's link. The Human judges how it looks and feels and whether it fits, from the video alone. His yes lands it. His no goes to your Epic Owner, who tells you what to rework.
 
 ## When every Bead is done
 

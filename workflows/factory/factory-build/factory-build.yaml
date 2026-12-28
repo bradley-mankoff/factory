@@ -297,6 +297,13 @@ nodes:
     when: "$wants-demo.output == 'yes'"
     bash: 'FULL_CHECK_NODE=land-hold "$HOME/.local/share/factory/bin/land" --hold'
 
+  # What the Human is asked. The Notice and the gate's message both take it from here, so every
+  # screen carries the same sentences (fac-as77.170.1).
+  - id: gate-question
+    depends_on: [land-hold]
+    bash: |
+      "$HOME/.local/share/factory/bin/demo-lines" "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")"
+
   - id: demo
     depends_on: [land-hold]
     context: fresh
@@ -320,22 +327,24 @@ nodes:
 
   # Tells the Manager the gate is open, or that the demo left no video, in which case no gate opens.
   - id: ask-human
-    depends_on: [land-hold, demo]
+    depends_on: [land-hold, demo, gate-question]
     trigger_rule: one_success
     bash: |
       held=$(cat "$ARTIFACTS_DIR/held" 2>/dev/null) || exit 1
+      question=$gate-question.output
       demo="$FACTORY_DEMOS/$WORKFLOW_ID.mp4"
       link=$("$HOME/.local/share/factory/bin/demos-link" "$WORKFLOW_ID" "$FACTORY_DEMOS")
       if [ -n "$link" ]; then video="Watch the demo video at $link and do not open a link to the change."; elif [ -s "$demo" ]; then video="Open the demo video at $demo and judge from it, without opening a link to the change."; else
         printf '%s\n' "the demo node failed to record a video" >"$ARTIFACTS_DIR/demo-failed"
         exit 1
       fi
-      "$HOME/.local/share/factory/bin/tell-pm" --known "${ARGUMENTS%% · *}" "Run $WORKFLOW_ID (factory-build) for Bead $("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS") waits for the Human's taste-and-fit check of $held. $video Then answer with factory answer $WORKFLOW_ID approve, or factory answer $WORKFLOW_ID reject '<the Human's words>'."
+      "$HOME/.local/share/factory/bin/tell-pm" --known "${ARGUMENTS%% · *}" "Run $WORKFLOW_ID (factory-build) for Bead $("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS") waits for the Human's taste-and-fit check of $held. $question $video Then answer with factory answer $WORKFLOW_ID approve, or factory answer $WORKFLOW_ID reject '<the Human's words>'."
 
+  # The menu bar and the status page show this message as it stands, so it holds no branch or Run id.
   - id: taste
-    depends_on: [ask-human]
+    depends_on: [ask-human, gate-question]
     wait:
-      attention: "Taste and fit for this Run: does $land-hold.output look and feel right, and does it fit the Idea?"
+      attention: "$gate-question.output"
       form: approval
 
   - id: rejected
