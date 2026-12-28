@@ -10,7 +10,7 @@ import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
-import type { Answer, Home, Json } from "./fixtures/factory-home.ts";
+import type { Answer, Bead, Home, Json } from "./fixtures/factory-home.ts";
 
 const profilePath = (mac: Home): string => join(mac.home, ".config", "factory", "profile");
 
@@ -301,6 +301,74 @@ void test("roadmap --json says for each project whether it is at or above the fl
 		delta: true,
 		noroot: true,
 	});
+});
+
+/** An open Epic at P0 under a project's root Bead. */
+const emergencyEpic = (project: string): Bead => ({ id: `${project}-1`, title: "Emergency", issue_type: "epic", priority: 0, parent: `${project}-root` });
+
+/** Floor P2: bravo at P1, charlie at P3, and alpha at P4 with a P0 Epic, so alpha sorts under charlie's floor line. */
+const emergencyUnderTheLine = (): Home => {
+	const mac = factoryHome();
+	mac.profile("PRIORITY_FLOOR=P2\n");
+	mac.project("alpha", { priority: 4, beads: [emergencyEpic("alpha")] });
+	mac.project("charlie", { priority: 3 });
+	mac.project("bravo", { priority: 1 });
+
+	return mac;
+};
+
+void test("roadmap says under another project's floor line that the floor does not hold a project with a P0 Epic", () => {
+	const result = emergencyUnderTheLine().run("factory", ["roadmap"]);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, [
+		"Active:",
+		"bravo  P1",
+		"--- priority floor P2: projects below this line wait ---",
+		"charlie  P3",
+		"alpha  P4  has a P0 Epic, so the floor does not hold it",
+		"",
+	].join("\n"));
+});
+
+void test("roadmap --json counts a project with an open P0 Epic as at or above the floor", () => {
+	const result = emergencyUnderTheLine().run("factory", ["roadmap", "--json"]);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(
+		promised<Array<Record<string, Json>>>(result.stdout).map((entry) => [entry["project"], entry["at_or_above_floor"], entry["has_open_p0_epic"]]),
+		[["bravo", true, undefined], ["charlie", false, undefined], ["alpha", true, true]],
+	);
+});
+
+void test("with no floor roadmap says only that a project has a P0 Epic", () => {
+	const mac = emergencyUnderTheLine();
+	mac.profile("PM_MODEL=chain/pm\n");
+
+	const result = mac.run("factory", ["roadmap"]);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, "Active:\nbravo  P1\ncharlie  P3\nalpha  P4  has a P0 Epic\n");
+});
+
+void test("roadmap says a project with a P0 Epic above the floor line has a P0 Epic alone", () => {
+	const mac = factoryHome();
+	mac.profile("PRIORITY_FLOOR=P2\n");
+	mac.project("charlie", { priority: 4 });
+	mac.project("alpha", { priority: 3, beads: [emergencyEpic("alpha")] });
+	mac.project("bravo", { priority: 1 });
+
+	const result = mac.run("factory", ["roadmap"]);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, [
+		"Active:",
+		"bravo  P1",
+		"alpha  P3  has a P0 Epic",
+		"--- priority floor P2: projects below this line wait ---",
+		"charlie  P4",
+		"",
+	].join("\n"));
 });
 
 void test("roadmap --json carries no floor answer when there is no floor", () => {

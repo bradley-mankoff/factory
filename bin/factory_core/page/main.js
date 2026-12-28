@@ -305,9 +305,9 @@ async function sendGo(entry) {
     'The go could not be sent. Try again.', 'The go was refused.');
 }
 
-// One tap on the one global go: the server leaves every project at or above
-// the priority floor that Notice, and the page reloads its data. A refusal
-// shows the server's own message beside the button.
+// One tap on the one global go: the server runs factory wake, and the page
+// reloads its data. A refusal shows the server's own message beside the
+// button.
 async function sendGoAll(entry) {
   await postAction(sayBeside(entry), 'go-all', {},
     'The go could not be sent. Try again.', 'The go was refused.');
@@ -933,8 +933,10 @@ function clearAsks(shown) {
 }
 
 // The global section at the top of the page (fac-ook.14): only this Mac's
-// priority floor control and the one global go button that sets going every
-// project at or above the floor — no project stands here, each project's own
+// priority floor control and the one global go button. The button runs factory
+// wake, which sets going only as many projects as there are free places, from
+// those the priority floor does not hold back; an open P0 Epic lifts its
+// project over the floor. No project stands here: each project's own
 // go rides in its section's header. The control and the button are kept
 // across refreshes, like an Ask block, so a refusal's message stays beside
 // them through the next poll and a choice open in the control is not dropped.

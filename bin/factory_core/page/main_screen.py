@@ -50,21 +50,6 @@ def roadmap_entry(repo):
     return entry if isinstance(entry, dict) else None
 
 
-def entry_below_floor(entry, floor):
-    """Whether a roadmap entry stands below a priority floor.
-
-    No floor means nothing stands below it. An entry naming no priority — no
-    root Bead, or Beads bd could not read — counts as at or above the floor, so
-    the floor never hides a project the roadmap cannot place.
-    """
-    if floor is None or not isinstance(entry, dict):
-        return False
-    priority = entry.get("priority")
-    if isinstance(priority, bool) or not isinstance(priority, int):
-        return False
-    return priority > floor
-
-
 def project_state(repo, em_panes, gates_read=None, beads_read=None):
     """One project's roadmap entry, open Epics, open Asks and Epic Managers.
 

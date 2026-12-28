@@ -588,6 +588,18 @@ void test("go sets the named project going, the go for all fills the free places
 	assert.equal((await page.data()).priority_floor, null);
 });
 
+void test("go is not refused for the floor while the project has an open P0 Epic", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("low", { priority: 4, beads: [epic("low-1", { priority: 0 }), task("low-2")] });
+	mac.profile("PRIORITY_FLOOR=P2\n");
+	mac.runs([]);
+	mac.manager("pm-low", { role: "pm", folder, state: "idle" });
+
+	const page = await servePage(mac);
+	const gone = await page.act("/go", { project: "low" });
+	assert.deepEqual([gone.status, /Get to work/.test(notices(mac, "pm-low"))], [200, true]);
+});
+
 void test("a demo video plays from the demos folder, with the part a player asks for, and nothing outside it is served", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2"), epic("alpha-3"), epic("alpha-4")] });
