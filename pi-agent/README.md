@@ -2,7 +2,7 @@
 
 The Factory's agents never load the person's own `~/.pi/agent`. `scripts/install.sh` sets up two folders of the Factory's, says at each step why, and merges into them what this folder holds. Nothing secret stands here.
 
-- **Runs** use `~/.local/share/factory/pi-agent/`. Each project's `.archon/.env` names it as `PI_CODING_AGENT_DIR`, which Archon reads once when it starts. Runs run on the pi that Archon bundles (the build set).
+- **Runs** use `~/.local/share/factory/pi-agent/`. Each project's `.archon/.env` names it as `PI_CODING_AGENT_DIR`, which Archon reads once when it starts. Runs run on the pi that Archon bundles (the build set). The folder's `npm` and `git` lead to the set of packages in use, which `bin/factory_core/run_packages.py` explains.
 - **Managers** use `~/.local/share/factory/pm-agent/`, which `project-manager/start` names. They run on the Factory's own, newer pi (the Manager set).
 
 Both sets are pinned at the top of `scripts/install.sh`.

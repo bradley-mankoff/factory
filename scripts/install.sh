@@ -12,6 +12,9 @@
 #                                               provider and the Factory's own pi, which the
 #                                               guided first run's Archon step uses
 #                                               (SETUP.md, fac-amz.1)
+#   scripts/install.sh --beside-runs            change nothing, and print why this install
+#                                               cannot go in while Runs are going or paused,
+#                                               or nothing when it can
 #
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
 # Human, 2026-10-21), except Archon's home, which the Profile names; the settings a person
@@ -101,6 +104,11 @@ profile=$config/profile
 archon_version=0.19.0
 build_pi_version=1.9.0
 manager_pi_version=1.11.0
+# The form of the records that two versions of the Factory share while Runs finish on the earlier one:
+# the Run queue, record.db, upkeep.json and all else outside the versions' folders. Raised only for a
+# change the version before cannot live with, because such an install waits until no Run is going or
+# paused; AGENTS.md says how a record changes without that.
+shared_records=1
 # The Beads board, beads-ui, which the login-jobs part starts at login (fac-mre8.7).
 # A newcomer has no bdui until install brings it with npm, so install installs this
 # version globally before writing the board's login job. 0.12.6 is the version on the
@@ -271,6 +279,12 @@ pi_install() {
 # no step here names a package source of its own.
 addons_py() {
 	PYTHONPATH="$src/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m factory_core.addons "$@"
+}
+
+# The sets of the Runs' packages, through their module: `next` makes a copy to change and
+# prints its folder, and `use` puts it in place.
+run_packages_py() {
+	PATH="$factory/commands:$PATH" PYTHONPATH="$src/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m factory_core.run_packages "$@"
 }
 
 # Every package source the list names for one pi folder ($2: managers or runs) in one
@@ -547,7 +561,8 @@ agy_installed() {
 # config file. The Runs' folder gets it only where ADDONS adds runs to it;
 # factory_core/addons.py says why it ships for the Managers alone.
 # A Mac without agy gets nothing: no package and no settings file. Its pinned source
-# ($2) is the shipped list's, asked of the module.
+# ($2) is the shipped list's, asked of the module. The settings go into another folder ($3)
+# where the package goes into a copy of the Runs' packages.
 install_antigravity_bridge() {
 	agy_installed || return 0
 	folder=$1
@@ -556,7 +571,7 @@ install_antigravity_bridge() {
 	if [ ! -d "$bridge_npm_dir" ] || ! grep -qsF "\"$bridge_source\"" "$folder/settings.json"; then
 		pi_install "$folder" "$bridge_source" || return 1
 	fi
-	write_antigravity_bridge_settings "$folder"
+	write_antigravity_bridge_settings "${3-$folder}"
 }
 
 # code-review-graph for the reviews' code map (fac-1vm6.2): the tool bin/code-map
@@ -592,7 +607,7 @@ install_code_review_graph() {
 # folder instead, so every Run uses it (fac-y6zb.3).
 link_login() {
 	if [ -e "$HOME/.pi/agent/auth.json" ]; then
-		ln -sfn "$HOME/.pi/agent/auth.json" "$1/auth.json"
+		put_link "$HOME/.pi/agent/auth.json" "$1/auth.json"
 		return 0
 	fi
 	pm_auth="$pm_dir/auth.json"
@@ -600,7 +615,7 @@ link_login() {
 		if [ "$1" = "$pm_dir" ]; then
 			return 0
 		fi
-		ln -sfn "$pm_auth" "$1/auth.json"
+		put_link "$pm_auth" "$1/auth.json"
 		return 0
 	fi
 	return 1
@@ -675,6 +690,110 @@ if new != original:
 EOF
 }
 
+# The Runs' packages in a set of their own, with one link naming the set in use
+# (bin/factory_core/run_packages.py says why). Plain folders of an earlier install move into
+# the first set.
+lay_out_run_packages() {
+	sets=$factory/run-packages
+	# What roll_back puts back if this install fails after its switch: the set already in use,
+	# before this layout makes one on a Mac that has none.
+	if [ -L "$sets/in-use" ]; then
+		old_set_name=$(readlink "$sets/in-use")
+	else
+		mkdir -p "$sets/1"
+		ln -s 1 "$sets/in-use"
+	fi
+	for kind in npm git; do
+		if [ -L "$pi_dir/$kind" ]; then continue; fi
+		if [ -d "$pi_dir/$kind" ]; then
+			rm -rf "$sets/in-use/$kind"
+			mv "$pi_dir/$kind" "$sets/in-use/$kind"
+		fi
+		mkdir -p "$sets/in-use/$kind"
+		ln -s "../run-packages/in-use/$kind" "$pi_dir/$kind"
+	done
+}
+
+# put_back <file>: puts a file back as install_factory saved it in rollback_dir, or takes it away where
+# there was none.
+put_back() {
+	saved=$rollback_dir/${1##*/}
+	if [ -f "$saved" ]; then
+		cp "$saved" "$1.rollback"
+		mv -f "$1.rollback" "$1"
+	else
+		rm -f "$1"
+	fi
+}
+
+# roll_back: puts back what a failed install had already changed, so no step after the switch --
+# a login job, a project's setup -- leaves the new version and set in use. The saying of it is the
+# EXIT trap (install_exit below), because any of those steps can end the install under set -e. What
+# goes back: the release tree sync_release replaced (kept whole beside it by a copy on this disk),
+# the two links (versions/in-use and run-packages/in-use, which the lasting paths and the Runs' pi
+# folder lead through), the version record, the Runs' settings and bridge settings, and the core
+# Workflows, put back by running the earlier version's own install-workflows. An extension link
+# into project-manager/ that the earlier version has no file for is taken away, since it would
+# dangle. What it does not put back: what the failed release wrote into the Managers' pi folder
+# (its packages, settings and agents), a login job file it already rewrote, and the Runs' agents
+# and trust.json. Everything else an install writes through the lasting paths (the Managers'
+# linked skills and extensions) leads to the earlier version again once its link is back.
+roll_back() {
+	if [ "${release_saved-}" = 1 ] && [ -d "$factory/release-before" ]; then
+		echo "note: the install failed, so the earlier release tree is put back" >&2
+		rm -rf "$release_dir"
+		mv "$factory/release-before" "$release_dir"
+	fi
+	[ "${switched_version-}" = 1 ] || return 0
+	echo "note: the install failed after the new version went in, so the earlier version and set of the Runs' packages are put back" >&2
+	if [ -n "${old_version_name-}" ] && [ -d "$factory/versions/$old_version_name" ]; then
+		put_link "$old_version_name" "$factory/versions/in-use"
+		if [ -n "${LIBRARY-}" ] && [ -x "$factory/versions/$old_version_name/scripts/install-workflows" ]; then
+			"$factory/versions/$old_version_name/scripts/install-workflows" "$LIBRARY" || true
+		fi
+	fi
+	if [ -n "${old_set_name-}" ]; then
+		put_link "$old_set_name" "$factory/run-packages/in-use"
+	fi
+	if [ -n "${rollback_dir-}" ]; then
+		put_back "$factory/version.json"
+		put_back "$pi_dir/settings.json"
+		put_back "$pi_dir/claude-bridge.json"
+	fi
+	for link in "$pi_dir/extensions"/*.ts; do
+		[ -L "$link" ] || continue
+		case "$(readlink "$link")" in
+			"$factory/project-manager/"*) [ -e "$link" ] || rm -f "$link" ;;
+		esac
+	done
+}
+
+# install_exit: the EXIT trap of a whole install. It keeps the status the install ended with,
+# rolls a failed one back (above), and takes away install's own scratch: the node shim
+# write_pi_launcher made and the saved settings roll_back needed. Set at the top of
+# install_factory, and again by write_pi_launcher, which an install that runs no install_factory
+# (the --versions step) also calls.
+install_exit() {
+	status=$?
+	if [ "$status" -ne 0 ]; then roll_back || true; fi
+	[ -z "${node_shim-}" ] || rm -rf "$node_shim"
+	[ -z "${rollback_dir-}" ] || rm -rf "$rollback_dir"
+	rm -rf "$factory/release-before"
+	exit "$status"
+}
+
+# put_link <target> <link>: has a link lead to its target. One that leads elsewhere is replaced by a
+# rename, because a step of a Run may start at any moment and must not find it missing.
+put_link() {
+	if [ -L "$2" ] || [ -e "$2" ]; then
+		if [ "$(readlink "$2")" = "$1" ]; then return 0; fi
+		ln -sfn "$1" "$2.new"
+		py -c 'import os, sys; os.replace(*sys.argv[1:])' "$2.new" "$2"
+	else
+		ln -s "$1" "$2"
+	fi
+}
+
 # link_factory_extensions <pi folder> <name>...: links the Factory's own pi extensions into one pi
 # folder and takes away every other link there to a file of project-manager/, so an extension that
 # was renamed or dropped leaves none behind.
@@ -682,16 +801,15 @@ link_factory_extensions() {
 	agent_dir=$1
 	shift
 	mkdir -p "$agent_dir/extensions"
-	for link in "$agent_dir/extensions"/*.ts; do
-		if [ -L "$link" ]; then
-			case "$(readlink "$link")" in "$factory/project-manager/"*) rm -f "$link" ;; esac
-		fi
-	done
 	for extension in "$@"; do
-		set -- "$@" "$factory/project-manager/$extension.ts"
-		shift
+		put_link "$factory/project-manager/$extension.ts" "$agent_dir/extensions/$extension.ts"
 	done
-	ln -sfn "$@" "$agent_dir/extensions/"
+	for link in "$agent_dir/extensions"/*.ts; do
+		[ -L "$link" ] || continue
+		case "$(readlink "$link")" in "$factory/project-manager/"*) ;; *) continue ;; esac
+		extension=${link##*/}
+		case " $* " in *" ${extension%.ts} "*) ;; *) rm -f "$link" ;; esac
+	done
 	# Copies an older install made of the same files.
 	rm -f "$agent_dir/extensions/activity.ts"
 }
@@ -711,7 +829,7 @@ link_addons_extensions() {
 	listed=$(addons_py extensions --profile "$profile" --pi "$2")
 	printf '%s\n' "$listed" | while IFS= read -r extension; do
 		[ -n "$extension" ] || continue
-		ln -sfn "$extension" "$agent_dir/extensions/${extension##*/}"
+		put_link "$extension" "$agent_dir/extensions/${extension##*/}"
 	done
 	for link in "$agent_dir/extensions"/*; do
 		[ -L "$link" ] || continue
@@ -760,6 +878,14 @@ link_profile_skills() {
 sync_release() {
 	mkdir -p "$release_dir"
 	if [ "$(cd "$src" && pwd -P)" = "$(cd "$release_dir" && pwd -P)" ]; then return 0; fi
+	# The tree being replaced is kept whole beside it, a copy that on this disk costs almost no
+	# space, so an install that fails can put it back (roll_back). Without it, a later apply would
+	# run the failed release's installer while version.json still names the earlier version.
+	if [ -n "$(ls -A "$release_dir" 2>/dev/null)" ]; then
+		rm -rf "$factory/release-before"
+		cp -cRp "$release_dir" "$factory/release-before" || cp -Rp "$release_dir" "$factory/release-before"
+		release_saved=1
+	fi
 	rsync -a --delete --exclude .git --exclude .beads --exclude .archon --exclude node_modules --exclude .code-review-graph --exclude __pycache__ "$src/" "$release_dir/"
 	src=$release_dir
 }
@@ -800,7 +926,8 @@ capture_version() {
 
 # The record of which version this Mac runs and where it was installed from, in the
 # Factory's root: `factory version` prints it and `factory update` reads it to decide
-# what to do. Written last, so a failed install never claims its version.
+# what to do. Written at the end of install_factory; the per-project setup loop after it can
+# still fail, and roll_back puts this record back with the rest.
 write_version() {
 	py - "$factory/version.json" "$record_version" "$record_source" <<'EOF'
 import json, sys
@@ -861,6 +988,7 @@ link_gm() {
 }
 
 install_factory() {
+	trap install_exit EXIT
 	capture_version
 	ship_profile
 	# This Mac's own add-ons and parts: the first install carries the old lines into ADDONS
@@ -939,7 +1067,8 @@ install_factory() {
 	# overwrite the file it points at (fac-lw9).
 	mkdir -p "$factory/commands"
 	if part_on commands; then mkdir -p "$HOME/.local/bin"; fi
-	cat > "$archon_wrapper" <<WRAPPER
+	# Put in place whole, because a step of a Run may call it at any moment.
+	cat > "$archon_wrapper.new" <<WRAPPER
 #!/bin/sh
 # Written by the Factory's scripts/install.sh: runs Archon with the Factory's Archon home
 # and Workflow library, both from the Mac's Profile.
@@ -957,16 +1086,133 @@ case "\${1:-} \${2:-}" in
 esac
 exec "$ARCHON_HOME/bin/archon" "\$@"
 WRAPPER
-	chmod +x "$archon_wrapper"
+	chmod +x "$archon_wrapper.new"
+	mv -f "$archon_wrapper.new" "$archon_wrapper"
 	if part_on commands; then ln -sfn "$archon_wrapper" "$HOME/.local/bin/archon"; fi
 	# Archon's small, medium and large tiers and its @aliases name the Mac's Chain roles, so
 	# a Workflow names a role and never a model or a seat (fac-qpv.1.4).
 	"$src/bin/archon-roles"
-	# The Managers' folder, whose start finds its instructions and GLOSSARY.md beside it; the helpers,
-	# for project-manager/start, the Workflows and the login jobs; the node prompts that
-	# bin/node-prompts reads into every build Workflow; and the skills. One call for the four,
-	# because each rsync waits a tenth of a second on its own processes. --delete stays inside them.
-	rsync -a --delete --exclude __pycache__ "$src/project-manager" "$src/bin" "$src/prompts" "$src/skills" "$factory/"
+	# The packages Runs load are changed in a copy before the switch, so an install which fails
+	# there leaves the earlier version, its Workflows and its set of the Runs' packages in use.
+	# What changes packages later (the board job's npm install) and every other step after the
+	# switch -- a login job, a project's setup -- rolls the whole switch back through the EXIT
+	# trap (roll_back) when it fails, links, Workflows, settings and record together.
+	#
+	# The Project Managers' pi folder, the Factory's own beside the Run folder, so a Manager
+	# loads only what its role needs and install writes nothing into the person's own pi
+	# folder or shared skills folder (fac-0r6.1). project-manager/start names this folder as
+	# PI_CODING_AGENT_DIR.
+	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills" "$pm_dir/chains"
+	# The bridge a Chain's claude-bridge entries need, in this folder's own git folder, on a Mac
+	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
+	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
+	if [ -n "$claude_code_path" ]; then install_bridge "$pm_dir" "$(addons_py source pi-claude-bridge)"; fi
+	# The Gemini bridge in this folder's npm/ folder and its pinned settings in
+	# antigravity-bridge/config.json, before the final package list is written below;
+	# the list puts it back in (fac-as77.98).
+	install_antigravity_bridge "$pm_dir" "$(addons_py source pi-antigravity-bridge)"
+	# The shipped packages the one list in factory_core/addons.py marks for the Managers
+	# (fac-qpv.8.1, fac-691), the bridges apart. The ding and soft delete stay the
+	# person's own packages, added only where ADDONS names them for the Managers (fac-iaw.3).
+	pi_packages_for "$pm_dir" managers shipped
+	# Extra packages this Mac's Managers load, from ADDONS, working like the Runs' below:
+	# each goes into this folder alone and never into the person's pi.
+	pi_packages_for "$pm_dir" managers extra
+	# Archon's own skill for Managers, from the pinned Archon with the Factory's gate
+	# stamp, so a Manager's archon-cli always matches the installed Archon (fac-w58).
+	install_manager_archon_skill
+	# The Workflow library, at the path the Profile names, holds the core group factory/
+	# and the person's own groups beside it. The person's groups are their own git repo
+	# that Project Managers add to (fac-60v.24), so a library that already exists is never
+	# touched: both of the Human's Macs keep theirs as it is. When the Mac has none, the
+	# Profile's LIBRARY_REPO names the repo to clone, for a person who keeps their library
+	# in a repo of their own and sets up a second Mac; otherwise install makes the library
+	# as the person's own new git repo with a first commit and no remote, pushing it
+	# somewhere the person's choice later. Either way the git folder sits beside the
+	# library under the Archon home, because Archon refuses a .git folder inside the
+	# library, named here by its full path because the Profile may put the library anywhere.
+	if [ ! -e "$LIBRARY/.git" ]; then
+		mkdir -p "$(dirname "$LIBRARY")"
+		if [ -n "${LIBRARY_REPO-}" ]; then
+			git clone -q --separate-git-dir="$ARCHON_HOME/library.git" "$LIBRARY_REPO" "$LIBRARY"
+		else
+			git init -q --separate-git-dir="$ARCHON_HOME/library.git" "$LIBRARY"
+			git -C "$LIBRARY" -c user.name="${GIT_NAME:-Factory}" -c user.email="${GIT_EMAIL:-factory@localhost}" commit -q --allow-empty -m "Initial commit"
+		fi
+		printf 'gitdir: %s\n' "$ARCHON_HOME/library.git" > "$LIBRARY/.git"
+	fi
+	# What the record-demo skill records with: playwright-core driving the Human's own Chrome
+	# (channel 'chrome'), so no browser is downloaded.
+	[ -d "$factory/demo/node_modules/playwright-core" ] || npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 >/dev/null
+	# The Runs' packages, in a copy of the set in use, because Runs may be going
+	# (bin/factory_core/run_packages.py). Descriptor 9 holds the lock a refresh takes too, until the
+	# copy is in place, or what one of the two adds would be lost.
+	mkdir -p "$pi_dir" "$factory/run-packages"
+	exec 9>>"$factory/run-packages/lock"
+	python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+	lay_out_run_packages
+	next=$(run_packages_py next)
+	# The shipped packages the same list marks for the Runs, the bridge apart. pi install
+	# records them in this folder's settings.json, and every session here loads them.
+	pi_packages_for "$next" runs shipped
+	# The bridge a Run's claude-bridge entries need, on the same Macs as the Managers' above. It is
+	# put back into the folder's package list when that is written below.
+	if [ -n "$claude_code_path" ]; then install_bridge "$next" "$(addons_py source pi-claude-bridge)"; fi
+	# The Gemini bridge in this folder only where ADDONS adds runs to the shipped bridge
+	# and this Mac has agy.
+	gemini_bridge=$(addons_py source pi-antigravity-bridge)
+	if agy_installed && addons_py packages --profile "$profile" --pi runs --only all --agy | grep -qxF "$gemini_bridge"; then
+		install_antigravity_bridge "$next" "$gemini_bridge" "$pi_dir"
+	fi
+	# Extra pi packages this Mac's Runs load, which the core does not install: ADDONS lists
+	# sources as pi install takes them, such as
+	# git:github.com/bradley-mankoff/pi-soft-delete, and each goes into this folder alone
+	# (fac-iaw.3). None named installs none. A Mac that drops a line from ADDONS stops
+	# loading it at the next install, when the folder's list is written whole below.
+	pi_packages_for "$next" runs extra
+	# The settings are merged, not copied, because pi adds its own as it runs. The package list in them
+	# includes the bridge only where this Mac chose Claude and has a Claude Code (fac-as77.19.1,
+	# fac-as77.19.3).
+	merge_json "$next/settings.json" "$src/pi-agent/settings.json"
+	write_addon_packages "$next/settings.json" runs
+	if [ -f "$pi_dir/claude-bridge.json" ]; then cp "$pi_dir/claude-bridge.json" "$next/"; fi
+	write_claude_bridge_settings "$next" "$claude_code_path"
+
+	# What a failure from here on puts back: the version in use now (its folder's name), the version
+	# record, and the Runs' settings and bridge settings as they stand, saved whole beside
+	# install's scratch. The switch is marked before either link moves, so a failure between the
+	# two moves rolls both back; putting back a link that has not moved does no harm.
+	rollback_dir=$(mktemp -d)
+	if [ -d "$factory/versions/in-use" ]; then
+		old_version_name=$(basename "$(cd "$factory/versions/in-use" && pwd -P)")
+	fi
+	for file in "$factory/version.json" "$pi_dir/settings.json" "$pi_dir/claude-bridge.json"; do
+		if [ -f "$file" ]; then cp "$file" "$rollback_dir/"; fi
+	done
+	switched_version=1
+
+	# From here on the new version is in use. First the programs, prompts, skills and Workflows, in a
+	# folder of this version's own, and the paths used below led to it. The wrapper above answers when
+	# these ask which Runs are going.
+	version_folder=$(PATH="$factory/commands:$PATH" "$src/scripts/install-version")
+	if [ -f "$next/claude-bridge.json" ]; then mv -f "$next/claude-bridge.json" "$pi_dir/claude-bridge.json"; fi
+	run_packages_py use
+	exec 9>&-
+	# The core Workflows ship with the core (fac-qpv.6.2): they are copied from this version's
+	# folder, whose programs they name, replacing the installed factory group whole. Every other
+	# group in the library is the person's own and install never writes to it.
+	"$version_folder/scripts/install-workflows" "$LIBRARY"
+	# What every AI step of a Run loads of the Factory's own, beside those packages.
+	link_factory_extensions "$pi_dir" record flow-check-heartbeat end-leftovers tool-less-ember
+	# Extra pi extensions this Mac's Runs load, which the core cannot ship, such as one that
+	# registers a person's own logins and names their accounts (fac-pbg). ADDONS lists
+	# absolute paths to extension files, each linked into this folder's extensions/ alone.
+	link_addons_extensions "$pi_dir" runs
+	# The Chains link, so an AI node of a Run registers a model per role (fac-qpv.1.1).
+	put_link "$CHAINS" "$pi_dir/chains.json"
+	# The folders a Run trusts, written for the Mac install runs on: that Mac's Archon workspaces
+	# folder, so a stranger's Runs trust their own folders. Project setup adds each project's repo.
+	merge_json "$pi_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
 	# pm: the shorthand a session starts with, in the project folder it is in. The link
 	# goes in only where the Profile names the commands part (fac-amz.5).
 	if part_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
@@ -975,11 +1221,6 @@ WRAPPER
 	# gm: the one pane over the Project Managers, beside pm on PATH under the same part,
 	# linked only where no other gm already answers to that name (link_gm, fac-mre8.14).
 	link_gm
-	# The per-project step, install.sh <repo> <check>, which `factory new` runs for a project it
-	# makes: the repo is not on this Mac's installed path, so the copy here runs the same code
-	# as the repo's own (fac-amz.4).
-	mkdir -p "$factory/scripts"
-	cp "$src/scripts/install.sh" "$factory/scripts/install.sh"
 	# factory: the one command every screen, person and Manager asks the Factory through.
 	if part_on commands; then
 		ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"
@@ -992,11 +1233,6 @@ WRAPPER
 	fi
 	# The login shell's PATH, so a new terminal finds the commands above (fac-y6zb.10).
 	ensure_commands_on_login_path
-	# The Project Managers' pi folder, the Factory's own beside the Run folder, so a Manager
-	# loads only what its role needs and install writes nothing into the person's own pi
-	# folder or shared skills folder (fac-0r6.1). project-manager/start names this folder as
-	# PI_CODING_AGENT_DIR.
-	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills" "$pm_dir/chains"
 	# The Chains link, so a Manager starts on its Chain (fac-qpv.1.4): pi-chains reads
 	# <agent dir>/chains.json, with PI_CHAINS_FILE naming the pane's own file when one
 	# exists. A real chains.json is kept as it is, so the next install never silently wipes
@@ -1006,18 +1242,6 @@ WRAPPER
 	if [ ! -e "$pm_dir/chains.json" ] || [ -L "$pm_dir/chains.json" ]; then
 		ln -sfn "$CHAINS" "$pm_dir/chains.json"
 	fi
-	# The bridge a Chain's claude-bridge entries need, in this folder's own git folder, on a Mac
-	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
-	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
-	if [ -n "$claude_code_path" ]; then install_bridge "$pm_dir" "$(addons_py source pi-claude-bridge)"; fi
-	# The Gemini bridge in this folder's npm/ folder and its pinned settings in
-	# antigravity-bridge/config.json, before the final package list is written below;
-	# the list puts it back in (fac-as77.98).
-	install_antigravity_bridge "$pm_dir" "$(addons_py source pi-antigravity-bridge)"
-	# The shipped packages the one list in factory_core/addons.py marks for the Managers
-	# (fac-qpv.8.1, fac-691), the bridges above apart. The ding and soft delete stay the
-	# person's own packages, added only where ADDONS names them for the Managers (fac-iaw.3).
-	pi_packages_for "$pm_dir" managers shipped
 	# The Factory skills, linked from their one installed copy, so each Manager reads its
 	# own role's skills from there (bin/manager-skills prints them for
 	# project-manager/start and project-manager/gm to name with --skill) and no second
@@ -1030,9 +1254,6 @@ WRAPPER
 	for skill in "$src/skills"/*; do
 		ln -sfn "$factory/skills/${skill##*/}" "$pm_dir/skills/${skill##*/}"
 	done
-	# Archon's own skill for Managers, from the pinned Archon with the Factory's gate
-	# stamp, so a Manager's archon-cli always matches the installed Archon (fac-w58).
-	install_manager_archon_skill
 	link_profile_skills
 	# The extensions that make a Manager a Manager, linked from the installed project-manager/, so
 	# each file's own header says what it is for and this folder holds no copy. who.ts and
@@ -1070,9 +1291,6 @@ WRAPPER
 	# is what lets a source ADDONS drops stop loading at the next install, as a Run's does.
 	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
-	# Extra packages this Mac's Managers load, from ADDONS, working like the Runs' below:
-	# each goes into this folder alone and never into the person's pi.
-	pi_packages_for "$pm_dir" managers extra
 	# Extra extension files this Mac's Managers load, from ADDONS: each is linked into
 	# this folder's extensions/ alone, so a Manager loads an extension file no package
 	# carries (fac-0r6.1).
@@ -1105,31 +1323,6 @@ WRAPPER
 	else
 		echo "Project Managers have no pi login yet; log in once with: PI_CODING_AGENT_DIR=$pm_dir $factory/commands/pi"
 	fi
-	# The Workflow library, at the path the Profile names, holds the core group factory/
-	# and the person's own groups beside it. The person's groups are their own git repo
-	# that Project Managers add to (fac-60v.24), so a library that already exists is never
-	# touched: both of the Human's Macs keep theirs as it is. When the Mac has none, the
-	# Profile's LIBRARY_REPO names the repo to clone, for a person who keeps their library
-	# in a repo of their own and sets up a second Mac; otherwise install makes the library
-	# as the person's own new git repo with a first commit and no remote, pushing it
-	# somewhere the person's choice later. Either way the git folder sits beside the
-	# library under the Archon home, because Archon refuses a .git folder inside the
-	# library, named here by its full path because the Profile may put the library anywhere.
-	if [ ! -e "$LIBRARY/.git" ]; then
-		mkdir -p "$(dirname "$LIBRARY")"
-		if [ -n "${LIBRARY_REPO-}" ]; then
-			git clone -q --separate-git-dir="$ARCHON_HOME/library.git" "$LIBRARY_REPO" "$LIBRARY"
-		else
-			git init -q --separate-git-dir="$ARCHON_HOME/library.git" "$LIBRARY"
-			git -C "$LIBRARY" -c user.name="${GIT_NAME:-Factory}" -c user.email="${GIT_EMAIL:-factory@localhost}" commit -q --allow-empty -m "Initial commit"
-		fi
-		printf 'gitdir: %s\n' "$ARCHON_HOME/library.git" > "$LIBRARY/.git"
-	fi
-	# The core Workflows ship with the core (fac-qpv.6.2): they are copied from this repo,
-	# replacing the installed factory group whole. Every other group in the library is the
-	# person's own and install never writes to it.
-	"$src/scripts/install-workflows" "$LIBRARY"
-	cp "$src/GLOSSARY.md" "$factory/GLOSSARY.md"
 	# Retired skills: review happens in Runs, whose review prompts stay under prompts/
 	# (fac-0r6.3), and Managers read Archon's own archon-cli from their pi folder, so the
 	# shared folder's code-review, manage-run and archon skills are retired (fac-w58).
@@ -1147,55 +1340,11 @@ WRAPPER
 			fi
 		done
 	fi
-	# The record-demo skill's tools: trim-idle, and playwright-core driving the Human's
-	# own Chrome (channel 'chrome'), so no browser is downloaded.
-	rsync -a --delete --exclude node_modules --exclude package.json --exclude package-lock.json "$src/demo/" "$factory/demo/"
-	[ -d "$factory/demo/node_modules/playwright-core" ] || npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 >/dev/null
-
-	# The Factory's pi folder. Both files are merged, not copied: pi adds its own
-	# settings as it runs, and project setup adds each project's repo to trust.json.
-	mkdir -p "$pi_dir"
-	# The Chains link, so an AI node of a Run registers a model per role (fac-qpv.1.1).
-	ln -sfn "$CHAINS" "$pi_dir/chains.json"
-	# The shipped packages the same list marks for the Runs, the bridge apart. pi install
-	# records them in this folder's settings.json, and every session here loads them.
-	pi_packages_for "$pi_dir" runs shipped
-	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, on a Mac
-	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
-	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
-	# The bridge is put back into the folder's package list when it is written below.
-	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir" "$(addons_py source pi-claude-bridge)"; fi
-	# The Gemini bridge in this folder only where ADDONS adds runs to the shipped bridge
-	# and this Mac has agy.
-	gemini_bridge=$(addons_py source pi-antigravity-bridge)
-	if agy_installed && addons_py packages --profile "$profile" --pi runs --only all --agy | grep -qxF "$gemini_bridge"; then
-		install_antigravity_bridge "$pi_dir" "$gemini_bridge"
-	fi
-	# What every AI step of a Run loads of the Factory's own, linked the same way.
-	link_factory_extensions "$pi_dir" record flow-check-heartbeat end-leftovers tool-less-ember
-	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
-	# The folders a Run trusts, written for the Mac install runs on the same way: that
-	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.
-	merge_json "$pi_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
-	write_claude_bridge_settings "$pi_dir" "$claude_code_path"
-	# Extra pi packages this Mac's Runs load, which the core does not install: ADDONS lists
-	# sources as pi install takes them, such as
-	# git:github.com/bradley-mankoff/pi-soft-delete, and each goes into this folder alone
-	# (fac-iaw.3). None named installs none. A Mac that drops a line from ADDONS stops
-	# loading it at the next install, when the folder's list is written whole below.
-	pi_packages_for "$pi_dir" runs extra
-	# Extra pi extensions this Mac's Runs load, which the core cannot ship, such as one that
-	# registers a person's own logins and names their accounts (fac-pbg). ADDONS lists
-	# absolute paths to extension files, each linked into this folder's extensions/ alone.
-	link_addons_extensions "$pi_dir" runs
-	# The package list the Runs load, the bridge included only where this Mac chose Claude
-	# and has a Claude Code (fac-as77.19.1, fac-as77.19.3).
-	write_addon_packages "$pi_dir/settings.json" runs
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
 	# What earlier releases kept here and nothing reads now.
-	rm -f "$pi_dir/triage-tools.ts" "$factory/map.html"
+	rm -f "$pi_dir/triage-tools.ts" "$factory/map.html" "$factory/demo/trim-idle"
 	# This folder borrows the person's login too. On a computer with no personal pi, log in
 	# once with PI_CODING_AGENT_DIR set to this folder instead (the Human, 2026-10-21); the
 	# Manager folder's notice above already says it for a Mac with neither.
@@ -1241,8 +1390,8 @@ WRAPPER
 	# that had to wait would never begin without it (fac-as77.172.1).
 	run_look_job
 	# Which version this Mac runs and where it was installed from, so a problem report
-	# can name it. Written after every other step, so a failed install never claims its
-	# version (fac-y6zb.1).
+	# can name it. Written here, at the end of install_factory; project setup runs after it, and
+	# a failure there rolls this record back too (fac-y6zb.1).
 	write_version
 	# With Claude chosen, the closing word on what a running Manager keeps (fac-as77.68.1):
 	# it already read its bridge settings at its start, so it keeps the Claude Code copy
@@ -2220,6 +2369,11 @@ clear_stale_plugin_lock() {
 	rmdir "$plugin_lock" 2>/dev/null || true
 }
 
+# Whether the Archon on this Mac is the version this install brings.
+archon_is_pinned() {
+	"$ARCHON_HOME/bin/archon" --version 2>/dev/null | grep -q "v$archon_version\$"
+}
+
 # Archon and its pi provider from the release, checked against its checksums.txt, and the
 # Factory's own pi from npm, each only when the installed version differs. The pi goes into
 # the Factory's root and is run through the commands/pi script; the person's pi is never installed over or
@@ -2229,7 +2383,7 @@ install_versions() {
 	remove_dropped_archon_providers
 	os=$(uname -s | tr 'A-Z' 'a-z')
 	arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
-	if ! "$ARCHON_HOME/bin/archon" --version 2>/dev/null | grep -q "v$archon_version\$"; then
+	if ! archon_is_pinned; then
 		url=https://github.com/coleam00/Archon/releases/download/v$archon_version
 		mkdir -p "$ARCHON_HOME/bin"
 		# The Archon download survives GitHub resetting it partway through: the release
@@ -2414,7 +2568,7 @@ write_pi_launcher() {
 	node_shim=$(shim_node "$pi_node")
 	PATH=$node_shim:$PATH
 	export PATH
-	trap 'rm -rf "$node_shim"' EXIT
+	trap install_exit EXIT
 	rm -f "$factory/commands/pi"
 	printf '#!/bin/sh\nexec %s %s "$@"\n' "$(quoted_path "$pi_node")" "$(quoted_path "$pi_cmd")" >"$factory/commands/pi"
 	chmod +x "$factory/commands/pi"
@@ -2612,6 +2766,20 @@ EOF
 # through an interpreter (sh scripts/install.sh) $0 names the interpreter, so a $0 check
 # would mistake the run for a source and exit without installing.
 if return 0 2>/dev/null; then return 0; fi
+
+# What the upkeep turn asks before it installs (bin/factory_core/upkeep.py): why this install has to
+# wait until no Run is going or paused, in words that end a sentence, or nothing. The number of the
+# version in use is read from its own copy of this file; a version without one gives none, so it counts
+# as another.
+if [ "${1-}" = --beside-runs ]; then
+	read_profile
+	if ! archon_is_pinned; then
+		echo "it brings Archon $archon_version, which every Run runs on"
+	elif [ "$(sed -n 's/^shared_records=//p' "$factory/scripts/install.sh" 2>/dev/null)" != "$shared_records" ]; then
+		echo "the version in use cannot share the Factory's records with it"
+	fi
+	exit 0
+fi
 
 # --claude, wherever a person puts it on the full install command, asks for Claude on this
 # Mac (fac-as77.19.1): the flag is taken out here, preserving every other argument exactly,

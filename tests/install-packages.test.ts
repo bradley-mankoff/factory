@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { installedMac, logOf, makeMac, piCalls, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, piCalls, squashProfile, treeContents } from "./fixtures/install-mac.ts";
 import { once } from "./fixtures/once.ts";
 
 /** The Run pi folder, which every Run node reads. */
@@ -120,15 +120,6 @@ const neededRunPackages = [
 	"git:github.com/bradley-mankoff/pi-tool-result-cap",
 	"npm:pi-web-access@0.48.0",
 ];
-
-/** Every path under a folder with the file's contents, so a test says a whole tree is
- * untouched, not just its top; a link or a folder carries no contents. */
-const treeContents = (folder: string): Array<string> =>
-	existsSync(folder)
-		? readdirSync(folder, { recursive: true, encoding: "utf8" })
-			.map((path) => `${path}:${lstatSync(join(folder, path)).isFile() ? readFileSync(join(folder, path), "utf8") : ""}`)
-			.sort()
-		: [];
 
 /** A Mac that held the person's own pi settings, extension, login and skills before its first
  * install, and what an earlier Factory left there. `before` is what his folders held then, and

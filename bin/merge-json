@@ -19,6 +19,7 @@ that must go on regardless (a Manager's start) ignore the failure themselves.
 """
 import json
 import os
+import shutil
 import sys
 
 
@@ -48,10 +49,15 @@ def main(argv):
             data = json_object(json.load(handle), live)
     merged = {**data, **new}
     if merged != data:
-        with open(live, "w") as handle:
+        # Put in place whole, because a step of a Run may read the live file at any moment. A link
+        # live file stays one, and is written through to the file it leads to.
+        target = os.path.realpath(live)
+        with open(target + ".new", "w") as handle:
             json.dump(merged, handle, indent=2)
-        with open(live, "a") as handle:
             handle.write("\n")
+        if os.path.exists(target):
+            shutil.copymode(target, target + ".new")
+        os.replace(target + ".new", target)
     return 0
 
 

@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Puts this tree's part of the Factory in place on this Mac, and prints the folder it is in.
+
+    scripts/install-version
+
+What the Factory runs and reads stands in one folder for each version, named by its content, and one
+link names the version in use (docs/adr/008):
+
+    versions/<content>/        bin, project-manager, prompts, scripts, skills, workflows, GLOSSARY.md
+    versions/in-use            the link
+    bin, prompts, ...          links through it, at the paths that commands, login jobs and Managers use
+
+The Workflows and prompts in a version's folder name that folder where this repo's name the lasting
+path. scripts/install-workflows, run from there, puts such Workflows in the library, and Archon keeps
+its copy of a Run's Workflow from start to end, so every step of the Run stays on its version. The
+Runs' pi folder is shared by all Runs, so a step loads the Factory's extensions of the version in use,
+and each runs the programs beside it (project-manager/who.ts).
+
+What the Factory remembers stays outside these folders. An install of the same content makes none.
+
+A version is deleted once it has been out of use for 30 days and no Run that is going or paused
+started on it, which Archon's copy of the Run's Workflow says. While Archon does not say it for every
+such Run, nothing is deleted. The time of a version's folder is when it went out of use.
+"""
+import fcntl
+import hashlib
+import os
+import re
+import shutil
+import sys
+import time
+
+sys.dont_write_bytecode = True
+TREE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(TREE, "bin"))
+
+from factory_core import runs  # noqa: E402
+from factory_core.place import FACTORY_ROOT  # noqa: E402
+
+VERSIONS = os.path.join(FACTORY_ROOT, "versions")
+IN_USE = os.path.join(VERSIONS, "in-use")
+PARTS = ("GLOSSARY.md", "bin", "project-manager", "prompts", "scripts", "skills", "workflows")
+# What a Run's agents and Archon read as text. A program finds its neighbours from its own place, and
+# the text for Managers keeps the lasting paths, because a Manager outlives a version.
+NAMES_ITS_VERSION = ("prompts", "workflows")
+LASTING_PATH = re.compile(r"\.local/share/factory/(?=(?:%s)\b)" % "|".join(map(re.escape, PARTS)))
+LIBRARY_PATH = "${LIBRARY:-$ARCHON_HOME/workflows}/factory/"
+KEPT_SECONDS = 30 * 86_400
+# A name that ends so is half made or half gone, and the next install clears it.
+UNFINISHED = ".unfinished"
+# What Python and Finder leave in any folder they open, which is no part of a version.
+LEFT_BEHIND = ("__pycache__", ".DS_Store")
+
+
+def files_in(folder):
+    for where, folders, files in os.walk(folder):
+        folders[:] = sorted(name for name in folders if name not in LEFT_BEHIND)
+        for name in sorted(files):
+            if name not in LEFT_BEHIND:
+                yield os.path.join(where, name)
+
+
+def content_name():
+    digest = hashlib.sha256()
+    for part in PARTS:
+        path = os.path.join(TREE, part)
+        for file in files_in(path) if os.path.isdir(path) else [path]:
+            with open(file, "rb") as handle:
+                content = handle.read()
+            runnable = os.access(file, os.X_OK)
+            digest.update(f"{os.path.relpath(file, TREE)}\0{runnable}\0{len(content)}\0".encode() + content)
+    return digest.hexdigest()[:12]
+
+
+def make(name):
+    """The version's folder, whole from the moment it has its name."""
+    made = os.path.join(VERSIONS, name + UNFINISHED)
+    os.mkdir(made)
+    for part in PARTS:
+        source, target = os.path.join(TREE, part), os.path.join(made, part)
+        if os.path.isdir(source):
+            shutil.copytree(source, target, ignore=shutil.ignore_patterns(*LEFT_BEHIND))
+        else:
+            shutil.copy2(source, target)
+    for part in NAMES_ITS_VERSION:
+        for file in files_in(os.path.join(made, part)):
+            with open(file, encoding="utf8") as handle:
+                text = handle.read()
+            own = LASTING_PATH.sub(f".local/share/factory/versions/{name}/", text)
+            own = own.replace(LIBRARY_PATH, f"$HOME/.local/share/factory/versions/{name}/workflows/factory/")
+            if own != text:
+                with open(file, "w", encoding="utf8") as handle:
+                    handle.write(own)
+    os.rename(made, os.path.join(VERSIONS, name))
+
+
+def point(link, target):
+    """Has a link lead to its target, by a rename, so no moment has none."""
+    if os.path.islink(link) and os.readlink(link) == target:
+        return
+    if os.path.isdir(link) and not os.path.islink(link):
+        # Only the first install with versions meets a folder here, and a link cannot be renamed over one.
+        os.rename(link, os.path.join(VERSIONS, os.path.basename(link) + UNFINISHED))
+    new = os.path.join(VERSIONS, "link" + UNFINISHED)
+    os.symlink(target, new)
+    os.replace(new, link)
+
+
+def clear_unfinished():
+    for name in os.listdir(VERSIONS):
+        path = os.path.join(VERSIONS, name)
+        if name.endswith(UNFINISHED):
+            if os.path.islink(path):
+                os.unlink(path)
+            else:
+                shutil.rmtree(path, ignore_errors=True)
+
+
+def started_on():
+    """The versions that Runs going or paused started on, or None when Archon does not say it for all."""
+    going = runs.going()
+    if going is None:
+        return None
+    found = set()
+    for source in {run.workflow_source for run in going}:
+        if not os.path.isdir(source):
+            return None
+        for file in files_in(source):
+            if file.endswith(".yaml"):
+                try:
+                    with open(file, encoding="utf8", errors="replace") as handle:
+                        found.update(re.findall(r"/factory/versions/([0-9a-f]+)/", handle.read()))
+                except OSError:
+                    return None
+    return found
+
+
+def delete_old(in_use):
+    old = [
+        name for name in os.listdir(VERSIONS)
+        if re.fullmatch("[0-9a-f]+", name) and name != in_use
+        and time.time() - os.stat(os.path.join(VERSIONS, name)).st_mtime > KEPT_SECONDS
+    ]
+    needed = started_on() if old else None
+    if needed is None:
+        return
+    for name in set(old) - needed:
+        os.rename(os.path.join(VERSIONS, name), os.path.join(VERSIONS, name + UNFINISHED))
+
+
+def main():
+    if len(sys.argv) != 1:
+        sys.exit("usage: scripts/install-version")
+    os.makedirs(VERSIONS, exist_ok=True)
+    with open(os.path.join(VERSIONS, "lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        clear_unfinished()
+        name = content_name()
+        if not os.path.isdir(os.path.join(VERSIONS, name)):
+            make(name)
+        before = os.path.realpath(IN_USE)
+        if os.path.isdir(before) and os.path.basename(before) != name:
+            os.utime(before)
+        point(IN_USE, name)
+        for part in PARTS:
+            # Workflows are read from the library, so no lasting path leads to them.
+            if part != "workflows":
+                point(os.path.join(FACTORY_ROOT, part), os.path.join("versions", "in-use", part))
+        delete_old(name)
+        clear_unfinished()
+    print(os.path.join(VERSIONS, name))
+
+
+main()

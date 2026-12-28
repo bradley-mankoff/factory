@@ -54,8 +54,8 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 
 - **The status page** (`bin/hub-serve`) shows what is going and what waits on the Human, and takes his answers.
 - **The Run queue** (`bin/run-slots`): a start that has to wait is a written request. Every twenty seconds a look starts the first of them in the build order (`bin/factory_core/build_order.py`), when there is room.
-- **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order, counting one with an open Epic at P0 as P0.
-- **Upkeep** (`factory upkeep`): an update, or a change to what Runs use, waits for its turn in the Run queue and is made while nothing builds.
+- **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order, counting one with an open Epic at P0 as P0. It offers the place again at the end of each of its Manager's turns, and `factory resume` hands out the free places after a pause.
+- **Upkeep** (`factory upkeep`): an update, or an install that applies a changed setting, goes in beside the Runs that are going, and no Run starts while the installer works. Only one with another Archon, or with records the version in use cannot share, waits until no Run is going or paused.
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
 - **The watchdog** (`bin/watchdog`) looks every two minutes for a Manager or Run that stopped with work left. It is a plain script, because it must work when every model is out of reach.
 - **Daily promotion** (`bin/daily-promotion`) asks the Human at 09:00 whether develop should move onto main. It is a plain script, so no model is called to ask.
@@ -82,4 +82,4 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 | `scripts/` | install, setup, release and this repo's own check |
 | `tests/` | one file for each program or concern |
 
-`scripts/install.sh` puts it all under `~/.local/share/factory/`. The Human's own choices stay in `~/.config/factory/`, which no update touches. The core stands on pi, Archon, Beads and herdr, and on pi packages in repos of their own: pi-chains, pi-flows, pi-beads, pi-links, pi-bash-timeout and pi-tool-result-cap.
+`scripts/install.sh` puts it all under `~/.local/share/factory/`. What runs or is read stands there in a folder for each version, so a Run finishes on the one it started with (`scripts/install-version`). The Human's own choices stay in `~/.config/factory/`, which no update touches. The core stands on pi, Archon, Beads and herdr, and on pi packages in repos of their own: pi-chains, pi-flows, pi-beads, pi-links, pi-bash-timeout and pi-tool-result-cap.

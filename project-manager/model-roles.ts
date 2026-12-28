@@ -72,20 +72,16 @@
  * both launchers export) is not a Manager's session.
  *
  * A check that cannot run — the script missing, say — blocks nothing: a broken check must
- * not stop a Manager whose roles are set, and install puts the script beside this file's
- * real path, so it is there whenever the extension is.
+ * not stop a Manager whose roles are set, and install puts the script and this file there
+ * together.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { publishMissingRolesQuery } from "./missing-roles-query.ts";
-import { whoAmI } from "./who.ts";
-
-/** The Factory root this file lives in, through its install link: `project-manager/` sits
- * in it, so the script is beside this file by its real path. */
-const factoryRoot = dirname(dirname(realpathSync(import.meta.filename)));
+import { programs, whoAmI } from "./who.ts";
 
 /** A guard that checks a spawned command's stdout before the warning reads it as lines. */
 function isString(value: unknown): value is string {
@@ -111,7 +107,7 @@ const chainsPath = (): string => paneChainsPath() ?? join(process.env.PI_CODING_
  * printing nothing when every role has a model, so an exit that disagrees with its lines
  * is a check that did not run, not an answer. */
 const missingRoles = (): Array<string> | undefined => {
-	const result = spawnSync(join(factoryRoot, "bin", "missing-model-roles"), [chainsPath()], { encoding: "utf8", timeout: 5000 });
+	const result = spawnSync(join(programs(), "missing-model-roles"), [chainsPath()], { encoding: "utf8", timeout: 5000 });
 
 	if (result.error || !isString(result.stdout)) {return undefined;}
 
