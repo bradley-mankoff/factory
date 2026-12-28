@@ -21,8 +21,8 @@ import sys
 
 # What install ships. A path ending in "/" is a folder.
 SHIPPED = (
-    "scripts/install.sh", "scripts/install-workflows", "scripts/setup", "scripts/install-command",
-    "config/", "GLOSSARY.md", "bin/", "project-manager/", "prompts/", "skills/", "workflows/", "pi-agent/", "demo/trim-idle", "demo/slideshow",
+    "scripts/install.sh", "scripts/install-version", "scripts/install-workflows", "scripts/setup", "scripts/install-command",
+    "config/", "GLOSSARY.md", "bin/", "project-manager/", "prompts/", "skills/", "workflows/", "pi-agent/",
 )
 C_LIKE = (".js", ".mjs", ".cjs", ".ts")
 KEPT_README = "workflows/factory/README.md"

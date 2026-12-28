@@ -5,9 +5,13 @@ watchdog, `factory update` and the installer all ask here, and so does any progr
 another language, through `factory runs --json` (the menu bar app that shows Runs is one).
 Two of them reading Archon for themselves is how two screens came to disagree.
 
-`going()` asks Archon once per status for the whole Mac, never once per project, and names
-each Run's project from the Run itself: in a folder Archon has not registered it lists every
-project's Runs, so the folder asked from decides nothing. A project goes by its name in the
+`going()` asks Archon once per status for the whole Mac, never once per project. It asks in the
+order a Run goes through them -- pending, running, paused, and running once more -- so one that
+moves on between two questions is found under the later one, and is named once, as it was seen
+last. The second running question catches a paused Run that an answer at its gate set going, which
+takes no place in the queue, after the paused one.
+It names each Run's project from the Run itself: in a folder Archon has not registered it lists
+every project's Runs, so the folder asked from decides nothing. A project goes by its name in the
 projects file, which the Run's own folder leads to, because the repo Archon names may be called
 something else. A Run whose project is on no list of this Mac's keeps the name Archon records for it.
 
@@ -51,9 +55,10 @@ from factory_core.projects import listed_repos, main_checkout, project_name
 from factory_core.reads import archon_json, run_bounded, text_or_none
 
 # A Run in one of these states has a project in motion. A paused Run waits on a person or on
-# a resume: it holds its project's place, and a new release would change the programs it will
-# finish on, though it uses no processor and holds no slot.
+# a resume: it holds its project's place, though it uses no processor and holds no slot.
 GOING = ("running", "paused", "pending")
+# The order Archon is asked in, for the reason at the top.
+ASKED = ("pending", "running", "paused", "running")
 # Well above what a Mac can hold going at once, so none is crowded out of the answer.
 GOING_LIMIT = 200
 RECENT_LIMIT = 100
@@ -88,6 +93,8 @@ class Run:
     last_activity_at: str = ""
     folder: str = ""
     transcript: str = ""
+    # Archon's own copy of the Workflow library, made when the Run started.
+    workflow_source: str = ""
     # The follows input a factory-resolver Run was started with: the branch the landing
     # branch follows, named only by that kind of start, and "" in every other Run.
     follows: str = ""
@@ -299,6 +306,7 @@ def _run(row, by_folder):
     metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     inputs = metadata.get("inputs") if isinstance(metadata.get("inputs"), dict) else {}
     graph = metadata.get("terminal_graph") if isinstance(metadata.get("terminal_graph"), dict) else {}
+    source = metadata.get("workflow_source") if isinstance(metadata.get("workflow_source"), dict) else {}
     graph_ids = [step for step in graph.get("node_ids") or [] if isinstance(step, str)]
     active = [step for step in row.get("active_nodes") or [] if isinstance(step, str)]
     nodes = {node["nodeId"]: node for node in row.get("nodes") or [] if isinstance(node, dict) and isinstance(node.get("nodeId"), str)}
@@ -320,6 +328,7 @@ def _run(row, by_folder):
         last_activity_at=str(row.get("last_activity_at") or ""),
         folder=str(row.get("working_path") or ""),
         transcript=str(row.get("transcript_path") or ""),
+        workflow_source=str(source.get("root") or ""),
         follows=str(inputs.get("follows") or ""),
     )
 
@@ -332,13 +341,13 @@ def _named(rows):
 def going(limits=None, statuses=GOING, timeout=None):
     """Every Run running, paused or about to run on this Mac, or in the `statuses` named alone, or
     None when Archon cannot say (within `timeout` seconds for one listing, when a caller names one)."""
-    found = []
-    for status in statuses:
+    found = {}
+    for status in (each for each in ASKED if each in statuses):
         rows = _rows("--verbose", "--status", status, "--limit", str(GOING_LIMIT), limits=limits, timeout=timeout)
         if rows is None:
             return None
-        found += [row for row in rows if row.get("status") == status]
-    return _named(found)
+        found.update((row["id"], row) for row in rows if row.get("status") == status)
+    return _named(sorted(found.values(), key=lambda row: GOING.index(row["status"])))
 
 
 def _epoch(value):
@@ -385,6 +394,13 @@ def building(archon, timeout):
         found.update({row["id"]: row for row in rows if row.get("status") == status})
     owners, now = _owners(archon, timeout) or {}, time.time()
     return _named([row for row in found.values() if not _is_dead(row, owners.get(row["id"]), now)])
+
+
+def dead(found, timeout):
+    """Those of the Runs `going()` found that `building` would leave out, because their process was
+    killed (`_is_dead`). While Archon names no owners within `timeout` seconds, a running one is none."""
+    owners, now = _owners(find_archon(), timeout) or {}, time.time()
+    return [run for run in found if _is_dead(vars(run), owners.get(run.id), now)]
 
 
 def asked_of(archon, run, timeout):

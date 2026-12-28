@@ -187,7 +187,7 @@ const queued = (mac: Home, starts: Array<{ args: Array<string>; folder: string; 
 		assert.match(mac.run("run-slots", ["--", "archon", "workflow", ...args], { cwd: folder, env: { FACTORY_PM_AGENT: pane } }).stderr, /queued for a free Run slot/);
 	}
 
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 };
 
 /** Changes a Bead, which moves the project's store on. */

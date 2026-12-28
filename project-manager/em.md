@@ -28,7 +28,7 @@ A withheld Run's work is on its branch, so its worktree goes only when the work 
 
 ## A demo gate
 
-The Notice names the demo. Look through all of it before you ask, as the `record-demo` skill says: write a slideshow's pictures out with `~/.local/share/factory/demo/slideshow --extract $FACTORY_DEMOS/<run id>.html <a folder you made>` and read each one, or watch the whole video, `$FACTORY_DEMOS/<run id>.mp4`. What you can name as wrong is a defect and never the Human's question: an error on screen, text that overlaps or is cut off, an internal name or id, a control that is there only for testing. Those go back for rework, not to the Human.
+The Notice names the demo. Look through all of it before you ask, as the `record-demo` skill says: write a slideshow's pictures out with `~/.local/share/factory/skills/record-demo/slideshow --extract $FACTORY_DEMOS/<run id>.html <a folder you made>` and read each one, or watch the whole video, `$FACTORY_DEMOS/<run id>.mp4`. What you can name as wrong is a defect and never the Human's question: an error on screen, text that overlaps or is cut off, an internal name or id, a control that is there only for testing. Those go back for rework, not to the Human.
 
 Then `factory ask <bead id> gate "<the question>"`: the question is the Notice's own sentences about the piece, word for word, with the demo's link. The Human judges how it looks and feels and whether it fits, from the demo alone. His yes lands it. His no goes to your Epic Owner, who tells you what to rework. Once you have acted on his answer, delete that demo file by its exact path.
 

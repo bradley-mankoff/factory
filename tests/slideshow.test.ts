@@ -1,5 +1,5 @@
 /**
- * The demo slideshow tool (`demo/slideshow`): three lines and an ordered list of
+ * The demo slideshow tool (`skills/record-demo/slideshow`): three lines and an ordered list of
  * pictures in, one self-contained HTML file out, and the pictures of a finished
  * slideshow back out as files for an agent to look at (fac-as77.170.2). The seam
  * is the tool's command-line interface and the HTML file it writes; what only a
@@ -22,7 +22,7 @@ import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
-const tool = join(root, "demo", "slideshow");
+const tool = join(root, "skills", "record-demo", "slideshow");
 
 /** The wide picture's columns: its left and right tenths in colours of their own, edges a crop would lose. */
 const terminalColumn = (x: number): Colour => {

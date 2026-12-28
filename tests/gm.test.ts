@@ -830,38 +830,6 @@ void test("on a neutral Profile the job's installed gm-login starts the GM when 
   }
 });
 
-/**
- * Takes every gm off this test Mac's PATH, so the "no other gm" case is the same on a Mac that
- * has GraphicsMagick installed as on one that does not. A folder holding an executable gm
- * leaves the PATH whole; a shim holding only node keeps the stand-ins' `env node` shebang
- * working when node's own folder was the one holding gm.
- */
-function pathWithNoGm(mac: Mac): void {
-  const shim = path.join(path.dirname(mac.home), "node-shim");
-  fs.mkdirSync(shim, { recursive: true });
-  const nodeShim = path.join(shim, "node");
-
-  if (!fs.existsSync(nodeShim)) {
-    fs.symlinkSync(process.execPath, nodeShim);
-  }
-
-  const entries = (mac.env.PATH ?? "").split(":").filter((entry) => {
-    if (!entry) {
-      return false;
-    }
-
-    try {
-      fs.accessSync(path.join(entry, "gm"), fs.constants.X_OK);
-
-      return false;
-    } catch {
-      return true;
-    }
-  });
-
-  mac.env.PATH = [...entries, shim].join(":");
-}
-
 /** The one disclosure line install prints when another gm keeps the name: it names that gm
  * and gives the full path that starts the GM. */
 function assertGmDisclosure(
@@ -887,7 +855,6 @@ const grantsIn = (home: string): string => path.join(home, ".local", "state", "f
  * commands and a page this one no longer has, and the person a link and grants of his own. */
 const commandsInstall = once(() => {
   const mac = makeMac({ profile: profileWithParts("commands") });
-  pathWithNoGm(mac);
   const factory = path.join(mac.home, ".local", "share", "factory");
   const bin = path.join(mac.home, ".local", "bin");
   fs.mkdirSync(bin, { recursive: true });
@@ -960,7 +927,6 @@ void test("with another gm on PATH install links nothing at ~/.local/bin/gm and 
 
 void test("with a file already at ~/.local/bin/gm install leaves it and prints one line naming it and the full path to the GM", () => {
   const mac = makeMac({ profile: profileWithParts("commands") });
-  pathWithNoGm(mac);
   const gmLink = path.join(mac.home, ".local", "bin", "gm");
   fs.mkdirSync(path.dirname(gmLink), { recursive: true });
   fs.writeFileSync(gmLink, "mine\n");

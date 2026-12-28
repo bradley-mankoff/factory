@@ -26,7 +26,7 @@ from factory_core.page.bars import (
 from factory_core.page.freshness import page_data
 from factory_core.page.questions import runs_waiting_on_a_question
 from factory_core.page.runs_facts import runs_page
-from factory_core.place import FACTORY_DEMOS
+from factory_core.place import FACTORY_DEMOS, LASTING_FOLDER
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
@@ -278,8 +278,9 @@ class Hub(BaseHTTPRequestHandler):
 
 
 def what_it_runs_on(folder):
-    """The Factory's modules and the page's own files as they stand, to see that an install changed them."""
-    found = []
+    """The Factory's modules and the page's own files as they stand, and the version's folder they are
+    in, to see that an install changed them."""
+    found = [(os.path.realpath(folder), "", 0, 0)]
     for where, _folders, files in os.walk(folder):
         for name in files:
             if name.endswith((".py", ".js", ".css", ".html")):
@@ -307,5 +308,6 @@ def main():
         sys.exit("usage: hub-serve <port>")
     actions.HUB_PORT = int(sys.argv[1])
     action_key()  # Now, so two first requests at once cannot each make one.
-    threading.Thread(target=start_again_when_replaced, args=(os.path.dirname(HERE),), daemon=True).start()
+    modules = os.path.join(LASTING_FOLDER, "bin", "factory_core")
+    threading.Thread(target=start_again_when_replaced, args=(modules,), daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", actions.HUB_PORT), Hub).serve_forever()

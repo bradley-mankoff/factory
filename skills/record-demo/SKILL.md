@@ -54,7 +54,7 @@ Create one fresh temporary folder under `/tmp` for this demo and keep its exact 
 
    Also fail the script when error text appears on the page (`await page.getByText(/error/i).count()`), since a page can show an error with a normal status. When the script fails because of the app, not the script, the change is broken: say what failed and save no slideshow. When the change has no screen of its own, such as a new command, show it working in the page or output it affects, taken the same way.
 3. **Take the before pictures** from the throwaway clone, with a fresh copy of the same data, exactly as in steps 1 and 2.
-4. **Build the slideshow.** Write one JSON spec in your temporary folder; image paths are read from the folder that holds it. Its `where`, `now` and `judge` are the sentences `~/.local/share/factory/bin/demo-lines <bead id>` prints, run in this worktree: one line with the three in that order, split and otherwise unchanged. For an older Bead it prints the title and one question: the title is `where`, the question is `judge`, and `now` is the difference the Bead describes. Then come the slides in order, each with its caption and, where it is one, its mark as before or after:
+4. **Build the slideshow** with `slideshow`, a program in the folder of this file, written `<this folder>` below. Write one JSON spec in your temporary folder; image paths are read from the folder that holds it. Its `where`, `now` and `judge` are the sentences `~/.local/share/factory/bin/demo-lines <bead id>` prints, run in this worktree: one line with the three in that order, split and otherwise unchanged. For an older Bead it prints the title and one question: the title is `where`, the question is `judge`, and `now` is the difference the Bead describes. Then come the slides in order, each with its caption and, where it is one, its mark as before or after:
 
    ```json
    {
@@ -72,12 +72,12 @@ Create one fresh temporary folder under `/tmp` for this demo and keep its exact 
    Then build the one HTML file that holds everything:
 
    ```bash
-   ~/.local/share/factory/demo/slideshow <spec.json> <the output path under 'Where it goes'>
+   <this folder>/slideshow <spec.json> <the output path under 'Where it goes'>
    ```
 5. **Look at every picture as the Human will see it.** Write the finished slideshow's pictures back out as files, and read each one:
 
    ```bash
-   ~/.local/share/factory/demo/slideshow --extract <the slideshow> <a folder you made>
+   <this folder>/slideshow --extract <the slideshow> <a folder you made>
    ```
 
    Every picture must show the change working and looking finished. These fail the check, even when the code meant them: made-up or staged content (an invented status, message, conversation or note), an error message, a raw error page, a blank screen, a wrong state, text that runs past its box or overlaps other text, content cut off at the edge, internal names or ids on screen (ticket ids, node ids, names with underscores; his own real project names are no internal names), and controls that exist only for testing. Contents invented as "His own setup, safely copied" asks are no fault; an invented state of the product, one it does not have, always is. When the script caused it, fix the script and take the pictures again. When the app itself is broken, make no slideshow: report the defect and the picture that shows it, so the Run ends without landing and its Epic Owner decides the rework, instead of asking the Human. After three failed tries, report what went wrong instead of a slideshow.
@@ -85,7 +85,7 @@ Create one fresh temporary folder under `/tmp` for this demo and keep its exact 
 
 ## Form: video
 
-Where the Bead's demo section says **Form: video**, record a video instead of building a slideshow, by the same driving and the same checks, 5 to 30 seconds long after trimming: in step 2's script, give the context `recordVideo: { dir: VIDEO_DIR, size: <the product's size> }`, pause about 1.5 s after each visible result, and close the context so the recording is written. Then cut the idle stretches and convert to MP4 with `~/.local/share/factory/demo/trim-idle <the .webm> <output .mp4>`, make contact sheets of the whole video (`ffmpeg -v error -y -i <mp4> -vf "fps=4,scale=240:-1,tile=4x6" sheet-%02d.png`), and look at every frame of every sheet against step 5's list before saving it. Cleanup is step 6's, with the recording, trimmed passes and sheets removed by exact path and the saved MP4 left in place.
+Where the Bead's demo section says **Form: video**, record a video instead of building a slideshow, by the same driving and the same checks, 5 to 30 seconds long after trimming: in step 2's script, give the context `recordVideo: { dir: VIDEO_DIR, size: <the product's size> }`, pause about 1.5 s after each visible result, and close the context so the recording is written. Then cut the idle stretches and convert to MP4 with `<this folder>/trim-idle <the .webm> <output .mp4>`, make contact sheets of the whole video (`ffmpeg -v error -y -i <mp4> -vf "fps=4,scale=240:-1,tile=4x6" sheet-%02d.png`), and look at every frame of every sheet against step 5's list before saving it. Cleanup is step 6's, with the recording, trimmed passes and sheets removed by exact path and the saved MP4 left in place.
 
 ## Where it goes
 
