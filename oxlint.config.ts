@@ -27,7 +27,7 @@ export default defineConfig({
 			// others its functions, and each value the server sends is looked at where it is shown.
 			files: ["bin/factory_core/page/*.js"],
 			env: { browser: true },
-			globals: { pagePrefix: "readonly", renderSidebar: "readonly", resetText: "readonly", tickingText: "readonly" },
+			globals: { keepFresh: "readonly", makeElement: "readonly", pagePrefix: "readonly", renderSidebar: "readonly", resetText: "readonly", tickingText: "readonly" },
 			rules: { "anti-slop/no-runtime-typeof": "off", "no-redeclare": "off", "no-unused-vars": "off" },
 		},
 	],

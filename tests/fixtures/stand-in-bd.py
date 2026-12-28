@@ -59,7 +59,7 @@ while args and args[0] == "-C":
     args = args[2:]
 if os.environ.get("BD_CALLS_LOG"):
     with open(os.environ["BD_CALLS_LOG"], "a", encoding="utf8") as handle:
-        handle.write(" ".join(args) + "\n")
+        handle.write(" ".join(args).replace("\n", " ") + "\n")
 verb = " ".join(args[:2]) if " ".join(args[:2]) in OPTIONS else args[0] if args else ""
 if verb not in OPTIONS:
     sys.exit(f"stand-in bd: no answer for {' '.join(args)}")
