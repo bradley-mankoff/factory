@@ -215,19 +215,17 @@ void test("the Runs page names the builds that wait for their turn, and what hol
 	const folder = mac.project("alpha");
 	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
 	mac.runs([]);
-	const queue = join(mac.factory, "run-queue");
-	mkdirSync(queue);
-
-	for (const [order, pane, bead] of [[1, "em-alpha-alpha-1", "alpha-1.1"], [2, "pm-beta", ""]] as const) {
-		writeFileSync(join(queue, `0000000${order}-${process.pid}`), JSON.stringify({ state: "waiting", pid: process.pid, order, pane, bead, workflow: bead ? "factory-build" : "", description: "resume Run" }));
-	}
+	mac.run("factory", ["pause"]);
+	mac.run("run-slots", ["--", "archon", "workflow", "run", "factory-build", "em-alpha-alpha-1 · alpha-1.1"], { cwd: folder });
+	mac.run("run-slots", ["--", "archon", "workflow", "resume", "22222222-2222"], { cwd: folder, env: { FACTORY_PM_AGENT: "pm-beta" } });
+	mac.run("factory", ["resume"]);
 
 	const page = await servePage(mac);
 	const waits = async (address: string) => (await barData(page, address)).snapshot?.sections.map((each) => [each.title, each.subtitle, each.items?.map((item) => [item.title, item.detail])]);
-	assert.deepEqual(await waits("/runs/"), [["Waiting to start", "", [["factory-build · alpha-1.1", "em-alpha-alpha-1"], ["resume Run", "pm-beta"]]]]);
+	assert.deepEqual(await waits("/runs/"), [["Waiting to start", "", [["factory-build · alpha-1.1", "em-alpha-alpha-1"], ["resume of Run 22222222", "pm-beta"]]]]);
 	mac.run("factory", ["pause", "the Mac is needed"]);
 	assert.deepEqual(await waits("/runs/?project=alpha"), [["Waiting to start", "the Factory is paused: the Mac is needed", [["factory-build · alpha-1.1", "em-alpha-alpha-1"]]]]);
-	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 2 {2}resume Run: It was queued before the update, so it goes ahead of every start queued since\. Its Epic is P2 and the piece is P2\.\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
+	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 2 {2}resume of Run 22222222: .*\nnothing that waits may start now: the Factory is paused: the Mac is needed/);
 });
 
 void test("the filter a Runs page was opened with is shown, and one tap takes it away", async () => {

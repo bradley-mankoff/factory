@@ -21,7 +21,7 @@ A read Archon could not answer is None and never an empty list, so nothing takes
 down" for "nothing is building".
 
     factory runs          one line a Run: its state, Workflow, step, Bead and who started it,
-                          then the starts waiting for a slot, why each stands where it does,
+                          then the starts waiting for a place, why each stands where it does,
                           and why none may take one now
     factory runs --json   {"runs": [...], "waiting": [...], "held_back": "<why>" or ""}
 """
@@ -33,7 +33,8 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field
 
-from factory_core.build_order import queue_key, why as build_order_why
+from factory_core import start_requests
+from factory_core.build_order import why as build_order_why
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import listed_repos, project_name
 from factory_core.reads import archon_json, run_bounded, text_or_none
@@ -102,18 +103,15 @@ def _folder_to_ask_from():
     return made, True
 
 
-def _rows(*arguments, limits=None):
-    """The rows `archon workflow runs --all --json` prints, or None when it does not answer."""
+def _answer(archon, *arguments, limits=None, timeout=None):
+    """The object `archon workflow <arguments> --json` prints, or None when it does not answer."""
     import shutil
 
-    archon = find_archon()
-    if archon is None:
-        return None
     folder, made = _folder_to_ask_from()
     if folder is None:
         return None
     try:
-        answer = run_bounded([archon, "workflow", "runs", "--all", "--json", *arguments], cwd=folder, limits=limits)
+        answer = run_bounded([archon, "workflow", *arguments, "--json"], cwd=folder, limits=limits, default_timeout=timeout)
     except OSError:
         return None
     finally:
@@ -122,9 +120,19 @@ def _rows(*arguments, limits=None):
     if answer is None or answer.returncode != 0:
         return None
     try:
-        rows = json.loads(answer.stdout)["runs"]
-    except (ValueError, KeyError, TypeError):
+        said = json.loads(answer.stdout)
+    except ValueError:
         return None
+    return said if isinstance(said, dict) else None
+
+
+def _rows(*arguments, limits=None, archon=None, timeout=None):
+    """The rows `archon workflow runs --all --json` prints, or None when it does not answer."""
+    archon = archon or find_archon()
+    if archon is None:
+        return None
+    answer = _answer(archon, "runs", "--all", *arguments, limits=limits, timeout=timeout)
+    rows = answer.get("runs") if answer else None
     return [row for row in rows if isinstance(row, dict) and row.get("id")] if isinstance(rows, list) else None
 
 
@@ -282,6 +290,26 @@ def going(limits=None):
     return _named(found)
 
 
+def building(archon, timeout):
+    """The Runs that take one of this Mac's places, pending or running in any project, or None when
+    the Archon named cannot say within `timeout` seconds. It asks for the pending ones first, so a
+    Run that begins to run between the two answers is in both of them and never in neither."""
+    found = {}
+    for status in ("pending", "running"):
+        rows = _rows("--status", status, "--limit", str(GOING_LIMIT), archon=archon, timeout=timeout)
+        if rows is None:
+            return None
+        found.update({row["id"]: row for row in rows if row.get("status") == status})
+    return _named(found.values())
+
+
+def bead_of(archon, run, timeout):
+    """The Bead a Run's message names, "" when it names none, or None when the Archon named cannot
+    say within `timeout` seconds."""
+    row = _answer(archon, "get", run, timeout=timeout)
+    return None if row is None or row.get("ok") is False else pane_and_bead(str(row.get("user_message") or ""))[1]
+
+
 def recent(limit=RECENT_LIMIT):
     """The newest Runs on this Mac, ended ones included, or None when Archon cannot say."""
     rows = _rows("--limit", str(limit))
@@ -289,46 +317,26 @@ def recent(limit=RECENT_LIMIT):
 
 
 def waiting():
-    """The starts waiting for a building slot, best first, as bin/run-slots keeps them."""
-    folder = os.path.join(FACTORY_ROOT, "run-queue")
-    entries = []
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return []
-    for name in names:
-        if not (name[:8].isdigit() and "-" in name and not name.endswith(".log")):
-            continue
-        try:
-            with open(os.path.join(folder, name), encoding="utf8") as handle:
-                entry = json.load(handle)
-            os.kill(int(entry["pid"]), 0)
-        except PermissionError:
-            pass
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        if entry.get("state") == "waiting":
-            entries.append(entry)
-    entries.sort(key=queue_key)
+    """The starts that wait for a free place, best first, as every screen lists them."""
     return [
-        {"bead": each.get("bead", ""), "pane": each.get("pane", ""), "workflow": each.get("workflow", ""), "what": each.get("description", ""), "why": build_order_why(each)}
-        for each in entries
+        {"bead": each["bead"], "pane": each["pane"], "workflow": each["workflow"], "what": each["description"], "why": build_order_why(each)}
+        for each in start_requests.waiting()
     ]
 
 
-def held_back(folder=FACTORY_ROOT):
+def held_back():
     """Why no waiting start may begin to build now, or "" when one may.
 
     `factory pause` leaves a file that stands until `factory resume`, over a restart of the Mac too.
     Upkeep (factory_core/upkeep.py) names its own process, so a turn that died holds nothing back.
     """
     try:
-        with open(os.path.join(folder, "paused"), encoding="utf8") as handle:
+        with open(os.path.join(FACTORY_ROOT, "paused"), encoding="utf8") as handle:
             return "the Factory is paused: " + (handle.read().strip() or "the person asked for it")
     except OSError:
         pass
     try:
-        with open(os.path.join(folder, "run-queue.held"), encoding="utf8") as handle:
+        with open(os.path.join(FACTORY_ROOT, "run-queue.held"), encoding="utf8") as handle:
             held = json.load(handle)
         os.kill(int(held["pid"]), 0)
     except PermissionError:
