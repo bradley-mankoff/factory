@@ -26,13 +26,14 @@
 # which the pi-chains package reads when pi starts.
 set -eu
 # Every role the Factory uses, named once (fac-as77.29.1).
-all_roles="pm em eo gm work landing review spec-check demo scout"
+all_roles="pm em eo gm work work-advisor landing review spec-check demo scout"
 # Each role added since the first Chains files were written, and the line in the Chains file it starts
 # from: landing settles a clash between a finished Epic and newer work, so the Epic can land, and
 # spec-check checks a Spec (fac-as77.92.12). review is the one line for every review, and starts from
-# spec-review, which is no longer a role but may still stand in a file (fac-as77.193.3). The pairs are
-# read in order, so review comes before spec-check, which starts from it.
-seed_roles="landing:work review:spec-review spec-check:review"
+# spec-review, which is no longer a role but may still stand in a file (fac-as77.193.3). work-advisor
+# advises a builder that knows it is stuck (fac-as77.191), and starts from review, as spec-check does.
+# The pairs are read in order, so review comes before work-advisor and spec-check, which start from it.
+seed_roles="landing:work review:spec-review work-advisor:review spec-check:review"
 case "${1:-}" in
 	--list)
 		[ "$#" -eq 1 ] || { echo "usage: archon-roles --list" >&2; exit 2; }

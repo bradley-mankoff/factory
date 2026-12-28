@@ -21,6 +21,7 @@ const testChains = {
 	eo: [{ model: "test-provider/eo-model", thinking: "low" }],
 	gm: [{ model: "test-provider/gm-model", thinking: "low" }],
 	work: [{ model: "test-provider/work-model", thinking: "max" }],
+	"work-advisor": [{ model: "test-provider/work-advisor-model", thinking: "high" }],
 	landing: [{ model: "test-provider/landing-model", thinking: "medium" }],
 	review: [{ model: "test-provider/review-model", thinking: "medium" }],
 	"spec-check": [{ model: "test-provider/spec-check-model", thinking: "low" }],
@@ -29,7 +30,7 @@ const testChains = {
 };
 
 /** Every Factory role, in the order bin/archon-roles names them and setup asks them. */
-const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "landing", "review", "spec-check", "demo", "scout"];
+const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 /** The only models the stand-in pi-chains-config offers, as a signed-in Mac's program would. */
 const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
@@ -276,6 +277,10 @@ void test("the models step without a yes explains each role with its model, name
 			"the work agent's role and model are one line",
 		);
 		assert.ok(
+			printed.includes("work-advisor: advises a builder that knows it is stuck, and changes nothing (test-provider/work-advisor-model at high)"),
+			"the work advisor's role and model are one line",
+		);
+		assert.ok(
 			printed.includes("landing: settles a clash between a finished Epic and newer work, so the Epic can land (test-provider/landing-model at medium)"),
 			"the landing agent's role and model are one line",
 		);
@@ -335,6 +340,7 @@ void test("the models step asks for each role's models, offers only the models t
 			"1 low",
 			"2 low",
 			"test-provider/alpha-model max",
+			"2 high",
 			"2 medium",
 			"1 medium",
 			"1 high",
@@ -348,6 +354,7 @@ void test("the models step asks for each role's models, offers only the models t
 			assert.ok(printed.includes(`${role}:`), `the person is asked for the ${role} role`);
 		}
 
+		assert.ok(printed.includes("work-advisor: advises a builder that knows it is stuck, and changes nothing"), "the walk says what the work advisor role does");
 		assert.ok(printed.includes("landing: settles a clash between a finished Epic and newer work, so the Epic can land"), "the walk says what the landing role does");
 		assert.ok(printed.includes("review: reviews a Run against its Bead and the project's written rules"), "the walk says what the review role does");
 		assert.ok(printed.includes("spec-check: checks a Spec against what the person was asked and answered"), "the walk says what the spec-check role does");
@@ -360,6 +367,7 @@ void test("the models step asks for each role's models, offers only the models t
 			{ schema: "bar-config/1", values: { "chain.eo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.gm": [{ model: "test-provider/beta-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.work": [{ model: "test-provider/alpha-model", thinking: "max", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.work-advisor": [{ model: "test-provider/beta-model", thinking: "high", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.landing": [{ model: "test-provider/beta-model", thinking: "medium", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.review": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.spec-check": [{ model: "test-provider/alpha-model", thinking: "high", seats: [], fast: false }] } },

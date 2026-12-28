@@ -293,6 +293,7 @@ role_purpose() {
 	eo) echo "plans one Epic and starts its Epic Manager" ;;
 	gm) echo "looks after the whole Mac: admin, the roadmap and questions about the Factory" ;;
 	work) echo "builds each Bead" ;;
+	work-advisor) echo "advises a builder that knows it is stuck, and changes nothing" ;;
 	landing) echo "settles a clash between a finished Epic and newer work, so the Epic can land" ;;
 	review) echo "reviews a Run against its Bead and the project's written rules" ;;
 	spec-check) echo "checks a Spec against what the person was asked and answered" ;;

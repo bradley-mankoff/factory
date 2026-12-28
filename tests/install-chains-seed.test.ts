@@ -39,7 +39,7 @@ const removeMac = (mac: Mac): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
 };
 
-/** Every line of a Chains file written before landing, review and spec-check were roles, each on its own test model. */
+/** Every line of a Chains file written before landing, review, work-advisor and spec-check were roles, each on its own test model. */
 const rolesBefore = {
 	pm: [{ model: "test/pm", thinking: "high" }],
 	em: [{ model: "test/em", thinking: "high" }],
@@ -56,7 +56,7 @@ const rolesBefore = {
 	mine: [{ model: "test/mine", thinking: "max" }],
 };
 
-void test("install seeds landing from work, review from the old spec-review line and spec-check from review over a Chains file lacking all three, and a second install changes nothing after they are changed", () => {
+void test("install seeds landing from work, review from the old spec-review line, and work-advisor and spec-check from review over a Chains file lacking all four, and a second install changes nothing after they are changed", () => {
 	const mac = makeMac({ bare: true });
 
 	try {
@@ -71,8 +71,9 @@ void test("install seeds landing from work, review from the old spec-review line
 				{ model: "test/work-fallback", thinking: "low" },
 			],
 			review: [{ model: "test/spec-review", thinking: "high" }],
+			"work-advisor": [{ model: "test/spec-review", thinking: "high" }],
 			"spec-check": [{ model: "test/spec-review", thinking: "high" }],
-		}, "landing holds what work holds, review and spec-check hold what the old spec-review line holds, the old lines still stand, and every other key is unchanged");
+		}, "landing holds what work holds, review holds what the old spec-review line holds, and work-advisor and spec-check hold what review holds, the old lines still stand, and every other key is unchanged");
 
 		const missing = spawnSync(join(repoRoot, "bin", "missing-model-roles"), [chainsFile(mac)], { encoding: "utf8" });
 		assert.equal(missing.status, 0, "no role is reported missing after the seeding");
@@ -83,12 +84,13 @@ void test("install seeds landing from work, review from the old spec-review line
 			work: [{ model: "test/new-work", thinking: "low" }],
 			landing: [{ model: "test/new-landing", thinking: "high" }],
 			review: [{ model: "test/new-review", thinking: "low" }],
+			"work-advisor": [{ model: "test/new-work-advisor", thinking: "high" }],
 			"spec-check": [{ model: "test/spec-review", thinking: "high" }],
 		});
 
 		installOk(mac);
 
-		assert.equal(readFileSync(chainsFile(mac), "utf8"), changed, "a second install changes nothing, though landing, review and work were changed");
+		assert.equal(readFileSync(chainsFile(mac), "utf8"), changed, "a second install changes nothing, though landing, review, work-advisor and work were changed");
 	} finally {
 		removeMac(mac);
 	}

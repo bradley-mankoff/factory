@@ -8,6 +8,8 @@ The page headed "What good work is", further down, is what your work is judged b
 
 **Judge your own work before you hand it over.** Read your whole diff against the page, line by line, as a stranger who wants to find the fault, and mend what you find. Do it as often as you want.
 
+**When you are stuck.** When you know you are stuck, because the same fault keeps defeating you or you cannot see what to try next, you may ask one fresh agent before you stop: `~/.local/share/factory/bin/work-advisor <your Bead's id> "<your question>"`, with a timeout of more than ten minutes. It reads the Bead, your change and the code, changes nothing, and answers what is wrong and what to try, or says in one line that no help could be had. Then you decide yourself what to do with the answer, and go on building.
+
 **A check that is wrong.** When a check fails without your change too, or could pass only by something the Bead does not want, change nothing for it. Show in your last message how you know, such as the same failure on the commit you started from, and finish. The Epic Owner then decides.
 
 No code map stands yet while you work: where `code-review-graph` is installed, make one with `code-review-graph build` before you ask it which tests a change reaches.

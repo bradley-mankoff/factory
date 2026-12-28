@@ -141,7 +141,7 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 	assert.equal(readFileSync(join(home, "config.yaml"), "utf8"), config);
 });
 
-const factoryRoles = ["pm", "em", "eo", "gm", "work", "landing", "review", "spec-check", "demo", "scout"];
+const factoryRoles = ["pm", "em", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 void test("--list prints the Factory's roles, one per line", () => {
 	const env = { ...process.env };
@@ -207,14 +207,15 @@ void test("seeding never touches a landing line already in the Chains file", () 
 			landing: [{ model: "test/my-landing", thinking: "high" }],
 			"spec-review": [{ model: "test/spec-review", thinking: "high" }],
 			review: [{ model: "test/spec-review", thinking: "high" }],
+			"work-advisor": [{ model: "test/spec-review", thinking: "high" }],
 			"spec-check": [{ model: "test/spec-review", thinking: "high" }],
-		}, "the landing line the person set stands as it was, and only the absent roles are seeded: review from the old spec-review line, spec-check from review");
+		}, "the landing line the person set stands as it was, and only the absent roles are seeded: review from the old spec-review line, work-advisor and spec-check from review");
 	} finally {
 		chains.remove();
 	}
 });
 
-void test("seeding never touches a review line already in the Chains file, and seeds spec-check from it", () => {
+void test("seeding never touches a review line already in the Chains file, and seeds work-advisor and spec-check from it", () => {
 	const chains = seedableChains(
 		`${JSON.stringify(
 			{
@@ -232,8 +233,9 @@ void test("seeding never touches a review line already in the Chains file, and s
 		assert.deepEqual(JSON.parse(chains.text()), {
 			review: [{ model: "test/my-review", thinking: "low" }],
 			"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			"work-advisor": [{ model: "test/my-review", thinking: "low" }],
 			"spec-check": [{ model: "test/my-review", thinking: "low" }],
-		}, "the review line the person set stands as it was, the old spec-review line still stands, and spec-check starts from review");
+		}, "the review line the person set stands as it was, the old spec-review line still stands, and work-advisor and spec-check start from review");
 	} finally {
 		chains.remove();
 	}
@@ -282,8 +284,9 @@ void test("seeding gives nothing to a new role whose starting role has no models
 			work: [],
 			"spec-review": [{ model: "test/spec-review", thinking: "high" }],
 			review: [{ model: "test/spec-review", thinking: "high" }],
+			"work-advisor": [{ model: "test/spec-review", thinking: "high" }],
 			"spec-check": [{ model: "test/spec-review", thinking: "high" }],
-		}, "landing gets no copy from a work with no models, and review and spec-check still get theirs, spec-check through the review just seeded");
+		}, "landing gets no copy from a work with no models, and review, work-advisor and spec-check still get theirs, the last two through the review just seeded");
 	} finally {
 		chains.remove();
 	}
