@@ -6,8 +6,8 @@
 The line reaches it as a Notice, and --now means what it does in bin/tell-pm. That program alone
 writes the line, before anything is opened, and opens the Manager under the one rule in
 factory_core.managers.why_it_waits: a project below this Mac's priority floor, one that is paused
-or retired, and any project when the caller is inside a Run open nothing there, and the line is
-kept beside the Project Manager's Notice file for its next session, with the reason told in the
+or retired, and any project when the caller is inside a Run open nothing there, and the line waits
+unread in the Project Manager's Notice file for its next session, with the reason told in the
 same moment. A Project Manager that has never run is opened too (--open-new), and waited for: in a tab
 beside the project's other Managers where one runs, and otherwise in a new space.
 

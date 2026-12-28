@@ -231,9 +231,15 @@ def going_next(held, limit, limits):
 
 
 def send_to(repo, line):
-    """Leaves a line for a project's Project Manager, starting that Manager first when none runs."""
+    """Leaves a line for a project's Project Manager, starting that Manager first when none runs.
+
+    A line nobody reads yet is not told, though report-pm ends well with it safe in the
+    Notice file: its sentence is the trouble, so the wake says the project was not set going
+    and the next wake tries it again, rather than marking it woken for hours."""
     sent = subprocess.run([os.path.join(BIN, "report-pm"), "--woken", repo, line], capture_output=True, text=True)
-    return "" if sent.returncode == 0 else (sent.stderr or sent.stdout).strip() or "report-pm left nothing"
+    if sent.returncode == 0 and "nobody reads it yet" not in sent.stdout:
+        return ""
+    return (sent.stderr or sent.stdout).strip() or "report-pm left nothing"
 
 
 def _told_at(woken, name, chosen_at):

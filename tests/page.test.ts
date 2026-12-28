@@ -562,7 +562,9 @@ void test("the server says nothing about an answer when all went well, and names
 	ask(mac, folder, "alpha-1", "decision", "Which one?", "em-alpha-alpha-1");
 	ask(mac, folder, "alpha-2", "decision", "When?");
 	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
-	const page = await servePage(mac, { FACTORY_ANSWER_START_SECONDS: "0.5" });
+	// The Epic Manager's pane stands in space w1, where the Project Manager opens beside it.
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "pane-em-alpha-alpha-1", workspace_id: "w1", tab_id: "t1" }] } }));
+	const page = await servePage(mac, { FACTORY_TELL_PM_START_SECONDS: "0.5" });
 	assert.deepEqual(await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "The second." }), { status: 200, message: "" });
 	const kept = await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-2"), answer: "Tonight." });
 	assert.equal(kept.status, 200);

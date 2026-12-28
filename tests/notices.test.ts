@@ -200,14 +200,12 @@ const readStatuses = (statusFile: string): Map<string, string> =>
  * that runs two sessions can tell them apart. */
 const logFile = (machine: Machine, name: string): string => path.join(machine.dir, `${name}.jsonl`);
 
-void test("a report kept for a project below the priority floor arrives at its next session, after that session has taken the pane, and only once", async (t) => {
-	// bin/report-pm keeps a report to a project below the Mac's priority floor whose
-	// Manager is not running instead of opening that Manager (fac-as77.22.2). The kept
-	// report must reach the next session as a Notice even when that session is the
-	// pane's first: the session moves it from the kept file into the Notice file on its
-	// reads and delivers it like any other waiting line. This test drives both public
-	// seams: report-pm with a stand-in herdr on PATH, then a real pi session with this
-	// extension.
+void test("a report to a project below the priority floor waits in its Notice file and arrives at its next session, and only once", async (t) => {
+	// bin/report-pm leaves a report to a project below the Mac's priority floor in its
+	// Notice file instead of opening that Manager (fac-as77.22.2, fac-as77.179.6). The
+	// line must reach the next session as a Notice even when that session is the pane's
+	// first, like any other waiting line. This test drives both public seams:
+	// report-pm with a stand-in herdr on PATH, then a real pi session with this extension.
 	const machine = makeMachine();
 	const project = path.join(machine.dir, "Projects", "calc");
 	fs.mkdirSync(project, { recursive: true });
@@ -265,18 +263,14 @@ exit 0
 	});
 
 	assert.equal(kept.status, 0, kept.stderr);
-	assert.match(kept.stdout, /the line was kept for pm-calc, but nobody reads it yet:/);
+	assert.match(kept.stdout, /the line is in pm-calc's Notice file, but nobody reads it yet:/);
 	const herdrCalls = fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : [];
 	assert.deepEqual(herdrCalls, [], "report-pm opens no herdr space and starts no Manager");
-	assert.deepEqual(
-		fs.readFileSync(machine.noticeFile, "utf8").split("\n").filter(Boolean),
-		[old],
-		"the kept report is not in the Notice file before the next session",
-	);
-	const heldFile = path.join(path.dirname(machine.noticeFile), "pm-calc.held");
-	const keptReport = fs.readFileSync(heldFile, "utf8");
-	assert.equal(keptReport.trim().split("\n").length, 1, "the report is kept beside the Notice file");
-	assert.ok(keptReport.includes(report), "the kept line is the report");
+	const waiting = fs.readFileSync(machine.noticeFile, "utf8").split("\n").filter(Boolean);
+	assert.equal(waiting.length, 2, "the report waits in the Notice file itself, after the line already there");
+	assert.equal(waiting[0], old);
+	assert.ok(waiting[1].includes(report), "the waiting line is the report");
+	assert.equal(fs.existsSync(path.join(path.dirname(machine.noticeFile), "pm-calc.held")), false, "no second file keeps the line");
 
 	const firstLog = logFile(machine, "first");
 	const first = startPi(machine, { log: firstLog }, t);
@@ -285,7 +279,7 @@ exit 0
 		await first.ready();
 		const delivered = await waitForLines(firstLog, [old, report], 15_000);
 
-		assert.ok(delivered.includes(report), `the next session is sent the kept report: ${delivered}`);
+		assert.ok(delivered.includes(report), `the next session is sent the waiting report: ${delivered}`);
 		assert.ok(delivered.includes(old), `the Notice already in the file at the first take is delivered too: ${delivered}`);
 		await first.idle();
 	} finally {
@@ -302,7 +296,57 @@ exit 0
 		const [request] = await waitForRequests(nextLog, 1);
 		assert.ok(conversation(request).includes(fresh), "the second session delivers the pending Notice, so it is reading the file");
 		await sleep(QUIET_MS);
-		assert.equal(readRequests(nextLog).length, 1, "the kept report is delivered once only, not again to the next session");
+		assert.equal(readRequests(nextLog).length, 1, "the waiting report is delivered once only, not again to the next session");
+	} finally {
+		await next.stop();
+	}
+});
+
+void test("a line an earlier version left in a held file beside the Notice file reaches its next session once, also from a claim", async (t) => {
+	// Nothing writes `<pane>.held` any more, but a Run finishes on the version it started
+	// with, whose programs still write that file after this version is installed. The
+	// session therefore still takes such lines into its Notice file on its reads for this
+	// version (docs/adr/008-versions-side-by-side.md; fac-as77.179.6): a claim a crashed
+	// session left holds the older line, so it reaches the conversation first.
+	const machine = makeMachine();
+	const dir = path.dirname(machine.noticeFile);
+	fs.mkdirSync(dir, { recursive: true });
+	const claimLine = "2026-11-18 09:00 An answer kept by the version before.";
+	const heldLine = "2026-11-18 10:00 A report kept after this version was installed.";
+	fs.writeFileSync(path.join(dir, "pm-calc.held.424242"), `${claimLine}\n`);
+	fs.writeFileSync(path.join(dir, "pm-calc.held"), `${heldLine}\n`);
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		const delivered = await waitForLines(machine.log, [claimLine, heldLine], 15_000);
+
+		assert.ok(delivered.includes(claimLine), `the claimed line reaches the session: ${delivered}`);
+		assert.ok(delivered.includes(heldLine), `the held line reaches the session: ${delivered}`);
+		await pi.idle();
+		await sleep(QUIET_MS);
+
+		assert.deepEqual(
+			fs.readFileSync(machine.noticeFile, "utf8").split("\n").filter(Boolean),
+			[claimLine, heldLine],
+			"the lines stand in the Notice file, the claim's first",
+		);
+		assert.equal(fs.existsSync(path.join(dir, "pm-calc.held")), false, "the held file is taken up");
+		assert.equal(fs.existsSync(path.join(dir, "pm-calc.held.424242")), false, "the claim is taken up");
+		const statuses = readStatuses(statusFileOf(machine));
+		assert.equal(statuses.get(idOf(claimLine)), "acted on", "the claimed line is recorded acted on");
+		assert.equal(statuses.get(idOf(heldLine)), "acted on", "the held line is recorded acted on");
+	} finally {
+		await pi.stop();
+	}
+
+	const nextLog = logFile(machine, "next-held");
+	const next = startPi(machine, { log: nextLog }, t);
+
+	try {
+		await next.ready();
+		await sleep(QUIET_MS * 2);
+		assert.equal(readRequests(nextLog).length, 0, "neither line is delivered again to the next session");
 	} finally {
 		await next.stop();
 	}

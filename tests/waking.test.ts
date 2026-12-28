@@ -469,7 +469,7 @@ void test("a report to a project below the floor waits unread, and opens no Mana
 
 	const report = mac.run("report-pm", [folder, "a fault you own"]);
 	assert.equal(report.status, 0, report.stderr);
-	assert.match(readFileSync(join(mac.factory, "notices", "pm-low.held"), "utf8"), /a fault you own/);
+	assert.match(readFileSync(join(mac.factory, "notices", "pm-low.md"), "utf8"), /a fault you own/);
 	assert.equal(mac.log("herdr").includes("workspace create"), false);
 });
 

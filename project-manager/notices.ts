@@ -75,15 +75,18 @@
  * Manager that has never run may have a build's ending or an answer from the person there
  * (fac-as77.179.3).
  *
- * A line kept for a Manager that was not brought up lies in `<pane>.held` beside the Notice
- * file instead (bin/tell-pm --held): a report bin/report-pm keeps, such as one for a project
- * below the Mac's priority floor, or an answer `factory answer` keeps (fac-as77.22.2). The
- * session holding the pane's lock moves each kept line into the Notice file on its reads,
- * so a kept report reaches its next session as a Notice like any other waiting line. Each
- * kept file is claimed by renaming it before its lines are appended, and the claim is
- * removed only once they are in the file, so a report is delivered once; a claim a crashed
- * session left is moved by the next holder the same way, and were a line ever appended twice
- * it would still be one Notice, named by its hash.
+ * A line an earlier version kept for a Manager that was not brought up lies in `<pane>.held`
+ * beside the Notice file: a report bin/report-pm kept, such as one for a project below the
+ * Mac's priority floor, or an answer `factory answer` kept (fac-as77.22.2). Nothing writes
+ * that file any more, but the session holding the pane's lock still moves each such line
+ * into the Notice file on its reads for this version, so a kept line reaches its next
+ * session as a Notice like any other waiting line: a Run finishes on the version it started
+ * with, whose programs still write that file after this version is installed
+ * (docs/adr/008-versions-side-by-side.md, fac-as77.179.6). A later version takes this away
+ * (fac-as77.201). Each kept file is claimed by renaming it before its lines are appended,
+ * and the claim is removed only once they are in the file, so a kept line is delivered
+ * once; a claim a crashed session left is moved by the next holder the same way, and were
+ * a line ever appended twice it would still be one Notice, named by its hash.
  *
  * Only one session takes a pane's Notices at a time, the one holding `<pane>.lock`, which
  * holds its process id: two sessions have run under one pane name and both acted on every
@@ -732,9 +735,9 @@ export default function notices(pi: ExtensionAPI): void {
 		 * recorded nowhere: it waits pending in the file until the roles are set, then a later
 		 * read sends it (fac-as77.29.4). */
 		const deliver = (): void => {
-			// Kept reports move into the file before the batch is picked, whatever the
-			// batch's state: they are pending Notices from here on, delivered under the
-			// same pacing as any other.
+			// Lines an earlier version kept beside the file move into it before the batch is
+			// picked, whatever the batch's state: they are pending Notices from here on,
+			// delivered under the same pacing as any other.
 			drainHeldReports(noticeFile);
 
 			// A batch handed over whose send failed after `sendMessage` returned starts no

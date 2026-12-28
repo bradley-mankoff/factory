@@ -1,7 +1,7 @@
 /**
  * Leaving a line for another project's Project Manager (bin/report-pm): bin/tell-pm writes the line
  * first, then opens a stopped Manager without waiting for its session, and where nothing may be
- * started the line waits beside its Notice file. herdr and pi are stand-ins, and the launcher
+ * started the line waits unread in its Notice file. herdr and pi are stand-ins, and the launcher
  * between them is the real project-manager/start.
  */
 import assert from "node:assert/strict";
@@ -80,10 +80,10 @@ void test("where nothing may be started the line waits for that Manager's next s
 		const folder = mac.project("radio", options);
 		mac.profile(profile);
 		const kept = mac.run("report-pm", [folder, "One"], { env });
-		assert.deepEqual([kept.status, words.test(kept.stdout), linesOf(mac, "pm-radio.held"), linesOf(mac, "pm-radio.md"), opened(mac)], [0, true, ["One"], [], []], why);
+		assert.deepEqual([kept.status, words.test(kept.stdout), linesOf(mac, "pm-radio.md"), opened(mac)], [0, true, ["One"], []], why);
 		mac.manager("pm-radio", { role: "pm", folder, state: "idle" });
 		assert.equal(mac.run("report-pm", [folder, "Two"], { env }).status, 0);
-		assert.deepEqual(linesOf(mac, "pm-radio.md"), ["Two"], why);
+		assert.deepEqual(linesOf(mac, "pm-radio.md"), ["One", "Two"], why);
 	}
 });
 
@@ -105,7 +105,7 @@ void test("a line left with --now keeps its mark while it waits for a Manager th
 	const folder = mac.project("radio", { state: "paused" });
 	const kept = mac.run("report-pm", ["--now", folder, "Stop."]);
 	assert.equal(kept.status, 0, kept.stderr);
-	assert.deepEqual([linesOf(mac, "pm-radio.held"), linesOf(mac, "pm-radio.md")], [["[now] Stop."], []]);
+	assert.deepEqual(linesOf(mac, "pm-radio.md"), ["[now] Stop."], "the mark stands in the Notice file while nobody reads it yet");
 });
 
 void test("a project below the floor with an open P0 Epic is opened for a report, and the line does not wait", () => {
@@ -116,7 +116,7 @@ void test("a project below the floor with an open P0 Epic is opened for a report
 	const left = mac.run("report-pm", [folder, "The archive is out of date."]);
 	assert.equal(left.status, 0, left.stderr);
 	assert.match(opened(mac)[0] ?? "", /^workspace create/);
-	assert.deepEqual([linesOf(mac, "pm-radio.md"), linesOf(mac, "pm-radio.held")], [["The archive is out of date."], []]);
+	assert.deepEqual(linesOf(mac, "pm-radio.md"), ["The archive is out of date."]);
 });
 
 void test("when herdr cannot start a Project Manager that never ran, the line stays in its file and nobody reads it yet, with the reason", () => {
@@ -126,7 +126,7 @@ void test("when herdr cannot start a Project Manager that never ran, the line st
 	const failed = mac.run("report-pm", [folder, "One"]);
 	assert.equal(failed.status, 0, failed.stderr);
 	assert.match(failed.stdout, /nobody reads it yet: .*no server is running/);
-	assert.deepEqual([linesOf(mac, "pm-radio.md"), linesOf(mac, "pm-radio.held")], [["One"], []], "the line was written before herdr was asked, so it stays");
+	assert.deepEqual(linesOf(mac, "pm-radio.md"), ["One"], "the line was written before herdr was asked, so it stays");
 });
 
 void test("a stopped Project Manager is opened without waiting for its session, its line already in its file", async () => {
@@ -138,7 +138,7 @@ void test("a stopped Project Manager is opened without waiting for its session, 
 
 	assert.equal(left.status, 0, left.stderr);
 	assert.match(left.stdout, /the line is in pm-radio's Notice file, and started pm-radio in pane new-pane\./);
-	assert.deepEqual([linesOf(mac, "pm-radio.md"), linesOf(mac, "pm-radio.held")], [["The archive is out of date."], []]);
+	assert.deepEqual(linesOf(mac, "pm-radio.md"), ["The archive is out of date."]);
 	assert.match(opened(mac)[0] ?? "", /^workspace create/);
 	assert.match(opened(mac)[1] ?? "", /^pane run new-pane/);
 });
@@ -165,7 +165,7 @@ void test("--woken opens a Project Manager that never ran although its project i
 
 	assert.equal(left.status, 0, left.stderr);
 	assert.match(left.stdout, /started pm-radio\./);
-	assert.deepEqual([linesOf(mac, "pm-radio.md"), linesOf(mac, "pm-radio.held")], [["Get to work."], []]);
+	assert.deepEqual(linesOf(mac, "pm-radio.md"), ["Get to work."]);
 	assert.match(opened(mac)[0] ?? "", /^workspace create/);
 });
 

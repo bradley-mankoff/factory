@@ -26,12 +26,6 @@ const lines = (mac: Home, label: string): Array<string> => {
 	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
 };
 
-const heldLines = (mac: Home, label: string): Array<string> => {
-	const file = join(mac.factory, "notices", `${label}.held`);
-
-	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
-};
-
 /** A project with an open Ask and no Manager running. herdr lists the pane a new space gets, new-pane, in space w-new. */
 const askedProject = (mac: Home): string => {
 	const folder = mac.project("app", { beads: [{ id: "app-1", title: "something to build" }] });
@@ -40,13 +34,6 @@ const askedProject = (mac: Home): string => {
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "new-pane", workspace_id: "w-new", tab_id: "t-new" }] } }));
 
 	return folder;
-};
-
-/** The Notice kept for a Manager's next session, or "" when none was kept. */
-const heldNotice = (mac: Home, label: string): string => {
-	const file = join(mac.factory, "notices", `${label}.held`);
-
-	return existsSync(file) ? readFileSync(file, "utf8") : "";
 };
 
 /** An Epic with its Owner and its Epic Manager in the panes above each other. */
@@ -313,7 +300,7 @@ void test("nothing is opened and the sender is told why when the stopped Owner's
 
 	assert.equal(told.status, 0, told.stderr);
 	assert.match(told.stdout, /nobody reads it yet: eo-app-app-1 is in a project that is paused/);
-	assert.deepEqual(heldLines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["for a paused project"], "the line is kept");
+	assert.deepEqual(lines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["for a paused project"], "the line is in the Notice file, unread");
 	assert.equal(mac.log("herdr"), "");
 });
 
@@ -326,7 +313,7 @@ void test("nothing is opened and the sender is told why when the stopped Owner's
 
 	assert.equal(told.status, 0, told.stderr);
 	assert.match(told.stdout, /nobody reads it yet: eo-app-app-1 is in a project that is retired/);
-	assert.deepEqual(heldLines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["for a retired project"]);
+	assert.deepEqual(lines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["for a retired project"]);
 	assert.equal(mac.log("herdr"), "");
 });
 
@@ -340,7 +327,7 @@ void test("nothing is opened and the sender is told why when the stopped Owner's
 
 	assert.equal(told.status, 0, told.stderr);
 	assert.match(told.stdout, /nobody reads it yet: eo-app-app-1 is in a project that is below the priority floor P1/);
-	assert.deepEqual(heldLines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["below the floor"]);
+	assert.deepEqual(lines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["below the floor"]);
 	assert.equal(mac.log("herdr"), "");
 });
 
@@ -355,7 +342,7 @@ void test("nothing is opened and the sender is told why when the stopped Manager
 	assert.equal(told.status, 0, told.stderr);
 	assert.match(told.stdout, /nobody reads it yet: eo-app-app-1 has a folder that is gone \(/);
 	assert.ok(told.stdout.includes(gone), "the gone folder is named");
-	assert.deepEqual(heldLines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["its folder is gone"]);
+	assert.deepEqual(lines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["its folder is gone"]);
 	assert.equal(mac.log("herdr"), "");
 });
 
@@ -368,7 +355,7 @@ void test("nothing is opened and the sender is told why for an Epic Manager that
 
 	assert.equal(told.status, 0, told.stderr);
 	assert.match(told.stdout, /nobody reads it yet: em-app-app-1 has never run, and its Epic Owner starts it with em app-1/);
-	assert.deepEqual(heldLines(mac, "em-app-app-1").map((line) => line.slice(17)), ["for an Epic Manager that never ran"]);
+	assert.deepEqual(lines(mac, "em-app-app-1").map((line) => line.slice(17)), ["for an Epic Manager that never ran"]);
 	assert.equal(mac.log("herdr"), "");
 });
 
@@ -380,7 +367,7 @@ void test("nothing is opened and the sender is told why for the GM", async () =>
 
 	assert.equal(told.status, 0, told.stderr);
 	assert.match(told.stdout, /nobody reads it yet: gm is the GM, whose start belongs to other work/);
-	assert.deepEqual(heldLines(mac, "gm").map((line) => line.slice(17)), ["for the GM"]);
+	assert.deepEqual(lines(mac, "gm").map((line) => line.slice(17)), ["for the GM"]);
 	assert.equal(mac.log("herdr"), "");
 });
 
@@ -393,7 +380,7 @@ void test("nothing is opened and the sender is told why from an agent inside a R
 
 	assert.equal(told.status, 0, told.stderr);
 	assert.match(told.stdout, /nobody reads it yet: eo-app-app-1 is not opened from inside a Run/);
-	assert.deepEqual(heldLines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["from inside a Run"]);
+	assert.deepEqual(lines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["from inside a Run"]);
 	assert.equal(mac.log("herdr"), "");
 });
 
@@ -700,7 +687,8 @@ exec "$0-shared" "$@"
 
 	assert.equal(answered.status, 0, answered.stderr);
 	assert.match(answered.stderr, /herdr refused the command/);
-	assert.match(heldNotice(mac, "pm-app"), /Tonight\./);
+	assert.match(answered.stderr, /the answer waits for pm-app/, "standard error says the answer waits");
+	assert.match(readFileSync(join(mac.factory, "notices", "pm-app.md"), "utf8"), /\[now\] .*Tonight\./, "the line is in the Notice file");
 	assert.match(mac.log("herdr"), /workspace create/);
 	assert.match(mac.log("herdr"), /workspace close w-new/);
 });
@@ -709,11 +697,11 @@ void test("a Manager that is not ready in time and does not run leaves no space 
 	const mac = factoryHome();
 	const folder = askedProject(mac);
 	// No pane runs what is typed in it, so no Manager ever starts in the new space.
-	const answered = mac.run("factory", ["answer", "app-1", "Tonight."], { cwd: folder, env: { FACTORY_ANSWER_START_SECONDS: "1" } });
+	const answered = mac.run("factory", ["answer", "app-1", "Tonight."], { cwd: folder, env: { FACTORY_TELL_PM_START_SECONDS: "1" } });
 
 	assert.equal(answered.status, 0, answered.stderr);
 	assert.match(answered.stderr, /session did not take its Notices within 1 seconds/);
-	assert.match(heldNotice(mac, "pm-app"), /Tonight\./);
+	assert.match(readFileSync(join(mac.factory, "notices", "pm-app.md"), "utf8"), /\[now\] .*Tonight\./, "the line is in the Notice file");
 	assert.match(mac.log("herdr"), /workspace close w-new/);
 });
 
@@ -724,7 +712,7 @@ void test("a Manager that runs in its new space but is not ready in time keeps t
 	// The launcher records its Manager as running in the new pane, then pi stands there without taking its Notices.
 	putProgram(join(dirname(mac.home), "bin", "pi"), "#!/bin/sh\nexec sleep 30\n");
 
-	const answered = mac.run("factory", ["answer", "app-1", "Tonight."], { cwd: folder, env: { FACTORY_ANSWER_START_SECONDS: "5" } });
+	const answered = mac.run("factory", ["answer", "app-1", "Tonight."], { cwd: folder, env: { FACTORY_TELL_PM_START_SECONDS: "5" } });
 
 	assert.equal(answered.status, 0, answered.stderr);
 	assert.match(answered.stderr, /session did not take its Notices within 5 seconds/);

@@ -24,8 +24,8 @@ Then, when the Manager has stopped but has run before, tell-pm opens it on its l
 with factory_core.managers.bring_back, without waiting for it to be ready because the line is
 already safe, and prints one sentence saying so. For a running Manager it opens and prints nothing.
 Where nobody can or should be opened -- managers.why_it_waits holds that one rule --
-the line is kept in <label>.held for its next session and the sender is told at once that nobody
-reads it yet, and why; where herdr fails the line stays in its Notice file, told the same way.
+the line stays in its Notice file for its next session, and the sender is told at once that nobody
+reads it yet, and why; where herdr fails the line stays there too, told the same way.
 An Epic Manager that never ran is not opened, which its Owner starts with em; a Project
 Manager that never ran is opened only when its caller asks with --open-new, as
 bin/report-pm does from that project's folder, and then tell-pm waits for its first session, naming its pane when it is not
@@ -34,8 +34,7 @@ opened without that wait, its line already safe.
 
 --known, for the Factory's own programs, names a Manager from recorded state and skips the check, so
 a Run's ending lands even for a Manager that has not started yet; a named Manager with no record
-is left write-only, as those programs already expect. --held keeps the line in <label>.held instead,
-which the Manager's next session takes up after it has taken its Notices, and opens nothing.
+is left write-only, as those programs already expect.
 --no-open leaves the line and opens nobody, for a line nobody has to act on (bin/run-slots, when a
 queued Run has started). --allow-in-run is for the two fixed programs at a Run's end, bin/finish and
 the step that says a demo waits: they are programs and not agents, so they may open a Manager from
@@ -69,12 +68,12 @@ def project_manager(folder):
 
 def main(argv):
     options = set()
-    while argv[:1] and argv[0] in ("--known", "--held", "--now", "--no-open", "--allow-in-run", "--open-new", "--woken"):
+    while argv[:1] and argv[0] in ("--known", "--now", "--no-open", "--allow-in-run", "--open-new", "--woken"):
         options.add(argv[0])
         argv = argv[1:]
-    known, held = "--known" in options, "--held" in options
+    known = "--known" in options
     allow_in_run = "--allow-in-run" in options
-    if len(argv) != 2 or not argv[0] or not argv[1].strip() or (held and not known):
+    if len(argv) != 2 or not argv[0] or not argv[1].strip():
         sys.exit('usage: tell-pm [--now] "<epic id or manager label>" "<line>"')
     address, line = argv[0], " ".join(argv[1].split())
     label, target, never_ran = address, None, False
@@ -116,32 +115,28 @@ def main(argv):
             sys.exit(f"tell-pm: no Manager has had the label {label}, so nothing was left. Name the Epic by its id, or one of: {there}.")
     written = f"For Epic {epic_id}: {line}" if fallback else line
 
-    def leave_line(suffix):
+    def leave_line():
         os.makedirs(NOTICES, exist_ok=True)
-        with open(os.path.join(NOTICES, f"{label}.{suffix}"), "a", encoding="utf8") as handle:
+        with open(os.path.join(NOTICES, f"{label}.md"), "a", encoding="utf8") as handle:
             handle.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M} {'[now] ' if '--now' in options else ''}{written}\n")
 
-    if held:
-        leave_line("held")
-        return
     if "--no-open" in options or target is None:
-        leave_line("md")
+        leave_line()
         return
-    where = f"{fallback}, so the line naming Epic {epic_id} was left for {label}" if fallback else f"the line is in {label}'s Notice file"
+    where = f"{fallback}, so the line naming Epic {epic_id} is in {label}'s Notice file" if fallback else f"the line is in {label}'s Notice file"
     if managers.find(label):
-        leave_line("md")
+        leave_line()
         if fallback:
             print(f"tell-pm: {where}.")
         return
     why = "" if "--woken" in options else managers.why_it_waits(target, never_ran=never_ran, allow_in_run=allow_in_run)
     if why:
-        # Kept beside the Notice file, as lines kept for a Manager that was not brought up
-        # always have been: its next session takes them up after its Notices.
-        leave_line("held")
-        kept = f"{fallback}, so the line naming Epic {epic_id} was kept for {label}" if fallback else f"the line was kept for {label}"
-        print(f"tell-pm: {kept}, but nobody reads it yet: {label} {why}.")
+        # The line stays in the Notice file: its next session reads it there, as it reads
+        # every line that waited while it was closed.
+        leave_line()
+        print(f"tell-pm: {where}, but nobody reads it yet: {label} {why}.")
         return
-    leave_line("md")
+    leave_line()
     try:
         if never_ran and "--open-new" in options:
             # A first Project Manager opened for another project is waited for, under

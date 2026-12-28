@@ -50,11 +50,6 @@ class ManagerNotStarted(Exception):
     """A Manager that could not be started, with the reason in words."""
 
 
-class ManagerStartRefused(ManagerNotStarted):
-    """bin/herdr-default-guard refused to open a space in the person's own herdr from inside a
-    Run. Its message is the guard's one sentence, which a caller exits with."""
-
-
 class ManagerStartedNotReady(ManagerNotStarted):
     """herdr typed a Manager's start command into its pane, but the session did not take its
     Notices within the wait. Its message names the pane the Manager was started in, so a
@@ -344,7 +339,7 @@ def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=
     if not allow_in_run:
         refusal = refusal_inside_a_run(asked_as)
         if refusal:
-            raise ManagerStartRefused(refusal)
+            raise ManagerNotStarted(refusal)
     opened_at = time.time()
     created = _run_herdr("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus")
     try:
@@ -565,8 +560,8 @@ def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT, wait=True, 
     `started <label>`, or `<label> already runs` when one is on record running, or
     `<label> is being started` when a fresh note says its start was typed moments ago and
     its record may not be written yet.
-    What stops it raises ManagerNotStarted with the reason in words, ManagerStartRefused
-    where bin/herdr-default-guard refuses it inside a Run, and ManagerStartedNotReady,
+    What stops it raises ManagerNotStarted with the reason in words -- the guard's one
+    sentence where bin/herdr-default-guard refuses it inside a Run -- and ManagerStartedNotReady,
     naming the pane, when the Manager was started but is not ready within `timeout`.
 
     Without `wait` it returns as soon as the start command is typed, its words naming the
@@ -631,7 +626,7 @@ def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run):
     if not allow_in_run:
         refusal = refusal_inside_a_run(asked_as)
         if refusal:
-            raise ManagerStartRefused(refusal)
+            raise ManagerNotStarted(refusal)
     command = command_to_bring_back(manager)
     running_now = running()
     other = {"eo": "em", "em": "eo"}.get(manager.role)

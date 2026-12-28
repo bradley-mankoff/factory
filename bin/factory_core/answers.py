@@ -33,16 +33,20 @@ goes on in the background; the Bead's comment is the record. The Run inherits th
 answered it, and a screen started by launchd has only the bare one, so the person's login PATH is
 put on first. Without it a landing once died for want of npm.
 
-The Notice goes to the Manager that asked. When that Manager has stopped, the answer brings it back
-on its own conversation and waits until it is ready, so the answer is acted on rather than left in
-a file nobody reads; an Ask from a Manager whose Epic has closed, or that names none, goes to the
-project's Project Manager. A rejected gate goes to the Epic's Owner, who decides the rework. A
-command run in the very pane the Notice would go to leaves none.
+The Notice goes to the Manager that asked, through bin/tell-pm with --now, because it is the
+person's own word: tell-pm writes the line first -- `[now]` after its date, so a busy Manager
+takes it in before its next step -- and then opens a stopped Manager on its own conversation,
+beside its project's other Managers, without waiting for it to be ready. An Ask from a Manager
+whose Epic has closed, or that names none, goes to the project's Project Manager. A rejected
+gate goes to the Epic's Owner, who decides the rework. A command run in the very pane the
+Notice would go to leaves none. The GM's answers on a standing grant are not the person's
+words, so theirs goes without --now.
 
-A Manager that was not brought up never undoes the answer. herdr may refuse it, a Run may not start
-it, or its session may take longer than the wait, a minute unless FACTORY_ANSWER_START_SECONDS names
-another. The Notice then goes into the kept file its next session takes up (bin/tell-pm --held). The
-command exits 0 all the same, except inside a Run, where it exits nonzero with the refusal.
+A Manager that was not brought up never undoes the answer. herdr may refuse it, a Run may not
+start it, or a Manager that never ran may take longer than bin/tell-pm waits after asking to
+open it as new. The line is already in its Notice file for its next session, and standard error
+says the answer waits for it. The command exits 0 all the same, except inside a Run, where it
+exits nonzero with the refusal naming factory answer.
 
 A gate's answer that Beads cannot record still sends its Notice, because Archon has already taken it
 and a second try finds no gate. The command then says the record is missing and exits nonzero.
@@ -69,7 +73,7 @@ from factory_core.asks import (
 from factory_core.epics import epic_of_bead
 from factory_core.place import BIN, adopt_person_path
 from factory_core.projects import main_checkout, project_name
-from factory_core.reads import _deadline_seconds_from_env, archon_json, bd_json, run_bd
+from factory_core.reads import archon_json, bd_json, run_bd
 from factory_core.runs import run_details
 
 USAGE = "usage: factory answer [--ask <ask id>] [--yes|--no] [--gm [--reason <why>]] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers | factory answer [--ask <ask id>] <run id> approve|reject <words>"
@@ -101,63 +105,73 @@ def landing_state(repo, bead):
 
 
 def _manager_for(bead, label, repo):
-    """The Manager an answer goes to: the one that asked, running or stopped, or the project's
-    Project Manager. A stopped one comes with everything needed to bring it back."""
+    """The Manager an answer goes to, and whether the caller asks bin/tell-pm to open it as
+    new: the one that asked, running or stopped, or the project's Project Manager. Only the
+    fallback Project Manager, when none runs now, carries the ask; bin/tell-pm opens as new
+    only a Manager with no record, and opens a stopped one on its conversation either way."""
     known = [each for each in managers.every() if each.label == label]
     if known:
         newest = max(known, key=lambda each: (each.running, each.started_at))
         if newest.running or newest.role not in ("em", "eo"):
-            return newest
+            return newest, False
         epic = epic_of_bead(repo, bead)
         if epic and epic.get("status") != "closed" and os.path.isdir(newest.folder):
-            return newest
+            return newest, False
     main = main_checkout(repo)
     label = managers.label_for(main)
     running = managers.find(label)
-    return running or managers.never_run(label, "pm", main)
+    return (running, False) if running else (managers.never_run(label, "pm", main), True)
 
 
-def _leave_notice(label, notice, done, held=False):
-    """Leaves the Notice through bin/tell-pm, for the running session or `held` for the next one."""
-    command = [os.path.join(BIN, "tell-pm"), "--known", *(["--held"] if held else []), label, notice]
+def _leave_notice(label, notice, done, open_new=False, now=False):
+    """Leaves the Notice through bin/tell-pm, which writes the line first and then opens a
+    stopped Manager. `now` marks the person's own words to go right away. Hands back what
+    tell-pm said, for the telling; ends the command where tell-pm could not leave the line."""
+    command = [os.path.join(BIN, "tell-pm"), "--known", *(["--now"] if now else []), *(["--open-new"] if open_new else []), label, notice]
     told = subprocess.run(command, capture_output=True, text=True)
     if told.returncode != 0:
         sys.stderr.write(told.stderr)
         sys.exit(f"factory: {done}, but bin/tell-pm could not tell {label}")
+    return told
 
 
-def _tell(bead, notice, done, label, repo):
-    """Leaves the Notice, bringing its Manager back first when it has stopped, or keeps it for the
-    Manager's next session when that Manager was not brought up. `done` says what became of the answer."""
+def _tell(bead, notice, done, label, repo, now=True):
+    """Leaves the Notice through bin/tell-pm, which writes the line first and then opens its
+    Manager when it has stopped, so a slow start loses nothing. Where nobody can be opened
+    or herdr refuses, the line stays in the Notice file for the Manager's next session:
+    standard error says the answer waits for it, and the command ends well, except inside a
+    Run, where the refusal naming factory answer ends it nonzero, as it did when this command
+    opened the Manager itself. `done` says what became of the answer."""
     here = os.environ.get("FACTORY_PM_AGENT")
     if label and here == label:
         print(f"factory: {done}; {label} is the pane this command runs in, so no Notice was left.")
         return
-    manager = _manager_for(bead, label, repo)
+    manager, open_new = _manager_for(bead, label, repo)
     if here and manager.label == here:
         print(f"factory: {done}; {here} is the pane this command runs in, so no Notice was left.")
         return
-    started = ""
-    if not manager.running:
-        try:
-            managers.open_in_new_space(
-                manager.folder, manager.label, managers.command_to_bring_back(manager), "factory answer",
-                _deadline_seconds_from_env("FACTORY_ANSWER_START_SECONDS", managers.SESSION_TIMEOUT),
-            )
-            started = f"; started {manager.label}"
-        except managers.ManagerNotStarted as failure:
-            _leave_notice(manager.label, notice, done, held=True)
-            print(f"factory: {done}.")
-            waits = f"the answer waits for {manager.label}, whose next session takes it up."
-            if isinstance(failure, managers.ManagerStartRefused):
-                sys.exit(f"{failure}\nfactory: {waits}")
-            if isinstance(failure, managers.ManagerStartedNotReady):
-                # It was started, so say in which pane, never that no Manager runs yet.
-                print(f"factory: {waits} {failure}", file=sys.stderr)
-                return
-            print(f"factory: no Manager runs yet to act on it ({failure}); {waits}", file=sys.stderr)
-            return
-    _leave_notice(manager.label, notice, done)
+    told = _leave_notice(manager.label, notice, done, open_new=open_new, now=now)
+    sent = told.stdout.strip()
+    waits = f"the answer waits for {manager.label}, whose next session takes it up."
+    if "look at that pane" in sent:
+        # It was started, so say in which pane, never that no Manager runs yet: the sentence
+        # the status page showed before this telling went through bin/tell-pm, with only
+        # tell-pm's closing words about the Notice file taken off it.
+        print(f"factory: {done}.")
+        failure = sent.removeprefix("tell-pm: ").removesuffix(f"; the line is in {manager.label}'s Notice file.")
+        print(f"factory: {waits} {failure}", file=sys.stderr)
+        return
+    if "nobody reads it yet" in sent:
+        # The line is safe in the Notice file, and nobody reads it yet. Standard error keeps
+        # the words the status page showed before, with only the reason taken from tell-pm.
+        print(f"factory: {done}.")
+        refusal = managers.refusal_inside_a_run("factory answer")
+        if refusal:
+            sys.exit(f"{refusal}\nfactory: {waits}")
+        reason = sent.split("nobody reads it yet: ", 1)[1].removesuffix(".")
+        print(f"factory: no Manager runs yet to act on it ({reason}); {waits}", file=sys.stderr)
+        return
+    started = f"; started {manager.label}" if f"started {manager.label}" in sent else ""
     print(f"factory: {done} and told {manager.label}{started}.")
 
 
@@ -299,7 +313,7 @@ def _answer_in_words(ask, ask_id, words, mark, gm, why):
         record_gm_decision(ask, fields.get("kind"), words, grant, why)
         notice = f"The GM answered Ask {ask} in {project_name(repo)} {on_the_standing_grant(grant)}: {said}"
         done = f"recorded the GM's answer on {ask} {on_the_standing_grant(grant)}"
-        return partial(_tell, ask, notice, done, label, repo)
+        return partial(_tell, ask, notice, done, label, repo, now=False)
     return partial(_tell_answered, ask, said, label, repo)
 
 
