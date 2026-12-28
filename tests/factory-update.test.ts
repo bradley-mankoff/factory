@@ -346,6 +346,12 @@ const upkeep = (mac: Mac): string => spawnSync(factoryCommand(mac), ["upkeep"], 
 
 const queueIsHeld = (mac: Mac): boolean => existsSync(join(factoryRoot(mac), "run-queue.held"));
 
+/** Whether an upkeep turn started by itself for this Mac is still going, as tests/waking.test.ts reads a wake still going: the turn's command line names this Mac's factory, upkeep's turn, and no other Mac's. */
+const turnIsGoing = (mac: Mac): boolean =>
+	execFileSync("ps", ["-axww", "-o", "command="], { encoding: "utf8" })
+		.split("\n")
+		.some((line) => line.includes(realpathSync(factoryRoot(mac))) && line.includes("upkeep --turn"));
+
 /** One Run going and one paused, as Archon lists them. */
 const oneGoingOnePaused = [{ id: "abc123", status: "running" }, { id: "def456", status: "paused" }];
 
@@ -441,6 +447,10 @@ for (const { kind, make, said } of needsTheMac) {
 			await until(() => versionRecord(mac) !== before, "installed the release");
 			await until(() => /update done/.test(upkeep(mac)) && !queueIsHeld(mac), "let the queue go");
 			assert.notEqual(readFileSync(join(factoryRoot(mac), "managers-stamp"), "utf8"), stampBefore, "each Manager sees that what it runs on has changed");
+			// The update asked a turn to run by itself in this Mac's home, and that turn goes on
+			// writing its state there after the done this test read and the queue's release, until
+			// it ends: wait for the turn itself, not only for what it wrote, before the folder goes.
+			await until(() => !turnIsGoing(mac), "the upkeep turn ended");
 		} finally {
 			cleanUp(mac, releases);
 		}

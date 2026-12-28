@@ -187,22 +187,62 @@ void test("factory unqueue while a look is starting that request takes nothing o
 	const { mac, appa } = fullMac();
 	build(mac, appa, "appa-epic1.1");
 	mac.runs([]);
-	mac.stand("archon-slow", "2");
+	// The stand-in Archon holds its answer to the look's start until this test lets it go, so
+	// the look holds the requests lock while it waits for that answer: no fixed time stands
+	// between the look's asking and the unqueue reaching that lock.
+	mac.stand("archon-hold-start", "");
+	const heldStart = join(mac.env.STAND_INS ?? "", "archon-hold-start");
 	const looking = spawn(join(root, "bin", "run-slots"), ["--", archonOf(mac), "factory", "look"], { cwd: mac.home, env: { ...mac.env, FACTORY_RUN_SPACING_SECONDS: "0" }, stdio: "ignore" });
-	const ended = new Promise((resolve) => {looking.on("close", resolve);});
+	const looked = new Promise((resolve) => {looking.on("close", resolve);});
+	let unqueuing: ReturnType<typeof spawn> | undefined;
+	let unqueuedOut = "";
+	let unqueuedErr = "";
 
-	while (started(mac).length === 0 && looking.exitCode === null) {
-		await new Promise((resolve) => {setTimeout(resolve, 20);});
+	try {
+		while (started(mac).length === 0 && looking.exitCode === null) {
+			await new Promise((resolve) => {setTimeout(resolve, 20);});
+		}
+
+		// Archon has been asked for the start and has not answered, and the look holds the lock
+		// meanwhile: without unqueue taking that lock, the request would be there to take out.
+		assert.deepEqual(waitingBeads(mac), ["appa-epic1.1"]);
+
+		unqueuing = spawn(join(root, "bin", "factory"), ["unqueue", "appa-epic1.1"], { cwd: mac.home, env: mac.env, stdio: ["ignore", "pipe", "pipe"] });
+		unqueuing.stdout.on("data", (chunk: Buffer) => {unqueuedOut += chunk.toString();});
+		unqueuing.stderr.on("data", (chunk: Buffer) => {unqueuedErr += chunk.toString();});
+		const unqueued = new Promise<number | null>((resolve) => {unqueuing!.on("close", (code) => {resolve(code);});});
+
+		// Up and at the lock is the unqueue process holding the lock file open, blocked on the
+		// flock the look holds, as tests/waking.test.ts reads it: until then, letting Archon
+		// answer could let the look finish and go before the unqueue ever asked.
+		const lockFile = join(mac.factory, "run-requests", "lock");
+
+		const atTheLock = (): boolean => {
+			try {
+				return execFileSync("/usr/sbin/lsof", ["-t", lockFile], { encoding: "utf8" }).split("\n").filter(Boolean).includes(String(unqueuing!.pid));
+			} catch {
+				return false;
+			}
+		};
+
+		while (!atTheLock() && unqueuing.exitCode === null) {
+			await new Promise((resolve) => {setTimeout(resolve, 20);});
+		}
+
+		rmSync(heldStart);
+		const status = await unqueued;
+		await looked;
+		assert.notEqual(status, 0, unqueuedOut);
+		assert.match(unqueuedErr, /has started as Run 00000000-1111-1111-1111-111111111111 .*archon workflow cancel 00000000-1111-1111-1111-111111111111/);
+		assert.deepEqual(started(mac), ["appa-epic1.1"]);
+		assert.deepEqual(waiting(mac), []);
+	} finally {
+		rmSync(heldStart, { force: true });
+
+		if (looking.exitCode === null) {looking.kill("SIGKILL");}
+
+		if (unqueuing && unqueuing.exitCode === null) {unqueuing.kill("SIGKILL");}
 	}
-
-	// Archon is still slow to answer the look, which holds the lock: without it, the request would be there to take out.
-	assert.deepEqual(waitingBeads(mac), ["appa-epic1.1"]);
-	const result = mac.run("factory", ["unqueue", "appa-epic1.1"]);
-	await ended;
-	assert.notEqual(result.status, 0, result.stdout);
-	assert.match(result.stderr, /has started as Run 00000000-1111-1111-1111-111111111111 .*archon workflow cancel 00000000-1111-1111-1111-111111111111/);
-	assert.deepEqual(started(mac), ["appa-epic1.1"]);
-	assert.deepEqual(waiting(mac), []);
 });
 
 void test("a start with a free place answers with its Run's id and leaves nothing on the list", () => {

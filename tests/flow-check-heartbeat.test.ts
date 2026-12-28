@@ -37,9 +37,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { mock, test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -613,7 +613,34 @@ function assertTimedOutInsideTheCheck(machine: Machine, run: ProbeRun): void {
 	assert.equal(existsSync(machine.afterLog), true, `the check passes there, so the next node ran:\n${run.output}`);
 }
 
-void test("a check that hangs past the cap is caught by the node's idle timeout", () => {
+/** Whether a process the probe Run started still names this machine's folder. The folder stands
+ * in a process's command line under either of its two spellings, the scratch path the test made
+ * and the real path a program that resolves it, /private first, carries, so both are asked. */
+function checkStillRunning(machine: Machine): boolean {
+	const folder = dirname(machine.home);
+	const forms = [folder, realpathSync(folder)];
+
+	return execFileSync("ps", ["-axww", "-o", "command="], { encoding: "utf8" })
+		.split("\n")
+		.some((line) => forms.some((form) => line.includes(form)));
+}
+
+/** Lets the timed-out attempt's check go and waits for it to end itself. Archon ends the attempt
+ * while its check is still running and leaves that check running against this machine's folder,
+ * where it writes its output and its record when it ends, so the folder is taken away only once
+ * no process the Run started still names it. */
+async function untilCheckEnded(machine: Machine): Promise<void> {
+	rmSync(machine.checkHold, { force: true });
+
+	const deadline = Date.now() + 30_000;
+
+	while (checkStillRunning(machine)) {
+		assert.ok(Date.now() < deadline, "the timed-out check ended");
+		await sleep(100);
+	}
+}
+
+void test("a check that hangs past the cap is caught by the node's idle timeout", async () => {
 	const machine = makeMachine();
 
 	try {
@@ -622,11 +649,12 @@ void test("a check that hangs past the cap is caught by the node's idle timeout"
 
 		assertTimedOutInsideTheCheck(machine, run);
 	} finally {
+		await untilCheckEnded(machine);
 		rmSync(join(machine.home, ".."), { recursive: true, force: true });
 	}
 });
 
-void test("without the node's interactive opt-in the same check still times out, so the heartbeat is what carries it", () => {
+void test("without the node's interactive opt-in the same check still times out, so the heartbeat is what carries it", async () => {
 	const machine = makeMachine();
 
 	try {
@@ -635,6 +663,7 @@ void test("without the node's interactive opt-in the same check still times out,
 
 		assertTimedOutInsideTheCheck(machine, run);
 	} finally {
+		await untilCheckEnded(machine);
 		rmSync(join(machine.home, ".."), { recursive: true, force: true });
 	}
 });
