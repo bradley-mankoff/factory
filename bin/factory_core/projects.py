@@ -558,9 +558,18 @@ def roadmap(argv):
             print(f"{entry['project']}: {entry['note']}")
 
 
+def named_landing_branch(repo):
+    """The landing branch the project's own settings name, or "" where they name none.
+
+    A caller that fetches origin can read this part of `landing_branch` first: the rest
+    reads origin's refs, which may be stale until the fetch.
+    """
+    return file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_LANDING_BRANCH") or ""
+
+
 def landing_branch(repo):
     """The project's landing branch, by the choice the top of bin/landing-branch states."""
-    named = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_LANDING_BRANCH")
+    named = named_landing_branch(repo)
     if named:
         return named
     return "develop" if has_branch(repo, "develop") else "main"
@@ -572,10 +581,9 @@ def followed_branch(repo):
     A project that names no landing branch follows none: the followed branch would
     otherwise merge into develop or main by fallback, which no setting asked for.
     """
-    env_file = os.path.join(repo, ".archon", ".env")
-    if not file_value(env_file, "FACTORY_LANDING_BRANCH"):
+    if not named_landing_branch(repo):
         return ""
-    return file_value(env_file, "FACTORY_LANDING_BRANCH_FOLLOWS") or ""
+    return file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_LANDING_BRANCH_FOLLOWS") or ""
 
 
 def landing_branch_protection(repo, branch):

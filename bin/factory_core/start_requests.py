@@ -6,8 +6,9 @@ and when (`pane`, `asked_at`), what the screens name it by (`bead`, `workflow`, 
 the levels Beads last gave for it, in the fields `factory_core/build_order.py` reads. `message` is
 the words after its Workflow's name, which the Runs page shows for a start that names no Bead; a
 resume gets the message and Workflow of its Run once Archon has named them. `resumes` and
-`supersedes` name the Run a start continues or replaces, and are empty for any other. A look that is
-handing a request to Archon writes `starting_at`, when it began; a request still carrying that mark
+`supersedes` name the Run a start continues or replaces, and are empty for any other. `follows` is
+the branch a factory-resolver start is told the landing branch follows, and empty for any other. A
+look that is handing a request to Archon writes `starting_at`, when it began; a request still carrying that mark
 when a look begins was cut off.
 
 Whoever writes, starts or removes a request holds `locked()` meanwhile. Reading needs no lock,

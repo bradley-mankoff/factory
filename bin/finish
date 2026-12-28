@@ -43,8 +43,9 @@
 # The Notice goes to the pane the Run started from, with three exceptions. After a rejected demo it
 # goes to the Epic's Owner when that one runs, because the rework is his to decide. A final review
 # that landed closed its Owner's tab, so it goes to the Project Manager. A resolver was started by a
-# landing: one that landed goes to the Project Manager too, and one that did not goes to the Epic's
-# Owner, who lands the Epic, or to the Project Manager where none runs.
+# landing, or by em clearing a landing branch's clash before its Epic opens: one that landed goes
+# to the Project Manager, and one that did not goes to the Epic's Owner, who lands the Epic (or, where
+# em started it and no Owner runs yet, to the Project Manager, who runs em again once it has landed).
 #
 # This node runs again on each pass of a resumed Run, and each pass sends one Notice. On a resumed
 # pass a note older than the resume is an earlier pass's, and is left out; what describes the whole

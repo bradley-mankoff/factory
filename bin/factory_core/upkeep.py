@@ -1,6 +1,6 @@
 """Upkeep: a new release, or an install that applies a changed setting, goes in while Runs are going.
 
-Each Run finishes on the version and the packages it started with (docs/adr/005), so an install waits
+Each Run finishes on the version and the packages it started with (docs/adr/008), so an install waits
 for none, going or paused. No Run starts while the installer works, because a start would get half of
 each version. So the turn writes a hold, which bin/run-slots looks for, and then waits for the lock a look
 holds until Archon has answered its start: seconds as a rule, and about two minutes when Archon hangs.

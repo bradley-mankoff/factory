@@ -8,12 +8,15 @@
 # which may itself span lines. bin/full-check writes a pass through `write`, and
 # bin/land and factory-epic-review's recheck ask `matches` whether the tree and
 # command they are about to check are exactly that pass; either skips its own full
-# check only on that match, and checks in full otherwise.
+# check only on that match, and checks in full otherwise. `factory land` asks `matches`
+# and `ran` of the project's Runs, to tell whether each side of a failed join passed alone.
 #
 #   write <artifacts> <tree> <command>    record tree and command in <artifacts>
 #   matches <artifacts> <tree> <command>  exit 0 exactly when the record in
 #                                         <artifacts> names this tree and command,
 #                                         and exit 1 otherwise, no record included
+#   ran <artifacts> <command>             exit 0 exactly when the record names this
+#                                         command, whichever tree it passed
 #   path <artifacts>                      print the record's path in <artifacts>
 #   place <record-file> <artifacts>       copy a named record into <artifacts>
 #                                         under the record's name, as `factory land`
@@ -26,7 +29,7 @@ set -u
 record_name=full-check-passed
 
 usage() {
-	echo "usage: full-check-record write|matches <artifacts> <tree> <command> | path <artifacts> | place <record-file> <artifacts>" >&2
+	echo "usage: full-check-record write|matches <artifacts> <tree> <command> | ran <artifacts> <command> | path <artifacts> | place <record-file> <artifacts>" >&2
 	exit 2
 }
 
@@ -51,6 +54,11 @@ matches)
 	passed_tree=$(sed -n '1p' "$record_file")
 	passed_command=$(tail -n +2 "$record_file")
 	[ "$passed_tree" = "$2" ] && [ "$passed_command" = "$3" ]
+	;;
+ran)
+	[ $# -eq 2 ] || usage
+	record_file=$(record_path "$1")
+	[ -f "$record_file" ] && [ "$(tail -n +2 "$record_file")" = "$2" ]
 	;;
 path)
 	[ $# -eq 1 ] || usage

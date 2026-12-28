@@ -95,6 +95,9 @@ class Run:
     transcript: str = ""
     # Archon's own copy of the Workflow library, made when the Run started.
     workflow_source: str = ""
+    # The follows input a factory-resolver Run was started with: the branch the landing
+    # branch follows, named only by that kind of start, and "" in every other Run.
+    follows: str = ""
 
 
 def find_archon():
@@ -301,6 +304,7 @@ def _run(row, by_folder):
     message = str(row.get("user_message") or "")
     pane, bead = pane_and_bead(message)
     metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    inputs = metadata.get("inputs") if isinstance(metadata.get("inputs"), dict) else {}
     graph = metadata.get("terminal_graph") if isinstance(metadata.get("terminal_graph"), dict) else {}
     source = metadata.get("workflow_source") if isinstance(metadata.get("workflow_source"), dict) else {}
     graph_ids = [step for step in graph.get("node_ids") or [] if isinstance(step, str)]
@@ -325,6 +329,7 @@ def _run(row, by_folder):
         folder=str(row.get("working_path") or ""),
         transcript=str(row.get("transcript_path") or ""),
         workflow_source=str(source.get("root") or ""),
+        follows=str(inputs.get("follows") or ""),
     )
 
 
@@ -471,6 +476,7 @@ def waiting():
         {
             "project": project or by_pane.get(each["pane"], ""), "bead": each["bead"], "pane": each["pane"],
             "workflow": each["workflow"], "asked": what_was_asked(each["message"]), "what": each["description"],
+            "follows": each.get("follows", ""),
             "why": build_order_why(each),
         }
         for project, each in zip(projects, entries)

@@ -4,7 +4,7 @@ The Factory turns an Idea, a few plain sentences about what a project should do,
 
 This page is the map: which part owns what, and the rules the parts follow. How one part works is written at the top of the program that does it, and why a choice was made is in `docs/adr/`. Words are in `GLOSSARY.md`.
 
-It is made for one person on one computer. A second Mac named by `GM_PEER` can send its GM a line, and `factory live` reads its Factory version record over ssh; the two Macs otherwise share nothing.
+It is made for one person on one computer. A second Mac named by `GM_PEER` receives a Factory release when develop moves onto main, can send its GM a line, and `factory live` reads its Factory version record over ssh; the two Macs otherwise share nothing.
 
 ## Who decides what
 
@@ -58,6 +58,7 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 - **Upkeep** (`factory upkeep`): an update, or an install that applies a changed setting, goes in beside the Runs that are going, and no Run starts while the installer works. Only one with another Archon, or with records the version in use cannot share, waits until no Run is going or paused.
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
 - **The watchdog** (`bin/watchdog`) looks every two minutes for a Manager or Run that stopped with work left. It is a plain script, because it must work when every model is out of reach.
+- **Daily promotion** (`bin/daily-promotion`) asks the Human at 09:00 whether develop should move onto main. It is a plain script, so no model is called to ask.
 
 ## The rules the parts follow
 

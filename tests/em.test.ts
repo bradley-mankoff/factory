@@ -4,11 +4,12 @@
  * are stand-ins, and the launcher between them is the real project-manager/start.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHome } from './fixtures/factory-home.ts';
-import type { Home } from './fixtures/factory-home.ts';
+import { factoryHome, promised } from './fixtures/factory-home.ts';
+import type { Bead, Home } from './fixtures/factory-home.ts';
 
 const epicBead = { id: "app-1", title: "Drafts save by themselves!", issue_type: "epic", metadata: { short_name: "quiet drafts" } };
 
@@ -34,6 +35,29 @@ const inTheOwnersPane = { FACTORY_EO_EPIC: "app-1", FACTORY_PM_AGENT: "eo-app-ap
 const herdrMade = (mac: Home): Array<string> => mac.log("herdr").split("\n").filter((line) => /^(?:tab create|pane split|pane swap)/.test(line));
 
 const labelsOf = (mac: Home): Array<string> => mac.beads("app").find(({ id }) => id === "app-1")?.labels ?? [];
+
+/** Every factory-resolver start Archon was handed, as one line each. */
+const resolverStarts = (mac: Home): Array<string> => mac.log("archon").split("\n").filter(Boolean).map((line) => promised<Array<string>>(line).join(" ")).filter((line) => line.startsWith("workflow run factory-resolver"));
+
+/** A project whose landing branch base follows develop, the two clashing in clash.txt on origin. */
+const clashingEpic = (): Epic => {
+	const made = epic(["main", "develop", "base"]);
+	const { mac, folder } = made;
+	mac.git(folder, "config", "core.excludesFile", join(mac.home, "none"));
+
+	for (const branch of ["develop", "base"]) {
+		mac.git(folder, "checkout", "-q", branch);
+		writeFileSync(join(folder, "clash.txt"), branch);
+		mac.git(folder, "add", ".", ":!.beads");
+		mac.git(folder, "commit", "-q", "-m", branch);
+		mac.git(folder, "push", "-q", "origin", branch);
+	}
+
+	mac.git(folder, "checkout", "-q", "main");
+	settings(folder, "FACTORY_LANDING_BRANCH=base\nFACTORY_LANDING_BRANCH_FOLLOWS=develop\n");
+
+	return made;
+};
 
 /** Writes a project's own settings. */
 const settings = (folder: string, lines: string): void => {
@@ -155,31 +179,190 @@ void test("em refuses in one sentence, before it makes anything", () => {
 	}
 });
 
-void test("a merge of the followed branch that conflicts, or that origin refuses, moves nothing", () => {
-	for (const [breaks, says] of [["conflict", /conflicts in clash\.txt, so app-1 has no Epic branch and base is unmoved/], ["refusal", /origin refused the push of base/]] as const) {
-		const made = epic(["main", "develop", "base"]);
-		const { mac, folder, origin } = made;
-		mac.git(folder, "config", "core.excludesFile", join(mac.home, "none"));
+void test("a merge of the followed branch that origin refuses to take moves nothing", () => {
+	const made = epic(["main", "develop", "base"]);
+	const { mac, folder, origin } = made;
+	mac.git(folder, "config", "core.excludesFile", join(mac.home, "none"));
 
-		for (const branch of ["develop", "base"]) {
-			mac.git(folder, "checkout", "-q", branch);
-			writeFileSync(join(folder, breaks === "conflict" ? "clash.txt" : `${branch}.txt`), branch);
-			mac.git(folder, "add", ".", ":!.beads");
-			mac.git(folder, "commit", "-q", "-m", branch);
-			mac.git(folder, "push", "-q", "origin", branch);
-		}
-
-		mac.git(folder, "checkout", "-q", "main");
-		settings(folder, "FACTORY_LANDING_BRANCH=base\nFACTORY_LANDING_BRANCH_FOLLOWS=develop\n");
-
-		if (breaks === "refusal") {writeFileSync(join(origin, "hooks", "pre-receive"), "#!/bin/sh\necho 'rejected by a rule' >&2\nexit 1\n", { mode: 0o755 });}
-
-		const base = mac.git(origin, "rev-parse", "base");
-
-		assert.match(made.em().stderr, says, breaks);
-		assert.equal(mac.git(origin, "rev-parse", "base"), base, breaks);
-		nothingMade(made);
+	for (const branch of ["develop", "base"]) {
+		mac.git(folder, "checkout", "-q", branch);
+		writeFileSync(join(folder, `${branch}.txt`), branch);
+		mac.git(folder, "add", ".", ":!.beads");
+		mac.git(folder, "commit", "-q", "-m", branch);
+		mac.git(folder, "push", "-q", "origin", branch);
 	}
+
+	mac.git(folder, "checkout", "-q", "main");
+	settings(folder, "FACTORY_LANDING_BRANCH=base\nFACTORY_LANDING_BRANCH_FOLLOWS=develop\n");
+	writeFileSync(join(origin, "hooks", "pre-receive"), "#!/bin/sh\necho 'rejected by a rule' >&2\nexit 1\n", { mode: 0o755 });
+
+	const base = mac.git(origin, "rev-parse", "base");
+
+	assert.match(made.em().stderr, /origin refused the push of base/);
+	assert.equal(mac.git(origin, "rev-parse", "base"), base);
+	nothingMade(made);
+});
+
+void test("where the followed branch conflicts with the landing branch, em starts the resolver on the landing branch, makes nothing for the Epic, and says what happens next in one sentence", () => {
+	const made = clashingEpic();
+	const { mac, origin } = made;
+	const base = mac.git(origin, "rev-parse", "base");
+
+	const opened = made.em();
+
+	assert.equal(opened.status, 0, opened.stderr);
+	assert.equal(opened.stderr, "");
+	assert.equal(opened.stdout.split("\n").filter(Boolean).length, 1, "one sentence");
+	assert.match(opened.stdout, /^em: merging develop into base conflicts, so em started the factory-resolver Workflow on base .*app-1 can be opened once that lands\.\n$/);
+	assert.equal(resolverStarts(mac).length, 1, "one resolver was started");
+	assert.match(resolverStarts(mac)[0], /--from origin\/base --base base/, "the resolver starts from the landing branch against itself");
+	assert.match(resolverStarts(mac)[0], /--input follows=develop/, "the resolver is told the branch the landing branch follows");
+	assert.ok(resolverStarts(mac)[0].endsWith("· app-1"), "the resolver's message names the Epic");
+	assert.equal(mac.git(origin, "rev-parse", "base"), base, "the landing branch has not moved yet");
+	nothingMade(made);
+});
+
+void test("a second em while the resolver for the clash runs starts no second resolver and says it is under way", () => {
+	const made = clashingEpic();
+	const { mac } = made;
+
+	assert.equal(made.em().status, 0);
+	const again = made.em();
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.match(again.stdout, /^em: a factory-resolver Run is already under way merging develop into base, so app-1 has no Epic branch yet and can be opened once that lands\.\n$/);
+	assert.equal(resolverStarts(mac).length, 1, "no second resolver was started");
+	nothingMade(made);
+});
+
+void test("a second em for another Epic while the resolver runs starts no second resolver either", () => {
+	const made = clashingEpic();
+	const { mac, folder } = made;
+	const beadsPath = join(folder, ".beads", "stand-in.json");
+	const beads = promised<Array<Bead>>(readFileSync(beadsPath, "utf8"));
+	beads.push({ id: "app-2", title: "Second drafts", issue_type: "epic", metadata: { short_name: "second drafts" } });
+	writeFileSync(beadsPath, JSON.stringify(beads));
+
+	assert.equal(made.em().status, 0);
+	const again = made.em(["app-2"]);
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.match(again.stdout, /^em: a factory-resolver Run is already under way merging develop into base, so app-2 has no Epic branch yet and can be opened once that lands\.\n$/);
+	assert.equal(resolverStarts(mac).length, 1, "no second resolver was started for the other Epic");
+	assert.equal(existsSync(made.worktree), false, "no worktree for app-1");
+	assert.equal(existsSync(join(mac.factory, "epics", "app", "app-2")), false, "no worktree for app-2");
+});
+
+void test("an ordinary resolver for an approved Epic does not count as the landing-follows resolver under way", () => {
+	const made = clashingEpic();
+	const { mac, folder } = made;
+	mac.runs([{ id: "epic-resolver-1", status: "running", workflow_name: "factory-resolver", user_message: "em-app-app-1 · app-1", working_path: folder, codebase_name: "app", metadata: { inputs: { follows: "" } } }]);
+
+	const opened = made.em();
+
+	assert.equal(opened.status, 0, opened.stderr);
+	assert.match(opened.stdout, /started the factory-resolver Workflow on base/, "the landing-follows resolver was started");
+	assert.equal(resolverStarts(mac).length, 1, "one landing-follows resolver was started");
+});
+
+void test("the resolver works from the landing branch as origin has it, where no local copy of it stands", () => {
+	const made = clashingEpic();
+	const { mac, folder, origin } = made;
+	mac.git(folder, "branch", "-D", "base");
+	mac.git(folder, "branch", "-D", "develop");
+
+	const opened = made.em();
+
+	assert.equal(opened.status, 0, opened.stderr);
+	const words = resolverStarts(mac)[0].split(" ");
+	const reference = words[words.indexOf("--from") + 1];
+	assert.equal(mac.git(folder, "rev-parse", reference), mac.git(origin, "rev-parse", "base"), "the reference em passes names origin's landing branch, not a local copy");
+
+	const tree = join(mac.home, "from-reference");
+	mac.git(folder, "worktree", "add", "-q", "--detach", tree, reference);
+	assert.equal(mac.git(tree, "rev-parse", "HEAD"), mac.git(origin, "rev-parse", "base"), "a worktree cut from em's reference stands at origin's landing branch");
+	mac.git(folder, "worktree", "remove", "--force", tree);
+});
+
+void test("the resolver works from the landing branch as origin has it, where the local copy is behind origin", () => {
+	const made = clashingEpic();
+	const { mac, folder, origin } = made;
+	mac.git(folder, "update-ref", "refs/heads/base", mac.git(folder, "rev-parse", "base~1"));
+	assert.notEqual(mac.git(folder, "rev-parse", "base"), mac.git(origin, "rev-parse", "base"), "the local landing branch stands behind origin");
+
+	const opened = made.em();
+
+	assert.equal(opened.status, 0, opened.stderr);
+	const words = resolverStarts(mac)[0].split(" ");
+	const reference = words[words.indexOf("--from") + 1];
+	assert.equal(mac.git(folder, "rev-parse", reference), mac.git(origin, "rev-parse", "base"), "the reference em passes names origin's landing branch, not the local copy behind it");
+});
+
+void test("where Archon refuses the resolver start, em says what it said about the conflict before the resolver existed", () => {
+	const made = clashingEpic();
+	const { mac, origin } = made;
+	mac.stand("archon-refuses", "workflow run factory-resolver");
+	const base = mac.git(origin, "rev-parse", "base");
+
+	const refused = made.em();
+
+	assert.notEqual(refused.status, 0);
+	assert.equal(refused.stdout, "");
+	assert.match(refused.stderr, /merging develop into base conflicts in clash\.txt, so app-1 has no Epic branch and base is unmoved/);
+	assert.equal(resolverStarts(mac).length, 1, "the start was tried");
+	assert.equal(mac.git(origin, "rev-parse", "base"), base);
+	nothingMade(made);
+});
+
+void test("where Archon cannot say which Runs go, em names the conflict, says so, and starts no resolver", () => {
+	const made = clashingEpic();
+	const { mac } = made;
+	mac.stand("archon-broken", "");
+
+	const refused = made.em();
+
+	assert.equal(refused.status, 1);
+	assert.match(refused.stderr, /conflicts in clash\.txt, .*Archon did not say whether a resolver is already settling it, so none was started/);
+	assert.deepEqual(resolverStarts(mac), []);
+	nothingMade(made);
+});
+
+void test("where Archon is missing, em says the same about the conflict and makes nothing", () => {
+	const made = clashingEpic();
+	const { mac, origin } = made;
+	const base = mac.git(origin, "rev-parse", "base");
+	rmSync(join(mac.home, "..", "bin", "archon"));
+
+	const refused = made.em(["app-1"], { PATH: `${join(mac.home, "..", "bin")}:/opt/homebrew/bin:/usr/bin:/bin` });
+
+	assert.notEqual(refused.status, 0);
+	assert.equal(refused.stdout, "");
+	assert.match(refused.stderr, /merging develop into base conflicts in clash\.txt, so app-1 has no Epic branch and base is unmoved/);
+	assert.equal(mac.git(origin, "rev-parse", "base"), base);
+	nothingMade(made);
+});
+
+void test("when the resolver has landed its merge on the landing branch, em then opens the Epic from it", () => {
+	const made = clashingEpic();
+	const { mac, folder, worktree } = made;
+	assert.equal(made.em().status, 0);
+
+	// The landing the resolver's land node puts on origin: the settled merge commit itself,
+	// pushed to the landing branch, so the followed branch stands as its ancestor.
+	mac.git(folder, "checkout", "-q", "base");
+	assert.notEqual(spawnSync("git", ["-C", folder, "merge", "--no-commit", "develop"], { env: mac.env }).status, 0, "the hand merge meets the clash it settles");
+	writeFileSync(join(folder, "clash.txt"), "base\ndevelop\n");
+	mac.git(folder, "add", "clash.txt");
+	mac.git(folder, "commit", "-q", "-m", "Merge develop into base");
+	mac.git(folder, "push", "-q", "origin", "base");
+	mac.git(folder, "checkout", "-q", "main");
+
+	const opened = made.em();
+
+	assert.equal(opened.status, 0, opened.stderr);
+	assert.equal(opened.stdout, "eo-app-app-1\n");
+	assert.equal(readFileSync(join(worktree, "clash.txt"), "utf8"), "base\ndevelop\n", "the Epic branch carries both sides as settled");
+	assert.equal(resolverStarts(mac).length, 1, "em started no further resolver once the merge had landed");
 });
 
 void test("a worktree that stands is used as it stands, even when origin cannot be reached", () => {

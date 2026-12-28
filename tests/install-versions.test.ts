@@ -1,6 +1,6 @@
 /**
  * What an install does about versions: the Factory's own, which stand side by side so that a Run
- * finishes on the one it started with (docs/adr/005), and Archon's.
+ * finishes on the one it started with (docs/adr/008), and Archon's.
  *
  * The Factory's versions are read from outside: two releases are installed on a temporary Mac, and the
  * test runs what a copy of the Workflow library names, as Archon does from the copy it keeps of a Run's
@@ -152,8 +152,8 @@ void test("nothing in a version's folder leads to the version in use", () => {
 		assert.deepEqual(files.filter((path) => lstatSync(path).isSymbolicLink()), []);
 		assert.deepEqual(
 			files.filter((path) => forRuns.some((part) => path.startsWith(join(folder, part))) && !path.includes("__pycache__") && throughTheLink.test(readFileSync(path, "utf8"))),
-			// The path of a program on the other Mac, which a line to its GM is sent to.
-			[join(folder, "bin", "factory_core", "gm_link.py")],
+			// Each names a program on the other Mac: the one a line to its GM is sent to, and its `factory update`.
+			["gm_link.py", "release.py"].map((name) => join(folder, "bin", "factory_core", name)),
 		);
 	}
 });

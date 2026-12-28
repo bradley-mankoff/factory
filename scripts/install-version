@@ -4,7 +4,7 @@
     scripts/install-version
 
 What the Factory runs and reads stands in one folder for each version, named by its content, and one
-link names the version in use (docs/adr/005):
+link names the version in use (docs/adr/008):
 
     versions/<content>/        bin, project-manager, prompts, scripts, skills, workflows, GLOSSARY.md
     versions/in-use            the link

@@ -1,4 +1,4 @@
-# ADR 005: A new version goes in beside the old one, and each Run finishes on the one it started with
+# ADR 008: A new version goes in beside the old one, and each Run finishes on the one it started with
 
 Status: decided on 2026-12-26 by the Owner of Epic fac-as77.169, with the Human's yes. It replaces point 4 of ADR 004 for everything but a change of Archon.
 
