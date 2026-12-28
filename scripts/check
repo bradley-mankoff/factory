@@ -8,8 +8,9 @@
 #
 # scripts/check --reach is the same check with only the test files the change can reach,
 # which scripts/reach picks and names on the output with why. It is what an agent runs in
-# place of the whole suite. It takes no full-check slot, so it runs its test files two at a
-# time, few enough to stand beside the full checks that hold the slots.
+# place of the whole suite. It takes no full-check slot, so it runs its test files a third
+# of the Mac's cores at a time and never fewer than two, few enough to stand beside the
+# full checks that hold the slots.
 #
 # Started by hand — with no FACTORY_FULL_CHECK_HELD mark from bin/full-check — this
 # check runs itself through the bin/full-check beside it, with
@@ -215,27 +216,60 @@ export PATH
 # the Mac's own rsync, because Homebrew's waits a fifth of a second longer to end.
 ln -s "$(python3 -c 'import os, sys; real = sys.base_prefix + "/Resources/Python.app/Contents/MacOS/Python"; print(real if os.path.exists(real) else sys.executable)')" "$factory_check_tmp/first-on-path/python3"
 [ ! -x /usr/bin/rsync ] || ln -s /usr/bin/rsync "$factory_check_tmp/first-on-path/rsync"
-# Half the cores at a time, rounded down and at least 2: two whole checks alone
+# The whole suite runs half the cores at a time, rounded down and at least 2, and the
+# targeted check a third: the person allows two whole suites at once seven cores for ten
+# minutes (2026-12-28), which is 2,100 processor seconds for one, and two whole checks alone
 # must not fill the Mac, each test file spawning bd, git and more (fac-as77.139.15).
 cores=$(sysctl -n hw.nlogicalcpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')
 case "$cores" in ''|*[!0-9]*) cores=2 ;; esac
-concurrency=$((cores / 2))
+if [ -n "$reach" ]; then
+	concurrency=$((cores / 3))
+	tests=$(FACTORY_BASE_COMMIT="$reach_base" scripts/reach)
+else
+	concurrency=$((cores / 2))
+	tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
+fi
 if [ "$concurrency" -lt 2 ]; then
 	concurrency=2
 fi
-if [ -n "$reach" ]; then
-	concurrency=2
-	tests=$(FACTORY_BASE_COMMIT="$reach_base" scripts/reach)
-else
-	tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
+# Node takes a second reporter beside its usual spec one, writing each test file's
+# duration to the file the closing report below reads. The tests run, and their status is
+# kept and deferred, never in a pipe: the report's `times` would read nothing from inside
+# one, and a failing test would end the check before the report could be printed.
+durations=$factory_check_tmp/test-durations.tsv
+status=0
+if [ -n "$tests" ]; then
+	node --experimental-strip-types --no-warnings --test-concurrency="$concurrency" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/check-reporter.mjs --test-reporter-destination="$durations" --test $tests || status=$?
 fi
-[ -z "$tests" ] || node --experimental-strip-types --no-warnings --test-concurrency="$concurrency" --test $tests
 if [ -s "$factory_check_tmp/herdr-tripwire-calls" ]; then
 	echo "a test called the real herdr:" >&2
 	cat "$factory_check_tmp/herdr-tripwire-calls" >&2
-	exit 1
+	if [ "$status" -eq 0 ]; then
+		status=1
+	fi
 fi
 for f in $(grep -lE '^#!/bin/(ba)?sh' bin/* project-manager/* scripts/* 2>/dev/null); do
-	case "$(head -1 "$f")" in *bash*) bash -n "$f" ;; *) sh -n "$f" ;; esac
+	# The first failure stands: a later one does not replace the status the check already had.
+	if [ "$status" -eq 0 ]; then
+		case "$(head -1 "$f")" in *bash*) bash -n "$f" || status=$? ;; *) sh -n "$f" || status=$? ;; esac
+	fi
 done
-echo "check passed"
+if [ "$status" -eq 0 ]; then
+	echo "check passed"
+fi
+# The closing report: what the check cost, printed last whether the tests passed or not,
+# and nothing fails because of it. `times` is written to a file by the shell itself — in a
+# pipe or a command substitution it would report the empty times of the subshell that ran
+# it, not this check's. Its first line is the shell's own times, its second its children's.
+repo_root=$(pwd -P)
+echo "check: five slowest test files (tests that only read an installed Mac can share one, tests/fixtures/install-mac.ts):"
+if [ -f "$durations" ]; then
+	sort -rn "$durations" | head -n 5 | while IFS="$(printf '\t')" read -r ms file; do
+		echo "check: ${file#$repo_root/} (${ms}ms)"
+	done
+fi
+times > "$factory_check_tmp/times"
+# One sum in seconds, the shell's own user and system times and its children's beside them,
+# so the closing line can be read against an allowance given in processor seconds.
+awk 'function secs(field) {at = index(field, "m"); return substr(field, 1, at - 1) * 60 + substr(field, at + 1, length(field) - at - 1)} NR==1 {total = secs($1) + secs($2)} NR==2 {printf "check: processor time: %.3fs\n", total + secs($1) + secs($2)}' "$factory_check_tmp/times"
+exit "$status"
