@@ -22,9 +22,16 @@ no request on the list it asks nobody anything. A call writes its request and ma
 same lock, so no other look can answer a start whose caller still listens.
 
 **Room** is there when nothing holds starts back (`factory pause`, or upkeep), the last start is twenty
-seconds old, and Archon lists fewer Runs as pending or running than MAX_RUNS. A paused Run builds
-nothing and does not count. When Archon does not answer, nothing starts. The spacing is there because
-four builds that began in one minute once took this Mac's load past 60.
+seconds old, and fewer Runs build than MAX_RUNS. `building` in factory_core/runs.py says which Runs
+count. When Archon does not answer, nothing starts. The spacing is there because four builds that
+began in one minute once took this Mac's load past 60.
+
+**Already started.** Starting a request and deleting it are two steps, and a look cut off between
+them (a restart of the Mac does it) would start the same thing twice at the next look. So before a
+look starts a request it asks Archon whether the start already happened: whether a Run with the same
+message and Workflow began after the request was written, or for a resume, whether that Run is
+building again. If so, the request is deleted as one this look started, and nothing starts. When
+Archon does not answer, the request stays for the next look.
 
 **The order** is the build order (factory_core/build_order.py). With room the look reads the levels of
 all that wait from Beads, one listing for each project, and starts the first; a request that waits
@@ -42,21 +49,29 @@ refused ends nonzero with Archon's words, and any other says that its start wait
 where it does. The pane of a request that another look started or refused gets one Notice. What Archon
 said to a refused start is kept beside the requests as <id>.log.
 
+**A start that hangs.** A look holds the one lock while it starts a request, so a start Archon hangs
+on would hold every later look and start behind it without a word. A start gets two minutes (a
+detached start returned after 1.2 seconds when tried on 2026-12-27). Then the look ends its call and
+asks the same question: a start that happened counts as accepted, one that did not leaves the list
+like a refused one, and when Archon does not answer that either, the request stays.
+
 Archon starts under the utility clamp, through `/usr/sbin/taskpolicy -c utility`, and all that a Run
 starts inherits it, so builds give way to the person's own work. Where taskpolicy is missing or cannot
 be started, the start runs plain: a clamp that cannot be set never stops a Run.
 
 MAX_RUNS is read through the settings module, which keeps the last good value when the file holds a
-mistyped one; that is said on stderr. Three variables exist for tests alone:
-FACTORY_RUN_SPACING_SECONDS, FACTORY_RUN_LEVELS_OLD_SECONDS and FACTORY_TASKPOLICY, which names
-another taskpolicy program.
+mistyped one; that is said on stderr. Four variables exist for tests alone:
+FACTORY_RUN_SPACING_SECONDS, FACTORY_RUN_LEVELS_OLD_SECONDS, FACTORY_RUN_START_TIMEOUT_SECONDS
+and FACTORY_TASKPOLICY, which names another taskpolicy program.
 """
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple
 
@@ -71,11 +86,13 @@ JOB_COMES_EARLY_BY = 2.0
 LEVELS_OLD_SECONDS = 300.0
 # How long one listing of Beads or one question to Archon may take, because other starts wait for the lock.
 ASK_SECONDS = 60.0
+# How long a start Archon is asked for may take to answer, because the lock is held meanwhile.
+START_SECONDS = 120.0
 LAST_START = os.path.join(start_requests.FOLDER, "last-start")
 # FACTORY_ variables that are about the call itself and not about the Run it asks for.
 NOT_FOR_THE_RUN = (
     "FACTORY_TASKPOLICY", "FACTORY_FULL_CHECK_HELD", "FACTORY_FULL_CHECK_BY_HAND",
-    "FACTORY_RUN_SPACING_SECONDS", "FACTORY_RUN_LEVELS_OLD_SECONDS",
+    "FACTORY_RUN_SPACING_SECONDS", "FACTORY_RUN_LEVELS_OLD_SECONDS", "FACTORY_RUN_START_TIMEOUT_SECONDS",
 )
 # Archon's own acceptance: a start names its new Run in the transcript path or Run id line,
 # and a detached resume says it started the Run in the background.
@@ -110,10 +127,14 @@ def seconds_from_environment(name, default):
 def new_request(arguments):
     """The request for a start, read from its arguments and this call's folder and environment."""
     is_resume = arguments[1] == "resume"
-    message = next((argument for argument in arguments if " · " in argument), "")
+    if is_resume:
+        message = next((argument for argument in arguments if " · " in argument), "")
+        workflow = ""
+        resumed = (positional_words(arguments[2:]) or [""])[0]
+    else:
+        workflow, message = workflow_and_message(arguments)
+        resumed = ""
     pane, bead = runs.pane_and_bead(message)
-    resumed = next((argument for argument in arguments[2:] if not argument.startswith("-")), "") if is_resume else ""
-    workflow = "" if is_resume else arguments[2]
     return {
         "arguments": arguments,
         "folder": os.getcwd(),
@@ -232,6 +253,67 @@ def why_no_room(archon, spacing):
     return f"{most} {'Run' if most == 1 else 'Runs'} may build at once and {len(building)} already {'does' if len(building) == 1 else 'do'}: {names}"
 
 
+# Archon flags of a workflow run call that take the word after them as their value, not as the message.
+VALUE_FLAGS = (
+    "--project", "--branch", "-b", "--from", "--from-branch", "--base-branch", "--base",
+    "--workflow-source", "--input", "--input-file", "--model", "--config", "--config-from-run",
+    "--adopt", "--supersedes", "--stubs", "--item", "--conversation-id", "--cwd",
+)
+
+
+def positional_words(rest):
+    """The words Archon reads from a call's remaining arguments: flags and their values dropped
+    wherever they stand, and every word after `--` kept."""
+    words, place = [], 0
+    while place < len(rest):
+        word = rest[place]
+        if word == "--":
+            words.extend(rest[place + 1:])
+            break
+        if word.startswith("-") and word != "-":
+            place += 2 if "=" not in word and word in VALUE_FLAGS and place + 1 < len(rest) else 1
+            continue
+        words.append(word)
+        place += 1
+    return words
+
+
+def workflow_and_message(arguments):
+    """The Workflow and message Archon reads from a fresh start's arguments: the first of the
+    positional words is the Workflow and all the rest joined by spaces are the message. A start
+    typed by hand, quoted or not, has its sentence there instead of a Manager's `<pane> · <bead>`,
+    and it is the same message."""
+    words = positional_words(arguments[2:])
+    return (words[0] if words else ""), " ".join(words[1:])
+
+
+def supersedes_of(arguments):
+    """The Run a start supersedes, from its `--supersedes` flag wherever it stands, or ""."""
+    for place, word in enumerate(arguments):
+        if word == "--supersedes" and place + 1 < len(arguments):
+            return arguments[place + 1]
+        if word.startswith("--supersedes="):
+            return word.split("=", 1)[1]
+    return ""
+
+
+def already_started(archon, request):
+    """The Run a request was already started as, "" when Archon says it was not, or None when
+    Archon cannot say."""
+    if request["resumes"]:
+        again = runs.building_again(archon, request["resumes"], ASK_SECONDS)
+        return None if again is None else request["resumes"] if again else ""
+    workflow, message = workflow_and_message(request["arguments"])
+    superseded = supersedes_of(request["arguments"])
+    if not workflow and superseded:
+        # With `--supersedes` alone, Archon starts the old Run again from its record.
+        recorded = runs.recorded_workflow_and_message(archon, superseded, ASK_SECONDS)
+        if recorded is None:
+            return None
+        workflow, message = recorded
+    return runs.started_after(archon, workflow, message, request["asked_at"], ASK_SECONDS) if workflow else ""
+
+
 def look(archon, spacing, own=None):
     """One look, made under the lock. `own` is the request whose caller hears the outcome itself, so
     its pane gets no Notice."""
@@ -239,6 +321,25 @@ def look(archon, spacing, own=None):
     requests = start_requests.waiting()
     if not requests:
         return Looked()
+
+    def tell(request, line):
+        if own is None or request["id"] != own["id"]:
+            tell_pane(request["pane"], line)
+
+    def accepted(request, run_id):
+        # The request goes first: a look cut off after this must not find it again.
+        start_requests.remove(request)
+        Path(LAST_START).touch()
+        os.utime(LAST_START, (began, began))
+        Path(start_requests.path_of(request, "log")).unlink(missing_ok=True)
+        tell(request, f"run-slots: the {request['description']} you queued is now Run {run_id}, holding a Run slot.")
+        return Looked(request, run_id=run_id)
+
+    # Asked before room is counted, because the Run a cut-off look started may hold the last place.
+    request = first = requests[0]
+    begun_as = already_started(archon, first)
+    if begun_as:
+        return accepted(first, begun_as)
     no_room = why_no_room(archon, spacing)
     if no_room:
         old = seconds_from_environment("FACTORY_RUN_LEVELS_OLD_SECONDS", LEVELS_OLD_SECONDS)
@@ -250,27 +351,37 @@ def look(archon, spacing, own=None):
         held = runs.held_back()
         if held:
             return Looked(no_room=held)
-    request = min(requests, key=build_order.queue_key)
-    tell = own is None or request["id"] != own["id"]
+        request = min(requests, key=build_order.queue_key)
+        if request is not first:
+            # The levels just read chose another request, whose start nobody has asked about yet.
+            begun_as = already_started(archon, request)
+            if begun_as:
+                return accepted(request, begun_as)
+    if begun_as is None:
+        return Looked(no_room="Archon does not answer whether that start has begun")
     run_id, said = start(archon, request)
+    if run_id is None:
+        return Looked(no_room=f"{said}, nor whether the start has begun")
     if run_id:
-        # The request goes before anything else is done, because one that stays is started again.
-        start_requests.remove(request)
-        Path(LAST_START).touch()
-        os.utime(LAST_START, (began, began))
-        os.unlink(start_requests.path_of(request, "log"))
-        if tell:
-            tell_pane(request["pane"], f"run-slots: the {request['description']} you queued is now Run {run_id}, holding a Run slot.")
-        return Looked(request, run_id=run_id)
-    if tell:
-        # Told first, so that a look cut off here leaves the request rather than a refusal nobody heard.
-        tell_pane(request["pane"], f"run-slots: Archon never started {request['description']} after it was queued: {said}. Its log is kept at {start_requests.path_of(request, 'log')}; fix the cause and start it again.")
+        return accepted(request, run_id)
+    # Told first, so that a look cut off here leaves the request rather than a refusal nobody heard.
+    tell(request, f"run-slots: Archon never started {request['description']} after it was queued: {said}. Its log is kept at {start_requests.path_of(request, 'log')}; fix the cause and start it again.")
     start_requests.remove(request)
     return Looked(request, refusal=said)
 
 
+def end_call(process):
+    """Ends a hung Archon call with its whole process group. The Run's detached owner has a session
+    of its own, so it is not in the group and goes on."""
+    with suppress(OSError):
+        os.killpg(process.pid, signal.SIGKILL)
+    with suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=5)
+
+
 def start(archon, request):
-    """Has Archon start a request, and gives back the Run's id, or "" and Archon's own last words.
+    """Has Archon start a request, and gives back the Run's id, "" when nothing started, or None
+    when Archon cannot say, and beside it why there is no id.
 
     What Archon says goes to a file and not through a pipe, because its detached owner keeps the pipe
     open for as long as the Run lives. It gets a session of its own, so that neither the end of the
@@ -283,18 +394,27 @@ def start(archon, request):
     environment = {name: value for name, value in os.environ.items() if not name.startswith("FACTORY_")}
     environment.update(request["environment"], PWD=folder)
     log = Path(start_requests.path_of(request, "log"))
+    limit = seconds_from_environment("FACTORY_RUN_START_TIMEOUT_SECONDS", START_SECONDS)
+    timed_out = False
     with open(log, "w", encoding="utf8") as output:
         try:
-            popen_under_utility_clamp(
+            started = popen_under_utility_clamp(
                 [archon, *flags, "--detach", *arguments[at:]], cwd=folder, env=environment,
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
-            ).wait()
+            )
+            try:
+                started.wait(timeout=limit)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                end_call(started)
         except OSError as error:
             output.write(f"could not run {archon} in {folder}: {error}\n")
     said = log.read_text(encoding="utf8", errors="replace")
     accepted = (RESUME_ACCEPTANCE_PATTERN if request["resumes"] else RUN_ID_PATTERN).search(said)
     if accepted:
         return accepted.group(1), ""
+    if timed_out:
+        return already_started(archon, request), "Archon did not answer within two minutes"
     last_words = " ".join(" ".join(line for line in said.splitlines() if line.strip()).split())
     return "", last_words[-240:] or "it gave no reason"
 

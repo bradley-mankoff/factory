@@ -32,6 +32,7 @@ import re
 import sys
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 
 from factory_core import start_requests
 from factory_core.build_order import why as build_order_why
@@ -46,6 +47,9 @@ GOING = ("running", "paused", "pending")
 # Well above what a Mac can hold going at once, so none is crowded out of the answer.
 GOING_LIMIT = 200
 RECENT_LIMIT = 100
+# How long a Run whose owner Archon calls unreachable still counts after nothing in it moved:
+# the owner may only be slow to answer, and its Run would then build uncounted.
+UNREACHABLE_OLD_SECONDS = 600.0
 
 
 @dataclass
@@ -104,7 +108,8 @@ def _folder_to_ask_from():
 
 
 def _answer(archon, *arguments, limits=None, timeout=None):
-    """The object `archon workflow <arguments> --json` prints, or None when it does not answer."""
+    """The object `archon workflow <arguments> --json` prints, or None when it does not answer.
+    That it has no such Run is an answer, though Archon ends nonzero with it."""
     import shutil
 
     folder, made = _folder_to_ask_from()
@@ -117,13 +122,15 @@ def _answer(archon, *arguments, limits=None, timeout=None):
     finally:
         if made:
             shutil.rmtree(folder, ignore_errors=True)
-    if answer is None or answer.returncode != 0:
+    if answer is None:
         return None
     try:
         said = json.loads(answer.stdout)
     except ValueError:
         return None
-    return said if isinstance(said, dict) else None
+    if not isinstance(said, dict) or (answer.returncode != 0 and said.get("error") != "not_found"):
+        return None
+    return said
 
 
 def _rows(*arguments, limits=None, archon=None, timeout=None):
@@ -290,17 +297,46 @@ def going(limits=None):
     return _named(found)
 
 
+def _epoch(value):
+    """The seconds since the epoch an Archon timestamp names, or None when it names none."""
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def _owners(archon, timeout):
+    """What Archon calls the owner of each running or paused Run by the Run's id, reachable or
+    unreachable, or None when it cannot say. It names none for a pending Run."""
+    answer = _answer(archon, "status", "--all", timeout=timeout)
+    rows = answer.get("runs") if answer else None
+    return {row["id"]: row.get("owner") for row in rows if isinstance(row, dict) and row.get("id")} if isinstance(rows, list) else None
+
+
+def _is_dead(row, owner, now):
+    """Whether a Run's process was killed, though Archon lists it as running for ever."""
+    moved = _epoch(row.get("last_activity_at"))
+    return row.get("status") == "running" and owner == "unreachable" and moved is not None and now - moved >= UNREACHABLE_OLD_SECONDS
+
+
 def building(archon, timeout):
-    """The Runs that take one of this Mac's places, pending or running in any project, or None when
-    the Archon named cannot say within `timeout` seconds. It asks for the pending ones first, so a
-    Run that begins to run between the two answers is in both of them and never in neither."""
+    """The Runs that take one of this Mac's places, or None when the Archon named cannot say within
+    `timeout` seconds: those pending or running in any project, without the running ones whose owner
+    is unreachable and in which nothing has moved for ten minutes. A paused Run builds nothing.
+
+    It asks for the pending ones first, so a Run that begins to run between the two answers is in both
+    of them and never in neither. While Archon names no owners, every Run counts."""
     found = {}
     for status in ("pending", "running"):
         rows = _rows("--status", status, "--limit", str(GOING_LIMIT), archon=archon, timeout=timeout)
         if rows is None:
             return None
         found.update({row["id"]: row for row in rows if row.get("status") == status})
-    return _named(found.values())
+    owners, now = _owners(archon, timeout) or {}, time.time()
+    return _named([row for row in found.values() if not _is_dead(row, owners.get(row["id"]), now)])
 
 
 def bead_of(archon, run, timeout):
@@ -308,6 +344,41 @@ def bead_of(archon, run, timeout):
     say within `timeout` seconds."""
     row = _answer(archon, "get", run, timeout=timeout)
     return None if row is None or row.get("ok") is False else pane_and_bead(str(row.get("user_message") or ""))[1]
+
+
+def started_after(archon, workflow, message, asked_at, timeout):
+    """The id of a Run of this Workflow with this message that began after `asked_at`, "" when there
+    is none, or None when the Archon named cannot say within `timeout` seconds. Archon stamps a start
+    to the second, so a Run begun in the very second of `asked_at` counts."""
+    rows = _rows("--limit", str(GOING_LIMIT), archon=archon, timeout=timeout)
+    if rows is None:
+        return None
+    for row in rows:
+        began = _epoch(row.get("started_at"))
+        same = (row.get("workflow_name") or "", row.get("user_message") or "") == (workflow, message)
+        if same and began is not None and int(began) >= int(asked_at):
+            return str(row["id"])
+    return ""
+
+
+def building_again(archon, run, timeout):
+    """Whether a Run somebody asked to resume builds already, or None when the Archon named cannot say
+    within `timeout` seconds. One listed as running with an unreachable owner does not: its process
+    was killed, and the resume is what starts it again. A pending one has no owner yet and does."""
+    row = _answer(archon, "get", run, timeout=timeout)
+    if row is None:
+        return None
+    if row.get("status") != "running":
+        return row.get("status") == "pending"
+    owner = (_owners(archon, timeout) or {}).get(row.get("id"))
+    return None if owner is None else owner != "unreachable"
+
+
+def recorded_workflow_and_message(archon, run, timeout):
+    """The Workflow and message Archon recorded for a Run, both "" when it has no such Run, or None
+    when the Archon named cannot say within `timeout` seconds."""
+    row = _answer(archon, "get", run, timeout=timeout)
+    return None if row is None else (str(row.get("workflow_name") or ""), str(row.get("user_message") or ""))
 
 
 def recent(limit=RECENT_LIMIT):

@@ -562,7 +562,11 @@ SKILL
 		;;
 	"workflow get")
 		# One Run's record: the stand-in knows no Run's message.
-		printf '{"id":"%s","user_message":""}\n' "$3"
+		printf '{"id":"%s","user_message":"","status":"paused"}\n' "$3"
+		;;
+	"workflow status")
+		# The same Runs in flight, as workflow status answers them.
+		if [ -n "\${ARCHON_STUB_RUNS_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_RUNS_JSON"; else printf '{"runs": []}\n'; fi
 		;;
 	esac
 # bin/archon-roles lists the aliases to unset the install-scope ones it does not set;

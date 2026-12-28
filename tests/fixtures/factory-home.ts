@@ -43,6 +43,8 @@ export type ArchonRun = {
 	started_at?: string;
 	completed_at?: string;
 	last_activity_at?: string;
+	/** What `workflow status --all --json` names this Run's owner as, reachable or unreachable. */
+	owner?: string;
 	/** What a paused Run waits on the person for, at a Human gate. */
 	question?: string;
 	active_nodes?: Array<string>;
