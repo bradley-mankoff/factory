@@ -758,13 +758,49 @@ case "$1 $2" in
 		printf '! First copy your one-time code: TEST-CODE\\nOpen this URL to continue in your web browser: https://github.com/login/device\\n'
 		touch "$GH_SIGNED_IN"
 		;;
-	"api user") printf '%s\\n' "$GH_ACCOUNT" ;;
-	"repo view") printf 'https://github.com/test-newcomer/%s\\n' "$3" ;;
+	"api user")
+		case "$*" in
+		*"--jq .login"*) set -- $GH_ACCOUNT; printf '%s\\n' "$2" ;;
+		*) printf '%s\\n' "$GH_ACCOUNT" ;;
+		esac
+		;;
+	"repo view")
+		# A repo exists on GitHub once its visibility file stands in github-standin, as
+		# repo create writes it; a test writes the same file to stand up a repo that is
+		# already there before the command under test runs. A redirect file stands for a
+		# rename or transfer: GitHub answers the old owner/name with the new repo, its
+		# owner and name included, as gh passes the redirect through.
+		answer_owner="\${3%%/*}"
+		repo_name="\${3##*/}"
+		visibility="$HOME/github-standin/$repo_name.visibility"
+		redirect="$HOME/github-standin/$repo_name.redirect"
+		if [ -f "$visibility" ]; then
+			answer_name="$repo_name"
+		elif [ -f "$redirect" ]; then
+			target="$(cat "$redirect")"
+			answer_owner="\${target%%/*}"
+			answer_name="\${target##*/}"
+			visibility="$HOME/github-standin/$answer_name.visibility"
+		else
+			echo "GraphQL: Could not resolve to a Repository with the name '$repo_name'." >&2; exit 1
+		fi
+		is_private=false
+		[ -f "$visibility" ] && [ "$(cat "$visibility")" = "private" ] && is_private=true
+		printf '{"isPrivate":%s,"nameWithOwner":"%s/%s","url":"https://github.com/%s/%s"}\\n' "$is_private" "$answer_owner" "$answer_name" "$answer_owner" "$answer_name"
+		;;
 	"repo create")
 		# A repo made from a folder is a real bare remote here, so the pushes after it
 		# (the first commits, then develop) land somewhere a test can read back.
 		shift 2
 		repo_name=$1
+		visibility="$HOME/github-standin/$repo_name.visibility"
+		if [ -f "$visibility" ]; then echo "GraphQL: Name already exists on this account" >&2; exit 1; fi
+		mkdir -p "$(dirname "$visibility")"
+		case " $* " in
+		*" --private "*) printf 'private\\n' > "$visibility" ;;
+		*) printf 'public\\n' > "$visibility" ;;
+		esac
+		rm -f "$HOME/github-standin/$repo_name.redirect"
 		case " $* " in
 		*" --source . "*)
 			standin="$HOME/github-standin/$repo_name.git"
