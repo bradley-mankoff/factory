@@ -31,6 +31,9 @@ const noticesOf = (mac: Home, name: string): string => {
 	return existsSync(file) ? readFileSync(file, "utf8") : "";
 };
 
+/** How many times a project's Manager was told to get to work. */
+const timesTold = (mac: Home, name: string): number => noticesOf(mac, name).split("Get to work").length - 1;
+
 /** Waits for what a program running by itself brings about, for at most thirty seconds. */
 const until = async (holds: () => boolean): Promise<void> => {
 	for (let tries = 0; tries < 300 && !holds(); tries += 1) {await pause(100);}
@@ -299,32 +302,62 @@ void test("while Archon hangs on a handing-on, a named project still goes at onc
 	await until(() => noticesOf(mac, "later") !== "");
 
 	assert.match(noticesOf(mac, "later"), /Get to work/);
-	assert.equal(noticesOf(mac, "next").split("Get to work").length - 1, 1);
+	assert.equal(timesTold(mac, "next"), 1);
 	assert.equal(outOfWorkNews(mac).length, 1);
 });
 
-void test("a project named while an unnamed wake is choosing is told once, and the unnamed wake sets the next project going instead", async () => {
+/** Names a project while an unnamed wake is still choosing, and gives what the unnamed wake printed. `slow` is the folder of a project whose Beads then answer slowly, which keeps the unnamed wake choosing for long enough. */
+const namingWhileChoosing = async (mac: Home, slow: string, named: string): Promise<string> => {
+	writeFileSync(join(slow, ".beads", "slow.json"), JSON.stringify({ export: 8 }));
+	const unnamed = atOnce(mac, [["wake"]]);
+	await until(() => mac.log("bd").includes("export"));
+
+	const namedRun = mac.run("factory", ["wake", named]);
+	assert.equal(namedRun.status, 0, namedRun.stderr);
+	assert.equal(timesTold(mac, named), 1, "the named wake told its project");
+	assert.equal(wakeStillGoing(), true, "the unnamed wake was still choosing when the named one had ended");
+
+	return (await unnamed).join("");
+};
+
+void test("naming the first project while an unnamed wake with two free places is choosing leaves that one and the second going, each told once", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=2\n");
+	const first = withManager(mac, "first");
+	withManager(mac, "second");
+	withManager(mac, "third");
+
+	assert.equal(await namingWhileChoosing(mac, first, "first"), "second was set going: ready work\n");
+	assert.equal(timesTold(mac, "first"), 1);
+	assert.equal(timesTold(mac, "second"), 1);
+	assert.equal(noticesOf(mac, "third"), "");
+	assert.equal(motion(mac).count, 2);
+});
+
+void test("naming the first project while an unnamed wake with one free place is choosing sets only that one going", async () => {
 	const mac = factoryHome();
 	mac.profile("MAX_PROJECTS=1\n");
 	const first = withManager(mac, "first");
 	withManager(mac, "second");
-	// Keeps the unnamed wake choosing for long enough to name a project meanwhile.
-	writeFileSync(join(first, ".beads", "slow.json"), JSON.stringify({ export: 8 }));
 
-	const child = spawn(join(root, "bin", "factory"), ["wake"], { cwd: mac.home, env: mac.env, stdio: ["ignore", "pipe", "inherit"] });
-	let printed = "";
-	child.stdout.on("data", (text) => {printed += String(text);});
-	const ended = new Promise<number | null>((resolve) => {child.on("close", (code) => {resolve(code);});});
+	assert.equal(await namingWhileChoosing(mac, first, "first"), "nothing to set going: no place is free, or no project has anything ready\n");
+	assert.equal(timesTold(mac, "first"), 1);
+	assert.equal(noticesOf(mac, "second"), "");
+	assert.equal(motion(mac).count, 1);
+});
 
-	await until(() => mac.log("bd").includes("export"));
-	const named = mac.run("factory", ["wake", "first"]);
-	assert.equal(named.status, 0, named.stderr);
-	assert.equal(noticesOf(mac, "first").split("Get to work").length - 1, 1, "the named wake told first once, before the unnamed wake finished choosing");
+void test("naming a project the unnamed wake had not chosen while it is choosing takes a place too", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=2\n");
+	const first = withManager(mac, "first");
+	withManager(mac, "second");
+	withManager(mac, "third");
 
-	assert.equal(await ended, 0);
-	assert.match(printed, /second was set going: ready work/);
-	assert.equal(noticesOf(mac, "first").split("Get to work").length - 1, 1, "the unnamed wake did not tell first a second time");
-	assert.equal(noticesOf(mac, "second").split("Get to work").length - 1, 1);
+	assert.equal(await namingWhileChoosing(mac, first, "third"), "first was set going: ready work\n");
+	assert.equal(timesTold(mac, "third"), 1);
+	assert.equal(timesTold(mac, "first"), 1);
+	assert.equal(noticesOf(mac, "second"), "");
+	assert.equal(motion(mac).count, 2);
 });
 
 void test("two wakes at the same moment set two ready projects going, once each, and both are kept as just set going", async () => {
@@ -337,7 +370,7 @@ void test("two wakes at the same moment set two ready projects going, once each,
 
 	assert.deepEqual(printed.join("").split("\n").filter((line) => line.includes("was set going")).toSorted(), ["one was set going: ready work", "two was set going: ready work"]);
 
-	for (const name of ["one", "two"]) {assert.equal(noticesOf(mac, name).split("Get to work").length - 1, 1, name);}
+	for (const name of ["one", "two"]) {assert.equal(timesTold(mac, name), 1, name);}
 
 	assert.deepEqual(motion(mac).projects.map(({ project, reasons }) => [project, reasons]), [["one", ["it was just set going"]], ["two", ["it was just set going"]]]);
 });
