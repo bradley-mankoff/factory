@@ -17,12 +17,12 @@
  * count bin/finish reads.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
-import { nodeBody, shellQuote, spliceVerdict } from "./fixtures/workflow.ts";
+import { commitHome, nodeBody, shellQuote, spliceVerdict } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
 const buildWorkflows = ["factory-build"];
@@ -92,6 +92,10 @@ const makeRun = (extraEnv: Record<string, string> = {}) => {
 	symlinkSync(join(root, "bin"), factoryBin, "dir");
 	writeFileSync(stateFile, `${JSON.stringify({ comments: [] })}\n`);
 
+	// The scratch folder is a git repo with one commit, so a verdict records that commit as the
+	// one its review judged, as it does in a Run's worktree.
+	commitHome(dir);
+
 	// Beads, at the edge: `comments add` records the comment the node left on the Bead.
 	const bdStub = [
 		"#!/usr/bin/env node",
@@ -121,7 +125,10 @@ const makeRun = (extraEnv: Record<string, string> = {}) => {
 
 	return {
 		artifacts,
-		node: (script: string) => spawnSync("bash", ["-c", script], { encoding: "utf8", env }),
+		dir,
+		/** The commit that stands, with the line end a file holding it has. */
+		head: () => execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }),
+		node: (script: string) => spawnSync("bash", ["-c", script], { encoding: "utf8", env, cwd: dir }),
 		comments: (): Array<string> => {
 			const parsed: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
 
@@ -329,11 +336,11 @@ void test("an approved spec review leaves no comment, no withheld note and no st
 		assert.deepEqual(run.comments(), [], `${workflow}'s approved verdict leaves no comment on the Bead`);
 		assert.equal(existsSync(join(run.artifacts, "withheld")), false, `${workflow}'s approved verdict leaves no withheld note`);
 		assert.equal(readFileSync(join(run.artifacts, "flows-start-tree"), "utf8"), "tree-abc\n", `${workflow}'s approved verdict leaves the start tree standing`);
-		assert.equal(existsSync(join(run.artifacts, "spec-reviewed")), true, `${workflow}'s verdict marks the Run as reviewed, so a later round is never excused for an adopted Run's sake`);
+		assert.equal(readFileSync(join(run.artifacts, "reviewed-commit"), "utf8"), run.head(), `${workflow}'s verdict records the commit its review judged, so a later round is never excused for an adopted Run's sake`);
 	}
 });
 
-void test("a verdict whose comment on the Bead fails leaves no spec-reviewed, so a resume does not take the round for one already refused (fac-as77.45.1)", () => {
+void test("a verdict whose comment on the Bead fails leaves no reviewed-commit, so a resume does not take the round for one already refused (fac-as77.45.1)", () => {
 	for (const workflow of buildWorkflows) {
 		const run = makeRun({ BD_FAIL_COMMENTS: "1" });
 		const script = spliceVerdict(nodeBash(workflow, "verdict"), false, feedback, insideBead);
@@ -341,8 +348,24 @@ void test("a verdict whose comment on the Bead fails leaves no spec-reviewed, so
 		const result = run.node(script);
 
 		assert.notEqual(result.status, 0, `${workflow}'s verdict node fails when its comment on the Bead fails`);
-		assert.equal(existsSync(join(run.artifacts, "spec-reviewed")), false, `${workflow}'s verdict leaves no spec-reviewed when its comment fails`);
+		assert.equal(existsSync(join(run.artifacts, "reviewed-commit")), false, `${workflow}'s verdict leaves no reviewed-commit when its comment fails`);
 	}
+});
+
+void test("a refusal records the commit it judged, and the next verdict replaces it with the commit that round judged (fac-as77.45.5)", () => {
+	const run = makeRun();
+	const script = spliceVerdict(nodeBash("factory-build", "verdict"), false, feedback, insideBead);
+
+	const first = run.node(script);
+	assert.equal(first.status, 0, first.stderr);
+	assert.equal(readFileSync(join(run.artifacts, "reviewed-commit"), "utf8"), run.head(), "the refusal records the commit standing when its review judged it");
+
+	writeFileSync(join(run.dir, "more.txt"), "round two's work\n");
+	commitHome(run.dir);
+
+	const second = run.node(script);
+	assert.equal(second.status, 0, second.stderr);
+	assert.equal(readFileSync(join(run.artifacts, "reviewed-commit"), "utf8"), run.head(), "the file holds the latest finished review's commit, not the first");
 });
 
 void test("the handed-findings node gives the builder's mending pass every small finding and no other finding, as readable lines (fac-as77.193.2)", () => {

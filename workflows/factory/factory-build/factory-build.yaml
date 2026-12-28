@@ -136,10 +136,12 @@ nodes:
         # The refusals of this Run are counted in spec-refusal-count, and the 3 they are
         # compared with is the loop's max_iterations: change both together.
         #
-        # It also leaves the mark spec-reviewed, after a refusal's comment on the Bead has
-        # succeeded, so a resume after a failed comment does not take the round for one
-        # already refused. bin/work-finished then knows a later round of this same Run was
-        # already reviewed and never excuses its rework for the adopted Run's sake.
+        # It also records the commit this review judged, in reviewed-commit, after a
+        # refusal's comment on the Bead has succeeded, so a resume after a failed comment
+        # does not take the round for one already refused. bin/work-finished then knows a
+        # later round of this same Run was already reviewed and never excuses its rework
+        # for the adopted Run's sake, and a Run that adopts this one reads the same file
+        # in this Run's artifacts folder to know whether the work standing was reviewed.
         #
         # The briefs travel in this output, read next round as $LOOP_PREV.verdict.output:
         # empty in the first round, so neither prompt says anything of an earlier review
@@ -173,7 +175,8 @@ nodes:
                 printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
               fi
             fi
-            : >"$ARTIFACTS_DIR/spec-reviewed"
+            judged=$(git rev-parse HEAD) || exit $?
+            printf '%s\n' "$judged" >"$ARTIFACTS_DIR/reviewed-commit"
             rework_brief=
             earlier_findings=
             if [ "$next" = rework ]; then

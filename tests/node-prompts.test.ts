@@ -11,7 +11,7 @@ import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync,
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
-import { nodeBody, spliceVerdict } from "./fixtures/workflow.ts";
+import { commitHome, nodeBody, spliceVerdict } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -341,6 +341,10 @@ void test("in a second round the work prompt holds the findings and the narrow c
 		copyFileSync(join(import.meta.dirname, "fixtures", "stand-in-bd.py"), join(stubBin, "bd"));
 		chmodSync(join(stubBin, "bd"), 0o755);
 		writeFileSync(join(dir, ".beads", "stand-in.json"), JSON.stringify([{ id: "fac-1" }]));
+
+		// The verdict records the commit its review judged, as it does in a Run's worktree, so
+		// the folder it runs in is a git repo with one commit.
+		commitHome(dir);
 
 		// The verdict step a refusal round ends with, run as Archon runs it: its output's
 		// briefs are what the next round's prompts hold.
