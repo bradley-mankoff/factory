@@ -67,8 +67,8 @@ all three again every five minutes for as long as the start waits, so a priority
 meanwhile moves the start in the line. Five minutes was chosen because one reading of
 Beads costs most of a second of processor time and several starts can wait at once.
 
-One round reads no record twice and keeps none for the next: a resumed Run's Bead from
-Archon, then up the Bead's parent chain through bd to the nearest Epic above it. The
+One round reads no record twice and keeps none for the next: a resumed Run's Bead and
+Workflow from Archon, then up the Bead's parent chain through bd to the nearest Epic above it. The
 project's level is the root Bead's: the topmost Bead of the chain when that is the root,
 otherwise the root Bead looked up by its project-root label. A start with no piece takes
 its Epic and piece levels from the Epic the environment names (FACTORY_EM_EPIC in an Epic
@@ -339,8 +339,9 @@ def ask_about_a_waiting_start(
             # Archon is asked again next round, bead_id still being empty.
             report_project_from_root()
             return bead_id
-        bead_id = bead_id_ending(record.get("user_message", ""))
-        report({"bead": bead_id})
+        message = record.get("user_message") or ""
+        bead_id = bead_id_ending(message)
+        report({"bead": bead_id, "message": message, "workflow": record.get("workflow_name") or ""})
 
     if not bead_id:
         report_environment_chain()
@@ -357,6 +358,11 @@ def ask_about_a_waiting_start(
     return bead_id
 
 
+def start_message(arguments):
+    """The message a start hands its Run, headed by the pane that asked, or "" when it carries none."""
+    return next((argument for argument in arguments if " · " in argument), "")
+
+
 def start_details(arguments):
     """What a start is called and the pane that asked, read from its arguments alone.
 
@@ -365,7 +371,7 @@ def start_details(arguments):
     workflow, the verb Archon judges acceptance by — `resume`, or "" for a fresh or
     adopting start — and the Run id a resume names.
     """
-    message = next((argument for argument in arguments if " · " in argument), "")
+    message = start_message(arguments)
     bead_id = bead_id_ending(message)
     workflow = ""
     if len(arguments) > 2 and arguments[0] == "workflow" and arguments[1] == "run":
@@ -932,6 +938,9 @@ def holder_main(
         "bead": bead_id,
         "pane": pane,
         "description": description,
+        # The project and the question, for what shows the queue (factory_core/runs.py).
+        "folder": os.getcwd(),
+        "message": start_message(arguments),
         "slot": 0,
         "target": resumed_run_id,
         "workflow": workflow,

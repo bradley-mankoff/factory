@@ -3,6 +3,11 @@
 
     bead "<message>"        prints `bd show` for the Bead the message names, then its Epic's pages and shared design
     bead --id "<message>"   prints just the id
+    bead --build "<message>"
+                            the first step of a Run that lands a Bead: prints the same as the first form, but only
+                            when the branch the Run lands on (bin/base) is the branch of an open Epic that holds
+                            the Bead. docs/adr/006 says why. Anything else ends the Run here in one sentence, left
+                            in the Run's `landing` note for the Notice bin/finish sends.
 
 A Project Manager starts a Run with its pane name first and the Bead last, so the Archon
 web UI's input line reads `news · fac-60v.12` and anyone scanning the runs sees which
@@ -24,16 +29,30 @@ import re
 import subprocess
 import sys
 
-from factory_core.epics import ancestor_records
+from factory_core.epics import ancestor_records, why_not_on
+from factory_core.reads import run_bounded
 
-only_id = sys.argv[1:2] == ["--id"]
-message = "".join(sys.argv[2:3] if only_id else sys.argv[1:2])
+option = sys.argv[1] if sys.argv[1:2] in (["--id"], ["--build"]) else ""
+message = "".join(sys.argv[2:3] if option else sys.argv[1:2])
 if not message:
-    sys.exit('usage: bead [--id] "<message>"')
+    sys.exit('usage: bead [--id|--build] "<message>"')
 bead = message.split(" · ")[-1]
-if only_id:
+if option == "--id":
     print(bead)
     sys.exit()
+if option == "--build":
+    # An adopting Run's base takes one read of Archon for each Run in its chain.
+    base = run_bounded([os.path.join(os.path.dirname(os.path.realpath(__file__)), "base")], default_timeout=120)
+    if base is None or base.returncode:
+        reason = base.stderr.strip().removeprefix("base: ") if base else "bin/base gave no answer in two minutes"
+        why = f"the branch this Run lands on could not be told ({reason}): start it afresh from its Epic's branch"
+    else:
+        why = why_not_on(os.getcwd(), bead, base.stdout.strip())
+    if why:
+        if os.environ.get("ARTIFACTS_DIR"):
+            with open(os.path.join(os.environ["ARTIFACTS_DIR"], "landing"), "w", encoding="utf-8") as note:
+                note.write(f"did not start: {why}\n")
+        sys.exit(f"bead: {bead} did not start: {why}")
 # bd writes straight to this program's own output, so the Bead arrives byte for byte.
 if status := subprocess.run(["bd", "show", bead]).returncode:
     sys.exit(status)

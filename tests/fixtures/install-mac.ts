@@ -13,6 +13,7 @@
  * every test file of the check shares an `installedMac` template; a `preparedMac` template,
  * and any template of a test file run by itself, belongs to that one file.
  */
+import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -29,40 +30,49 @@ export const repoRoot = join(import.meta.dirname, "..", "..");
 export const shippedProfile = (): string => readFileSync(join(repoRoot, "config", "profile"), "utf8");
 
 /**
- * The value scripts/install.sh pins under one name at its top, read the way the installer
- * reads it. Its top is the one place the version sets live (`map/paths.txt`), so a Mac that
- * stands in for this one reports that release rather than a copy of the number here.
+ * A value pinned under one name where install pins it, read the way install reads it: the
+ * version sets at the top of scripts/install.sh, or one of the package pins in the one
+ * add-on list (bin/factory_core/addons.py), so a Mac that stands in for this one reports
+ * those releases rather than a copy of the numbers here.
  */
 export const pinnedValue = (name: string): string => {
 	const line = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8")
 		.split("\n")
 		.find((each) => each.startsWith(`${name}=`));
 
-	if (!line) {throw new Error(`scripts/install.sh pins no ${name}`);}
+	if (line) {return line.slice(name.length + 1);}
 
-	return line.slice(name.length + 1);
+	for (const each of readFileSync(join(repoRoot, "bin", "factory_core", "addons.py"), "utf8").split("\n")) {
+		const match = new RegExp(`^${name} = "([^"]*)"$`).exec(each);
+
+		if (match?.[1]) {return match[1];}
+	}
+
+	throw new Error(`neither scripts/install.sh nor the add-on list pins ${name}`);
 };
 
 /**
  * A Profile a Mac that keeps its work local writes for itself: the squash landing, the
- * outside add-ons ticked, and placeholder repos and
- * folders. No such Profile ships in this repo (fac-qpv.6.7); a test that needs one writes
- * it here. It names `commands` and `login-jobs`, so its install keeps the command links
- * and login jobs: a test that needs the neutral stranger's install uses no Profile and
- * gets the shipped example instead (fac-amz.5).
+ * `commands` and `login-jobs` parts, and placeholder repos and folders. No such Profile
+ * ships in this repo (fac-qpv.6.7); a test that needs one writes it here. Its install keeps
+ * the command links and login jobs: a test that needs the neutral stranger's install uses
+ * no Profile and gets the shipped example instead (fac-amz.5).
  */
 export const squashProfile =
 	[
 		"# A Mac whose Profile keeps its work local.",
 		"LANDING=squash",
 		'PROTECTED_TARGETS="myrepo:main,develop otherrepo"',
-		'FACTORY_ADDONS="commands login-jobs"',
+		'PARTS="commands login-jobs"',
 		"PM_MODEL=chain/pm",
 		"BOARD_PORT=3917",
 		"CHAINS=$HOME/.config/factory/chains.json",
 		"ARCHON_HOME=$HOME/factory-local/.archon",
 		"LIBRARY=$HOME/factory-local/.archon/workflows",
 	].join("\n") + "\n";
+
+/** squashProfile with PARTS naming only the parts given, separated by spaces. */
+export const profileWithParts = (parts: string): string => squashProfile.replace(/^PARTS=.*$/m, `PARTS="${parts}"`);
 
 /** A stand-in at one edge of the system: a command that writes down how it was called.
  * `interpreter` is what runs it, `/bin/sh` unless the stand-in needs another. */
@@ -116,10 +126,7 @@ const profileKeys = [
 	"ARCHON_HOME",
 	"LIBRARY",
 	"CHAINS",
-	"RUN_EXTENSIONS",
-	"RUN_PACKAGES",
-	"PM_PACKAGES",
-	"PM_EXTENSIONS",
+	"ADDONS",
 	"PM_SKILLS_DIR",
 	"GIT_NAME",
 	"GIT_EMAIL",
@@ -128,8 +135,7 @@ const profileKeys = [
 	"GM_MODEL",
 	"BOARD_PORT",
 	"PROJECTS_DIR",
-	"FACTORY_ADDONS",
-	"VETTED_EXTENSIONS",
+	"PARTS",
 	"PHONE",
 	"FACTORYCLAW_MODEL",
 	"FACTORYCLAW_THINKING",
@@ -710,7 +716,7 @@ esac`,
 		// The Runs' folder starts with the fork already in place at its pin, as a Mac this
 		// install already reached holds it; the Managers' folder starts without it.
 		mkdirSync(join(piAgent, "git", "github.com", "bradley-mankoff", "pi-claude-bridge"), { recursive: true });
-		writeFileSync(join(piAgent, "settings.json"), `${JSON.stringify({ packages: [pinnedValue("bridge")] }, null, 2)}\n`);
+		writeFileSync(join(piAgent, "settings.json"), `${JSON.stringify({ packages: [pinnedValue("CLAUDE_BRIDGE")] }, null, 2)}\n`);
 		mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
 	}
 
@@ -914,30 +920,62 @@ esac`,
 
 	// launchd, as far as install can tell: a job it bootstraps is loaded until it is
 	// booted out, so a second install leaves a loaded job alone instead of starting it
-	// again. The log is what install asked; the state file is what the Mac has loaded.
+	// again. The log is what install asked; the state file is what the Mac has loaded, one
+	// job a line: a label alone was loaded from this home's Library/LaunchAgents, and a
+	// label, a tab and a path from that file. print answers with the path line real
+	// launchd gives, which is one tab, then path = <file>. A label disable was called for is
+	// a line of a second file until enable takes it out, and bootstrap refuses it, with the
+	// status real launchd gives.
 	stub(
 		join(bin, "launchctl"),
 		`printf '%s\\n' "$*" >> "$LAUNCHCTL_LOG"
 loaded=$HOME/.launchctl-loaded
+disabled=$HOME/.launchctl-disabled
+touch "$loaded"
+tab=$(printf '\\t')
 is_loaded() {
 	[ -e "$loaded" ] || return 1
-	while read -r each; do [ "$each" != "$1" ] || return 0; done < "$loaded"
+	while IFS="$tab" read -r each rest; do [ "$each" != "$1" ] || return 0; done < "$loaded"
 	return 1
 }
 case "$1" in
 print)
-	is_loaded "\${2##*/}"
-	exit
+	label=\${2##*/}
+	while IFS="$tab" read -r each rest; do
+		[ "$each" = "$label" ] || continue
+		printf '%s = {\\n\\tactive count = 1\\n\\tpath = %s\\n\\tstate = running\\n}\\n' "$2" "\${rest:-$HOME/Library/LaunchAgents/$label.plist}"
+		exit 0
+	done < "$loaded"
+	exit 1
+	;;
+enable | disable)
+	label=\${2##*/}
+	touch "$disabled"
+	grep -vxF "$label" "$disabled" > "$disabled.new" || true
+	[ "$1" = enable ] || printf '%s\\n' "$label" >> "$disabled.new"
+	mv "$disabled.new" "$disabled"
 	;;
 bootstrap)
 	label=\${3##*/}
 	label=\${label%.plist}
+	if [ -e "$disabled" ]; then
+		while read -r each; do
+			[ "$each" != "$label" ] || { echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; }
+		done < "$disabled"
+	fi
 	is_loaded "$label" || printf '%s\\n' "$label" >> "$loaded"
 	exit
 	;;
 bootout)
-	is_loaded "\${2##*/}" || exit 0
-	grep -vxF "\${2##*/}" "$loaded" > "$loaded.new" || true
+	label=\${2##*/}
+	is_loaded "$label" || exit 0
+	: > "$loaded.new"
+	while IFS= read -r line; do
+		case "$line" in
+		"$label" | "$label$tab"*) ;;
+		*) printf '%s\\n' "$line" >> "$loaded.new" ;;
+		esac
+	done < "$loaded"
 	mv "$loaded.new" "$loaded"
 	;;
 esac
@@ -1362,3 +1400,20 @@ export const piCalls = (log: string): Array<{ folder: string; command: string }>
 
 			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
 		});
+
+/** Runs a test's body on a Mac, and removes the Mac whether or not it held. */
+export const withMac = (mac: Mac, body: (mac: Mac) => void): void => {
+	try {
+		body(mac);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+};
+
+/** An install that must succeed, as all it printed. */
+export const installed = (mac: Mac): string => {
+	const result = mac.install();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout + result.stderr;
+};

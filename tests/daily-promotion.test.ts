@@ -72,9 +72,9 @@ const answerLanding = (mac: Home, name: string, mark: "yes" | "no", words: strin
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 };
 
-/** Puts a decision Ask on the root Bead, as a Manager there does, and leaves it waiting. */
+/** Puts a decision Ask on the root Bead, as a Manager there does, over whatever question waits there, and leaves it waiting. */
 const askDecision = (mac: Home, name: string): void => {
-	const asked = mac.run("factory", ["ask", rootId(name), "decision", "Which heading should the page carry?"], {
+	const asked = mac.run("factory", ["ask", rootId(name), "decision", "--replace", "Which heading should the page carry?"], {
 		cwd: folderOf(mac, name),
 		env: { FACTORY_PM_AGENT: `pm-${name}` },
 	});
