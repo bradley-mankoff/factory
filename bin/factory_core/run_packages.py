@@ -28,7 +28,7 @@ import subprocess
 import sys
 
 from factory_core import runs
-from factory_core.place import FACTORY_ROOT
+from factory_core.place import FACTORY_ROOT, lead_link
 
 RUNS_FOLDER = os.path.join(FACTORY_ROOT, "pi-agent")
 SETS = os.path.join(FACTORY_ROOT, "run-packages")
@@ -76,7 +76,7 @@ def _use_next(with_settings=False):
         os.mkdir(folder)
         for kind in KINDS:
             os.rename(os.path.join(NEXT, kind), os.path.join(folder, kind))
-        _point_at(new)
+        lead_link(IN_USE, new)
     if with_settings:
         # Right behind the link, because the list in it names the packages of this set.
         os.replace(os.path.join(NEXT, "settings.json"), os.path.join(RUNS_FOLDER, "settings.json"))
@@ -106,14 +106,6 @@ def _same(one, other):
 
 def _sets():
     return [name for name in os.listdir(SETS) if name.isdigit()]
-
-
-def _point_at(name):
-    link = IN_USE + ".new"
-    if os.path.lexists(link):
-        os.unlink(link)
-    os.symlink(name, link)
-    os.replace(link, IN_USE)
 
 
 def _delete_unused(in_use, previous):

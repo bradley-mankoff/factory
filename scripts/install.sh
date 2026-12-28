@@ -727,14 +727,15 @@ put_back() {
 }
 
 # roll_back: puts back what a failed install had already changed, so no step after the switch --
-# a login job, a project's setup -- leaves the new version and set in use. The saying of it is the
-# EXIT trap (install_exit below), because any of those steps can end the install under set -e. What
+# a login job, a project's setup -- leaves the new version and set in use. The EXIT
+# trap (install_exit below) calls it, because any of those steps can end the install under set -e. What
 # goes back: the release tree sync_release replaced (kept whole beside it by a copy on this disk),
 # the two links (versions/in-use and run-packages/in-use, which the lasting paths and the Runs' pi
 # folder lead through), the version record, the Runs' settings and bridge settings, and the core
 # Workflows, put back by running the earlier version's own install-workflows. An extension link
 # into project-manager/ that the earlier version has no file for is taken away, since it would
-# dangle. What it does not put back: what the failed release wrote into the Managers' pi folder
+# dangle. What it does not put back: Archon, the Factory's pi and code-review-graph, which are
+# installed before the switch, what the failed release wrote into the Managers' pi folder
 # (its packages, settings and agents), a login job file it already rewrote, and the Runs' agents
 # and trust.json. Everything else an install writes through the lasting paths (the Managers'
 # linked skills and extensions) leads to the earlier version again once its link is back.

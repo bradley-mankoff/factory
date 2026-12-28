@@ -28,16 +28,17 @@ places. Lowering the limit stops nothing that is going.
 While the Factory is paused, `wake` sends nothing and says so, except to a project named.
 
 Several wakes may run at once. One lock covers choosing the projects and recording them as woken, so
-each wake sees what the one before it chose. A wake for a project the person named takes no choosing
-lock, so it never waits for another wake's reads. A project the person names goes whatever the limit
-says, and holds a place like every other one, at whatever moment it is named. So in the one step that
-records its choice, an unnamed wake drops every project woken since its choosing began, and keeps no
-more of the rest than there are places left once those are counted: it tells none of those a second
-time, and itself sets no project going beyond the places left. Telling their Managers
-comes after, outside the lock, because starting one takes up to a minute; a project whose Manager could not be told is taken out of
-the record again, as is every project a wake stopped halfway had not told yet. The reads choosing
-makes under the lock are bounded, one read and the whole choosing, so an Archon or a bd that hangs
-counts as no answer and frees the lock for the next wake.
+each wake sees what the one before it chose. The reads choosing makes under it are bounded, one read
+and the whole choosing, so an Archon or a bd that hangs counts as no answer and frees the lock.
+
+A wake for a project the person named does not take that lock, so it never waits for another wake's
+reads, and its project holds a place like every other one. So in the one step that records its choice,
+an unnamed wake drops every project woken since its choosing began, and keeps no more of the rest than
+there are places left once those are counted.
+
+Telling their Managers comes after, outside the lock, because starting one takes up to a minute. A
+project whose Manager could not be told is taken out of the record again, as is every project a wake
+stopped halfway had not told yet.
 """
 import contextlib
 import fcntl

@@ -396,7 +396,8 @@ def update(argv):
 def _now():
     """Installs the newest release at once, as a turn begun by an earlier version asks: it has
     waited by that version's rules, holds the starts back, and waits on this call, so asking for
-    a turn in its place would wait on itself for ever."""
+    a turn in its place would wait on itself for ever. A later version takes this away, once no Mac
+    updates from a version whose turn calls it."""
     newest, why_none = release.newest()
     if newest is None:
         print(why_none, flush=True)

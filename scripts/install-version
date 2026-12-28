@@ -35,7 +35,7 @@ TREE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(TREE, "bin"))
 
 from factory_core import runs  # noqa: E402
-from factory_core.place import FACTORY_ROOT  # noqa: E402
+from factory_core.place import FACTORY_ROOT, lead_link  # noqa: E402
 
 VERSIONS = os.path.join(FACTORY_ROOT, "versions")
 IN_USE = os.path.join(VERSIONS, "in-use")
@@ -94,26 +94,11 @@ def make(name):
     os.rename(made, os.path.join(VERSIONS, name))
 
 
-def point(link, target):
-    """Has a link lead to its target, by a rename, so no moment has none."""
-    if os.path.islink(link) and os.readlink(link) == target:
-        return
-    if os.path.isdir(link) and not os.path.islink(link):
-        # Only the first install with versions meets a folder here, and a link cannot be renamed over one.
-        os.rename(link, os.path.join(VERSIONS, os.path.basename(link) + UNFINISHED))
-    new = os.path.join(VERSIONS, "link" + UNFINISHED)
-    os.symlink(target, new)
-    os.replace(new, link)
-
-
 def clear_unfinished():
     for name in os.listdir(VERSIONS):
         path = os.path.join(VERSIONS, name)
         if name.endswith(UNFINISHED):
-            if os.path.islink(path):
-                os.unlink(path)
-            else:
-                shutil.rmtree(path, ignore_errors=True)
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def started_on():
@@ -161,11 +146,15 @@ def main():
         before = os.path.realpath(IN_USE)
         if os.path.isdir(before) and os.path.basename(before) != name:
             os.utime(before)
-        point(IN_USE, name)
+        lead_link(IN_USE, name)
         for part in PARTS:
             # Workflows are read from the library, so no lasting path leads to them.
             if part != "workflows":
-                point(os.path.join(FACTORY_ROOT, part), os.path.join("versions", "in-use", part))
+                lasting = os.path.join(FACTORY_ROOT, part)
+                if os.path.isdir(lasting) and not os.path.islink(lasting):
+                    # Only the first install with versions meets a folder here, and a link cannot be renamed over one.
+                    os.rename(lasting, os.path.join(VERSIONS, part + UNFINISHED))
+                lead_link(lasting, os.path.join("versions", "in-use", part))
         delete_old(name)
         clear_unfinished()
     print(os.path.join(VERSIONS, name))
