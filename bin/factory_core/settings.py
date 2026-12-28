@@ -22,14 +22,21 @@ Install's one-time move of old lines into ADDONS and PARTS is written here too
 Two settings a project chooses for itself (SPEC_REVIEW and LANDING, under their project
 keys) are also read and written here in the project's one settings file, `.archon/.env`
 in its main checkout: a reading takes the project's own allowed value where it names one,
-else this Mac's, and a writing changes only that key's assignment there, leaving every
-other line as it was, or removes every assignment for the key when the project's own value
-is taken away. The settings list names, under each of those two, every listed project whose
+else this Mac's present value, and a writing changes only that key's assignment there,
+leaving every other line as it was, or removes every assignment for the key when the project's own value
+is taken away. What a project last had — its own allowed value, or none — is noted in the
+same record as the Profile's last good values, by main checkout and setting, so a mistyped
+project value or a project file that cannot be read keeps the noted choice: its own value,
+or this Mac's present value where it had none, or the setting's default where nothing was
+ever noted, each with a warning naming the project. A missing file, a missing key and an
+empty value are no mistake: the project has no choice of its own and follows this Mac. The
+settings list names, under each of those two, every listed project whose
 own value differs from this Mac's, as data beside the setting for the status page's Settings
-page to show.
+page to show, and each mistyped project's warning stands apart beside the setting with them.
 
 Reading keeps the last good value of every setting. This module notes each allowed
-value as it is read or saved, in its own record at
+value as it is read or saved — this Mac's from the Profile, and each project's own value
+or the lack of one from its settings file — in its own record at
 `~/.local/share/factory/settings-last-good.json`, never edited by hand. A value in
 the file that is not allowed leaves the record alone: the noted value is used, or
 the entry's default when none was noted, and the reading carries a warning naming
@@ -69,7 +76,7 @@ import subprocess
 import textwrap
 
 from factory_core import addons as addons_module
-from factory_core.place import file_value, value_in_text
+from factory_core.place import file_value_with_trouble, value_in_text
 from factory_core.reads import git_at
 
 
@@ -306,6 +313,9 @@ SETTINGS = [
 ]
 
 BY_KEY = {entry["key"]: entry for entry in SETTINGS}
+
+# The two settings a project chooses for itself, by the key its own settings file names.
+_BY_PROJECT_KEY = {one["project_key"]: one for one in SETTINGS if one["project_key"]}
 
 _SAFE_WORD = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")
 
@@ -579,29 +589,72 @@ def _last_good_path():
     return os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "settings-last-good.json")
 
 
-def _read_last_good():
-    """The noted last good values by key. A missing or unreadable record notes none."""
+# Nothing noted yet for a project's setting, against a noted None (a project that had no
+# choice of its own) and a noted value.
+_NEVER_NOTED = object()
+
+
+def _read_last_good_record():
+    """The whole record as it stands. A missing or unreadable record notes none."""
     try:
         with open(_last_good_path(), encoding="utf-8") as handle:
             recorded = json.load(handle)
     except (OSError, ValueError):
         return {}
-    if not isinstance(recorded, dict):
+    return recorded if isinstance(recorded, dict) else {}
+
+
+def _read_last_good():
+    """The noted last good values by key. A missing or unreadable record notes none."""
+    return {
+        key: value
+        for key, value in _read_last_good_record().items()
+        if key in BY_KEY and isinstance(value, str)
+    }
+
+
+def _read_project_last_good():
+    """What each project last had, by its main checkout then its settings file's keys: its
+    own allowed value, or None where it had none. A project or setting the record does not
+    note is absent, and a noted entry that is neither an allowed value nor none is ignored,
+    so a record written before a project was noted reads as noting nothing."""
+    projects = _read_last_good_record().get("projects")
+    if not isinstance(projects, dict):
         return {}
-    return {key: value for key, value in recorded.items() if key in BY_KEY and isinstance(value, str)}
+    noted = {}
+    for main, by_key in projects.items():
+        if not isinstance(main, str) or not isinstance(by_key, dict):
+            continue
+        own = {}
+        for project_key, value in by_key.items():
+            setting = _BY_PROJECT_KEY.get(project_key)
+            if setting is None:
+                continue
+            if value is None:
+                own[project_key] = None
+            elif isinstance(value, str) and _allowed_on_read(setting, value):
+                own[project_key] = value
+        if own:
+            noted[main] = own
+    return noted
 
 
-def _note_last_good(updates):
+def _note_last_good(updates, project_updates=None):
     """Notes allowed values in the record, under a lock, by an atomic rename.
 
-    Best effort: a record that cannot be written loses the note and nothing
-    else, so a reading never breaks because its note could not be kept. Two
-    readings at once hold the same lock and neither loses the other's note.
+    `updates` are this Mac's values by Profile key; `project_updates` are a project's by
+    its main checkout, then by its settings file's keys, its own allowed value or None
+    where it has none. Everything else in the record stands as it was, so a note this
+    version does not know is not lost by writing this one. Best effort: a record that
+    cannot be written loses the note and nothing else, so a reading never breaks because
+    its note could not be kept. Two readings at once hold the same lock and neither loses
+    the other's note.
     """
     import tempfile  # loaded where it is used, because every factory command would pay for it
 
     updates = {key: value for key, value in updates.items() if key in BY_KEY and isinstance(value, str)}
-    if not updates:
+    projects = project_updates or {}
+    if not updates and not projects:
         return
     path = _last_good_path()
     try:
@@ -611,9 +664,17 @@ def _note_last_good(updates):
         return
     try:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        recorded = _read_last_good()
+        recorded = _read_last_good_record()
         merged = dict(recorded)
         merged.update(updates)
+        if projects:
+            noted = dict(merged["projects"]) if isinstance(merged.get("projects"), dict) else {}
+            for main, by_key in projects.items():
+                current = noted.get(main)
+                merged_by_key = dict(current) if isinstance(current, dict) else {}
+                merged_by_key.update(by_key)
+                noted[main] = merged_by_key
+            merged["projects"] = noted
         if merged != recorded:
             directory = os.path.dirname(path)
             descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".settings-last-good.", suffix=".tmp")
@@ -744,11 +805,15 @@ def _read_settings():
 def list_settings():
     """Every setting with its state: its entry's words, the value now in use,
     and its warning — what the file holds, what is allowed and the value in
-    use — or no warning where the file's value is allowed or absent. The
-    ADDONS entry also carries what `shown_addons` in factory_core/addons.py returns."""
+    use — or no warning where the file's value is allowed or absent. `warning` is
+    this Mac's own; under the two settings a project chooses, each listed project's
+    warning stands apart in `project_warnings`, the project and its warning, in
+    listed order. The ADDONS entry also carries what `shown_addons` in
+    factory_core/addons.py returns."""
     listed = []
     person_dir = os.path.join(os.path.expanduser("~"), ".pi", "agent")
     for setting, value, warning in _read_settings():
+        projects, project_warnings = _project_states(setting, value)
         shown = {
             "key": setting["key"],
             "name": setting["name"],
@@ -767,7 +832,8 @@ def list_settings():
             "effect": setting["effect"],
             "confirmation": setting["confirmation"],
             "project_key": setting["project_key"],
-            "projects": _differing_projects(setting, value),
+            "projects": projects,
+            "project_warnings": project_warnings,
         }
         if setting["key"] == "ADDONS":
             shown.update(addons_module.shown_addons(value, person_dir))
@@ -828,55 +894,124 @@ def _project_main_checkout(folder):
     return main
 
 
-def own_project_value(key, main):
-    """A project's own allowed value for one setting, or None where it names none.
+def _project_record_key(main):
+    """A project's main checkout as the record names it, links resolved, so every
+    checkout of the project notes and reads the one entry."""
+    return os.path.realpath(os.path.expanduser(main))
 
-    `main` is the project's main checkout, whose `.archon/.env` is the one settings file
-    every checkout of the project shares. An absent, empty or not-allowed value names none,
-    so this Mac's value stands in its place.
-    """
+
+def _resolve_project(setting, main, mac_value):
+    """One project's reading of one setting it may choose: the value in force there, its own
+    value or None, and its warning or None (what the rule is: the top of this module).
+
+    `main` is the project's main checkout, already resolved by the caller. The reading notes
+    what the project has where its file reads well, and changes nothing in the file."""
+    projects = _factory_projects()
+    record_key = _project_record_key(main)
+    target = setting["project_key"]
+    noted = _read_project_last_good().get(record_key, {}).get(target, _NEVER_NOTED)
+    path = _project_settings_file(main)
+    raw, unreadable = file_value_with_trouble(path, target)
+
+    def kept():
+        if noted is _NEVER_NOTED:
+            return _default(setting), None
+        if noted is None:
+            return mac_value, None
+        return noted, noted
+
+    def in_use():
+        effective = kept()[0]
+        if noted is _NEVER_NOTED:
+            return f"no good value was ever noted, so the default '{_shown_value(setting, effective)}' is in use meanwhile"
+        if noted is None:
+            return f"this Mac's value '{_shown_value(setting, effective)}' is in use meanwhile"
+        return f"the last good value '{_shown_value(setting, effective)}' is in use meanwhile"
+
+    if unreadable is not None:
+        effective, own = kept()
+        warning = f"{projects.project_name(main)} ({path}) could not be read ({unreadable}); {in_use()}; it takes {allowed_words(setting)}"
+        return effective, own, warning
+    if not raw:
+        _note_last_good({}, {record_key: {target: None}})
+        return mac_value, None, None
+    if _allowed_on_read(setting, raw):
+        _note_last_good({}, {record_key: {target: raw}})
+        return raw, raw, None
+    effective, own = kept()
+    warning = (
+        f"{projects.project_name(main)} ({path}) names {target}='{_shown_value(setting, raw)}', "
+        f"which is not allowed (it takes {allowed_words(setting)}); {in_use()}"
+    )
+    return effective, own, warning
+
+
+def own_project_value(key, main):
+    """A project's own value for one setting as `_resolve_project` resolves it: its allowed
+    value, or None where it has none of its own. `main` is its main checkout."""
     setting = entry(key)
     if not setting["project_key"]:
         return None
-    value = file_value(_project_settings_file(main), setting["project_key"])
-    return value if value and _allowed_on_read(setting, value) else None
+    return _resolve_project(setting, main, get_value(key))[1]
 
 
-def _differing_projects(setting, mac_value):
-    """Every listed project whose own value for `setting` differs from this Mac's, in the
-    order the projects file names them: the project and its value, as data for the status
-    page's Settings page. A setting no project chooses names none, and a project named twice
-    through its checkouts is named once, through its main checkout's file."""
+def _project_states(setting, mac_value):
+    """Every listed project's state for `setting`, in the order the projects file names
+    them: those whose own value differs from this Mac's, as data for the status page's
+    Settings page, and each mistyped project's warning. A setting no project chooses
+    names none, and a project named twice through its checkouts is read once, through its
+    main checkout's file. Reading each project notes what it has, as `_resolve_project`
+    says."""
     if not setting["project_key"]:
-        return []
+        return [], []
     projects = _factory_projects()
     differing = []
+    warnings = []
     seen = set()
     for repo in projects.listed_repos():
         main = projects.main_checkout(repo)
-        if main in seen:
+        record_key = _project_record_key(main)
+        if record_key in seen:
             continue
-        seen.add(main)
-        own = own_project_value(setting["key"], main)
+        seen.add(record_key)
+        _effective, own, warning = _resolve_project(setting, main, mac_value)
+        if warning:
+            warnings.append({"project": projects.project_name(main), "warning": warning})
         if own is not None and own != mac_value:
             differing.append({"project": projects.project_name(main), "value": own})
-    return differing
+    return differing, warnings
 
 
 def _in_force(key, main):
-    """The project's own value where its main checkout names an allowed one, else this Mac's."""
-    own = own_project_value(key, main)
-    return own if own is not None else get_value(key)
+    """The value in force in the project whose main checkout is `main`, as `_resolve_project`
+    resolves it."""
+    return _resolve_project(entry(key), main, get_value(key))[0]
+
+
+def value_here_with_warning(key, folder):
+    """The value in force in the project `folder` stands in, and its warning or None: the
+    project's warning where its file is mistyped or cannot be read, never rewritten here.
+
+    This Mac's own warning stands beside it only where the project follows this Mac (it has
+    no own value and the value in force is this Mac's), so the two never contradict the value
+    printed. A setting no project chooses has this Mac's value and warning everywhere."""
+    setting = entry(key)
+    if not setting["project_key"]:
+        return get_with_warning(key)
+    main = _project_main_checkout(folder)
+    mac_value, profile_warning = get_with_warning(key)
+    effective, own, warning = _resolve_project(setting, main, mac_value)
+    warnings = [warning] if warning else []
+    if own is None and effective == mac_value and profile_warning:
+        warnings.append(profile_warning)
+    return effective, "\n".join(warnings) or None
 
 
 def value_here(key, folder):
-    """The value in force in the project `folder` stands in: its own, where the setting is one
-    a project may choose and its main checkout's `.archon/.env` names an allowed value, else
-    this Mac's. A setting no project chooses has this Mac's value everywhere."""
-    setting = entry(key)
-    if not setting["project_key"]:
-        return get_value(key)
-    return _in_force(key, _project_main_checkout(folder))
+    """The value in force in the project `folder` stands in, as `value_here_with_warning`
+    resolves it, without its warning. A setting no project chooses has this Mac's value
+    everywhere."""
+    return value_here_with_warning(key, folder)[0]
 
 
 def _require_project_choice(setting):
@@ -901,6 +1036,7 @@ def set_value_here(key, value, folder):
     main = _project_main_checkout(folder)
     old = _in_force(key, main)
     _write_project_value(main, setting, canonical)
+    _note_last_good({}, {_project_record_key(main): {setting["project_key"]: canonical}})
     return old, canonical
 
 
@@ -927,6 +1063,7 @@ def reset_value_here(key, folder):
     main = _project_main_checkout(folder)
     old = _in_force(key, main)
     _write_project_value(main, setting, None)
+    _note_last_good({}, {_project_record_key(main): {setting["project_key"]: None}})
     return old, get_value(key)
 
 

@@ -94,38 +94,78 @@ PUBLISH_USAGE = "usage: factory publish [<name>]"
 _WRITTEN_VALUE = re.compile(r"""(?:(?P<quote>["'])(?P<quoted>.*)(?P=quote)|(?P<bare>.*?))(?:\s+#.*)?""")
 
 
+def _quoted_before_comment(rest):
+    """A quoted value a comment follows, read to its own closing quote mark, or None.
+
+    The pattern above is greedy, so a comment holding the same quote mark (`"ask" # was "self"`)
+    ran the value to the comment's last quote mark. This scan ends a quoted value at its first
+    closing quote mark where a comment follows it, whatever quote marks the comment holds, as a
+    shell reads it: in double quotes an escaped quote mark is not the end, and in single quotes
+    a backslash is an ordinary character. Every other line is left to the pattern, so a value
+    holding an escaped quote mark, or a # inside its quotes, reads exactly as it did.
+    """
+    if not rest or rest[0] not in "\"'":
+        return None
+    quote = rest[0]
+    index = 1
+    while index < len(rest):
+        if quote == '"' and rest[index] == "\\":
+            index += 2
+            continue
+        if rest[index] == quote:
+            return rest[1:index] if re.fullmatch(r"\s+#.*", rest[index + 1 :]) else None
+        index += 1
+    return None
+
+
 def value_in_text(text, key):
     """The value a KEY=value text names for the key, or None where no line names it, and "" where
     the line is there but empty.
 
     People write these files by hand too, so a line may be indented or carry an `export`, the
     last line for the key wins as it does in a shell that sources the file, and quotes around
-    the value and a comment after it are no part of it. A bare value of several words is kept
-    whole, though a shell would stop at the first.
+    the value and a comment after it are no part of it: a quoted value a comment follows ends
+    at its own closing quote mark, whatever quote marks the comment holds. A bare value of
+    several words is kept whole, though a shell would stop at the first.
     """
     found = None
     assignment = re.compile(r"(?:export\s+)?" + re.escape(key) + r"=(.*)")
     for line in text.splitlines():
         assigned = assignment.fullmatch(line.strip())
         if assigned:
-            written = _WRITTEN_VALUE.fullmatch(assigned.group(1))
-            found = written["quoted"] if written["quote"] else written["bare"].strip()
+            rest = assigned.group(1)
+            quoted = _quoted_before_comment(rest)
+            if quoted is not None:
+                found = quoted
+            else:
+                written = _WRITTEN_VALUE.fullmatch(rest)
+                found = written["quoted"] if written["quote"] else written["bare"].strip()
     return found
+
+
+def file_value_with_trouble(path, key):
+    """One value from a project's KEY=value file as `(value, trouble)`: the value `file_value`
+    reads, or None where no line names the key or the file is absent, and why the file could
+    not be read — the operating system's reason — where it is there and cannot be, else None.
+    A missing file is no trouble. A byte that is not UTF-8, in a comment say, hides none of
+    the file's other lines."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return value_in_text(handle.read(), key), None
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        return None, error.strerror or str(error)
 
 
 def file_value(path, key):
     """One value from a project's KEY=value file, such as its .archon/.env, as `value_in_text`
-    reads it, or None where the file is absent.
+    reads it, or None where the file is absent or cannot be read.
 
     The Profile is not read here: its values come through the settings module
-    (fac-as77.145.2), which reads the file as a shell sourcing it would leave it. A byte
-    that is not UTF-8, in a comment say, hides none of the file's other lines.
+    (fac-as77.145.2), which reads the file as a shell sourcing it would leave it.
     """
-    try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            return value_in_text(handle.read(), key)
-    except OSError:
-        return None
+    return file_value_with_trouble(path, key)[0]
 
 
 def login_shell_path():
