@@ -24,6 +24,10 @@ down" for "nothing is building".
                           then the starts waiting for a place, why each stands where it does,
                           and why none may take one now
     factory runs --json   {"runs": [...], "waiting": [...], "held_back": "<why>" or ""}
+    factory unqueue <bead id>
+                          take the waiting start for a Bead out of the queue, and say which it was.
+                          With none waiting it ends nonzero, and names each Run going for the Bead
+                          with the command that stops it, because it never stops one itself
 """
 import functools
 import json
@@ -31,6 +35,7 @@ import os
 import re
 import sys
 import time
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
@@ -50,6 +55,9 @@ RECENT_LIMIT = 100
 # How long a Run whose owner Archon calls unreachable still counts after nothing in it moved:
 # the owner may only be slow to answer, and its Run would then build uncounted.
 UNREACHABLE_OLD_SECONDS = 600.0
+# How long one listing may take when `factory unqueue` asks which Runs are going, so that an Archon
+# that hangs does not hold the command for ever.
+UNQUEUE_ASK_SECONDS = 60.0
 
 
 @dataclass
@@ -286,11 +294,12 @@ def _named(rows):
     return [_run(row, by_folder, names) for row in rows]
 
 
-def going(limits=None):
-    """Every Run running, paused or about to run on this Mac, or None when Archon cannot say."""
+def going(limits=None, timeout=None):
+    """Every Run running, paused or about to run on this Mac, or None when Archon cannot say
+    (within `timeout` seconds for one listing, when a caller names one)."""
     found = []
     for status in GOING:
-        rows = _rows("--verbose", "--status", status, "--limit", str(GOING_LIMIT), limits=limits)
+        rows = _rows("--verbose", "--status", status, "--limit", str(GOING_LIMIT), limits=limits, timeout=timeout)
         if rows is None:
             return None
         found += [row for row in rows if row.get("status") == status]
@@ -468,3 +477,31 @@ def runs(argv):
         print(f"nothing that waits may start now: {why}")
     if not found and not queued:
         print("nothing is building and nothing waits")
+
+
+def unqueue(argv):
+    """`factory unqueue <bead id>`: see the top of this module."""
+    if len(argv) != 1:
+        sys.exit("usage: factory unqueue <bead id>")
+    bead = argv[0]
+    # A look holds this lock until Archon has answered its start, so none is taken out from under it.
+    with start_requests.locked():
+        taken = [each for each in start_requests.waiting() if each["bead"] == bead]
+        for each in taken:
+            start_requests.remove(each)
+            # A start that Archon hung on leaves its log beside a request that still waits.
+            with suppress(FileNotFoundError):
+                os.unlink(start_requests.path_of(each, "log"))
+    if taken:
+        print("took out of the queue: " + "; ".join(each["description"] for each in taken))
+        return
+    nothing_waits = f"factory: no start for Bead {bead} is waiting in the queue"
+    # Asked once the lock is free, so that a slow Archon holds up no look.
+    found = going(timeout=UNQUEUE_ASK_SECONDS)
+    if found is None:
+        sys.exit(f"{nothing_waits}, and Archon could not be read, so whether a Run for the Bead has started is not known")
+    started = [
+        f"; it has started as Run {run.id} and is {run.status}; stop it with: archon workflow cancel {run.id}"
+        for run in found if run.bead == bead
+    ]
+    sys.exit(nothing_waits + "".join(started))

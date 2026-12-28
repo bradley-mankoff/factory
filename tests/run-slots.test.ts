@@ -122,6 +122,81 @@ void test("with no free place a start says that it waits and why it stands where
 	assert.deepEqual(processes.filter((line) => line.includes(dirname(mac.home))), [], "no process stands for the start");
 });
 
+void test("factory unqueue takes a waiting start out of the queue, says which one it took, and a later look never starts it", () => {
+	const { mac, appa } = fullMac();
+	build(mac, appa, "appa-epic1.1");
+	build(mac, appa, "appa-epic1.2");
+
+	const taken = mac.run("factory", ["unqueue", "appa-epic1.1"]);
+	assert.equal(taken.status, 0, taken.stderr);
+	assert.match(taken.stdout, /took out of the queue: factory-build Run for Bead appa-epic1\.1/);
+	assert.deepEqual(waitingBeads(mac), ["appa-epic1.2"], "the other waiting start stays");
+
+	mac.runs([]);
+	look(mac);
+	assert.deepEqual(started(mac), ["appa-epic1.2"], "the start taken out never starts, and the one that stayed does");
+	assert.deepEqual(waiting(mac), []);
+});
+
+void test("factory unqueue for a Bead with nothing waiting ends nonzero and says so", () => {
+	const mac = withPlaces(1);
+	mac.project("appa");
+	mac.runs([]);
+
+	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
+	assert.notEqual(result.status, 0, "nothing was taken out");
+	assert.match(result.stderr, /no start for Bead appa-1\.1 is waiting in the queue/);
+	assert.doesNotMatch(result.stderr, /archon workflow cancel/, "no Run is going, so none is named");
+});
+
+void test("factory unqueue for a Bead whose Run is going ends nonzero and names the command that stops that Run", () => {
+	const mac = withPlaces(1);
+	mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	const going = "22222222-2222-2222-2222-222222222222";
+	mac.runs([{ id: going, status: "running", workflow_name: "factory-build", user_message: "pm-appa · appa-1.1" }]);
+
+	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
+	assert.notEqual(result.status, 0, "a going Run is never stopped by unqueue");
+	assert.match(result.stderr, /no start for Bead appa-1\.1 is waiting in the queue/);
+	assert.match(result.stderr, new RegExp(`has started as Run ${going}`));
+	assert.match(result.stderr, new RegExp(`archon workflow cancel ${going}`));
+});
+
+void test("factory unqueue when Archon cannot be read says whether a Run for the Bead has started is not known", () => {
+	const mac = withPlaces(1);
+	mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	mac.runs([{ id: "22222222-2222-2222-2222-222222222222", status: "running", workflow_name: "factory-build", user_message: "pm-appa · appa-1.1" }]);
+	mac.stand("archon-broken", "");
+
+	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
+	assert.notEqual(result.status, 0, "nothing was taken out");
+	assert.match(result.stderr, /no start for Bead appa-1\.1 is waiting in the queue/);
+	assert.match(result.stderr, /Archon could not be read, so whether a Run for the Bead has started is not known/);
+	assert.doesNotMatch(result.stderr, /archon workflow cancel/, "a Run that cannot be read cannot be named");
+});
+
+void test("factory unqueue while a look is starting that request takes nothing out and says that the start has begun", async () => {
+	const { mac, appa } = fullMac();
+	build(mac, appa, "appa-epic1.1");
+	mac.runs([]);
+	mac.stand("archon-slow", "2");
+	const looking = spawn(join(root, "bin", "run-slots"), ["--", archonOf(mac), "factory", "look"], { cwd: mac.home, env: { ...mac.env, FACTORY_RUN_SPACING_SECONDS: "0" }, stdio: "ignore" });
+	const ended = new Promise((resolve) => {looking.on("close", resolve);});
+
+	while (started(mac).length === 0 && looking.exitCode === null) {
+		await new Promise((resolve) => {setTimeout(resolve, 20);});
+	}
+
+	// Archon is still slow to answer the look, which holds the lock: without it, the request would be there to take out.
+	assert.deepEqual(waitingBeads(mac), ["appa-epic1.1"]);
+	const result = mac.run("factory", ["unqueue", "appa-epic1.1"]);
+	await ended;
+	assert.notEqual(result.status, 0, result.stdout);
+	assert.match(result.stderr, /has started as Run 00000000-1111-1111-1111-111111111111 .*archon workflow cancel 00000000-1111-1111-1111-111111111111/);
+	assert.deepEqual(started(mac), ["appa-epic1.1"]);
+	assert.deepEqual(waiting(mac), []);
+});
+
 void test("a start with a free place answers with its Run's id and leaves nothing on the list", () => {
 	const { mac, appa } = fullMac();
 	mac.runs([]);
