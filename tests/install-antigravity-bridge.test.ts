@@ -117,10 +117,10 @@ const removeMac = (mac: Mac): void => {
 };
 
 /** The step of install.sh that brings the Gemini bridge and writes its settings. */
-const bridgeStep = 'install_antigravity_bridge "$pm_dir"';
+const bridgeStep = 'install_antigravity_bridge "$pm_dir" "$(addons_py source pi-antigravity-bridge)"';
 
 void test("install pins the Gemini bridge at exactly 1.23.12", () => {
-	assert.equal(pinnedValue("antigravity_bridge"), bridgeSource);
+	assert.equal(pinnedValue("GEMINI_BRIDGE"), bridgeSource);
 });
 
 void test("on a Mac with agy, install takes the Gemini bridge into the Managers' pi folder and no other", () => {

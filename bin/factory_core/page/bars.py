@@ -1,5 +1,6 @@
 """The pages drawn from the menu bar apps' own snapshots, usage and memory. Each app is the one writer of
-its numbers, and a Mac without the app has no such page.
+its numbers, and a Mac without the app has no such page. PARTS switches each page on or off, apart from
+the app itself: a page draws from the app's snapshot program while the app is closed.
 """
 import json
 import os
@@ -7,12 +8,17 @@ import subprocess
 import threading
 import time
 
+from factory_core import settings as settings_module
+
 
 # The pages the sidebar can open beside Main: the app each is drawn from, the path it answers under,
-# and its name. The Runs page's facts are the Factory's own (runs_facts.py), drawn by the same script.
+# and its name; then the app's login job and the names PARTS takes for the app and for its page. The Runs
+# page's facts are the Factory's own (runs_facts.py), drawn by the same script, and nothing switches it off.
 BAR_PAGES = (
-    {"source": "memory-bar", "path": "memory", "title": "Memory"},
-    {"source": "usage-bar", "path": "usage", "title": "Usage"},
+    {"source": "memory-bar", "path": "memory", "title": "Memory",
+     "job": "com.bradley-mankoff.memory-bar", "app_part": "memory-app", "page_part": "memory-page"},
+    {"source": "usage-bar", "path": "usage", "title": "Usage",
+     "job": "com.bradley-mankoff.usagebar", "app_part": "usage-app", "page_part": "usage-page"},
     {"source": "factory", "path": "runs", "title": "Runs"},
 )
 
@@ -56,6 +62,17 @@ def bar_page_has_settings(page):
     return os.path.isfile(bar_config_program(page["source"]))
 
 
+def app_pages():
+    """The pages drawn from an app, each with its app's login job and its switches."""
+    return [page for page in BAR_PAGES if "job" in page]
+
+
+def pages_on():
+    """The pages this server answers for: those PARTS switches on, and the Runs page."""
+    parts = settings_module.words_in(settings_module.get_value("PARTS"))
+    return [page for page in BAR_PAGES if "job" not in page or page["page_part"] in parts]
+
+
 def bar_page_available(page):
     """Whether this Mac can serve one bar page: its snapshot file is there, or its snapshot program is."""
     if page["source"] == "factory":
@@ -70,11 +87,11 @@ def sidebar_pages(prefix, current):
     Main's address is the page's own path; a bar page under it is named from
     the same root, so the links work on the Mac and through the Tailscale
     /hub/ mount alike. `current` names the page open ("main", or a bar
-    page's path segment), and a bar page with neither file nor program on
-    this Mac is left out.
+    page's path segment), and a bar page that is switched off, or has neither
+    file nor program on this Mac, is left out.
     """
     pages = [{"title": "Main", "href": prefix or "./", "current": current == "main"}]
-    for page in BAR_PAGES:
+    for page in pages_on():
         if bar_page_available(page):
             pages.append({"title": page["title"], "href": f"{prefix}{page['path']}/", "current": current == page["path"]})
     return pages
