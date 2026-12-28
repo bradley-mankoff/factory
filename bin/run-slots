@@ -44,7 +44,8 @@ all that wait from Beads, one listing for each project, and starts the first; a 
 alone needs no order. Without room it reads only for a request whose levels were last asked for over
 five minutes ago, or never, so the screens stay true. A level Beads does not answer for keeps its last
 answer, or counts as P2 when it never had one. A folder that holds no Beads is no project: its starts
-are settled at P2 and bd is not asked. The Bead of a resume is read from its Run's message in Archon.
+are settled at P2 and bd is not asked. A resume's Bead, message
+and Workflow are read from its Run in Archon.
 A start that names no Bead, such as research, takes the level of the Epic the asking session names
 (FACTORY_EO_EPIC or FACTORY_EM_EPIC), or P2 with none. A start that names one never does, even while
 its Bead cannot be read.
@@ -196,9 +197,8 @@ def answered_levels(archon, request, beads):
     """The fields of a request that Archon and a project's Beads answer for now."""
     answers, bead = {}, request["bead"]
     if request["resumes"] and not bead:
-        named = runs.bead_of(archon, request["resumes"], ASK_SECONDS)
-        if named is not None:
-            bead = answers["bead"] = named
+        answers.update(runs.asked_of(archon, request["resumes"], ASK_SECONDS) or {})
+        bead = answers.get("bead", "")
     if beads is None:
         return answers
 

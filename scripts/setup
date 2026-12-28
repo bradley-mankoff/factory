@@ -22,7 +22,7 @@
 #   scripts/setup projects --yes [--path <folder> | --choose]
 #                                 pick the folder new projects go in, ~/Projects by default
 #   scripts/setup addons --yes [--on <name>]... [--off <name>]...
-#                                 tick the Factory's add-ons and the vetted extensions
+#                                 tick what install does beside packages, and the vetted packages
 #   scripts/setup phone --yes [--heeler|--none]
 #                                 leave the phone off, or print the Heeler guide
 #
@@ -122,7 +122,8 @@ ship_profile() {
 # One KEY=value line of the Mac's Profile, replaced where it is or appended: a Profile is a
 # plain shell file of KEY=value lines, and install reads the commit identity from it. A value
 # with anything but the characters an address or a plain name needs is single-quoted, so the
-# Profile reads back as the same words.
+# Profile reads back as the same words. A quoted value that runs over lines is replaced
+# whole, because a line of it left behind would break the file.
 profile_set() {
 	key=$1
 	value=$2
@@ -130,7 +131,14 @@ profile_set() {
 	*[!A-Za-z0-9._%+@-]*) value="'$(printf '%s' "$value" | sed "s/'/'\\\\''/g")'" ;;
 	esac
 	awk -v key="$key" -v value="$value" '
-		index($0, key "=") == 1 { print key "=" value; found = 1; next }
+		open != "" { if (index($0, open)) open = ""; next }
+		index($0, key "=") == 1 {
+			print key "=" value
+			found = 1
+			quote = substr($0, length(key) + 2, 1)
+			if (quote ~ /["\047]/ && !index(substr($0, length(key) + 3), quote)) open = quote
+			next
+		}
 		{ print }
 		END { if (!found) print key "=" value }
 	' "$profile" > "$profile.new"
@@ -602,7 +610,7 @@ PY
 	# reach, leaves the saved roles standing, so it is reported in one line and the
 	# step still ends as what it was: the roles are saved. The line promises the next
 	# hourly refresh only where install wrote that job, which is where the Profile
-	# names the login-jobs add-on; a Mac without it refreshes when the person next
+	# names the login-jobs part; a Mac without it refreshes when the person next
 	# runs bin/refresh-models or factory update --extensions.
 	if [ -x "$factory_root/bin/refresh-models" ] && "$factory_root/bin/refresh-models"; then
 		:
@@ -651,50 +659,76 @@ projects_step() {
 # Why one add-on is worth ticking, in one line (fac-amz.3).
 addon_reason() {
 	case "$1" in
-	archon-bar) echo "a menu bar item that lists the Runs in flight" ;;
 	archon-web) echo "starts Archon's web page at login, so a Run's page opens from its Bead" ;;
 	commands) echo "links the Factory's commands into ~/.local/bin, so a terminal finds them" ;;
 	hub) echo "starts the hub page at login, so what is in motion is always there" ;;
 	login-jobs) echo "starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes" ;;
 	pi-herdr-ding) echo "a sound when a pane waits for you" ;;
 	pi-soft-delete) echo "keeps what a destructive command would destroy, then lets it run" ;;
-	herdr-click-open) echo "control-click a link in a pane to open it beside the conversation" ;;
 	esac
+}
+
+# The one add-on list's own program, which names what this step offers and reads and
+# writes this Mac's ADDONS.
+addons_py() {
+	PYTHONPATH="$src/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m factory_core.addons "$@"
 }
 
 # Ticks or unticks one add-on on the list that offers it, with the list function the caller
 # names (list_add or list_remove); a name neither list offers is refused.
 set_addon() {
-	if list_has "$factory_addons" "$1"; then
-		factory_list=$($2 "$factory_list" "$1")
-	elif list_has "$vetted_extensions" "$1"; then
+	if list_has "$factory_parts" "$1"; then
+		parts_list=$($2 "$parts_list" "$1")
+	elif list_has "$vetted_packages" "$1"; then
 		vetted_list=$($2 "$vetted_list" "$1")
+		vetted_changes=$(list_add "$vetted_changes" "$1")
 	else
 		echo "error: $1 is not an add-on this step offers" >&2
 		exit 2
 	fi
 }
 
-# The two checkbox lists of the guided run (fac-amz.3): the Factory's own add-ons, all
-# ticked, then the vetted extensions and plugins that are not the Factory's, all unticked.
-# --on and --off change one line each; --yes writes the two lists into the Profile.
+# The two checkbox lists of the guided run (fac-amz.3): the Factory's own add-ons, which
+# are the names PARTS takes except the switches of the usage and memory apps, ticked as this
+# Mac's PARTS has them, or all ticked while it is empty, so a newcomer starts with what the
+# Factory needs; then the vetted packages, only proven to work with it, unticked until this
+# Mac's ADDONS names them. --on and --off change one line each; --yes writes the first list
+# into PARTS, with any name there that this step does not offer, and only the changes to the
+# second into ADDONS, which also holds lines the person wrote and this step must not undo. A
+# PARTS left with no name is saved as `none`, because the shipped Profile's empty PARTS means
+# nobody has chosen.
 addons_step() {
-	factory_list=$factory_addons
-	vetted_list=
+	factory_parts=$(addons_py parts)
+	vetted_packages=$(addons_py vetted)
+	parts_list=
+	for name in $(profile_value PARTS | tr '\r' ' '); do
+		parts_list=$(list_add "$parts_list" "$name")
+	done
+	parts_saved=$parts_list
+	case "$parts_list" in
+	"") parts_list=$factory_parts ;;
+	[Nn][Oo][Nn][Ee]) parts_list= ;;
+	esac
+	# The program prints its refusal of a bad ADDONS line where its answer would stand.
+	vetted_list=$(addons_py vetted --named) || {
+		echo "$vetted_list" >&2
+		exit 1
+	}
+	vetted_changes=
 	for name in $on_list; do
 		set_addon "$name" list_add
 	done
 	for name in $off_list; do
 		set_addon "$name" list_remove
 	done
-	echo "Factory add-ons (all ticked by default):"
-	for name in $factory_addons; do
+	echo "Factory add-ons (all ticked until this Mac has chosen):"
+	for name in $factory_parts; do
 		mark=' '
-		list_has "$factory_list" "$name" && mark=x
+		list_has "$parts_list" "$name" && mark=x
 		printf '  [%s] %s — %s\n' "$mark" "$name" "$(addon_reason "$name")"
 	done
-	echo "Vetted extensions and plugins (all unticked by default):"
-	for name in $vetted_extensions; do
+	echo "Vetted packages (all unticked by default):"
+	for name in $vetted_packages; do
 		mark=' '
 		list_has "$vetted_list" "$name" && mark=x
 		printf '  [%s] %s — %s\n' "$mark" "$name" "$(addon_reason "$name")"
@@ -703,8 +737,14 @@ addons_step() {
 		refuse_without_yes addons
 	fi
 	ship_profile
-	profile_set FACTORY_ADDONS "$factory_list"
-	profile_set VETTED_EXTENSIONS "$vetted_list"
+	set --
+	for name in $vetted_changes; do
+		if list_has "$vetted_list" "$name"; then set -- "$@" --on "$name"; else set -- "$@" --off "$name"; fi
+	done
+	[ $# -eq 0 ] || addons_py choose "$@"
+	parts_list=${parts_list:-none}
+	# An unchanged PARTS stays as the person wrote it, over several lines too.
+	[ "$parts_list" = "$parts_saved" ] || profile_set PARTS "$parts_list"
 	echo "Saved the add-on choices in $profile."
 }
 
@@ -748,15 +788,6 @@ phone_step() {
 	heeler) heeler_guide ;;
 	esac
 }
-
-# The Factory's own add-ons and the vetted extensions beside them (fac-amz.3). The first
-# list is ticked and the second is not, so a newcomer starts with what the Factory needs and
-# nothing that is only proven to work with it. `commands`, `login-jobs`, `archon-web` and
-# `hub` are the add-ons install.sh acts on: the command links, the login jobs (fac-amz.5),
-# Archon's web page at login (fac-mre8.16) and the hub page at login (fac-ook.2);
-# archon-bar is recorded for its own installer.
-factory_addons="archon-bar archon-web commands hub login-jobs"
-vetted_extensions="pi-herdr-ding pi-soft-delete herdr-click-open"
 
 # A flag that takes a value must be followed by one, or the usage is refused.
 need_value() {

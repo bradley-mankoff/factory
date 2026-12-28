@@ -19,12 +19,14 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Idea**: a few plain sentences about what a project should do.
 - **Spec**: the written version of an Idea, in the project's own words. It is the description of an Epic, not a file.
 - **Epic**: a Bead that holds one Spec and the Beads made from it. It has a branch of its own and a short name of two to four words, which its tab shows.
+- **Convention page**: one short, locked page of rules on how one kind of thing is done, shared by all projects or kept by one. An Epic names the pages its work must follow, and every agent that builds or reviews that work is shown them.
+- **Shared design**: the part of a Spec that names the one way to do each thing that two of its Beads could do differently, or that a builder could do in a second way beside the project's own. It also says where the Epic departs from a convention page. Every agent that builds or reviews the Epic's work is shown it after the pages.
 - **Map**: an Epic for an Idea too big for one Spec. Each of its Beads settles one question, and each Spec it settles becomes an Epic.
 - **Bead**: one piece of work in Beads (`bd`): a thin slice that can be shown working by itself and fits in one fresh session. It names the Beads it waits for.
 - **Root Bead**: the Epic labelled `project-root` that stands for a whole project. It carries the project's priority, due date and state, and its description says what the project owns.
 - **Decided without asking**: the title of a comment on an Epic that lists what its Owner settled alone, so that the Human can object.
 - **Decision**: a question only the Human can answer.
-- **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. It is open until he answers, and done when the Manager that owns it has acted on the answer.
+- **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. A Bead holds one open Ask at a time. An Ask is open until he answers, and done when the Manager that owns it has acted on the answer.
 - **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written.
 
 ## Building
@@ -35,7 +37,8 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Round**: one pass of the work, the checks and the spec review inside a build Run. When the review refuses, the work agent reworks its findings in the next one, and a Run has three at most.
 - **Flow**: the checks an agent's work must pass before that agent may finish its node.
 - **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a wrong sentence, or a note. The first three withhold approval.
-- **Full check**: everything a project checks before work lands, the command `FACTORY_CHECK` in its `.archon/.env`. A **scoped check** is a narrower one given to a Run, for the work and the reviews only.
+- **Full check**: everything a project checks, the command `FACTORY_CHECK` in its `.archon/.env`. It judges an Epic before it lands.
+- **Bead check**: the narrower command a project may name for a Bead that lands on its Epic's branch, `FACTORY_BEAD_CHECK` in the same file. Without one the full check judges the Bead too. A **scoped check** is a command given to one Run; in a build it judges the work and the reviews only.
 - **Human gate**: the point where a Run waits for the Human to judge a demo.
 - **Landing**: putting finished commits on the branch they belong to, by pull request or as one squashed commit, as this Mac or the project says. The **landing branch** is the one a project's Epics start from and land on: develop, unless the project names another.
 - **Worktree verdict**: what a Run's worktree has become. KEEP is in use, REVIEW holds something found nowhere else, LANE is a place Runs land, DEAD can go.

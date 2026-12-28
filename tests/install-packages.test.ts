@@ -6,8 +6,8 @@
  * copied with the rest of project-manager/, and the recorder among them is copied into the
  * Run pi folder too, because every Run node loads it (fac-8xl, fac-0r6.5). The Human's
  * pi-herdr-ding and pi-soft-delete are his own packages, which install leaves where they
- * are; a Profile's PM_PACKAGES or RUN_PACKAGES adds a package to its own folder alone
- * (fac-iaw.3). The seam is installation: scripts/install.sh runs with a temporary HOME and
+ * are; the Profile's one ADDONS setting adds a package to each folder it names for it
+ * alone (fac-iaw.3). The seam is installation: scripts/install.sh runs with a temporary HOME and
  * stand-ins at the system's edges, `pi` among them, and the test reads back the calls pi
  * recorded and the files install leaves on that Mac. Nothing here looks inside install.sh.
  */
@@ -72,15 +72,14 @@ const settings = (folder: string): { packages: Array<string>; cacheWarming?: str
 const geminiBridge = "npm:@estebanforge/pi-antigravity-bridge@1.23.12";
 
 /** The Needed group a Manager loads, in the order pi records it (fac-qpv.8.1), on a Mac
- * without agy: the bridge a Chain's claude-bridge entries reach Claude through, then the
- * Chains, the Flows checks, the bash timeout, the Beads context, the Bead links and the web
- * search the agents research with, pinned to one version so pi update --extensions cannot
- * move it (fac-691, fac-as77.98). The Gemini bridge joins them only where agy is. */
+ * without agy. The web search is pinned to one version so pi update --extensions cannot
+ * move it (fac-691). The Gemini bridge joins them only where agy is (fac-as77.98). */
 const neededManagerPackages = [
 	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
+	"git:github.com/bradley-mankoff/pi-tool-result-cap",
 	"git:github.com/bradley-mankoff/pi-beads",
 	"git:github.com/bradley-mankoff/pi-links",
 	"npm:pi-web-access@0.48.0",
@@ -118,6 +117,7 @@ const neededRunPackages = [
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
+	"git:github.com/bradley-mankoff/pi-tool-result-cap",
 	"npm:pi-web-access@0.48.0",
 ];
 
@@ -164,27 +164,30 @@ const managerExtras = ["git:github.com/bradley-mankoff/pi-herdr-ding", "git:gith
 
 /** The Profile of a Mac that names packages of its own for its Runs and its Managers, and extension files for its Managers. */
 const extrasProfile = (packages: Array<string>, extensions: Array<string>): string =>
-	`${squashProfile}RUN_PACKAGES="${runExtras.join(" ")}"\nPM_PACKAGES="${packages.join(" ")}"\nPM_EXTENSIONS="${extensions.map((name) => `$HOME/work/extensions/${name}`).join(" ")}"\n`;
+	`${squashProfile}ADDONS='${[
+		...runExtras.map((source) => `${source} runs`),
+		...packages.map((source) => `${source} managers`),
+		...extensions.map((name) => `$HOME/work/extensions/${name} managers`),
+	].join("\n")}'\n`;
 
-/** That Mac after its first install, which has every extension file named but gone.ts. `extrasDropped` installs on it
- * again, so all that a second install changes is read here before: what the install said and did, and what stood in the
+/** That Mac after its first install, which has every extension file named. `extrasDropped` installs on it
+ * again, so all that a second install changes is read here before: what the install did, and what stood in the
  * Managers' folder. */
 const extrasInstall = once(() => {
-	const mac = makeMac({ profile: extrasProfile(managerExtras, ["chatgpt-seats.ts", "old-seats.ts", "left-seats.ts", "gone.ts"]) });
+	const mac = makeMac({ profile: extrasProfile(managerExtras, ["chatgpt-seats.ts", "old-seats.ts", "left-seats.ts"]) });
 
 	for (const name of ["chatgpt-seats.ts", "old-seats.ts", "left-seats.ts"]) {extensionFile(mac, name);}
 
 	const result = mac.install();
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
-	return { mac, said: result.stderr, log: logOf(mac.logs.pi), linked: readdirSync(managerExtensions(mac.home)), managerPackages: settings(managerPiFolder(mac.home)).packages };
+	return { mac, log: logOf(mac.logs.pi), linked: readdirSync(managerExtensions(mac.home)), managerPackages: settings(managerPiFolder(mac.home)).packages };
 });
 
-/** The same Mac after a second install, before which its Profile dropped a package and an extension, and the file of another left the Mac. */
+/** The same Mac after a second install, before which its Profile dropped a package and an extension. */
 const extrasDropped = once(() => {
 	const { mac } = extrasInstall();
 	writeFileSync(mac.profile, extrasProfile(managerExtras.slice(1), ["chatgpt-seats.ts", "left-seats.ts"]));
-	rmSync(join(mac.home, "work", "extensions", "left-seats.ts"));
 	const result = mac.install();
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
@@ -219,17 +222,45 @@ void test("a Mac whose Profile names no extra packages installs each Factory pac
 		// The Manager's folder gets the Needed group, on the bridge the Chains reach Claude
 		// through.
 		assert.deepEqual(commandsFor(log, managerPiFolder(mac.home)), installCommands(neededManagerPackages));
-		// The Run folder gets the Chains, Flows checks, bash timeout and web search its nodes
-		// need, and no Gemini bridge: inside a Run every agy command would run twice
-		// (fac-as77.98, fac-as77.99.1).
+		// The Run folder gets what its nodes need, and no Gemini bridge: inside a Run every
+		// agy command would run twice (fac-as77.98, fac-as77.99.1).
 		assert.deepEqual(commandsFor(log, runPiFolder(mac.home)), [
 			"install git:github.com/bradley-mankoff/pi-chains",
 			"install git:github.com/bradley-mankoff/pi-flows",
 			"install git:github.com/bradley-mankoff/pi-bash-timeout",
+			"install git:github.com/bradley-mankoff/pi-tool-result-cap",
 			"install npm:pi-web-access@0.48.0",
 		]);
 		// The person's own pi folder is not the Factory's to write.
 		assert.deepEqual(commandsFor(log, join(mac.home, ".pi", "agent")), []);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("the Managers and the Runs load the tool-result cap as a package, and an update takes away the links to the Factory's old copy", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const folders = [managerPiFolder(mac.home), runPiFolder(mac.home)];
+		const oldCopy = join(mac.home, ".local", "share", "factory", "project-manager", "tool-result-cap.ts");
+		mkdirSync(dirname(oldCopy), { recursive: true });
+		writeFileSync(oldCopy, "// the copy an earlier install left\n");
+
+		for (const folder of folders) {
+			mkdirSync(join(folder, "extensions"), { recursive: true });
+			symlinkSync(oldCopy, join(folder, "extensions", "tool-result-cap.ts"));
+		}
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		for (const folder of folders) {
+			assert.ok(settings(folder).packages.includes("git:github.com/bradley-mankoff/pi-tool-result-cap"), `${folder} loads the package`);
+			assert.equal(readdirSync(join(folder, "extensions")).includes("tool-result-cap.ts"), false, `${folder} links no Factory copy`);
+		}
+
+		assert.equal(existsSync(oldCopy), false, "the installed Factory holds no copy");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -296,7 +327,7 @@ void test("a personal extension in the person's pi folder is not in the folder a
 
 	assert.deepEqual(
 		readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
-		["ask-reminder.ts", "blocked-mark.ts", "factory-manager.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "out-of-work.ts", "record.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent", "tool-less-ember.ts", "tool-result-cap.ts"],
+		["ask-reminder.ts", "blocked-mark.ts", "factory-manager.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "out-of-work.ts", "record.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent", "tool-less-ember.ts"],
 		"only the extensions install puts there load for a Manager",
 	);
 });
@@ -305,7 +336,7 @@ void test("the Manager folder holds the extensions that make a Manager a Manager
 	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		for (const name of ["status-check", "blocked-mark", "notices", "factory-manager", "record", "scout-lookups", "out-of-work", "model-roles", "ask-reminder", "tool-result-cap", "tool-less-ember"]) {
+		for (const name of ["status-check", "blocked-mark", "notices", "factory-manager", "record", "scout-lookups", "out-of-work", "model-roles", "ask-reminder", "tool-less-ember"]) {
 			const link = join(managerPiFolder(mac.home), "extensions", `${name}.ts`);
 			assert.equal(
 				readlinkSync(link),
@@ -354,7 +385,7 @@ void test("the Manager folder holds herdr's pi integration, so its pane state an
 void test("the shipped example installs no extra package into the Run pi folder", () => {
 	// The example is neutral: a stranger's install adds nothing outside the Factory's folders
 	// until the Profile names it (fac-amz.5, fac-0r6.2). A Mac that wants soft delete names it
-	// in RUN_PACKAGES, as the test below does.
+	// in ADDONS for the Runs, as the test below does.
 	const mac = installedMac();
 
 	try {
@@ -364,6 +395,7 @@ void test("the shipped example installs no extra package into the Run pi folder"
 				"install git:github.com/bradley-mankoff/pi-chains",
 				"install git:github.com/bradley-mankoff/pi-flows",
 				"install git:github.com/bradley-mankoff/pi-bash-timeout",
+				"install git:github.com/bradley-mankoff/pi-tool-result-cap",
 				"install npm:pi-web-access@0.48.0",
 			],
 			"the Run pi folder gets the Factory's own packages and no extra one",
@@ -373,7 +405,7 @@ void test("the shipped example installs no extra package into the Run pi folder"
 	}
 });
 
-void test("a Profile's RUN_PACKAGES installs each named package into the Run pi folder and no other", () => {
+void test("ADDONS naming a package for the Runs installs it into the Run pi folder and no other", () => {
 	const { mac, log } = extrasInstall();
 
 	assert.deepEqual(
@@ -382,6 +414,7 @@ void test("a Profile's RUN_PACKAGES installs each named package into the Run pi 
 			"install git:github.com/bradley-mankoff/pi-chains",
 			"install git:github.com/bradley-mankoff/pi-flows",
 			"install git:github.com/bradley-mankoff/pi-bash-timeout",
+			"install git:github.com/bradley-mankoff/pi-tool-result-cap",
 			"install npm:pi-web-access@0.48.0",
 			...installCommands(runExtras),
 		],
@@ -394,7 +427,7 @@ void test("a Profile's RUN_PACKAGES installs each named package into the Run pi 
 	);
 });
 
-void test("a Profile's PM_PACKAGES installs each named package into the Manager pi folder and no other", () => {
+void test("ADDONS naming a package for the Managers installs it into the Manager pi folder and no other", () => {
 	const { mac, log } = extrasInstall();
 
 	assert.deepEqual(
@@ -409,18 +442,18 @@ void test("a Profile's PM_PACKAGES installs each named package into the Manager 
 	);
 });
 
-void test("a Manager's merged settings keep the packages the Profile's PM_PACKAGES names", () => {
+void test("a Manager's merged settings keep the packages ADDONS names for the Managers", () => {
 	assert.deepEqual(extrasInstall().managerPackages, [...neededManagerPackages, ...managerExtras]);
 });
 
-void test("dropping a source from PM_PACKAGES stops a Manager loading it at the next install", () => {
+void test("dropping a line from ADDONS stops a Manager loading its package at the next install", () => {
 	assert.deepEqual(settings(managerPiFolder(extrasDropped().home)).packages, [...neededManagerPackages, managerExtras[1]]);
 });
 
 void test("the shipped example installs no extra package into the Manager pi folder", () => {
 	// The example is neutral: a stranger's Managers run on the core alone, and a Mac that
-	// wants its own packages names them in PM_PACKAGES (fac-amz.5, fac-0r6.2), as the test
-	// above does.
+	// wants its own packages names them in ADDONS for the Managers (fac-amz.5, fac-0r6.2),
+	// as the test above does.
 	const mac = installedMac();
 
 	try {
@@ -434,7 +467,7 @@ void test("the shipped example installs no extra package into the Manager pi fol
 	}
 });
 
-void test("a Profile's PM_EXTENSIONS links each named extension into the Manager pi folder and no other", () => {
+void test("ADDONS naming an extension file for the Managers links it into the Manager pi folder and no other", () => {
 	const { mac, linked } = extrasInstall();
 
 	for (const name of ["chatgpt-seats.ts", "old-seats.ts", "left-seats.ts"]) {
@@ -445,41 +478,67 @@ void test("a Profile's PM_EXTENSIONS links each named extension into the Manager
 	assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), join(mac.home, "work", "extensions", "chatgpt-seats.ts"));
 });
 
-void test("dropping a path from PM_EXTENSIONS removes that link and no other", () => {
+void test("dropping an extension line from ADDONS removes that link and no other", () => {
 	const mac = extrasDropped();
 
 	assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
 	assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), join(mac.home, "work", "extensions", "chatgpt-seats.ts"), "the kept extension stays linked");
 
-	for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "factory-manager.ts", "record.ts", "scout-lookups.ts", "out-of-work.ts", "model-roles.ts", "ask-reminder.ts", "tool-result-cap.ts", "tool-less-ember.ts", "subagent"]) {
+	for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "factory-manager.ts", "record.ts", "scout-lookups.ts", "out-of-work.ts", "model-roles.ts", "ask-reminder.ts", "tool-less-ember.ts", "subagent"]) {
 		assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
 	}
 });
 
-void test("PM_EXTENSIONS naming a file this Mac does not have links nothing and says so", () => {
-	// Install reports the path and makes no link, rather than leaving one that dangles.
-	const { linked, said } = extrasInstall();
+void test("ADDONS naming an extension file this Mac does not have stops install and links nothing", () => {
+	// A line install cannot honour stops it before either folder changes, naming the line:
+	// the remedy is to fix the line, not a dangling link a Manager would try to load
+	// (fac-as77.30.1). A path an old line named is carried over differently: it loaded
+	// nothing before, so the carry-over leaves it out and says so.
+	const mac = makeMac({ profile: squashProfile, profileExtra: "ADDONS='$HOME/work/extensions/gone.ts managers'\n" });
 
-	assert.equal(linked.includes("gone.ts"), false, "no link is made, dangling or otherwise");
-	assert.match(said, /PM_EXTENSIONS names .*gone\.ts, which this Mac does not have/, "install names the path it did not link");
+	try {
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install stops");
+		assert.match(result.stderr + result.stdout, /gone\.ts managers/, "install names the line it refused");
+
+		assert.equal(hasExtension(mac.home, "gone.ts"), false, "no link is made, dangling or otherwise");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
 });
 
-void test("a link to a named extension that has since left the Mac is removed at the next install", () => {
-	// A Manager must not start with a link to a file that is gone: install says the Profile
-	// names a path it cannot link, and drops the link the earlier install made to it.
-	assert.ok(extrasInstall().linked.includes("left-seats.ts"), "the file is linked first");
-	assert.equal(hasExtension(extrasDropped().home, "left-seats.ts"), false, "the link to the missing file is gone");
+void test("an ADDONS extension file that has since left the Mac stops the next install, naming its line", () => {
+	// The file the line named is gone, so the line is a source that is not a path on this
+	// Mac: install stops before either folder changes, and the link stays until the line
+	// is fixed or taken out (fac-as77.30.1).
+	const mac = makeMac({ profile: squashProfile, profileExtra: "ADDONS='$HOME/work/extensions/chatgpt-seats.ts managers'\n" });
+
+	try {
+		const extension = extensionFile(mac, "chatgpt-seats.ts");
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), extension, "the file is linked first");
+
+		rmSync(extension);
+		const second = mac.install();
+		assert.notEqual(second.status, 0, "install stops");
+		assert.match(second.stderr + second.stdout, /chatgpt-seats\.ts managers/, "and names the line whose file is gone");
+
+		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), extension, "the folder is as it was until the line is fixed");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
 });
 
-void test("a Run's merged settings keep the packages the Profile's RUN_PACKAGES names", () => {
+void test("a Run's merged settings keep the packages ADDONS names for the Runs", () => {
 	// install merges the Factory's settings.json over the file pi wrote, and that file is the
-	// last word on which packages a Run loads. The Profile's extras therefore go in after the
-	// merge, or pi's record of them would be overwritten and the package fetched but never
-	// loaded (fac-iaw.3).
+	// last word on which packages a Run loads. The list therefore writes the folder's
+	// packages whole after the installs above, or pi's record of them would be overwritten
+	// and the package fetched but never loaded (fac-iaw.3).
 	assert.deepEqual(settings(runPiFolder(extrasInstall().mac.home)).packages, [...neededRunPackages, ...runExtras]);
 });
 
-void test("with RUN_PACKAGES unset, a Run loads only the Factory's own packages", () => {
+void test("with ADDONS naming nothing for the Runs, a Run loads only the Factory's own packages", () => {
 	const mac = installedMac({ profile: squashProfile });
 
 	try {
@@ -616,7 +675,7 @@ void test("an agent in a Run loads the extensions the Factory wrote for Runs, an
 	const { mac } = secondInstall();
 	const extensions = join(runPiFolder(mac.home), "extensions");
 
-	assert.deepEqual(readdirSync(extensions).sort(), ["end-leftovers.ts", "flow-check-heartbeat.ts", "record.ts", "tool-less-ember.ts", "tool-result-cap.ts"]);
+	assert.deepEqual(readdirSync(extensions).sort(), ["end-leftovers.ts", "flow-check-heartbeat.ts", "record.ts", "tool-less-ember.ts"]);
 
 	for (const name of readdirSync(extensions)) {assert.equal(readlinkSync(join(extensions, name)), join(mac.home, ".local", "share", "factory", "project-manager", name));}
 });

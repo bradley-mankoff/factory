@@ -152,7 +152,7 @@ const refusedRun = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv 
 };
 
 void test("install replaces a symlinked ~/.local/bin/archon rather than writing through it", () => {
-	// The link goes in only where the Profile names the commands add-on (fac-amz.5).
+	// The link goes in only where the Profile names the commands part (fac-amz.5).
 	const mac = makeMac({ profile: squashProfile });
 
 	try {

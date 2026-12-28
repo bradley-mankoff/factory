@@ -10,7 +10,7 @@ is approved or rejected. Every call is written to $STAND_INS/archon.log. It fail
 $STAND_INS/archon-broken stands; where that file names a project, only that project's queue fails. It
 fails a call whose arguments hold the text of $STAND_INS/archon-broken-args, and, once a start has
 begun to hang (below), a call whose arguments hold the text of $STAND_INS/archon-broken-after-start.
-$STAND_INS/archon-slow holds the seconds an answer about a queue, or a start, takes. It refuses every
+$STAND_INS/archon-slow holds the seconds a start takes, or an answer about a queue takes to arrive once it is read. It refuses every
 start whose arguments hold the text of $STAND_INS/archon-refuses. While $STAND_INS/archon-hang-start
 holds `accepted`, a start records its Run, prints its acceptance and then hangs; holding `silent`,
 it records its Run, prints nothing and hangs; holding anything else, it hangs before recording
@@ -86,12 +86,15 @@ if broken_args and broken_args.strip() in " ".join(args):
 broken_after = text_of("archon-broken-after-start")
 if broken_after and os.path.exists(os.path.join(folder, "archon-hang.pid")) and broken_after.strip() in " ".join(args):
     sys.exit("archon: the database is locked")
-if args[:2] in (["workflow", "attention"], ["workflow", "run"], ["workflow", "resume"]):
+if args[:2] in (["workflow", "run"], ["workflow", "resume"]):
     time.sleep(float(text_of("archon-slow") or 0))
 if args[1] in ("approve", "reject", "run", "resume"):
     lock = open(os.path.join(folder, "runs.lock"), "w", encoding="utf8")
     fcntl.flock(lock, fcntl.LOCK_EX)
 runs = json.loads(text_of("runs.json") or "[]")
+if args[:2] == ["workflow", "attention"]:
+    # After the read, so that two commands started together both see the gate waiting.
+    time.sleep(float(text_of("archon-slow") or 0))
 if args[:2] == ["workflow", "runs"]:
     if "--status" in args:
         runs = [run for run in runs if run["status"] == args[args.index("--status") + 1]]

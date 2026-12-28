@@ -21,12 +21,9 @@
  * REPLY_TEST_SCRIPT: a file holding a JSON array of the replies to make, one per request,
  * in order: {"text": "..."} answers with that text, {"bash": "..."} calls the bash
  * tool with that command, so a test can drive a turn that ran a shell command and then
- * answered; {"bashes": ["...", "..."]} calls the bash tool with several commands as
- * parallel tool calls in one reply; and {"read": "..."} calls pi's read tool with that
- * path, so a test can drive a turn that opened a file with the read tool. Once the array
- * is spent the reply is "answered"
- * again, as before. Unset
- * plans no replies, so every reply is "answered".
+ * answered; and {"bashes": ["...", "..."]} calls the bash tool with several commands as
+ * parallel tool calls in one reply. Once the array is spent the reply is "answered"
+ * again, as before. Unset plans no replies, so every reply is "answered".
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -101,9 +98,9 @@ function isString(value: unknown): value is string {
 	return typeof value === "string";
 }
 
-/** One planned reply: text to answer with, a bash command to run, several bash
- * commands run as parallel tool calls in one reply, or a read of one file path. */
-type Planned = { text: string } | { bash: string } | { bashes: Array<string> } | { read: string };
+/** One planned reply: text to answer with, a bash command to run, or several bash
+ * commands run as parallel tool calls in one reply. */
+type Planned = { text: string } | { bash: string } | { bashes: Array<string> };
 
 /** The planned replies REPLY_TEST_SCRIPT names, or none when it names no readable array. */
 const planned = (): Array<Planned> => {
@@ -125,15 +122,12 @@ const planned = (): Array<Planned> => {
 		const text: unknown = step.text;
 		const bash: unknown = step.bash;
 		const bashes: unknown = step.bashes;
-		const read: unknown = step.read;
 
 		if (isString(text)) {return [{ text }];}
 
 		if (isString(bash)) {return [{ bash }];}
 
 		if (Array.isArray(bashes) && bashes.every(isString)) {return [{ bashes }];}
-
-		if (isString(read)) {return [{ read }];}
 
 		return [];
 	});
@@ -217,9 +211,7 @@ const streamSimple = (requested: Model<Api>, context: TranscriptContext, options
 		if (step) {plannedUsed += 1;}
 
 		if (step && !("text" in step)) {
-			const toolCalls = "read" in step
-				? [{ type: "toolCall" as const, id: `call-${plannedUsed}-0`, name: "read", arguments: { path: step.read } }]
-				: ("bashes" in step ? step.bashes : [step.bash]).map((command, index) => ({ type: "toolCall" as const, id: `call-${plannedUsed}-${index}`, name: "bash", arguments: { command } }));
+			const toolCalls = ("bashes" in step ? step.bashes : [step.bash]).map((command, index) => ({ type: "toolCall" as const, id: `call-${plannedUsed}-${index}`, name: "bash", arguments: { command } }));
 
 			const toolReply: AssistantMessage = {
 				...reply,

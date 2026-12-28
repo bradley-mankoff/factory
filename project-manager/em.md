@@ -14,7 +14,7 @@ Take the next one `bd ready --exclude-type=spike,epic` shows for this Epic, and 
 4. **Record it** on the Bead when you know the Run id: `bd comments add <id> "Run <run id> $(~/.local/share/factory/bin/run-link <run id>) started with <workflow>."`, with the check command when you gave one.
 5. **Do not poll.** The Run's ending arrives as a Notice. Look sooner only with `archon workflow get <run id>` or `archon workflow logs <run id>`, and stop one only with `archon workflow cancel <run id>`, which sends no Notice.
 
-**A narrower check.** When the project's full check is slow, or fails on the base for tests this Bead cannot affect, add `--input check_command='<command>'` before `--detach`. Scope it by what the change can reach, shared code included. Have it run test files at most two at a time. It judges the work and the reviews; the full check still runs before anything lands. In a Node project with a root `package-lock.json`, begin it with `~/.local/share/factory/bin/shared-deps &&`, and never run an installer over the `node_modules` link that makes.
+**A narrower check.** A project that names a Bead check (`FACTORY_BEAD_CHECK` in `.archon/.env`) needs none from you. Where it names none and its full check is slow, or fails on the base for tests this Bead cannot affect, add `--input check_command='<command>'` before `--detach`. Scope it by what the change can reach, shared code included. Have it run test files at most two at a time, and never have it run an installer: the Run puts a Node project's locked dependencies in place. In `factory-build` it judges the work and the reviews, and the full check still runs before the landing.
 
 ## When a Run ends
 

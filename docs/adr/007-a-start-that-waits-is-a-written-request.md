@@ -1,4 +1,4 @@
-# ADR 005: A start that waits is a written request, and a look every twenty seconds starts it
+# ADR 007: A start that waits is a written request, and a look every twenty seconds starts it
 
 Status: decided on 2026-12-27 by the Human, in the Epic fac-as77.172.
 

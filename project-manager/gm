@@ -40,7 +40,7 @@ GM_MODEL=${GM_MODEL:-$("$factory/bin/archon-roles" --chain gm)}
 # folder carries no .archon/.env to read, and an inherited Notices file, branch, check
 # or demos folder would point it at one project's inbox. Its own Notice file is named
 # below, after this clearing, so only that file reaches it.
-unset FACTORY_NOTICES_FILE FACTORY_PM_BRANCH FACTORY_CHECK FACTORY_DEMOS FACTORY_EM_EPIC FACTORY_EO_EPIC
+unset FACTORY_NOTICES_FILE FACTORY_PM_BRANCH FACTORY_CHECK FACTORY_BEAD_CHECK FACTORY_DEMOS FACTORY_EM_EPIC FACTORY_EO_EPIC
 
 mkdir -p "$PROJECTS_DIR" || exit 2
 cd "$PROJECTS_DIR" || exit 2

@@ -14,7 +14,7 @@ import type { Answer, ArchonRun, Home } from "./fixtures/factory-home.ts";
 
 type Start = { folder?: string; env?: NodeJS.ProcessEnv };
 
-type WaitingListed = { bead: string; pane: string; workflow: string; what: string; why: string };
+type WaitingListed = { project: string; asked: string; bead: string; pane: string; workflow: string; what: string; why: string };
 
 /** A Run somebody else started, which takes one of this Mac's places. */
 const otherRun = (status = "running", id = "99999999-9999-9999-9999-999999999999"): ArchonRun => ({ id, status, workflow_name: "factory-research", user_message: "pm-other · other-1" });
@@ -120,6 +120,14 @@ void test("with no free place a start says that it waits and why it stands where
 	// Any program of the Factory left for the start would name this home's Archon. The Bead's id alone may stand in anybody's command.
 	const processes = execFileSync("ps", ["-axww", "-o", "pid=,command="], { encoding: "utf8" }).split("\n");
 	assert.deepEqual(processes.filter((line) => line.includes(dirname(mac.home))), [], "no process stands for the start");
+});
+
+void test("a start that waits says which project it is of and what it was asked, from an Epic's worktree too", () => {
+	const { mac, appa } = fullMac();
+	const worktree = join(mac.home, "epics", "appa-epic1");
+	mac.git(appa, "worktree", "add", "-q", "--detach", worktree);
+	ask(mac, ["run", "factory-research", "em-appa-appa-epic1 · Which feed is best?"], { folder: worktree });
+	assert.deepEqual(waiting(mac).map((each) => [each.project, each.asked, each.workflow]), [["appa", "Which feed is best?", "factory-research"]]);
 });
 
 void test("factory unqueue takes a waiting start out of the queue, says which one it took, and a later look never starts it", () => {
@@ -466,8 +474,8 @@ void test("a P0 Epic lifts its builds ahead of every project, and a P0 piece onl
 	assert.match(lifted, /place 1 of 4 in the queue/);
 	assert.ok(lifted.includes(liftedWhy), lifted);
 	assert.deepEqual(waiting(mac).slice(0, 2), [
-		{ bead: "appd-epic0.1", pane: "pm-appd", workflow: "factory-build", what: "factory-build Run for Bead appd-epic0.1", why: liftedWhy },
-		{ bead: "appb-epic1.1", pane: "pm-appb", workflow: "factory-build", what: "factory-build Run for Bead appb-epic1.1", why: ordinaryWhy },
+		{ project: "appd", asked: "appd-epic0.1", bead: "appd-epic0.1", pane: "pm-appd", workflow: "factory-build", what: "factory-build Run for Bead appd-epic0.1", why: liftedWhy },
+		{ project: "appb", asked: "appb-epic1.1", bead: "appb-epic1.1", pane: "pm-appb", workflow: "factory-build", what: "factory-build Run for Bead appb-epic1.1", why: ordinaryWhy },
 	]);
 	const text = mac.run("factory", ["runs"]).stdout;
 	assert.ok(text.includes(`waiting 1  factory-build Run for Bead appd-epic0.1: ${liftedWhy}\n`), text);
@@ -976,18 +984,21 @@ void test("factory unqueue of a marked resume whose Run builds again says that i
 	assert.match(told[0] ?? "", new RegExp(`resume of Run 22222222 you queued is now Run ${paused}, holding a Run slot\\.`));
 });
 
-void test("a waiting request holds the message of its start in a field message, empty for a resume", () => {
+void test("a waiting request holds the message of its start, and a resume its Run's once Archon has said it", () => {
 	const mac = withPlaces(1);
 	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
 	const paused = "22222222-2222-2222-2222-222222222222";
-	mac.runs([{ id: paused, status: "paused", user_message: "pm-appa · appa-1.1" }]);
+	mac.runs([{ id: paused, status: "paused", workflow_name: "factory-research", user_message: "pm-appa · Which feed?" }]);
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
 	ask(mac, ["resume", paused], { folder: appa });
+	ask(mac, ["resume", "33333333-3333-3333-3333-333333333333"], { folder: appa });
 
 	const held = requestsOnDisk(mac);
 	assert.equal(held.find((each) => each.description === "factory-build Run for Bead appa-1.1")?.message, "pm-appa · appa-1.1", "a fresh start holds what follows its Workflow's name");
-	assert.equal(held.find((each) => each.description === "resume of Run 22222222")?.message, "", "and a resume holds none");
+	const resumed = held.find((each) => each.description === "resume of Run 22222222");
+	assert.deepEqual([resumed?.message, resumed?.workflow], ["pm-appa · Which feed?", "factory-research"]);
+	assert.equal(held.find((each) => each.description === "resume of Run 33333333")?.message, "", "Archon knows no such Run");
 });
 
 void test("factory unqueue of a marked request Archon cannot answer about ends nonzero, says so, and keeps the request", async () => {

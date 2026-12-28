@@ -78,8 +78,8 @@ void test("starts that wait are listed best first, under the Runs, and a file th
 	mac.run("factory", ["resume"]);
 
 	assert.deepEqual(listed(mac).waiting, [
-		{ bead: "app-1.2", pane: "em-app-app-1", workflow: "factory-build", what: "factory-build Run for Bead app-1.2", why: "Its project is P2, its Epic is P1 and the piece is P1." },
-		{ bead: "app-1.1", pane: "em-app-app-1", workflow: "factory-build", what: "factory-build Run for Bead app-1.1", why: "Its project is P2, its Epic is P1 and the piece is P2." },
+		{ project: "app", asked: "app-1.2", bead: "app-1.2", pane: "em-app-app-1", workflow: "factory-build", what: "factory-build Run for Bead app-1.2", why: "Its project is P2, its Epic is P1 and the piece is P1." },
+		{ project: "app", asked: "app-1.1", bead: "app-1.1", pane: "em-app-app-1", workflow: "factory-build", what: "factory-build Run for Bead app-1.1", why: "Its project is P2, its Epic is P1 and the piece is P2." },
 	]);
 	assert.equal(mac.run("factory", ["runs"]).stdout, "waiting 1  factory-build Run for Bead app-1.2: Its project is P2, its Epic is P1 and the piece is P1.\nwaiting 2  factory-build Run for Bead app-1.1: Its project is P2, its Epic is P1 and the piece is P2.\n");
 });

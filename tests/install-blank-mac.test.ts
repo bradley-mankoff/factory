@@ -9,11 +9,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { installedMac, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, makeMac, profileWithParts, squashProfile } from "./fixtures/install-mac.ts";
 import { once } from "./fixtures/once.ts";
-
-/** squashProfile names both outside add-ons; this names only the ones the test lists. */
-const addonsProfile = (addons: string): string => squashProfile.replace(/^FACTORY_ADDONS=.*$/m, `FACTORY_ADDONS="${addons}"`);
 
 void test("on a Mac with no LaunchAgents folder install writes its login jobs and exits 0", () => {
 	const mac = installedMac({ profile: squashProfile });
@@ -33,7 +30,7 @@ void test("on a Mac with no LaunchAgents folder install writes its login jobs an
 
 /** A Mac installed with the commands on PATH, and what the install printed. */
 const commandsInstall = once(() => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const mac = makeMac({ profile: profileWithParts("commands") });
 	const result = mac.install();
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
@@ -76,7 +73,7 @@ void test("install's closing lines say to open a new terminal to use pm, factory
 });
 
 void test("with ~/.local/bin already on PATH ~/.zprofile is left byte for byte unchanged", () => {
-	const mac = makeMac({ profile: addonsProfile("commands") });
+	const mac = makeMac({ profile: profileWithParts("commands") });
 	mac.env.PATH = `${join(mac.home, ".local", "bin")}:${mac.env.PATH}`;
 
 	const zprofile = join(mac.home, ".zprofile");
@@ -94,8 +91,8 @@ void test("with ~/.local/bin already on PATH ~/.zprofile is left byte for byte u
 	}
 });
 
-void test("with the commands add-on unticked ~/.zprofile is left byte for byte unchanged", () => {
-	const mac = makeMac({ profile: addonsProfile("") });
+void test("with the commands part unticked ~/.zprofile is left byte for byte unchanged", () => {
+	const mac = makeMac({ profile: profileWithParts("") });
 
 	const zprofile = join(mac.home, ".zprofile");
 

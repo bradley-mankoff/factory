@@ -92,15 +92,21 @@ main() {
 	need_herdr=0
 	if ! command -v herdr >/dev/null 2>&1; then need_herdr=1; fi
 
-	# The Beads board where the Profile ticks the login-jobs add-on (fac-mre8.7): setup
-	# ticks every Factory add-on by default, so a Mac with no Profile yet gets the board,
+	# The Beads board where the Profile's PARTS names login-jobs (fac-mre8.7): setup
+	# ticks every part by default, so a Mac with no Profile yet gets the board,
 	# while a Mac whose Profile unticked login-jobs keeps install from writing its job and
-	# the list below names no board there.
+	# the list below names no board there. A Profile with no PARTS line is one install has
+	# not carried over yet, or one put back to the default, so the list says what it hangs on.
 	need_board=1
+	board_if=
 	profile_file=${HOME:-}/.config/factory/profile
 	if [ -f "$profile_file" ]; then
-		addons=$( . "$profile_file" 2>/dev/null; printf '%s %s' "${FACTORY_ADDONS-}" "${VETTED_EXTENSIONS-}" )
-		case " $addons " in *" login-jobs "*) need_board=1 ;; *) need_board=0 ;; esac
+		parts=$( unset PARTS; . "$profile_file" 2>/dev/null; printf '%s' "${PARTS-unset}" )
+		case " $parts " in
+		" unset ") board_if=", if this Mac's Profile names login-jobs" ;;
+		*" login-jobs "*) ;;
+		*) need_board=0 ;;
+		esac
 	fi
 
 	if [ -n "${FACTORY_VERSION-}" ]; then
@@ -114,7 +120,7 @@ main() {
 	if [ "$need_beads" = 1 ]; then echo "- beads (Beads, the bd command)"; fi
 	if [ "$need_gh" = 1 ]; then echo "- gh (the GitHub command line tool)"; fi
 	if [ "$need_herdr" = 1 ]; then echo "- herdr (each Project Manager's pane)"; fi
-	if [ "$need_board" = 1 ]; then echo "- beads-ui (the Beads board, started at login)"; fi
+	if [ "$need_board" = 1 ]; then echo "- beads-ui (the Beads board, started at login$board_if)"; fi
 	echo "- $factory_line into ~/.local/share/factory"
 	if [ "$want_claude" = 1 ]; then
 		echo "  plus the pinned Archon, the Factory's own pi and the Claude bridge that the Factory brings"
