@@ -73,11 +73,84 @@ void test("an Epic whose pages are none adds nothing to what bd printed", () => 
 	assert.deepEqual(shown({ metadata: { pages: "none" } }), { status: 0, stdout: theBead, stderr: "" });
 });
 
-void test("a page that is not there fails, and the error names its path", () => {
+/** Bin/bead in a real repo whose Epic branch is app-drafts: mainFiles committed on main, branchFiles committed on app-drafts, then back on main. */
+const onEpicBranch = (page: string, mainFiles: Array<[string, string]>, branchFiles: Array<[string, string]>): Answer => {
+	const mac = factoryHome();
+
+	const app = mac.project("app", {
+		beads: [
+			{ id: "app-1", title: "Drafts", issue_type: "epic", parent: "app-root", labels: ["epic-branch:app-drafts"], metadata: { pages: page } },
+			{ id: "app-1.1", title: "Save a draft – no prompt", issue_type: "task", parent: "app-1" },
+		],
+	});
+
+	mac.git(app, "config", "user.name", "t");
+	mac.git(app, "config", "user.email", "t@example.com");
+
+	const putFile = ([path, text]: [string, string]) => {
+		mkdirSync(dirname(join(app, path)), { recursive: true });
+		writeFileSync(join(app, path), text);
+		mac.git(app, "add", path);
+		mac.git(app, "commit", "-q", "-m", "page");
+	};
+
+	for (const file of mainFiles) {putFile(file);}
+
+	mac.git(app, "checkout", "-q", "-b", "app-drafts");
+
+	for (const file of branchFiles) {putFile(file);}
+
+	mac.git(app, "checkout", "-q", "main");
+
+	return mac.run("bead", ["em-app-app-1 · app-1.1"], { cwd: app });
+};
+
+const fromFolder = "# Tools\n\n1. From this folder.\n";
+const fromBranch = "# Tools\n\n1. From the Epic's branch.\n";
+const toolsPath = "docs/conventions/tools.md";
+
+void test("a project page this folder's copy lacks is read from its Epic's branch", () => {
+	assert.deepEqual(onEpicBranch(toolsPath, [], [[toolsPath, fromBranch]]), {
+		status: 0,
+		stdout: `${theBead}\n${sentence}\n\nConvention page docs/conventions/tools.md:\n\n${fromBranch}`,
+		stderr: "",
+	});
+});
+
+void test("the page in this folder is printed when both places hold it", () => {
+	assert.deepEqual(onEpicBranch(toolsPath, [[toolsPath, fromFolder]], [[toolsPath, fromBranch]]), {
+		status: 0,
+		stdout: `${theBead}\n${sentence}\n\nConvention page docs/conventions/tools.md:\n\n${fromFolder}`,
+		stderr: "",
+	});
+});
+
+void test("a project page in neither this folder nor its Epic's branch fails, naming its path", () => {
+	const { status, stderr } = onEpicBranch(toolsPath, [], []);
+
+	assert.notEqual(status, 0);
+	assert.match(stderr, /docs\/conventions\/tools\.md/);
+});
+
+void test("a folder named as a page on its Epic's branch fails, naming its path", () => {
+	const { status, stderr } = onEpicBranch("docs/conventions", [], [[toolsPath, fromBranch]]);
+
+	assert.notEqual(status, 0);
+	assert.match(stderr, /docs\/conventions/);
+});
+
+void test("a page that is not there, with no Epic branch named, fails and the error names its path", () => {
 	const { status, stderr } = shown({ metadata: { pages: "docs/conventions/gone.md" } });
 
 	assert.notEqual(status, 0);
 	assert.match(stderr, /docs\/conventions\/gone\.md/);
+});
+
+void test("a missing shared page still fails, naming its path", () => {
+	const { status, stderr } = shown({ metadata: { pages: "~/.agents/skills/conventions/gone.md" } });
+
+	assert.notEqual(status, 0);
+	assert.ok(stderr.includes("~/.agents/skills/conventions/gone.md"));
 });
 
 void test("an Epic in place of a Bead is followed by its own pages", () => {
