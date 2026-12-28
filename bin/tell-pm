@@ -39,7 +39,8 @@ is left write-only, as those programs already expect.
 queued Run has started). --allow-in-run is for the two fixed programs at a Run's end, bin/finish and
 the step that says a demo waits: they are programs and not agents, so they may open a Manager from
 inside a Run, where an agent may open nothing in the person's herdr. --woken, from bin/report-pm
---woken, says the caller has already chosen to open this Manager, so why_it_waits is not asked.
+--woken (factory wake) and from factory answer carrying the person's own words, says the caller
+has already chosen to open this Manager.
 """
 import datetime
 import os
@@ -129,7 +130,7 @@ def main(argv):
         if fallback:
             print(f"tell-pm: {where}.")
         return
-    why = "" if "--woken" in options else managers.why_it_waits(target, never_ran=never_ran, allow_in_run=allow_in_run)
+    why = managers.why_it_waits(target, never_ran=never_ran, allow_in_run=allow_in_run, woken="--woken" in options)
     if why:
         # The line stays in the Notice file: its next session reads it there, as it reads
         # every line that waited while it was closed.

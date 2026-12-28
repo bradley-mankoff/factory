@@ -255,7 +255,7 @@ def refusal_inside_a_run(name):
     return None if error is None else error
 
 
-def why_it_waits(manager, never_ran=False, allow_in_run=False):
+def why_it_waits(manager, never_ran=False, allow_in_run=False, woken=False):
     """Why this Manager is not to be opened for a Notice, as words that follow its label, or "".
 
     The one rule bin/tell-pm and bin/report-pm ask, so a Manager one of them would open is
@@ -266,8 +266,15 @@ def why_it_waits(manager, never_ran=False, allow_in_run=False):
     one; and a Manager of a project that is paused, retired, or below this Mac's priority
     floor, judged by below_priority_floor so a project with an open P0 Epic is opened. A
     Project Manager that never ran is not refused here: `bring_back` opens it like any other,
-    on a new conversation. `never_ran` says the Manager has no record on this Mac."""
-    if manager.role == "gm":
+    on a new conversation. `never_ran` says the Manager has no record on this Mac.
+
+    `woken` says the caller has already chosen to open this Manager -- bin/tell-pm --woken, from
+    bin/report-pm --woken (factory wake) and from factory answer carrying the person's own words
+    about that very project -- so the GM, a paused or retired project and the priority floor do
+    not hold it, as a project below the floor moves when the Human names it. What no choosing
+    can open still waits: an Epic Manager that never ran, a folder that is gone, and a sender
+    inside a Run."""
+    if manager.role == "gm" and not woken:
         return "is the GM, whose start belongs to other work"
     if never_ran and manager.role == "em":
         return f"has never run, and its Epic Owner starts it with em {manager.epic}"
@@ -275,6 +282,8 @@ def why_it_waits(manager, never_ran=False, allow_in_run=False):
         return f"has a folder that is gone ({manager.folder})"
     if not allow_in_run and refusal_inside_a_run("tell-pm"):
         return "is not opened from inside a Run, because agents in a Run open nothing in the person's herdr"
+    if woken:
+        return ""
     entry = project_roadmap(main_checkout(manager.folder))
     if entry.get("state") in ("paused", "retired"):
         return f"is in a project that is {entry['state']}"

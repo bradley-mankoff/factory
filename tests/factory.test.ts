@@ -128,7 +128,7 @@ function isArchonCallList(value: unknown): value is Array<{ args: Array<string>;
  * stdout instead of its JSON, as a bd with a broken setup does. */
 type Project = {
 	/** The Beads `list` answers, each with the free-form description `export` carries for it when it names one, as bd writes a Bead's text raw inside its export JSON. */
-	list: Array<{ id: string; description?: string }>;
+	list: Array<{ id: string; description?: string; issue_type?: string; status?: string; priority?: number; labels?: Array<string> }>;
 	comments: Record<string, Array<{ text: string }>>;
 	labels?: Record<string, Array<string>>;
 	closed?: Array<string>;
@@ -2040,6 +2040,191 @@ void test("factory answer for a stopped Epic Manager beside its running Project 
 		assert.ok(calls.includes("notice lines when ready: 1"), "the line was in the file before herdr was asked to start the Epic Manager");
 		assert.match(result.stdout, /started em-calc-fac-epic/, "the command prints which Manager it started");
 		assert.match(mac.notice("em-calc-fac-epic").trim(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \[now\] The Human answered Ask fac-9 in calc: feed_id wins\.$/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+for (const { what, root, profileLines } of [
+	{ what: "paused", root: { id: "calc-root", issue_type: "epic", status: "deferred", priority: 2, labels: ["project-root"] }, profileLines: [] },
+	{ what: "below the priority floor", root: { id: "calc-root", issue_type: "epic", status: "open", priority: 2, labels: ["project-root"] }, profileLines: ["PRIORITY_FLOOR=P1"] },
+] satisfies Array<{ what: string; root: Project["list"][number]; profileLines: Array<string> }>) {
+	void test(`factory answer for a stopped Project Manager of a project that is ${what} writes the line first, then opens it on its conversation`, () => {
+		// The person's own answer is his word about that very project, so it opens the Manager
+		// that asked although bin/tell-pm opens stopped Managers of paused or below-floor
+		// projects for nobody else (fac-as77.179.12). The line is in its Notice file before
+		// herdr is asked, and it starts on its last conversation (--session).
+		const mac = makeMac();
+
+		try {
+			const repo = mac.project("calc");
+
+			if (profileLines.length) {mac.profile(profileLines);}
+
+			const conversation = join(mac.dir, "pm-conversation.jsonl");
+			writeFileSync(conversation, "{}");
+			mac.stoppedManager("pm-calc", { role: "pm", folder: repo, session: conversation });
+			mac.beads({
+				[repo]: {
+					list: [root],
+					comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Ship it tonight?", "2026-12-28 09:00", "pm-calc") }] },
+					labels: { "fac-1": ["waiting-on-human"] },
+				},
+			});
+			const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+			mac.setEnv({
+				HERDR_PANES: "[]",
+				HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
+				HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
+			});
+
+			const result = mac.run(["answer", "fac-1", "Ship it tonight."], repo);
+
+			assert.equal(result.status, 0, result.stderr);
+			assert.equal(result.stderr, "", "a plain success warns of nothing");
+			const calls = mac.herdrCalls();
+			assert.ok(calls.includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`), "a new herdr space opens in the project's folder");
+			assert.ok(
+				calls.some((call) => call.startsWith("pane run w9-1 ") && call.includes("project-manager/start") && call.includes(`--session ${conversation}`)),
+				"the Project Manager starts on its last conversation",
+			);
+			assert.ok(calls.includes("notice lines when ready: 1"), "the line was in the file before herdr was asked to start the Project Manager");
+			assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
+			assert.match(mac.notice("pm-calc").trim(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \[now\] The Human answered Ask fac-1 in calc: Ship it tonight\.$/);
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
+
+void test("factory answer for a stopped GM writes the line first, then starts the GM on its conversation", () => {
+	// A question the GM asked is answered to the GM: the person's word starts it on its last
+	// conversation with project-manager/gm, although bin/tell-pm opens the GM for nobody else
+	// (fac-as77.179.12).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		const conversation = join(mac.dir, "gm-conversation.jsonl");
+		writeFileSync(conversation, "{}");
+		mac.stoppedManager("gm", { role: "gm", folder: join(mac.dir, "home"), session: conversation });
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Ship it tonight?", "2026-12-28 09:00", "gm") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "gm.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "gm.md"),
+		});
+
+		const result = mac.run(["answer", "fac-1", "Ship it tonight."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stderr, "", "a plain success warns of nothing");
+		const calls = mac.herdrCalls();
+		assert.ok(calls.some((call) => call.startsWith("workspace create ")), "a new herdr space opens for the GM");
+		assert.ok(
+			calls.some((call) => call.startsWith("pane run w9-1 ") && call.includes("project-manager/gm") && call.includes(`--session ${conversation}`)),
+			"the GM starts with project-manager/gm on its last conversation",
+		);
+		assert.ok(calls.includes("notice lines when ready: 1"), "the line was in the file before herdr was asked to start the GM");
+		assert.match(result.stdout, /started gm/, "the command prints that the GM started");
+		assert.match(mac.notice("gm").trim(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \[now\] The Human answered Ask fac-1 in calc: Ship it tonight\.$/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a GM answer on a standing grant for a stopped Project Manager of a paused project opens nobody and says the answer waits", () => {
+	// An answer the GM gives on a standing grant is not the person's word, so it keeps the rule
+	// for lines sent by the Factory's own agents and programs: nobody is opened, the line waits
+	// in the Notice file and standard error says that the answer waits (fac-as77.179.12).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.gmGrants(["spec approval"]);
+		mac.stoppedManager("pm-calc", { role: "pm", folder: repo });
+		mac.beads({
+			[repo]: {
+				list: [{ id: "calc-root", issue_type: "epic", status: "deferred", priority: 2, labels: ["project-root"] }],
+				comments: { "fac-1": [{ text: askComment("spec-review", "fac-1", "Is the Spec right?", "2026-12-28 09:00", "pm-calc") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		mac.setEnv({ HERDR_PANES: "[]" });
+
+		const result = mac.run(["answer", "--gm", "fac-1", "Approved."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stderr, /the answer waits for pm-calc/, "standard error says that the answer waits");
+		assert.equal(mac.herdrCalls().some((call) => call.startsWith("workspace create") || call.startsWith("pane run")), false, "nobody is opened");
+		assert.match(mac.notice("pm-calc").trim(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The GM answered Ask fac-1 in calc on the standing grant "spec approval": Approved\.$/, "the line is in the Notice file");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer inside a Run for a stopped Project Manager of a paused project opens nobody, leaves its line and says the answer waits", () => {
+	// Even the person's own answer opens nobody from inside a Run, where agents open nothing in
+	// the person's herdr: the line waits in the Notice file and standard error says so
+	// (fac-as77.179.12).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.stoppedManager("pm-calc", { role: "pm", folder: repo });
+		mac.beads({
+			[repo]: {
+				list: [{ id: "calc-root", issue_type: "epic", status: "deferred", priority: 2, labels: ["project-root"] }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Ship it tonight?", "2026-12-28 09:00", "pm-calc") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		mac.setEnv({ HERDR_PANES: "[]", WORKFLOW_ID: "wf-1" });
+
+		const result = mac.run(["answer", "fac-1", "Ship it tonight."], repo);
+
+		assert.notEqual(result.status, 0, "inside a Run the answer ends nonzero, naming factory answer, as before");
+		assert.match(result.stderr, /the answer waits for pm-calc/, "standard error says that the answer waits");
+		assert.equal(mac.herdrCalls().some((call) => call.startsWith("workspace create") || call.startsWith("pane run")), false, "nobody is opened");
+		assert.match(mac.notice("pm-calc").trim(), /\[now\] The Human answered Ask fac-1 in calc: Ship it tonight\.$/, "the line is in the Notice file");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer for a stopped Project Manager whose folder is gone opens nobody, leaves its line and says the answer waits", () => {
+	// A Manager whose folder is gone cannot be opened anywhere, the person's word or not: the
+	// line waits in its Notice file and standard error says that the answer waits
+	// (fac-as77.179.12).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		const gone = join(mac.dir, "gone-folder");
+		mac.stoppedManager("pm-calc", { role: "pm", folder: gone });
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Ship it tonight?", "2026-12-28 09:00", "pm-calc") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		mac.setEnv({ HERDR_PANES: "[]" });
+
+		const result = mac.run(["answer", "fac-1", "Ship it tonight."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stderr, /the answer waits for pm-calc/, "standard error says that the answer waits");
+		assert.match(result.stderr, /folder that is gone/, "standard error names the gone folder");
+		assert.equal(mac.herdrCalls().some((call) => call.startsWith("workspace create") || call.startsWith("pane run")), false, "nobody is opened");
+		assert.match(mac.notice("pm-calc").trim(), /\[now\] The Human answered Ask fac-1 in calc: Ship it tonight\.$/, "the line is in the Notice file");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

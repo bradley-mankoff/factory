@@ -39,8 +39,9 @@ takes it in before its next step -- and then opens a stopped Manager on its own 
 beside its project's other Managers, without waiting for it to be ready. An Ask from a Manager
 whose Epic has closed, or that names none, goes to the project's Project Manager. A rejected
 gate goes to the Epic's Owner, who decides the rework. A command run in the very pane the
-Notice would go to leaves none. The GM's answers on a standing grant are not the person's
-words, so theirs goes without --now.
+Notice would go to leaves none. The person's answer also passes --woken, because it is his
+word about that very project. The GM's answers on a standing grant are not the person's words, so
+theirs goes without --now and without --woken.
 
 A Manager that was not brought up never undoes the answer. herdr may refuse it, a Run may not
 start it, or a Manager that never ran may take longer than bin/tell-pm waits after asking to
@@ -123,11 +124,12 @@ def _manager_for(bead, label, repo):
     return (running, False) if running else (managers.never_run(label, "pm", main), True)
 
 
-def _leave_notice(label, notice, done, open_new=False, now=False):
+def _leave_notice(label, notice, done, open_new=False, now=False, woken=False):
     """Leaves the Notice through bin/tell-pm, which writes the line first and then opens a
-    stopped Manager. `now` marks the person's own words to go right away. Hands back what
-    tell-pm said, for the telling; ends the command where tell-pm could not leave the line."""
-    command = [os.path.join(BIN, "tell-pm"), "--known", *(["--now"] if now else []), *(["--open-new"] if open_new else []), label, notice]
+    stopped Manager. `now` marks the person's own words to go right away; `woken` passes
+    --woken for the person's own word. Hands back what tell-pm said, for the telling; ends
+    the command where tell-pm could not leave the line."""
+    command = [os.path.join(BIN, "tell-pm"), "--known", *(["--now"] if now else []), *(["--woken"] if woken else []), *(["--open-new"] if open_new else []), label, notice]
     told = subprocess.run(command, capture_output=True, text=True)
     if told.returncode != 0:
         sys.stderr.write(told.stderr)
@@ -135,13 +137,14 @@ def _leave_notice(label, notice, done, open_new=False, now=False):
     return told
 
 
-def _tell(bead, notice, done, label, repo, now=True):
+def _tell(bead, notice, done, label, repo, now=True, woken=True):
     """Leaves the Notice through bin/tell-pm, which writes the line first and then opens its
     Manager when it has stopped, so a slow start loses nothing. Where nobody can be opened
     or herdr refuses, the line stays in the Notice file for the Manager's next session:
     standard error says the answer waits for it, and the command ends well, except inside a
     Run, where the refusal naming factory answer ends it nonzero, as it did when this command
-    opened the Manager itself. `done` says what became of the answer."""
+    opened the Manager itself. `done` says what became of the answer. `woken` passes --woken
+    for the person's own word."""
     here = os.environ.get("FACTORY_PM_AGENT")
     if label and here == label:
         print(f"factory: {done}; {label} is the pane this command runs in, so no Notice was left.")
@@ -150,7 +153,7 @@ def _tell(bead, notice, done, label, repo, now=True):
     if here and manager.label == here:
         print(f"factory: {done}; {here} is the pane this command runs in, so no Notice was left.")
         return
-    told = _leave_notice(manager.label, notice, done, open_new=open_new, now=now)
+    told = _leave_notice(manager.label, notice, done, open_new=open_new, now=now, woken=woken)
     sent = told.stdout.strip()
     waits = f"the answer waits for {manager.label}, whose next session takes it up."
     if "look at that pane" in sent:
@@ -313,7 +316,7 @@ def _answer_in_words(ask, ask_id, words, mark, gm, why):
         record_gm_decision(ask, fields.get("kind"), words, grant, why)
         notice = f"The GM answered Ask {ask} in {project_name(repo)} {on_the_standing_grant(grant)}: {said}"
         done = f"recorded the GM's answer on {ask} {on_the_standing_grant(grant)}"
-        return partial(_tell, ask, notice, done, label, repo, now=False)
+        return partial(_tell, ask, notice, done, label, repo, now=False, woken=False)
     return partial(_tell_answered, ask, said, label, repo)
 
 
