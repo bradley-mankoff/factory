@@ -1260,16 +1260,28 @@ WRAPPER
 	fi
 }
 
+# The Tailscale program install publishes with, left in $tailscale_bin: the one the
+# person's shell finds on PATH first, then the Mac app's own binary, because the CLI
+# ships inside the app and is often not on PATH. A test names its stand-in by absolute
+# path with FACTORY_TAILSCALE, the way it names launchctl with FACTORY_LAUNCHCTL, and
+# when that program is not there install looks for no other, so a stand-in Mac with no
+# Tailscale truly has none while this Mac has one in its app (fac-as77.180.3).
+find_tailscale_bin() {
+	if [ -n "${FACTORY_TAILSCALE-}" ]; then
+		tailscale_bin=$FACTORY_TAILSCALE
+	else
+		tailscale_bin=$(command -v tailscale 2>/dev/null) || tailscale_bin=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+	fi
+	[ -x "$tailscale_bin" ]
+}
+
 # Forwards one path of this Mac's Tailscale address to a loopback server, so only the
 # tailnet reaches it: $1 is the path ("/demos" or "/hub/"), $2 the server's port, and $3
 # what is published, named in the messages below ("the demo videos", "the hub page").
-# The Tailscale CLI ships inside the Mac app and is often not on PATH, so the app's own
-# binary is used when PATH has none, as bin/land finds gh. Setting the same path again
-# changes nothing, so a second install is safe.
+# Setting the same path again changes nothing, so a second install is safe.
 serve_on_tailnet() {
-	tailscale_bin=$(command -v tailscale 2>/dev/null) || tailscale_bin=/Applications/Tailscale.app/Contents/MacOS/Tailscale
-	[ -x "$tailscale_bin" ] || {
-		echo "skipped publishing $3: no tailscale command on PATH or in /Applications/Tailscale.app" >&2
+	find_tailscale_bin || {
+		echo "skipped publishing $3: no tailscale command found; the last place looked was $tailscale_bin" >&2
 		return 0
 	}
 	"$tailscale_bin" serve --bg --set-path "$1" "http://127.0.0.1:$2" >/dev/null ||
@@ -1730,8 +1742,7 @@ publish_hub() {
 # name line. When Tailscale names no owner — no command, a signed-out Mac, a
 # tagged machine — nothing is written and an earlier line stands.
 record_hub_tailscale() {
-	tailscale_bin=$(command -v tailscale 2>/dev/null) || tailscale_bin=/Applications/Tailscale.app/Contents/MacOS/Tailscale
-	[ -x "$tailscale_bin" ] || return 0
+	find_tailscale_bin || return 0
 	identity=$(
 		"$tailscale_bin" status --json 2>/dev/null |
 			py -c 'import json, sys

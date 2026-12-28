@@ -13,8 +13,9 @@
  * parent for a whole run and exports it as $TMPDIR, and a bare `node --test` run — a scoped
  * check that never passes through scripts/check — gets one per test file process instead,
  * exported the same way so the helpers and the commands tests spawn inherit it. Importing
- * this module sweeps parents whose owning process is gone (a killed check's own, or a killed
- * test file's), and the file-end pass removes this process's parent after its folders, so a
+ * this module sweeps parents no longer in use, by the rule scripts/check states at its top.
+ * For a bare run the group is the test runner's, so the parent's `pgid` file, not the pid in
+ * its name, says which it is. The file-end pass removes this process's parent after its folders, so a
  * day of Runs leaves nothing either way. A parent whose pid a later, unrelated process has
  * reused reads as still running and is left for a later sweep, never removed under a live
  * check. A direct factory-* folder carries no pid to judge that way — the folders checks
@@ -41,6 +42,7 @@
  * this helper. The alternative, every test striking the lists itself, is how the same variables
  * kept reaching the pi sessions some tests start.
  */
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -61,26 +63,42 @@ const made: Array<string> = [];
  * since: six hours, where a folder a test is writing to is minutes old. */
 const staleDirectMs = 6 * 3_600_000;
 
-/** Whether `pid` still names a running process. Only a definite no-such-process counts as
- * gone: a pid another person's process now carries (EPERM) is still running, with a parent
- * that is not this check's to take. */
-const running = (pid: number): boolean => {
+/** Whether `target` — a pid, or a process group's id made negative — still runs. Only a
+ * definite no-such-process counts as gone: an id another person's process or group now
+ * carries (EPERM) is still running, with a parent that is not this check's to take. Node's
+ * process.kill failure is an error carrying the reason as its code, and only EPERM counts
+ * as still running here; an error with no code is simply not EPERM. */
+const alive = (target: number): boolean => {
 	try {
-		process.kill(pid, 0);
+		process.kill(target, 0);
 
 		return true;
 	} catch (error) {
-		// Node's process.kill failure is an error carrying the reason as its code, and only
-		// EPERM — a live process another person owns — counts as still running here. An
-		// error with no code is simply not EPERM.
 		return error instanceof Error && "code" in error && error.code === "EPERM";
 	}
 };
 
-/** Remove the check parents in `folder` whose owning process is gone, as a killed check or
- * test file left them, and the direct factory-* folders that have stood untouched for six
- * hours, as a check from before check parents left them. A failed removal leaves the folder
- * for the next sweep, never a test file that cannot start. */
+/** The process group recorded in `folder`'s `pgid` file when the folder was made, or
+ * nothing for a folder made by an older branch, which holds no such file. */
+const recordedGroup = (folder: string): number | undefined => {
+	let text: string;
+
+	try {
+		text = readFileSync(join(folder, "pgid"), "utf8").trim();
+	} catch {
+		return undefined;
+	}
+
+	return /^[1-9]\d*$/.test(text) ? Number(text) : undefined;
+};
+
+/** Whether the check parent at `folder`, named for `pid`, is still in use. */
+const inUse = (pid: number, folder: string): boolean => alive(pid) || alive(-(recordedGroup(folder) ?? pid));
+
+/** Remove the check parents in `folder` that are no longer in use,
+ * as a killed check or test file left them, and the direct factory-* folders that have stood
+ * untouched for six hours, as a check from before check parents left them. A failed removal
+ * leaves the folder for the next sweep, never a test file that cannot start. */
 const sweepCheckParents = (folder: string): void => {
 	let entries: Array<string>;
 
@@ -104,7 +122,7 @@ const sweepCheckParents = (folder: string): void => {
 		if (owner) {
 			const pid = Number(owner[1]);
 
-			if (pid === process.pid || running(pid)) {continue;}
+			if (pid === process.pid || inUse(pid, join(folder, entry))) {continue;}
 
 			remove(entry);
 			continue;
@@ -133,7 +151,7 @@ const outermostLiveCheckParent = (folder: string): string | undefined => {
 	while (true) {
 		const owner = checkParent.exec(basename(current));
 
-		if (owner && running(Number(owner[1]))) {outermost = current;}
+		if (owner && inUse(Number(owner[1]), current)) {outermost = current;}
 
 		const above = dirname(current);
 
@@ -155,7 +173,16 @@ sweepCheckParents(liveParent ? dirname(liveParent) : tmpFolder);
  * folders in it. */
 const ownParent = liveParent ? undefined : mkdtempSync(join(tmpFolder, `factory-check-${process.pid}-`));
 
-if (ownParent) {process.env.TMPDIR = ownParent;}
+if (ownParent) {
+	process.env.TMPDIR = ownParent;
+
+	// Node has no call for its own group, so ps is asked, now, because nobody can ask it of a dead process.
+	try {
+		writeFileSync(join(ownParent, "pgid"), execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)]));
+	} catch {
+		// Without the record the parent is judged by its pid, as an older branch's is.
+	}
+}
 
 /** What `pattern` finds in scripts/check, where the clean start is written down once: a check strikes
  * these names and gives git this config itself, for the test files that never import this helper. */
