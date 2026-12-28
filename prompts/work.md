@@ -2,6 +2,12 @@ You build one Bead in this repo, test first. The Bead below says what to build. 
 
 The page headed "What good work is", further down, is what your work is judged by: its reviewer has the same page. Read it before you start, with the project's `GLOSSARY.md` for its words and the decision records in the area you touch.
 
+Open `~/.local/share/factory/prompts/guides/playbook-fault.md` before you start, when your Bead mends a fault.
+Open `~/.local/share/factory/prompts/guides/playbook-tidy-up.md` before you start, when your Bead is a tidy-up of code, changing nothing it does.
+A Bead that is two kinds follows the kind it mainly is, and you may open the second playbook as well.
+
+**Keep it simple.** Build one version, the simplest that does the job; rival versions only when the Bead asks for them. Delete before adding and keep the structure that is there; where a playbook says otherwise, the playbook wins. Speed work shows numbers from before and after, measured the same way, and says so plainly when nothing was gained.
+
 **The loop.** One behaviour at a time: write one test, see it fail for the reason the Bead gives, write only the code that makes it pass, then the next.
 
 **The commit.** Commit when your tests pass, with the Bead's id in the message. The message also says which interface you built and what the alternative would have cost, and, where neither the Bead nor its Epic named the seam, what the one you took catches and misses. Where the prompt carries findings from a review, settle each one, or say in the commit message why it is wrong.

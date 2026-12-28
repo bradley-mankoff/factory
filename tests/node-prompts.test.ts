@@ -288,6 +288,32 @@ void test("the builder, the agent of a small task and the reviewers get the same
 	assert.ok(!(prompts.resolve ?? "").includes("# What good work is"), "the agent that settles a clash is no builder and no reviewer");
 });
 
+void test("the printed work prompt names the fault and tidy-up playbooks in one line each, saying when to open which, and holds neither playbook's text (fac-as77.195.1)", () => {
+	const prompts = buildPrompts("");
+	const work = prompts.work ?? "";
+
+	for (const [file, kind, other] of [
+		["playbook-fault.md", "fault", "tidy"],
+		["playbook-tidy-up.md", "tidy", "fault"],
+	] as const) {
+		const naming = work.split("\n").filter((line) => line.includes(`~/.local/share/factory/prompts/guides/${file}`));
+		assert.equal(naming.length, 1, `${file} is named in one line of the work prompt`);
+
+		// The path itself holds the file's name, so take it out before looking for the kind the line names.
+		const rest = (naming[0] ?? "").replace(`~/.local/share/factory/prompts/guides/${file}`, "").toLowerCase();
+		assert.ok(rest.includes(kind), `${file}'s line says when to open it: it names a ${kind}`);
+		assert.ok(!rest.includes(other), `${file}'s line does not name the other kind`);
+
+		for (const line of readFileSync(join(root, "prompts", "guides", file), "utf8").split("\n").filter((text) => text.trim() !== "")) {
+			assert.ok(!work.includes(line), `the work prompt holds none of ${file}'s text`);
+		}
+	}
+
+	for (const kind of ["task", "review_spec", "review_standards", "resolve"]) {
+		assert.ok(!(prompts[kind] ?? "").includes("prompts/guides/playbook-"), `${kind} names no playbook`);
+	}
+});
+
 void test("only the work agent of a Run that adopts another is told that an earlier attempt stands", () => {
 	const first = buildPrompts("");
 	const second = buildPrompts("/tmp/an-adopted-runs-artifacts");
