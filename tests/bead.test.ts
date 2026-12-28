@@ -73,7 +73,7 @@ void test("an Epic whose pages are none adds nothing to what bd printed", () => 
 	assert.deepEqual(shown({ metadata: { pages: "none" } }), { status: 0, stdout: theBead, stderr: "" });
 });
 
-/** Bin/bead in a real repo whose Epic branch is app-drafts: mainFiles committed on main, branchFiles committed on app-drafts, then back on main. */
+/** What bin/bead answers in a real repo whose Epic's branch is app-drafts: mainFiles committed on main, branchFiles committed on app-drafts, then back on main. */
 const onEpicBranch = (page: string, mainFiles: Array<[string, string]>, branchFiles: Array<[string, string]>): Answer => {
 	const mac = factoryHome();
 
