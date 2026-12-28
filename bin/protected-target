@@ -9,8 +9,7 @@
 # entry protects nothing.
 #
 # It prints nothing. Exit 0 means yes, 1 means no, and 2 means the arguments were wrong.
-# bin/land, bin/landing-branch, factory land and the factory-epic-review land-epic node
-# all ask here, so none carries a copy of the matching rule that could drift.
+# Every reader of the rule asks here, so none carries a copy that could drift.
 set -eu
 
 usage() {

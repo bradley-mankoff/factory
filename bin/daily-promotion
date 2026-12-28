@@ -44,28 +44,27 @@ The pane recorded as asking is the project's Project Manager's, from its .archon
 the name bin/pm-pane gives it, so the answer's Notice goes to that Manager.
 
 A project whose Beads, git or bin/protected-target cannot be read is named in this
-program's output as skipped and stops no other project. Fetching origin runs under a time limit
-(FACTORY_PROMOTION_FETCH_TIMEOUT_SECONDS, 120 seconds where no test set one), so an origin
-that does not answer within it names its project as skipped and holds up no project after
-it. FACTORY_PROMOTION_DATE (YYYY-MM-DD HH:MM) sets the morning a run stands under and
-exists only for tests; without it the run stands under the real local time.
+program's output as skipped and stops no other project. factory_core.live.fetch_origin fetches
+under a time limit and never prompts, so an origin that hangs names its project as skipped and
+holds up no project after it. FACTORY_PROMOTION_DATE (YYYY-MM-DD HH:MM) sets the morning a run
+stands under and exists only for tests; without it the run stands under the real local time.
 """
 import json
 import os
-import subprocess
 import sys
 from datetime import datetime
 
 from factory_core.asks import LANDING, ask, ask_and_its_answer, open_ask_beads, unacted_answers
 from factory_core.epics import epics_carried
 from factory_core.landing import protected_for
+from factory_core.live import fetch_origin
 from factory_core.managers import label_for
 from factory_core.place import BIN, FACTORY_ROOT, file_value
 from factory_core.projects import (
     listed_repos, main_checkout, named_landing_branch, priority_floor, project_name,
     project_roadmap, repo_groups,
 )
-from factory_core.reads import _deadline_seconds_from_env, bd_json, git_at
+from factory_core.reads import bd_json, git_at, object_id, run_bounded
 
 # What this program keeps for each project, keyed by its main checkout: "tree", develop's
 # tree when it last asked, and "clash", the main and develop tips it last left a Notice for.
@@ -102,12 +101,6 @@ def skipped(project, reason):
     print(f"daily-promotion: skipped {project}: {reason}", file=sys.stderr)
 
 
-def object_id(repo, revision):
-    """The object a revision names in a repo, or '' where git could not answer."""
-    status, out = git_at(repo, "rev-parse", "--verify", "-q", revision)
-    return out if status == 0 else ""
-
-
 def try_join(repo, main_tip, develop_tip):
     """(tree, clashing files, problem) for moving develop onto main, moving nothing.
 
@@ -115,15 +108,9 @@ def try_join(repo, main_tip, develop_tip):
     and the clashing files are the ones git names (merge-tree's --name-only lines after the
     tree). Where git could not answer, the problem says so.
     """
-    try:
-        done = subprocess.run(
-            ["git", "-C", repo, "merge-tree", "--write-tree", "--name-only", main_tip, develop_tip],
-            capture_output=True, text=True,
-        )
-    except OSError:
-        return None, None, "git could not be read"
-    lines = done.stdout.splitlines()
-    if done.returncode == 1 and lines:
+    status, out = git_at(repo, "merge-tree", "--write-tree", "--name-only", main_tip, develop_tip, timeout=60)
+    lines = out.splitlines()
+    if status == 1 and lines:
         files = []
         for line in lines[1:]:
             if not line.strip():
@@ -131,7 +118,7 @@ def try_join(repo, main_tip, develop_tip):
             if line.strip() not in files:
                 files.append(line.strip())
         return None, files, None
-    if done.returncode != 0 or not lines:
+    if status != 0 or not lines:
         return None, None, "git could not be read while comparing develop with main"
     return lines[0].strip(), None, None
 
@@ -206,12 +193,12 @@ def tell_manager(pane, line):
     if not pane:
         return "no Manager pane could be worked out for it"
     try:
-        told = subprocess.run(
-            [os.path.join(BIN, "tell-pm"), "--known", pane, line],
-            capture_output=True, text=True, timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired) as failure:
+        # track=False, because this writes: a signal ends only reads.
+        told = run_bounded([os.path.join(BIN, "tell-pm"), "--known", pane, line], default_timeout=30, track=False)
+    except OSError as failure:
         return str(failure)
+    if told is None:
+        return "bin/tell-pm did not answer within 30 seconds"
     if told.returncode != 0:
         return (told.stderr or told.stdout).strip() or "bin/tell-pm could not leave the Notice"
     return ""
@@ -285,16 +272,8 @@ def one_project(main, floor, stamp, held):
         if protected:
             return
     root_id = str(entry["bead"])
-    seconds = _deadline_seconds_from_env("FACTORY_PROMOTION_FETCH_TIMEOUT_SECONDS", 120)
-    status, _out = git_at(main, "fetch", "-q", "origin", timeout=seconds)
-    if status is None:
-        skipped(
-            project,
-            f"origin did not answer within {seconds:g} seconds, so its branches could not be compared",
-        )
-        return
-    if status != 0:
-        skipped(project, "git could not be read, so its branches could not be compared")
+    if not fetch_origin(main):
+        skipped(project, "origin could not be read, so its branches could not be compared")
         return
     # A project that names no landing branch lands on develop where origin has one.
     develop_tip = object_id(main, "refs/remotes/origin/develop")

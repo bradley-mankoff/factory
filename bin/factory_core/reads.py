@@ -514,8 +514,7 @@ def run_or_stop(folder, what, args):
 def git_at(repo, *args, timeout=None):
     """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable.
 
-    A timeout is for a read that can hang, such as a fetch: git is cut off at it and counts
-    as unreadable. Only reads take one, since run_bounded lets a signal end what it runs.
+    Git is cut off at a timeout, where one is given, and then counts as unreadable. Only reads take one, since run_bounded lets a signal end what it runs.
     """
     command = ["git", "-C", repo, *args]
     try:
@@ -530,11 +529,17 @@ def git_at(repo, *args, timeout=None):
     return done.returncode, done.stdout.strip()
 
 
+def object_id(repo, revision):
+    """The id of the object a revision names, or '' where it names none."""
+    status, found = git_at(repo, "rev-parse", "--verify", "-q", revision)
+    return found if status == 0 else ""
+
+
 def branch_head(repo, branch):
     """The head sha of a branch where the repo names it locally or on origin, or ''."""
     for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
-        status, head = git_at(repo, "rev-parse", "--verify", "-q", ref)
-        if status == 0 and head:
+        head = object_id(repo, ref)
+        if head:
             return head
     return ""
 

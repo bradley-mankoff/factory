@@ -28,7 +28,7 @@ import tempfile
 from factory_core.place import BIN, FACTORY_ROOT, SETUP_MODELS_COMMAND, UPDATE_USAGE, USAGE
 from factory_core import managers, settings, upkeep
 from factory_core.projects import main_checkout
-from factory_core.reads import git_at, run_bounded
+from factory_core.reads import git_at, object_id, run_bounded
 
 
 def read_version_record():
@@ -445,8 +445,7 @@ def origin_was_read(repo):
 
 def commit_at(repo, ref):
     """The commit a ref names in this repo, or "" where the ref does not stand."""
-    status, commit = git_at(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
-    return commit if status == 0 else ""
+    return object_id(repo, f"{ref}^{{commit}}")
 
 
 def holds_release_script(repo, ref):
@@ -459,7 +458,9 @@ def next_minor_version(repo):
 
     0.15.0 gives 0.16.0. A leading v, as the oldest tags carry, is kept.
     """
-    _status, listed = git_at(repo, "tag", "--list")
+    status, listed = git_at(repo, "tag", "--list")
+    if status != 0:
+        sys.exit(f"factory: the tags of {repo} could not be read, so no version could be counted and nothing was landed")
     released = [tag for tag in listed.splitlines() if re.fullmatch(r"v?\d+\.\d+(\.\d+)?", tag)]
     if not released:
         return ""

@@ -45,7 +45,7 @@ import subprocess
 import sys
 from typing import NamedTuple
 
-from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch, is_ancestor
+from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch, is_ancestor, run_bounded
 from factory_core.place import BIN, USAGE, file_value
 from factory_core.projects import (
     is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
@@ -357,9 +357,9 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
         except OSError:
             return Landing(0, "", left_steps, landing_artifacts_dir)
     finally:
-        # The refusal named the file holding a check's whole output, so a folder
-        # holding one must outlast it.
-        kept_for_check_output = refused and glob.glob(os.path.join(landing_artifacts_dir, "*-check-output"))
+        # The refusal named the file holding the check's whole output, so the folder
+        # holding it must outlast the refusal.
+        kept_for_check_output = refused and os.path.isfile(os.path.join(landing_artifacts_dir, "squash-check-output"))
         if own_folder and not kept_for_check_output:
             shutil.rmtree(landing_artifacts_dir, ignore_errors=True)
 
@@ -380,19 +380,23 @@ def recorded_pass(main, commit, folder, check, approved=False):
     landing. A landing by hand has a folder of its own and reads none. The pass is on the commit's own
     tree, or, for an `approved` head, the one its final review recorded on the tree it joined, in the
     Run whose `approved` note names that head. The approval's label alone would not do, because a review
-    may have been given a narrower check.
+    may have been given a narrower check. A record that could not be read counts as no pass, so its side
+    is checked again.
     """
     if os.path.realpath(folder) != os.path.realpath(os.environ.get("ARTIFACTS_DIR") or os.devnull):
         return False
-    record = os.path.join(BIN, "full-check-record")
+
+    def record_says(*question):
+        answer = run_bounded([os.path.join(BIN, "full-check-record"), *question], default_timeout=30)
+        return answer is not None and answer.returncode == 0
+
     _, tree = git_at(main, "rev-parse", f"{commit}^{{tree}}")
     runs = os.path.join(glob.escape(os.path.dirname(os.path.realpath(folder))), "*")
     for run in glob.glob(runs):
-        if subprocess.run([record, "matches", run, tree, check]).returncode == 0:
+        if record_says("matches", run, tree, check):
             return True
-        if approved and first_line(os.path.join(run, "approved")) == commit:
-            if subprocess.run([record, "ran", run, check]).returncode == 0:
-                return True
+        if approved and first_line(os.path.join(run, "approved")) == commit and record_says("ran", run, check):
+            return True
     return False
 
 

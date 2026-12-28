@@ -32,12 +32,8 @@ const landingQuestions = (mac: Home, name: string): Array<string> => {
 };
 
 /** One daily run standing under the date named, as the 09:00 login job runs it. */
-const runDaily = (
-	mac: Home,
-	date: string,
-	extraEnv: Record<string, string> = {},
-): { status: number | null; stdout: string; stderr: string } =>
-	mac.run("daily-promotion", [], { env: { FACTORY_PROMOTION_DATE: date, ...extraEnv } });
+const runDaily = (mac: Home, date: string): { status: number | null; stdout: string; stderr: string } =>
+	mac.run("daily-promotion", [], { env: { FACTORY_PROMOTION_DATE: date } });
 
 /** An Epic develop carries onto main, as `factory land` left it labelled when it landed there. */
 const carriedEpic = (id: string, title: string): Bead => ({
@@ -519,7 +515,7 @@ void test("a project whose origin does not answer within the set time is named a
 	writeFileSync(gitStandIn, `#!/bin/sh\ncase "$*" in\n\t*hangproj*fetch*) exec sleep 30 ;;\nesac\nexec ${realGit} "$@"\n`);
 	chmodSync(gitStandIn, 0o755);
 
-	const result = runDaily(mac, DAY_ONE, { FACTORY_PROMOTION_FETCH_TIMEOUT_SECONDS: "1" });
+	const result = runDaily(mac, DAY_ONE);
 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	assert.match(result.stdout + result.stderr, /skipped hangproj/, "the hanging project is named as skipped");

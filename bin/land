@@ -377,6 +377,16 @@ skipped: this tree and this command"*)
 	refusal_status=77
 	fail "$out" "the check failed on $4, so $5"
 }
+# read_destination: after a failed push, reads $base back from origin. It leaves the tip there
+# in moved_to, and sets destination_read only where origin could be read.
+read_destination() {
+	moved_to=
+	destination_read=
+	if git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null; then
+		destination_read=1
+		moved_to=$(git rev-parse --verify -q "refs/remotes/origin/$base" || true)
+	fi
+}
 # promote_push_refused: settles a promotion whose push seemed to fail. Origin is read
 # back first (a few tries, because the drop that lost the answer is likely still down):
 # where both branches stand at the commit this move pushed, origin took the push and
@@ -927,12 +937,7 @@ squash)
 	# git reported the lease itself as "(stale info)", naming the changed base.
 	if ! push_out=$(git -C "$tmp/tree" push -q origin --force-with-lease="refs/heads/$base:$base_tip" "HEAD:refs/heads/$base" 2>&1); then
 		push_reason=$(git_failure_reason "$push_out")
-		moved_to=
-		destination_read=
-		if git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null; then
-			destination_read=1
-			moved_to=$(git rev-parse --verify -q "refs/remotes/origin/$base" || true)
-		fi
+		read_destination
 		if [ -n "$destination_read" ] && { [ -z "$moved_to" ] || ! git merge-base --is-ancestor "$base_tip" "$moved_to" 2>/dev/null; }; then
 			fail "$push_out" "$base changed after it was fetched: it was rewound or rewritten while the landing was checked, so the squash was not pushed and nothing was landed"
 		fi
@@ -997,12 +1002,7 @@ merge)
 	git worktree add -q --detach "$tmp/tree" "$head_commit"
 	check_tree "$tmp/tree" "$base" "$base_tip" "the merged tree" "$base is not pushed"
 	if ! push_out=$(git -C "$tmp/tree" push -q origin --force-with-lease="refs/heads/$base:$base_tip" "HEAD:refs/heads/$base" 2>&1); then
-		moved_to=
-		destination_read=
-		if git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null; then
-			destination_read=1
-			moved_to=$(git rev-parse --verify -q "refs/remotes/origin/$base" || true)
-		fi
+		read_destination
 		if [ -n "$destination_read" ] && [ "$moved_to" != "$base_tip" ]; then
 			fail "$push_out" "$base changed after it was fetched, so the merge was not pushed and nothing was landed"
 		fi
