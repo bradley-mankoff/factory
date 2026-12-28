@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
@@ -65,6 +65,12 @@ const recordProjectManager = (mac: Home, name: string): void => {
 	mac.manager(`pm-${name}`, { role: "pm", folder: folderOf(mac, name) });
 };
 
+/** Names staging as the project's landing branch in its own settings. */
+const landOnStaging = (mac: Home, name: string): void => {
+	mkdirSync(join(folderOf(mac, name), ".archon"), { recursive: true });
+	writeFileSync(join(folderOf(mac, name), ".archon", ".env"), "FACTORY_LANDING_BRANCH=staging\n");
+};
+
 /** Puts the Human's marked answer to the root Bead's landing question in with `factory answer`. */
 const answerLanding = (mac: Home, name: string, mark: "yes" | "no", words: string): void => {
 	const result = mac.run("factory", ["answer", `--${mark}`, rootId(name), words], { cwd: folderOf(mac, name) });
@@ -115,17 +121,17 @@ const pushFile = (mac: Home, folder: string, branch: string, file: string, words
 };
 
 /** A scratch project whose develop and main changed the same file differently, with its Manager recorded. */
-const clashingProject = (mac: Home) => {
-	const folder = mac.project("clashing", { beads: [carriedEpic("clashing-epic-a", "Build the Epic work")] });
+const clashingProject = (mac: Home, name = "clashing") => {
+	const folder = mac.project(name, { beads: [carriedEpic(`${name}-epic-a`, "Build the Epic work")] });
 
-	mac.origin("clashing", ["main"]);
+	mac.origin(name, ["main"]);
 	pushFile(mac, folder, "main", "clash.txt", "base words\n");
 	mac.git(folder, "branch", "develop");
 	pushFile(mac, folder, "develop", "clash.txt", "develop words\n");
 	pushFile(mac, folder, "main", "clash.txt", "main words\n");
-	recordProjectManager(mac, "clashing");
+	recordProjectManager(mac, name);
 
-	const noticePath = join(mac.home, ".local", "share", "factory", "notices", "pm-clashing.md");
+	const noticePath = join(mac.home, ".local", "share", "factory", "notices", `pm-${name}.md`);
 
 	const notices = (): Array<string> => (existsSync(noticePath) ? readFileSync(noticePath, "utf8").split("\n").filter(Boolean) : []);
 
@@ -519,6 +525,124 @@ void test("a project whose origin does not answer within the set time is named a
 	assert.match(result.stdout + result.stderr, /skipped hangproj/, "the hanging project is named as skipped");
 	assert.deepEqual(landingQuestions(mac, "hangproj"), [], "the hanging project is not asked");
 	assert.equal(landingQuestions(mac, "afterhang").length, 1, "the project after it is still asked");
+});
+
+void test("with main or develop protected in the Profile, no question is put, no Notice about a clash is left and nothing is printed about that project", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "wardmain", [carriedEpic("wardmain-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "warddevelop", [carriedEpic("warddevelop-epic-a", "Build the Epic work")]);
+	const { notices } = clashingProject(mac, "wardclash");
+	mac.profile('PROTECTED_TARGETS="wardmain:main warddevelop:develop wardclash:main"\n');
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	for (const name of ["wardmain", "warddevelop", "wardclash"]) {
+		assert.deepEqual(landingQuestions(mac, name), [], `${name} gets no landing question`);
+		assert.ok(!(result.stdout + result.stderr).includes(name), `nothing is printed about ${name}`);
+	}
+
+	assert.deepEqual(notices(), [], "no Notice about a clash is left where main is protected");
+});
+
+void test("a project whose own settings name a landing branch other than develop is left alone without a word", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "staginglanding", [carriedEpic("staginglanding-epic-a", "Build the Epic work")]);
+	landOnStaging(mac, "staginglanding");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "staginglanding"), [], "no landing question is put where the landing branch is not develop");
+	assert.ok(!(result.stdout + result.stderr).includes("staginglanding"), "nothing is printed about that project");
+});
+
+void test("where bin/protected-target cannot answer, the project is named as skipped and the other projects are still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "brokenprot", [carriedEpic("brokenprot-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "afterbroken", [carriedEpic("afterbroken-epic-a", "Ship the release notes")]);
+	// The Profile is sourced by bin/protected-target with the repo as its first argument, so a
+	// Profile that ends there for the one repo stands in for protected-target being unable to
+	// answer about that project, while it still answers about the next one.
+	mac.profile('if [ "$1" = "brokenprot" ]; then echo "the Profile could not be read" >&2; exit 2; fi\nPROTECTED_TARGETS=""\n');
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /skipped brokenprot/, "the project protected-target cannot answer about is named as skipped");
+	assert.deepEqual(landingQuestions(mac, "brokenprot"), [], "that project is not asked");
+	assert.equal(landingQuestions(mac, "afterbroken").length, 1, "the other project is still asked");
+});
+
+void test("after a yes whose move was refused and which was marked acted on, the next morning puts no question while develop holds the same files and puts one once something new has landed on develop", () => {
+	const mac = factoryHome();
+
+	const folder = projectWithDevelopAhead(mac, "yesrefused", [carriedEpic("yesrefused-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "yesrefused");
+	assert.equal(runDaily(mac, DAY_ONE).status, 0);
+	answerLanding(mac, "yesrefused", "yes", "yes");
+	actOnLanding(mac, "yesrefused");
+	// The yes's move was refused, so main never took develop's files: develop stands as it stood
+	// when the yes was asked for, with nothing new landed on it since.
+	const sameWork = runDaily(mac, DAY_TWO);
+
+	assert.equal(sameWork.status, 0, sameWork.stderr || sameWork.stdout);
+	assert.equal(landingQuestions(mac, "yesrefused").length, 1, "the refused yes is not asked about again while develop holds the same files");
+
+	pushFile(mac, folder, "develop", "new-work.txt", "new work\n");
+	addBead(mac, "yesrefused", carriedEpic("yesrefused-epic-b", "Teach the page to sing"));
+
+	const newWork = runDaily(mac, DAY_TWO);
+
+	assert.equal(newWork.status, 0, newWork.stderr || newWork.stdout);
+	const questions = landingQuestions(mac, "yesrefused");
+	assert.equal(questions.length, 2, "the new work is asked about");
+	assert.ok(questions[1]?.includes("Teach the page to sing"), `the second question names the new Epic: ${questions[1]}`);
+});
+
+void test("with main protected or a landing branch other than develop, nothing is printed even where origin cannot be reached", () => {
+	const mac = factoryHome();
+
+	const ward = projectWithDevelopAhead(mac, "wardoff", [carriedEpic("wardoff-epic-a", "Build the Epic work")]);
+	const stage = projectWithDevelopAhead(mac, "stageoff", [carriedEpic("stageoff-epic-a", "Build the Epic work")]);
+	landOnStaging(mac, "stageoff");
+	mac.profile('PROTECTED_TARGETS="wardoff:main"\n');
+
+	// Each origin now names a folder that is not there, as a Mac off the network its repos
+	// need stands at 09:00: neither project can be fetched, and neither can ever be asked.
+	for (const folder of [ward, stage]) {
+		mac.git(folder, "remote", "set-url", "origin", join(mac.home, "no-such-origin.git"));
+	}
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	for (const name of ["wardoff", "stageoff"]) {
+		assert.deepEqual(landingQuestions(mac, name), [], `${name} gets no landing question`);
+		assert.ok(!(result.stdout + result.stderr).includes(name), `nothing is printed about ${name} where its origin cannot be reached`);
+	}
+});
+
+void test("a project whose develop is new on origin and named by no setting is still asked once origin is fetched", () => {
+	const mac = factoryHome();
+
+	const folder = projectWithDevelopAhead(mac, "newdevelop", [carriedEpic("newdevelop-epic-a", "Build the Epic work")]);
+	// Neither a local develop nor origin's as this clone last fetched it: the branch is new on
+	// origin, so only the fetch this run makes can show that the landing branch is develop.
+	mac.git(folder, "branch", "-D", "develop");
+	mac.git(folder, "update-ref", "-d", "refs/remotes/origin/develop");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const questions = landingQuestions(mac, "newdevelop");
+	assert.equal(questions.length, 1, "the project is asked about the develop origin now shows");
+	assert.ok(questions[0]?.includes("Build the Epic work"), `the question names the carried Epic: ${questions[0]}`);
 });
 
 void test("no second question is put on the same day, though the first was answered yes and acted on", () => {

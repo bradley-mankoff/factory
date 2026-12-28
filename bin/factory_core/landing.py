@@ -255,8 +255,8 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     still named in it. A caller naming no folder that stands, as a hand run does,
     gets a folder of this command's own for the note, removed once the landing
     ends — except that a refused landing which
-    left a check's whole output there (`squash-check-output` or
-    `promotion-check-output`) keeps that folder standing, at the path the refusal
+    left a check's whole output there (`squash-check-output`, which every landing's
+    check leaves) keeps that folder standing, at the path the refusal
     names, for the caller to read the failure from (fac-as77.67.2). This returns a
     Landing: that line — the merged pull request or the squash — and the
     steps bin/land itself left after the landing (the merged branch left on origin

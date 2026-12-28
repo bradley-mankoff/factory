@@ -53,10 +53,12 @@
 # pushing it.
 # Two landings onto one branch never race, and the second builds on the first. The push
 # names the tip the landing read as the expected value, so it never overwrites a
-# destination that moved, was rewound or was rewritten meanwhile. A destination that only
-# moved on, or a push refused with no move, releases the queue and goes back in once, to be
-# rebuilt and checked on the newer tip where it moved on, then reports in one plain sentence
-# if it fails again; a rewound or rewritten destination is reported at once and never landed on.
+# destination that moved, was rewound or was rewritten meanwhile. Only a squash landing
+# goes back in the queue once, where its destination only moved on or its push was refused
+# with no move, to be rebuilt and checked on the newer tip where it moved on, then reports
+# in one plain sentence if it fails again; a rewound or rewritten destination is reported
+# at once and never landed on. A --merge landing refuses at once in those cases instead,
+# because its settlement was made against the tip it names and no merge is rebuilt here.
 #
 #   --hold        stop before the base branch moves, for a Workflow that puts a Human gate
 #                 in between: open the pull request, or build and check the squash.
