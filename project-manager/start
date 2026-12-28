@@ -17,6 +17,8 @@
 # named by bin/pm-pane, and the same name goes out as FACTORY_PM_AGENT, so a Run started here says
 # whom to tell.
 factory=$(cd "$(dirname "$0")/.." && pwd)
+# By the path of a version's own folder (scripts/install-version), it goes on by the one that lasts.
+[ ! -L "$factory/../in-use" ] || factory=$(cd "$factory/../.." && pwd)
 
 # The Factory's own pi, which install pins in the Factory's root and runs through the commands/pi script,
 # so a Manager runs the version the Factory set and never the person's own. A checkout with

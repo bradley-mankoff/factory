@@ -30,10 +30,10 @@ const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provid
 const chainsTemplate = path.join(repoRoot, "project-manager", "chains.md");
 
 /** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2). */
-const allRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+const allRoles = ["pm", "em", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 /** The warning's own naming of every role, as one text a blank Chains file earns. */
-const missingEveryRole = "Missing: pm, em, eo, gm, work, spec-review, standards-review, demo, scout";
+const missingEveryRole = "Missing: pm, em, eo, gm, work, work-advisor, landing, review, spec-check, demo, scout";
 
 /** The command the warning tells the person to run in a terminal to set every role's models. */
 const setupModelsCommand = "~/.local/share/factory/release/scripts/setup models --yes";

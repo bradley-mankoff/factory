@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { copyOf, putStandInBd } from "./fixtures/copy-template.ts";
@@ -113,6 +113,19 @@ const lastLandingLine = (stdout: string): string => {
 /** The subject of a branch's tip commit on the remote. */
 const subjectAt = (mac: Mac, branch: string): string =>
 	execFileSync("git", ["-C", mac.remote, "log", "-1", "--format=%s", branch], { encoding: "utf8" }).trim();
+
+/** A full-check stand-in that records each run, so a test can count the checks a move ran. */
+const countingCheck = (mac: Mac) => {
+	const count = join(mac.dir, "check-count.txt");
+	const check = join(mac.dir, "counting-check.sh");
+	writeFileSync(check, `#!/bin/sh\nprintf 'ran\\n' >> "$CHECK_COUNT"\n`, { mode: 0o755 });
+
+	return { check, count };
+};
+
+/** How many times a counting check ran, or 0 while its file was never written. */
+const checkRuns = (count: string): number =>
+	(existsSync(count) ? readFileSync(count, "utf8").trim().split("\n").filter(Boolean) : []).length;
 
 /** A clone beside the bare remote that a check can push a commit from, standing in for another writer. */
 const concurrentWriter = (mac: Mac, branch: string): string => {
@@ -976,6 +989,45 @@ void test("a rejected promotion landing reaches the PM who asked it, not the EM"
 
 		assert.match(mac.notice("pm-repo"), /no, the heading is wrong/, "the PM's Notice file carries the Human's words");
 		assert.doesNotMatch(mac.notice(`em-repo-${epic}`), /no, the heading is wrong/, "the rejection is not sent to the EM");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a yes to a later decision Ask on the root Bead does not approve a promotion whose landing Ask was answered no", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, rootBead, "no", "no");
+		assert.equal(mac.run(["ask", rootBead, "decision", "Which heading should the page carry?"]).status, 0);
+		assert.equal(mac.run(["answer", "--yes", rootBead, "yes, the short heading"], { pmAgent: null }).status, 0);
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the promotion is refused");
+		assert.match(result.stderr, /rejected/, "the refusal reads the landing Ask's own no, not the decision's yes");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing Ask covered by a later decision Ask, answered and acted on, still gives a promotion no yes", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, rootBead);
+		assert.equal(mac.run(["ask", rootBead, "decision", "--replace", "Which heading should the page carry?"]).status, 0);
+		assert.equal(mac.run(["answer", "--yes", rootBead, "yes, the short heading"], { pmAgent: null }).status, 0);
+		assert.equal(mac.run(["acted", rootBead]).status, 0);
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the promotion is refused");
+		assert.match(result.stderr, /still open/, "the refusal reads the landing Ask as still open, not the decision's yes");
+		assert.equal(ref(mac, "main"), before, "main does not move");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -2204,7 +2256,7 @@ void test("factory land --promote ends with one last line naming the promotion's
 		assert.notEqual(ref(mac, "main"), before, "main moved: develop promoted onto it");
 		const lastLine = lastLandingLine(result.stdout);
 		assert.match(lastLine, /promoted develop onto main for repo/, "the last line names the outcome");
-		assert.match(lastLine, /squashed onto main and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /moved main to develop's own commit and pushed it/, "the last line names the landing's reason");
 		assert.match(lastLine, /carrying fac-9/, "the last line names the Epic the promotion carried");
 		assert.match(lastLine, /marking fac-0's promotion approval used failed/, "the last line names the approval's used mark as left");
 		assert.match(lastLine, /left for the Manager that started the review/, "the last line names the step as left for the Manager that started the review");
@@ -2244,6 +2296,923 @@ void test("factory land --promote moves develop onto main after its approved lan
 		assert.notEqual(ref(mac, "main"), before, "main moved");
 		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work reached main");
 		assert.equal(fileAt(mac, "main", "dev.txt"), "from develop\n", "develop's own work reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** Writes a script at `path` that, the first time it runs, pushes a commit to `branch` from another writer's clone, which it returns. */
+const writeRivalPush = (mac: Mac, branch: string, path: string): string => {
+	const writer = concurrentWriter(mac, branch);
+	const moved = join(mac.dir, "rival-pushed");
+	writeFileSync(
+		path,
+		`#!/bin/sh\n[ -e "${moved}" ] && exit 0\n: > "${moved}"\nunset $(git rev-parse --local-env-vars)\necho moved > "${writer}/mover.txt"\ngit -C "${writer}" add mover.txt\ngit -C "${writer}" commit -q -m "Another push moved ${branch}"\ngit -C "${writer}" push -q origin ${branch}\n`,
+		{ mode: 0o755 },
+	);
+
+	return writer;
+};
+
+/** A Mac where main holds one commit develop lacks, as a direct push to main leaves it: the Epic landed on develop, then main gained its own commit. */
+const macWithMainAheadOfDevelop = (options: { pullRequest?: boolean } = {}): Mac => {
+	const mac = makeMac(options);
+
+	mac.approveEpicReview();
+	assert.equal(mac.run(["land", epic]).status, 0);
+	git(mac.repo, "checkout", "-q", "main");
+	writeFileSync(join(mac.repo, "main-only.txt"), "from main only\n");
+	git(mac.repo, "add", "main-only.txt");
+	git(mac.repo, "commit", "-qm", "main only work");
+	git(mac.repo, "push", "-q", "origin", "main");
+	git(mac.repo, "checkout", "-q", "develop");
+	git(mac.repo, "pull", "-q", "origin", "develop");
+
+	return mac;
+};
+
+void test("factory land --promote twice: the second move succeeds after changing a line the first changed, and main and develop name the same commit after each", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const first = mac.run(["land", "--promote"]);
+
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "after the first move main and develop name the same commit");
+
+		// Develop changes a line the first move carried to main.
+		git(mac.repo, "checkout", "-q", "develop");
+		git(mac.repo, "pull", "-q", "origin", "develop");
+		writeFileSync(join(mac.repo, "epic.txt"), "the Epic's work, changed after the first move\n");
+		git(mac.repo, "add", "epic.txt");
+		git(mac.repo, "commit", "-qm", "change a line the first move carried");
+		git(mac.repo, "push", "-q", "origin", "develop");
+		git(mac.repo, "checkout", "-q", "main");
+		git(mac.repo, "pull", "-q", "origin", "main");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const second = mac.run(["land", "--promote"]);
+
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "after the second move main and develop name the same commit");
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work, changed after the first move\n", "the changed line reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main holds a commit develop lacks merges main into develop, runs the full check on the merge, and moves both branches to it", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		const checkedHead = join(mac.dir, "checked-head.txt");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(check, `#!/bin/sh\ngit rev-parse HEAD > "$CHECKED_HEAD"\n`, { mode: 0o755 });
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECKED_HEAD: checkedHead } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "main and develop name the merge together");
+		const parents = git(mac.remote, "rev-list", "--parents", "-n", "1", ref(mac, "main")).split(" ").slice(1).sort();
+		assert.deepEqual(parents, [beforeDevelop, beforeMain].sort(), "the merge joins the two tips it read");
+		assert.equal(readFileSync(checkedHead, "utf8").trim(), ref(mac, "main"), "the full check ran on the merge");
+		assert.ok(mac.bead(rootBead).labels.includes("landing-used"), "the yes is spent on the move that happened");
+		assert.equal(fileAt(mac, "main", "main-only.txt"), "from main only\n", "main's own work is in the merge");
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work is in the merge");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote holds the landing queues of both main and develop while it runs", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		const queues = join(mac.dir, "queues.txt");
+		const check = join(mac.dir, "check.sh");
+		// The check tries each branch's landing queue without waiting.
+		writeFileSync(check, `#!/bin/sh\nif lockf -kt 0 "$HOME/.local/share/factory/land-queues/repo/main.lock" true 2>/dev/null; then echo main-free >> "$QUEUES"; else echo main-held >> "$QUEUES"; fi\nif lockf -kt 0 "$HOME/.local/share/factory/land-queues/repo/develop.lock" true 2>/dev/null; then echo develop-free >> "$QUEUES"; else echo develop-held >> "$QUEUES"; fi\n`, { mode: 0o755 });
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, QUEUES: queues } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(readFileSync(queues, "utf8").trim().split("\n"), ["main-held", "develop-held"]);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where the full check fails on the merge moves neither branch and leaves the yes unused", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	// The folder factory-land keeps standing outside this test's own folder, when the
+	// refusal names a saved check output in it: the finally below removes it.
+	let keptFolder = "";
+
+	try {
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: "false" } });
+
+		assert.notEqual(result.status, 0, "the promotion is refused when the check fails on the merge");
+		assert.match(result.stdout + result.stderr, /check failed on the tree this promotion would push/, "the refusal names the checked tree");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+
+		keptFolder = dirname(namedSavedOutput(result.stdout + result.stderr));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+
+		if (keptFolder) {rmSync(keptFolder, { recursive: true, force: true });}
+	}
+});
+
+void test("factory land --promote where merging main into develop conflicts moves neither branch, leaves the yes unused, and one sentence names the files", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		git(mac.repo, "checkout", "-q", "main");
+		writeFileSync(join(mac.repo, "README.md"), "from main\n");
+		git(mac.repo, "add", "README.md");
+		git(mac.repo, "commit", "-qm", "main changes the first line");
+		git(mac.repo, "push", "-q", "origin", "main");
+		git(mac.repo, "checkout", "-q", "develop");
+		git(mac.repo, "pull", "-q", "origin", "develop");
+		writeFileSync(join(mac.repo, "README.md"), "from develop\n");
+		git(mac.repo, "add", "README.md");
+		git(mac.repo, "commit", "-qm", "develop changes the first line");
+		git(mac.repo, "push", "-q", "origin", "develop");
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the promotion is refused when the merge conflicts");
+		const shown = result.stdout + result.stderr;
+		assert.match(shown, /conflicted in README\.md/, "one sentence names the file the merge conflicted in");
+		const conflictLines = shown.split("\n").filter((line) => line.includes("conflicted in"));
+		assert.equal(conflictLines.length, 1, "the files are named in one sentence");
+		assert.doesNotMatch(conflictLines[0], /\w\.\s+\w/, "that line is one sentence");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main moves on origin between the read and the push overwrites nothing and moves neither branch", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		const beforeDevelop = ref(mac, "develop");
+		const check = join(mac.dir, "check.sh");
+		const writer = writeRivalPush(mac, "main", check);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check } });
+
+		assert.notEqual(result.status, 0, "the promotion is refused when main moved meanwhile");
+		assert.match(result.stdout + result.stderr, /main moved on origin/, "the refusal names the branch that moved");
+		assert.equal(ref(mac, "main"), git(writer, "rev-parse", "HEAD"), "main stays where the other writer put it");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move either");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where develop moves on origin between the read and the push overwrites nothing and moves neither branch", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		const beforeMain = ref(mac, "main");
+		const check = join(mac.dir, "check.sh");
+		const writer = writeRivalPush(mac, "develop", check);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check } });
+
+		assert.notEqual(result.status, 0, "the promotion is refused when develop moved meanwhile");
+		assert.match(result.stdout + result.stderr, /develop moved on origin/, "the refusal names the branch that moved");
+		assert.equal(ref(mac, "develop"), git(writer, "rev-parse", "HEAD"), "develop stays where the other writer put it");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move either");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main already holds everything develop has says there is nothing to move and leaves the yes unused", () => {
+	const mac = makeMac();
+
+	try {
+		git(mac.repo, "push", "-q", "origin", "develop:main");
+		const before = ref(mac, "main");
+		assert.equal(before, ref(mac, "develop"), "both branches name the one commit");
+		const { check, count } = countingCheck(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECK_COUNT: count } });
+
+		assert.notEqual(result.status, 0, "there is nothing to move");
+		assert.match(result.stdout + result.stderr, /nothing to move/, "the promotion says there is nothing to move");
+		assert.equal(checkRuns(count), 0, "no check runs where the move would change no file");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main is ahead of develop says there is nothing to move, runs no check, and leaves the yes unused", () => {
+	const mac = makeMac();
+
+	try {
+		git(mac.repo, "push", "-q", "origin", "develop:main");
+		git(mac.repo, "checkout", "-q", "main");
+		git(mac.repo, "pull", "-q", "origin", "main");
+		writeFileSync(join(mac.repo, "main-only.txt"), "from main only\n");
+		git(mac.repo, "add", "main-only.txt");
+		git(mac.repo, "commit", "-qm", "main only work");
+		git(mac.repo, "push", "-q", "origin", "main");
+		git(mac.remote, "merge-base", "--is-ancestor", "develop", "main");
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		const { check, count } = countingCheck(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECK_COUNT: count } });
+
+		assert.notEqual(result.status, 0, "there is nothing to move");
+		assert.match(result.stdout + result.stderr, /nothing to move/, "the promotion says there is nothing to move");
+		assert.equal(checkRuns(count), 0, "no check runs where the move would change no file on main");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main holds develop's files in a squashed commit of its own says there is nothing to move, runs no check, and leaves the yes unused", () => {
+	const mac = makeMac();
+
+	try {
+		// The state an old squash promotion leaves: develop squashed onto main, so the
+		// files are the same on both branches but no commit is shared.
+		git(mac.repo, "checkout", "-q", "main");
+		git(mac.repo, "merge", "-q", "--squash", "develop");
+		git(mac.repo, "commit", "-qm", "promoted by the old squash");
+		git(mac.repo, "push", "-q", "origin", "main");
+		assert.notEqual(ref(mac, "main"), ref(mac, "develop"), "the branches name different commits");
+		assert.equal(git(mac.remote, "rev-parse", "main^{tree}"), git(mac.remote, "rev-parse", "develop^{tree}"), "the branches hold the same files");
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		const { check, count } = countingCheck(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECK_COUNT: count } });
+
+		assert.notEqual(result.status, 0, "there is nothing to move");
+		assert.match(result.stdout + result.stderr, /nothing to move/, "the promotion says there is nothing to move");
+		assert.equal(checkRuns(count), 0, "no check runs where the move would change no file on main");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+		assert.doesNotMatch(mac.news(), /Work reached main/, "no news says work reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main simply moves to develop's own commit runs no check", () => {
+	const mac = makeMac();
+
+	try {
+		const beforeDevelop = ref(mac, "develop");
+		assert.notEqual(ref(mac, "main"), beforeDevelop, "main lacks what develop holds");
+		const { check, count } = countingCheck(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: { FACTORY_CHECK: check, CHECK_COUNT: count } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(checkRuns(count), 0, "no check runs where main gets the very files develop already has");
+		assert.equal(ref(mac, "main"), beforeDevelop, "main moves to develop's own commit");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(mac.bead(rootBead).labels.includes("landing-used"), "the yes is spent on the move that happened");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where main moves on origin between the read and the simple move to develop's commit overwrites nothing and moves neither branch", () => {
+	const mac = makeMac();
+
+	try {
+		const beforeDevelop = ref(mac, "develop");
+		// No check runs on this move, so the other writer pushes from git's pre-push hook.
+		const writer = writeRivalPush(mac, "main", join(mac.repo, ".git", "hooks", "pre-push"));
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the promotion is refused when main moved meanwhile");
+		assert.match(result.stdout + result.stderr, /main moved on origin/, "the refusal names the branch that moved");
+		assert.equal(ref(mac, "main"), git(writer, "rev-parse", "HEAD"), "main stays where the other writer put it");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move either");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote refuses where the Profile protects develop, and leaves the yes unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		mac.addProfileLine('PROTECTED_TARGETS="repo:develop"');
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the protected branch refuses the promotion");
+		assert.match(result.stdout + result.stderr, /protects repo's develop/, "the refusal names the protected branch");
+		assert.equal(ref(mac, "main"), beforeMain, "main does not move");
+		assert.equal(ref(mac, "develop"), beforeDevelop, "develop does not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes stays unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote in a project that lands by pull request merges and moves both branches the same way, and opens no pull request", () => {
+	const mac = macWithMainAheadOfDevelop({ pullRequest: true });
+
+	try {
+		const beforeMain = ref(mac, "main");
+		const beforeDevelop = ref(mac, "develop");
+		const ghBefore = mac.ghCalls();
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(mac.ghCalls(), ghBefore, "the promotion opens no pull request");
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "main and develop name the merge together");
+		const parents = git(mac.remote, "rev-list", "--parents", "-n", "1", ref(mac, "main")).split(" ").slice(1).sort();
+		assert.deepEqual(parents, [beforeDevelop, beforeMain].sort(), "the merge joins the two tips it read");
+		assert.equal(fileAt(mac, "main", "main-only.txt"), "from main only\n", "main's own work is in the merge");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote fast-forwards a clean checkout standing on develop to the merge both branches moved to", () => {
+	const mac = macWithMainAheadOfDevelop();
+
+	try {
+		// The main checkout stands clean on develop: the project's `.archon/.env` is
+		// kept out of git the way install keeps it, so it does not dirty the checkout.
+		writeFileSync(join(mac.repo, ".git", "info", "exclude"), ".archon/\n", { flag: "a" });
+		assert.equal(git(mac.repo, "status", "--porcelain"), "", "the checkout standing on develop is clean");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "both branches moved to the merge");
+		assert.equal(git(mac.repo, "rev-parse", "HEAD"), ref(mac, "develop"), "the clean checkout on develop followed develop to the merge");
+		assert.equal(readFileSync(join(mac.repo, "main-only.txt"), "utf8"), "from main only\n", "main's own work is in the checkout");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/**
+ * A stand-in `scripts/release` committed on develop and pushed there, as the Factory's own
+ * release script stands on both branches, so a promotion that moves main carries it onto main.
+ * It writes each call, the commit and branch it ran on, the main tip on the remote at that
+ * moment and any notes file it was given to the order log, and fails where RELEASE_FAIL is 1.
+ * As the real script does, it refuses a branch with no upstream, so a release worktree
+ * standing on a bare commit instead of origin's main is caught here as it is in life.
+ */
+const installReleaseScript = (mac: Mac): void => {
+	git(mac.repo, "fetch", "-q", "origin");
+	git(mac.repo, "checkout", "-q", "-B", "develop", "refs/remotes/origin/develop");
+	mkdirSync(join(mac.repo, "scripts"), { recursive: true });
+	writeFileSync(
+		join(mac.repo, "scripts", "release"),
+		`#!/bin/sh
+printf 'release %s\\n' "$*" >> "$ORDER_LOG"
+printf 'release-head %s\\n' "$(git rev-parse HEAD)" >> "$ORDER_LOG"
+printf 'release-branch %s\\n' "$(git rev-parse --abbrev-ref HEAD)" >> "$ORDER_LOG"
+printf 'release-main %s\\n' "$(git -C "$REMOTE" rev-parse refs/heads/main)" >> "$ORDER_LOG"
+branch=$(git rev-parse --abbrev-ref HEAD)
+upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || { printf 'release: %s has no upstream, so no release was cut\\n' "$branch" >&2; exit 1; }
+if [ -n "$2" ] && [ -f "$2" ]; then printf 'release-notes-begin\\n' >> "$ORDER_LOG"; cat "$2" >> "$ORDER_LOG"; printf 'release-notes-end\\n' >> "$ORDER_LOG"; fi
+if [ "$RELEASE_FAIL" = "1" ]; then printf 'release: stand-in failure\\n' >&2; exit 1; fi
+printf 'released %s\\n' "$1"
+`,
+		{ mode: 0o755 },
+	);
+	git(mac.repo, "add", "scripts/release");
+	git(mac.repo, "commit", "-qm", "stand-in release script");
+	git(mac.repo, "push", "-q", "origin", "develop");
+	git(mac.repo, "checkout", "-q", "main");
+};
+
+/** The other Mac a promotion under test brings to a release: its home and the release folder its install names. */
+type Peer = { home: string; source: string };
+
+/**
+ * The other Mac, stood in at the ssh edge: a home holding an install whose version record
+ * names a local release folder as its source, a `latest` file there naming the release it
+ * runs, and a stand-in `factory` that writes down being told to update. The stand-in `ssh`
+ * on this Mac's PATH logs each call and runs the remote command in that home over a bare
+ * PATH, as a non-interactive ssh shell has, failing the update call where SSH_FAIL_UPDATE
+ * is 1 and cutting a release-file send short at SSH_CUT_BYTES bytes then failing, as a
+ * connection dropping mid-send does. The Profile gains the peer, as a Mac with one names it.
+ */
+const installPeer = (mac: Mac): Peer => {
+	const home = join(mac.dir, "peer-home");
+	const source = join(home, "releases");
+	const factoryBin = join(home, ".local", "share", "factory", "bin");
+	mkdirSync(factoryBin, { recursive: true });
+	mkdirSync(source, { recursive: true });
+	writeFileSync(join(home, ".local", "share", "factory", "version.json"), `${JSON.stringify({ version: "0.15.0", source })}\n`);
+	writeFileSync(join(source, "latest"), "0.15.0\n");
+	writeFileSync(
+		join(factoryBin, "factory"),
+		`#!/bin/sh
+printf 'peer-update %s\\n' "$*" >> "$ORDER_LOG"
+printf 'peer-update-source %s\\n' "$(ls "$PEER_SOURCE" | tr '\\n' ' ')" >> "$ORDER_LOG"
+`,
+		{ mode: 0o755 },
+	);
+	writeFileSync(
+		join(mac.dir, "bin", "ssh"),
+		`#!/bin/sh
+printf 'ssh %s\\n' "$*" >> "$ORDER_LOG"
+for last; do :; done
+printf '%s\\n' "$last" >> "$SSH_LOG"
+case "$last" in
+*bin/factory*update*)
+if [ "$SSH_FAIL_UPDATE" = "1" ]; then printf 'ssh: peer update refused\\n' >&2; exit 1; fi
+;;
+*".tar.gz.uploading"*)
+if [ -n "$SSH_CUT_BYTES" ]; then head -c "$SSH_CUT_BYTES" | /usr/bin/env HOME="$PEER_HOME" PATH=/usr/bin:/bin /bin/sh -c "$last"; exit 255; fi
+;;
+esac
+exec /usr/bin/env HOME="$PEER_HOME" PATH=/usr/bin:/bin /bin/sh -c "$last"
+`,
+		{ mode: 0o755 },
+	);
+	mac.addProfileLine("GM_PEER=peer-mac");
+
+	return { home, source };
+};
+
+/** Tags `version` on the remote's main, as the newest release stands tagged there. */
+const tagRelease = (mac: Mac, version = "0.15.0"): void => {
+	git(mac.repo, "tag", version, ref(mac, "main"));
+	git(mac.repo, "push", "-q", "origin", version);
+};
+
+/** The lines a stand-in log holds, or none where it was never written. */
+const logLines = (path: string): Array<string> =>
+	(existsSync(path) ? readFileSync(path, "utf8") : "").split("\n").filter(Boolean);
+
+/** What the first line of an order log under this name says after the name, or "" where none does. */
+const loggedAs = (order: Array<string>, name: string): string =>
+	order.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? "";
+
+/**
+ * A git stand-in at the edge: the promotion's atomic push really pushes, then reports failure, as a
+ * connection dropping before git hears the answer does. `afterwards` is shell run before every other
+ * call, which then passes through to the real git.
+ */
+const installGitThatLosesThePushAnswer = (mac: Mac, afterwards = ""): void => {
+	const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	writeFileSync(
+		join(mac.dir, "bin", "git"),
+		`#!/bin/sh
+case " $* " in
+*" --atomic "*)
+'${realGit}' "$@"
+: > '${join(mac.dir, "pushed")}'
+exit 1
+;;
+esac
+${afterwards}
+exec '${realGit}' "$@"
+`,
+		{ mode: 0o755 },
+	);
+};
+
+/** The environment a promotion under a stand-in release script and peer runs with. */
+type ReleaseEnvironment = Record<string, string>;
+
+const releaseEnv = (mac: Mac, peer?: Peer, extra: ReleaseEnvironment = {}) => {
+	const base = { ORDER_LOG: join(mac.dir, "order.log"), SSH_LOG: join(mac.dir, "ssh.log") };
+	const withPeer = peer ? { ...base, PEER_HOME: peer.home, PEER_SOURCE: peer.source } : base;
+
+	return { ...withPeer, ...extra };
+};
+
+void test("factory land --promote cuts the release from main and brings the other Mac to it, in that order", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved");
+		const order = logLines(join(mac.dir, "order.log"));
+		const releaseAt = order.findIndex((line) => line.startsWith("release "));
+		const sendAt = order.findIndex((line) => line.startsWith("ssh ") && line.includes(".tar.gz.uploading"));
+		const updateAt = order.findIndex((line) => line.startsWith("peer-update "));
+		assert.ok(releaseAt >= 0, "the release script ran");
+		assert.ok(sendAt > releaseAt, "the file was sent after the release was cut");
+		assert.ok(updateAt > sendAt, "the other Mac was told to update after the file arrived");
+		assert.ok(order[releaseAt].startsWith("release 0.16.0 "), "the version is the next minor after 0.15.0, and a notes file followed it");
+		assert.equal(loggedAs(order, "release-main"), ref(mac, "main"), "main had already moved when the release was cut");
+		assert.equal(loggedAs(order, "release-head"), ref(mac, "main"), "the release was cut from main's commit");
+		const notes = order.slice(order.indexOf("release-notes-begin") + 1, order.indexOf("release-notes-end")).join("\n");
+		assert.match(notes, /Build the Epic work/, "the release text lists the title of the Epic it carries");
+		const archive = join(peer.source, "0.16.0.tar.gz");
+		assert.ok(existsSync(archive), "the whole release file stands in the folder the other Mac's install names as its source");
+		const held = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" });
+		assert.match(held, /epic\.txt/, "the file holds the promoted work");
+		assert.match(held, /dev\.txt/, "the file holds develop's own work");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.16.0\n", "the latest file moved to the new release");
+		assert.match(lastLandingLine(result.stdout), /cut release 0\.16\.0/, "the last line names the release cut");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote --release names the release version instead of the next minor one", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote", "--release", "0.20.0"], { env: releaseEnv(mac, peer) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const order = logLines(join(mac.dir, "order.log"));
+		assert.ok(order.some((line) => line.startsWith("release 0.20.0 ")), "the release script received the version the Manager named");
+		assert.ok(existsSync(join(peer.source, "0.20.0.tar.gz")), "the named version's file stands on the other Mac");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.20.0\n", "the latest file names the version that was named");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote --release refuses a version starting with a dash before anything moves", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote", "--release", "-h"]);
+
+		assert.notEqual(result.status, 0, "a dash-led version is refused");
+		assert.equal(ref(mac, "main"), before, "main did not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes is unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote --release refuses a version whose tag already stands before main moves", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		tagRelease(mac, "0.20.0");
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote", "--release", "0.20.0"], { env: releaseEnv(mac) });
+
+		assert.notEqual(result.status, 0, "an already-tagged version is refused");
+		assert.match(`${result.stdout}${result.stderr}`, /already tagged/, "the refusal names the standing tag");
+		assert.equal(ref(mac, "main"), before, "main did not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes is unused, so another version can be named on the same yes");
+		assert.ok(!logLines(join(mac.dir, "order.log")).some((line) => line.startsWith("release ")), "no release was cut");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote refuses before main moves where no released tag gives a version to count from", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac) });
+
+		assert.notEqual(result.status, 0, "a release with no version is refused");
+		assert.match(result.stderr, /factory land --promote --release <version>/, "the refusal names the command that gives one");
+		assert.equal(ref(mac, "main"), before, "main did not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes is unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory release cuts nothing where origin cannot be read, whatever main and tags the repo still holds", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		git(mac.repo, "push", "-q", "origin", "develop:main");
+		git(mac.repo, "fetch", "-q", "origin");
+		git(mac.repo, "remote", "set-url", "origin", join(mac.dir, "gone.git"));
+
+		const result = mac.run(["release", "0.16.0"], { env: releaseEnv(mac) });
+
+		assert.notEqual(result.status, 0, "the release is refused");
+		assert.match(result.stderr, /origin could not be read.*run factory release 0\.16\.0 in /, "the refusal says origin was not read and names the command to run again");
+		assert.deepEqual(logLines(join(mac.dir, "order.log")), [], "the release script did not run");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote cuts the release from main while the main checkout stands on develop", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		// The main checkout stands on develop, clean, as a Mac running develop keeps it.
+		git(mac.repo, "fetch", "-q", "origin");
+		git(mac.repo, "checkout", "-q", "-B", "develop", "refs/remotes/origin/develop");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const order = logLines(join(mac.dir, "order.log"));
+		assert.equal(loggedAs(order, "release-head"), ref(mac, "main"), "the release was cut from main's commit, not from the checkout's develop");
+		assert.notEqual(loggedAs(order, "release-branch"), "develop", "the release script did not run on the checkout's branch");
+		assert.equal(git(mac.repo, "rev-parse", "--abbrev-ref", "HEAD"), "develop", "the main checkout still stands on develop");
+		assert.ok(existsSync(join(peer.source, "0.16.0.tar.gz")), "the other Mac has the release file");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where cutting the release fails leaves main moved and names the command that finishes the release and its delivery", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer, { RELEASE_FAIL: "1" }) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved and stays moved");
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work reached main");
+		assert.ok(mac.bead(rootBead).labels.includes("landing-used"), "the yes is used, because the promotion happened");
+		assert.ok(!mac.bead(epic).labels.includes("carried-on-develop"), "the carried Epic lost its mark");
+		assert.equal(existsSync(join(peer.source, "0.16.0.tar.gz")), false, "no release file reached the other Mac");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /cutting release 0\.16\.0 failed/, "the last line names what failed");
+		assert.ok(lastLine.includes("left to do: run factory release 0.16.0 in ") && lastLine.includes("/repo, so"), "the last line names the one command that cuts the release and delivers it");
+
+		// The command the last line names, run as the Manager runs it in the project, finishes both.
+		const redone = mac.run(["release", "0.16.0"], { env: releaseEnv(mac, peer) });
+		assert.equal(redone.status, 0, redone.stderr || redone.stdout);
+		assert.ok(existsSync(join(peer.source, "0.16.0.tar.gz")), "the redo delivered the release file to the other Mac");
+		const order = logLines(join(mac.dir, "order.log"));
+		assert.ok(order.filter((line) => line.startsWith("release 0.16.0 ")).length >= 2, "the redo cut the release again");
+		assert.ok(order.some((line) => line.startsWith("peer-update ")), "the redo told the other Mac to update");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where the send to the other Mac is cut short leaves no file in its folder and names the command that finishes it", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer, { SSH_CUT_BYTES: "200" }) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved and stays moved");
+		assert.equal(existsSync(join(peer.source, "0.16.0.tar.gz")), false, "the cut-off file never appears in the folder under its release name, where an update there would take it whole");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.15.0\n", "latest still names the release the other Mac runs");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /sending release 0\.16\.0 to the other Mac at peer-mac failed/, "the last line names the failed send");
+		assert.ok(lastLine.includes("left to do: run factory release 0.16.0 in ") && lastLine.includes("/repo, so"), "the last line names the one command that redoes the delivery");
+
+		// The command the last line names, with the connection whole again, delivers the file.
+		const redone = mac.run(["release", "0.16.0"], { env: releaseEnv(mac, peer) });
+		assert.equal(redone.status, 0, redone.stderr || redone.stdout);
+		const archive = join(peer.source, "0.16.0.tar.gz");
+		assert.match(execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }), /epic\.txt/, "the redone delivery is whole");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.16.0\n", "latest moved only once the whole file stood there");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory release under another version after a failed promotion names the Epics that promotion carried", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const failed = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer, { RELEASE_FAIL: "1" }) });
+		assert.equal(failed.status, 0, failed.stderr || failed.stdout);
+
+		// The Manager finishes the job under a different version than the one that failed:
+		// the release cut from main now contains the first promotion's Epics, so its text
+		// must name them even though their carried marks were taken off by that promotion.
+		const redone = mac.run(["release", "0.17.0"], { env: releaseEnv(mac, peer) });
+
+		assert.equal(redone.status, 0, redone.stderr || redone.stdout);
+		const order = logLines(join(mac.dir, "order.log"));
+		const releaseAt = order.findIndex((line) => line.startsWith("release 0.17.0 "));
+		assert.ok(releaseAt >= 0, "the redo cut the named version");
+		const notes = order.slice(order.indexOf("release-notes-begin", releaseAt) + 1, order.indexOf("release-notes-end", releaseAt)).join("\n");
+		assert.match(notes, /Build the Epic work/, "the redo's release text names the first promotion's Epic");
+		assert.ok(existsSync(join(peer.source, "0.17.0.tar.gz")), "the other Mac has the redone release file");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.17.0\n", "latest names the version that was delivered");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where the other Mac fails leaves main moved, the file whole there, and names the command left to run", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer, { SSH_FAIL_UPDATE: "1" }) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved and stays moved");
+		const archive = join(peer.source, "0.16.0.tar.gz");
+		assert.ok(existsSync(archive), "the release file arrived whole before the telling failed");
+		assert.match(execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }), /epic\.txt/, "the file that arrived is the promoted tree");
+		assert.ok(!logLines(join(mac.dir, "order.log")).some((line) => line.startsWith("peer-update ")), "the other Mac was never told to update");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /telling the other Mac at peer-mac to update failed/, "the last line names what failed");
+		assert.ok(lastLine.includes("left to do: run factory release 0.16.0 in ") && lastLine.includes("/repo, so"), "the last line names the one command that redoes the delivery and tells the other Mac to update");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote on a Mac with no peer cuts the release and stops", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const order = logLines(join(mac.dir, "order.log"));
+		assert.ok(order.some((line) => line.startsWith("release 0.16.0 ")), "the release was cut");
+		assert.ok(!order.some((line) => line.startsWith("ssh ")), "no other Mac was called");
+		assert.match(lastLandingLine(result.stdout), /promoted develop onto main.*cut release 0\.16\.0/, "the last line names the release cut and stops there");
+		assert.doesNotMatch(lastLandingLine(result.stdout), /left for the Manager/, "nothing is left to do");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote in a project with no release script only moves main", () => {
+	const { mac } = landedMac();
+
+	try {
+		assert.equal(existsSync(join(mac.repo, "scripts", "release")), false, "the project has no release script");
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved");
+		assert.doesNotMatch(result.stdout, /cut release/, "no release was cut");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where origin took the push and its answer was lost counts as done and cuts the release", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		installGitThatLosesThePushAnswer(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved");
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "both branches stand at the pushed commit");
+		assert.ok(existsSync(join(mac.dir, "pushed")), "the stand-in pushed and then failed");
+		assert.ok(mac.bead(rootBead).labels.includes("landing-used"), "the yes is used");
+		assert.ok(!mac.bead(epic).labels.includes("carried-on-develop"), "the carried Epic lost its mark");
+		assert.ok(logLines(join(mac.dir, "order.log")).some((line) => line.startsWith("release 0.16.0 ")), "the release was cut");
+		assert.match(lastLandingLine(result.stdout), /promoted develop onto main.*cut release 0\.16\.0/, "the last line names the promotion and the release as done");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where the push's answer was lost and origin still cannot be read says so instead of claiming neither branch moved", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		// The read-back of both branches fails too, as while the connection is still down.
+		installGitThatLosesThePushAnswer(mac, `if [ -e '${join(mac.dir, "pushed")}' ]; then
+case "$*" in
+*"refs/heads/main:refs/remotes/origin/main"*"refs/heads/develop:refs/remotes/origin/develop"*) exit 1 ;;
+esac
+fi`);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac) });
+
+		assert.notEqual(result.status, 0, "the promotion is refused while origin cannot be read back");
+		assert.match(`${result.stdout}${result.stderr}`, /could not be read again/, "the sentence says origin could not be read again, rather than claiming neither branch moved");
+		assert.match(`${result.stdout}${result.stderr}`, /factory release <version>/, "the sentence names the command that still cuts the release where the push did stand");
+		assert.notEqual(ref(mac, "main"), before, "origin did take the push");
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "both branches stand at the pushed commit on origin");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes is unused, because no move could be proven");
+		assert.ok(!logLines(join(mac.dir, "order.log")).some((line) => line.startsWith("release ")), "no release was cut on an unproven move");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -2689,23 +3658,29 @@ void test("factory acted refuses a pending-empty Bead with no genuine acted-on c
 	}
 });
 
-/** A clash on develop: the same file added on both sides with other content. */
-const clashOnDevelop = (mac: Mac): void => {
+/** Another Epic's work lands on develop, as one file with this content. */
+const landOnDevelop = (mac: Mac, file: string, content: string): void => {
 	const writer = concurrentWriter(mac, "develop");
-	writeFileSync(join(writer, "epic.txt"), "another Epic's work on develop\n");
-	git(writer, "add", "epic.txt");
+	writeFileSync(join(writer, file), content);
+	git(writer, "add", file);
 	git(writer, "commit", "-qm", "destination work");
 	git(writer, "push", "-q", "origin", "develop");
 };
 
+/** A clash on develop: the same file added on both sides with other content. */
+const clashOnDevelop = (mac: Mac): void => landOnDevelop(mac, "epic.txt", "another Epic's work on develop\n");
+
+const resolverStarts = (mac: Mac): Array<string> =>
+	mac.archonCalls().filter((call) => call.startsWith("workflow run factory-resolver"));
+
 /** Lands the approved Epic into the clash, and checks the resolver started and nothing else moved. */
-const assertLandingStartsResolver = (mac: Mac): void => {
+const assertLandingStartsResolver = (mac: Mac, env: Record<string, string> = {}): void => {
 	mac.approveEpicReview();
 	const approvedHead = git(mac.epicWorktree, "rev-parse", "HEAD");
 	const developBefore = ref(mac, "develop");
 	const epicBranchBefore = ref(mac, epicBranch);
 
-	const result = mac.run(["land", epic]);
+	const result = mac.run(["land", epic], { env });
 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	const line = lastLandingLine(result.stdout);
@@ -2713,7 +3688,7 @@ const assertLandingStartsResolver = (mac: Mac): void => {
 	assert.match(line, /against develop/, "the last line names the destination");
 	assert.match(line, /nothing was landed/, "the last line says nothing landed yet");
 
-	const starts = mac.archonCalls().filter((call) => call.startsWith("workflow run factory-resolver"));
+	const starts = resolverStarts(mac);
 	assert.equal(starts.length, 1, "one resolver Run was started");
 	assert.match(starts[0], new RegExp(`--from ${epicBranch} --base develop`), "the resolver starts from the Epic branch against the destination");
 	assert.ok(starts[0].endsWith(`· ${epic}`), "the resolver's message names the Epic for bin/finish");
@@ -2766,8 +3741,146 @@ void test("factory land starts no resolver when the squash check fails, even whe
 		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: "echo \"the Run's commits do not apply cleanly to develop\"; false" } });
 
 		assert.notEqual(result.status, 0, "a failed check is a failed landing");
-		assert.equal(mac.archonCalls().filter((call) => call.startsWith("workflow run factory-resolver")).length, 0, "no resolver Run was started");
+		assert.equal(resolverStarts(mac).length, 0, "no resolver Run was started");
 		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** A check that passes wherever the Epic's work or develop's new work stands alone, fails where both stand, and counts its runs. */
+const failsOnlyTogether = (mac: Mac) => {
+	const count = join(mac.dir, "check-count.txt");
+	const check = join(mac.dir, "together-check.sh");
+	writeFileSync(check, `#!/bin/sh\nprintf 'ran\\n' >> "$CHECK_COUNT"\nif [ -e epic.txt ] && [ -e renamed.txt ] && ! grep -q 'new name' epic.txt; then echo 'test fails: epic.txt reads the old name'; exit 1; fi\n`, { mode: 0o755 });
+
+	return { count, env: { CHECK_COUNT: count, FACTORY_CHECK: check } };
+};
+
+/** Another Epic's work lands on develop in a file of its own, so the Epic still applies cleanly. */
+const landBesideOnDevelop = (mac: Mac): void => {
+	landOnDevelop(mac, "renamed.txt", "a new name\n");
+	git(mac.repo, "fetch", "-q", "origin");
+};
+
+/** A Run's artifacts folder beside the others of its project, holding the record of one passed check. */
+const runWithPass = (mac: Mac, run: string, commit: string, command: string): string => {
+	const artifacts = join(mac.dir, "runs", run);
+	mkdirSync(artifacts, { recursive: true });
+	execFileSync(join(root, "bin", "full-check-record"), ["write", artifacts, git(mac.repo, "rev-parse", `${commit}^{tree}`), command]);
+
+	return artifacts;
+};
+
+for (const pullRequest of [false, true]) {
+	void test(`factory land starts the resolver once where the Epic and develop each pass the check and fail it joined, in a project that lands by ${pullRequest ? "pull request" : "squash"}`, () => {
+		const mac = makeMac({ pullRequest });
+
+		try {
+			landBesideOnDevelop(mac);
+			assertLandingStartsResolver(mac, failsOnlyTogether(mac).env);
+
+			const saved = /whole output is saved at (\S+)/.exec(mac.comments(epic).join("\n"))?.[1] ?? "";
+			assert.match(readFileSync(saved, "utf8"), /epic\.txt reads the old name/, "the Epic names the file that shows the resolver what failed");
+			assert.doesNotMatch(mac.ghCalls(), /pr (create|merge)/, "no pull request was opened or merged");
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+
+	void test(`an Epic whose own head fails the check is refused as a failed check and starts no resolver, in a project that lands by ${pullRequest ? "pull request" : "squash"}`, () => {
+		const mac = makeMac({ pullRequest });
+
+		try {
+			landBesideOnDevelop(mac);
+			mac.approveEpicReview();
+			const developBefore = ref(mac, "develop");
+
+			const result = mac.run(["land", epic], { env: { FACTORY_CHECK: "test ! -e epic.txt" } });
+
+			assert.notEqual(result.status, 0, "a failed check is a failed landing");
+			assert.match(result.stderr, /the check failed/);
+			assert.equal(resolverStarts(mac).length, 0, "no resolver Run was started");
+			assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+			assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval was not spent");
+			assert.doesNotMatch(mac.ghCalls(), /pr (create|merge)/, "no pull request was opened or merged");
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
+
+void test("an Epic that lands onto a develop whose own tip fails the check starts no resolver, and the refusal names develop", () => {
+	const mac = makeMac();
+
+	try {
+		landBesideOnDevelop(mac);
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: "test ! -e renamed.txt" } });
+
+		assert.notEqual(result.status, 0, "a failed check is a failed landing");
+		assert.match(result.stderr, /the check does not pass on develop .* by itself/);
+		assert.equal(resolverStarts(mac).length, 0, "no resolver Run was started");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an Epic that already holds develop's tip and fails the check is refused after that one check", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const { check, count } = countingCheck(mac);
+
+		const result = mac.run(["land", epic], { env: { CHECK_COUNT: count, FACTORY_CHECK: `${check}; false` } });
+
+		assert.notEqual(result.status, 0, "a failed check is a failed landing");
+		assert.equal(checkRuns(count), 1, "the joined tree is the Epic's own, so its check already answered");
+		assert.equal(resolverStarts(mac).length, 0, "no resolver Run was started");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("the passes on record, the final review's and the one develop's tip landed on, answer for each side, so only the joined tree is checked", () => {
+	const mac = makeMac();
+
+	try {
+		const { count, env } = failsOnlyTogether(mac);
+		const reviewed = git(mac.epicWorktree, "rev-parse", "HEAD");
+		// The final review passed the tree the Epic made with the develop of its day,
+		// which is not the tree of the Epic's own head, and approved that head.
+		git(mac.repo, "checkout", "-q", "--detach", "develop");
+		writeFileSync(join(mac.repo, "epic.txt"), "the tree the review joined\n");
+		git(mac.repo, "add", "epic.txt");
+		git(mac.repo, "commit", "-qm", "joined for the review");
+		const review = runWithPass(mac, "review", "HEAD", env.FACTORY_CHECK);
+		writeFileSync(join(review, "approved"), `${reviewed}\n`);
+		git(mac.repo, "checkout", "-q", "main");
+		landBesideOnDevelop(mac);
+		runWithPass(mac, "earlier-landing", "origin/develop", env.FACTORY_CHECK);
+
+		assertLandingStartsResolver(mac, { ...env, ARTIFACTS_DIR: review });
+		assert.equal(checkRuns(count), 1, "neither side was checked again");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pass on record under another check command answers for neither side, so each is checked once", () => {
+	const mac = makeMac();
+
+	try {
+		const { count, env } = failsOnlyTogether(mac);
+		landBesideOnDevelop(mac);
+		const review = runWithPass(mac, "review", epicBranch, "a narrower check");
+		writeFileSync(join(review, "approved"), `${git(mac.epicWorktree, "rev-parse", "HEAD")}\n`);
+		runWithPass(mac, "earlier-landing", "origin/develop", "a narrower check");
+
+		assertLandingStartsResolver(mac, { ...env, ARTIFACTS_DIR: review });
+		assert.equal(checkRuns(count), 3, "the joined tree and each side");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -2800,7 +3913,7 @@ const linkFactoryBin = (mac: Mac): void => {
 	const factoryBin = join(mac.home, ".local", "share", "factory", "bin");
 	mkdirSync(factoryBin, { recursive: true });
 
-	for (const name of ["bead", "epic-branch-fetch", "factory", "full-check", "full-check-record"]) {
+	for (const name of readdirSync(join(root, "bin"))) {
 		symlinkSync(join(root, "bin", name), join(factoryBin, name));
 	}
 };
@@ -2841,6 +3954,9 @@ const runResolverNode = (
 	};
 
 	delete env.INPUTS_CHECK_COMMAND;
+
+	if (!options.env?.INPUTS_FOLLOWS) {delete env.INPUTS_FOLLOWS;}
+
 	delete env.ADOPTED_RUN_DIR;
 
 	return spawnSync("bash", ["-c", body], { cwd: worktree, encoding: "utf8", env });
@@ -2909,6 +4025,37 @@ void test("a stub resolver Run settles the clash, moves the approval to the reso
 		labels = mac.bead(epic).labels;
 		assert.ok(labels.includes("landing-used"), "the moved approval was spent by the landing");
 		assert.match(readFileSync(join(artifacts, "landing"), "utf8"), /^landed fac-9 on develop/, "the landing note is factory land's last line, for bin/finish");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a stub resolver Run told that the two merge without a conflict settles what they fail together, and lands the Epic on one full check", () => {
+	const mac = makeMac();
+
+	try {
+		landBesideOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const { count, env } = failsOnlyTogether(mac);
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		const target = runResolverNode(mac, worktree, artifacts, "resolver-target", { env });
+		assert.equal(target.status, 0, target.stderr);
+		assert.match(target.stdout, /^The clash: the two merge without a conflict/m, "the agent is told which kind of clash it settles");
+
+		git(worktree, "merge", "-q", "--no-edit", "refs/remotes/origin/develop");
+		writeFileSync(join(worktree, "epic.txt"), "the Epic's work, by its new name\n");
+		git(worktree, "commit", "-qam", `settled the clash with develop on ${epic}`);
+
+		for (const node of ["checks", "approve-epic", "land-epic"]) {
+			const done = runResolverNode(mac, worktree, artifacts, node, { env });
+			assert.equal(done.status, 0, `${node}: ${done.stderr}`);
+		}
+
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work, by its new name\n", "develop carries the settlement");
+		assert.equal(fileAt(mac, "develop", "renamed.txt"), "a new name\n", "and the work it clashed with");
+		assert.equal(mac.bead(epic).status, "closed", "the landing closed the Epic");
+		assert.equal(checkRuns(count), 1, "the checks step's pass answered for the landing");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -3253,6 +4400,197 @@ void test("a resolution review that withholds leaves its findings on the Epic an
 		assert.equal(ref(mac, epicBranch), epicBranchBefore, "the Epic branch did not move");
 		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
 		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** The stub resolver agent's merge for the landing-follows kind: merge origin's develop into a branch standing at base, settle clash.txt keeping both sides, commit. */
+const stubResolveFollowsMerge = (worktree: string): string => {
+	git(worktree, "fetch", "-q", "origin", "develop");
+	const merged = spawnSync("git", ["-C", worktree, "merge", "--no-commit", "refs/remotes/origin/develop"], { encoding: "utf8" });
+	assert.notEqual(merged.status, 0, "the stub merge meets the clash it settles");
+	writeFileSync(join(worktree, "clash.txt"), "the landing branch's work\nthe followed branch's work\n");
+	git(worktree, "add", "clash.txt");
+	git(worktree, "commit", "-qm", `settled the clash between base and develop for ${epic}`);
+
+	return git(worktree, "rev-parse", "HEAD");
+};
+
+/**
+ * A resolver Run of the landing-follows kind, as it stands before its first node: the landing
+ * branch base follows develop and the two clash in clash.txt on origin, fac-9 names no Epic
+ * branch and carries no approval, and the Run's worktree stands at origin's base.
+ */
+const startLandingFollowsRun = (mac: Mac, reference = "origin/base") => {
+	git(mac.repo, "checkout", "-q", "-b", "base", "main");
+	writeFileSync(join(mac.repo, "clash.txt"), "the landing branch's work\n");
+	git(mac.repo, "add", "clash.txt");
+	git(mac.repo, "commit", "-qm", "landing branch work");
+	git(mac.repo, "push", "-q", "origin", "base");
+	git(mac.repo, "checkout", "-q", "develop");
+	writeFileSync(join(mac.repo, "clash.txt"), "the followed branch's work\n");
+	git(mac.repo, "add", "clash.txt");
+	git(mac.repo, "commit", "-qm", "followed branch work");
+	git(mac.repo, "push", "-q", "origin", "develop");
+	git(mac.repo, "checkout", "-q", "main");
+	runBd(mac, "update", epic, "--remove-label", `epic-branch:${epicBranch}`);
+
+	linkFactoryBin(mac);
+	const artifacts = join(mac.dir, "landing-follows-artifacts");
+	mkdirSync(artifacts, { recursive: true });
+	const worktree = join(mac.dir, "landing-follows-worktree");
+	execFileSync("git", ["-C", mac.repo, "worktree", "add", "-q", "-b", "landing-follows-run", worktree, reference]);
+
+	return { artifacts, worktree, env: { BASE_BRANCH: "base", INPUTS_FOLLOWS: "develop" } };
+};
+
+void test("a stub resolver Run of the landing-follows kind settles the clash, lands it on the landing branch and leaves the unopened Epic untouched", () => {
+	const mac = makeMac();
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+		const baseTip = ref(mac, "base");
+		const developTip = ref(mac, "develop");
+		const epicBranchTip = ref(mac, epicBranch);
+
+		const target = runResolverNode(mac, worktree, artifacts, "resolver-target", { env });
+		assert.equal(target.status, 0, target.stderr);
+		assert.match(target.stdout, /Landing branch: base/, "the agent is told the landing branch");
+		assert.match(target.stdout, /Followed branch: develop/, "the agent is told the branch it follows");
+		assert.equal(readFileSync(join(artifacts, "resolver-landing-head"), "utf8").trim(), baseTip, "the target read the landing branch as origin has it");
+		assert.equal(readFileSync(join(artifacts, "resolver-follows-commit"), "utf8").trim(), developTip, "the target read the followed branch as origin has it");
+		assert.ok(!existsSync(join(artifacts, "resolver-epic-head")), "no agent is handed an Epic head, because there is none");
+
+		stubResolveFollowsMerge(worktree);
+
+		for (const node of ["checks", "approve-epic"]) {
+			const done = runResolverNode(mac, worktree, artifacts, node, { env });
+			assert.equal(done.status, 0, `${node}: ${done.stderr}`);
+		}
+
+		assert.equal(ref(mac, "base"), baseTip, "the approval step alone lands nothing");
+		assert.ok(!mac.bead(epic).labels.some((label) => label.startsWith("epic-review-approved")), "no Epic approval was asked for or moved");
+
+		const landed = runResolverNode(mac, worktree, artifacts, "land-epic", { env });
+
+		assert.equal(landed.status, 0, landed.stderr);
+		assert.equal(fileAt(mac, "base", "clash.txt"), "the landing branch's work\nthe followed branch's work\n", "the landing branch carries the settlement");
+		assert.match(readFileSync(join(artifacts, "landing"), "utf8"), /Epic fac-9 can be opened/, "the landing note bin/finish reports says the Epic can be opened");
+		assert.equal(ref(mac, epicBranch), epicBranchTip, "the Epic branch the bead no longer names did not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open to be opened");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "no Epic landing was spent");
+
+		// What em asks next: is the followed branch an ancestor of the landing branch on
+		// origin, so no merge is attempted again? A squash landing leaves it unmerged.
+		git(mac.repo, "fetch", "-q", "origin", "base", "develop");
+		assert.equal(spawnSync("git", ["-C", mac.repo, "merge-base", "--is-ancestor", "origin/develop", "origin/base"]).status, 0, "the followed branch stands merged into the landing branch");
+		assert.equal(spawnSync("git", ["-C", mac.repo, "merge-tree", "--write-tree", "origin/base", "origin/develop"]).status, 0, "merging the followed branch again asks for no settlement");
+
+		// The real finish node on the real landing note: the Notice the Project Manager
+		// gets says the Epic can be opened.
+		const finished = spawnSync(join(root, "bin", "finish"), ["factory-resolver"], {
+			cwd: worktree,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				HOME: mac.home,
+				PATH: `${join(mac.dir, "bin")}:${process.env.PATH ?? ""}`,
+				BD_STATE: join(mac.dir, "beads.json"),
+				HERDR_LOG: join(mac.dir, "herdr.log"),
+				ARCHON_LOG: join(mac.dir, "archon.log"),
+				ARTIFACTS_DIR: artifacts,
+				WORKFLOW_ID: "resolver-run-1",
+				ARGUMENTS: `pm-repo · ${epic}`,
+			},
+		});
+
+		assert.equal(finished.status, 0, finished.stderr);
+		assert.match(mac.notice("pm-repo"), /Epic fac-9 can be opened/, "the Notice says the Epic can be opened");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing-follows resolver in a project that lands by pull request still lands a merge the followed branch stands merged in, and opens no pull request", () => {
+	const mac = makeMac({ pullRequest: true });
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target", { env }).status, 0);
+		stubResolveFollowsMerge(worktree);
+
+		for (const node of ["checks", "approve-epic", "land-epic"]) {
+			const done = runResolverNode(mac, worktree, artifacts, node, { env });
+			assert.equal(done.status, 0, `${node}: ${done.stderr}`);
+		}
+
+		assert.equal(mac.ghCalls(), "", "no pull request was opened for a merge landing");
+		assert.equal(fileAt(mac, "base", "clash.txt"), "the landing branch's work\nthe followed branch's work\n", "the landing branch carries the settlement");
+		git(mac.repo, "fetch", "-q", "origin", "base", "develop");
+		assert.equal(spawnSync("git", ["-C", mac.repo, "merge-base", "--is-ancestor", "origin/develop", "origin/base"]).status, 0, "the followed branch stands merged into the landing branch");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open to be opened");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing-follows resolver that judges the two sides opposite puts one decision Ask on the unopened Epic and lands nothing", () => {
+	const mac = makeMac();
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+		const baseBefore = ref(mac, "base");
+		const developBefore = ref(mac, "develop");
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target", { env }).status, 0);
+		git(worktree, "fetch", "-q", "origin", "develop");
+		const merged = spawnSync("git", ["-C", worktree, "merge", "--no-commit", "refs/remotes/origin/develop"], { encoding: "utf8" });
+		assert.notEqual(merged.status, 0, "the stub merge meets the clash it judges");
+		git(worktree, "merge", "--abort");
+
+		const question = "If the landing branch wins, you won't see the followed work's prompt. If the followed branch wins, every save asks first. Which should you see?";
+		const result = runResolverNode(mac, worktree, artifacts, "opposite", { env, splice: { "$resolve.output.question": question } });
+
+		assert.equal(result.status, 0, result.stderr);
+		const asks = mac.comments(epic).filter((comment) => comment.startsWith("Ask: "));
+		assert.equal(asks.length, 1, "exactly one Ask stands on the Epic");
+		assert.equal(asks[0].split("\n").at(-1), `Question: ${question}`, "the Ask holds the resolver's question exactly as worded");
+		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /put one decision Ask on Bead fac-9 and landed nothing, with the landing branch base and the followed branch develop as they were/, "the ending note bin/finish reports");
+		assert.equal(ref(mac, "base"), baseBefore, "the landing branch did not move");
+		assert.equal(ref(mac, "develop"), developBefore, "the followed branch did not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing-follows settlement that leaves the landing branch's files as they are still lands, so the followed branch stands merged", () => {
+	const mac = makeMac();
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+		const baseTip = ref(mac, "base");
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target", { env }).status, 0);
+
+		// The settlement the landing side wins outright: a merge commit of the two tips
+		// carrying the landing branch's own tree, as when the person answers that side
+		// wins where the two clashed and nothing else differs.
+		const settled = git(worktree, "commit-tree", `${baseTip}^{tree}`, "-p", baseTip, "-p", ref(mac, "develop"), "-m", `settled the clash between base and develop for ${epic}`);
+		git(worktree, "reset", "-q", "--hard", settled);
+
+		for (const node of ["checks", "approve-epic", "land-epic"]) {
+			const done = runResolverNode(mac, worktree, artifacts, node, { env });
+			assert.equal(done.status, 0, `${node}: ${done.stderr}`);
+		}
+
+		assert.notEqual(ref(mac, "base"), baseTip, "the merge commit landed on the landing branch");
+		assert.equal(fileAt(mac, "base", "clash.txt"), "the landing branch's work\n", "the landing branch's files stand as they were");
+		git(mac.repo, "fetch", "-q", "origin", "base", "develop");
+		assert.equal(spawnSync("git", ["-C", mac.repo, "merge-base", "--is-ancestor", "origin/develop", "origin/base"]).status, 0, "the followed branch stands merged into the landing branch, so em opens the Epic");
+		assert.match(readFileSync(join(artifacts, "landing"), "utf8"), /Epic fac-9 can be opened/, "the landing note bin/finish reports says the Epic can be opened");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

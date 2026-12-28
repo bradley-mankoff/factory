@@ -6,11 +6,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { text } from "node:stream/consumers";
 import { after, test } from "node:test";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, promised, root, stopManager } from './fixtures/factory-home.ts';
 import type { Answer, Home } from './fixtures/factory-home.ts';
 import { programsStarted } from "./fixtures/programs-started.ts";
@@ -29,6 +30,23 @@ const heldLines = (mac: Home, label: string): Array<string> => {
 	const file = join(mac.factory, "notices", `${label}.held`);
 
 	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
+};
+
+/** A project with an open Ask and no Manager running. herdr lists the pane a new space gets, new-pane, in space w-new. */
+const askedProject = (mac: Home): string => {
+	const folder = mac.project("app", { beads: [{ id: "app-1", title: "something to build" }] });
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Which one?"], { cwd: folder, env: { FACTORY_PM_AGENT: "pm-app" } });
+	assert.equal(asked.status, 0, asked.stderr);
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "new-pane", workspace_id: "w-new", tab_id: "t-new" }] } }));
+
+	return folder;
+};
+
+/** The Notice kept for a Manager's next session, or "" when none was kept. */
+const heldNotice = (mac: Home, label: string): string => {
+	const file = join(mac.factory, "notices", `${label}.held`);
+
+	return existsSync(file) ? readFileSync(file, "utf8") : "";
 };
 
 /** An Epic with its Owner and its Epic Manager in the panes above each other. */
@@ -666,4 +684,50 @@ void test("a space is closed only when nothing in it has work, and how to bring 
 	mac.run("factory", ["spaces", "--close"]);
 	assert.match(mac.log("herdr"), /workspace close w1/);
 	assert.doesNotMatch(mac.log("herdr"), /workspace close w2/);
+});
+
+void test("when herdr refuses the command that starts a Manager, no space is left behind", () => {
+	const mac = factoryHome();
+	const folder = askedProject(mac);
+	const herdr = join(dirname(mac.home), "bin", "herdr");
+	renameSync(herdr, `${herdr}-shared`);
+	putProgram(herdr, `#!/bin/sh
+[ "$1 $2" != "pane run" ] || { echo "herdr refused the command" >&2; exit 1; }
+exec "$0-shared" "$@"
+`);
+
+	const answered = mac.run("factory", ["answer", "app-1", "Tonight."], { cwd: folder });
+
+	assert.equal(answered.status, 0, answered.stderr);
+	assert.match(answered.stderr, /herdr refused the command/);
+	assert.match(heldNotice(mac, "pm-app"), /Tonight\./);
+	assert.match(mac.log("herdr"), /workspace create/);
+	assert.match(mac.log("herdr"), /workspace close w-new/);
+});
+
+void test("a Manager that is not ready in time and does not run leaves no space behind", () => {
+	const mac = factoryHome();
+	const folder = askedProject(mac);
+	// No pane runs what is typed in it, so no Manager ever starts in the new space.
+	const answered = mac.run("factory", ["answer", "app-1", "Tonight."], { cwd: folder, env: { FACTORY_ANSWER_START_SECONDS: "1" } });
+
+	assert.equal(answered.status, 0, answered.stderr);
+	assert.match(answered.stderr, /session did not take its Notices within 1 seconds/);
+	assert.match(heldNotice(mac, "pm-app"), /Tonight\./);
+	assert.match(mac.log("herdr"), /workspace close w-new/);
+});
+
+void test("a Manager that runs in its new space but is not ready in time keeps that space", () => {
+	const mac = factoryHome();
+	const folder = askedProject(mac);
+	mac.panesRun();
+	// The launcher records its Manager as running in the new pane, then pi stands there without taking its Notices.
+	putProgram(join(dirname(mac.home), "bin", "pi"), "#!/bin/sh\nexec sleep 30\n");
+
+	const answered = mac.run("factory", ["answer", "app-1", "Tonight."], { cwd: folder, env: { FACTORY_ANSWER_START_SECONDS: "5" } });
+
+	assert.equal(answered.status, 0, answered.stderr);
+	assert.match(answered.stderr, /session did not take its Notices within 5 seconds/);
+	assert.doesNotMatch(mac.log("herdr"), /workspace close/);
+	assert.deepEqual(listed(mac).map(({ label, pane }) => [label, pane]), [["pm-app", "new-pane"]]);
 });

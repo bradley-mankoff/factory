@@ -10,7 +10,7 @@ Take the next one `bd ready --exclude-type=spike,epic` shows for this Epic, and 
 
 1. **Claim it**: `bd update <id> --claim`.
 2. **Pick the Workflow** from `$LIBRARY/factory/README.md`, which says what each is for. `factory-build` is the one for code; it shows the Human a demo by itself when the Bead carries the `demo` label. `factory-task` is for one step with no review. A Workflow of your own, or a fork, needs the `write-workflow` skill first.
-3. **Start it**, naming yourself first and the Bead last: `archon workflow run <workflow> --detach "$FACTORY_PM_AGENT · <bead id>"`. Push your branch first, because a Run starts from the branch as origin has it. A line that says it is queued means it is started and waiting: do not start it again and do not wait on the call.
+3. **Start it**, naming yourself first and the Bead last: `archon workflow run <workflow> --detach "$FACTORY_PM_AGENT · <bead id>"`. Push your branch first, because a Run starts from the branch as origin has it. A line that says it is queued means it starts by itself when its turn comes, and a Notice then names the Run or says why Archon refused it: do not start it again and do not wait for it. While it only waits, `factory unqueue <bead id>` takes it back.
 4. **Record it** on the Bead when you know the Run id: `bd comments add <id> "Run <run id> $(~/.local/share/factory/bin/run-link <run id>) started with <workflow>."`, with the check command when you gave one.
 5. **Do not poll.** The Run's ending arrives as a Notice. Look sooner only with `archon workflow get <run id>` or `archon workflow logs <run id>`, and stop one only with `archon workflow cancel <run id>`, which sends no Notice.
 

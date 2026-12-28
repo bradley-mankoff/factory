@@ -29,16 +29,16 @@ from dataclasses import asdict, dataclass
 
 from factory_core import record
 from factory_core.epics import bead_record
-from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER
 from factory_core.projects import below_priority_floor, main_checkout, priority_floor, project_name, project_roadmap
 from factory_core.reads import find_herdr, run_bounded, run_command
 
 NOTICES = os.path.join(FACTORY_ROOT, "notices")
 RESTART_REQUESTS = os.path.join(FACTORY_ROOT, "restart")
 START_LOCKS = os.path.join(FACTORY_ROOT, "start-locks")
-# The launchers, beside this command's folder, so a checkout starts its own and an install the installed.
-START = os.path.join(os.path.dirname(BIN), "project-manager", "start")
-START_GM = os.path.join(os.path.dirname(BIN), "project-manager", "gm")
+# The launchers, by the paths that last, because a Manager outlives this version. A checkout starts its own.
+START = os.path.join(LASTING_FOLDER, "project-manager", "start")
+START_GM = os.path.join(LASTING_FOLDER, "project-manager", "gm")
 
 # How long a caller waits for a Manager it started to take its pane's Notices: a warm start,
 # and the first start on a Mac, when pi still has its packages to load.
@@ -309,11 +309,33 @@ def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):
     raise ManagerNotStarted(f"its session did not take its Notices within {timeout:g} seconds")
 
 
+def _close_unstarted_space(label, pane):
+    """Closes the space made for a Manager that did not start, unless that Manager runs in it after all.
+    True when it was closed.
+
+    The record alone says whether it runs. project-manager/start writes there only just before it
+    becomes pi, so a launcher still in its earlier steps is in the pane and not in the record: the
+    wait before this is taken to be long enough for it to reach that line. When the record cannot be
+    read, or herdr does not say which space the pane is in, nothing is closed.
+    """
+    try:
+        manager = find(label)
+    except Exception:
+        return False
+    space = pane_place(pane)[0]
+    if not space or (manager is not None and manager.pane == pane):
+        return False
+    _closed, error = run_command([find_herdr() or "herdr", "workspace", "close", space], os.getcwd())
+    return error is None
+
+
 def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT, tab_label="", wait=True, allow_in_run=False):
     """Opens a Manager in a new herdr space that takes no focus, and returns its pane.
 
-    With `wait` it returns once the Manager is ready, and raises ManagerStartedNotReady,
-    naming the pane, when it is not ready within `timeout`; without it, it returns as soon as
+    With `wait` it returns once the Manager is ready. One that is not ready within `timeout` and
+    does not run has its space closed again, because each failed start would leave one more empty
+    space behind, and raises ManagerNotStarted; one that runs, or whose space could not be closed,
+    raises ManagerStartedNotReady, naming the pane. Without `wait`, it returns as soon as
     the start command is typed, for a caller whose line is already safe in the Notice file.
     `allow_in_run` says the caller is a fixed program at a Run's end, not an agent in a Run,
     so bin/herdr-default-guard does not refuse it. A tab_label names the new space's tab,
@@ -336,7 +358,13 @@ def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=
             _run_herdr("tab", "rename", tab, tab_label)
         except ManagerNotStarted:
             pass
-    return _start_in(pane, label, command, opened_at, timeout, wait)
+    try:
+        return _start_in(pane, label, command, opened_at, timeout, wait)
+    except ManagerNotStarted as failure:
+        if not _close_unstarted_space(label, pane):
+            raise
+        _clear_start_note(label)
+        raise ManagerNotStarted(f"{failure.__cause__ or failure}, so the space made for it was closed again")
 
 
 def _start_in(pane, label, command, opened_at, timeout, wait=True):
@@ -357,7 +385,7 @@ def _start_in(pane, label, command, opened_at, timeout, wait=True):
     try:
         wait_until_ready(label, opened_at, timeout)
     except ManagerNotStarted as failure:
-        raise ManagerStartedNotReady(f"{label} was started in pane {pane}, but {failure}; look at that pane")
+        raise ManagerStartedNotReady(f"{label} was started in pane {pane}, but {failure}; look at that pane") from failure
     _clear_start_note(label)
     return pane
 

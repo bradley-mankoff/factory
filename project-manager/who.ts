@@ -9,8 +9,8 @@
  * process, which marks itself the same way on its first step, so an agent a step sends is told
  * from the step. The person's own pi has none of these variables.
  */
-import { realpathSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 export type Role = "gm" | "pm" | "eo" | "em";
 
@@ -20,8 +20,15 @@ export type Who =
 	| { kind: "helper"; label: string; run: string; node: string }
 	| { kind: "person" };
 
-/** The Factory's folder, found from this file through the link install makes to it. */
-export const factoryRoot = dirname(dirname(realpathSync(import.meta.filename)));
+/** The folder of this file's own version, found through the links install makes to it. */
+const ownFolder = dirname(dirname(realpathSync(import.meta.filename)));
+
+/** The Factory's folder, whose paths last from version to version (scripts/install-version). */
+export const factoryRoot = existsSync(join(ownFolder, "..", "in-use")) ? dirname(dirname(ownFolder)) : ownFolder;
+
+/** The folder of the programs an extension runs: a step of a Run's those of the extension's own version,
+ * a Manager's those in use, because a Manager can outlive the version it started on. */
+export const programs = (): string => join(process.env.WORKFLOW_ID ? ownFolder : factoryRoot, "bin");
 
 /** A guard for what Archon says of the step it runs. */
 function namesAStep(value: unknown): value is { path: string } {

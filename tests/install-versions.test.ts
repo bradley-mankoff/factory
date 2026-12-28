@@ -1,4 +1,13 @@
 /**
+ * What an install does about versions: the Factory's own, which stand side by side so that a Run
+ * finishes on the one it started with (docs/adr/008), and Archon's.
+ *
+ * The Factory's versions are read from outside: two releases are installed on a temporary Mac, and the
+ * test runs what a copy of the Workflow library names, as Archon does from the copy it keeps of a Run's
+ * Workflow. This catches a step that would reach the version in use; it misses what an agent does with
+ * the paths it is told. How an old version is deleted is asked of scripts/install-version alone, with a
+ * stand-in Archon.
+ *
  * The Archon move (fac-aan): its install makes a Mac match the build set's Archon (fac-zz7.2). The seam is
  * installation: scripts/install.sh runs on a temporary Mac with stand-ins at the system's
  * edges (Archon, the release's curl), and the test reads back the Archon the Mac ends with
@@ -7,12 +16,433 @@
  * prove.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { installedMac, logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
+import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import type { Home } from "./fixtures/factory-home.ts";
+import { installedMac, logOf, makeMac, pinnedValue, projectRepo, squashProfile, treeContents, unpackedCopy } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 import { once } from "./fixtures/once.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
+
+/** A release of the Factory whose bin/bead, which a Run's first step calls, only says the release's name. */
+const release = (name: string): string => {
+	const tree = unpackedCopy();
+	const program = join(tree, "bin", "bead");
+	writeFileSync(program, `#!/bin/sh\necho ${name}\n`);
+	// Files of the same size and second read as the same to the rsync that copies a release's tree.
+	utimesSync(program, Number(name) * 1000, Number(name) * 1000);
+
+	return tree;
+};
+
+const installFrom = (mac: Mac, tree: string): void => {
+	const result = spawnSync(join(tree, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env: { ...mac.env, FACTORY_VERSION: "1", FACTORY_SOURCE: "a test" } });
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+};
+
+const factoryOf = (home: string): string => join(home, ".local", "share", "factory");
+
+/** The folder of the version in use. */
+const inUse = (home: string): string => dirname(realpathSync(join(factoryOf(home), "bin")));
+
+/** The folder of the set of packages that Runs load now. */
+const setInUse = (home: string): string => dirname(realpathSync(join(factoryOf(home), "pi-agent", "npm")));
+
+/** Has a version's folder say that it went out of use, or was made, so many days ago. */
+const outOfUseFor = (folder: string, days: number): void => {
+	const since = Date.now() / 1000 - days * 86_400;
+	utimesSync(folder, since, since);
+};
+
+/** The versions that stand on a Mac, by their folders' names. */
+const versionsOn = (home: string): Array<string> => {
+	const folder = dirname(inUse(home));
+
+	return readdirSync(folder).filter((name) => lstatSync(join(folder, name)).isDirectory());
+};
+
+/** Every file and link under a folder. */
+const filesIn = (folder: string): Array<string> =>
+	readdirSync(folder, { recursive: true, encoding: "utf8" }).map((name) => join(folder, name)).filter((path) => !lstatSync(path).isDirectory());
+
+/** A copy of the Workflow library, as Archon makes one when a Run starts. */
+const libraryCopy = (mac: Mac): string => {
+	const copy = scratchDir("factory-run-source-");
+	cpSync(join(factoryOf(mac.home), "archon", "workflows"), copy, { recursive: true });
+
+	return copy;
+};
+
+/** What a shell step of factory-build in a copy of the library prints. */
+const stepSays = (mac: Mac, copy: string, step: string): string => {
+	const command = execFileSync("python3", [
+		"-c", "import sys, yaml; print(next(node['bash'] for node in yaml.safe_load(open(sys.argv[1]))['nodes'] if node['id'] == sys.argv[2]))",
+		join(copy, "factory", "factory-build", "factory-build.yaml"), step,
+	], { encoding: "utf8" });
+
+	const repo = join(mac.home, "a-project");
+
+	if (!existsSync(repo)) {execFileSync("git", ["init", "-q", repo]);}
+
+	// The Run this test may itself run in has a check, a base and an earlier attempt of its own.
+	const ownRun = { INPUTS_CHECK_COMMAND: "", FACTORY_BASE_BRANCH: "", FACTORY_BASE_COMMIT: "", ADOPTED_RUN_DIR: "" };
+	const done = spawnSync("sh", ["-c", command], { cwd: repo, encoding: "utf8", env: { ...mac.env, ...ownRun, ARTIFACTS_DIR: scratchDir("factory-artifacts-"), WORKFLOW_ID: "a-run", ARGUMENTS: "pm-a · a-1", ARCHON_HOME: join(factoryOf(mac.home), "archon"), FACTORY_CHECK: "true" } });
+	assert.equal(done.status, 0, done.stderr);
+
+	return done.stdout.trim().split("\n").at(-1) ?? "";
+};
+
+/** Where each command and login job leads, by the paths the Mac holds. */
+const lastingPaths = (home: string): Array<string> => [
+	...["factory", "pm", "em"].map((name) => readlinkSync(join(home, ".local", "bin", name))),
+	...filesIn(join(home, "Library", "LaunchAgents")).map((path) => readFileSync(path, "utf8")),
+];
+
+const stampOf = (home: string): string => readFileSync(join(factoryOf(home), "managers-stamp"), "utf8");
+
+/** A Mac where 1.0 and then 1.1 were installed, with what stood there after each. */
+const both = once(() => {
+	const mac = makeMac({ profile: squashProfile.replaceAll("factory-local/.archon", ".local/share/factory/archon") });
+	const repo = projectRepo(mac);
+
+	const installed = (name: string) => {
+		const tree = release(name);
+		installFrom(mac, tree);
+
+		return { tree, copy: libraryCopy(mac), folder: inUse(mac.home), paths: lastingPaths(mac.home), stamp: stampOf(mac.home) };
+	};
+
+	return { mac, repo, "1.0": installed("1.0"), "1.1": installed("1.1") };
+});
+
+void test("a Run's steps run the programs of the version it started with, after another was installed", () => {
+	const { mac, ...versions } = both();
+	assert.equal(stepSays(mac, versions["1.0"].copy, "bead"), "1.0");
+	assert.equal(stepSays(mac, versions["1.1"].copy, "bead"), "1.1");
+});
+
+void test("the prompts a Run's first step prints name files of the Run's own version, and each is there", () => {
+	const { mac, ...versions } = both();
+
+	for (const version of ["1.0", "1.1"] as const) {
+		const prompts = Object.values(promised<Record<string, string>>(stepSays(mac, versions[version].copy, "prompts"))).join("\n");
+		const named = [...prompts.matchAll(/(?:~|\/[\w./-]*)\/\.local\/share\/factory\/[\w./-]*[\w-]/g)].map(([path]) => path.replace(/^~/, mac.home));
+		assert.ok(named.some((path) => path.includes("/prompts/guides/")) && named.some((path) => path.endsWith("/flows")), "the guides and the marker's checks are among them");
+
+		for (const path of new Set(named)) {
+			assert.ok(existsSync(path), `${path} exists`);
+			assert.ok(realpathSync(path).startsWith(`${versions[version].folder}/`) && path.includes("/versions/"), `${path} is ${version}'s own`);
+		}
+	}
+});
+
+void test("nothing in a version's folder leads to the version in use", () => {
+	const versions = both();
+	const folders = [versions["1.0"].folder, versions["1.1"].folder];
+	const parts = readdirSync(folders[0]).join("|").replaceAll(".", String.raw`\.`);
+	const throughTheLink = new RegExp(String.raw`share/factory/(?:versions/in-use|${parts})\b|ARCHON_HOME/workflows}/factory`);
+	// What a step of a Run runs or reads. The text for Managers and their skills names the paths that last.
+	const forRuns = ["bin/", "prompts/", "workflows/", "skills/record-demo/"];
+
+	for (const folder of folders) {
+		const files = filesIn(folder);
+		assert.deepEqual(files.filter((path) => lstatSync(path).isSymbolicLink()), []);
+		assert.deepEqual(
+			files.filter((path) => forRuns.some((part) => path.startsWith(join(folder, part))) && !path.includes("__pycache__") && throughTheLink.test(readFileSync(path, "utf8"))),
+			// Each names a program on the other Mac: the one a line to its GM is sent to, and its `factory update`.
+			["gm_link.py", "release.py"].map((name) => join(folder, "bin", "factory_core", name)),
+		);
+	}
+});
+
+void test("an extension runs the programs beside it in a Run, and those in use in a Manager, which may outlive its version", () => {
+	const { mac, ...versions } = both();
+	const extension = (run: NodeJS.ProcessEnv): string => execFileSync("node", ["--input-type=module", "-e", `const { programs } = await import(${JSON.stringify(join(factoryOf(mac.home), "project-manager", "who.ts"))}); console.log(programs());`], { encoding: "utf8", env: { ...mac.env, ...run } }).trim();
+	assert.equal(extension({ WORKFLOW_ID: "a-run" }), join(versions["1.1"].folder, "bin"));
+	assert.equal(extension({}), join(realpathSync(factoryOf(mac.home)), "bin"));
+});
+
+void test("commands, login jobs and launchers keep their paths and reach the new version", () => {
+	const { mac, repo, ...versions } = both();
+	const factory = factoryOf(mac.home);
+	const before = versions["1.0"].paths;
+	assert.ok(before.includes(join(factory, "bin", "factory")) && !before.join("\n").includes("versions"), "they name the paths that last");
+	assert.deepEqual(versions["1.1"].paths, before);
+	assert.notEqual(versions["1.1"].folder, versions["1.0"].folder);
+	assert.equal(execFileSync(join(factory, "bin", "bead"), { encoding: "utf8" }), "1.1\n");
+
+	const started = spawnSync(join(mac.home, ".local", "bin", "pm"), [], { cwd: repo, encoding: "utf8", env: mac.env });
+	assert.equal(started.status, 0, started.stderr);
+	const manager = logOf(mac.logs.pi).trim().split("\n").at(-1) ?? "";
+	assert.ok(manager.startsWith(`${realpathSync(factory)}/pm-agent\t`) || manager.startsWith(`${factory}/pm-agent\t`), `the Manager has the Managers' pi folder: ${manager}`);
+	assert.match(manager, /factory\/project-manager\/shared\.md/);
+});
+
+void test("an install that changes no file a Manager loads restarts none", () => {
+	const versions = both();
+	assert.equal(versions["1.1"].stamp, versions["1.0"].stamp);
+});
+
+void test("the same content installed again makes no version and restarts no Manager", () => {
+	const { mac, ...versions } = both();
+	const before = versionsOn(mac.home);
+	installFrom(mac, versions["1.1"].tree);
+	assert.deepEqual(versionsOn(mac.home), before);
+	assert.equal(stampOf(mac.home), versions["1.1"].stamp);
+});
+
+void test("a whole install deletes an old version, asking the Archon it set up itself, which is on no PATH", () => {
+	const { mac, ...versions } = both();
+	const before = versionsOn(mac.home);
+	const old = join(dirname(inUse(mac.home)), "0123456789ab");
+	mkdirSync(old);
+	outOfUseFor(old, 31);
+	installFrom(mac, versions["1.1"].tree);
+	assert.deepEqual(versionsOn(mac.home), before);
+});
+
+/** What a Run started now would get: the version's folder, the Workflows, and the set of packages and the list of them. */
+const forNewRuns = (home: string) => {
+	const pi = join(factoryOf(home), "pi-agent");
+
+	return {
+		version: inUse(home),
+		workflows: treeContents(join(factoryOf(home), "archon", "workflows", "factory")),
+		packages: realpathSync(join(pi, "npm")),
+		held: treeContents(dirname(realpathSync(join(pi, "npm")))),
+		listed: readFileSync(join(pi, "settings.json"), "utf8"),
+	};
+};
+
+void test("an install that fails leaves the earlier version, its Workflows and its set of packages in use", () => {
+	const mac = installedMac({ profile: squashProfile.replaceAll("factory-local/.archon", ".local/share/factory/archon") });
+	const before = forNewRuns(mac.home);
+	const tree = release("1.2");
+	writeFileSync(mac.profile, `${readFileSync(mac.profile, "utf8")}ADDONS='npm:pi-one-more runs\nnpm:gone-from-npm runs'\n`);
+
+	const failed = spawnSync(join(tree, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env: mac.env });
+	assert.notEqual(failed.status, 0);
+	assert.match(failed.stderr, /404 gone-from-npm/);
+	assert.deepEqual(forNewRuns(mac.home), before);
+});
+
+/** A Mac on release 1.1 whose install of 1.2 failed after the switch, with what it had before. The list of projects is whole again, so the next try can go in. */
+const afterFailedInstall = () => {
+	const mac = makeMac({ profile: squashProfile.replaceAll("factory-local/.archon", ".local/share/factory/archon") });
+	projectRepo(mac);
+	installFrom(mac, release("1.1"));
+
+	const before = {
+		version: inUse(mac.home),
+		set: setInUse(mac.home),
+		settings: readFileSync(join(factoryOf(mac.home), "pi-agent", "settings.json"), "utf8"),
+		workflows: treeContents(join(factoryOf(mac.home), "archon", "workflows", "factory")),
+		record: readFileSync(join(factoryOf(mac.home), "version.json"), "utf8"),
+	};
+
+	// The next release brings a package and a settings key of its own, and a listed project that
+	// setup_project refuses: that failure comes after the switch, in the per-project setup loop.
+	const tree = release("1.2");
+	const shipped = join(tree, "pi-agent", "settings.json");
+	writeFileSync(shipped, `${JSON.stringify({ ...JSON.parse(readFileSync(shipped, "utf8")), fromNewRelease: true })}\n`);
+	writeFileSync(mac.profile, `${readFileSync(mac.profile, "utf8")}ADDONS='npm:pi-one-more runs'\n`);
+	const broken = join(mac.home, "broken");
+	mkdirSync(broken);
+	const projects = join(mac.home, ".config", "factory", "projects");
+	const listed = readFileSync(projects, "utf8");
+	writeFileSync(projects, `${listed}${broken}\n`);
+
+	const failed = spawnSync(join(tree, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env: { ...mac.env, FACTORY_VERSION: "1.2", FACTORY_SOURCE: "a test" } });
+	assert.notEqual(failed.status, 0, "the install fails");
+	assert.match(failed.stderr, /needs git and Beads/, "at the project setup after the switch");
+	assert.equal(setInUse(mac.home), before.set, "the earlier set is in use again");
+	writeFileSync(projects, listed);
+
+	return { mac, tree, before };
+};
+
+/** What Archon lists while one Run is going. */
+const oneRunGoing = JSON.stringify({ runs: [{ id: "run-1", status: "running" }] });
+
+void test("an install that fails after the new version went in puts back all the earlier version had, and the next one keeps the set a Run has loaded since until that Run ends", () => {
+	const { mac, tree, before } = afterFailedInstall();
+	const pi = join(factoryOf(mac.home), "pi-agent");
+
+	assert.equal(inUse(mac.home), before.version, "the earlier version is in use again");
+	assert.equal(execFileSync(join(factoryOf(mac.home), "bin", "bead"), { encoding: "utf8" }), "1.1\n", "and answers as it did");
+	assert.equal(existsSync(join(before.set, "npm", "node_modules", "pi-one-more")), false, "the new package is not in it");
+	assert.equal(readFileSync(join(pi, "settings.json"), "utf8"), before.settings, "the Runs' settings are as they were");
+	assert.deepEqual(treeContents(join(factoryOf(mac.home), "archon", "workflows", "factory")), before.workflows, "the core Workflows are the earlier version's");
+	assert.equal(readFileSync(join(factoryOf(mac.home), "version.json"), "utf8"), before.record, "and the version record never claimed the new release");
+	assert.match(readFileSync(join(factoryOf(mac.home), "release", "bin", "bead"), "utf8"), /echo 1\.1/, "the release tree is the earlier one again, so an apply retries from it");
+
+	// A Run starts on the set that was put back, and the person tries the same release again.
+	mac.env.ARCHON_STUB_RUNS_JSON = oneRunGoing;
+	installFrom(mac, tree);
+	assert.ok(existsSync(join(setInUse(mac.home), "npm", "node_modules", "pi-one-more")), "the next try puts a new set in use");
+	assert.ok(existsSync(before.set), "the set the Run loaded is still there");
+
+	// The Run has ended when the packages change once more.
+	delete mac.env.ARCHON_STUB_RUNS_JSON;
+	writeFileSync(mac.profile, readFileSync(mac.profile, "utf8").replace("npm:pi-one-more runs", "npm:pi-one-more runs\nnpm:pi-one-more-again runs"));
+	installFrom(mac, tree);
+	assert.ok(existsSync(join(setInUse(mac.home), "npm", "node_modules", "pi-one-more-again")), "that install puts a new set in use too");
+	assert.equal(existsSync(before.set), false, "and the ended Run's set is gone");
+});
+
+void test("the set a Run loaded after a failed install stays when Archon does not answer at the next one, and at the refresh after it", () => {
+	const { mac, tree, before } = afterFailedInstall();
+
+	mac.env.ARCHON_STUB_RUNS_JSON = "no answer";
+	installFrom(mac, tree);
+	const next = setInUse(mac.home);
+	assert.notEqual(next, before.set, "the next try puts a new set in use");
+	assert.ok(existsSync(before.set), "the set the Run loaded is still there while Archon does not answer");
+
+	mac.env.ARCHON_STUB_RUNS_JSON = oneRunGoing;
+	const refreshed = spawnSync(join(factoryOf(mac.home), "bin", "factory"), ["update", "--extensions"], { cwd: mac.home, encoding: "utf8", env: mac.env });
+	assert.equal(refreshed.status, 0, refreshed.stderr || refreshed.stdout);
+	assert.notEqual(setInUse(mac.home), next, "the refresh puts a new set in use");
+	assert.ok(existsSync(before.set), "the set the Run loaded is still there once Archon answers");
+});
+
+void test("an install that fails between moving the version link and putting the new set in place puts the earlier version back", () => {
+	const mac = makeMac({ profile: squashProfile.replaceAll("factory-local/.archon", ".local/share/factory/archon") });
+	projectRepo(mac);
+	installFrom(mac, release("1.1"));
+
+	const before = inUse(mac.home);
+	const record = readFileSync(join(factoryOf(mac.home), "version.json"), "utf8");
+
+	// The next release's installer fails at putting its set of the Runs' packages in place,
+	// after its version link has already moved.
+	const tree = release("1.2");
+	const packs = join(tree, "bin", "factory_core", "run_packages.py");
+	const code = readFileSync(packs, "utf8");
+	assert.ok(code.includes("_use_next(with_settings=True)"), "the release's set step is found to fail");
+	writeFileSync(packs, code.replace("_use_next(with_settings=True)", 'sys.exit("no space left on device")'));
+
+	const failed = spawnSync(join(tree, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env: { ...mac.env, FACTORY_VERSION: "1.2", FACTORY_SOURCE: "a test" } });
+	assert.notEqual(failed.status, 0, "the install fails");
+	assert.match(failed.stderr, /no space left on device/, "at putting the new set in place");
+
+	assert.equal(inUse(mac.home), before, "the earlier version is in use again");
+	assert.equal(execFileSync(join(factoryOf(mac.home), "bin", "bead"), { encoding: "utf8" }), "1.1\n", "and answers as it did");
+	assert.equal(readFileSync(join(factoryOf(mac.home), "version.json"), "utf8"), record, "and the record never claimed the new release");
+});
+
+/** Puts a release's files in place on a Mac without the rest of an install. */
+const layIn = (home: Home, tree: string): void => {
+	const done = spawnSync(join(tree, "scripts", "install-version"), [], { encoding: "utf8", env: home.env });
+	assert.equal(done.status, 0, done.stderr);
+	assert.equal(realpathSync(done.stdout.trim()), inUse(home.home), "it says where the version is");
+};
+
+void test("a program called through the link again and again is found each time while installs move it", async () => {
+	const home = factoryHome();
+	const trees = [release("1.0"), release("1.1")];
+	layIn(home, trees[0]);
+	const stop = join(home.home, "stop");
+
+	// A call takes far longer than a link could be missing for, so between calls it looks the program up without a rest.
+	const caller = spawn("python3", ["-c", `
+import os, subprocess, sys
+program, stop = sys.argv[1:]
+while not os.path.exists(stop):
+    for _look in range(2000):
+        if not os.access(program, os.X_OK):
+            print("missing", flush=True)
+    subprocess.run([program])
+`, join(home.factory, "bin", "bead"), stop], { stdio: ["ignore", "pipe", "pipe"] });
+
+	let said = "";
+	caller.stdout.on("data", (chunk) => {said += String(chunk);});
+	caller.stderr.on("data", (chunk) => {said += String(chunk);});
+	const ended = new Promise((resolve) => {caller.on("close", resolve);});
+
+	for (let move = 1; move <= 12; move++) {
+		// Beside the caller, not in its way: this test's own thread must read what it says.
+		await new Promise((resolve) => {spawn(join(trees[move % 2], "scripts", "install-version"), { env: home.env, stdio: "ignore" }).on("close", resolve);});
+	}
+
+	writeFileSync(stop, "");
+	await ended;
+	const answers = said.trim().split("\n");
+	assert.deepEqual([...new Set(answers)].sort(), ["1.0", "1.1"], "it answered from both versions and never failed");
+	assert.ok(answers.length > 5, `it was called ${answers.length} times`);
+});
+
+/** Has Archon list one Run, whose copy of the Workflows is that of a version's folder. */
+const runOn = (home: Home, status: string, version: string): void => {
+	const source = scratchDir("factory-run-source-");
+	cpSync(join(version, "workflows"), join(source, "global", "workflows"), { recursive: true });
+	home.runs([{ id: "r1", status, metadata: { workflow_source: { root: source } } }]);
+};
+
+const oldVersions: Array<{ kind: string; daysOut: number; archon: (home: Home, old: string) => void; stays: boolean }> = [
+	{ kind: "for 31 days", daysOut: 31, archon: (home) => {home.runs([]);}, stays: false },
+	{ kind: "for 31 days, with a going Run on another version", daysOut: 31, archon: (home) => {runOn(home, "running", inUse(home.home));}, stays: false },
+	{ kind: "for 29 days", daysOut: 29, archon: (home) => {home.runs([]);}, stays: true },
+	{ kind: "for 31 days, with a going Run that started on it", daysOut: 31, archon: (home, old) => {runOn(home, "running", old);}, stays: true },
+	{ kind: "for 31 days, with a paused Run that started on it", daysOut: 31, archon: (home, old) => {runOn(home, "paused", old);}, stays: true },
+	{ kind: "for 31 days, with a going Run of which Archon names no copy", daysOut: 31, archon: (home) => {home.runs([{ id: "r1", status: "running", metadata: {} }]);}, stays: true },
+	{ kind: "for 31 days, while Archon does not answer", daysOut: 31, archon: (home) => {home.stand("archon-broken", "");}, stays: true },
+];
+
+for (const { kind, daysOut, archon, stays } of oldVersions) {
+	void test(`a version out of use ${kind} ${stays ? "stays" : "is deleted by an install"}`, () => {
+		const home = factoryHome();
+		const second = release("1.1");
+		layIn(home, release("1.0"));
+		const old = inUse(home.home);
+		layIn(home, second);
+		outOfUseFor(old, daysOut);
+		archon(home, old);
+		layIn(home, second);
+		assert.equal(existsSync(old), stays);
+		assert.ok(existsSync(join(home.factory, "bin", "factory")), "the version in use stays");
+	});
+}
+
+void test("a file Finder leaves in a release's folders neither stops an install nor makes another version", () => {
+	const home = factoryHome();
+	const tree = release("1.0");
+	layIn(home, tree);
+	const before = versionsOn(home.home);
+
+	// The first bytes of a real one, which are no text.
+	for (const folder of ["prompts", "workflows/factory", "bin"]) {writeFileSync(join(tree, folder, ".DS_Store"), Buffer.from([0, 0, 0, 1, 0x42, 0x75, 0x64, 0x31, 0xff, 0xfe, 0x80]));}
+
+	layIn(home, tree);
+	assert.deepEqual(versionsOn(home.home), before);
+	writeFileSync(join(tree, "bin", "bead"), "#!/bin/sh\necho another\n");
+	layIn(home, tree);
+	assert.equal(versionsOn(home.home).length, 2);
+	assert.deepEqual(filesIn(inUse(home.home)).filter((path) => path.endsWith(".DS_Store")), []);
+});
+
+void test("a version in use for longer than 30 days is out of use only from the install that replaced it", () => {
+	const home = factoryHome();
+	layIn(home, release("1.0"));
+	const old = inUse(home.home);
+	outOfUseFor(old, 40);
+	layIn(home, release("1.1"));
+	assert.ok(existsSync(old));
+});
+
+void test("folders an earlier install left in the place of the links are replaced by them", () => {
+	const home = factoryHome();
+	mkdirSync(join(home.factory, "bin"));
+	writeFileSync(join(home.factory, "bin", "retired"), "");
+	writeFileSync(join(home.factory, "GLOSSARY.md"), "the words of before\n");
+	layIn(home, release("1.0"));
+	assert.equal(existsSync(join(home.factory, "bin", "retired")), false);
+	assert.match(readFileSync(join(home.factory, "GLOSSARY.md"), "utf8"), /Factory/);
+	assert.equal(execFileSync(join(home.factory, "bin", "bead"), { encoding: "utf8" }), "1.0\n");
+});
 
 /** The Archon binary install puts in the Archon home, run with the Mac's own environment. */
 const installedArchon = (home: string): string => join(home, ".local", "share", "factory", "archon", "bin", "archon");

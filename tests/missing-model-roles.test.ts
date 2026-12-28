@@ -18,7 +18,7 @@ const root = join(import.meta.dirname, "..");
 const script = join(root, "bin", "missing-model-roles");
 
 /** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2). */
-const allRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+const allRoles = ["pm", "em", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 /** What the script reported: its exit code and its output lines. */
 type ScriptResult = { status: number | null; lines: Array<string> };
@@ -79,6 +79,30 @@ void test("a missing eo entry is reported exactly like a missing pm entry", () =
 	const missingPm = runScript(chainsText(["pm"]));
 	assert.equal(missingPm.status, 1, "a role is missing, so the check fails");
 	assert.deepEqual(missingPm.lines, ["pm"], "pm is named the same way, and eo, named in that file, is not");
+});
+
+void test("a Chains file holding review and still holding the two old lines is complete", () => {
+	const chains = chainsObject([]);
+	chains["spec-review"] = [{ model: "test-provider/old-spec-review", thinking: "high" }];
+	chains["standards-review"] = [{ model: "test-provider/old-standards-review", thinking: "high" }];
+	const result = runScript(`${JSON.stringify(chains, null, 2)}\n`);
+	assert.equal(result.status, 0, "review has a model, so the old lines still standing name no missing role");
+	assert.deepEqual(result.lines, [], "no role is named, old lines included");
+});
+
+void test("a Chains file holding the two old lines but no review names review as missing", () => {
+	const chains = chainsObject(["review"]);
+	chains["spec-review"] = [{ model: "test-provider/old-spec-review", thinking: "high" }];
+	chains["standards-review"] = [{ model: "test-provider/old-standards-review", thinking: "high" }];
+	const result = runScript(`${JSON.stringify(chains, null, 2)}\n`);
+	assert.equal(result.status, 1, "review has no model, so the check fails");
+	assert.deepEqual(result.lines, ["review"], "review alone is named; the old lines standing set no role");
+});
+
+void test("a Chains file without work-advisor names work-advisor as missing", () => {
+	const result = runScript(chainsText(["work-advisor"]));
+	assert.equal(result.status, 1, "work-advisor has no model, so the check fails");
+	assert.deepEqual(result.lines, ["work-advisor"], "work-advisor alone is named");
 });
 
 void test("a role with an empty list counts as missing", () => {

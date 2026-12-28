@@ -5,7 +5,7 @@
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after } from "node:test";
 import { DatabaseSync } from 'node:sqlite';
@@ -43,6 +43,8 @@ export type ArchonRun = {
 	started_at?: string;
 	completed_at?: string;
 	last_activity_at?: string;
+	/** What `workflow status --all --json` names this Run's owner as, reachable or unreachable. */
+	owner?: string;
 	/** What a paused Run waits on the person for, at a Human gate. */
 	question?: string;
 	active_nodes?: Array<string>;
@@ -73,6 +75,9 @@ export type Home = {
 	origin: (name: string, branches: Array<string>) => string;
 	/** What git answers in a folder. */
 	git: (folder: string, ...args: Array<string>) => string;
+	/** Lets starts go again after `factory pause`. `factory resume` does so too, and starts a `factory wake` that outlives the
+	 * call: it asks Archon while a test counts the questions, and reaches the real herdr once the test's folder is gone. */
+	unpause: () => void;
 	/** Has herdr run what is typed into a pane, and pi stand in for itself: it records its Manager as idle, writes its arguments, environment and folder to pi-<label>.json, takes its pane's Notices as a session does, writing how many there were to its status file, and stays. */
 	panesRun: () => void;
 	/** What pi was started with under a label. */
@@ -268,6 +273,7 @@ export const factoryHome = (): Home => {
 			return bare;
 		},
 		git,
+		unpause: () => {rmSync(join(factory, "paused"));},
 		panesRun: () => {
 			writeFileSync(join(standIns, "panes-run"), "");
 			putProgram(join(bin, "pi"), `#!/usr/bin/env python3

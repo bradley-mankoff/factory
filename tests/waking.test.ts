@@ -4,11 +4,12 @@
  * person's home. What a wake sends is read where its Project Manager would read it, in its Notices.
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { test } from "node:test";
-import { factoryHome, promised } from './fixtures/factory-home.ts';
+import { afterEach, test } from "node:test";
+import { factoryHome, promised, root } from './fixtures/factory-home.ts';
 import type { Bead, Home } from './fixtures/factory-home.ts';
 
 const ready: Array<Bead> = [{ id: "a-1", title: "something to build" }];
@@ -29,6 +30,34 @@ const noticesOf = (mac: Home, name: string): string => {
 
 	return existsSync(file) ? readFileSync(file, "utf8") : "";
 };
+
+/** How many times a project's Manager was told to get to work. */
+const timesTold = (mac: Home, name: string): number => noticesOf(mac, name).split("Get to work").length - 1;
+
+/** Waits for what a program running by itself brings about, for at most thirty seconds. */
+const until = async (holds: () => boolean): Promise<void> => {
+	for (let tries = 0; tries < 300 && !holds(); tries += 1) {await pause(100);}
+};
+
+/** Whether a `factory wake` started by itself is still going. */
+const wakeStillGoing = (): boolean => execFileSync("ps", ["-axww", "-o", "command="], { encoding: "utf8" }).includes(`${join(root, "bin", "factory")} wake`);
+
+// A handing on outlives the command that began it. It must end before its home is taken away, or it writes into a folder being removed.
+afterEach(async () => {
+	await until(() => !wakeStillGoing());
+});
+
+const callsOf = (mac: Home, name: string): number => mac.log(name).split("\n").filter(Boolean).length;
+
+/** Runs several `factory` commands at the same moment, and gives what each printed. */
+const atOnce = async (mac: Home, commands: Array<Array<string>>): Promise<Array<string>> => Promise.all(commands.map(async (args) => new Promise<string>((resolve) => {
+	const child = spawn(join(root, "bin", "factory"), args, { cwd: mac.home, env: mac.env, stdio: ["ignore", "pipe", "inherit"] });
+	let printed = "";
+	child.stdout.on("data", (text) => {printed += String(text);});
+	child.on("close", () => {resolve(printed);});
+})));
+
+const outOfWorkNews = (mac: Home): Array<string> => mac.run("factory", ["news", "--peek"]).stdout.split("\n").filter((line) => line.includes("out-of-work"));
 
 type Motion = { count: number; free: number; limit: number; paused: string | null; projects: Array<{ project: string; reasons: Array<string> }> };
 
@@ -159,6 +188,16 @@ void test("a project named goes whatever the limit, the floor or a pause says", 
 	assert.match(unknown.stderr, /no project named nowhere/);
 });
 
+void test("a wake whose read of ready work is cut off says so, and not that nothing is ready", () => {
+	const mac = factoryHome();
+	const folder = mac.project("one", { beads: ready });
+	writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ ready: 30 }));
+
+	const answer = mac.run("factory", ["wake"], { env: { FACTORY_WAKE_READ_TIMEOUT_SECONDS: "3" } });
+
+	assert.match(answer.stdout, /a read did not answer in time/);
+});
+
 void test("when Archon cannot be read nothing is set going, and no count is given", () => {
 	const mac = factoryHome();
 	withManager(mac, "one");
@@ -180,14 +219,224 @@ void test("a project out of work says so once, and its place goes to the next on
 
 	assert.equal(mac.run("factory", ["out-of-work", "--project", done]).status, 0);
 
-	for (let tries = 0; tries < 100 && noticesOf(mac, "next") === ""; tries += 1) {await pause(100);}
-
+	await until(() => noticesOf(mac, "next") !== "");
 	assert.match(noticesOf(mac, "next"), /Get to work/);
 
 	mac.run("factory", ["out-of-work", "--project", done]);
-	const told = mac.run("factory", ["news"]).stdout.split("\n").filter((line) => line.includes("out-of-work"));
+	const told = outOfWorkNews(mac);
 	assert.equal(told.length, 1);
 	assert.match(told[0] ?? "", /done is out of work/);
+});
+
+void test("factory resume sets the next project going when a place is free", async () => {
+	const mac = factoryHome();
+	withManager(mac, "next");
+	mac.run("factory", ["pause"]);
+
+	assert.equal(mac.run("factory", ["resume"]).status, 0);
+	await until(() => noticesOf(mac, "next") !== "");
+
+	assert.match(noticesOf(mac, "next"), /Get to work/);
+});
+
+void test("a project that ran out of work while the Factory was paused hands its place on at the end of a later turn", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=1\n");
+	const done = mac.project("done", { beads: [] });
+	withManager(mac, "next");
+	mac.runs([{ id: "r1", status: "running", codebase_name: "person/done" }]);
+	mac.run("factory", ["pause"]);
+	mac.run("factory", ["out-of-work", "--project", done]);
+	mac.run("factory", ["resume"]);
+	// The resume finds the one place taken, so only the later turn can hand it on.
+	await until(() => !wakeStillGoing());
+	assert.equal(noticesOf(mac, "next"), "");
+	mac.runs([]);
+
+	mac.run("factory", ["out-of-work", "--project", done]);
+	await until(() => noticesOf(mac, "next") !== "");
+
+	assert.match(noticesOf(mac, "next"), /Get to work/);
+	assert.equal(outOfWorkNews(mac).length, 1);
+});
+
+void test("a project that ran out of work while Archon did not answer hands its place on at the end of a later turn", async () => {
+	const mac = factoryHome();
+	const done = mac.project("done", { beads: [] });
+	withManager(mac, "next");
+	mac.stand("archon-broken", "");
+	mac.run("factory", ["out-of-work", "--project", done]);
+	await until(() => !wakeStillGoing());
+	assert.ok(callsOf(mac, "archon") > 0, "the handing-on asked Archon, which did not answer");
+	assert.equal(noticesOf(mac, "next"), "");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
+
+	mac.run("factory", ["out-of-work", "--project", done]);
+	await until(() => noticesOf(mac, "next") !== "");
+
+	assert.match(noticesOf(mac, "next"), /Get to work/);
+	assert.equal(outOfWorkNews(mac).length, 1);
+});
+
+void test("while Archon hangs on a handing-on, a named project still goes at once, and a later turn hands on the next place", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=2\n");
+	const done = mac.project("done", { beads: [] });
+	withManager(mac, "next");
+	withManager(mac, "later");
+	// Longer than `until` waits, so only the wake's own read limit can end it in time.
+	mac.stand("archon-runs-slow", "120");
+	const bounds = { FACTORY_WAKE_READ_TIMEOUT_SECONDS: "12", FACTORY_WAKE_TIMEOUT_SECONDS: "12" };
+	mac.run("factory", ["out-of-work", "--project", done], { env: bounds });
+	await until(() => callsOf(mac, "archon") > 0);
+
+	const named = mac.run("factory", ["wake", "next"], { env: bounds });
+	assert.equal(named.status, 0, named.stderr);
+	assert.match(noticesOf(mac, "next"), /Get to work/);
+	assert.equal(wakeStillGoing(), true, "the handing-on still waits on Archon, and the named wake did not wait for it");
+
+	await until(() => !wakeStillGoing());
+	assert.equal(wakeStillGoing(), false, "the handing-on ended at its read limit, long before Archon answered after 120 seconds");
+	assert.equal(noticesOf(mac, "later"), "", "the handing-on that gave up set nobody going");
+	mac.run("factory", ["out-of-work", "--project", done], { env: bounds });
+	await until(() => noticesOf(mac, "later") !== "");
+
+	assert.match(noticesOf(mac, "later"), /Get to work/);
+	assert.equal(timesTold(mac, "next"), 1);
+	assert.equal(outOfWorkNews(mac).length, 1);
+});
+
+/** Names a project while an unnamed wake is still choosing, and gives what the unnamed wake printed. `slow` is the folder of a project whose Beads then answer slowly, which keeps the unnamed wake choosing for long enough. */
+const namingWhileChoosing = async (mac: Home, slow: string, named: string): Promise<string> => {
+	writeFileSync(join(slow, ".beads", "slow.json"), JSON.stringify({ export: 8 }));
+	const unnamed = atOnce(mac, [["wake"]]);
+	await until(() => mac.log("bd").includes("export"));
+
+	const namedRun = mac.run("factory", ["wake", named]);
+	assert.equal(namedRun.status, 0, namedRun.stderr);
+	assert.equal(timesTold(mac, named), 1, "the named wake told its project");
+	assert.equal(wakeStillGoing(), true, "the unnamed wake was still choosing when the named one had ended");
+
+	return (await unnamed).join("");
+};
+
+void test("naming the first project while an unnamed wake with two free places is choosing leaves that one and the second going, each told once", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=2\n");
+	const first = withManager(mac, "first");
+	withManager(mac, "second");
+	withManager(mac, "third");
+
+	assert.equal(await namingWhileChoosing(mac, first, "first"), "second was set going: ready work\n");
+	assert.equal(timesTold(mac, "first"), 1);
+	assert.equal(timesTold(mac, "second"), 1);
+	assert.equal(noticesOf(mac, "third"), "");
+	assert.equal(motion(mac).count, 2);
+});
+
+void test("naming the first project while an unnamed wake with one free place is choosing sets only that one going", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=1\n");
+	const first = withManager(mac, "first");
+	withManager(mac, "second");
+
+	assert.equal(await namingWhileChoosing(mac, first, "first"), "nothing to set going: no place is free, or no project has anything ready\n");
+	assert.equal(timesTold(mac, "first"), 1);
+	assert.equal(noticesOf(mac, "second"), "");
+	assert.equal(motion(mac).count, 1);
+});
+
+void test("naming a project the unnamed wake had not chosen while it is choosing takes a place too", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=2\n");
+	const first = withManager(mac, "first");
+	withManager(mac, "second");
+	withManager(mac, "third");
+
+	assert.equal(await namingWhileChoosing(mac, first, "third"), "first was set going: ready work\n");
+	assert.equal(timesTold(mac, "third"), 1);
+	assert.equal(timesTold(mac, "first"), 1);
+	assert.equal(noticesOf(mac, "second"), "");
+	assert.equal(motion(mac).count, 2);
+});
+
+void test("two wakes at the same moment set two ready projects going, once each, and both are kept as just set going", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=2\n");
+	withManager(mac, "one");
+	withManager(mac, "two");
+
+	const printed = await atOnce(mac, [["wake"], ["wake"]]);
+
+	assert.deepEqual(printed.join("").split("\n").filter((line) => line.includes("was set going")).toSorted(), ["one was set going: ready work", "two was set going: ready work"]);
+
+	for (const name of ["one", "two"]) {assert.equal(timesTold(mac, name), 1, name);}
+
+	assert.deepEqual(motion(mac).projects.map(({ project, reasons }) => [project, reasons]), [["one", ["it was just set going"]], ["two", ["it was just set going"]]]);
+});
+
+void test("a project whose Manager could not be started goes at the next wake", () => {
+	const mac = factoryHome();
+	const folder = mac.project("one", { beads: ready });
+	mac.stand("herdr-broken", "");
+	assert.match(mac.run("factory", ["wake"]).stderr, /one was not set going/);
+
+	mac.manager("pm-one", { role: "pm", folder, state: "idle" });
+
+	assert.equal(mac.run("factory", ["wake"]).stdout, "one was set going: ready work\n");
+});
+
+void test("a wake stopped while a Manager is starting takes its project back out of the record", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("one", { beads: ready });
+	const kept = join(mac.factory, "woken.json");
+	const held = (name: string): boolean => existsSync(kept) && name in promised<Record<string, number>>(readFileSync(kept, "utf8"));
+	const child = spawn(join(root, "bin", "factory"), ["wake"], { cwd: mac.home, env: mac.env, stdio: ["ignore", "pipe", "inherit"] });
+	const ended = new Promise<number | null>((resolve) => {child.on("close", (code) => {resolve(code);});});
+
+	// Recorded as chosen, and not yet told: no Manager runs, so starting one is what the wake waits on.
+	await until(() => held("one"));
+	child.kill("SIGTERM");
+
+	assert.equal(await ended, 143);
+	assert.equal(held("one"), false);
+	mac.manager("pm-one", { role: "pm", folder, state: "idle" });
+	assert.equal(mac.run("factory", ["wake"]).stdout, "one was set going: ready work\n");
+});
+
+void test("projects that run out of work at the same moment are all kept, so the news says each only once", async () => {
+	const mac = factoryHome();
+	const names = ["a", "b", "c", "d", "e", "f"];
+	const turnsEnd = names.map((name) => ["out-of-work", "--project", mac.project(name, { beads: [] })]);
+	const record = join(mac.factory, "out-of-work.json");
+	// Hold the record's lock here, so every turn's end waits at it together instead of hoping their short windows overlap.
+	const holder = spawn("python3", ["-c", "import fcntl, sys, time\nhandle = open(sys.argv[1], 'a+')\nfcntl.flock(handle, fcntl.LOCK_EX)\nprint('locked', flush=True)\ntime.sleep(600)", `${record}.lock`], { env: mac.env, stdio: ["ignore", "pipe", "inherit"] });
+	let locked = false;
+	holder.stdout.on("data", (text) => {locked ||= String(text).includes("locked");});
+
+	await until(() => locked);
+
+	let ended = 0;
+
+	const endings = turnsEnd.map((args) => new Promise<void>((resolve) => {
+		const child = spawn(join(root, "bin", "factory"), args, { cwd: mac.home, env: mac.env, stdio: ["ignore", "pipe", "inherit"] });
+		child.on("close", () => {ended += 1; resolve();});
+	}));
+
+	const waitingOnLock = (): number => {
+		try {return execFileSync("/usr/sbin/lsof", ["-t", `${record}.lock`], { encoding: "utf8" }).split("\n").filter(Boolean).length;} catch {return 0;}
+	};
+
+	await until(() => waitingOnLock() >= names.length + 1 || ended === names.length);
+	const allWaiting = waitingOnLock() >= names.length + 1;
+	holder.kill("SIGTERM");
+
+	await Promise.all(endings);
+	assert.equal(allWaiting, true, "every turn's end reached the record's lock while it was held, instead of some finishing past it");
+	assert.deepEqual(Object.keys(promised<Record<string, number>>(readFileSync(record, "utf8"))).toSorted(), names);
+
+	await atOnce(mac, turnsEnd);
+	assert.deepEqual(outOfWorkNews(mac).map((line) => /(\w+) is out of work/.exec(line)?.[1] ?? "").toSorted(), names);
 });
 
 void test("a project is not woken again within three hours", () => {
