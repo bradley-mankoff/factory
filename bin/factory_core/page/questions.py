@@ -7,21 +7,20 @@ import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from factory_core.asks import LABEL, beside_question, comment_text, normalize_round, parse_ask
+from factory_core.asks import LABEL, latest_ask_in, named_manager_pane, normalize_round
 from factory_core.epics import epic_branch_of
 from factory_core.page.reading import (
-    PARALLEL_LIMIT, beads_by_id, beads_folder, closed_beads_under, project_beads, run_json, run_json_partial,
+    PARALLEL_LIMIT, beads_by_id, beads_folder, closed_beads_under, read_of_a_bead, run_json_partial,
 )
-from factory_core.place import BIN, FACTORY_DEMOS, file_value
+from factory_core.place import BIN, FACTORY_DEMOS
 from factory_core.projects import is_root_bead, same_repo
 from factory_core.reads import text_or_none
-from typing import NamedTuple
 
 
 def shaped_asks(asks):
-    """Asks as `factory asks` gives them, in the page's own shape.
+    """Asks as `factory asks` or a Bead's own comment gives them, in the page's own shape.
 
-    Each Ask rides along as factory asks gives it: its Bead, its Run when it is a
+    Each Ask rides along as factory asks gives it: its id, its Bead, its Run when it is a
     gate, its kind, its question word for word, its demo video link when it has
     one, when it was asked and the pane that asked it, and — a grilling round's
     parts as `round`, a landing's change as `change` — beside its readable
@@ -37,6 +36,7 @@ def shaped_asks(asks):
         if bead is None:
             continue
         entry = {
+            "id": text_or_none(ask.get("id")),
             "bead": bead,
             "run": text_or_none(ask.get("run")),
             "kind": ask.get("kind") if isinstance(ask.get("kind"), str) else "",
@@ -54,25 +54,6 @@ def shaped_asks(asks):
         entry["video"], entry["video_gone"] = ask_video_address(entry)
         found.append(entry)
     return found
-
-
-def gate_asks(repo):
-    """A project's Human gates, from `factory asks --gates --json --project`.
-
-    A gate lives in Archon's queue alone, so the page still asks bin/factory for
-    it — the one Archon read left near the page, and never this server's own
-    (fac-as77.24.7). The Bead Asks beside the gates are not read here: this
-    build already read the project's Beads, and they name its open Asks
-    (bead_asks), so asking factory for them too cost two labelled bd reads
-    and a read of every answered Ask's comments on every build
-    (fac-as77.24.14). The gates printed are handed back with whether the
-    read finished (run_json_partial): a read that failed but printed some
-    gates is used, and marked unfinished, never thrown away whole.
-    """
-    raw, complete, _stderr = run_json_partial([os.path.join(BIN, "factory"), "asks", "--gates", "--open", "--json", "--project", repo])
-    if not isinstance(raw, list):
-        return [], False
-    return shaped_asks(raw), complete
 
 
 def gates_reader_covers(reader, repo):
@@ -93,13 +74,14 @@ def gates_reader_covers(reader, repo):
 def gate_asks_by_repo():
     """Every listed project's Human gates in one bin/factory read, by reader repo.
 
-    `factory asks --gates --json` with no project asks each project's queue
-    inside bin/factory, in parallel there, and names the reader each gate
-    came from, so a whole page build pays one factory start instead of one
-    per project (fac-as77.24.14). Beside the gates by reader it hands back
-    the readers whose gates read did not finish — Archon refused the
-    queue or a Run behind a gate, or the read was cut off — named by
-    bin/factory on its standard error (`factory: unfinished gates:`),
+    `factory asks --gates --json` with no project asks the queue of each
+    project with a paused Run inside bin/factory, in parallel there, and
+    names the reader each gate came from, so a whole page build pays one
+    factory start instead of one per project (fac-as77.24.14). Beside the
+    gates by reader it hands back the readers whose gates read did not
+    finish — Archon refused the paused Runs, the queue or a Run behind a
+    gate, or the read was cut off — named by bin/factory on its standard
+    error (`factory: unfinished gates:`),
     or None when the read could not be answered at all or named no
     unfinished reader though it did not finish, so the caller cannot
     tell which projects finished and keeps every project's gates last
@@ -126,6 +108,25 @@ def gate_asks_by_repo():
             if isinstance(named, list) and all(isinstance(reader, str) for reader in named):
                 return shaped, set(named)
     return shaped, set() if complete else None
+
+
+# The Runs last named by runs_waiting_on_a_question, by the reader each gate was read through.
+_LAST_WAITING_RUNS = {}
+
+
+def runs_waiting_on_a_question():
+    """The Runs an open question on the main page waits for, for the Runs page to link to.
+
+    Only a gate waits on a Run, so this reads the gates alone and makes no picture of the main
+    page, which would read every project's Beads first. A project whose gates read did not finish
+    keeps the Runs last named for it, as the main page keeps its gates.
+    """
+    global _LAST_WAITING_RUNS
+    gates, unfinished = gate_asks_by_repo()
+    kept = _LAST_WAITING_RUNS if unfinished is None else {reader: _LAST_WAITING_RUNS.get(reader, set()) for reader in unfinished}
+    named = {reader: {ask["run"] for ask in asks if ask["run"]} for reader, asks in gates.items()}
+    _LAST_WAITING_RUNS = {reader: named.get(reader, set()) | kept.get(reader, set()) for reader in {*named, *kept}}
+    return set().union(*_LAST_WAITING_RUNS.values())
 
 
 # The last Ask read for each Bead, by (Beads folder, Bead id), and the last
@@ -165,11 +166,10 @@ def _last_shown_by_key(folder):
 
     The per-Bead entries stand first and the whole list last shown over
     them, so an Ask a read hands back with no judging context of its own
-    (the fallback's printed list, a fresh comments entry, the answer
-    path's read) can still be given the context it last showed instead of
-    blanked when the read that would recompute it cannot finish
-    (fac-as77.24.14). Takes a plain snapshot under each lock in turn,
-    never both at once.
+    (the fallback's printed list, a fresh comments entry) can still be
+    given the context it last showed instead of blanked when the read that
+    would recompute it cannot finish (fac-as77.24.14). Takes a plain
+    snapshot under each lock in turn, never both at once.
     """
     last = {}
     with _LAST_BEAD_ASK_LOCK:
@@ -202,19 +202,8 @@ def _remember_shown_in(folder, asks):
     cannot finish, instead of vanishing for slowness alone. A gate
     (an Ask carrying its Run) is never noted per-Bead: gates are kept
     from the last shown only by their own unfinished read.
-
-    An Ask handed here carrying no judging context of its own (the
-    answer path's read computes none) takes the context last shown
-    for the same Bead and Run and kind, so remembering it does not
-    blank the Spec a later failed read must keep. An Ask carrying
-    context its own read computed — an empty Spec included — keeps
-    exactly that.
     """
-    previous = _last_shown_by_key(folder)
     shown = copy.deepcopy(list(asks))
-    for ask in shown:
-        if isinstance(ask, dict):
-            _carry_judging_context(ask, previous.get((ask.get("bead"), ask.get("run"))))
     with _LAST_SHOWN_ASKS_LOCK:
         _LAST_SHOWN_ASKS[folder] = shown
     with _LAST_BEAD_ASK_LOCK:
@@ -272,48 +261,36 @@ def merged_gates_with_last_shown(repo, gates):
 
 
 def fallback_asks(repo):
-    """A project's open Asks read whole through bin/factory, for when its Beads cannot be read: (read, shown, complete).
+    """A project's open Asks read whole through bin/factory, for when its Beads cannot be read.
 
-    `read` is what this read printed. `shown` is that beside the Asks last
-    shown when the read did not finish, or those alone when it printed
-    nothing readable, so a failed read never drops a project's questions
-    (fac-as77.24.14).
+    What this read printed, beside the Asks last shown when it did not
+    finish, or those alone when it printed nothing readable, so a failed
+    read never drops a project's questions (fac-as77.24.14).
     """
     raw, complete, _stderr = run_json_partial([os.path.join(BIN, "factory"), "asks", "--open", "--json", "--project", repo])
     read = shaped_asks(raw)
-    complete = complete and isinstance(raw, list)
-    return read, read if complete else merged_with_last_shown(repo, read), complete
-
-
-class BeadAsks(NamedTuple):
-    """One read of a project's Bead Asks: what to show, and what the read proves."""
-
-    asks: list
-    complete: bool  # every comments read finished
-    fresh: set  # the Beads whose comments were read now
-    labelled: set  # the Beads still carrying the label
+    return read if complete and isinstance(raw, list) else merged_with_last_shown(repo, read)
 
 
 def bead_asks(repo, beads):
-    """A project's open Bead Asks, as BeadAsks.
+    """A project's open Bead Asks.
 
     The `waiting-on-human` label on a Bead is the Ask's state, exactly as
     `factory asks` finds it, and the latest Ask comment on such a Bead holds
-    its fields, read with bin/factory's own parse_ask so the page and
+    its fields, read with bin/factory's own latest_ask_in so the page and
     `factory asks` cannot disagree about a question. An Ask with no recorded
     asker is the project's Project Manager's, as factory asks reads it. A
     Bead holding no Ask comment contributes no Ask, never a guess at one. A
     Bead whose comments bd cannot read — cut off at this server's limit, or
     refused — keeps the Ask last shown for that Bead (read from its
     comments, shown through the fallback read, or shown by a patch)
-    while its label still stands in these Beads, and the read is
-    marked unfinished: slowness alone
+    while its label still stands in these Beads: slowness alone
     never turns a shown question into no question (fac-as77.24.14). The
     comments reads run together — they are bd startups waited on, not work
     here — and keep the Beads' order, so re-reading one project waits on the
     slowest of them, not their sum.
     """
-    manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    manager_pane = named_manager_pane(repo)
     candidates = [
         bead_id
         for bead in beads
@@ -328,11 +305,11 @@ def bead_asks(repo, beads):
         for key in [key for key in _LAST_BEAD_ASK if key[0] == folder and key[1] not in candidates]:
             del _LAST_BEAD_ASK[key]
     if not candidates:
-        return BeadAsks([], True, set(), set())
+        return []
 
     def entry_for(bead_id):
-        comments = run_json(["bd", "-C", repo, "comments", bead_id, "--json"])
-        if not isinstance(comments, list):
+        comments = read_of_a_bead(repo, "comments", bead_id)
+        if comments is None:
             with _LAST_BEAD_ASK_LOCK:
                 kept = _LAST_BEAD_ASK.get((folder, bead_id))
             if kept is None:
@@ -356,27 +333,13 @@ def bead_asks(repo, beads):
                 if kept is not None:
                     with _LAST_BEAD_ASK_LOCK:
                         _LAST_BEAD_ASK[(folder, bead_id)] = copy.deepcopy(kept)
-            return (copy.deepcopy(kept) if kept is not None else None), False, False
-        fields = None
-        for comment in reversed(comments):
-            fields = parse_ask(comment_text(comment))
-            if fields:
-                break
+            return copy.deepcopy(kept) if kept is not None else None
+        fields, _place = latest_ask_in(comments)
         if not fields:
             with _LAST_BEAD_ASK_LOCK:
                 _LAST_BEAD_ASK.pop((folder, bead_id), None)
-            return None, True, True
-        entry = {
-            "bead": bead_id,
-            "run": None,
-            "kind": fields.get("kind") if isinstance(fields.get("kind"), str) else "",
-            "question": fields.get("question") if isinstance(fields.get("question"), str) else "",
-            "video": text_or_none(fields.get("video")),
-            "asking_pane": text_or_none(fields.get("asking_pane")) or manager_pane,
-            "asked": text_or_none(fields.get("asked")),
-        }
-        entry.update(beside_question(fields))
-        entry["video"], entry["video_gone"] = ask_video_address(entry)
+            return None
+        [entry] = shaped_asks([{**fields, "bead": bead_id, "asking_pane": fields.get("asking_pane") or manager_pane}])
         with _LAST_BEAD_ASK_LOCK:
             # A fresh comments entry carries no judging context —
             # ask_context recomputes it from the project's Beads — so
@@ -385,59 +348,11 @@ def bead_asks(repo, beads):
             # read below cannot finish, that context is what stands.
             _carry_judging_context(entry, _LAST_BEAD_ASK.get((folder, bead_id)))
             _LAST_BEAD_ASK[(folder, bead_id)] = copy.deepcopy(entry)
-        return entry, True, True
+        return entry
 
     with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(candidates))) as pool:
         read = list(pool.map(entry_for, candidates))
-    asks = [entry for entry, _finished, _fresh in read if entry is not None]
-    fresh = {bead_id for bead_id, (_entry, _finished, was_fresh) in zip(candidates, read) if was_fresh}
-    return BeadAsks(asks, all(finished for _entry, finished, _fresh in read), fresh, set(candidates))
-
-
-def open_asks(repo, bead=None, run=None):
-    """A project's open Asks as factory asks reads them now, gates first: (Asks, absent_proven).
-
-    The answer path looks one Ask up here before recording anything, so it
-    reads the gates and the Bead Asks whole — the same read the page build
-    makes from its Beads, with bin/factory's whole open read as the fallback
-    when bd cannot read the project's Beads at all. Hands back only what
-    this read freshly read — the questions `factory asks` printed, however
-    it exited (fac-as77.141.6), beside the Bead Asks whose comments read
-    finished — never handed back as read what it merely kept from the
-    last read. Beside them it answers one narrower question than whether
-    the whole read finished: whether this read proves the sought Ask
-    (`bead`, and its `run` for a gate) absent when it is not among them.
-    A Bead Ask is proven absent when the Beads just read carry no
-    `waiting-on-human` label on its Bead, or when its comments were
-    freshly read and held no Ask — another Bead's unfinished comments
-    read and an unfinished gates read prove nothing about it, so an
-    answered question still answers no longer open while either is still
-    failing. A gate is proven absent when its gates read finished. On the
-    fallback, where no Beads were read, only a finished whole read proves
-    either absent. A miss the read does not prove absent says the
-    questions could not be read instead of calling a shown question no
-    longer open (fac-as77.24.14). What the page shows is remembered as
-    last shown beside the fresh read: gates put back from the last shown
-    only when their own read did not finish, Bead Asks as bead_asks kept
-    them, and the whole last shown only on the fallback.
-    """
-    beads = project_beads(repo)
-    if beads is None:
-        read, shown, complete = fallback_asks(repo)
-        remember_shown_asks(repo, shown)
-        return read, complete
-    gates, gates_complete = gate_asks(repo)
-    from_beads = bead_asks(repo, beads)
-    shown_gates = gates if gates_complete else merged_gates_with_last_shown(repo, gates)
-    remember_shown_asks(repo, shown_gates + from_beads.asks)
-    fresh = gates + [ask for ask in from_beads.asks if ask.get("bead") in from_beads.fresh]
-    if run:
-        absent_proven = gates_complete
-    elif bead is not None:
-        absent_proven = bead not in from_beads.labelled or bead in from_beads.fresh
-    else:
-        absent_proven = gates_complete and from_beads.complete
-    return fresh, absent_proven
+    return [entry for entry in read if entry is not None]
 
 
 def video_file_present(path):
@@ -593,8 +508,8 @@ def ask_context(asks, beads, repo):
                 # — the last finished read predates it, or none ever
                 # finished — for not naming it says nothing about whether
                 # its own show read answers (fac-as77.24.14).
-                shown = run_json(["bd", "-C", repo, "show", ask["bead"], "--json"])
-                shown_bead = shown[0] if isinstance(shown, list) and shown else shown
+                shown = read_of_a_bead(repo, "show", ask["bead"])
+                shown_bead = shown[0] if shown else None
                 if isinstance(shown_bead, dict) and isinstance(shown_bead.get("description"), str):
                     ask["spec"] = shown_bead["description"]
                 elif isinstance(shown_bead, dict):

@@ -23,8 +23,8 @@ A question goes from the agent that has it to the one that can answer it, once. 
 1. The Project Manager gives the Idea to the Owner of the Epic that covers it, or opens a new Epic with `em <epic id>`.
 2. The Epic Owner grills the Human, writes the Spec into the Epic, splits it into Beads and starts its Epic Manager.
 3. The Epic Manager starts one Run for each ready Bead. Each Run has its own worktree, cut from the Epic's branch.
-4. The Run builds, checks and reviews once in a fresh session (does it do what the Bead asked and keep the project's written rules). The builder then mends any small things that review listed, in one more pass with no review after it. The Run then runs the full check on the finished tree and lands on the Epic's branch. A Bead labelled `demo` also records a video and waits for the Human's yes.
-5. When every Bead is done the Epic Owner starts the final review, which judges the whole Epic as one change and lands it on the project's landing branch.
+4. The Run builds, checks and reviews once in a fresh session (does it do what the Bead asked and keep the project's written rules). The builder then mends any small things that review listed, in one more pass with no review after it. The Run then runs the project's Bead check on the finished tree, or its full check where it names none, and lands on the Epic's branch. A Bead labelled `demo` also records a video and waits for the Human's yes.
+5. When every Bead is done the Epic Owner starts the final review, which judges the whole Epic as one change, runs the full check and lands it on the project's landing branch.
 6. The Project Manager moves develop onto main on the Human's word.
 
 ## Where each fact lives
@@ -42,6 +42,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Managers, sessions, tokens | `record.db`, written by each agent about itself | `factory managers`, `factory sessions`, `factory costs` |
 | What happened | `news.jsonl`, with a bookmark for each reader | `factory news` |
 | This Mac's choices | the Profile | `factory settings` |
+| Which add-ons each pi loads | the list in `bin/factory_core/addons.py` and this Mac's `ADDONS` | `factory settings ADDONS` |
 | Which models a role runs on | the Chains file | `/chains`, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
 | How far landed work has travelled | landing commits, tags, this Mac's `version.json`, the other Mac's over ssh and its last known record | `factory live` |
@@ -79,4 +80,4 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 | `scripts/` | install, setup, release and this repo's own check |
 | `tests/` | one file for each program or concern |
 
-`scripts/install.sh` puts it all under `~/.local/share/factory/`. The Human's own choices stay in `~/.config/factory/`, which no update touches. The core stands on pi, Archon, Beads and herdr, and on pi packages in repos of their own: pi-chains, pi-flows, pi-beads, pi-links and pi-bash-timeout.
+`scripts/install.sh` puts it all under `~/.local/share/factory/`. The Human's own choices stay in `~/.config/factory/`, which no update touches. The core stands on pi, Archon, Beads and herdr, and on pi packages in repos of their own: pi-chains, pi-flows, pi-beads, pi-links, pi-bash-timeout and pi-tool-result-cap.

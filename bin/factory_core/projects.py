@@ -41,7 +41,7 @@ import subprocess
 import sys
 
 from factory_core.build_order import project_level
-from factory_core.reads import bd_json, git_at, has_branch, run_bounded
+from factory_core.reads import bd_json, has_branch, run_bounded
 from factory_core import settings
 from factory_core.place import BIN, USAGE, file_value
 
@@ -87,32 +87,39 @@ def same_repo(one, other):
     return os.path.realpath(os.path.expanduser(one)) == os.path.realpath(os.path.expanduser(other))
 
 
-# The main checkout each folder resolved to, so a command that asks for one folder several
-# times starts git once for it. A folder git could not answer for is asked about again,
-# because the status page's process lives for days.
-_main_checkouts = {}
-
-
 def main_checkout(folder):
-    """The main checkout of the repo a linked worktree belongs to, or the folder itself.
+    """The main checkout of the repo a folder lies in, which for a linked worktree is another
+    folder, or the folder itself when it is gone or in no repo git could read.
 
-    An EM leads its Epic's linked worktree and names that folder, while
-    ~/.config/factory/projects can list a linked checkout beside the main
-    checkout itself. So a folder handed to --project resolves to the worktree's
-    main checkout before it is matched: the first worktree `git worktree list`
-    names in the folder, as bin/epic-owner-pane --main-checkout answers through
-    this one lookup. A folder that is no repo, and a lookup that cannot run, are
-    their own main checkout, so an ordinary project matches as it did.
+    Everything in factory_core asks here, and it starts no program: the status page asks for every
+    folder a Manager has ever run in, and one `git worktree list` for each of them took seconds
+    (fac-as77.24.17). git itself keeps the answer in files. A linked worktree's .git file names its
+    own git folder, and the `commondir` file there names the repo's. A submodule has a .git file
+    too, but no `commondir`, and is its own main checkout.
     """
     folder = os.path.expanduser(folder)
-    if folder in _main_checkouts:
-        return _main_checkouts[folder]
-    status, listed = git_at(folder, "worktree", "list", "--porcelain")
-    first = listed.splitlines()[0] if status == 0 and listed else ""
-    if not first.startswith("worktree "):
+    if not os.path.isdir(folder):
         return folder
-    _main_checkouts[folder] = os.path.realpath(first[len("worktree "):])
-    return _main_checkouts[folder]
+    top = os.path.realpath(folder)
+    while not os.path.exists(os.path.join(top, ".git")):
+        if top == os.path.dirname(top):
+            return folder
+        top = os.path.dirname(top)
+    git_folder = os.path.join(top, ".git")
+    try:
+        if os.path.isfile(git_folder):
+            with open(git_folder, encoding="utf8") as handle:
+                git_folder = os.path.join(top, handle.read().removeprefix("gitdir:").strip())
+        if not os.path.isfile(os.path.join(git_folder, "HEAD")):
+            return folder
+        with open(os.path.join(git_folder, "commondir"), encoding="utf8") as handle:
+            shared = os.path.realpath(os.path.join(git_folder, handle.read().strip()))
+    except FileNotFoundError:
+        return top
+    except (OSError, ValueError):
+        return folder
+    # A repo without a checkout of its own, a bare one, stands for itself, as `git worktree list` has it.
+    return os.path.dirname(shared) if os.path.basename(shared) == ".git" else shared
 
 
 def repo_groups(repos):

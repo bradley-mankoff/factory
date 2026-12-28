@@ -1,12 +1,11 @@
 name: factory-epic-review
 description: |
   Reviews a whole Epic as one change and lands it. The Epic branch is joined with the base named by
-  --base; the project's check runs on the joined tree; a spec review judges it against the Epic's Spec
-  and every Bead under it, and a standards review fixes the small things it finds and commits them. On
-  both approvals the approval is recorded on the Epic and `factory land` lands it on that base, unless
-  this Mac's Profile protects the base: then the Run ends with its verdict. A withheld review ends the
-  Run with its findings on the Epic. The Epic's Owner starts it when the Epic Manager says the Epic is
-  ready to land:
+  --base; a spec review judges the joined tree against the Epic's Spec and every Bead under it, and a
+  standards review fixes the small things it finds and commits them. On both approvals and a passed full
+  check the approval is recorded on the Epic and `factory land` lands it on that base, unless this Mac's
+  Profile protects the base: then the Run ends with its verdict. A withheld review ends the Run with its
+  findings on the Epic. The Epic's Owner starts it when the Epic Manager says the Epic is ready to land:
   archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"
   The person is asked nothing here: what he judges by looking, he judged at each piece's demo.
 provider: pi
@@ -96,9 +95,11 @@ nodes:
       printf '%s\n' "$joined_commit" >"$ARTIFACTS_DIR/epic-joined-commit"
       printf 'Epic: %s\nEpic branch: %s\nBase branch: %s\nBase commit: %s\nEpic branch head: %s\nJoined tree: %s\n' "$epic_id" "$epic_branch" "$base_branch" "$base_commit" "$epic_head" "$joined_tree"
 
-  # The project's check on the joined tree. A signal that ends the Run while the check runs is left to
-  # bin/full-check, so the result says STOPPED rather than FAILED. The check is told the base branch and
-  # commit, because a detached worktree has no local branch to compare with.
+  # The project's check on the joined tree. A project that names a Bead check has a full check too slow to
+  # spend on an Epic a review may refuse, so there it waits for recheck (docs/adr/006). A signal that ends
+  # the Run while the check runs is left to bin/full-check, so the result says STOPPED rather than FAILED.
+  # The check is told the base branch and commit, because a detached worktree has no local branch to
+  # compare with.
   - id: checks
     depends_on: [epic-target, stand-on-joined]
     bash: |
@@ -107,6 +108,12 @@ nodes:
       FACTORY_BASE_COMMIT=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-base-commit)
       export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
+      if [ -n "${FACTORY_BEAD_CHECK:-}" ]; then
+        printf '%s\n' "not run" >"$ARTIFACTS_DIR/check-result"
+        printf '%s\n' "The full check did not run, because it waits for both reviews to approve." >"$ARTIFACTS_DIR/no-check-note"
+        echo "CHECKS NOT RUN: no check ran before the reviews, because this project names a Bead check: each Bead passed its own tests before it landed, and the full check runs once, after both reviews approve, on the commit that would land. The missing check is no finding."
+        exit 0
+      fi
       trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
       trap - TERM INT HUP
@@ -174,9 +181,9 @@ nodes:
 
       $checks.output
 
-      The checks output above shows only the check's last forty lines: its whole output is
-      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
-      when a failing test you need to name is not in the lines shown.
+      Where a check ran, the checks output above shows only its last forty lines: its whole
+      output is saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open
+      that file when a failing test you need to name is not in the lines shown.
     output_format:
       type: object
       properties:
@@ -272,9 +279,9 @@ nodes:
 
       $checks.output
 
-      The checks output above shows only the check's last forty lines: its whole output is
-      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
-      when a failing test you need to name is not in the lines shown.
+      Where a check ran, the checks output above shows only its last forty lines: its whole
+      output is saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open
+      that file when a failing test you need to name is not in the lines shown.
     output_format:
       type: object
       properties:
@@ -321,7 +328,9 @@ nodes:
 
   # The check on the commit the standards review made, or on the joined commit when it made none. It
   # stands on that commit itself, because a resumed Run may be anywhere, and saves which commit passed:
-  # approve-epic approves no other. Changes left uncommitted stop it.
+  # approve-epic approves no other. Changes the standards review left uncommitted stop it. Where this is
+  # the only full check, what else lies in the worktree is first moved into a patch in the artifacts:
+  # beside such files bin/full-check records no pass, and the landing would run the whole check again.
   - id: recheck
     depends_on: [git-config]
     when: "$standards.output.approved == true"
@@ -339,6 +348,10 @@ nodes:
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if [ -s "$ARTIFACTS_DIR/standards-left-changes" ]; then
         refuse "The standards review left uncommitted changes in this Run's worktree, so the check after the reviews did not run on a committed version and nothing was pushed, labelled or landed."
+      fi
+      if [ -n "${FACTORY_BEAD_CHECK:-}" ] && [ -n "$(git status --porcelain)" ]; then
+        git add -A && git diff --cached --binary >>"$ARTIFACTS_DIR/left-by-reviews.patch" && git reset -q --hard &&
+          echo "Files left uncommitted in this worktree were moved to $ARTIFACTS_DIR/left-by-reviews.patch"
       fi
       fix_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" fix-commit)
       joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
@@ -559,10 +572,11 @@ nodes:
       findings=$spec.output.findings
       lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
       prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" withheld "not run")
+      no_check_note=$("$HOME/.local/share/factory/bin/epic-review-artifact" no-check-note)
       bd comments add "$epic_id" "$prefix Spec review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
       $feedback
       $lines
-      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
+      ${no_check_note:-The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output.}" || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
   # After git-config, which saves the review's commit, and also when git-config failed.
@@ -578,9 +592,10 @@ nodes:
       epic_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-branch)
       fix_note=
       if [ -n "$fix_commit" ]; then fix_note="$("$HOME/.local/share/factory/bin/epic-review-fix-note" "$fix_commit" "$epic_branch") "; fi
+      no_check_note=$("$HOME/.local/share/factory/bin/epic-review-artifact" no-check-note)
       bd comments add "$epic_id" "$prefix Standards review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
       $feedback
-      $fix_note The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
+      $fix_note ${no_check_note:-The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output.}" || exit $?
       printf '%s\n' "the standards review" >"$ARTIFACTS_DIR/withheld"
 
   # Every ending of every pass sends its own Notice.

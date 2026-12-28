@@ -1,13 +1,23 @@
 // The address answers and data are asked for at: this page's own address,
-// slash-ended. The same rule load() builds its data address by, so an answer
-// posts through the /hub/ mount on the phone and to the Mac's root alike.
+// slash-ended. The same rule load() in main.js builds its data address by, so
+// an answer posts through the /hub/ mount on the phone and to the Mac's root alike.
 function pagePrefix() {
   return location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
 }
 
+function makeElement(tag, className, text) {
+  const element = document.createElement(tag);
+
+  if (className) {element.className = className;}
+
+  if (text !== undefined) {element.textContent = text;}
+
+  return element;
+}
+
 // The sidebar's pages, drawn fresh with each data arrival so a page this
 // Mac gains or loses appears and goes without a reload: Main itself, and
-// each bar page it can serve, each address relative to this page (the
+// each other page it can serve, each address relative to this page (the
 // server names them so), with the open page marked. The menu button at
 // the top opens and closes it on a narrow screen; a wide screen shows it
 // always, by CSS, and the button hidden.
@@ -66,4 +76,52 @@ function resetText(resetsAt) {
   const at = resetsAt ? Date.parse(resetsAt) : Number.NaN;
 
   return Number.isNaN(at) ? '' : 'resets ' + tickingText((at - Date.now()) / 1000, true);
+}
+
+// Loads the page's data now, every five seconds, and at the moment a hidden
+// page is shown again; `load` asks once, draws the answer and never throws.
+// A page in a hidden tab or behind a locked screen asks nothing. One load at
+// a time: a tick that finds one still unanswered stands down, so slow answers
+// never overlap and an older one never replaces a newer one.
+//
+// What it hands back loads once more, for whoever cannot make do with the
+// answer under way: that one may be from before the person's act, or from
+// before the page was hidden. The load is queued behind the one unanswered,
+// several share it, and each waits until it is drawn, on a hidden page until it
+// is shown again: an answered question's buttons stay off until then.
+function keepFresh(load) {
+  let loading = false;
+  let queued = [];
+
+  async function loadNow() {
+    loading = true;
+
+    do {
+      if (document.hidden) {break;}
+
+      const waiting = queued;
+      queued = [];
+      await load();
+
+      for (const resolve of waiting) {resolve();}
+    } while (queued.length);
+
+    loading = false;
+  }
+
+  async function loadAgain() {
+    const drawn = new Promise((resolve) => {queued.push(resolve);});
+
+    if (!loading) {void loadNow();}
+
+    await drawn;
+  }
+
+  const tick = () => {if (!loading) {void loadNow();}};
+
+  document.addEventListener('visibilitychange', () => {if (!document.hidden) {void loadAgain();}});
+  setInterval(tick, 5000);
+  tick();
+
+  return loadAgain;
 }

@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { factoryHome, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
+import { programsStarted } from "./fixtures/programs-started.ts";
 
 type Row = { label: string; role: string; project: string; epic: string; pane: string; pid: number; state: string; model: string };
 
@@ -44,6 +45,40 @@ void test("the Managers running are the ones that recorded themselves and whose 
 
 	mac.run("record", ["manager-ended", String(gone.pid)]);
 	assert.deepEqual(listed(mac).map(({ label }) => label), ["em-app-app-1", "eo-app-app-1"]);
+});
+
+void test("every Manager's project is named from its folder, and thirty Managers start no more programs than two", () => {
+	const mac = factoryHome();
+	const started = programsStarted();
+	const app = mac.project("app");
+
+	const linked = (folder: string): string => {
+		mac.git(app, "worktree", "add", "-q", "--detach", folder);
+
+		return folder;
+	};
+
+	const projects = (): Record<string, string> => {
+		const { stdout } = mac.run("factory", ["managers", "--json"], { env: started.env });
+
+		return Object.fromEntries(promised<Array<Row>>(stdout).map(({ label, project }) => [label, project]));
+	};
+
+	mac.manager("in-main", { role: "pm", folder: app });
+	mac.manager("in-epic", { role: "em", epic: "app-1", folder: linked(join(mac.factory, "epics", "app", "app-1")) });
+	assert.deepEqual(projects(), { "in-main": "app", "in-epic": "app" });
+	const forTwo = started.take();
+	assert.ok(forTwo.length > 0, "the programs started are counted");
+
+	const gone = linked(join(mac.factory, "epics", "app", "app-2"));
+	mac.manager("in-gone", { role: "em", epic: "app-2", folder: gone });
+	mac.git(app, "worktree", "remove", gone);
+	const others = Array.from({ length: 27 }, (_, place) => `in-linked-${place}`);
+
+	for (const label of others) {mac.manager(label, { role: "eo", epic: label, folder: linked(join(mac.home, "elsewhere", label)) });}
+
+	assert.deepEqual(projects(), Object.fromEntries(["in-main", "in-epic", "in-gone", ...others].map((label) => [label, "app"])));
+	assert.deepEqual(started.take(), forTwo);
 });
 
 void test("a pane that only kept a Manager's label is no Manager", () => {

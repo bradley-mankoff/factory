@@ -352,7 +352,7 @@ void test("the one-command installer passes --claude through to install", () => 
 	assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "the choice is recorded in the Profile");
 
 	for (const agent of ["pi-agent", "pm-agent"]) {
-		assert.ok(readFileSync(join(factoryRoot(mac), agent, "settings.json"), "utf8").includes(pinnedValue("bridge")), `the bridge is in the ${agent} package list`);
+		assert.ok(readFileSync(join(factoryRoot(mac), agent, "settings.json"), "utf8").includes(pinnedValue("CLAUDE_BRIDGE")), `the bridge is in the ${agent} package list`);
 	}
 });
 

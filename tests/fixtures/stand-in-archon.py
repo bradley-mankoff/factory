@@ -5,7 +5,7 @@ filters, `workflow get`, `workflow attention`, and `workflow approve` and `rejec
 A paused Run with a `question` waits at a Human gate, in its `working_path` project's queue, until it
 is approved or rejected. Every call is written to $STAND_INS/archon.log. It fails every call while
 $STAND_INS/archon-broken stands; where that file names a project, only that project's queue fails.
-$STAND_INS/archon-slow holds the seconds an answer about a queue takes.
+$STAND_INS/archon-slow holds the seconds an answer about a queue takes to arrive once it is read.
 """
 import fcntl
 import json
@@ -34,12 +34,13 @@ with open(os.path.join(folder, "archon.log"), "a", encoding="utf8") as log:
 broken = text_of("archon-broken")
 if broken is not None and (not broken or (args[1] == "attention" and os.path.basename(os.getcwd()) in broken.split())):
     sys.exit("archon: the database is locked")
-if args[:2] == ["workflow", "attention"]:
-    time.sleep(float(text_of("archon-slow") or 0))
 if args[1] in ("approve", "reject"):
     lock = open(os.path.join(folder, "runs.lock"), "w", encoding="utf8")
     fcntl.flock(lock, fcntl.LOCK_EX)
 runs = json.loads(text_of("runs.json") or "[]")
+if args[:2] == ["workflow", "attention"]:
+    # After the read, so that two commands started together both see the gate waiting.
+    time.sleep(float(text_of("archon-slow") or 0))
 if args[:2] == ["workflow", "runs"]:
     if "--status" in args:
         runs = [run for run in runs if run["status"] == args[args.index("--status") + 1]]
