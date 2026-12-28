@@ -35,6 +35,8 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 |---|---|---|
 | Work, Specs, questions and answers | each project's Beads | `bd`, `factory asks` |
 | An Epic's branch, approval and pieces | labels on its Bead | `factory epic <id>` |
+| How a kind of thing is done | convention pages: a project's in its `docs/conventions/`, those all projects share in `~/.agents/skills/conventions/`; an Epic's `pages` field names the ones its work follows | `bin/bead` |
+| Which ways the Beads of one Epic share | the `## Shared design` part of its Spec | `bin/bead` |
 | Runs | Archon's database | `factory runs` |
 | Managers, sessions, tokens | `record.db`, written by each agent about itself | `factory managers`, `factory sessions`, `factory costs` |
 | What happened | `news.jsonl`, with a bookmark for each reader | `factory news` |
