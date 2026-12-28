@@ -281,7 +281,8 @@ void test("while Archon hangs on a handing-on, a named project still goes at onc
 	const done = mac.project("done", { beads: [] });
 	withManager(mac, "next");
 	withManager(mac, "later");
-	mac.stand("archon-runs-slow", "20");
+	// Longer than `until` waits, so only the wake's own read limit can end it in time.
+	mac.stand("archon-runs-slow", "120");
 	const bounds = { FACTORY_WAKE_READ_TIMEOUT_SECONDS: "12", FACTORY_WAKE_TIMEOUT_SECONDS: "12" };
 	mac.run("factory", ["out-of-work", "--project", done], { env: bounds });
 	await until(() => callsOf(mac, "archon") > 0);
@@ -292,12 +293,38 @@ void test("while Archon hangs on a handing-on, a named project still goes at onc
 	assert.equal(wakeStillGoing(), true, "the handing-on still waits on Archon, and the named wake did not wait for it");
 
 	await until(() => !wakeStillGoing());
+	assert.equal(wakeStillGoing(), false, "the handing-on ended at its read limit, long before Archon answered after 120 seconds");
+	assert.equal(noticesOf(mac, "later"), "", "the handing-on that gave up set nobody going");
 	mac.run("factory", ["out-of-work", "--project", done], { env: bounds });
 	await until(() => noticesOf(mac, "later") !== "");
 
 	assert.match(noticesOf(mac, "later"), /Get to work/);
 	assert.equal(noticesOf(mac, "next").split("Get to work").length - 1, 1);
 	assert.equal(outOfWorkNews(mac).length, 1);
+});
+
+void test("a project named while an unnamed wake is choosing is told once, and the unnamed wake sets the next project going instead", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=1\n");
+	const first = withManager(mac, "first");
+	withManager(mac, "second");
+	// Keeps the unnamed wake choosing for long enough to name a project meanwhile.
+	writeFileSync(join(first, ".beads", "slow.json"), JSON.stringify({ export: 8 }));
+
+	const child = spawn(join(root, "bin", "factory"), ["wake"], { cwd: mac.home, env: mac.env, stdio: ["ignore", "pipe", "inherit"] });
+	let printed = "";
+	child.stdout.on("data", (text) => {printed += String(text);});
+	const ended = new Promise<number | null>((resolve) => {child.on("close", (code) => {resolve(code);});});
+
+	await until(() => mac.log("bd").includes("export"));
+	const named = mac.run("factory", ["wake", "first"]);
+	assert.equal(named.status, 0, named.stderr);
+	assert.equal(noticesOf(mac, "first").split("Get to work").length - 1, 1, "the named wake told first once, before the unnamed wake finished choosing");
+
+	assert.equal(await ended, 0);
+	assert.match(printed, /second was set going: ready work/);
+	assert.equal(noticesOf(mac, "first").split("Get to work").length - 1, 1, "the unnamed wake did not tell first a second time");
+	assert.equal(noticesOf(mac, "second").split("Get to work").length - 1, 1);
 });
 
 void test("two wakes at the same moment set two ready projects going, once each, and both are kept as just set going", async () => {

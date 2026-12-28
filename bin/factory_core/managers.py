@@ -255,8 +255,28 @@ def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):
     raise ManagerNotStarted(f"its session did not take its Notices within {timeout:g} seconds")
 
 
+def _close_unstarted_space(label, pane):
+    """Closes the space made for a Manager that did not start, unless that Manager runs in it after all.
+
+    The record alone says whether it runs. project-manager/start writes there only just before it
+    becomes pi, so a launcher still in its earlier steps is in the pane and not in the record: the
+    wait before this is taken to be long enough for it to reach that line. When the record cannot be
+    read, or herdr does not say which space the pane is in, nothing is closed.
+    """
+    try:
+        manager = find(label)
+    except Exception:
+        return
+    space = pane_place(pane)[0]
+    if space and (manager is None or manager.pane != pane):
+        run_command([find_herdr() or "herdr", "workspace", "close", space], os.getcwd())
+
+
 def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT):
-    """Opens a Manager in a new herdr space that takes no focus, and returns once it is ready."""
+    """Opens a Manager in a new herdr space that takes no focus, and returns once it is ready.
+
+    When the Manager does not start, the space is closed again, because a place is offered at the end
+    of every idle turn and each failed start would leave one more empty space behind."""
     refusal = refusal_inside_a_run(asked_as)
     if refusal:
         raise ManagerStartRefused(refusal)
@@ -270,10 +290,14 @@ def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=
         pane = json.loads(created)["result"]["root_pane"]["pane_id"]
     except (ValueError, KeyError, TypeError):
         raise ManagerNotStarted(f"herdr made a space but named no pane for {label}")
-    _typed, error = run_command([find_herdr() or "herdr", "pane", "run", pane, command], os.getcwd())
-    if error is not None:
-        raise ManagerNotStarted(error)
-    wait_until_ready(label, opened_at, timeout)
+    try:
+        _typed, error = run_command([find_herdr() or "herdr", "pane", "run", pane, command], os.getcwd())
+        if error is not None:
+            raise ManagerNotStarted(error)
+        wait_until_ready(label, opened_at, timeout)
+    except ManagerNotStarted:
+        _close_unstarted_space(label, pane)
+        raise
 
 
 def ask_to_restart(manager, why):

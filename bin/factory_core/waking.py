@@ -28,12 +28,14 @@ places. Lowering the limit stops nothing that is going.
 While the Factory is paused, `wake` sends nothing and says so, except to a project named.
 
 Several wakes may run at once. One lock covers choosing the projects and recording them as woken, so
-each wake sees what the one before it chose. Telling their Managers comes after, outside the lock,
+each wake sees what the one before it chose. A wake for a project the person named takes no choosing
+lock, so it never waits for another wake's reads. When it names a project another wake was just
+choosing, that wake records nothing and chooses again, so nobody is told twice and the place goes to
+the next in line. Telling their Managers comes after, outside the lock,
 because starting one takes up to a minute; a project whose Manager could not be told is taken out of
 the record again, as is every project a wake stopped halfway had not told yet. The reads choosing
 makes under the lock are bounded, one read and the whole choosing, so an Archon or a bd that hangs
-counts as no answer and frees the lock for the next wake. A wake for a project the person named
-takes no choosing lock at all, so it never waits for another wake's reads.
+counts as no answer and frees the lock for the next wake.
 """
 import contextlib
 import fcntl
@@ -250,16 +252,22 @@ def _take_back(woken, untold, chosen_at):
             woken[name] = before
 
 
-def _mark_woken(chosen):
-    """Records the chosen projects as woken now. Gives that moment, and each one's entry before it or None."""
+def _mark_woken(chosen, since=None):
+    """Records the chosen projects as woken now. Gives that moment, and each one's entry before it or None.
+
+    Given `since`, the record as it stood when choosing began, it records none of them and gives None
+    when another wake has written one of them in the meantime.
+    """
     now = time.time()
 
     def mark(woken):
         before = {name: woken.get(name) for _repo, name, _what in chosen}
+        if since is not None and any(entry != since.get(name) for name, entry in before.items()):
+            return None
         woken.update(dict.fromkeys(before, now))
-        return before
+        return now, before
 
-    return now, _change(WOKEN, mark)
+    return _change(WOKEN, mark)
 
 
 def _stop(signum, _frame):
@@ -314,7 +322,7 @@ def wake(argv):
         if unknown:
             sys.exit(f"factory: no project named {', '.join(unknown)} is on this Mac's list")
         chosen = [(by_name[name], name, "the person named it") for name in named]
-        chosen_at, before = _mark_woken(chosen)
+        marked = _mark_woken(chosen)
     else:
         with _one_at_a_time(CHOOSING, wait_for=_choosing_seconds()) as choosing:
             if not choosing:
@@ -328,9 +336,15 @@ def wake(argv):
             held = places(limits=limits)
             if held is None:
                 sys.exit("factory: Archon could not be read, so nothing was set going")
-            chosen = going_next(held, project_limit(), limits)
-            if chosen and not dry_run:
-                chosen_at, before = _mark_woken(chosen)
+            marked = None
+            while marked is None:
+                since = _kept(WOKEN)
+                chosen = going_next(held, project_limit(), limits)
+                if dry_run or not chosen:
+                    break
+                # None when the person named one of these meanwhile. That one goes whatever the limit
+                # says, so `held` stays as it is, and the record keeps it out of the next choosing.
+                marked = _mark_woken(chosen, since)
         if not chosen:
             print(
                 "nothing was set going: a read did not answer in time, so ready work may have been missed" if limits.cut_off
@@ -341,7 +355,7 @@ def wake(argv):
         for _repo, name, what in chosen:
             print(f"{name} would go next: {what}")
         return
-    if not _tell(chosen, chosen_at, before):
+    if not _tell(chosen, *marked):
         sys.exit(1)
 
 
