@@ -1314,6 +1314,27 @@ void test("with the epic review's approval, factory land lands the Epic branch b
 	}
 });
 
+void test("factory land lands on the last landing branch the project's file names, whatever form its hand-written line has", () => {
+	const mac = makeMac({ landingBranch: "owner/poc" });
+
+	try {
+		writeFileSync(
+			join(mac.repo, ".archon", ".env"),
+			"FACTORY_PM_AGENT=pm-repo\nFACTORY_LANDING_BRANCH=main\n  export FACTORY_LANDING_BRANCH=owner/poc # until the proof is done\n",
+		);
+		mac.approveEpicReview();
+		const [main, before] = [ref(mac, "main"), ref(mac, "owner/poc")];
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "owner/poc"), before, "the branch the last line names moved");
+		assert.equal(ref(mac, "main"), main, "the branch the earlier line names did not");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory land started with an old FACTORY_LANDING in its environment lands by the changed value in the project's file", () => {
 	const mac = makeMac();
 

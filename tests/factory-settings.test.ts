@@ -1858,6 +1858,19 @@ void test("--here with a value that is not allowed, with any other key, or outsi
 	});
 });
 
+void test("--here in a folder that holds Beads and no git repo, as bd leaves the home folder, is refused and makes no settings file", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=ask\n");
+		mkdirSync(join(harness.home, ".beads"), { recursive: true });
+
+		const result = harness.run(["settings", "SPEC_REVIEW", "self", "--here"], harness.home);
+
+		assert.notEqual(result.status, 0, "the home folder is no project");
+		assert.match(result.stdout + result.stderr, /not in a project/, "the refusal says there is no project here");
+		assert.equal(existsSync(join(harness.home, ".archon")), false, "nothing is written beside Archon's own files");
+	});
+});
+
 void test("factory settings names under each of the two project settings every project whose own value differs from this Mac's, in text and in --json", () => {
 	onMac((harness) => {
 		harness.setProfile("SPEC_REVIEW=ask\nLANDING=pull-request\n");

@@ -435,24 +435,17 @@ promote_push_refused() {
 	refuse "the promotion was not pushed to origin, so neither branch moved"
 }
 
-# env_value <key> <file>: the value the file names for the key, with surrounding quotes
-# taken off the way install quotes one that carries a space or a quote, or nothing when
-# the file or the key is absent. The last line for the key wins, as a shell sourcing the
-# file leaves it, in whatever form a hand-written line takes — indented, or carrying an
-# `export` the writer keeps — and a carriage return from a CRLF ending is no part of the
-# value. It reads the main checkout's `.archon/.env` for the landing below and
-# for AFTER_LAND, the keys a landing reads out of the file itself rather than out of the
-# shell that carries the Run's settings, because those values belong to the checkout
-# being landed from or updated and a Run's shell need not carry them -- and a copy it
-# does carry was taken when its pane started, so a value changed or taken away since
-# would never reach it.
-env_value() {
-	value=$(grep "^[[:space:]]*\(export[[:space:]][[:space:]]*\)\?$1=" "$2" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r')
-	case $value in
-	\"*\") value=${value#\"}; value=${value%\"} ;;
-	\'*\') value=${value#\'}; value=${value%\'} ;;
-	esac
-	printf '%s' "$value"
+# project_value <key>: what the main checkout's `.archon/.env` names for the key, or nothing,
+# asked of the one reader of that file (`file_value` in factory_core/place.py). A landing reads
+# FACTORY_LANDING and AFTER_LAND there and never in its shell: a Manager's pane copied the file
+# when it started, and that copy holds a value changed or taken away since.
+project_value() {
+	python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from factory_core.place import file_value
+print(file_value(sys.argv[2], sys.argv[3]) or "")
+' "$here" "$main_checkout/.archon/.env" "$1"
 }
 
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || refuse "$PWD is not in a git repo"
@@ -461,17 +454,12 @@ main_checkout=$(dirname "$common")
 # The project's own landing wins over the Mac's: `factory new` writes FACTORY_LANDING into
 # the project's .archon/.env (squash for a local start, pull-request on GitHub), and
 # `factory publish` switches it to pull-request, so a project keeps landing the way it
-# started until it is published (fac-amz.5). It is read from the main checkout's file --
-# the one settings file every worktree of the project shares -- when this landing starts,
-# never from $FACTORY_LANDING in the environment, which a Manager's pane copied from that
-# file when it started and which a change made since would not reach. A project set up
-# before per-project landings, and one whose own value was taken away, falls back to the
-# Profile, which defaults to pull-request; only a Mac whose Profile chooses otherwise
-# lands by squash. Set the landing with `scripts/setup github --yes` (connecting GitHub),
-# `factory publish` (moving a local project there), or `factory settings LANDING <value>
-# --here` inside the project.
-# A landing is one bare word, so a trailing comment and any quotes around it are dropped.
-project_landing=$(env_value FACTORY_LANDING "$main_checkout/.archon/.env" | awk '{print $1}' | tr -d "\"'")
+# started until it is published (fac-amz.5). A project set up before per-project landings,
+# and one whose own value was taken away, falls back to the Profile, which defaults to
+# pull-request; only a Mac whose Profile chooses otherwise lands by squash. Set the landing
+# with `scripts/setup github --yes` (connecting GitHub), `factory publish` (moving a local
+# project there), or `factory settings LANDING <value> --here` inside the project.
+project_landing=$(project_value FACTORY_LANDING) || refuse "FACTORY_LANDING in $main_checkout/.archon/.env could not be read, so nothing was landed"
 landing=${project_landing:-${LANDING:-pull-request}}
 case $landing in
 pull-request | squash) ;;
@@ -609,7 +597,6 @@ update_landed_worktree() {
 	# The branch just landed on, named by the caller: a promotion that moved both its
 	# branches asks for each in turn, so the branch is this call's, not $base alone.
 	update_branch=$1
-	main_checkout=$(dirname "$common")
 	landed_worktree=$(git worktree list --porcelain 2>/dev/null |
 		awk -v on="branch refs/heads/$update_branch" '/^worktree / {path = substr($0, 10)} $0 == on {print path}' |
 		# Git goes on listing a worktree whose folder is gone until it is pruned, and a locked one is never
@@ -658,7 +645,10 @@ update_landed_worktree() {
 	# Only the checkout's own `.archon/.env` names a command: the shell's AFTER_LAND,
 	# if it carries one, belongs to another project or a Run's settings and is never
 	# run here, so a project that names none runs nothing (fac-mre8.39).
-	after_land=$(env_value AFTER_LAND "$main_checkout/.archon/.env")
+	after_land=$(project_value AFTER_LAND) || {
+		echo "land: AFTER_LAND in $main_checkout/.archon/.env could not be read, so it was not run" >&2
+		return 0
+	}
 	if [ -n "$after_land" ]; then
 		after_land_log=$common/after-land.log
 		# Stdin is /dev/null, standard output appends to the log and standard error goes

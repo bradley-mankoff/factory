@@ -1,6 +1,7 @@
 """Where this Mac keeps the Factory: its folders and the links into them, its settings module, and the words each command is used with."""
 import os
 import pwd
+import re
 import subprocess
 
 
@@ -89,29 +90,42 @@ UPDATE_USAGE = "usage: factory update [--extensions]"
 PUBLISH_USAGE = "usage: factory publish [<name>]"
 
 
+# What stands after KEY= on one line: a quoted value or a bare one, and a comment after either.
+_WRITTEN_VALUE = re.compile(r"""(?:(?P<quote>["'])(?P<quoted>.*)(?P=quote)|(?P<bare>.*?))(?:\s+#.*)?""")
+
+
+def value_in_text(text, key):
+    """The value a KEY=value text names for the key, or None where no line names it, and "" where
+    the line is there but empty.
+
+    People write these files by hand too, so a line may be indented or carry an `export`, the
+    last line for the key wins as it does in a shell that sources the file, and quotes around
+    the value and a comment after it are no part of it. A bare value of several words is kept
+    whole, though a shell would stop at the first.
+    """
+    found = None
+    assignment = re.compile(r"(?:export\s+)?" + re.escape(key) + r"=(.*)")
+    for line in text.splitlines():
+        assigned = assignment.fullmatch(line.strip())
+        if assigned:
+            written = _WRITTEN_VALUE.fullmatch(assigned.group(1))
+            found = written["quoted"] if written["quote"] else written["bare"].strip()
+    return found
+
+
 def file_value(path, key):
-    """One value from a project's KEY=value file, such as its .archon/.env.
+    """One value from a project's KEY=value file, such as its .archon/.env, as `value_in_text`
+    reads it, or None where the file is absent.
 
     The Profile is not read here: its values come through the settings module
-    (fac-as77.145.2), which reads the file as a shell sourcing it would leave
-    it. The answer is None when the file or the key is absent, and "" when the
-    key is there but empty, while an empty pane or session names nothing
-    and its caller says so. The value is unquoted, because install quotes one that carries
-    a space or a quote.
+    (fac-as77.145.2), which reads the file as a shell sourcing it would leave it. A byte
+    that is not UTF-8, in a comment say, hides none of the file's other lines.
     """
     try:
-        with open(path) as handle:
-            lines = handle.read().splitlines()
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return value_in_text(handle.read(), key)
     except OSError:
         return None
-    for line in lines:
-        line = line.strip()
-        if line.startswith(key + "="):
-            value = line[len(key) + 1 :]
-            if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
-                value = value[1:-1]
-            return value
-    return None
 
 
 def login_shell_path():

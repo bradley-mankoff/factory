@@ -69,6 +69,7 @@ import subprocess
 import textwrap
 
 from factory_core import addons as addons_module
+from factory_core.place import file_value, value_in_text
 
 
 class Refused(Exception):
@@ -813,57 +814,17 @@ def _project_settings_file(main):
 
 
 def _project_main_checkout(folder):
-    """The main checkout of the project `folder` stands in, from any of its folders.
-
-    The folder is first read as git reads it, so a linked worktree and a subfolder of either
-    checkout name the same project, and the main checkout is the one `factory_core/projects`
-    answers for its top folder. A folder in no git repo, or in a repo with no Beads project,
-    is in no project, and is refused in one sentence naming it.
+    """The main checkout of the project `folder` stands in, from any of its folders: a linked
+    worktree and a subfolder of either checkout name the same project. A folder in no git
+    repo, or in a repo with no Beads project, is refused in one sentence naming it.
     """
-    folder = os.path.abspath(folder)
-    try:
-        done = subprocess.run(
-            ["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        done = None
-    if done is None or done.returncode != 0 or not done.stdout.strip():
-        raise Refused(f"{folder} is not in a project, so --here names no project's own value")
     projects = _factory_projects()
-    main = projects.main_checkout(done.stdout.strip())
-    if not projects.has_beads_project(main):
+    main = projects.main_checkout(folder)
+    # Beads alone make no project here: bd keeps a `.beads` folder of its own in the home
+    # folder, and a value written there would land in Archon's own ~/.archon.
+    if not (os.path.exists(os.path.join(main, ".git")) and projects.has_beads_project(main)):
         raise Refused(f"{folder} is not in a project, so --here names no project's own value")
     return main
-
-
-def _last_value_in_text(text, key):
-    """The last value `text` assigns `key`, unquoted as a shell leaves it, or None.
-
-    A shell sourcing the file keeps the last assignment, so a reading here takes the last,
-    where `file_value` in `factory_core/place` takes the first for the one-line answers it
-    gives, and a trailing comment after the value is no part of it. The assignment may be
-    indented or carry an `export`, as a hand-written line in a project's file may, and the
-    writer keeps both, so the reader accepts both. The keys read here hold one bare word
-    each, so a bare value ends at its first blank.
-    """
-    found = None
-    assignment = re.compile(r"(?:export[ \t]+)?" + re.escape(key) + r"=(.*)$")
-    for line in text.splitlines():
-        matched = assignment.match(line.strip())
-        if matched:
-            value = matched.group(1)
-            if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
-                value = value[1:-1]
-            elif value[:1] in ("'", '"') and value.find(value[0], 1) > 0:
-                # A quoted value followed by a trailing comment: the comment is not part
-                # of it, as a shell sourcing the file would leave it.
-                value = value[1 : value.find(value[0], 1)]
-            else:
-                # A bare word followed by a trailing comment, likewise.
-                words = value.split()
-                value = words[0] if words else ""
-            found = value
-    return found
 
 
 def own_project_value(key, main):
@@ -876,11 +837,7 @@ def own_project_value(key, main):
     setting = entry(key)
     if not setting["project_key"]:
         return None
-    try:
-        with open(_project_settings_file(main), encoding="utf-8") as handle:
-            value = _last_value_in_text(handle.read(), setting["project_key"])
-    except (OSError, UnicodeDecodeError):
-        return None
+    value = file_value(_project_settings_file(main), setting["project_key"])
     return value if value and _allowed_on_read(setting, value) else None
 
 
@@ -1206,7 +1163,7 @@ def _check_project_rewrite(main, setting, canonical):
     content, existed, mode = _read_profile(resolved, _PROJECT_FILE)
     updated = _project_value_rewrite(content, target, canonical)
     expected = canonical or ""
-    if (_last_value_in_text(updated, target) or "") != expected:
+    if (value_in_text(updated, target) or "") != expected:
         raise Refused(f"changing {target} in the {_PROJECT_FILE} at {resolved} would not leave it at the new value")
     return resolved, content, updated, existed, mode
 
