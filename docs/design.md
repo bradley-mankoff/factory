@@ -38,6 +38,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | How a kind of thing is done | convention pages: a project's in its `docs/conventions/`, those all projects share in `~/.agents/skills/conventions/`; an Epic's `pages` field names the ones its work follows | `bin/bead` |
 | Which ways the Beads of one Epic share | the `## Shared design` part of its Spec | `bin/bead` |
 | Runs | Archon's database | `factory runs` |
+| Starts that wait | `run-requests/`, one file for each, written by `bin/run-slots` and taken back with `factory unqueue` | `factory runs` |
 | Managers, sessions, tokens | `record.db`, written by each agent about itself | `factory managers`, `factory sessions`, `factory costs` |
 | What happened | `news.jsonl`, with a bookmark for each reader | `factory news` |
 | This Mac's choices | the Profile | `factory settings` |
@@ -51,7 +52,7 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 ## What runs with nobody asking
 
 - **The status page** (`bin/hub-serve`) shows what is going and what waits on the Human, and takes his answers.
-- **The Run queue** (`bin/run-slots`) starts a Run when one of this Mac's slots is free, in the build order (`bin/factory_core/build_order.py`).
+- **The Run queue** (`bin/run-slots`): a start that has to wait is a written request. Every twenty seconds a look starts the first of them in the build order (`bin/factory_core/build_order.py`), when there is room.
 - **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order, counting one with an open Epic at P0 as P0.
 - **Upkeep** (`factory upkeep`): an update, or a change to what Runs use, waits for its turn in the Run queue and is made while nothing builds.
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
