@@ -1359,8 +1359,9 @@ stop_job() {
 # Takes away the login jobs no setting asks for any more (fac-as77.30.6): those this home
 # loaded are stopped, and their files go. A job another home loaded runs on, because an
 # install into a second home once stopped this Mac's real ones (fac-as77.176). A loaded
-# factory.herdr runs on too, for the reason login_job gives. factory.gm and
-# factory.tmp-sweep belong to no part, so they are never named here.
+# factory.herdr runs on too, for the reason login_job gives. factory.gm,
+# factory.tmp-sweep and factory.daily-promotion belong to no part, so they are never
+# named here.
 drop_unasked_jobs() {
 	may_change_login_jobs || return 0
 	unasked=
