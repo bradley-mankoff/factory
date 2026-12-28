@@ -1,7 +1,7 @@
 /**
  * What the status page's main screen shows and sends (main.js on main.html in bin/factory_core/page/),
- * opened in a stand-in browser on facts written here. The facts themselves, and what the server does
- * with an act, are tests/page.test.ts.
+ * opened in a stand-in browser on facts written here, and when every screen's script asks for
+ * its data. The facts themselves, and what the server does with an act, are tests/page.test.ts.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ const ask = (more: Partial<Ask> = {}): Ask => ({ id: "q-1", bead: "alpha-1", run
 const manager = (epic: string, title: string, more: Partial<EpicManager> = {}): EpicManager => ({ epic, epic_title: title, label: `em-alpha-${epic}`, run_count: 0, asks: [], runs: [], ...more });
 const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, em_count: 0, run_count: 0, asks: [], runs: [], epic_managers: [], ...more });
 const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, ems: 0, runs: 0 }, projects, ...more });
-const run = (id: string, title: string, detail: string, waiting = false): Run => ({ id, pane: null, waiting, bead: null, node: null, model: null, title, detail });
+const run = (id: string, title: string, detail: string, more: Partial<Run> = {}): Run => ({ id, waiting: false, title, epic: "", detail, note: "", ...more });
 
 /** One project with an Epic Manager up, holding these questions, and those at the Manager's own level. */
 const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([project("alpha", { asks, epic_managers: [manager("alpha-1", "The page", { asks: below })] })]);
@@ -64,7 +64,7 @@ const turns = async (): Promise<void> => {
 };
 
 void test("the page counts what is going and gives each project and Epic a heading, one or many in words that agree", async () => {
-	const one = manager("alpha-1", "The page", { run_count: 1, runs: [run("r1", "factory-build · alpha-1.1", "work · gpt high")] });
+	const one = manager("alpha-1", "The page", { run_count: 1, runs: [run("r1", "Every Run is named", "work · gpt high")] });
 	const screen = await open(facts([project("alpha", { em_count: 1, run_count: 1, epic_managers: [one] })], { counts: { projects: 1, ems: 1, runs: 1 } }));
 	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic Manager · 1 Run in motion");
 	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /1 EM · 1 Run$/);
@@ -75,16 +75,19 @@ void test("the page counts what is going and gives each project and Epic a headi
 	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /2 EMs · 2 Runs$/);
 });
 
-void test("each Run is a line under its Manager, one that waits marked, and the lines follow the facts", async () => {
-	const screen = await open(withRuns([run("r1", "factory-build · alpha-1.1", "ask · gpt high", true), run("r2", "factory-research", "")]));
+void test("each Run is a line under its Epic, one that waits marked, and the lines follow the facts", async () => {
+	const note = "alpha-1.1 · factory-build";
+	const screen = await open(withRuns([run("r1", "Every Run is named", "ask · gpt high", { waiting: true, note }), run("r2", "Which feed?", "")]));
 	const lines = () => withClass(section(screen.body, "The page"), "run-line").map((line) => line.kids.map((part) => part.textContent));
-	assert.deepEqual(lines(), [["factory-build · alpha-1.1", "ask · gpt high"], ["factory-research"]]);
+	assert.deepEqual(lines(), [["Every Run is named", "ask · gpt high", note], ["Which feed?"]]);
 	assert.equal(withClass(screen.body, "run-line-waiting").length, 1);
 	section(screen.body, "The page").open = true;
-	await screen.show(withRuns([run("r2", "factory-research", "write")]));
-	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["factory-research", "write"]], true]);
+	await screen.show(withRuns([run("r2", "Which feed?", "write")]));
+	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["Which feed?", "write"]], true]);
 	await screen.show(withRuns([]));
 	assert.equal(withClass(screen.body, "run-lines").length, 0);
+	await screen.show(facts([project("alpha", { runs: [run("r3", "Epic review", "", { epic: "runs page" })] })]));
+	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "runs page"]], "one with no Epic heading above it says its Epic");
 });
 
 void test("a Manager's row says what it last answered on, when, and what is left of its login, and is redrawn when that changes", async () => {
@@ -514,6 +517,18 @@ void test("a recorded answer's buttons stay off until the page has read its fact
 	assert.deepEqual([button(block, "Yes").disabled, seen(block).includes("Sending…")], [false, false], "a question that still stands can be answered");
 });
 
+void test("an answer whose reply comes while the page is hidden keeps its buttons off until the page is shown and has read its facts", async () => {
+	const screen = await openScreen("main", { "data.json": () => withAsks([first]), "answer": () => ({ message: "" }) });
+	const block = askOn(screen, "Which one?");
+	const answering = tap(button(block, "Yes"));
+	screen.hide();
+	await screen.settled();
+	assert.deepEqual([button(block, "Yes").disabled, seen(block).includes("Sending…")], [true, true]);
+	screen.show();
+	await answering;
+	assert.deepEqual([button(block, "Yes").disabled, seen(block).includes("Sending…")], [false, false]);
+});
+
 void test("a tap that sends no answer leaves the line at the top standing", async () => {
 	const screen = await openHeld(withAsks([first, second]));
 	void tap(button(askOn(screen, "Which one?"), "Yes"));
@@ -597,6 +612,69 @@ void test("the page loads one time at a time, and an act taken meanwhile loads a
 	assert.deepEqual(headings(projects), ["alpha"], "what the act changed shows, not what the older answer held");
 });
 
+/** A screen opened behind another tab, whose every request stays unanswered until `answered` lets the oldest one go. */
+const heldScreen = async (name: string, address: string, answer: () => object) => {
+	const held: Array<() => void> = [];
+	const screen = await openScreen(name, { "data.json": () => new Promise<object>((resolve) => { held.push(() => { resolve(answer()); }); }) }, address, true);
+
+	const answered = async (): Promise<void> => {
+		held.shift()?.();
+
+		for (let turn = 0; turn < 5; turn++) {await new Promise((resolve) => { setImmediate(resolve); });}
+	};
+
+	return { screen, answered };
+};
+
+for (const [name, address, answer] of [["main", "http://mac.test/", facts([])], ["bar", "http://mac.test/usage/", { pages: [], snapshot: null, message: null }], ["runs", "http://mac.test/runs/", { pages: [], projects: [], starts: [], held_back: "", message: null, filter: null }]] as const) {
+	void test(`the ${name} script sends no request while one is unanswered`, async () => {
+		const { screen, answered } = await heldScreen(name, address, () => answer);
+		screen.show();
+		screen.tick();
+		screen.tick();
+		assert.equal(screen.asked.length, 1);
+		await answered();
+		assert.equal(screen.asked.length, 1, "the ticks that stood down are not made up for");
+		screen.tick();
+		assert.equal(screen.asked.length, 2);
+		await answered();
+	});
+
+	void test(`the ${name} script asks nothing while hidden, and at once when it is shown again`, async () => {
+		const { screen, answered } = await heldScreen(name, address, () => answer);
+		screen.show();
+		await answered();
+		screen.hide();
+		screen.tick();
+		assert.equal(screen.asked.length, 1);
+		screen.show();
+		assert.equal(screen.asked.length, 2, "before its clock comes round");
+		await answered();
+	});
+
+	void test(`the ${name} script shown again while a request is unanswered asks once more after it, unless hidden by then`, async () => {
+		const { screen, answered } = await heldScreen(name, address, () => answer);
+		screen.show();
+		screen.hide();
+		screen.show();
+		assert.equal(screen.asked.length, 1);
+		await answered();
+		assert.equal(screen.asked.length, 2, "the first answer may be from before it was hidden");
+		screen.show();
+		screen.hide();
+		await answered();
+		assert.equal(screen.asked.length, 2);
+	});
+
+	void test(`the ${name} script opened in a hidden tab asks nothing until it is shown`, async () => {
+		const screen = await openScreen(name, { "data.json": () => answer }, address, true);
+		screen.tick();
+		assert.deepEqual(screen.asked, []);
+		screen.show();
+		assert.equal(screen.asked.length, 1);
+	});
+}
+
 void test("a project's heading changes its priority and sets it going, and the top of the page does so for all", async () => {
 	const screen = await open(facts([project("alpha", { priority: 2 }), project("rootless", { priority: null })], { priority_floor: 1 }), { message: "alpha was set going" });
 	const heading = section(screen.body, "alpha ·").kids[0];
@@ -625,7 +703,7 @@ void test("a project's heading changes its priority and sets it going, and the t
 void test("each heading opens its own Runs, where this Mac has the Runs page", async () => {
 	const pages = [{ title: "Main", href: "./", current: true }, { title: "Runs", href: "runs/", current: false }];
 	const screen = await open({ ...withAsks([]), pages }, undefined, "http://mac.test/hub/");
-	assert.deepEqual(withClass(screen.body, "runs-info-icon").map((each) => each.href.replace("http://mac.test/hub/", "")), ["runs/", "runs/?project=alpha", "runs/?project=alpha&pane=em-alpha-alpha-1"]);
+	assert.deepEqual(withClass(screen.body, "runs-info-icon").map((each) => each.href.replace("http://mac.test/hub/", "")), ["runs/", "runs/?project=alpha", "runs/?project=alpha&epic=alpha-1"]);
 	const sidebar = screen.document.getElementById("sidebar");
 	assert.ok(sidebar);
 	assert.deepEqual(sidebar.kids.map((each) => [each.textContent, each.href, each.attributes.get("aria-current")]), [["Main", "http://mac.test/hub/", "page"], ["Runs", "http://mac.test/hub/runs/", undefined]]);

@@ -81,10 +81,10 @@ void test("starts that wait are listed best first, and one whose holder has gone
 	// These entries are in the old program's form, with no project level: they keep the old order,
 	// ahead of every start queued since, and their why says that is because they were queued before
 	// the update — the old program never asks for a project, so no answer about it is waited for.
-	// Their other fields are unchanged (fac-as77.168.1).
+	// They name no folder, so no project is known (fac-as77.168.1).
 	assert.deepEqual(listed(mac).waiting, [
-		{ bead: "first", pane: "em-app-app-1", workflow: "factory-build", what: "first", why: "It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P1." },
-		{ bead: "later", pane: "em-app-app-1", workflow: "factory-build", what: "later", why: "It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P2." },
+		{ project: "", asked: "", bead: "first", pane: "em-app-app-1", workflow: "factory-build", what: "first", why: "It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P1." },
+		{ project: "", asked: "", bead: "later", pane: "em-app-app-1", workflow: "factory-build", what: "later", why: "It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P2." },
 	]);
 	assert.equal(mac.run("factory", ["runs"]).stdout, "waiting 1  first: It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P1.\nwaiting 2  later: It was queued before the update, so it goes ahead of every start queued since. Its Epic is P2 and the piece is P2.\n");
 });

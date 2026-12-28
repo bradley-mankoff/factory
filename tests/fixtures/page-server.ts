@@ -10,7 +10,16 @@ import { after } from "node:test";
 import { promised } from "./factory-home.ts";
 import type { Home, Json } from "./factory-home.ts";
 
-export type Run = { id: string; pane: string | null; waiting: boolean; bead: string | null; node: string | null; model: string | null; title: string; detail: string };
+export type Run = {
+	id: string;
+	waiting: boolean;
+	/** What it builds, by name, and the short name of the Epic that holds it where no heading above it says so. */
+	title: string;
+	epic: string;
+	detail: string;
+	/** Its Bead's id and its Workflow. */
+	note: string;
+};
 
 export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
 
@@ -59,6 +68,30 @@ export type PageData = {
 	pages?: Array<{ title: string; href: string; current: boolean }>;
 	priority_floor?: number | null;
 	projects: Array<Project>;
+};
+
+/** A Run as the Runs page's facts give it. `asks` waits for the person's answer. */
+export type RunFacts = {
+	id: string;
+	title: string;
+	/** Its Bead's id and its Workflow. */
+	note: string;
+	state: "asks" | "building" | "paused";
+	since: string;
+	step: string;
+	/** The login, model and thinking level its step runs on. */
+	on: string;
+	steps: Array<{ name: string; on: string; state: "done" | "now" | "next"; since?: string }>;
+};
+
+export type RunsData = {
+	pages: Array<{ title: string; href: string; current: boolean }>;
+	/** null while Archon cannot say what is going, with the reason as `message`. */
+	projects: Array<{ name: string; runs: Array<RunFacts>; epics: Array<{ id: string; name: string; runs: Array<RunFacts> }> }> | null;
+	starts?: Array<{ place: number; project: string; epic: string; title: string; note: string }>;
+	held_back?: string;
+	message: string | null;
+	filter: { project?: string; epic?: string } | null;
 };
 
 export type Reply = { status: number; headers: IncomingHttpHeaders; body: string };

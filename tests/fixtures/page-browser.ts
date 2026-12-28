@@ -109,6 +109,9 @@ export class PageElement {
 
 export class PageDocument {
 	activeElement: PageElement | null = null;
+	/** Whether the page is out of the person's sight, in another tab or behind a locked screen. */
+	hidden = false;
+	readonly listeners: Array<[event: string, run: () => void]> = [];
 	readonly body: PageElement;
 	readonly address: URL;
 
@@ -126,6 +129,7 @@ export class PageDocument {
 		}
 	}
 
+	addEventListener = (event: string, run: () => void): void => {this.listeners.push([event, run]);};
 	createElement = (tag: string): PageElement => new PageElement(this, tag);
 	getElementById = (id: string): PageElement | null => all(this.body).find((each) => each.attributes.get("id") === id) ?? null;
 	resolved = (address: string | undefined): string => (address === undefined ? "" : new URL(address, this.address).href);
@@ -181,6 +185,9 @@ export type Screen = {
 	tick: () => void;
 	/** Time goes by for the page, which otherwise stands still. */
 	pass: (seconds: number) => void;
+	/** The person leaves the page for another tab, or comes back to it. */
+	hide: () => void;
+	show: () => void;
 	/** Every answer the page waits for has come and been drawn. */
 	settled: () => Promise<void>;
 	/** Both of these in turn. */
@@ -200,10 +207,11 @@ const htmlOf = (name: string): string => {
 /** The key the server put in the page this test opened. */
 export const keyIn = (name: string): string | undefined => /ACTION_KEY = "([^"]+)"/.exec(htmlOf(name))?.[1];
 
-/** Opens a screen at an address. `answers` gives what each address the page asks answers with; one that takes its time holds the page up as a slow server would. */
-export const openScreen = async (name: string, answers: Record<string, () => object | Promise<object>>, address = "http://mac.test/"): Promise<Screen> => {
+/** Opens a screen at an address. `answers` gives what each address the page asks answers with; one that takes its time holds the page up as a slow server would. A `hidden` one opens in a tab behind another. `kept` is what this browser keeps for the page, so a second opening handed the same one finds it again. */
+export const openScreen = async (name: string, answers: Record<string, () => object | Promise<object>>, address = "http://mac.test/", hidden = false, kept = new Map<string, string>()): Promise<Screen> => {
 	const at = new URL(address);
 	const document = new PageDocument(htmlOf(name), at);
+	document.hidden = hidden;
 	const asked: Array<string> = [];
 	const sent: Array<Sent> = [];
 	let going = 0;
@@ -232,7 +240,8 @@ export const openScreen = async (name: string, answers: Record<string, () => obj
 
 	const script = /<script>([\s\S]*)<\/script>/.exec(htmlOf(name))?.[1];
 	assert.ok(script, "the screen carries its script");
-	const window = { document, fetch, location: { pathname: at.pathname, search: at.search, hash: at.hash }, performance: { now: () => now }, setInterval: (run: () => Promise<void>) => { clock.push(run); } };
+	const localStorage = { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, value: string) => { kept.set(name, value); } };
+	const window = { document, fetch, localStorage, location: { pathname: at.pathname, search: at.search, hash: at.hash }, performance: { now: () => now }, setInterval: (run: () => Promise<void>) => { clock.push(run); } };
 
 	const settled = async (): Promise<void> => {
 		for (let quiet = 0; quiet < 3; quiet = going === 0 ? quiet + 1 : 0) {await new Promise((resolve) => { setImmediate(resolve); });}
@@ -243,5 +252,11 @@ export const openScreen = async (name: string, answers: Record<string, () => obj
 
 	const tick = (): void => { for (const run of clock) {void run();} };
 
-	return { document, body: document.body, asked, sent, tick, pass: (seconds) => { now += seconds * 1000; }, settled, refresh: async () => { tick(); await settled(); } };
+	const seenNow = (hides: boolean): void => {
+		document.hidden = hides;
+
+		for (const [event, run] of document.listeners) {if (event === "visibilitychange") {run();}}
+	};
+
+	return { document, body: document.body, asked, sent, tick, pass: (seconds) => { now += seconds * 1000; }, hide: () => { seenNow(true); }, show: () => { seenNow(false); }, settled, refresh: async () => { tick(); await settled(); } };
 };
