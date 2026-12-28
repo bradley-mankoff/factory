@@ -139,8 +139,9 @@ def beads_signature(folder):
 # a build re-reads only the projects whose store changed since their last
 # read, which is what lets a build under load finish in seconds — the
 # reads that remain are the changed projects' and the gates'
-# (fac-as77.24.14). Holds brief Beads rows only, never a failed read, each with the signature it was read at and the moment that
-# signature was taken — the two facts a finishing rebuild compares a patch
+# (fac-as77.24.14). Holds brief Beads rows only, never a failed read, each
+# with the signature it was read at and the moment that signature was
+# taken — the two facts a finishing rebuild compares a patch
 # against to tell whether its own read of the project came before or after
 # the patch's read (see _rebuild).
 _BEADS_CACHE = {}
@@ -239,7 +240,8 @@ def last_successful_beads(repo):
 _READERS = ThreadPoolExecutor(max_workers=PARALLEL_LIMIT)
 
 
-# The read last started for each project by beads_of_projects, by the project's folder. _BEADS_CACHE_LOCK guards it too.
+# The read last started for each project by beads_of_projects, by the project's folder.
+# _BEADS_CACHE_LOCK guards it too.
 _READS_STARTED = {}
 
 

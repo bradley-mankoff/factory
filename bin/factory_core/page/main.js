@@ -963,14 +963,6 @@ function managerRowItems(manager) {
   return items;
 }
 
-function managerSpan(className, text) {
-  const span = document.createElement('span');
-  span.className = className;
-  span.textContent = text;
-
-  return span;
-}
-
 // Each section's Manager row and the signature of the items it was built
 // from, kept together across refreshes by the section's key like the
 // section itself, so its items are rebuilt only when they change (a
@@ -1006,20 +998,20 @@ function managerBlock(key, parent, manager, position) {
 
     for (const item of items) {
       if (item.className === 'manager-window') {
-        const windowItem = managerSpan('manager-window', '');
-        windowItem.append(managerSpan('manager-window-label', item.label));
-        const track = managerSpan('manager-window-track', '');
-        const fill = managerSpan('manager-window-fill snapshot-color-' + item.color, '');
+        const windowItem = makeElement('span', 'manager-window', '');
+        windowItem.append(makeElement('span', 'manager-window-label', item.label));
+        const track = makeElement('span', 'manager-window-track', '');
+        const fill = makeElement('span', 'manager-window-fill snapshot-color-' + item.color, '');
         fill.setAttribute('style', 'width:' + item.left + '%');
         track.append(fill);
         windowItem.append(track);
-        windowItem.append(managerSpan('manager-window-left', item.left + '% left'));
+        windowItem.append(makeElement('span', 'manager-window-left', item.left + '% left'));
 
-        if (item.reset) {windowItem.append(managerSpan('manager-window-reset', item.reset));}
+        if (item.reset) {windowItem.append(makeElement('span', 'manager-window-reset', item.reset));}
 
         entry.append(windowItem);
       } else {
-        const span = managerSpan(item.className, item.text);
+        const span = makeElement('span', item.className, item.text);
 
         if (item.title) {span.setAttribute('title', item.title);}
 
@@ -1071,10 +1063,10 @@ function runLinesBlock(key, parent, runs, position) {
     for (const line of lines) {
       const row = document.createElement('div');
       row.className = line.waiting ? 'run-line run-line-waiting' : 'run-line';
-      row.append(managerSpan('run-line-title', line.title));
+      row.append(makeElement('span', 'run-line-title', line.title));
 
       for (const part of ['epic', 'detail', 'note']) {
-        if (line[part]) {row.append(managerSpan('run-line-' + part, line[part]));}
+        if (line[part]) {row.append(makeElement('span', 'run-line-' + part, line[part]));}
       }
 
       block.entry.append(row);

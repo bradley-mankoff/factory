@@ -99,18 +99,22 @@ void test("a folded Run shows its name, time, step and what that runs on, and an
 	assert.deepEqual(["step-done", "step-now", "step-next"].map((each) => withClass(opened, each).map((step) => seen(step)[0])), [["bead", "spec"], ["work"], ["checks"]]);
 });
 
-void test("red waits for him, comes first and links to its question while folded, green builds, amber is paused, grey has not started", async () => {
+void test("red waits for him, green builds, amber is paused, grey has not started, and the step has its Run's colour", async () => {
 	const runs = [run("alpha-1.1", "It builds"), run("alpha-1.2", "It is paused", { state: "paused" }), asks("run-3", "It waits for him")];
 	const screen = await open(facts(runs, { starts: [start(1, "It starts later", "runs page")] }));
+	assert.deepEqual(["It waits for him", "It builds", "It is paused", "It starts later"].map((each) => card(screen.body, each).className), ["run run-asks", "run run-building", "run run-paused", "run run-queued"]);
+	assert.equal(seen(card(screen.body, "It is paused"))[2], "Paused");
+	assert.deepEqual(runs.map((each) => withClass(card(screen.body, each.title), "run-step").map((step) => step.textContent)), [["work"], ["work"], ["taste"]]);
+	assert.equal(screen.document.getElementById("counts")?.textContent, "1 waits for you · 2 building · 1 paused · 1 waiting to start");
+});
+
+void test("a Run that waits for him comes first in its Epic and links to its question while folded", async () => {
+	const screen = await open(facts([run("alpha-1.1", "It builds"), asks("run-3", "It waits for him")]));
 	const epic = the(screen.body, "the Epic", (each) => each.className === "runs-epic");
-	assert.deepEqual(withClass(epic, "run").map((each) => [seen(each)[0], each.className]), [["It waits for him", "run run-asks"], ["It builds", "run run-building"], ["It is paused", "run run-paused"]]);
-	assert.equal(card(screen.body, "It starts later").className, "run run-queued");
+	assert.deepEqual(withClass(epic, "run").map((each) => seen(each)[0]), ["It waits for him", "It builds"]);
 	const waiting = card(screen.body, "It waits for him");
 	assert.equal(the(waiting, "its question", (each) => each.tagName === "A" && each.textContent === "Answer its question").href, "http://mac.test/hub/#ask-run-3");
 	assert.deepEqual(seen(waiting), ["It waits for him", "37m", "Waits for you", "Answer its question", "taste"]);
-	assert.equal(seen(card(screen.body, "It is paused"))[2], "Paused");
-	assert.deepEqual(runs.map((each) => withClass(card(screen.body, each.title), "run-step").map((step) => step.textContent)), [["work"], ["work"], ["taste"]], "the step has its Run's colour");
-	assert.equal(screen.document.getElementById("counts")?.textContent, "1 waits for you · 2 building · 1 paused · 1 waiting to start");
 });
 
 void test("a folded project or Epic says in red how many Runs in it wait for him, and nothing in red when none does", async () => {

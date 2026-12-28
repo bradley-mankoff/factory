@@ -193,12 +193,14 @@ def build_data():
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
     em_total, em_by_project = epic_managers_up(repos)
-    # The Runs snapshot, each Manager section's latest turn and account
-    # usage (fac-as77.24.6) are read beside the project states below, not
-    # before them: a stale bar snapshot is refreshed by running its program
-    # once, which took longer than every project's Beads together when the
-    # build waited on it first (fac-as77.24.14). None of the three feeds a
-    # project state, and the tail below joins all three before it draws.
+    # The Runs going, from one read of Archon, each Manager section's latest
+    # turn and account usage (fac-as77.24.6), and the gates are read beside
+    # the project states below, not before them: a stale usage snapshot is
+    # refreshed by running its program once, which took longer than every
+    # project's Beads together when the build waited on it first
+    # (fac-as77.24.14). Only the gates feed a project state, which waits for
+    # them itself. The Run lines take their names from the Beads the project
+    # states read, so they are made once both those and the Runs are here.
     with ThreadPoolExecutor(max_workers=4) as side_reads:
         runs_read = side_reads.submit(runs_reader.going)
         turns_read = side_reads.submit(latest_manager_turns)
@@ -211,7 +213,8 @@ def build_data():
         with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos)) or 1) as pool:
             states = list(pool.map(state_for, repos))
 
-        runs_by_project = run_lines_by_project(runs_read.result(), {project_name(repo): state["beads"] for repo, state in zip(repos, states)})
+        beads_by_project = {project_name(repo): state["beads"] for repo, state in zip(repos, states)}
+        runs_by_project = run_lines_by_project(runs_read.result(), beads_by_project)
         turns = turns_read.result()
         usage_snapshot = usage_read.result()
 

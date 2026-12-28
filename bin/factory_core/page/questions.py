@@ -96,10 +96,11 @@ def gate_asks_by_repo():
     `factory asks --gates --json` with no project asks the queue of each
     project with a paused Run inside bin/factory, in parallel there, and
     names the reader each gate came from, so a whole page build pays one
-    factory start instead of one per project (fac-as77.24.14). Beside the gates by reader it hands back
-    the readers whose gates read did not finish — Archon refused the
-    queue or a Run behind a gate, or the read was cut off — named by
-    bin/factory on its standard error (`factory: unfinished gates:`),
+    factory start instead of one per project (fac-as77.24.14). Beside the
+    gates by reader it hands back the readers whose gates read did not
+    finish — Archon refused the paused Runs, the queue or a Run behind a
+    gate, or the read was cut off — named by bin/factory on its standard
+    error (`factory: unfinished gates:`),
     or None when the read could not be answered at all or named no
     unfinished reader though it did not finish, so the caller cannot
     tell which projects finished and keeps every project's gates last

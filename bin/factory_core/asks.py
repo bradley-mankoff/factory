@@ -26,12 +26,13 @@ gates read could not finish — Archon refused its queue or a Run behind a gate,
 read was cut off at a limit, or the paused Runs could not be read — printing the gates
 it did read and naming each unfinished reader repo on standard error in one
 `factory: unfinished gates:` line, so the page keeps that project's gates last shown
-while an answered gate whose own read finished still leaves. With --gates, one read of the paused Runs on this Mac comes first, and only
-the projects one of them belongs to are asked for their queue: nearly always there is none,
-and starting Archon once for each project kept two processor cores busy behind an open
-status page (fac-as77.24.20). `factory asks --project <folder>` naming a project
-whose Beads bd cannot read at all likewise exits nonzero, while such a project in a
-Mac-wide list is only reported and skipped, as before. With `--project`, a failed read
+while an answered gate whose own read finished still leaves. With --gates, one read of
+the paused Runs on this Mac comes first, and only the projects one of them belongs to are
+asked for their queue: nearly always there is none, and starting Archon once for each
+project kept two processor cores busy behind an open status page (fac-as77.24.20).
+`factory asks --project <folder>` naming a project whose Beads bd cannot read at all
+likewise exits nonzero, while such a project in a Mac-wide list is only reported and
+skipped, as before. With `--project`, a failed read
 an open question depends on likewise exits nonzero after printing the Asks that were
 read, with each failed read named on standard error: a project's Beads, Archon's queue
 of gates, or the Run behind a gate when Archon could not answer for it. A paused Run
@@ -752,11 +753,12 @@ def asks(argv):
         # can hold a gate asked at once instead of one command start per
         # project. The reads wait on Archon, not on this command, so they
         # overlap — sixteen at a time, measured faster than eight under load —
-        # and the list keeps the projects file's order either way (fac-as77.24.14). Each job
-        # gets its own limits sharing the whole command's deadline, because one
-        # shared limits object clears its cut-off mark per project and those
-        # clears would race across jobs, losing a cut-off gates read: the
-        # printed gates would then read as a finished list (fac-as77.141).
+        # and the list keeps the projects file's order either way
+        # (fac-as77.24.14). Each job gets its own limits sharing the whole
+        # command's deadline, because one shared limits object clears its
+        # cut-off mark per project and those clears would race across jobs,
+        # losing a cut-off gates read: the printed gates would then read as a
+        # finished list (fac-as77.141).
         def gates_for(job):
             reader, group = job
             return asks_for(reader, group, limits.for_parallel_project())
