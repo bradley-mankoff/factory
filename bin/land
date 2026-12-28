@@ -76,6 +76,9 @@
 #                 would change no file on main, nothing moves, no check runs and the
 #                 approval stays unused. It holds the queues of both branches it may
 #                 move (below) from that read to its push: develop's first, then main's.
+#                 Where that push seems to fail but origin's two branches stand at the
+#                 commit it pushed, the push stood and only its answer was lost, so the
+#                 promotion goes on as a move that happened (promote_push_refused below).
 #   --merge       land this worktree's HEAD exactly as it stands, as the merge commit it
 #                 already is, onto --base, whatever the project's own landing is, and never
 #                 through a pull request or a squash: the factory-resolver's landing-follows
@@ -372,20 +375,42 @@ skipped: this tree and this command"*)
 	refusal_status=77
 	fail "$out" "the check failed on $4, so $5"
 }
-# promote_push_refused: refuses a promotion whose push origin refused, in one sentence
-# and moving neither branch. Which branch moved is read back from origin first: the
-# branch now naming a different tip than the one this promotion read is named, and no
-# other. Where neither moved, the refusal carries git's own reason from
-# git_failure_reason, so a branch that never moved is never blamed (fac-as77.118).
+# promote_push_refused: settles a promotion whose push seemed to fail. Origin is read
+# back first (a few tries, because the drop that lost the answer is likely still down):
+# where both branches stand at the commit this move pushed, origin took the push and
+# only its answer was lost (the connection dropped before git heard it), so the move
+# happened, this function returns and the promotion goes on -- the same case
+# bin/epic-branch-move settles for an Epic's branch, and the opposite reading would say
+# neither branch moved although both did, leaving the yes unused and the next try with
+# nothing to move. Where origin still cannot be read back it refuses saying exactly
+# that, as bin/epic-branch-move does, rather than claiming neither branch moved without
+# knowing. Otherwise it refuses in one sentence moving neither branch: the branch now
+# naming a different tip than the one this promotion read is named, and no other, and
+# where neither moved the refusal carries git's own reason from git_failure_reason, so a
+# branch that never moved is never blamed (fac-as77.118).
 promote_push_refused() {
 	promote_moved=
-	if git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/develop:refs/remotes/origin/develop" 2>/dev/null; then
-		promote_now_main=$(git rev-parse --verify -q "refs/remotes/origin/main" || true)
-		promote_now_develop=$(git rev-parse --verify -q "refs/remotes/origin/develop" || true)
-		if [ "$promote_now_main" != "$main_tip" ]; then promote_moved=main; fi
-		if [ "$promote_now_develop" != "$develop_tip" ]; then
-			if [ -n "$promote_moved" ]; then promote_moved="$promote_moved and develop"; else promote_moved=develop; fi
+	promote_read=
+	promote_attempt=0
+	while [ "$promote_attempt" -lt 3 ]; do
+		promote_attempt=$((promote_attempt + 1))
+		if git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/develop:refs/remotes/origin/develop" 2>/dev/null; then
+			promote_read=1
+			break
 		fi
+		if [ "$promote_attempt" -lt 3 ]; then sleep 2; fi
+	done
+	if [ -z "$promote_read" ]; then
+		refuse "the promotion push failed and origin's main and develop could not be read again, so whether either branch moved could not be checked and the approval is unused; when origin can be read again, factory release <version> in this repo cuts the release from main where the push did stand"
+	fi
+	promote_now_main=$(git rev-parse --verify -q "refs/remotes/origin/main" || true)
+	promote_now_develop=$(git rev-parse --verify -q "refs/remotes/origin/develop" || true)
+	if [ "$promote_now_main" = "$target_commit" ] && [ "$promote_now_develop" = "$target_commit" ]; then
+		return 0
+	fi
+	if [ "$promote_now_main" != "$main_tip" ]; then promote_moved=main; fi
+	if [ "$promote_now_develop" != "$develop_tip" ]; then
+		if [ -n "$promote_moved" ]; then promote_moved="$promote_moved and develop"; else promote_moved=develop; fi
 	fi
 	if [ -n "$promote_moved" ]; then
 		refuse "$promote_moved moved on origin after it was read, so neither branch moved"

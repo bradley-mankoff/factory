@@ -2709,6 +2709,515 @@ void test("factory land --promote fast-forwards a clean checkout standing on dev
 	}
 });
 
+/**
+ * A stand-in `scripts/release` committed on develop and pushed there, as the Factory's own
+ * release script stands on both branches, so a promotion that moves main carries it onto main.
+ * It writes each call, the commit and branch it ran on, the main tip on the remote at that
+ * moment and any notes file it was given to the order log, and fails where RELEASE_FAIL is 1.
+ * As the real script does, it refuses a branch with no upstream, so a release worktree
+ * standing on a bare commit instead of origin's main is caught here as it is in life.
+ */
+const installReleaseScript = (mac: Mac): void => {
+	git(mac.repo, "fetch", "-q", "origin");
+	git(mac.repo, "checkout", "-q", "-B", "develop", "refs/remotes/origin/develop");
+	mkdirSync(join(mac.repo, "scripts"), { recursive: true });
+	writeFileSync(
+		join(mac.repo, "scripts", "release"),
+		`#!/bin/sh
+printf 'release %s\\n' "$*" >> "$ORDER_LOG"
+printf 'release-head %s\\n' "$(git rev-parse HEAD)" >> "$ORDER_LOG"
+printf 'release-branch %s\\n' "$(git rev-parse --abbrev-ref HEAD)" >> "$ORDER_LOG"
+printf 'release-main %s\\n' "$(git -C "$REMOTE" rev-parse refs/heads/main)" >> "$ORDER_LOG"
+branch=$(git rev-parse --abbrev-ref HEAD)
+upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || { printf 'release: %s has no upstream, so no release was cut\\n' "$branch" >&2; exit 1; }
+if [ -n "$2" ] && [ -f "$2" ]; then printf 'release-notes-begin\\n' >> "$ORDER_LOG"; cat "$2" >> "$ORDER_LOG"; printf 'release-notes-end\\n' >> "$ORDER_LOG"; fi
+if [ "$RELEASE_FAIL" = "1" ]; then printf 'release: stand-in failure\\n' >&2; exit 1; fi
+printf 'released %s\\n' "$1"
+`,
+		{ mode: 0o755 },
+	);
+	git(mac.repo, "add", "scripts/release");
+	git(mac.repo, "commit", "-qm", "stand-in release script");
+	git(mac.repo, "push", "-q", "origin", "develop");
+	git(mac.repo, "checkout", "-q", "main");
+};
+
+/** The other Mac a promotion under test brings to a release: its home and the release folder its install names. */
+type Peer = { home: string; source: string };
+
+/**
+ * The other Mac, stood in at the ssh edge: a home holding an install whose version record
+ * names a local release folder as its source, a `latest` file there naming the release it
+ * runs, and a stand-in `factory` that writes down being told to update. The stand-in `ssh`
+ * on this Mac's PATH logs each call and runs the remote command in that home over a bare
+ * PATH, as a non-interactive ssh shell has, failing the update call where SSH_FAIL_UPDATE
+ * is 1 and cutting a release-file send short at SSH_CUT_BYTES bytes then failing, as a
+ * connection dropping mid-send does. The Profile gains the peer, as a Mac with one names it.
+ */
+const installPeer = (mac: Mac): Peer => {
+	const home = join(mac.dir, "peer-home");
+	const source = join(home, "releases");
+	const factoryBin = join(home, ".local", "share", "factory", "bin");
+	mkdirSync(factoryBin, { recursive: true });
+	mkdirSync(source, { recursive: true });
+	writeFileSync(join(home, ".local", "share", "factory", "version.json"), `${JSON.stringify({ version: "0.15.0", source })}\n`);
+	writeFileSync(join(source, "latest"), "0.15.0\n");
+	writeFileSync(
+		join(factoryBin, "factory"),
+		`#!/bin/sh
+printf 'peer-update %s\\n' "$*" >> "$ORDER_LOG"
+printf 'peer-update-source %s\\n' "$(ls "$PEER_SOURCE" | tr '\\n' ' ')" >> "$ORDER_LOG"
+`,
+		{ mode: 0o755 },
+	);
+	writeFileSync(
+		join(mac.dir, "bin", "ssh"),
+		`#!/bin/sh
+printf 'ssh %s\\n' "$*" >> "$ORDER_LOG"
+for last; do :; done
+printf '%s\\n' "$last" >> "$SSH_LOG"
+case "$last" in
+*bin/factory*update*)
+if [ "$SSH_FAIL_UPDATE" = "1" ]; then printf 'ssh: peer update refused\\n' >&2; exit 1; fi
+;;
+*".tar.gz.uploading"*)
+if [ -n "$SSH_CUT_BYTES" ]; then head -c "$SSH_CUT_BYTES" | /usr/bin/env HOME="$PEER_HOME" PATH=/usr/bin:/bin /bin/sh -c "$last"; exit 255; fi
+;;
+esac
+exec /usr/bin/env HOME="$PEER_HOME" PATH=/usr/bin:/bin /bin/sh -c "$last"
+`,
+		{ mode: 0o755 },
+	);
+	mac.addProfileLine("GM_PEER=peer-mac");
+
+	return { home, source };
+};
+
+/** Tags `version` on the remote's main, as the newest release stands tagged there. */
+const tagRelease = (mac: Mac, version = "0.15.0"): void => {
+	git(mac.repo, "tag", version, ref(mac, "main"));
+	git(mac.repo, "push", "-q", "origin", version);
+};
+
+/** The lines a stand-in log holds, or none where it was never written. */
+const logLines = (path: string): Array<string> =>
+	(existsSync(path) ? readFileSync(path, "utf8") : "").split("\n").filter(Boolean);
+
+/** What the first line of an order log under this name says after the name, or "" where none does. */
+const loggedAs = (order: Array<string>, name: string): string =>
+	order.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? "";
+
+/**
+ * A git stand-in at the edge: the promotion's atomic push really pushes, then reports failure, as a
+ * connection dropping before git hears the answer does. `afterwards` is shell run before every other
+ * call, which then passes through to the real git.
+ */
+const installGitThatLosesThePushAnswer = (mac: Mac, afterwards = ""): void => {
+	const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	writeFileSync(
+		join(mac.dir, "bin", "git"),
+		`#!/bin/sh
+case " $* " in
+*" --atomic "*)
+'${realGit}' "$@"
+: > '${join(mac.dir, "pushed")}'
+exit 1
+;;
+esac
+${afterwards}
+exec '${realGit}' "$@"
+`,
+		{ mode: 0o755 },
+	);
+};
+
+/** The environment a promotion under a stand-in release script and peer runs with. */
+type ReleaseEnvironment = Record<string, string>;
+
+const releaseEnv = (mac: Mac, peer?: Peer, extra: ReleaseEnvironment = {}) => {
+	const base = { ORDER_LOG: join(mac.dir, "order.log"), SSH_LOG: join(mac.dir, "ssh.log") };
+	const withPeer = peer ? { ...base, PEER_HOME: peer.home, PEER_SOURCE: peer.source } : base;
+
+	return { ...withPeer, ...extra };
+};
+
+void test("factory land --promote cuts the release from main and brings the other Mac to it, in that order", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved");
+		const order = logLines(join(mac.dir, "order.log"));
+		const releaseAt = order.findIndex((line) => line.startsWith("release "));
+		const sendAt = order.findIndex((line) => line.startsWith("ssh ") && line.includes(".tar.gz.uploading"));
+		const updateAt = order.findIndex((line) => line.startsWith("peer-update "));
+		assert.ok(releaseAt >= 0, "the release script ran");
+		assert.ok(sendAt > releaseAt, "the file was sent after the release was cut");
+		assert.ok(updateAt > sendAt, "the other Mac was told to update after the file arrived");
+		assert.ok(order[releaseAt].startsWith("release 0.16.0 "), "the version is the next minor after 0.15.0, and a notes file followed it");
+		assert.equal(loggedAs(order, "release-main"), ref(mac, "main"), "main had already moved when the release was cut");
+		assert.equal(loggedAs(order, "release-head"), ref(mac, "main"), "the release was cut from main's commit");
+		const notes = order.slice(order.indexOf("release-notes-begin") + 1, order.indexOf("release-notes-end")).join("\n");
+		assert.match(notes, /Build the Epic work/, "the release text lists the title of the Epic it carries");
+		const archive = join(peer.source, "0.16.0.tar.gz");
+		assert.ok(existsSync(archive), "the whole release file stands in the folder the other Mac's install names as its source");
+		const held = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" });
+		assert.match(held, /epic\.txt/, "the file holds the promoted work");
+		assert.match(held, /dev\.txt/, "the file holds develop's own work");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.16.0\n", "the latest file moved to the new release");
+		assert.match(lastLandingLine(result.stdout), /cut release 0\.16\.0/, "the last line names the release cut");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote --release names the release version instead of the next minor one", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote", "--release", "0.20.0"], { env: releaseEnv(mac, peer) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const order = logLines(join(mac.dir, "order.log"));
+		assert.ok(order.some((line) => line.startsWith("release 0.20.0 ")), "the release script received the version the Manager named");
+		assert.ok(existsSync(join(peer.source, "0.20.0.tar.gz")), "the named version's file stands on the other Mac");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.20.0\n", "the latest file names the version that was named");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote --release refuses a version starting with a dash before anything moves", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote", "--release", "-h"]);
+
+		assert.notEqual(result.status, 0, "a dash-led version is refused");
+		assert.equal(ref(mac, "main"), before, "main did not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes is unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote --release refuses a version whose tag already stands before main moves", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		tagRelease(mac, "0.20.0");
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote", "--release", "0.20.0"], { env: releaseEnv(mac) });
+
+		assert.notEqual(result.status, 0, "an already-tagged version is refused");
+		assert.match(`${result.stdout}${result.stderr}`, /already tagged/, "the refusal names the standing tag");
+		assert.equal(ref(mac, "main"), before, "main did not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes is unused, so another version can be named on the same yes");
+		assert.ok(!logLines(join(mac.dir, "order.log")).some((line) => line.startsWith("release ")), "no release was cut");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote refuses before main moves where no released tag gives a version to count from", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac) });
+
+		assert.notEqual(result.status, 0, "a release with no version is refused");
+		assert.match(result.stderr, /factory land --promote --release <version>/, "the refusal names the command that gives one");
+		assert.equal(ref(mac, "main"), before, "main did not move");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes is unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory release cuts nothing where origin cannot be read, whatever main and tags the repo still holds", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		git(mac.repo, "push", "-q", "origin", "develop:main");
+		git(mac.repo, "fetch", "-q", "origin");
+		git(mac.repo, "remote", "set-url", "origin", join(mac.dir, "gone.git"));
+
+		const result = mac.run(["release", "0.16.0"], { env: releaseEnv(mac) });
+
+		assert.notEqual(result.status, 0, "the release is refused");
+		assert.match(result.stderr, /origin could not be read.*run factory release 0\.16\.0 in /, "the refusal says origin was not read and names the command to run again");
+		assert.deepEqual(logLines(join(mac.dir, "order.log")), [], "the release script did not run");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote cuts the release from main while the main checkout stands on develop", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		// The main checkout stands on develop, clean, as a Mac running develop keeps it.
+		git(mac.repo, "fetch", "-q", "origin");
+		git(mac.repo, "checkout", "-q", "-B", "develop", "refs/remotes/origin/develop");
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const order = logLines(join(mac.dir, "order.log"));
+		assert.equal(loggedAs(order, "release-head"), ref(mac, "main"), "the release was cut from main's commit, not from the checkout's develop");
+		assert.notEqual(loggedAs(order, "release-branch"), "develop", "the release script did not run on the checkout's branch");
+		assert.equal(git(mac.repo, "rev-parse", "--abbrev-ref", "HEAD"), "develop", "the main checkout still stands on develop");
+		assert.ok(existsSync(join(peer.source, "0.16.0.tar.gz")), "the other Mac has the release file");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where cutting the release fails leaves main moved and names the command that finishes the release and its delivery", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer, { RELEASE_FAIL: "1" }) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved and stays moved");
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work reached main");
+		assert.ok(mac.bead(rootBead).labels.includes("landing-used"), "the yes is used, because the promotion happened");
+		assert.ok(!mac.bead(epic).labels.includes("carried-on-develop"), "the carried Epic lost its mark");
+		assert.equal(existsSync(join(peer.source, "0.16.0.tar.gz")), false, "no release file reached the other Mac");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /cutting release 0\.16\.0 failed/, "the last line names what failed");
+		assert.ok(lastLine.includes("left to do: run factory release 0.16.0 in ") && lastLine.includes("/repo, so"), "the last line names the one command that cuts the release and delivers it");
+
+		// The command the last line names, run as the Manager runs it in the project, finishes both.
+		const redone = mac.run(["release", "0.16.0"], { env: releaseEnv(mac, peer) });
+		assert.equal(redone.status, 0, redone.stderr || redone.stdout);
+		assert.ok(existsSync(join(peer.source, "0.16.0.tar.gz")), "the redo delivered the release file to the other Mac");
+		const order = logLines(join(mac.dir, "order.log"));
+		assert.ok(order.filter((line) => line.startsWith("release 0.16.0 ")).length >= 2, "the redo cut the release again");
+		assert.ok(order.some((line) => line.startsWith("peer-update ")), "the redo told the other Mac to update");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where the send to the other Mac is cut short leaves no file in its folder and names the command that finishes it", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer, { SSH_CUT_BYTES: "200" }) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved and stays moved");
+		assert.equal(existsSync(join(peer.source, "0.16.0.tar.gz")), false, "the cut-off file never appears in the folder under its release name, where an update there would take it whole");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.15.0\n", "latest still names the release the other Mac runs");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /sending release 0\.16\.0 to the other Mac at peer-mac failed/, "the last line names the failed send");
+		assert.ok(lastLine.includes("left to do: run factory release 0.16.0 in ") && lastLine.includes("/repo, so"), "the last line names the one command that redoes the delivery");
+
+		// The command the last line names, with the connection whole again, delivers the file.
+		const redone = mac.run(["release", "0.16.0"], { env: releaseEnv(mac, peer) });
+		assert.equal(redone.status, 0, redone.stderr || redone.stdout);
+		const archive = join(peer.source, "0.16.0.tar.gz");
+		assert.match(execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }), /epic\.txt/, "the redone delivery is whole");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.16.0\n", "latest moved only once the whole file stood there");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory release under another version after a failed promotion names the Epics that promotion carried", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const failed = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer, { RELEASE_FAIL: "1" }) });
+		assert.equal(failed.status, 0, failed.stderr || failed.stdout);
+
+		// The Manager finishes the job under a different version than the one that failed:
+		// the release cut from main now contains the first promotion's Epics, so its text
+		// must name them even though their carried marks were taken off by that promotion.
+		const redone = mac.run(["release", "0.17.0"], { env: releaseEnv(mac, peer) });
+
+		assert.equal(redone.status, 0, redone.stderr || redone.stdout);
+		const order = logLines(join(mac.dir, "order.log"));
+		const releaseAt = order.findIndex((line) => line.startsWith("release 0.17.0 "));
+		assert.ok(releaseAt >= 0, "the redo cut the named version");
+		const notes = order.slice(order.indexOf("release-notes-begin", releaseAt) + 1, order.indexOf("release-notes-end", releaseAt)).join("\n");
+		assert.match(notes, /Build the Epic work/, "the redo's release text names the first promotion's Epic");
+		assert.ok(existsSync(join(peer.source, "0.17.0.tar.gz")), "the other Mac has the redone release file");
+		assert.equal(readFileSync(join(peer.source, "latest"), "utf8"), "0.17.0\n", "latest names the version that was delivered");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where the other Mac fails leaves main moved, the file whole there, and names the command left to run", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		const peer = installPeer(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac, peer, { SSH_FAIL_UPDATE: "1" }) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved and stays moved");
+		const archive = join(peer.source, "0.16.0.tar.gz");
+		assert.ok(existsSync(archive), "the release file arrived whole before the telling failed");
+		assert.match(execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }), /epic\.txt/, "the file that arrived is the promoted tree");
+		assert.ok(!logLines(join(mac.dir, "order.log")).some((line) => line.startsWith("peer-update ")), "the other Mac was never told to update");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /telling the other Mac at peer-mac to update failed/, "the last line names what failed");
+		assert.ok(lastLine.includes("left to do: run factory release 0.16.0 in ") && lastLine.includes("/repo, so"), "the last line names the one command that redoes the delivery and tells the other Mac to update");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote on a Mac with no peer cuts the release and stops", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const order = logLines(join(mac.dir, "order.log"));
+		assert.ok(order.some((line) => line.startsWith("release 0.16.0 ")), "the release was cut");
+		assert.ok(!order.some((line) => line.startsWith("ssh ")), "no other Mac was called");
+		assert.match(lastLandingLine(result.stdout), /promoted develop onto main.*cut release 0\.16\.0/, "the last line names the release cut and stops there");
+		assert.doesNotMatch(lastLandingLine(result.stdout), /left for the Manager/, "nothing is left to do");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote in a project with no release script only moves main", () => {
+	const { mac } = landedMac();
+
+	try {
+		assert.equal(existsSync(join(mac.repo, "scripts", "release")), false, "the project has no release script");
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved");
+		assert.doesNotMatch(result.stdout, /cut release/, "no release was cut");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where origin took the push and its answer was lost counts as done and cuts the release", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		installGitThatLosesThePushAnswer(mac);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac) });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved");
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "both branches stand at the pushed commit");
+		assert.ok(existsSync(join(mac.dir, "pushed")), "the stand-in pushed and then failed");
+		assert.ok(mac.bead(rootBead).labels.includes("landing-used"), "the yes is used");
+		assert.ok(!mac.bead(epic).labels.includes("carried-on-develop"), "the carried Epic lost its mark");
+		assert.ok(logLines(join(mac.dir, "order.log")).some((line) => line.startsWith("release 0.16.0 ")), "the release was cut");
+		assert.match(lastLandingLine(result.stdout), /promoted develop onto main.*cut release 0\.16\.0/, "the last line names the promotion and the release as done");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote where the push's answer was lost and origin still cannot be read says so instead of claiming neither branch moved", () => {
+	const { mac } = landedMac();
+
+	try {
+		installReleaseScript(mac);
+		tagRelease(mac);
+		// The read-back of both branches fails too, as while the connection is still down.
+		installGitThatLosesThePushAnswer(mac, `if [ -e '${join(mac.dir, "pushed")}' ]; then
+case "$*" in
+*"refs/heads/main:refs/remotes/origin/main"*"refs/heads/develop:refs/remotes/origin/develop"*) exit 1 ;;
+esac
+fi`);
+		askLanding(mac, rootBead, "approve", "yes");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: releaseEnv(mac) });
+
+		assert.notEqual(result.status, 0, "the promotion is refused while origin cannot be read back");
+		assert.match(`${result.stdout}${result.stderr}`, /could not be read again/, "the sentence says origin could not be read again, rather than claiming neither branch moved");
+		assert.match(`${result.stdout}${result.stderr}`, /factory release <version>/, "the sentence names the command that still cuts the release where the push did stand");
+		assert.notEqual(ref(mac, "main"), before, "origin did take the push");
+		assert.equal(ref(mac, "main"), ref(mac, "develop"), "both branches stand at the pushed commit on origin");
+		assert.ok(!mac.bead(rootBead).labels.includes("landing-used"), "the yes is unused, because no move could be proven");
+		assert.ok(!logLines(join(mac.dir, "order.log")).some((line) => line.startsWith("release ")), "no release was cut on an unproven move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory land fast-forwards the main checkout and runs the project's AFTER_LAND command there", () => {
 	const mac = makeMac();
 

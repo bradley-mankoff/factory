@@ -1,7 +1,7 @@
 """Landing an Epic, and moving develop onto main.
 
     factory land <epic id> [--onto <branch>]
-    factory land --promote
+    factory land --promote [--release <version>]
 
 An Epic lands on the project's landing branch (bin/landing-branch says which), or on the branch
 named. Before any branch moves, each of these refuses it in one sentence and leaves its approval
@@ -33,7 +33,10 @@ the news. An Epic on develop carries `carried-on-develop` until it reaches main.
 
 `--promote` moves develop onto main, on the Human's marked yes to a landing question on the project's
 root Bead, and names the Epics it carries. That yes, too, is good for once, and a refusal leaves it
-unused. How the two branches move is told at the top of bin/land, under --promote.
+unused. How the two branches move is told at the top of bin/land, under --promote. Where main holds a
+release script, moving it also cuts its release from main and brings the other Mac to it where one
+is named, as factory_core/release.py tells it; `--release <version>` names that version instead of
+the next minor one.
 """
 import glob
 import json
@@ -58,6 +61,7 @@ from factory_core import news
 from factory_core.managers import label_for
 from factory_core.asks import open_ask_beads, open_ask_kind
 from factory_core.answers import landing_state
+from factory_core.release import cut_and_deliver_release, keep_pending_titles, promotion_release_version, valid_release_version
 
 
 def require_landing_approved(repo, bead):
@@ -872,7 +876,7 @@ def branch_worktree(main, branch):
     return made, True
 
 
-def land_promote():
+def land_promote(release_version=""):
     """Moves develop onto main after the root Bead's landing Ask is approved.
 
     The Epics develop carries are named first, so the Human's approval and this
@@ -881,7 +885,9 @@ def land_promote():
     (fac-as77.1.5). Its last line names the landing's reason, the outcome and every
     step left, as land_epic's last line does (fac-as77.77). bin/land has already
     said why it refused, so this command adds no sentence of its own, and the
-    approval is marked used only after a move that happened.
+    approval is marked used only after a move that happened. The release comes last
+    (factory_core/release.py): a failure there is a step left in the last line, never
+    a move unhappened.
     """
     import shutil
 
@@ -902,6 +908,10 @@ def land_promote():
             print(f"- {epic_id} {title}" if title else f"- {epic_id}")
     else:
         print("factory: develop carries no landed Epic onto main.")
+    # Both before main moves: a version that cannot be cut ends the command with the yes unused,
+    # and `factory release` finds the titles even where the push stood but could not be read back.
+    version = promotion_release_version(main, release_version)
+    titles = keep_pending_titles(main, [title for _epic_id, title in carried]) if version else []
     worktree, made_here = branch_worktree(main, "develop")
     try:
         pm_pane = label_for(main)
@@ -930,8 +940,12 @@ def land_promote():
         news.LANDED, project,
         f"Work reached main in {project}: develop promoted onto main{carried_part} ({landing.note or 'promoted by factory land --promote'})",
     )
+    # After the labels, so a release that fails leaves neither the yes unused nor an Epic marked.
+    clause, release_left = cut_and_deliver_release(main, version, titles) if version else ("", [])
+    left_steps.extend(release_left)
+    release_part = f" and {clause}" if clause else ""
     reason_part = f" ({landing.note})" if landing.note else ""
-    summary = f"factory: promoted develop onto main for {project}{reason_part}{carried_part}"
+    summary = f"factory: promoted develop onto main for {project}{reason_part}{carried_part}{release_part}"
     print_landing_line(summary, left_steps)
 
 
@@ -940,11 +954,28 @@ def land(argv):
     promote = False
     epic = None
     onto = None
+    release_version = None
     index = 0
     while index < len(argv):
         arg = argv[index]
         if arg == "--promote":
             promote = True
+        elif arg == "--release" or arg.startswith("--release="):
+            if release_version is not None:
+                sys.exit(f"factory: land names one --release version at most\n{USAGE}")
+            if arg == "--release":
+                if index + 1 >= len(argv) or not argv[index + 1]:
+                    sys.exit(f"factory: land --release needs a version\n{USAGE}")
+                release_version = argv[index + 1]
+                index += 1
+            else:
+                release_version = arg[len("--release="):]
+                if not release_version:
+                    sys.exit(f"factory: land --release needs a version\n{USAGE}")
+            # The version names a tag and a release file, so it is one word like 0.16.0
+            # and never a flag: a leading dash is refused here, before anything moves.
+            if not valid_release_version(release_version):
+                sys.exit(f"factory: land --release '{release_version}' is not a version\n{USAGE}")
         elif arg == "--onto" or arg.startswith("--onto="):
             if onto is not None:
                 sys.exit(f"factory: land names one --onto branch at most\n{USAGE}")
@@ -968,8 +999,10 @@ def land(argv):
         sys.exit(f"factory: land --promote takes no --onto branch\n{USAGE}")
     if promote and epic is not None:
         sys.exit(f"factory: land --promote takes no Epic id\n{USAGE}")
+    if release_version is not None and not promote:
+        sys.exit(f"factory: land --release goes with --promote, where the release is cut\n{USAGE}")
     if promote:
-        land_promote()
+        land_promote(release_version or "")
     elif epic is not None:
         land_epic(epic, onto)
     else:

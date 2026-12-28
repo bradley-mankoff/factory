@@ -4,7 +4,7 @@ The Factory turns an Idea, a few plain sentences about what a project should do,
 
 This page is the map: which part owns what, and the rules the parts follow. How one part works is written at the top of the program that does it, and why a choice was made is in `docs/adr/`. Words are in `GLOSSARY.md`.
 
-It is made for one person on one computer. A second Mac named by `GM_PEER` can send its GM a line, and `factory live` reads its Factory version record over ssh; the two Macs otherwise share nothing.
+It is made for one person on one computer. A second Mac named by `GM_PEER` receives a Factory release when develop moves onto main, can send its GM a line, and `factory live` reads its Factory version record over ssh; the two Macs otherwise share nothing.
 
 ## Who decides what
 
