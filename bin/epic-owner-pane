@@ -4,33 +4,23 @@
     epic-owner-pane <bead id>          epic=, pane= (the Owner's label) and state= (running or stopped)
     epic-owner-pane --main-checkout    the project's main checkout, from any of its worktrees
 
-It exits 1 when bd names no Epic for the Bead.
+It exits 1 when bd names no Epic for the Bead. Outside a repo the main checkout is the folder itself.
 """
 import os
-import subprocess
 import sys
 
 from factory_core.epics import epic_of_bead
 from factory_core.managers import find, label_for
-
-
-def main_checkout():
-    """The first worktree git lists is the main one, whichever checkout this runs in."""
-    listed = subprocess.run(["git", "worktree", "list", "--porcelain"], capture_output=True, text=True)
-    first = listed.stdout.splitlines()[0] if listed.returncode == 0 and listed.stdout else ""
-    return os.path.realpath(first[len("worktree "):]) if first.startswith("worktree ") else ""
-
+from factory_core.projects import main_checkout
 
 if len(sys.argv) != 2:
     sys.exit("usage: epic-owner-pane <bead id> | --main-checkout")
-main = main_checkout()
+main = main_checkout(os.getcwd())
 if sys.argv[1] == "--main-checkout":
-    if not main:
-        sys.exit(1)
     print(main)
     sys.exit(0)
-epic = epic_of_bead(main or os.getcwd(), sys.argv[1])
-label = label_for(main or os.getcwd(), str(epic["id"]), "eo") if epic and epic.get("id") else ""
+epic = epic_of_bead(main, sys.argv[1])
+label = label_for(main, str(epic["id"]), "eo") if epic and epic.get("id") else ""
 if not label:
     sys.exit(1)
 print(f"epic={epic['id']}\npane={label}\nstate={'running' if find(label) else 'stopped'}")

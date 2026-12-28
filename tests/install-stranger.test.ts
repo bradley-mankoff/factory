@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
 
 void test("with no library and no library repo named, install makes the library as the person's own new git repo", () => {
 	const mac = makeMac({ noLibrary: true });
@@ -155,11 +155,9 @@ const trustOf = (mac: { home: string }, folder: string): Record<string, boolean>
 };
 
 void test("both Factory pi folders trust the Archon workspaces folder of the Mac install runs on", () => {
-	const mac = makeMac({});
+	const mac = installedMac({});
 
 	try {
-		assert.equal(mac.install().status, 0);
-
 		const workspaces = join(mac.home, ".local", "share", "factory", "archon", "workspaces");
 		assert.equal(trustOf(mac, "pi-agent")[workspaces], true, "the Run folder trusts this Mac's workspaces folder");
 		assert.equal(trustOf(mac, "pm-agent")[workspaces], true, "the Manager folder trusts this Mac's workspaces folder");
@@ -169,11 +167,9 @@ void test("both Factory pi folders trust the Archon workspaces folder of the Mac
 });
 
 void test("after install, the Managers' pi trusts the Epic worktrees' folder", () => {
-	const mac = makeMac({});
+	const mac = installedMac({});
 
 	try {
-		assert.equal(mac.install().status, 0);
-
 		const epics = join(mac.home, ".local", "share", "factory", "epics");
 		assert.equal(trustOf(mac, "pm-agent")[epics], true, "the Manager folder trusts this Mac's Epic worktrees' folder");
 	} finally {
@@ -182,11 +178,9 @@ void test("after install, the Managers' pi trusts the Epic worktrees' folder", (
 });
 
 void test("on a Mac whose Profile moves Archon's home, both pi folders trust the workspaces folder there", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		assert.equal(mac.install().status, 0);
-
 		const workspaces = join(mac.home, "factory-local", ".archon", "workspaces");
 		assert.equal(trustOf(mac, "pi-agent")[workspaces], true, "the Run folder trusts the Profile's workspaces folder");
 		assert.equal(trustOf(mac, "pm-agent")[workspaces], true, "the Manager folder trusts the Profile's workspaces folder");

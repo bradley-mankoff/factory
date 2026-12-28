@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync,
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fullCheckEvents } from "./fixtures/full-check-events.ts";
+import { copyOf } from "./fixtures/copy-template.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 import { nodeField } from "./fixtures/workflow.ts";
 
@@ -127,15 +128,14 @@ type Run = {
  * One Run: a temporary home with the Factory's helpers where a Workflow finds them, a
  * Profile that lands by squash, and a real repository whose branch has a commit to check
  * and land. The check commands write their word to `checkLog`, so a test reads which one
- * a node ran without looking inside the node or bin/land.
+ * a node ran without looking inside the node or bin/land. Made once and copied by `makeRun`.
  */
-const makeRun = (): Run => {
+const buildRun = (): string => {
 	const dir = realpathSync(scratchDir("factory-check-command-"));
 	const home = join(dir, "home");
 	const repo = join(dir, "calc");
 	const remote = join(dir, "remote.git");
 	const artifacts = join(dir, "artifacts");
-	const checkLog = join(dir, "check.log");
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	mkdirSync(join(home, ".local", "share", "factory"), { recursive: true });
 	mkdirSync(artifacts);
@@ -159,6 +159,17 @@ const makeRun = (): Run => {
 	writeFileSync(join(repo, "two.txt"), "two\n");
 	git(repo, ["add", "two.txt"]);
 	git(repo, ["commit", "-q", "-m", "two"]);
+
+	return dir;
+};
+
+/** One Run, in a folder of its own. */
+const makeRun = (): Run => {
+	const dir = realpathSync(copyOf("run", buildRun).dir);
+	const home = join(dir, "home");
+	const repo = join(dir, "calc");
+	const artifacts = join(dir, "artifacts");
+	const checkLog = join(dir, "check.log");
 
 	const envFor = (given: Record<string, string>): NodeJS.ProcessEnv => {
 		const env: NodeJS.ProcessEnv = {
