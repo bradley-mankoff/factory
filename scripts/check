@@ -101,7 +101,7 @@ cd "$(dirname "$0")/.."
 outer_tmp=${TMPDIR:-/tmp}
 # Whether the check parent in folder $2, named for pid $1, is still in use. ps catches
 # another person's process or group, which kill -0 refuses.
-running() {
+in_use() {
 	if kill -0 "$1" 2>/dev/null || [ -n "$(ps -p "$1" -o comm= 2>/dev/null)" ]; then
 		return 0
 	fi
@@ -123,7 +123,7 @@ while :; do
 			case "$owner_pid" in
 				''|*[!0-9]*) ;;
 				*)
-					if running "$owner_pid" "$walk_tmp"; then
+					if in_use "$owner_pid" "$walk_tmp"; then
 						sweep_tmp=$(dirname "$walk_tmp")
 					fi
 					;;
@@ -143,7 +143,7 @@ for entry in "$sweep_tmp"/factory-check-*; do
 	case "$pid" in
 		''|*[!0-9]*) continue ;;
 	esac
-	if running "$pid" "$entry"; then
+	if in_use "$pid" "$entry"; then
 		continue
 	fi
 	rm -rf "$entry" || true

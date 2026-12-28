@@ -354,8 +354,7 @@ const macIn = (dir: string, env: NodeJS.ProcessEnv): Mac => {
 
 /**
  * Every program that has a stand-in on a pretend Mac, by name: archon's stand-in stands at
- * its absolute path in Archon's home, the rest in the Mac's stand-in folder. The links folder
- * leaves every one of these out, so a missing stand-in is never the real program.
+ * its absolute path in Archon's home, the rest in the Mac's stand-in folder.
  */
 const standInCommands = [
 	"agy",
@@ -1033,20 +1032,14 @@ exit 0`;
 	stub(join(bin, "swift"), `printf '%s\\n' "$*" >> "$SWIFT_LOG"\nexit 1`);
 	stub(join(bin, "codesign"), `printf '%s\\n' "$*" >> "$CODESIGN_LOG"\nexit 1`);
 
-	// The PATH every stand-in sits on, Homebrew's folder beside it, and a folder of links to
-	// this Mac's own other commands inside the check's scratch folder (fac-as77.180.3): no
-	// folder of the real Mac is on a pretend Mac's PATH, so when the scratch folder goes,
-	// nothing is found. The links leave out every program that has a stand-in, so a missing
-	// stand-in is "command not found" and never the real program; a Mac before the core is
-	// on it has no stand-in for the core's commands, a blank one also none for node and npm,
-	// and one without Homebrew none for brew, so setup must miss each of them until it
-	// installs one (fac-y6zb.2).
+	// A Mac before the core is on it has no stand-in for the core's commands, a blank one also
+	// none for npm, and one without Homebrew none for brew. The links leave those names out
+	// all the same, so setup must miss each of them until it installs one (fac-y6zb.2).
 	const homebrewBin = join(home, ".homebrew", "bin");
 
 	// `ps` has a stand-in only when a test names the Mac's processes, so only then is the real
-	// one left out. Node is no stand-in Mac's program to miss: the stand-ins themselves run on
-	// it, so the links keep it except on a blank Mac, which has no JavaScript runtime until
-	// Homebrew's node brings one (fac-y6zb.2).
+	// one left out. Node has none, because stand-ins run on it, so only a blank Mac, which has
+	// no JavaScript runtime until Homebrew's node brings one, goes without the real one.
 	const absent = [
 		...standInCommands,
 		// The live Factory's own commands, in ~/.local/bin beside agy on a Mac that runs it:

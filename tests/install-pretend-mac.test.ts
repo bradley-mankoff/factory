@@ -31,6 +31,10 @@ const publishingMac = (): Mac => makeMac({ profile: profileWithParts("login-jobs
 /** The folder at the head of a Mac's PATH, where its stand-ins stand. */
 const standInFolder = (mac: Mac): string => mac.env.PATH!.split(":")[0];
 
+/** Where the Mac's PATH finds `name`, or nothing. `command -v` reads the name and calls no program. */
+const lookup = (mac: Mac, name: string): string =>
+	spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8", env: mac.env }).stdout.trim();
+
 /** The command install would use for Tailscale, read through install's own resolution step. */
 const resolvedTailscale = (mac: Mac): string => {
 	const probe = mac.step(String.raw`find_tailscale_bin || true; printf '%s\n' "$tailscale_bin"`);
@@ -86,20 +90,10 @@ void test("with the stand-ins for npm, gh, herdr, tailscale, launchctl, brew, cl
 	withMac(makeMac({ agy: true }), (mac) => {
 		const names = ["npm", "gh", "herdr", "tailscale", "launchctl", "brew", "claude", "agy"];
 
-		const lookup = (name: string): string =>
-			spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8", env: mac.env }).stdout.trim();
-
 		const bin = standInFolder(mac);
 
-		// The live Factory's own commands have no stand-in on a pretend Mac, so none of them is
-		// found here before install links one: `command -v` reads each name without calling it,
-		// where a bare `factory`, `gm`, `pm` or `em` call would act on the live Factory.
-		for (const name of ["factory", "gm", "pm", "em"]) {
-			assert.equal(lookup(name), "", `${name} is not found on the pretend Mac's PATH`);
-		}
-
 		for (const name of names) {
-			assert.equal(lookup(name), join(bin, name), `${name} is found at its stand-in before it is deleted`);
+			assert.equal(lookup(mac, name), join(bin, name), `${name} is found at its stand-in before it is deleted`);
 		}
 
 		for (const name of names) {
@@ -107,7 +101,15 @@ void test("with the stand-ins for npm, gh, herdr, tailscale, launchctl, brew, cl
 		}
 
 		for (const name of names) {
-			assert.equal(lookup(name), "", `${name} is not found once its stand-in is deleted`);
+			assert.equal(lookup(mac, name), "", `${name} is not found once its stand-in is deleted`);
+		}
+	});
+});
+
+void test("the live Factory's own commands are not found on a pretend Mac's PATH before install links them", () => {
+	withMac(makeMac(), (mac) => {
+		for (const name of ["factory", "gm", "pm", "em"]) {
+			assert.equal(lookup(mac, name), "", `${name} is not found on the pretend Mac's PATH`);
 		}
 	});
 });

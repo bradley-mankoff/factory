@@ -13,10 +13,9 @@
  * parent for a whole run and exports it as $TMPDIR, and a bare `node --test` run — a scoped
  * check that never passes through scripts/check — gets one per test file process instead,
  * exported the same way so the helpers and the commands tests spawn inherit it. Importing
- * this module sweeps parents no longer in use, by the rule scripts/check states at its top:
- * the process named in the parent and every process of its group have ended. For a bare
- * run the group is the test runner's, so the parent's `pgid` file, not the pid in its name,
- * says which it is. The file-end pass removes this process's parent after its folders, so a
+ * this module sweeps parents no longer in use, by the rule scripts/check states at its top.
+ * For a bare run the group is the test runner's, so the parent's `pgid` file, not the pid in
+ * its name, says which it is. The file-end pass removes this process's parent after its folders, so a
  * day of Runs leaves nothing either way. A parent whose pid a later, unrelated process has
  * reused reads as still running and is left for a later sweep, never removed under a live
  * check. A direct factory-* folder carries no pid to judge that way — the folders checks

@@ -1281,11 +1281,7 @@ find_tailscale_bin() {
 # Setting the same path again changes nothing, so a second install is safe.
 serve_on_tailnet() {
 	find_tailscale_bin || {
-		if [ -n "${FACTORY_TAILSCALE-}" ]; then
-			echo "skipped publishing $3: no tailscale program at $FACTORY_TAILSCALE" >&2
-		else
-			echo "skipped publishing $3: no tailscale command on PATH or in /Applications/Tailscale.app" >&2
-		fi
+		echo "skipped publishing $3: no tailscale command found; the last place looked was $tailscale_bin" >&2
 		return 0
 	}
 	"$tailscale_bin" serve --bg --set-path "$1" "http://127.0.0.1:$2" >/dev/null ||

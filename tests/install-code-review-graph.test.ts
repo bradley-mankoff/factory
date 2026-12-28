@@ -5,8 +5,8 @@
  * temporary Mac with stand-ins at the system's edges, and the test reads back the tool
  * it leaves and the uv calls it made. Nothing here looks inside install.sh. The real
  * code-review-graph is taken off the Mac's PATH, so a Mac with none is really one without
- * it, as a Run's shell with launchd's bare PATH is; the absolute tool folders the helper checks are this Mac's own,
- * which hold no tool.
+ * it, as a Run's shell with launchd's bare PATH is; the absolute tool folders the helper
+ * checks are this Mac's own, which hold no tool.
  */
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
