@@ -147,6 +147,7 @@ void test("the demo server answers a request for a slideshow with its HTML, as i
 	const answer = await server.ask({ path: "/run.html" });
 	assert.equal(answer.status, 200);
 	assert.equal(answer.headers["content-type"], "text/html");
+	assert.equal(answer.headers["content-security-policy"], "sandbox allow-scripts", "a slideshow is held apart even opened alone, on this server's own origin");
 	assert.equal(answer.body.toString(), "<html>the slideshow</html>");
 });
 

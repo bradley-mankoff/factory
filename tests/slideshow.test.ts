@@ -11,64 +11,18 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { deflateSync } from "node:zlib";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 import type { TestContext } from "node:test";
+import { launch, png } from "./fixtures/chrome.ts";
+import type { Box, BrowserContext, Colour, Page, TouchPoint, Viewport } from "./fixtures/chrome.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
 const tool = join(root, "demo", "slideshow");
-
-/** CRC-32, as a PNG chunk asks for it. */
-const crcTable = Array.from({ length: 256 }, (_, n) => {
-	let c = n;
-
-	for (let k = 0; k < 8; k++) {c = c & 1 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1;}
-
-	return c >>> 0;
-});
-
-const crc32 = (data: Buffer): number => {
-	let c = 0xff_ff_ff_ff;
-
-	for (const byte of data) {c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);}
-
-	return (c ^ 0xff_ff_ff_ff) >>> 0;
-};
-
-/** One PNG chunk, its length, name and CRC included. */
-const pngChunk = (type: string, body: Buffer): Buffer => {
-	const head = Buffer.alloc(8);
-
-	head.writeUInt32BE(body.length, 0);
-	head.write(type, 4, "ascii");
-	const crc = Buffer.alloc(4);
-
-	crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type, "ascii"), body])), 0);
-
-	return Buffer.concat([head, body, crc]);
-};
-
-type Colour = [number, number, number];
-
-/** One PNG file's bytes, `width` by `height`, each column in the colour `colourAt` gives it. */
-const png = (width: number, height: number, colourAt: (x: number) => Colour): Buffer => {
-	const ihdr = Buffer.alloc(13);
-
-	ihdr.writeUInt32BE(width, 0);
-	ihdr.writeUInt32BE(height, 4);
-	ihdr[8] = 8; // bit depth
-	ihdr[9] = 2; // colour type: truecolour
-	const row = Buffer.from([0, ...Array.from({ length: width }, (_, x) => colourAt(x)).flat()]);
-	const idat = deflateSync(Buffer.concat(Array.from({ length: height }, () => row)));
-
-	return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", ihdr), pngChunk("IDAT", idat), pngChunk("IEND", Buffer.alloc(0))]);
-};
 
 /** The wide picture's columns: its left and right tenths in colours of their own, edges a crop would lose. */
 const terminalColumn = (x: number): Colour => {
@@ -191,104 +145,12 @@ const drawnBounds = (image: Drawn): DrawnBounds => {
 	return { minX, minY, maxX, maxY };
 };
 
-/** The playwright-core install puts beside the demo tools, where this Mac has it beside them. */
-const playwrightPath = (): string | null => {
-	const candidate = join(homedir(), ".local", "share", "factory", "demo", "node_modules", "playwright-core", "index.mjs");
-
-	return existsSync(candidate) ? candidate : null;
-};
-
-type Viewport = { width: number; height: number };
-
-type Box = { x: number; y: number; width: number; height: number };
-
-type TouchPoint = { x: number; y: number; id: number };
-
-type TouchDispatch = { type: string; touchPoints: Array<TouchPoint> };
-
-type CdpSession = { send: (method: string, event: TouchDispatch) => Promise<void> };
-
-type Locator = {
-	locator: (selector: string) => Locator;
-	click: () => Promise<void>;
-	count: () => Promise<number>;
-	textContent: () => Promise<string | null>;
-	isVisible: () => Promise<boolean>;
-	boundingBox: () => Promise<Box | null>;
-	nth: (index: number) => Locator;
-	evaluate: <T>(fn: (element: HTMLImageElement) => T) => Promise<T>;
-};
-
-type Page = {
-	goto: (url: string) => Promise<void>;
-	screenshot: (options: { clip: Box }) => Promise<Buffer>;
-	evaluate: <T>(fn: (argument: string) => Promise<T>, argument: string) => Promise<T>;
-	locator: (selector: string) => Locator;
-	keyboard: { press: (key: string) => Promise<void> };
-	touchscreen: { tap: (x: number, y: number) => Promise<void> };
-	mouse: { click: (x: number, y: number) => Promise<void> };
-	on: (event: string, handler: (request: { url: () => string }) => void) => void;
-};
-
-type BrowserContext = {
-	newPage: () => Promise<Page>;
-	setOffline: (offline: boolean) => Promise<void>;
-	newCDPSession: (page: Page) => Promise<CdpSession>;
-};
-
-type Browser = {
-	close: () => Promise<void>;
-	newContext: (options: { viewport: Viewport; hasTouch?: boolean }) => Promise<BrowserContext>;
-};
-
-type Playwright = { chromium: { launch: (options: { channel: string; headless: boolean }) => Promise<Browser> } };
-
-/** Whether an imported module carries the chromium launch this test drives. */
-const isPlaywright = (value: unknown): value is Playwright =>
-	typeof value === "object" &&
-	value !== null &&
-	"chromium" in value &&
-	typeof value.chromium === "object" &&
-	value.chromium !== null &&
-	"launch" in value.chromium &&
-	typeof value.chromium.launch === "function";
-
-/**
- * Headless Chrome for one test, or null with the reason where this Mac has no
- * playwright-core or no Chrome to drive: the shared design's terms for skipping.
- */
-const launch = async (t: TestContext): Promise<Browser | null> => {
-	const at = playwrightPath();
-
-	if (at === null) {
-		t.skip("playwright-core is not installed in ~/.local/share/factory/demo");
-
-		return null;
-	}
-
-	const imported: unknown = await import(pathToFileURL(at).href);
-
-	if (!isPlaywright(imported)) {
-		t.skip("the playwright-core beside the demo tools carries no chromium launch");
-
-		return null;
-	}
-
-	try {
-		return await imported.chromium.launch({ channel: "chrome", headless: true });
-	} catch (error) {
-		t.skip(`the installed Chrome cannot be driven headless here: ${error instanceof Error ? error.message : String(error)}`);
-
-		return null;
-	}
-};
-
 const phone: Viewport = { width: 375, height: 812 };
 
 const laptop: Viewport = { width: 1280, height: 800 };
 
 /** The slideshow open in headless Chrome with the network off, closed when the test ends, or null where `launch` skipped it. */
-const openSlideshow = async (t: TestContext, viewport: Viewport): Promise<{ page: Page; context: BrowserContext; requested: Array<string> } | null> => {
+const openSlideshow = async (t: TestContext, viewport: Viewport, file: string = slideshow): Promise<{ page: Page; context: BrowserContext; requested: Array<string> } | null> => {
 	const browser = await launch(t);
 
 	if (browser === null) {return null;}
@@ -300,7 +162,7 @@ const openSlideshow = async (t: TestContext, viewport: Viewport): Promise<{ page
 
 	page.on("request", (request) => requested.push(request.url()));
 	await context.setOffline(true);
-	await page.goto(pathToFileURL(slideshow).href);
+	await page.goto(pathToFileURL(file).href);
 
 	return { page, context, requested };
 };
@@ -402,6 +264,41 @@ void test("before and after carry their words in the same framing, and no captio
 		beforeDrawn,
 		"the drawn before and after stand in the same framing though their captions differ in length, so one tap flips between them",
 	);
+});
+
+void test("at phone size a phone picture is drawn at least four fifths of its real size, a before and its after stand together whatever their captions, and a long caption scrolls in its strip", async (t) => {
+	writeFileSync(join(dir, "phone-before.png"), png(375, 812, () => [220, 30, 30]));
+	writeFileSync(join(dir, "phone-after.png"), png(375, 812, () => [30, 30, 220]));
+	const longCaption = "The same pane after its answer, with every word of the new footer named in full here so the caption runs far past the strip left for it and has to scroll inside that strip rather than push the picture anywhere. ".repeat(4);
+	writeFileSync(join(dir, "phone-spec.json"), JSON.stringify({
+		...lines,
+		slides: [
+			{ image: "phone-before.png", caption: "Before.", mark: "before" },
+			{ image: "phone-after.png", caption: longCaption, mark: "after" },
+		],
+	}));
+	const phoneShow = join(dir, "phone.html");
+	assert.equal(spawnSync(tool, [join(dir, "phone-spec.json"), phoneShow], { encoding: "utf8" }).status, 0);
+	const open = await openSlideshow(t, phone, phoneShow);
+
+	if (open === null) {return;}
+
+	const { page } = open;
+	await page.keyboard.press("ArrowRight");
+	const beforeFrame = await page.locator(".slide.current .picture").boundingBox();
+	assert.ok(beforeFrame, "the before slide's picture frame has a box");
+	const beforeDrawn = drawnBounds(await drawnIn(page, beforeFrame));
+	const drawnWidth = beforeDrawn.maxX - beforeDrawn.minX + 1;
+	const drawnHeight = beforeDrawn.maxY - beforeDrawn.minY + 1;
+	assert.ok(drawnWidth >= 0.8 * 375 && drawnHeight >= 0.8 * 812, `a 375 by 812 picture is drawn ${drawnWidth} by ${drawnHeight}, at least four fifths of its real size`);
+	const controls = await page.locator(".controls").evaluate((element) => ({ scrollWidth: element.scrollWidth, clientWidth: element.clientWidth }));
+	assert.ok(controls.scrollWidth <= controls.clientWidth, `the control row fits the frame at phone size (${controls.scrollWidth} in ${controls.clientWidth}), Forward included`);
+	await page.keyboard.press("ArrowRight");
+	const afterFrame = await page.locator(".slide.current .picture").boundingBox();
+	assert.deepEqual(afterFrame, beforeFrame, "the after picture stands where the before stood, whatever their captions say");
+	assert.deepEqual(drawnBounds(await drawnIn(page, afterFrame)), beforeDrawn, "and is drawn at the same size");
+	const caption = await page.locator(".slide.current .caption").evaluate((element) => ({ scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, overflowY: getComputedStyle(element).overflowY }));
+	assert.deepEqual([caption.overflowY, caption.scrollHeight > caption.clientHeight], ["auto", true], "the long caption scrolls in its own strip");
 });
 
 void test("a wide terminal picture is seen whole at phone size and can be enlarged", async (t) => {
