@@ -1,4 +1,4 @@
-# ADR 005: A demo is a slideshow, and only taste asks for one
+# ADR 008: A demo is a slideshow, and only taste asks for one
 
 Status: decided by the Human on 2026-12-26.
 

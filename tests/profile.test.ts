@@ -277,7 +277,7 @@ void test("a second install leaves the person's Profile, his Chains and the runn
 	try {
 		// A Profile the person has edited is the Mac's own, and its Chains name accounts that exist on that Mac.
 		const profile = readFileSync(mac.profile, "utf8").replace("PM_MODEL=chain/pm", "PM_MODEL=test/mine");
-		const chains = `${JSON.stringify({ work: [{ model: "test/local-model", thinking: "max" }] }, null, 2)}\n`;
+		const chains = `${JSON.stringify({ work: [{ model: "test/local-model", thinking: "max" }], landing: [{ model: "test/landing-model", thinking: "low" }] }, null, 2)}\n`;
 		writeFileSync(mac.profile, profile);
 		writeFileSync(join(mac.home, "my-chains", "chains.json"), chains);
 

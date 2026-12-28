@@ -25,10 +25,13 @@
 # `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
-# writes nothing outside the Factory's folders but two jobs and a file: factory.gm
+# writes nothing outside the Factory's folders but four jobs and a file: factory.gm
 # (fac-as77.31.4), which starts the GM's pane at login on every Mac with no setting naming
 # it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
-# deletes scratch left in /tmp for two days at login and every six hours; and the GM grants file
+# deletes scratch left in /tmp for two days at login and every six hours; factory.run-look
+# (fac-as77.172.1), which starts the Runs that wait; factory.daily-promotion (fac-as77.92.6),
+# which runs bin/daily-promotion at 09:00, because every Mac's projects have a develop branch
+# to move onto main; and the GM grants file
 # (`~/.local/state/factory/gm/grants`), which every install touches with no setting
 # naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). A part
 # taken out of PARTS loses its launchd jobs at the next install. `usage-app` and `memory-app`
@@ -134,6 +137,10 @@ models_refresh_interval=3600
 # How often the launchd job factory.watchdog runs bin/watchdog, in seconds.
 watchdog_interval=120
 
+# How often the login job factory.run-look looks whether a Run that waits may start, in seconds. The
+# same twenty seconds stand between two starts (SPACING_SECONDS in bin/run-slots).
+run_look_interval=20
+
 # How often the login job factory.tmp-sweep runs bin/tmp-sweep after it runs at load, in
 # seconds (fac-as77.76.1): six hours, so a folder an agent left stands at most two days
 # plus six hours, and a Mac that sleeps through a tick loses nothing the next one does not
@@ -207,8 +214,8 @@ ensure_homebrew_env() {
 }
 
 # Whether the Profile's PARTS names one part. Install writes outside the Factory's folders
-# only for a part PARTS names, except the GM's login job, the /tmp sweep's login job and the
-# GM's grants file, which every install writes with no setting naming them (fac-amz.5,
+# only for a part PARTS names, except the login jobs of the GM, of the /tmp sweep and of the look
+# that starts waiting Runs, and the GM's grants file, which every install writes with no setting naming them (fac-amz.5,
 # fac-0r6.2, fac-as77.31.4, fac-as77.31.7, fac-as77.76.1). A part PARTS does not name is
 # switched off: drop_unasked_jobs takes its login jobs away, and switch_app_jobs turns an
 # app's job off. PARTS ships empty and setup records the person's ticks there.
@@ -552,7 +559,7 @@ install_antigravity_bridge() {
 	write_antigravity_bridge_settings "$folder"
 }
 
-# code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
+# code-review-graph for the reviews' code map (fac-1vm6.2): the tool bin/code-map
 # reads in a Run's worktree. install ensures a build with the embeddings extra is where that
 # helper looks: a tool the helper already finds, on PATH or in a Mac's tool folders, is left
 # alone, so both Macs keep the build fac-1vm6.1 put in ~/.local/bin and no network is spent;
@@ -901,18 +908,20 @@ install_factory() {
 	fi
 	# The Chains file the Profile names. Install ships no models: a Mac with no file there
 	# gets a blank one, with no roles, and scripts/setup models asks the person for each
-	# role's models (fac-as77.29.2). An existing file is the Mac's own and is never changed
-	# here; adding --claude to a Mac whose file names roles says how to put Claude in its
-	# model lists, while a blank file gets no such sentence. The Human edits this copy per
-	# Mac, and the pi-chains package reads <agent dir>/chains.json, which install links to
-	# it in both pi folders (fac-qpv.1.1, fac-qpv.8.1).
+	# role's models (fac-as77.29.2). An existing file is the Mac's own, and install only
+	# adds the roles that are new to it, as bin/archon-roles --seed-chains says. Adding --claude
+	# to a Mac whose file names roles says how to put Claude in its model lists, while a
+	# blank file gets no such sentence. The Human edits this copy per Mac, and the pi-chains
+	# package reads <agent dir>/chains.json, which install links to it in both pi folders
+	# (fac-qpv.1.1, fac-qpv.8.1).
 	if [ -f "$CHAINS" ]; then
 		if [ -n "$claude_new" ] && chains_has_roles "$CHAINS"; then
-			echo "Your model lists already exist, so install left them unchanged; run $src/scripts/setup models --yes --edit to put Claude in them."
+			echo "Your model lists already exist, so install added no Claude models to them; run $src/scripts/setup models --yes --edit to put Claude in them."
 		fi
 	else
 		mkdir -p "$(dirname "$CHAINS")"; printf '{}\n' > "$CHAINS"
 	fi
+	"$src/bin/archon-roles" --seed-chains "$CHAINS"
 	touch "$config/projects"
 	# The GM's grants list (fac-as77.31.7): the kinds of decision the person has granted
 	# the GM, one a line in its state folder beside its councils. A new install's list
@@ -939,9 +948,10 @@ export LIBRARY="\${LIBRARY:-$LIBRARY}"
 export DEFAULT_AI_ASSISTANT="\${DEFAULT_AI_ASSISTANT:-pi}"
 export ARCHON_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 PI_SKIP_VERSION_CHECK=1
 # Starting or resuming a Run goes through the Factory's queue, which holds the rules for it
-# (bin/run-slots, factory_core/starting.py). Everything else is Archon's own.
+# (bin/run-slots, factory_core/starting.py), and so does the look the login job factory.run-look
+# makes at it, which starts Runs in this same environment. Everything else is Archon's own.
 case "\${1:-} \${2:-}" in
-"workflow run" | "workflow resume")
+"workflow run" | "workflow resume" | "factory look")
 	if [ -x "$factory/bin/run-slots" ]; then exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"; fi
 	;;
 esac
@@ -1224,6 +1234,12 @@ WRAPPER
 	# setting naming it: a full disk breaks every Mac alike, so like the GM's job it is no
 	# part to tick (fac-as77.76.1).
 	tmp_sweep_job
+	# Every Mac's projects have a develop branch, so like the GM's and the sweep's jobs the
+	# daily promotion job is no add-on's to tick (fac-as77.92.6).
+	daily_promotion_job
+	# The look that starts the Runs that wait, on every Mac with no setting naming it: a start
+	# that had to wait would never begin without it (fac-as77.172.1).
+	run_look_job
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written after every other step, so a failed install never claims its
 	# version (fac-y6zb.1).
@@ -1354,8 +1370,8 @@ stop_job() {
 # Takes away the login jobs no setting asks for any more (fac-as77.30.6): those this home
 # loaded are stopped, and their files go. A job another home loaded runs on, because an
 # install into a second home once stopped this Mac's real ones (fac-as77.176). A loaded
-# factory.herdr runs on too, for the reason login_job gives. factory.gm and
-# factory.tmp-sweep belong to no part, so they are never named here.
+# factory.herdr runs on too, for the reason login_job gives. factory.gm, factory.tmp-sweep,
+# factory.run-look and factory.daily-promotion belong to no part, so they are never named here.
 drop_unasked_jobs() {
 	may_change_login_jobs || return 0
 	unasked=
@@ -1606,6 +1622,59 @@ tmp_sweep_job() {
 PLIST
 )
 	login_job factory.tmp-sweep "$new"
+}
+
+# The 09:00 job that runs bin/daily-promotion, which says what it does (fac-as77.92.6). It
+# carries no RunAtLoad key, which would run it at every login: launchd runs a calendar job
+# a sleeping Mac missed when it wakes.
+daily_promotion_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.daily-promotion</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/daily-promotion</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key><integer>9</integer>
+		<key>Minute</key><integer>0</integer>
+	</dict>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.daily-promotion "$new"
+}
+
+# The look at the Runs that wait (bin/run-slots), at load and every run_look_interval seconds, through
+# the archon wrapper, which gives the Runs it starts Archon's home. Its PATH has the folders the
+# look finds bd in; a Run gets the PATH of the pane that asked for it. ProcessType Interactive keeps
+# launchd from slowing the job and every Run started in it: the look sets their priority itself.
+# AbandonProcessGroup keeps launchd from ending what the look left running when it ends.
+run_look_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.run-look</string>
+	<key>ProgramArguments</key>
+	<array><string>$archon_wrapper</string><string>factory</string><string>look</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>ProcessType</key><string>Interactive</string>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>$run_look_interval</integer>
+	<key>AbandonProcessGroup</key><true/>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.run-look "$new"
 }
 
 # Archon's web page, the page `archon serve` gives, as its own launchd job started at
