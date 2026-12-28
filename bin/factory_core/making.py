@@ -17,6 +17,7 @@ and a project whose `.archon/.env` names another landing branch as
 project or name it, as `factory publish` is run. Once develop stands, `bin/landing-branch`
 names it, so `em` cuts Epics from it and `factory land` lands on it.
 """
+import json
 import os
 import re
 import shutil
@@ -129,6 +130,51 @@ def github_connected():
     """Whether gh has a sign-in, the one GitHub connection the Factory uses for repos and pushing."""
     _, error = run_command(["gh", "auth", "status"], os.path.expanduser("~"))
     return error is None
+
+
+def github_repo(folder, name):
+    """(url, is_private) of this account's GitHub repo named `name`, or None when gh names none.
+
+    gh follows GitHub's redirects, so an old name answers with the repo it was renamed or
+    transferred to. That is another repo, so it counts only when GitHub answers with the
+    owner and name asked for. A read that failed is None too: the caller then makes the
+    repo, and one that is there but cannot be read fails at that, in gh's own words."""
+    login, error = run_command(["gh", "api", "user", "--jq", ".login"], folder)
+    if error is not None:
+        return None
+    wanted = f"{login.strip()}/{name}"
+    out, error = run_command(["gh", "repo", "view", wanted, "--json", "url,isPrivate,nameWithOwner"], folder)
+    if error is not None:
+        return None
+    repo = json.loads(out)
+    if repo["nameWithOwner"].lower() != wanted.lower():
+        return None
+    return repo["url"], repo["isPrivate"]
+
+
+def remote_heads(folder, address):
+    """Each branch the repo at `address` holds with its tip, or None when it cannot be read."""
+    status, listed = git_at(folder, "ls-remote", "--heads", address)
+    if status != 0:
+        return None
+    return {ref.removeprefix("refs/heads/"): tip for tip, ref in (line.split() for line in listed.splitlines())}
+
+
+def refuse_another_repo(folder, name, url, is_private):
+    """Stops a publish into a GitHub repo of the project's name that may be public or hold other work.
+
+    The repo an earlier publish made before it stopped passes: it is private, and it is
+    empty or its branches stand at this project's own commits."""
+    held = f"factory: {name} already exists on GitHub at {url}"
+    if not is_private:
+        sys.exit(f"{held} and is public, so nothing was published")
+    heads = remote_heads(folder, url)
+    if heads is None:
+        sys.exit(f"{held}, but its branches could not be read, so nothing was published")
+    for branch, tip in heads.items():
+        present, _ = git_at(folder, "rev-parse", "--verify", "-q", f"{tip}^{{commit}}")
+        if present != 0:
+            sys.exit(f"{held} holding {branch} at a commit this project does not have, so nothing was published")
 
 
 def open_manager(folder, name):
@@ -261,10 +307,15 @@ def publish(argv):
     holds the newer tip, because a promotion landed while this checkout stood on develop
     left origin's main ahead of the local one; where the two have diverged, the command
     refuses and deletes nothing, leaving the person to settle them (fac-as77.92.4). The
-    old remote folder is kept, never deleted, and the command says where it stands and
-    names every branch there whose tip GitHub does not hold, because only main and
-    develop are pushed and another branch, an Epic branch standing only there, would
-    otherwise be lost with no word.
+    branches go to GitHub first, the landing is written next, and origin moves last, so a
+    publish that stops at a push leaves the project working against its old remote, and
+    running the command again finishes it. A repo GitHub already holds under the project's
+    name is used only when it is private and every branch it holds stands at a commit this
+    project has; any other is refused before anything is pushed or changed. The old remote
+    folder is kept, never deleted, and the command says where it stands and names every
+    branch there whose tip GitHub does not hold, because only main and develop are pushed
+    and another branch, an Epic branch standing only there, would otherwise be lost with
+    no word.
     """
     if len(argv) > 1:
         sys.exit(f"factory: publish names one project at most\n{PUBLISH_USAGE}")
@@ -335,25 +386,41 @@ def publish(argv):
             f"factory: {name} has no main branch{f' and is on {on}' if on else ''}, so nothing was published. "
             f"Rename its branch (git branch -m {on or '<its branch>'} main), or name it as FACTORY_LANDING_BRANCH in {folder}/.archon/.env, then run this again."
         )
+    found = github_repo(folder, name)
+    if found is not None:
+        refuse_another_repo(folder, name, *found)
+    else:
+        run_or_stop(folder, "make the private GitHub repo", ["gh", "repo", "create", name, "--private"])
+        found = github_repo(folder, name)
+        if found is None:
+            sys.exit(f"factory: could not read the GitHub repo's address for {name}, so nothing was published")
+    # The address is the one GitHub gave, never one this command guessed.
+    url, _ = found
     os.environ.update(GIT_AUTHOR_NAME=author, GIT_COMMITTER_NAME=author, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_EMAIL=email)
     run_or_stop(folder, "set the commit identity", ["git", "config", "user.name", author])
     run_or_stop(folder, "set the commit identity", ["git", "config", "user.email", email])
-    run_or_stop(folder, "make the private GitHub repo", ["gh", "repo", "create", name, "--private"])
-    # The repo's address comes from GitHub itself, so the remote moves to what GitHub made
-    # rather than to an address this command guessed.
-    url = run_or_stop(folder, "read the GitHub repo's address", ["gh", "repo", "view", name, "--json", "url", "--jq", ".url"]).strip()
+    # Each branch is pushed at the tip read above, local or origin's, so GitHub receives
+    # the newest history either side holds. develop, and a landing branch the project names
+    # itself, move with main: a project published without its landing branch would land on a
+    # branch GitHub does not hold (fac-as77.92.4). They go to GitHub's
+    # address and not through origin, which moves only once all have arrived.
+    for branch, _, refspec in tips:
+        run_or_stop(folder, f"push {branch} to GitHub", ["git", "push", "-q", url, refspec])
+    set_landing(folder, "pull-request")
     if error is None:
         run_or_stop(folder, "point the project at GitHub", ["git", "remote", "set-url", "origin", url])
     else:
         # A project with no remote at all gains one, so a hand-made repo still publishes.
         run_or_stop(folder, "point the project at GitHub", ["git", "remote", "add", "origin", url])
-    # Each branch is pushed at the tip read above, local or origin's, so GitHub receives
-    # the newest history either side holds. develop, and a landing branch the project names
-    # itself, move with main: a project published without its landing branch would land on a
-    # branch GitHub does not hold (fac-as77.92.4).
-    for branch, _, refspec in tips:
-        run_or_stop(folder, f"push {branch} to GitHub", ["git", "push", "-q", "-u", "origin", refspec])
-    set_landing(folder, "pull-request")
+    # Each local branch follows its branch on origin. This is written into git's config
+    # rather than with `git branch -u`, which needs the tracking refs of the fetch below:
+    # were that fetch to fail, the project would follow nothing and a second run is refused.
+    for branch, _, _ in tips:
+        local_status, _ = git_at(folder, "rev-parse", "--verify", "-q", f"refs/heads/{branch}")
+        if local_status == 0:
+            git_at(folder, "config", f"branch.{branch}.remote", "origin")
+            git_at(folder, "config", f"branch.{branch}.merge", f"refs/heads/{branch}")
+    run_command(["git", "fetch", "-q", "--prune", "origin"], folder)
     message = f"factory: {name} is now private on GitHub at {url} with pull-request landing."
     old_bare = os.path.join(remotes_folder(), f"{name}.git")
     if error is None and (address or "").strip() == old_bare:
@@ -362,17 +429,12 @@ def publish(argv):
         # branch) would be destroyed by deleting it. It stays where it always stood,
         # and the branches GitHub lacks are named, so nothing is lost unmentioned.
         message += f" The old remote folder was kept at {old_bare}"
-        status, listed = git_at(folder, "ls-remote", "origin")
-        if status == 0:
-            github_tips = []
-            for line in listed.splitlines():
-                parts = line.split()
-                if len(parts) == 2 and parts[1].startswith("refs/heads/"):
-                    github_tips.append(parts[0])
+        github_heads = remote_heads(folder, url)
+        if github_heads is not None:
             lacks = [
                 branch
                 for branch, tip in old_tips.items()
-                if not any(is_ancestor(folder, tip, held) for held in github_tips)
+                if not any(is_ancestor(folder, tip, held) for held in github_heads.values())
             ]
             if lacks:
                 message += f"; GitHub lacks its branch(es) {', '.join(lacks)}"
