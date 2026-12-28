@@ -11,8 +11,8 @@ The names in its text do. It picks:
 - a test file that names the folder a changed file stands directly in, where that folder is at least two
   deep, such as bin/factory_core/page: it may read whatever stands there;
 - a test file that uses a changed fixture, itself or through another fixture;
-- always, the tests in ALWAYS below, which read the whole repo, or a whole folder and are cheap. Add a
-  new test of that kind there.
+- always, the tests in ALWAYS below, which are cheap and read the whole repo, a whole folder, or files
+  whose names pick no test. Add a new test of that kind there.
 
 **How a file is named.** By its own name where that says enough: tests/x.test.ts that holds "full-check"
 names bin/full-check. A name that is one plain word, such as bin/land or factory_core/record.py, counts
@@ -21,7 +21,7 @@ apart. "bin/land", join(root, "bin", "land"), join(bin, "land") and `${bin}/land
 file at the root counts behind a variable whose name ends in "root". A Python module is also named by
 its dotted name, factory_core.page.server, and by "from factory_core.page import server", alone or among
 several names, on one line or in brackets over more. A Markdown file at the root picks nothing by itself:
-the tests in ALWAYS search it for what no file here may hold.
+the tests in ALWAYS read it.
 
 **Changed** means different from the commit in FACTORY_BASE_COMMIT, with uncommitted, untracked and
 deleted files included. Without that variable it is the commit where this branch left the branch it was
@@ -48,6 +48,7 @@ ALWAYS = (
     "tests/instructions.test.ts",
     "tests/prompt-arguments.test.ts",
     "tests/skills.test.ts",
+    "tests/version-set.test.ts",
 )
 FIXTURES = "tests/fixtures/"
 # What stands between two words of a path: a slash, or the comma of a call that joins them.

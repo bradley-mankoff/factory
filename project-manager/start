@@ -60,6 +60,8 @@ if [ ! -f .archon/.env ] && [ ! -L .archon/.env ] && [ -n "$main_checkout" ] && 
 	mkdir -p .archon
 	ln -s "$main_checkout/.archon/.env" .archon/.env
 fi
+# Few projects name a Bead check, and one the shell carries from another project must not judge this one's.
+unset FACTORY_BEAD_CHECK
 [ ! -f .archon/.env ] || { set -a; . .archon/.env; set +a; }
 
 # This Mac's Profile, read after the project's file, so that where both name a key the Mac's

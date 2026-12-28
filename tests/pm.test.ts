@@ -109,6 +109,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	printf 'env.FACTORY_DEMOS=%s\\n' "\${FACTORY_DEMOS-<unset>}"
 	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
 	printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
+	printf 'env.FACTORY_BEAD_CHECK=%s\\n' "\${FACTORY_BEAD_CHECK-<unset>}"
 	printf 'env.FACTORY_SPEC_REVIEW=%s\\n' "\${FACTORY_SPEC_REVIEW-<unset>}"
 	printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
 	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
@@ -1377,6 +1378,19 @@ void test("pm keeps the project's settings but runs the Manager in the Factory's
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.env.PI_CODING_AGENT_DIR, path.join(repoRoot, "pm-agent"));
 	assert.equal(launch.env.FACTORY_DEMOS, "/factory/demos");
+});
+
+void test("a Manager carries its own project's Bead check, and never one the shell brought from another project", () => {
+	for (const [named, expected] of [["FACTORY_BEAD_CHECK=its-own", "its-own"], ["FACTORY_CHECK=true", "<unset>"]]) {
+		const h = makeHarness();
+		fs.mkdirSync(path.join(h.repo, ".archon"));
+		fs.writeFileSync(path.join(h.repo, ".archon", ".env"), `${named}\n`);
+
+		const result = h.run(path.join(repoRoot, "project-manager", "pm"), { env: { FACTORY_BEAD_CHECK: "another-project" } });
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(h.readLaunch(result.capture).env.FACTORY_BEAD_CHECK, expected);
+	}
 });
 
 void test("start sets no session folder override, so Manager sessions stay in the Managers' sessions folder under pi 1.10.0", () => {

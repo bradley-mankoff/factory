@@ -94,6 +94,8 @@ function makeHarness(options: { gmModel?: string | null; omitFolderLines?: boole
   printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
   printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
   printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
+  printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
+  printf 'env.FACTORY_BEAD_CHECK=%s\\n' "\${FACTORY_BEAD_CHECK-<unset>}"
   printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
   printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
   for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
@@ -148,6 +150,8 @@ exit 0
       PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
       FACTORY_DEMOS: "/inherited/demos",
       FACTORY_NOTICES_FILE: "/inherited/notices.md",
+      FACTORY_CHECK: "inherited-check",
+      FACTORY_BEAD_CHECK: "inherited-bead-check",
       GM_MODEL: "/inherited/gm-model",
       ...extraEnv,
     };
@@ -357,6 +361,8 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
     "the GM carries the scratch Archon home, never the calling shell's live one",
   );
   assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "no inherited Epic Manager identity reaches the GM");
+  assert.equal(launch.env.FACTORY_CHECK, "<unset>", "no project's full check reaches the GM");
+  assert.equal(launch.env.FACTORY_BEAD_CHECK, "<unset>", "no project's Bead check reaches the GM");
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");
   assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));
   assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");

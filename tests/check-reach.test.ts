@@ -32,6 +32,7 @@ const testTexts = {
 	instructions: "",
 	"prompt-arguments": "",
 	skills: "",
+	"version-set": "",
 	alone: "names no file here, though it holds the words land and start",
 	"names-full-check": `spawn("full-check")`,
 	"names-land": `"bin/land"`,
@@ -51,7 +52,7 @@ const testTexts = {
 	"names-page-folder": "bin/factory_core/page/",
 };
 
-const always = ["core-names", "flows-marker", "instructions", "prompt-arguments", "skills"];
+const always = ["core-names", "flows-marker", "instructions", "prompt-arguments", "skills", "version-set"];
 
 const everyTest = Object.keys(testTexts).sort();
 

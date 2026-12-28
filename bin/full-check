@@ -107,9 +107,8 @@ null device on the closed stream and gives Python a stream for it, so every late
 write works, the check is drained to its end rather than left writing to a pipe
 nobody reads while holding its slot, and its exit status still passes through.
 
-Scoped checks never come here: a build Run's checks node runs its `check_command`
-directly and saves its whole output beside this helper's file itself, so only a
-project's full check takes a slot.
+Only a project's full check comes here and takes a slot. A Bead check, and a command
+given to one Run, run in bin/run-check.
 """
 import collections
 import datetime
@@ -126,7 +125,7 @@ import threading
 import time
 from pathlib import Path
 
-from factory_core import settings
+from factory_core import dependencies, settings
 
 DEFAULT_SLOTS = 2
 POLL_SECONDS = 0.25
@@ -287,32 +286,6 @@ def popen_under_utility_clamp(command, **options):
         if clamped == command:
             raise
         return subprocess.Popen(command, **options)
-
-
-def install_dependencies():
-    """Gives a fresh worktree of a Node project its locked dependencies.
-
-    Such a worktree has the lockfile and no node_modules, and its check would fail on a missing
-    linter instead of judging the work (fac-as77.115). They come from the project's one shared
-    install (bin/shared-deps), or from npm ci where sharing does not fit. A project with no root
-    lockfile, or with its dependencies standing, is left alone. Where installing fails the check
-    still runs, and what it cannot find says why.
-    """
-    if not os.path.isfile("package-lock.json") or os.path.lexists("node_modules"):
-        return
-    began, said = time.monotonic(), ""
-    for command in ([str(Path(__file__).resolve().parent / "shared-deps"), "."], ["npm", "ci"]):
-        try:
-            done = subprocess.run(command_under_utility_clamp(command), capture_output=True, text=True, errors="replace")
-        except OSError as error:
-            said = str(error)
-            continue
-        said = (done.stdout + done.stderr).strip()
-        if os.path.lexists("node_modules"):
-            say(f"full-check: installed the project's locked dependencies in {time.monotonic() - began:.0f} seconds")
-            return
-    if said:
-        say(f"full-check: the project's locked dependencies could not be installed: {said.splitlines()[-1]}")
 
 
 def head_tree_if_clean():
@@ -618,7 +591,9 @@ def main(argv):
     except OSError:
         pass
 
-    install_dependencies()
+    installed = dependencies.install(command_under_utility_clamp([]))
+    if installed:
+        say(f"full-check: {installed}")
 
     # The tree this check will pass or fail is the tree standing when it starts, taken
     # before it runs so nothing the check itself does can change what its pass records.
@@ -629,7 +604,7 @@ def main(argv):
     # file as it arrives and into the last forty lines kept for the caller, so the
     # order the check printed in stands in the file and no line of it is the helper's
     # to reorder. A check run for a step is not shown its output as it runs: every
-    # such caller is a Workflow node or bin/land capturing it whole to show its
+    # such caller is a Workflow node or bin/run-check capturing it whole to show its
     # end, so the full output reaches it at the check's end either way; a check
     # started by hand is shown whole as it arrives instead (see the header). The
     # pump stops shortly after the check ends even if something the check started still holds the pipe open, rather than
@@ -722,7 +697,7 @@ def main(argv):
 
     # The last forty lines, then the timings summary on stderr, then the line naming
     # the saved file on stdout last of all, so a caller merging the two streams and
-    # cutting the result to its last forty lines — bin/land on failure — still ends
+    # cutting the result to its last forty lines still ends
     # with the name of the file holding the whole output (fac-as77.67.1).
     if not by_hand:
         for line in last_lines:
