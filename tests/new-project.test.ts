@@ -847,6 +847,28 @@ exec ${realGit} "$@"`,
 	});
 });
 
+void test("publishing stops before making or changing anything when GitHub does not say whether it holds the repo", () => {
+	onMac(localProject(), (mac) => {
+		const folder = folderOf(mac, name);
+		connectGitHub(mac);
+		const herdr = herdrStub(mac);
+		const standinGh = execFileSync("which", ["gh"], { encoding: "utf8", env: mac.env }).trim();
+		stub(
+			join(herdr.dir, "gh"),
+			`if [ "$1 $2" = "repo view" ]; then echo "error connecting to api.github.com" >&2; exit 1; fi
+exec ${standinGh} "$@"`,
+		);
+		const beforeOrigin = git(folder, "remote", "get-url", "origin");
+		const beforeLanding = landingHere(mac, folder);
+		const result = publishProject(mac, [name], herdr);
+		assert.notEqual(result.status, 0, "the command stops when the repo cannot be read");
+		assert.match(result.stderr, /could not read whether GitHub holds demo-project, so nothing was published: error connecting to api\.github\.com/, "the person is told what could not be read, and why");
+		assert.equal(reposMade(mac), 0, "no repo is made");
+		assert.equal(git(folder, "remote", "get-url", "origin"), beforeOrigin, "origin stays what it was");
+		assert.equal(landingHere(mac, folder), beforeLanding, "the landing in force stays what it was");
+	});
+});
+
 void test("publishing refuses a public GitHub repo of the project's name before anything is pushed or changed", () => {
 	onMac(localProject(), (mac) => {
 		const folder = folderOf(mac, name);

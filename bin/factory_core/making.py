@@ -23,7 +23,7 @@ import re
 import shutil
 import sys
 
-from factory_core.reads import git_at, is_ancestor, run_command, run_or_stop
+from factory_core.reads import git_at, is_ancestor, object_id, run_bounded, run_command, run_or_stop
 from factory_core import settings
 from factory_core.place import (
     DEVELOP_USAGE, FACTORY_ROOT, NEW_USAGE, PUBLISH_USAGE, SETUP_COMMAND,
@@ -45,6 +45,14 @@ NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # its check fails and says why, until the Project Manager sets FACTORY_CHECK to the project's own
 # command; a check that passes by default would show a project as tested when it is not.
 NO_CHECK_YET = "echo no check command yet: set FACTORY_CHECK in .archon/.env >&2; exit 1"
+
+
+# How long one read of GitHub may take before it counts as not answered.
+GITHUB_READ_SECONDS = 60
+
+
+# What gh says when GitHub answers that no repo has the name, as against a read that failed.
+NO_SUCH_REPO = "Could not resolve to a Repository"
 
 
 def projects_folder():
@@ -132,20 +140,34 @@ def github_connected():
     return error is None
 
 
+def read_github(folder, *args):
+    """One gh read: what gh answered and no error, or nothing and why it did not answer."""
+    try:
+        done = run_bounded(["gh", *args], cwd=folder, default_timeout=GITHUB_READ_SECONDS)
+    except OSError as failure:
+        return None, str(failure)
+    if done is None:
+        return None, f"no answer within {GITHUB_READ_SECONDS} seconds"
+    if done.returncode != 0:
+        return None, done.stderr.strip() or f"exit status {done.returncode}"
+    return done.stdout.strip(), None
+
+
 def github_repo(folder, name):
-    """(url, is_private) of this account's GitHub repo named `name`, or None when gh names none.
+    """(url, is_private) of this account's GitHub repo named `name`, or None when GitHub says there is none.
 
     gh follows GitHub's redirects, so an old name answers with the repo it was renamed or
     transferred to. That is another repo, so it counts only when GitHub answers with the
-    owner and name asked for. A read that failed is None too: the caller then makes the
-    repo, and one that is there but cannot be read fails at that, in gh's own words."""
-    login, error = run_command(["gh", "api", "user", "--jq", ".login"], folder)
+    owner and name asked for. A read that failed stops the command, because it does not say
+    whether the repo is there."""
+    login, error = read_github(folder, "api", "user", "--jq", ".login")
+    if error is None:
+        wanted = f"{login}/{name}"
+        out, error = read_github(folder, "repo", "view", wanted, "--json", "url,isPrivate,nameWithOwner")
     if error is not None:
-        return None
-    wanted = f"{login.strip()}/{name}"
-    out, error = run_command(["gh", "repo", "view", wanted, "--json", "url,isPrivate,nameWithOwner"], folder)
-    if error is not None:
-        return None
+        if NO_SUCH_REPO in error:
+            return None
+        sys.exit(f"factory: could not read whether GitHub holds {name}, so nothing was published: {error}")
     repo = json.loads(out)
     if repo["nameWithOwner"].lower() != wanted.lower():
         return None
@@ -154,7 +176,7 @@ def github_repo(folder, name):
 
 def remote_heads(folder, address):
     """Each branch the repo at `address` holds with its tip, or None when it cannot be read."""
-    status, listed = git_at(folder, "ls-remote", "--heads", address)
+    status, listed = git_at(folder, "ls-remote", "--heads", address, timeout=GITHUB_READ_SECONDS)
     if status != 0:
         return None
     return {ref.removeprefix("refs/heads/"): tip for tip, ref in (line.split() for line in listed.splitlines())}
@@ -172,8 +194,7 @@ def refuse_another_repo(folder, name, url, is_private):
     if heads is None:
         sys.exit(f"{held}, but its branches could not be read, so nothing was published")
     for branch, tip in heads.items():
-        present, _ = git_at(folder, "rev-parse", "--verify", "-q", f"{tip}^{{commit}}")
-        if present != 0:
+        if not object_id(folder, f"{tip}^{{commit}}"):
             sys.exit(f"{held} holding {branch} at a commit this project does not have, so nothing was published")
 
 
@@ -300,9 +321,9 @@ def publish(argv):
     Run it in the project or name it: `factory publish` or `factory publish <name>`. The project
     keeps its folder, its git history and its Beads; only its remote moves, from the Mac's
     remote folder to GitHub, and its landing switches from squash to pull requests. It does
-    not set the project up for Runs, which needs a check command only the project can name. What it will push is
-    worked out before anything is made or changed: main, develop and the landing branch the project
-    names. A project with no main and no named landing branch is refused with both ways forward. GitHub
+    not set the project up for Runs, which needs a check command only the project can name.
+    What it will push is worked out before anything is made or changed: main, develop and the
+    landing branch the project names. A project with no main and no named landing branch is refused with both ways forward. GitHub
     receives each of them at whichever of the local branch and the old origin
     holds the newer tip, because a promotion landed while this checkout stood on develop
     left origin's main ahead of the local one; where the two have diverged, the command
