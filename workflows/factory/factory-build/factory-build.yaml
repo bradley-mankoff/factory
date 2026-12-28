@@ -102,19 +102,20 @@ nodes:
                 items:
                   type: object
                   properties:
-                    class: {type: string, enum: [unmet_criterion, reachable_error, false_test, document, note]}
+                    class: {type: string, enum: [unmet_criterion, reachable_error, false_test, broken_rule, small, note]}
                     needs_manager: {type: boolean}
                     text: {type: string}
                   required: [class, needs_manager, text]
             required: [approved, feedback, findings]
 
         # How a round closes, and what the steps after the loop read: this step finishes
-        # last, so its output is the loop's output. A shell step, not a model: it reads only
-        # approved, each finding's class and its needs_manager value, never a finding's
-        # words, and it passes the review's feedback and findings on untouched, because a
-        # model copying them could mangle a character the Bead must keep. It also records a
-        # refusal and briefs the next round: a step of its own for either would need this
-        # one's answer, so it would finish last, and its output would be the loop's.
+        # last, so its output is the loop's output. A shell step, not a model: bin/review-findings
+        # says what comes next, from approved and each finding's class and needs_manager value,
+        # never from a finding's words, and this step passes the review's feedback and
+        # findings on untouched, because a model copying them could mangle a character the
+        # Bead must keep. It also records a refusal and briefs the next round: a step of its
+        # own for either would need this one's answer, so it would finish last, and its
+        # output would be the loop's.
         #
         # A refusal is recorded when it happens, in every round: its findings go on the Bead
         # with the words a refusal's comment has always opened with, because the attempts on
@@ -138,10 +139,11 @@ nodes:
         # The briefs travel in this output, read next round as $LOOP_PREV.verdict.output:
         # empty in the first round, so neither prompt says anything of an earlier review
         # there, and afterwards the work prompt holds the findings and the narrow check's
-        # command when the Run was given one. The first review is the full one, because a
-        # later round takes no new small findings; what still stands travels on with its
-        # class, because only the last review's findings reach the standards review and the
-        # Epic Owner.
+        # command when the Run was given one. A later round refuses for a new finding only
+        # when it is a reachable error or the repair caused it, so that a Run does not spend
+        # its rounds on faults an earlier look passed over. What still stands travels on with
+        # its class, because only the last review's findings reach the standards review and
+        # the Epic Owner.
         - id: verdict
           depends_on: [spec]
           bash: |
@@ -149,19 +151,7 @@ nodes:
             feedback=$spec.output.feedback
             findings=$spec.output.findings
             lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
-            next=$(python3 - "$approved" "$findings" <<'PYEOF'
-            import json, sys
-            approved = sys.argv[1] == "true"
-            findings = json.loads(sys.argv[2] or "[]")
-            withholding = {"unmet_criterion", "reachable_error", "false_test"}
-            if approved:
-                print("done")
-            elif any(f.get("class") in withholding and f.get("needs_manager") for f in findings):
-                print("withheld")
-            else:
-                print("rework")
-            PYEOF
-            ) || exit $?
+            next=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" next "$approved") || exit $?
             if [ "$approved" = false ]; then
               bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
             $feedback
@@ -187,7 +177,7 @@ nodes:
                 rework_brief=$(printf '%s\n\nBefore you finish, run the narrow check for this Bead: %s' "$rework_brief" "$INPUTS_CHECK_COMMAND")
               fi
               rework_brief=$(printf '%s\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Owner judges your reasons from the last message.' "$rework_brief")
-              earlier_findings=$(printf 'This is a later round. The spec review said: %s\n\nCheck each earlier finding below and what its fix broke. Carry forward, with its class, every earlier finding that still stands, documents and notes included. Refuse for a new finding only when it is a reachable_error: the change loses work a person did, or a person would meet it as a crash. Every other new finding is a note.\n\n%s' "$feedback" "$lines")
+              earlier_findings=$(printf 'This is a later round. The spec review said: %s\n\nCheck each earlier finding below and what its repair broke. Carry forward, with its class, every earlier finding that still stands, small ones and notes included. The same fault in a place the repair left standing counts as found before: name the cause that settles every such case. Refuse for a new finding only when it is a reachable_error, because the change loses work a person did or a person would meet it as a crash, or when the repair caused it. Every other new finding is a note, or small when it is no more than that.\n\n%s' "$feedback" "$lines")
             fi
             python3 - "$next" "$approved" "$feedback" "$findings" "$rework_brief" "$earlier_findings" <<'PYEOF'
             import json, sys
@@ -211,13 +201,13 @@ nodes:
     when: "$rounds.output.approved == true"
     bash: '"$HOME/.local/share/factory/bin/code-map"'
 
-  # Wrong sentences the spec review found, for the standards review to correct.
-  - id: document-findings
+  # The small things the spec review found, for the standards review to mend.
+  - id: handed-findings
     depends_on: [rounds]
     when: "$rounds.output.approved == true"
     bash: |
       findings=$rounds.output.findings
-      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
+      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" small
 
   # The rest an approved spec review noticed goes on the Bead, for the Epic Owner to decide on.
   - id: spec-notes
@@ -236,7 +226,7 @@ nodes:
       printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
 
   - id: standards
-    depends_on: [rounds, code-map, document-findings, spec-notes]
+    depends_on: [rounds, code-map, handed-findings, spec-notes]
     when: "$rounds.output.approved == true"
     context: fresh
     model: ["@standards-review", large]
@@ -252,11 +242,11 @@ nodes:
 
       $code-map.output
 
-      The spec review's document findings are below, each with its file and line; when
-      there are none, the lines below that heading are empty. Correct every one, even in a
-      file the diff does not touch, and withhold approval if you cannot correct one:
+      The small findings of the review before you are below, each with its file and line;
+      when there are none, the lines below that heading are empty. Settle every one, even in
+      a file the diff does not touch, and withhold approval if you cannot settle one:
 
-      $document-findings.output
+      $handed-findings.output
 
       $bead.output
 

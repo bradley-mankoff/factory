@@ -21,6 +21,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Epic**: a Bead that holds one Spec and the Beads made from it. It has a branch of its own and a short name of two to four words, which its tab shows.
 - **Convention page**: one short, locked page of rules on how one kind of thing is done, shared by all projects or kept by one. An Epic names the pages its work must follow, and every agent that builds or reviews that work is shown them.
 - **Shared design**: the part of a Spec that names the one way to do each thing that two of its Beads could do differently, or that a builder could do in a second way beside the project's own. It also says where the Epic departs from a convention page. Every agent that builds or reviews the Epic's work is shown it after the pages.
+- **Shared page**: the one page that says what good work is, `prompts/good-work.md`. The agents that build and the agents that review are given it word for word, so no work is judged by a rule its builder was not given.
 - **Map**: an Epic for an Idea too big for one Spec. Each of its Beads settles one question, and each Spec it settles becomes an Epic.
 - **Bead**: one piece of work in Beads (`bd`): a thin slice that can be shown working by itself and fits in one fresh session. It names the Beads it waits for.
 - **Root Bead**: the Epic labelled `project-root` that stands for a whole project. It carries the project's priority, due date and state, and its description says what the project owns.
@@ -36,7 +37,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Node**: one step of a Workflow. An agent does it, or a shell command.
 - **Round**: one pass of the work, the checks and the spec review inside a build Run. When the review refuses, the work agent reworks its findings in the next one, and a Run has three at most.
 - **Flow**: the checks an agent's work must pass before that agent may finish its node.
-- **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a wrong sentence, or a note. The first three withhold approval.
+- **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a broken written rule, a small thing, or a note. The first four withhold approval, except that in the final review of an Epic the first reviewer leaves broken written rules to the second.
 - **Full check**: everything a project checks before work lands, the command `FACTORY_CHECK` in its `.archon/.env`. A **scoped check** is a narrower one given to a Run, for the work and the reviews only.
 - **Human gate**: the point where a Run waits for the Human to judge a demo.
 - **Landing**: putting finished commits on the branch they belong to, by pull request or as one squashed commit, as this Mac or the project says. The **landing branch** is the one a project's Epics start from and land on: develop, unless the project names another.

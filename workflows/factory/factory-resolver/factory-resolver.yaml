@@ -148,6 +148,11 @@ nodes:
       person gave approves on that point, because the person settled that clash
       themselves.
 
+      No other review follows yours, so hold the resolution against the convention
+      pages and the shared design too. This answer has no list of findings: put every
+      finding into `feedback`, each with its class, because that is all the Epic Owner
+      gets to read.
+
       The Epic branch, its head, the base branch and the base commit are:
 
       $resolver-target.output

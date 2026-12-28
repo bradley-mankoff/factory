@@ -2353,21 +2353,10 @@ void test("the final review's standards prompt lets it fix and commit", () => {
 	assert.doesNotMatch(prompt, /fix\s+nothing|commit\s+nothing|read-only/, "the standards prompt carries no wording refusing fixes");
 });
 
-void test("the final review's spec prompt carries no paragraph of its own about document corrections, and its standards prompt receives the document findings and must correct each or withhold, as a build's does", () => {
-	const specPrompt = yamlBlock("spec", "prompt");
-	assert.doesNotMatch(specPrompt, /approve and list each finding that correcting words\s+in a document settles/, "the final review's spec prompt carries no paragraph of its own about document corrections");
-	assert.doesNotMatch(specPrompt, /final review only/, "the final review's spec prompt names no rule of its own");
-
+void test("the final review's standards prompt receives the findings handed to it and not the spec review's whole feedback", () => {
 	const standardsPrompt = yamlBlock("standards", "prompt");
-	assert.match(standardsPrompt, /\$document-findings\.output/, "the standards prompt receives the document findings");
+	assert.match(standardsPrompt, /\$handed-findings\.output/, "the standards prompt receives the findings left to it");
 	assert.doesNotMatch(standardsPrompt, /\$spec\.output\.feedback/, "the standards prompt does not receive the spec review's whole feedback");
-	assert.match(standardsPrompt, /Correct every one, even in a\s+file the diff does not touch, and withhold approval if you cannot correct one/, "the standards prompt must correct each document finding, even outside the diff, or withhold");
-
-	for (const build of ["factory-build"]) {
-		const file = join(root, "workflows", "factory", build, `${build}.yaml`);
-		assert.doesNotMatch(yamlBlock("spec", "prompt", file), /correcting words in a document|final review only/, `${build}'s spec prompt did not change`);
-		assert.doesNotMatch(yamlBlock("standards", "prompt", file), /\$spec\.output\.feedback|final review only/, `${build}'s standards prompt did not change`);
-	}
 });
 
 void test("when epic-review-worktree-state fails, git-config fails with its exit code and leaves no temporary file behind", () => {

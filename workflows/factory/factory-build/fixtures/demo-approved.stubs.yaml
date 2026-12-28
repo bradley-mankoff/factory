@@ -9,7 +9,7 @@ fixture:
     spec: [{approved: true, feedback: "Does what the Bead asks; the test checks subtract at the module's interface.", findings: []}]
     verdict: [{next: done, approved: true, feedback: "Does what the Bead asks; the test checks subtract at the module's interface.", findings: [], rework_brief: "", earlier_findings: ""}]
 code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
-document-findings: ""
+handed-findings: ""
 spec-notes: ""
 standards: {approved: true, feedback: "Renamed one variable and committed the fix."}
 recheck: "CHECKS PASSED"

@@ -267,16 +267,31 @@ void test("each kind of agent gets its own convention and then what every agent 
 	const prompts = buildPrompts("");
 
 	for (const kind of ["work", "task", "review_spec", "review_standards", "resolve"]) {
-		assert.equal(prompts[kind], `${promptFile(kind)}\n\n${promptFile("every-agent")}\n`, kind);
+		assert.ok(prompts[kind]?.startsWith(`${promptFile(kind)}\n\n`), `${kind} opens with its own convention`);
+		assert.ok(prompts[kind]?.endsWith(`\n\n${promptFile("every-agent")}\n`), `${kind} closes with what every agent is told`);
 	}
 
-	assert.equal("every-agent" in prompts || "second-pass" in prompts, false, "neither is a kind of agent");
+	assert.deepEqual(["every-agent", "second-pass", "good-work"].filter((name) => name in prompts), [], "none of these is a kind of agent");
+});
+
+/** What stands in a printed prompt from the shared page's heading to what every agent is told. */
+const sharedPageIn = (prompt: string): string => prompt.slice(prompt.indexOf("# What good work is\n"), prompt.lastIndexOf(promptFile("every-agent")));
+
+void test("the builder, the agent of a small task and the reviewers get the same page of what good work is, letter for letter (fac-as77.193.1)", () => {
+	const prompts = buildPrompts("");
+	const page = `${promptFile("good-work")}\n\n`;
+
+	assert.deepEqual(
+		["work", "task", "review_spec", "review_standards"].map((kind) => sharedPageIn(prompts[kind] ?? "")),
+		[page, page, page, page],
+	);
+	assert.ok(!(prompts.resolve ?? "").includes("# What good work is"), "the agent that settles a clash is no builder and no reviewer");
 });
 
 void test("only the work agent of a Run that adopts another is told that an earlier attempt stands", () => {
 	const first = buildPrompts("");
 	const second = buildPrompts("/tmp/an-adopted-runs-artifacts");
-	assert.equal(second.work, `${promptFile("work")}\n\n${promptFile("second-pass")}\n\n${promptFile("every-agent")}\n`);
+	assert.equal(second.work, `${promptFile("work")}\n\n${promptFile("second-pass")}\n\n${promptFile("good-work")}\n\n${promptFile("every-agent")}\n`);
 	assert.deepEqual({ ...second, work: "" }, { ...first, work: "" });
 });
 

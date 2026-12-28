@@ -1,20 +1,20 @@
 /**
  * A withheld spec review's findings reach the Bead, and the standards review receives the
- * spec review's document findings (fac-as77.47.1); an approved spec review's notes reach
- * the Bead as one comment and leave the count bin/finish names in the landed Notice
- * (fac-as77.47.2). The final review's nodes do the same on the Epic, its withheld comments
- * holding each verdict intact and every finding with its class (fac-as77.47.4). In a build,
- * the verdict step inside the rounds loop records each round's refusal the same way, sets
- * whether another round follows from the findings' classes alone, removes the round's
- * start tree when one does, and leaves bin/finish its withheld note only when none does
- * (fac-as77.45.1). The seam is the Workflow's own shell
- * nodes as Archon runs them: the test reads each node's `bash:` out of the real YAML,
- * splices the spec review's structured result shell-quoted, the way Archon's shell surface
- * quotes a node's output into a bash node: canonical JSON for the findings and raw text for
- * the feedback, each single-quoted with embedded single quotes escaped,
- * and runs the node with a stand-in `bd` at the edge. What a person then reads is the
- * comment on the Bead, the lines the standards review is given, and the note count
- * bin/finish reads.
+ * spec review's small findings (fac-as77.47.1, fac-as77.193.1), and in the final review
+ * the broken written rules as well; an approved spec review's notes reach the Bead as one
+ * comment and leave the count bin/finish names in the landed Notice (fac-as77.47.2). The
+ * final review's nodes do the same on the Epic, its withheld comments holding each verdict
+ * intact and every finding with its class (fac-as77.47.4). In a build, the verdict step
+ * inside the rounds loop records each round's refusal the same way, sets whether another
+ * round follows from the findings' classes alone, removes the round's start tree when one
+ * does, and leaves bin/finish its withheld note only when none does (fac-as77.45.1). The
+ * seam is the Workflow's own shell nodes as Archon runs them: the test reads each node's
+ * `bash:` out of the real YAML, splices the spec review's structured result shell-quoted,
+ * the way Archon's shell surface quotes a node's output into a bash node: canonical JSON
+ * for the findings and raw text for the feedback, each single-quoted with embedded single
+ * quotes escaped, and runs the node with a stand-in `bd` at the edge. What a person then
+ * reads is the comment on the Bead, the lines the standards review is given, and the note
+ * count bin/finish reads.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -149,7 +149,7 @@ const findings: Array<Finding> = [
 		needs_manager: true,
 		text: "A person typing `calc --sub 'x'` reaches an unhandled exception.\nThe same finding keeps its second line.",
 	},
-	{ class: "document", needs_manager: false, text: "README.md:4 says the old flag still works." },
+	{ class: "small", needs_manager: false, text: "README.md:4 says the old flag still works." },
 	{ class: "note", needs_manager: false, text: "An extra `--version` flag nobody asked for, judged by \"$HOME\"." },
 ];
 
@@ -203,6 +203,49 @@ void test("the verdict step passes the review's approval, feedback and findings 
 		assert.equal(verdict.approved, false, `${workflow}'s verdict passes the approval on untouched`);
 		assert.equal(verdict.feedback, feedback, `${workflow}'s verdict passes the feedback on untouched, apostrophe and double quotes intact`);
 		assert.deepEqual(verdict.findings, findings, `${workflow}'s verdict passes the findings on untouched`);
+	}
+});
+
+/** A rule the project wrote down that the change breaks. */
+const brokenRule: Finding = { class: "broken_rule", needs_manager: false, text: "AGENTS.md:12 asks for one reader for each question; bin/calc:3 adds a second." };
+
+void test("a refusal for a broken written rule alone goes to another round, whose builder is given the finding (fac-as77.193.1)", () => {
+	const run = makeRun();
+	const result = run.node(spliceVerdict(nodeBash("factory-build", "verdict"), false, "One broken rule.", [brokenRule]));
+
+	assert.equal(result.status, 0, result.stderr);
+	const verdict = verdictOf(result.stdout);
+	assert.equal(verdict.next, "rework");
+	assert.ok(verdict.rework_brief.includes(findingLine(brokenRule)));
+	assert.equal(existsSync(join(run.artifacts, "withheld")), false, "no withheld note stands while a round follows");
+});
+
+/** What a build does after a refusal for a fault inside the Bead, when a finding of this kind needs the Epic Owner. */
+const nextFor = (needing: string): string => {
+	const list = [{ class: "unmet_criterion", needs_manager: false, text: "Half done." }, { class: needing, needs_manager: true, text: "The Spec has to change." }];
+
+	return verdictOf(makeRun().node(spliceVerdict(nodeBash("factory-build", "verdict"), false, "Refused.", list)).stdout).next;
+};
+
+void test("only a finding that withholds approval ends the rounds by needing the Epic Owner: a broken written rule does, a small one and a note do not (fac-as77.193.1)", () => {
+	assert.deepEqual({ broken_rule: nextFor("broken_rule"), small: nextFor("small"), note: nextFor("note") }, { broken_rule: "withheld", small: "rework", note: "rework" });
+});
+
+/** How bin/review-findings ends when it is given one finding of this kind. */
+const statusFor = (kind: string): number | null => spawnSync(join(root, "bin", "review-findings"), { encoding: "utf8", input: JSON.stringify([{ class: kind, needs_manager: false, text: "x" }]) }).status;
+
+/** The kinds of finding a review can give, as the Bead names them. */
+const kinds = ["unmet_criterion", "reachable_error", "false_test", "broken_rule", "small", "note"];
+
+void test("bin/review-findings knows the six kinds, and one it does not know fails instead of being lost (fac-as77.193.1)", () => {
+	assert.deepEqual(kinds.map(statusFor), [0, 0, 0, 0, 0, 0]);
+	assert.equal(statusFor("document"), 1);
+});
+
+void test("each review's answer may hold exactly the six kinds bin/review-findings knows (fac-as77.193.1)", () => {
+	for (const workflow of ["factory-build", "factory-epic-review"]) {
+		const allowed = /class: \{type: string, enum: \[([^\]]+)\]\}/.exec(readFileSync(join(root, "workflows", "factory", workflow, `${workflow}.yaml`), "utf8"));
+		assert.deepEqual(allowed?.[1]?.split(", "), kinds, `${workflow}'s review may give each of them`);
 	}
 });
 
@@ -293,15 +336,15 @@ void test("a withheld standards review's comment on the Bead holds its verdict i
 	}
 });
 
-void test("the document-findings node gives the standards review every document finding and no other finding, as readable lines", () => {
+void test("the handed-findings node gives the standards review every small finding and no other finding, as readable lines", () => {
 	for (const workflow of buildWorkflows) {
 		const run = makeRun();
-		const script = spliceSpecReview(nodeBash(workflow, "document-findings"), feedback, findings);
+		const script = spliceSpecReview(nodeBash(workflow, "handed-findings"), feedback, findings);
 
 		const result = run.node(script);
 
-		assert.equal(result.status, 0, `${workflow}'s document-findings node: ${result.stderr}`);
-		assert.equal(result.stdout.trim(), "- document (needs_manager=false): README.md:4 says the old flag still works.", `${workflow}'s standards review receives only the document findings, in order`);
+		assert.equal(result.status, 0, `${workflow}'s handed-findings node: ${result.stderr}`);
+		assert.equal(result.stdout.trim(), "- small (needs_manager=false): README.md:4 says the old flag still works.", `${workflow}'s standards review receives only the small findings, in order`);
 	}
 });
 
@@ -428,14 +471,14 @@ void test("a withheld standards review's comment on the Epic holds its verdict i
 	assert.equal(readFileSync(join(run.artifacts, "withheld"), "utf8"), "the standards review\n", "the withheld node leaves bin/finish the standards review's name");
 });
 
-void test("the final review's document-findings node gives its standards review every document finding and no other finding", () => {
+void test("the final review's handed-findings node gives its standards review every broken written rule and small finding and no other finding", () => {
 	const run = makeRun();
-	const script = spliceSpecReview(nodeBash("factory-epic-review", "document-findings"), feedback, findings);
+	const script = spliceSpecReview(nodeBash("factory-epic-review", "handed-findings"), feedback, [brokenRule, ...findings]);
 
 	const result = run.node(script);
 
-	assert.equal(result.status, 0, `factory-epic-review's document-findings node: ${result.stderr}`);
-	assert.equal(result.stdout.trim(), "- document (needs_manager=false): README.md:4 says the old flag still works.", "the final standards review receives only the document findings, in order");
+	assert.equal(result.status, 0, `factory-epic-review's handed-findings node: ${result.stderr}`);
+	assert.equal(result.stdout.trim(), `${findingLine(brokenRule)}\n- small (needs_manager=false): README.md:4 says the old flag still works.`, "the final standards review receives what it is to settle, in order");
 });
 
 void test("an approved final spec review's notes leave one comment on the Epic holding every note and no other finding, and leave bin/finish the note count", () => {
@@ -473,15 +516,15 @@ void test("an approved final spec review with no notes leaves no comment on the 
 	assert.equal(existsSync(join(run.artifacts, "spec-notes")), false, "the spec-notes node with no notes leaves bin/finish no count to name");
 });
 
-void test("the document-findings node gives the standards review nothing when the spec review found no document finding", () => {
+void test("the handed-findings node gives the standards review nothing when the spec review found nothing small", () => {
 	for (const workflow of buildWorkflows) {
 		const run = makeRun();
-		const script = spliceSpecReview(nodeBash(workflow, "document-findings"), feedback, findings.filter((finding) => finding.class !== "document"));
+		const script = spliceSpecReview(nodeBash(workflow, "handed-findings"), feedback, findings.filter((finding) => finding.class !== "small"));
 
 		const result = run.node(script);
 
-		assert.equal(result.status, 0, `${workflow}'s document-findings node: ${result.stderr}`);
-		assert.equal(result.stdout.trim(), "", `${workflow}'s standards review prompt holds no document findings`);
-		assert.equal(existsSync(join(run.artifacts, "withheld")), false, `${workflow}'s document-findings node leaves no withheld note`);
+		assert.equal(result.status, 0, `${workflow}'s handed-findings node: ${result.stderr}`);
+		assert.equal(result.stdout.trim(), "", `${workflow}'s standards review prompt is handed no findings`);
+		assert.equal(existsSync(join(run.artifacts, "withheld")), false, `${workflow}'s handed-findings node leaves no withheld note`);
 	}
 });
