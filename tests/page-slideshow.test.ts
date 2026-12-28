@@ -23,7 +23,7 @@ import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
-const tool = join(root, "demo", "slideshow");
+const tool = join(root, "skills", "record-demo", "slideshow");
 
 /** The three lines every fixture slideshow opens on. */
 const lines = {
