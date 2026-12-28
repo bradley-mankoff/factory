@@ -140,6 +140,7 @@ a { color: var(--ink); }
 :focus-visible { outline: var(--border-size-2) solid var(--ink); outline-offset: 2px; }
 button { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); padding: var(--size-2) var(--size-3); cursor: pointer; }
 button:hover { background: var(--line-soft); }
+button:disabled { opacity: .5; cursor: default; }
 textarea, input, select { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); }
 #menu-button { display: none; font-size: var(--font-size-1); margin: 0 0 var(--size-2); align-self: flex-start; }
 #sidebar { display: none; }
@@ -148,6 +149,9 @@ textarea, input, select { font: inherit; color: var(--ink); background: var(--su
 #sidebar a:hover { background: var(--line-soft); }
 #sidebar a[aria-current="page"] { font-weight: var(--font-weight-7); }
 h1 { font-size: var(--font-size-3); }
+/* What went wrong with an answer whose question is gone. It stays in view, because he answers far down the page. */
+#answer-message { position: sticky; top: 0; z-index: 1; margin: 0; padding: var(--size-2) 0; background: var(--bg); font-weight: var(--font-weight-6); overflow-wrap: anywhere; }
+#answer-message:empty { display: none; }
 #counts { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-3); }
 details { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
 summary { cursor: pointer; font-weight: var(--font-weight-6); padding: var(--size-1) 0; }

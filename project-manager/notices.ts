@@ -63,8 +63,9 @@
  * that ran while the pane was closed, so taking their missing statuses for pending would
  * start a turn on every one of them again (fac-618).
  *
- * A report kept for a project below the Mac's priority floor lies in `<pane>.held` beside
- * the Notice file instead (bin/report-pm with bin/tell-pm --held, fac-as77.22.2). The
+ * A line kept for a Manager that was not brought up lies in `<pane>.held` beside the Notice
+ * file instead (bin/tell-pm --held): a report bin/report-pm keeps, such as one for a project
+ * below the Mac's priority floor, or an answer `factory answer` keeps (fac-as77.22.2). The
  * session holding the pane's lock moves each kept line into the Notice file on its reads,
  * which run only after `session_start` has taken the pane's Notices in the way above, so a
  * kept report is delivered and read rather than recorded as acted on at a first session

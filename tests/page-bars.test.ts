@@ -187,7 +187,7 @@ const queued = (mac: Home, starts: Array<Record<string, string>>): void => {
 };
 
 /** Changes a Bead, which moves the project's store on. */
-const change = (mac: Home, folder: string): void => { assert.equal(mac.run("factory", ["ask", "alpha-2", "decision", "Which one?"], { cwd: folder }).status, 0); };
+const change = (mac: Home, folder: string): void => { assert.equal(mac.run("factory", ["ask", "alpha-2", "decision", "--replace", "Which one?"], { cwd: folder }).status, 0); };
 
 /** How often bd was asked for every Bead of a project. */
 const lists = (mac: Home): number => mac.log("bd").split("\n").filter((line) => line.startsWith("list --all")).length;

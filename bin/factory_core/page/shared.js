@@ -87,7 +87,8 @@ function resetText(resetsAt) {
 // What it hands back loads once more, for whoever cannot make do with the
 // answer under way: that one may be from before the person's act, or from
 // before the page was hidden. The load is queued behind the one unanswered,
-// several share it, and each waits until it is drawn.
+// several share it, and each waits until it is drawn, on a hidden page until it
+// is shown again: an answered question's buttons stay off until then.
 function keepFresh(load) {
   let loading = false;
   let queued = [];
@@ -96,10 +97,11 @@ function keepFresh(load) {
     loading = true;
 
     do {
+      if (document.hidden) {break;}
+
       const waiting = queued;
       queued = [];
-
-      if (!document.hidden) {await load();}
+      await load();
 
       for (const resolve of waiting) {resolve();}
     } while (queued.length);
@@ -108,8 +110,11 @@ function keepFresh(load) {
   }
 
   async function loadAgain() {
-    if (loading) {await new Promise((resolve) => {queued.push(resolve);});}
-    else {await loadNow();}
+    const drawn = new Promise((resolve) => {queued.push(resolve);});
+
+    if (!loading) {void loadNow();}
+
+    await drawn;
   }
 
   const tick = () => {if (!loading) {void loadNow();}};
