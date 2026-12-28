@@ -26,7 +26,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Root Bead**: the Epic labelled `project-root` that stands for a whole project. It carries the project's priority, due date and state, and its description says what the project owns.
 - **Decided without asking**: the title of a comment on an Epic that lists what its Owner settled alone, so that the Human can object.
 - **Decision**: a question only the Human can answer.
-- **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. It is open until he answers, and done when the Manager that owns it has acted on the answer.
+- **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. A Bead holds one open Ask at a time. An Ask is open until he answers, and done when the Manager that owns it has acted on the answer.
 - **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written.
 
 ## Building

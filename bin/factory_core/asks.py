@@ -2,8 +2,9 @@
 
 `factory asks` reads the projects in ~/.config/factory/projects and lists each Ask with its
 project, kind, Bead, status, question, how to answer, when it was asked and the pane that
-asked it: the open Asks, and the answered ones beside them until their Manager marks the
-answer acted on with `factory acted`, so an answer whose Notice was lost still shows. An Ask is
+asked it, and in its JSON form with an id, which `factory answer --ask` takes: the open Asks,
+and the answered ones beside them until their Manager marks the answer acted on with
+`factory acted`, so an answer whose Notice was lost still shows. An Ask is
 listed whatever its Bead's status, closed Beads included, so an open question never vanishes
 when its Bead closes. --open leaves the answered ones out. --project limits the list to one project. A Project Manager runs in the checkout
 pm was typed in and the projects file can list linked checkouts beside main checkouts, so
@@ -15,7 +16,10 @@ project's Archon queue lists the Run paused at it, with the Run's id and the Bea
 message names, and with the private link to its demo video when the Mac's Profile names
 DEMOS_URL and the video is there, which bin/demos-link owns; the link is named in the text
 list too, so the Human can tap it wherever the list is shown. Its JSON form is what
-screens such as archon-bar read, so they never reimplement the list. Every read is
+screens such as archon-bar read, so they never reimplement the list. An Ask's id there is plain
+text to its callers: the id bd gives the Ask's comment, and for a gate one made from its Run and
+the moment Archon paused it, because a question's words and the minute it was asked can both come
+again on the same Bead or Run. Every read is
 bounded: one read gets at most 120 seconds and the whole command at most 120 seconds
 naming one project or 300 seconds over every project, and a project whose read is cut
 off starts no remaining reads. Its list is then incomplete: the Asks read are still
@@ -59,7 +63,14 @@ mistyped id, a folder with no Beads) the command ends with a factory: line namin
 and writes nothing else, so a Bead that is labelled always carries an Ask to read. `factory
 ask <bead id> gate <question>` records a gate's question on its Bead, with no how to answer
 and no label: the gate waits in Archon's queue already and is answered there with its Run's
-id, and a label would make `factory asks` read a second, stale copy of it.
+id, and a label would make `factory asks` read a second, stale copy of it. So the record is no
+question waiting there: it is written beside one that waits, and never covers it.
+
+A Bead holds one waiting question. While one waits, `factory ask` writes nothing and names it with
+the pane that asked, because every screen shows only the latest one and the first would never be
+answered. `--replace` after the kind puts the new question in its place, for a Manager that
+corrects its own. `factory ask` and `factory answer` take turns at each Bead (one_at_a_time), from
+the first check until all is written.
 
 A grilling Ask is asked with its parts: `factory ask <bead id> grilling --round` reads one
 JSON object on standard input (a heading and each question's text may be left out; each
@@ -119,18 +130,21 @@ refused or cleared there, and `factory asks` keeps listing the Ask until the Man
 `factory acted` (fac-as77.126.2).
 """
 from collections import namedtuple
+from contextlib import contextmanager
 from datetime import datetime
+import fcntl
 import json
 import os
 import re
 import sys
+import zlib
 
 from factory_core.reads import (
     ASK_PROJECT_TIMEOUT_SECONDS, ASK_READ_TIMEOUT_SECONDS, ASK_TIMEOUT_SECONDS, AskReadLimits,
     _deadline_seconds_from_env, archon_list, bd_json, bd_write, local_date, run_bounded,
     stop_reads_when_signalled,
 )
-from factory_core.place import BIN, FACTORY_DEMOS, USAGE, file_value
+from factory_core.place import BIN, FACTORY_DEMOS, FACTORY_ROOT, USAGE, file_value
 from factory_core.projects import (
     NO_BEADS_NOTE, exported_beads, listed_repos, main_checkout, not_a_project, project_name,
     repo_groups, same_repo,
@@ -364,40 +378,104 @@ def ask_comment(record):
     return "\n".join(lines)
 
 
+@contextmanager
+def one_at_a_time(name):
+    """Holds a Bead, or the Run of a gate, so that no other question or answer is written there meanwhile.
+
+    Each name locks one byte of a single file, so no file is left behind for every Bead there ever
+    was, and two names that fall on the same byte only wait for each other. The system frees the
+    byte when the command ends, however it ends. bd also takes an id without its project's prefix,
+    so only what follows the last dash counts.
+    """
+    os.makedirs(FACTORY_ROOT, exist_ok=True)
+    with open(os.path.join(FACTORY_ROOT, "asks.lock"), "a") as handle:
+        fcntl.lockf(handle, fcntl.LOCK_EX, 1, zlib.crc32(name.rsplit("-", 1)[-1].encode()))
+        yield
+
+
+def named_manager_pane(repo):
+    """The pane a project names for its Project Manager, who asked whatever records no asker; None without one."""
+    return file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+
+
+def open_question(bead):
+    """The fields of the question waiting on a Bead: None where none waits, and {} where the label
+    stands with no question behind it. Ends the command when bd cannot read either."""
+    labels = bd_json("label", "list", bead, "--json")
+    if not isinstance(labels, list):
+        sys.exit(f"factory: could not read the labels on {bead}, so nothing was recorded")
+    if LABEL not in labels:
+        return None
+    fields, readable, _place, _count = latest_ask_occurrence(os.getcwd(), bead)
+    if not readable:
+        sys.exit(f"factory: could not read the question on {bead}, so nothing was recorded")
+    return fields or {}
+
+
+def _refuse_a_second_question(bead, kind):
+    """Ends the command with nothing written while a question waits on the Bead, naming it."""
+    waiting = open_question(bead)
+    if not waiting:
+        # Also where the label stands alone, which no screen shows as a question.
+        return
+    asker = (
+        waiting.get("asking_pane")
+        or named_manager_pane(main_checkout(os.getcwd()))
+        or "the project's Project Manager"
+    )
+    question = "\n".join(f"  {line}" for line in waiting["question"].split("\n"))
+    sys.exit(
+        f"factory: a {waiting['kind']} question asked by {asker} already waits on {bead}, so nothing was written:\n"
+        f"{question}\n"
+        "It must be answered first. Only to correct a question of your own, put the new one in its place: "
+        f"factory ask {bead} {kind} --replace ..."
+    )
+
+
 def ask(argv):
     if len(argv) < 2:
         sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
     bead, kind, *words = argv
     if kind not in KINDS:
         sys.exit(f"factory: unknown kind '{kind}'; the kinds are {', '.join(KINDS)}")
-    round_parts, change = None, None
+    round_parts, change, replace, as_parts = None, None, False, False
+    own_flag = {GRILLING: "--round", LANDING: "--change"}.get(kind)
+    while words and words[0] in ("--replace", own_flag):
+        flag, *words = words
+        if flag == "--replace":
+            replace = True
+        elif flag == "--round":
+            as_parts = True
+        else:
+            change, words = "".join(words[:1]).strip(), words[1:]
+            if not change or "\n" in change or "\r" in change:
+                sys.exit(f"factory: --change needs the address or branch after it\n{USAGE}")
     if kind == GRILLING:
         # A round is asked with its parts, never as plain words: a Manager still
         # wording it the old way would lose its cards without knowing.
-        if words != ["--round"]:
+        if not as_parts or words:
             sys.exit(ROUND_REFUSAL)
         round_parts = round_from_json(sys.stdin.read())
         if round_parts is None:
             sys.exit(ROUND_REFUSAL)
         question = round_text(round_parts)
     else:
-        if kind == LANDING and words[:1] == ["--change"]:
-            change, words = "".join(words[1:2]).strip(), words[2:]
-            if not change or "\n" in change or "\r" in change:
-                sys.exit(f"factory: --change needs the address or branch after it\n{USAGE}")
         # The rest is one question: a shell that does not quote it still asks the whole thing.
         question = " ".join(words)
         if not question:
             sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
     record = ask_record(bead, kind, question, round_parts, change)
-    # The comment first, so the label never advertises an Ask with no fields to read.
-    bd_write(bead, "comments", "add", bead, ask_comment(record))
-    if kind != GATE:
-        bd_write(bead, "label", "add", bead, LABEL)
-    if kind == LANDING:
-        # A fresh landing Ask starts unused: whatever an earlier approval landed is
-        # history, and this Ask's answer must be asked for again (fac-as77.1.5).
-        bd_write(bead, "label", "remove", bead, LANDING_USED)
+    with one_at_a_time(bead):
+        if kind != GATE and not replace:
+            _refuse_a_second_question(bead, kind)
+        # The comment first, so the label never advertises an Ask with no fields to read.
+        bd_write(bead, "comments", "add", bead, ask_comment(record))
+        if kind != GATE:
+            bd_write(bead, "label", "add", bead, LABEL)
+        if kind == LANDING:
+            # A fresh landing Ask starts unused: whatever an earlier approval landed is
+            # history, and this Ask's answer must be asked for again (fac-as77.1.5).
+            bd_write(bead, "label", "remove", bead, LANDING_USED)
     news.happened(news.QUESTION, record["project"], f"New question waiting in {record['project']} ({bead}, {kind}): {question}")
     # The pane is the only way the Human sees this Ask in full, and the line says so plainly.
     delivery = "show the question in full in the pane."
@@ -464,7 +542,7 @@ def project_asks(repo, open_only=False, limits=None):
     project = project_name(repo)
     # An Ask with no recorded asker is the project's Project Manager's, the way every Ask was
     # before asking panes were recorded, so the list names that pane for it (fac-as77.1.1).
-    manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    manager_pane = named_manager_pane(repo)
     beads = exported_beads(repo, limits=limits)
     if beads is None:
         # The one export is the whole read: report it once, and every open
@@ -488,6 +566,7 @@ def project_asks(repo, open_only=False, limits=None):
             if fields:
                 entry = {
                     "project": project,
+                    "id": fields["id"],
                     "kind": fields["kind"],
                     "bead": bead["id"],
                     "status": status,
@@ -532,6 +611,12 @@ def attention_run(item):
     return item.get("runId")
 
 
+def gate_ask_id(run, paused_at):
+    """A gate's id: its Run and the moment Archon paused it. With no moment, what every gate's id
+    on that Run starts with."""
+    return f"{run}@{paused_at or ''}"
+
+
 def demo_link(repo, run, limits=None):
     """The private link to a gate's video, or None when the Mac names none or it is gone.
 
@@ -571,7 +656,7 @@ def project_gates(repo, limits=None):
         return [], False
     project = project_name(repo)
     # The project's Project Manager, read once for the gates naming no pane of their own.
-    manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    manager_pane = named_manager_pane(repo)
     queue = archon_list(repo, "items", "workflow", "attention", "--json", limits=limits)
     if queue is None:
         print(f"factory: skipped {project} gates: archon could not read its attention queue", file=sys.stderr)
@@ -592,6 +677,7 @@ def project_gates(repo, limits=None):
             continue
         ask = {
             "project": project,
+            "id": gate_ask_id(run, item.get("pausedAt")),
             "kind": GATE,
             "bead": bead,
             "run": run,
@@ -1118,6 +1204,7 @@ def comment_text(comment):
 
 def latest_ask_in(comments):
     """The latest Ask among a Bead's comments as (fields, place), or (None, None) when none is one.
+    Its comment's id is the Ask's own, among the fields as `id`.
 
     The latest Ask's comment holds the Ask, as it holds the asking pane: an answer's
     comment is not one, so the scan runs backwards to the last Ask-shaped comment.
@@ -1125,12 +1212,12 @@ def latest_ask_in(comments):
     for index in range(len(comments) - 1, -1, -1):
         fields = parse_ask(comment_text(comments[index]))
         if fields:
-            return fields, index
+            return {**fields, "id": comments[index].get("id")}, index
     return None, None
 
 
 def latest_ask_occurrence(repo, bead, hard_deadline=None):
-    """The latest Ask as the quiet check reads it: its fields, whether bd could read
+    """The latest Ask on a Bead, read from bd: its fields, whether bd could read
     its comments, its place among the Bead's comments and how many comments the Bead holds.
 
     Readable is False only when bd could not answer; a readable Bead carrying no Ask
@@ -1140,22 +1227,13 @@ def latest_ask_occurrence(repo, bead, hard_deadline=None):
     the minute the comment records cannot tell apart; and it records the Bead's
     comment count beside the key, so a later turn can tell an unchanged Ask from a
     changed Bead from the label list alone, without reading the comments again
-    (fac-as77.37.4). Callers that need only the fields keep `latest_ask_fields`.
+    (fac-as77.37.4).
     """
     comments = bd_json("-C", repo, "comments", bead, "--json", hard_deadline=hard_deadline)
     if not isinstance(comments, list):
         return None, False, None, None
     fields, index = latest_ask_in(comments)
     return fields, True, index, len(comments)
-
-
-def latest_ask_fields(repo, bead):
-    """The fields of the latest Ask on the Bead, or None when it carries none bd could read.
-
-    Answering an Ask reads the asking pane and the Ask's kind from them, and the landing
-    guard reads the kind (fac-as77.34.2, fac-as77.1.1).
-    """
-    return latest_ask_occurrence(repo, bead)[0]
 
 
 Answer = namedtuple("Answer", "date mark words")
@@ -1325,5 +1403,5 @@ def acted(argv):
 
 def open_ask_kind(repo, bead):
     """The kind of a Bead's latest Ask, or None when it carries none bd could read."""
-    fields = latest_ask_fields(repo, bead)
+    fields = latest_ask_occurrence(repo, bead)[0]
     return fields.get("kind") if fields else None
