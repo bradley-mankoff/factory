@@ -163,7 +163,7 @@ void test("a plain install then --claude adds the bridge without claiming a blan
 		}
 
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "the blank Chains file stays blank");
-		assert.doesNotMatch(out, /model lists already exist|left them unchanged/, "install does not claim blank model lists already exist");
+		assert.doesNotMatch(out, /model lists already exist|added no Claude models/, "install does not claim blank model lists already exist");
 	} finally {
 		removeMac(mac);
 	}
@@ -175,7 +175,7 @@ void test("a later install without --claude keeps the bridge on a Mac that has i
 	try {
 		// The Profile of a Mac that chose Claude before there was a choice to record.
 		writeFileSync(mac.profile, readFileSync(mac.profile, "utf8").replace(/^CLAUDE=.*$/m, ""));
-		const mine = `${JSON.stringify({ work: [{ model: "test/local-model", thinking: "max" }] }, null, 2)}\n`;
+		const mine = `${JSON.stringify({ work: [{ model: "test/local-model", thinking: "max" }], landing: [{ model: "test/landing-model", thinking: "low" }] }, null, 2)}\n`;
 		writeFileSync(chainsFile(mac), mine);
 
 		installOk(mac);
@@ -192,11 +192,11 @@ void test("a later install without --claude keeps the bridge on a Mac that has i
 	}
 });
 
-void test("install with --claude on a Mac that already has model lists leaves them unchanged and says how to put Claude in them", () => {
+void test("install with --claude on a Mac that already has model lists adds no Claude models to them and says how to put Claude in them", () => {
 	const mac = makeMac({ bare: true });
 
 	try {
-		const mine = `${JSON.stringify({ work: [{ model: "test/local-model", thinking: "max" }] }, null, 2)}\n`;
+		const mine = `${JSON.stringify({ work: [{ model: "test/local-model", thinking: "max" }], landing: [{ model: "test/landing-model", thinking: "low" }] }, null, 2)}\n`;
 		const path = chainsFile(mac);
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, mine);
@@ -206,7 +206,7 @@ void test("install with --claude on a Mac that already has model lists leaves th
 		assert.equal(readFileSync(path, "utf8"), mine, "the existing model lists are unchanged");
 		assert.match(
 			`${result.stdout}\n${result.stderr}`,
-			/left them unchanged[^\n]*put Claude in them/,
+			/added no Claude models to them[^\n]*put Claude in them/,
 			"install says in one sentence how to put Claude in the existing lists",
 		);
 		assert.match(

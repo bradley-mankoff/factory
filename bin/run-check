@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Runs the check that judges a Run at one of its steps, once for each tree and command.
 
-    run-check checks            before a build's reviews: the command given to this Run, else the
+    run-check checks            before a build's review: the command given to this Run, else the
                                 project's Bead check, else its full check
     run-check flow              the same, for the work agent's own finish
-    run-check task              the same, for factory-task, which has no reviews
-    run-check recheck           after a build's reviews: the Bead check, else the full check
+    run-check task              the same, for factory-task, which has no review
+    run-check recheck           before a build lands, after its review and any mending pass: the
+                                Bead check, else the full check
     run-check squash <command>  the command bin/land names, on the squash it would push
     run-check command           prints the command that runs `flow`, for the Workflow's prompts step
 
@@ -27,7 +28,7 @@ lets the person's own work go first, and saves its output the same way. A signal
 the check too.
 
 Every step prints CHECKS PASSED, FAILED or STOPPED, with the output's last forty lines. `checks` exits
-0, for the reviews to read what it printed; the others exit as the check did.
+0, for the review to read what it printed; the others exit as the check did.
 """
 import json
 import os

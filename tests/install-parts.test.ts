@@ -66,7 +66,7 @@ void test("the first install carries the names that did something into PARTS, do
 		);
 		assert.deepEqual(
 			namesIn(mac, "Library", "LaunchAgents").filter((name) => name.startsWith("factory.")),
-			["factory.bdui.plist", "factory.daily-promotion.plist", "factory.gm.plist", "factory.herdr.plist", "factory.hub.plist", "factory.models.plist", "factory.tmp-sweep.plist", "factory.watchdog.plist"],
+			["factory.bdui.plist", "factory.daily-promotion.plist", "factory.gm.plist", "factory.herdr.plist", "factory.hub.plist", "factory.models.plist", "factory.run-look.plist", "factory.tmp-sweep.plist", "factory.watchdog.plist"],
 			"the same login jobs, the status page's among them, and no Archon web page",
 		);
 

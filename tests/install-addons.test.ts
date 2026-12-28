@@ -100,7 +100,7 @@ const hubPort = pinnedValue("hub_port");
 const loginJobs = (mac: Mac): Array<string> =>
 	["factory.herdr.plist", "factory.bdui.plist", "factory.models.plist", "factory.watchdog.plist"].map((job) => join(mac.home, "Library", "LaunchAgents", job));
 
-void test("a neutral Profile writes nothing outside the Factory's folders but the GM's, the /tmp sweep's and the daily promotion login jobs", () => {
+void test("a neutral Profile writes nothing outside the Factory's folders but the login jobs of the GM, the /tmp sweep, the waiting Runs and the daily promotion", () => {
 	const mac = makeMac();
 
 	try {
@@ -130,6 +130,10 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 		assert.ok(
 			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.daily-promotion.plist")),
 			"the daily promotion login job is written with no setting naming it",
+		);
+		assert.ok(
+			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.run-look.plist")),
+			"the login job that starts the Runs that wait is written with no setting naming it",
 		);
 		assert.deepEqual(readdirSync(join(mac.home, ".agents", "skills")), ["code-review"], "the shared skills folder keeps only what it held");
 		assert.ok(lstatSync(stale).isSymbolicLink(), "the stale link is left alone while the part is off");
@@ -234,7 +238,7 @@ void test("naming only commands links the Factory's commands and drops its retir
 			assert.equal(existsSync(job), false, `no login-jobs job is written at ${job}`);
 		}
 
-		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "only the GM's, the /tmp sweep's and the daily promotion login jobs are loaded");
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "the GM's login job is loaded");
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.(herdr|bdui)\.plist/, "no login-jobs job is loaded");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

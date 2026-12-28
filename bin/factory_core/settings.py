@@ -479,8 +479,8 @@ def _require_parses(path, shown_as=None):
         raise Refused(f"the Profile at {shown} is not a shell file the shell can read ({error.replace(path, shown)})")
 
 
-# The last reading of each Profile, with the state of the file it was read from. A start that waits
-# for a slot looks again every two seconds, and each reading starts two shells.
+# The last reading of each Profile, with the state of the file it was read from. A full check that
+# waits for a slot (bin/full-check) asks for its limit four times a second, and each reading starts two shells.
 _LAST_READING = {}
 
 

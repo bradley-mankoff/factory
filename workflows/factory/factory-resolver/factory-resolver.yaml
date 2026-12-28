@@ -122,7 +122,7 @@ nodes:
   - id: resolve
     depends_on: [resolver-target]
     context: fresh
-    model: ["@work", medium]
+    model: ["@landing", medium]
     idle_timeout: 300000
     prompt: |
       $prompts.output.resolve
@@ -182,7 +182,7 @@ nodes:
     depends_on: [checks, resolver-target, code-map]
     when: "$resolve.output.outcome == 'resolved'"
     context: fresh
-    model: ["@spec-review", large]
+    model: ["@review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -210,6 +210,11 @@ nodes:
       Bead below already chose that side: a resolution that follows the answer the
       person gave approves on that point, because the person settled that clash
       themselves.
+
+      No other review follows yours, so hold the resolution against the convention
+      pages and the shared design too. This answer has no list of findings: put every
+      finding into `feedback`, each with its class, because that is all the Epic Owner
+      gets to read.
 
       The two sides and their heads are:
 

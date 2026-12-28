@@ -18,6 +18,7 @@ VERBS = {
     "out-of-work": ("waking", "out_of_work", "--project <repo>", "say when a project has nothing left to do"),
     "stuck": ("waking", "stuck", "<words>", "say what outside itself this project waits on"),
     "runs": ("runs", "runs", "[--json]", "the Runs going on this Mac, and the starts that wait"),
+    "unqueue": ("runs", "unqueue", "<bead id>", "take a waiting start for a Bead out of the queue"),
     "managers": ("managers", "managers", "[--json]", "the Managers running, how each is, and on which model"),
     "restart": ("managers", "restart", "<label>|--all [<why>]", "ask Managers to restart themselves once quiet"),
     "epic": ("epics", "epic", "<bead or epic id> [<field>]", "an Epic's branch, approval and state"),

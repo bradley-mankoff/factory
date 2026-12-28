@@ -20,7 +20,7 @@
  *
  * The seam is the check's own interface: scripts/grilling-check run as a program, with
  * the model it calls named by environment. A maintainer runs it live with nothing named,
- * so chain/pm drafts and chain/spec-review grades; a test names the stub provider's model
+ * so chain/pm drafts and chain/review grades; a test names the stub provider's model
  * and extension instead, and the check reaches the same pi calls.
  */
 import assert from "node:assert/strict";
@@ -445,7 +445,7 @@ void test("the grilling check reads its old skill from the fixed commit f3108f90
 	assert.equal(run.evidence?.oldSkillRef, "f3108f9034dbaead8ac2c4563848dc1191647486", "the evidence names the fixed old commit in full");
 });
 
-void test("the grilling check reaches a model that only an installed pi extension provides, as chain/pm and chain/spec-review are", () => {
+void test("the grilling check reaches a model that only an installed pi extension provides, as chain/pm and chain/review are", () => {
 	const run = runCheck("pass", { installedExtension: true, realPi: true });
 
 	assert.equal(run.status, 0, `the check passes with no extension named to it\n${run.stderr}\n${run.stdout}`);

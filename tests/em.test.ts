@@ -44,7 +44,6 @@ const clashingEpic = (): Epic => {
 	const made = epic(["main", "develop", "base"]);
 	const { mac, folder } = made;
 	mac.git(folder, "config", "core.excludesFile", join(mac.home, "none"));
-	mac.stand("archon-starts-runs", "");
 
 	for (const branch of ["develop", "base"]) {
 		mac.git(folder, "checkout", "-q", branch);
@@ -302,7 +301,7 @@ void test("the resolver works from the landing branch as origin has it, where th
 void test("where Archon refuses the resolver start, em says what it said about the conflict before the resolver existed", () => {
 	const made = clashingEpic();
 	const { mac, origin } = made;
-	mac.stand("archon-refuses-run", "workflow run factory-resolver");
+	mac.stand("archon-refuses", "workflow run factory-resolver");
 	const base = mac.git(origin, "rev-parse", "base");
 
 	const refused = made.em();
