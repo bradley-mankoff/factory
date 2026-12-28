@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
-import { promised } from "./factory-home.ts";
+import { factoryHome, promised } from "./factory-home.ts";
 import type { Json } from "./factory-home.ts";
 
 const page = join(import.meta.dirname, "..", "..", "bin");
@@ -160,7 +160,10 @@ export const seen = (root: PageElement): Array<string> => {
 	return [...(words ? [words] : []), ...root.kids.flatMap(seen)];
 };
 
+/** A tap, which a browser keeps from a button that is off. */
 export const tap = async (element: PageElement): Promise<void> => {
+	if (element.disabled) {return;}
+
 	assert.ok(element.onclick, `${element.textContent} can be tapped`);
 	await element.onclick({ stopPropagation: () => {} });
 };
@@ -186,9 +189,9 @@ export type Screen = {
 
 const served = new Map<string, string>();
 
-/** A screen's HTML as the server serves it, with a key of the test's own. */
+/** A screen's HTML as the server serves it, with the key kept in a home of the test's own. */
 const htmlOf = (name: string): string => {
-	const kept = served.get(name) ?? execFileSync("python3", ["-c", "import sys; sys.path.insert(0, sys.argv[1]); from factory_core.page.server import screen; print(screen(sys.argv[2], __BAR_TITLE__='Usage', __SETTINGS_BUTTON__='<button id=\"settings-button\">'))", page, name], { encoding: "utf8" });
+	const kept = served.get(name) ?? execFileSync("python3", ["-c", "import sys; sys.path.insert(0, sys.argv[1]); from factory_core.page.server import screen; print(screen(sys.argv[2], __BAR_TITLE__='Usage', __SETTINGS_BUTTON__='<button id=\"settings-button\">'))", page, name], { env: { ...process.env, HOME: factoryHome().home }, encoding: "utf8" });
 	served.set(name, kept);
 
 	return kept;

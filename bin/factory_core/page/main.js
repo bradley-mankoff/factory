@@ -1,6 +1,6 @@
 // The key this page was served with. An action posts it back, and the server
 // refuses an action without it, so another website in the browser cannot
-// act for the person. Made fresh by the server each time it starts.
+// act for the person.
 const ACTION_KEY = "__HUB_ACTION_KEY__";
 const sections = new Map();
 
@@ -151,16 +151,14 @@ function openForNewAsks(sectionKey, entry, projectName, asks) {
 
 // One action sent to the server with the page's key, then the page reloads
 // its data so the action's effect shows. An action that cannot be sent says
-// so in its entry's message span; a refusal shows the server's own message
-// there, where the person is looking, and so does a success: the server's own
-// words — which projects a global go set going, say — stand in that span
-// through the reload and the polls after it (the spans are kept across
-// refreshes, like the blocks holding them), instead of being thrown away
-// the moment the server answers. A refusal reloads too, because the page may
-// have shown what no longer stands. Both actions' senders below differ only
-// in the path they post to, the body they send and those two wordings, so the
-// mechanics live here once.
-async function postAction(entry, path, body, unsent, refused) {
+// so through `say`; a refusal says the server's own message there, and so
+// does a success: the server's own words — which projects a global go set
+// going, say. `say` also hears how it went: true when the server did it, false
+// when it refused, and null when no reply came. A refusal reloads too, because
+// the page may have shown what no longer stands. The senders below differ only
+// in the path they post to, the body they send, where the words go and those
+// two wordings, so the mechanics live here once.
+async function postAction(say, path, body, unsent, refused) {
   let reply;
 
   try {
@@ -170,7 +168,7 @@ async function postAction(entry, path, body, unsent, refused) {
       body: JSON.stringify(body),
     });
   } catch {
-    entry.message.textContent = unsent;
+    say(unsent, null);
 
     return;
   }
@@ -180,8 +178,15 @@ async function postAction(entry, path, body, unsent, refused) {
 
   try { message = (await reply.json()).message || ''; } catch { /* an answer with no body says nothing more */ }
 
-  entry.message.textContent = ok ? (typeof message === 'string' ? message : '') : message || refused;
+  say(ok ? (typeof message === 'string' ? message : '') : message || refused, ok);
   await reloadAfterAction();
+}
+
+// Words said in an entry's own message span, where the person is looking. The
+// spans are kept across refreshes, like the blocks holding them, so the words
+// stand through the polls after them.
+function sayBeside(entry) {
+  return (words) => { entry.message.textContent = words; };
 }
 
 // Which questions stood on the page at the last refresh, in their order and
@@ -205,10 +210,12 @@ function noteQuestions(shownAsks) {
 // What is said is `{ answer, decision }`, the person's words exactly as
 // typed or 'yes' from its one-tap button, or a round's `{ answers }` by
 // number; the server records either through factory answer as a pane answer
-// would. A refusal shows the server's own message on the Ask block itself,
-// where the person is looking, and leaves the typed words in their box: the
-// block is kept across refreshes (askBlock below), so neither the words nor
-// the message is wiped by the next poll.
+// would. Until the reply, which can take a minute, that question's buttons are
+// off and its block says so, and after a recorded answer until the page has read
+// its data again, or it would look as if nothing had happened. What went wrong
+// then stands on the block itself while that question is on it, and otherwise
+// in the one line at the top of the page, until the next answer is sent. The
+// typed words stay in their box.
 async function sendAnswer(entry, said) {
   if (performance.now() - questionsMovedAt <= 1000) {
     entry.message.textContent = 'The questions changed just before your tap, so nothing was sent. Look again, then tap again.';
@@ -216,16 +223,76 @@ async function sendAnswer(entry, said) {
     return;
   }
 
-  await postAction(entry, 'answer',
-    { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, ask: entry.ask.id, ...said },
+  const id = entry.ask.id;
+  const stands = () => entry.block.parentNode && entry.ask.id === id;
+  let recorded = null;
+
+  const say = (words, ok) => {
+    // The line may have broken after the server took the answer, and a question that is gone cannot be tried again.
+    const onceGone = ok === null ? 'No reply came to an answer whose question is gone now. It may have been recorded.' : words;
+
+    if (!stands()) {
+      sayAtTop(onceGone);
+
+      return;
+    }
+
+    entry.said = onceGone;
+
+    if (ok) { recorded = words; }
+    else { setSending(entry, false); }
+
+    if (words) { entry.message.textContent = words; }
+  };
+
+  document.getElementById('answer-message').textContent = '';
+
+  // What was said before this answer never comes to the top after it.
+  for (const other of askEntries.values()) { other.said = ''; }
+
+  setSending(entry, true);
+  entry.message.textContent = 'Sending…';
+  await postAction(say, 'answer',
+    { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, ask: id, ...said },
     'The answer could not be sent. Try again.', 'The answer was refused.');
+
+  if (recorded !== null && stands()) {
+    setSending(entry, false);
+    entry.message.textContent = recorded;
+  }
+}
+
+// The buttons that answer the question a block shows, off while its answer is
+// being sent, and on the body a refresh draws anew meanwhile too.
+function setSending(entry, sending) {
+  entry.sending = sending;
+
+  for (const button of entry.buttons) { button.disabled = sending; }
+}
+
+// The one line at the top of the page. Two answers can be under way at once, so
+// words join what stands there; only sending the next answer clears it.
+function sayAtTop(words) {
+  const line = document.getElementById('answer-message');
+
+  if (words) { line.textContent = line.textContent ? line.textContent + ' · ' + words : words; }
+}
+
+// The question a block showed is gone from it: answered, or another stands in
+// its place. What was said about its answer moves to the top of the page.
+function questionLeft(entry) {
+  if (entry.said) { sayAtTop(entry.said); }
+
+  entry.said = '';
+  entry.sending = false;
+  entry.message.textContent = '';
 }
 
 // One priority change sent to the server, then the page reloads its data so
 // the project takes its new place by priority then name. A refusal shows the
 // server's own message in the header, where the person is looking.
 async function sendPriority(entry, priority) {
-  await postAction(entry, 'priority', { project: entry.project, priority },
+  await postAction(sayBeside(entry), 'priority', { project: entry.project, priority },
     'The priority change could not be sent. Try again.', 'The priority change was refused.');
 }
 
@@ -234,7 +301,7 @@ async function sendPriority(entry, priority) {
 // data so the tap's effect shows. The server's own message shows on its
 // own line below the header row, where the person is looking.
 async function sendGo(entry) {
-  await postAction(entry, 'go', { project: entry.project },
+  await postAction(sayBeside(entry), 'go', { project: entry.project },
     'The go could not be sent. Try again.', 'The go was refused.');
 }
 
@@ -242,7 +309,7 @@ async function sendGo(entry) {
 // the priority floor that Notice, and the page reloads its data. A refusal
 // shows the server's own message beside the button.
 async function sendGoAll(entry) {
-  await postAction(entry, 'go-all', {},
+  await postAction(sayBeside(entry), 'go-all', {},
     'The go could not be sent. Try again.', 'The go was refused.');
 }
 
@@ -251,7 +318,7 @@ async function sendGoAll(entry) {
 // the floor the Profile now names. A refusal shows the server's own message
 // beside the control.
 async function sendFloor(entry, floor) {
-  await postAction(entry, 'floor', { floor },
+  await postAction(sayBeside(entry), 'floor', { floor },
     'The floor change could not be sent. Try again.', 'The floor change was refused.');
 }
 
@@ -454,6 +521,7 @@ function grillingRoundView(entry, round, sameAsk) {
   }
 
   const cards = [];
+  const buttons = [];
 
   for (const question of round.questions) {
     const cardElement = document.createElement('div');
@@ -486,6 +554,7 @@ function grillingRoundView(entry, round, sameAsk) {
     cardElement.append(controls);
     container.append(cardElement);
     cards.push(card);
+    buttons.push(yes);
   }
 
   const roundControls = document.createElement('div');
@@ -510,8 +579,9 @@ function grillingRoundView(entry, round, sameAsk) {
   roundControls.append(yesToAll);
   roundControls.append(submit);
   container.append(roundControls);
+  buttons.push(yesToAll, submit);
 
-  return { container, cards };
+  return { container, cards, buttons };
 }
 
 // One Ask waiting on the person, in full: its question word for word, its
@@ -702,6 +772,7 @@ function showAskBody(entry, ask) {
   if (round) {
     const view = grillingRoundView(entry, round, entry.shownId === ask.id);
     entry.grilling = view;
+    entry.buttons = view.buttons;
     // The plain box is gone with the plain body, so no stale typed words of
     // an earlier plain Ask survive into a later one through entry.typed.
     entry.typed = null;
@@ -742,8 +813,10 @@ function showAskBody(entry, ask) {
     entry.question = question;
     entry.controls = controls;
     entry.typed = typed;
+    entry.buttons = [yes, send];
   }
 
+  setSending(entry, entry.sending);
   entry.shownId = ask.id;
   entry.shownSignature = askBodySignature(ask);
 }
@@ -767,9 +840,11 @@ function askBlock(projectName, ask, parent, position) {
     const message = document.createElement('p');
     message.className = 'ask-message';
     block.append(message);
-    entry = { block, question: null, controls: null, context: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, shownId: null, shownSignature: null };
+    entry = { block, question: null, controls: null, context: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, buttons: [], sending: false, said: '', shownId: null, shownSignature: null };
     askEntries.set(key, entry);
   }
+
+  if (entry.ask.id !== ask.id) { questionLeft(entry); }
 
   entry.project = projectName;
   entry.ask = ask;
@@ -853,7 +928,7 @@ function askBlock(projectName, ask, parent, position) {
 // data arrives and an answered one leaves the page.
 function clearAsks(shown) {
   for (const [key, entry] of askEntries) {
-    if (!shown.has(key)) { entry.block.remove(); askEntries.delete(key); }
+    if (!shown.has(key)) { questionLeft(entry); entry.block.remove(); askEntries.delete(key); }
   }
 }
 

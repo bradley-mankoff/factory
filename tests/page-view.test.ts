@@ -38,6 +38,31 @@ const askOn = (screen: { body: PageElement }, question: string): PageElement => 
 const headings = (root: PageElement): Array<string> => root.kids.filter((each) => each.tagName === "DETAILS").map((each) => (each.kids[0]?.textContent ?? "").split(" ·")[0]);
 const words = (root: PageElement): string => seen(root).join(" ");
 
+/** Two questions that can stand on the page together. */
+const [first, second] = [ask(), ask({ id: "q-9", bead: "alpha-9", question: "The other?" })];
+
+/** What the line at the top of the page says about an answer whose question is gone. */
+const answerLine = (screen: Pick<Screen, "document">): string | undefined => screen.document.getElementById("answer-message")?.textContent;
+
+/** The main screen whose answers wait until the test replies, `reply` giving the oldest one its own and `lose` losing it on the way. */
+const openHeld = async (first: PageData) => {
+	let now = first;
+	const waiting: Array<{ resolve: (said: { status: number; message: string }) => void; reject: (why: Error) => void }> = [];
+	const screen = await openScreen("main", { "data.json": () => now, "answer": () => new Promise<{ status: number; message: string }>((resolve, reject) => { waiting.push({ resolve, reject }); }) });
+
+	return {
+		...screen,
+		show: async (data: PageData): Promise<void> => { now = data; screen.tick(); await turns(); },
+		reply: async (message: string, status = 200, after = now): Promise<void> => { now = after; waiting.shift()?.resolve({ status, message }); await turns(); },
+		lose: async (): Promise<void> => { waiting.shift()?.reject(new Error("the line is down")); await turns(); },
+	};
+};
+
+/** Lets everything run that waits for no answer to a tap. */
+const turns = async (): Promise<void> => {
+	for (let turn = 0; turn < 5; turn++) {await new Promise((resolve) => { setImmediate(resolve); });}
+};
+
 void test("the page counts what is going and gives each project and Epic a heading, one or many in words that agree", async () => {
 	const one = manager("alpha-1", "The page", { run_count: 1, runs: [run("r1", "factory-build · alpha-1.1", "work · gpt high")] });
 	const screen = await open(facts([project("alpha", { em_count: 1, run_count: 1, epic_managers: [one] })], { counts: { projects: 1, ems: 1, runs: 1 } }));
@@ -330,12 +355,12 @@ void test("after a refusal the page reads its facts again and shows the question
 	box(block).value = "This one";
 	await tap(button(block, "Answer"));
 	assert.ok(seen(block).includes("Which one, then?"));
-	assert.ok(seen(block).includes("the question has changed"));
+	assert.equal(answerLine(screen), "the question has changed");
+	assert.doesNotMatch(words(block), /the question has changed/, "it is not said beside a question it is not about");
 	assert.equal(box(block).value, "This one");
 });
 
 void test("a tap within a second of the questions moving sends nothing and asks for another, whichever button it is", async () => {
-	const [first, second] = [ask(), ask({ id: "q-9", bead: "alpha-9", question: "The other?" })];
 	const round = (id: string) => ask({ id, kind: "grilling", question: roundText, round: roundParts });
 
 	const cases: Array<[string, Array<Ask>, Array<Ask>, string, string]> = [
@@ -371,6 +396,155 @@ void test("a tap goes at once after the first showing, and after a refresh that 
 	await screen.show(facts([project("alpha", { asks: [ask()], epic_managers: [manager("alpha-1", "Another title")] })]));
 	await tap(button(askOn(screen, "Which one?"), "Yes"));
 	assert.equal(screen.sent.length, 2);
+});
+
+void test("from the tap until the reply every button of that question is off, it says so, and a second tap posts nothing", async () => {
+	const plain = ask();
+	const gate = ask({ kind: "gate", run: "run-1" });
+	const round = ask({ kind: "grilling", question: roundText, round: roundParts });
+
+	const cases: Array<[string, Ask, string, number]> = [
+		["a plain question's yes", plain, "Yes", 2],
+		["a plain question's words", plain, "Answer", 2],
+		["a gate's yes", gate, "Yes", 2],
+		["a gate sent back", gate, "Send back", 2],
+		["a whole round", round, "Yes to all", 5],
+		["a round's answers", round, "Submit answers", 5],
+	];
+
+	for (const [what, asked, name, count] of cases) {
+		const screen = await openHeld(withAsks([asked, second]));
+		const block = withClass(screen.body, "ask")[0];
+		const off = () => all(block).filter((each) => each.tagName === "BUTTON").map((each) => each.disabled);
+		const [allOff, allOn] = [Array<boolean>(count).fill(true), Array<boolean>(count).fill(false)];
+		box(block).value = "My words";
+		void tap(button(block, name));
+		assert.deepEqual([off(), seen(block).includes("Sending…")], [allOff, true], what);
+		assert.equal(button(askOn(screen, "The other?"), "Yes").disabled, false, "another question can be answered meanwhile");
+		await screen.show(withAsks([{ ...asked, spec: "Read since" }, second]));
+		assert.deepEqual([off(), seen(block).includes("Sending…")], [allOff, true], `${what}, after a refresh that draws it again`);
+		await tap(button(block, name));
+		assert.equal(screen.sent.length, 1, what);
+		await screen.reply("not now", 409);
+		assert.deepEqual([off(), seen(block).includes("Sending…"), seen(block).includes("not now"), box(block).value], [allOn, false, true, "My words"], `${what}, refused`);
+		void tap(button(block, name));
+		assert.equal(screen.sent.length, 2, `${what}, tapped again`);
+		assert.doesNotMatch(words(block), /not now/);
+		await screen.lose();
+		assert.deepEqual([off(), /could not be sent/.test(words(block)), box(block).value], [allOn, true, "My words"], `${what}, never sent`);
+		assert.equal(answerLine(screen), "", "it stands with its question");
+	}
+});
+
+void test("a warning about a recorded answer stands at the top once its question has left, until the next answer is sent", async () => {
+	for (const [what, meanwhile] of [["before the reply", [second]], ["after it", [first, second]]] as const) {
+		const screen = await openHeld(withAsks([first, second]));
+		void tap(button(askOn(screen, "Which one?"), "Yes"));
+		await screen.show(withAsks([...meanwhile]));
+		await screen.reply("no Manager runs yet", 200, withAsks([second]));
+		assert.equal(answerLine(screen), "no Manager runs yet", `the question left ${what}`);
+		await screen.show(withAsks([second]));
+		await screen.show(withAsks([second]));
+		assert.equal(answerLine(screen), "no Manager runs yet");
+		screen.pass(2);
+		void tap(button(askOn(screen, "The other?"), "Yes"));
+		assert.equal(answerLine(screen), "", "the next answer clears it");
+		await screen.reply("", 200, withAsks([]));
+		assert.deepEqual([answerLine(screen), withClass(screen.body, "ask").length], ["", 0], "a plain success shows no line");
+	}
+});
+
+void test("an older answer's failure never comes to the top after a later answer was sent, whether that one was warned about or went well", async () => {
+	for (const warning of ["no Manager runs yet", ""]) {
+		const screen = await openHeld(withAsks([first, second]));
+		void tap(button(askOn(screen, "Which one?"), "Yes"));
+		await screen.lose();
+		void tap(button(askOn(screen, "The other?"), "Yes"));
+		await screen.reply(warning, 200, withAsks([first]));
+		assert.match(words(askOn(screen, "Which one?")), /could not be sent/, "it still stands beside its own question");
+		await screen.show(withAsks([]));
+		assert.equal(answerLine(screen), warning);
+	}
+});
+
+void test("the warnings of two answers sent before either reply stand at the top together", async () => {
+	const screen = await openHeld(withAsks([first, second]));
+	void tap(button(askOn(screen, "Which one?"), "Yes"));
+	void tap(button(askOn(screen, "The other?"), "Yes"));
+	await screen.reply("the answer waits for em-one", 200, withAsks([second]));
+	await screen.reply("the answer waits for em-two", 200, withAsks([]));
+	assert.equal(answerLine(screen), "the answer waits for em-one · the answer waits for em-two");
+});
+
+void test("an answer no reply came to is said to be perhaps recorded once its question has left", async () => {
+	for (const [what, meanwhile] of [["before the line broke", []], ["after it", [first]]] as const) {
+		const screen = await openHeld(withAsks([first]));
+		void tap(button(askOn(screen, "Which one?"), "Yes"));
+		await screen.show(withAsks([...meanwhile]));
+		await screen.lose();
+		await screen.show(withAsks([]));
+		assert.match(answerLine(screen) ?? "", /may have been recorded/, what);
+		assert.doesNotMatch(answerLine(screen) ?? "", /Try again/, what);
+	}
+});
+
+void test("a recorded answer's buttons stay off until the page has read its facts again", async () => {
+	const reads: Array<() => void> = [];
+	let recorded = false;
+
+	const screen = await openScreen("main", {
+		"data.json": async () => {
+			if (recorded) {await new Promise<void>((resolve) => { reads.push(resolve); });}
+
+			return withAsks([first]);
+		},
+		"answer": () => {
+			recorded = true;
+
+			return { message: "" };
+		},
+	});
+
+	const block = askOn(screen, "Which one?");
+	const answering = tap(button(block, "Yes"));
+	await turns();
+	assert.deepEqual([reads.length, button(block, "Yes").disabled, seen(block).includes("Sending…")], [1, true, true]);
+	reads[0]();
+	await answering;
+	assert.deepEqual([button(block, "Yes").disabled, seen(block).includes("Sending…")], [false, false], "a question that still stands can be answered");
+});
+
+void test("a tap that sends no answer leaves the line at the top standing", async () => {
+	const screen = await openHeld(withAsks([first, second]));
+	void tap(button(askOn(screen, "Which one?"), "Yes"));
+	await screen.reply("no Manager runs yet", 200, withAsks([second]));
+	await tap(button(askOn(screen, "The other?"), "Yes"));
+	assert.deepEqual([screen.sent.length, answerLine(screen)], [1, "no Manager runs yet"]);
+});
+
+void test("a refusal whose question has left stands at the top, whenever it leaves", async () => {
+	const at = await openHeld(withAsks([first]));
+	void tap(button(askOn(at, "Which one?"), "Yes"));
+	await at.reply("no longer open", 409, withAsks([]));
+	assert.equal(answerLine(at), "no longer open");
+	const later = await openHeld(withAsks([first]));
+	void tap(button(askOn(later, "Which one?"), "Yes"));
+	await later.reply("Beads could not be read", 409);
+	assert.deepEqual([answerLine(later), seen(askOn(later, "Which one?")).includes("Beads could not be read")], ["", true]);
+	await later.show(withAsks([]));
+	assert.equal(answerLine(later), "Beads could not be read");
+});
+
+void test("a question that takes the place of one being answered can be answered itself, and the first one's reply stands at the top", async () => {
+	const screen = await openHeld(withAsks([first]));
+	void tap(button(askOn(screen, "Which one?"), "Yes"));
+	await screen.show(withAsks([ask({ id: "q-2", question: "And then?" })]));
+	const block = askOn(screen, "And then?");
+	assert.deepEqual([button(block, "Yes").disabled, words(block).includes("Sending…")], [false, false]);
+	screen.pass(2);
+	void tap(button(block, "Yes"));
+	await screen.reply("no Manager runs yet");
+	assert.deepEqual([answerLine(screen), button(block, "Yes").disabled, words(block).includes("Sending…")], ["no Manager runs yet", true, true], "the second is still being sent");
 });
 
 void test("an Ask in the old shape, a round written as text included, shows its text with one answer box and can be answered", async () => {

@@ -1,6 +1,7 @@
 """What the person may do from the page, and who counts as the person. An action needs the key the page
 was served with, and comes from this Mac itself or over Tailscale from the person's own login.
 """
+import functools
 import json
 import os
 import secrets
@@ -8,20 +9,35 @@ import subprocess
 from factory_core.page.freshness import invalidate_cache
 from factory_core.page.main_screen import entry_below_floor, roadmap_entry
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
-from factory_core.place import BIN
+from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import priority_floor
 from factory_core.reads import text_or_none
 
 
-# The key the page carries, made fresh each time this server starts. The page sends
-# it with every action it posts, and an action without it is refused: another
-# website open in the Mac's browser can reach this loopback address but cannot
-# read the page, so it cannot carry the key or answer for the person. The key is
-# required on every path (authorized), and the name the request arrives under
-# must still be this server's own — the loopback address at its port, or this
-# Mac's recorded Tailscale name — which is what refuses a rebound website that
-# read the key off the page through its own name.
-ACTION_KEY = secrets.token_urlsafe(32)
+@functools.lru_cache(maxsize=None)
+def action_key():
+    """The key the page carries, read once by each server from a file its owner alone can read.
+
+    The page sends it with every action it posts, and an action without it is refused:
+    another website open in the Mac's browser can reach this loopback address but cannot
+    read the page, so it cannot carry the key or answer for the person. The key is
+    required on every path (refusal), and the name the request arrives under
+    must still be this server's own — the loopback address at its port, or this
+    Mac's recorded Tailscale name — which is what refuses a rebound website that
+    read the key off the page through its own name.
+
+    It is kept in a file, not made at each start, because every Factory update starts the
+    server again and a page already open has to go on working.
+    """
+    descriptor = os.open(os.path.join(FACTORY_ROOT, "page-key"), os.O_RDWR | os.O_CREAT, 0o600)
+    with os.fdopen(descriptor, "r+") as kept:
+        os.fchmod(descriptor, 0o600)
+        key = kept.read().strip()
+        if not key:
+            key = secrets.token_urlsafe(32)
+            kept.seek(0)
+            kept.write(key)
+        return key
 
 
 # The port this server serves on, set by main from its argument: the port a
@@ -91,8 +107,10 @@ def at_recorded_tailscale_name(host, recorded_name):
     return name is not None and name == recorded_name.strip().lower().rstrip(".")
 
 
-def authorized(handler):
-    """Whether a request acting on the page — answering an Ask, changing a priority — comes from the person.
+def refusal(handler, not_the_person):
+    """Why a request acting on the page — answering an Ask, changing a priority — is refused, or None
+    when it comes from the person. `not_the_person` is what a request with the right key hears when
+    its address or login is not the person's.
 
     Every answer carries the key the page was served with, with no exception:
     a Tailscale login is an email address, not a secret, and any website open
@@ -114,8 +132,8 @@ def authorized(handler):
     same-origin, and only the name it arrived under refuses it.
     """
     key = handler.headers.get("X-Hub-Key")
-    if key is None or not secrets.compare_digest(key.encode("utf-8", "ignore"), ACTION_KEY.encode()):
-        return False
+    if key is None or not secrets.compare_digest(key.encode("utf-8", "ignore"), action_key().encode()):
+        return "This page is out of date, so nothing was changed. Reload the page, then try again."
     recorded_login, recorded_name = recorded_tailscale_identity()
     login = handler.headers.get("Tailscale-User-Login")
     host = handler.headers.get("Host")
@@ -126,7 +144,7 @@ def authorized(handler):
     # loopback request from the Mac's own browser carries none of the three. The
     # Host alone cannot tell the two apart: Serve copies the client's Host header
     # unchanged and routes HTTPS by the TLS server name, so a tagged tailnet device
-    # — sent no identity headers at all — can arrive through Serve reading ACTION_KEY
+    # — sent no identity headers at all — can arrive through Serve reading the key
     # off the page and naming the loopback address at this server's port as its Host.
     # Only a request with none of the three headers counts as the Mac itself.
     forwarded = any(
@@ -134,13 +152,15 @@ def authorized(handler):
         for name in ("X-Forwarded-For", "X-Forwarded-Host", "Tailscale-User-Login")
     )
     if forwarded:
-        return (
+        from_the_person = (
             login is not None
             and recorded_login is not None
             and secrets.compare_digest(login.strip().encode("utf-8", "ignore"), recorded_login.encode())
             and at_recorded_tailscale_name(host, recorded_name)
         )
-    return loopback_at_hub_port(host)
+    else:
+        from_the_person = loopback_at_hub_port(host)
+    return None if from_the_person else not_the_person
 
 
 def answer_ask(payload):
@@ -161,8 +181,8 @@ def answer_ask(payload):
     words. Words alone never decide a gate, because whether "looks good, ship it"
     approves is a reading, and nothing here reads.
 
-    Returns (status, message): the status the page is answered with, and factory
-    answer's own line when it refuses.
+    Returns (status, message): the status the page is answered with, and what factory
+    answer says went wrong, with a recorded answer too. All went well when that is empty.
     """
     if not isinstance(payload, dict):
         return 400, "the answer must name a project, an Ask and the person's words"
@@ -217,7 +237,7 @@ def answer_ask(payload):
     invalidate_cache()
     if result.returncode != 0:
         return 409, (result.stderr or result.stdout).strip() or "factory answer refused the answer"
-    return 200, result.stdout.strip()
+    return 200, result.stderr.strip()
 
 
 def _as_the_person():

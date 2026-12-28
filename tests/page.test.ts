@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -457,6 +457,59 @@ void test("an answer to a question on a Bead is recorded while Archon does not a
 	assert.match(bead(mac, "alpha", "alpha-2").comments?.at(-1)?.text ?? "", /: approve$/);
 });
 
+void test("a page opened before the server starts again has its answer recorded after it", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	ask(mac, folder, "alpha-1", "decision", "When?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const before = await servePage(mac);
+	const [key, shown] = [await before.key(), await shownOn(before, "alpha", "alpha-1")];
+	await before.stop();
+	const after = await servePage(mac);
+	const answered = await after.act("/answer", { ...shown, answer: "Ship it tonight." }, { "X-Hub-Key": key });
+	assert.equal(answered.status, 200, answered.message);
+	assert.match(bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "", /Ship it tonight\.$/);
+});
+
+void test("the page's key is kept where its owner alone can read and write it, and made anew when its file is missing or empty", async () => {
+	const mac = factoryHome();
+	const file = join(mac.factory, "page-key");
+
+	/** The key a server started now puts in its page. */
+	const started = async (): Promise<string> => {
+		const page = await servePage(mac);
+		const key = await page.key();
+		await page.stop();
+		assert.equal(statSync(file).mode & 0o777, 0o600);
+
+		return key;
+	};
+
+	const first = await started();
+	assert.ok(first.length >= 32, "too long to guess");
+	rmSync(file);
+	const second = await started();
+	writeFileSync(file, "");
+	chmodSync(file, 0o644);
+	const third = await started();
+	assert.equal(new Set([first, second, third]).size, 3, "each is a new key");
+	assert.ok(third.length >= 32, "an empty file is no key");
+});
+
+void test("the server says nothing about an answer when all went well, and what went wrong when no Manager runs to act on it", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	ask(mac, folder, "alpha-1", "decision", "Which one?", "em-alpha-alpha-1");
+	ask(mac, folder, "alpha-2", "decision", "When?");
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	const page = await servePage(mac, { FACTORY_ANSWER_START_SECONDS: "0.5" });
+	assert.deepEqual(await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "The second." }), { status: 200, message: "" });
+	const kept = await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-2"), answer: "Tonight." });
+	assert.equal(kept.status, 200);
+	assert.match(kept.message, /^factory: no Manager runs yet to act on it .*the answer waits for pm-alpha/);
+	assert.ok(bead(mac, "alpha", "alpha-2").labels?.includes("answered"));
+});
+
 void test("only the person acts: the page's key, at this Mac's own address or over Tailscale as the login install recorded", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { priority: 2, beads: [epic("alpha-1")] });
@@ -465,19 +518,29 @@ void test("only the person acts: the page's key, at this Mac's own address or ov
 	const page = await servePage(mac);
 	const serve = { Host: "mac.tailnet.ts.net", "X-Forwarded-For": "100.64.0.1", "Tailscale-User-Login": "person@example.com" };
 	const change = { project: "alpha", priority: 0 };
+	const acts = [["/priority", change], ["/floor", { floor: 0 }], ["/go", { project: "alpha" }], ["/go-all", {}], ["/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "Yes" }]] as const;
 
 	for (const [who, headers] of Object.entries<Record<string, string>>({
-		"no key": { "X-Hub-Key": "" },
 		"another name for the loopback address": { Host: "evil.example" },
 		"the loopback name at another port": { Host: "127.0.0.1:1" },
 		"another person on the tailnet": { ...serve, "Tailscale-User-Login": "other@example.com" },
 		"a tagged device, which has no login": { ...serve, "Tailscale-User-Login": "", Host: `127.0.0.1:${page.port}` },
 		"the login under another name": { ...serve, Host: "evil.example" },
 	})) {
-		for (const [path, payload] of [["/priority", change], ["/floor", { floor: 0 }], ["/go", { project: "alpha" }], ["/go-all", {}], ["/answer", { project: "alpha", bead: "alpha-1", run: null, answer: "Yes" }]] as const) {
-			assert.equal((await page.act(path, payload, headers)).status, 403, `${path} from ${who}`);
+		for (const [path, payload] of acts) {
+			const refused = await page.act(path, payload, headers);
+			assert.deepEqual([refused.status, /^only the person can /.test(refused.message)], [403, true], `${path} from ${who}: ${refused.message}`);
 		}
 	}
+
+	for (const [what, key] of [["no key", ""], ["another key", "a-key-of-an-older-page"]]) {
+		for (const [path, payload] of acts) {
+			const refused = await page.act(path, payload, { "X-Hub-Key": key });
+			assert.deepEqual([refused.status, /reload the page/i.test(refused.message)], [403, true], `${path} with ${what}: ${refused.message}`);
+		}
+	}
+
+	assert.deepEqual(bead(mac, "alpha", "alpha-1").labels, ["waiting-on-human"], "none of them answered it");
 
 	assert.equal(bead(mac, "alpha", "alpha-root").priority, 2);
 	assert.equal((await page.act("/priority", change, serve)).status, 200, "the person's own phone");

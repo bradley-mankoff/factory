@@ -72,6 +72,10 @@ export type PageServer = {
 	until: <Found>(what: string, find: (data: PageData) => Found | false | null | undefined, seconds?: number) => Promise<Found>;
 	/** An act of the person's own from this Mac's browser: the key the page carries, at the loopback address. */
 	act: (path: string, payload: Json, headers?: Record<string, string>) => Promise<{ status: number; message: string }>;
+	/** The key a page opened now carries. */
+	key: () => Promise<string>;
+	/** Ends this server, as an update does before the next one starts. */
+	stop: () => Promise<void>;
 };
 
 /** Every Ask a project's section shows, at its own level and under its Epic Managers. */
@@ -132,7 +136,8 @@ export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}): Promise
 		});
 
 	const data: PageServer["data"] = async () => promised<PageData>((await ask("/data.json")).body);
-	let key: string | undefined;
+	const key: PageServer["key"] = async () => /const ACTION_KEY = "([^"]+)"/.exec((await ask("/")).body)?.[1] ?? "";
+	let opened: string | undefined;
 
 	return {
 		port,
@@ -148,10 +153,16 @@ export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}): Promise
 			}
 		},
 		act: async (path, payload, headers = {}) => {
-			key ??= /const ACTION_KEY = "([^"]+)"/.exec((await ask("/")).body)?.[1] ?? "";
-			const reply = await ask(path, { method: "POST", body: JSON.stringify(payload), headers: { "Content-Type": "application/json", "X-Hub-Key": key, ...headers } });
+			opened ??= await key();
+			const reply = await ask(path, { method: "POST", body: JSON.stringify(payload), headers: { "Content-Type": "application/json", "X-Hub-Key": opened, ...headers } });
 
 			return { status: reply.status, message: promised<{ message: string }>(reply.body).message };
+		},
+		key,
+		stop: async () => {
+			const ended = new Promise((resolve) => { server.once("exit", resolve); });
+			server.kill("SIGKILL");
+			await ended;
 		},
 	};
 };
