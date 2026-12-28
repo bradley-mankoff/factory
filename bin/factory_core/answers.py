@@ -63,9 +63,8 @@ import sys
 
 from factory_core import managers
 from factory_core.asks import (
-    APPROVE, GM_GRANTS_BY_KIND, LANDING, REJECT, answer_comment, comment_text, gate_ask_id, gm_grants,
-    is_human_gate, latest_ask_in, on_the_standing_grant, one_at_a_time, open_question,
-    read_answer, record_answer, record_gm_decision,
+    APPROVE, GM_GRANTS_BY_KIND, LANDING, REJECT, answer_comment, ask_and_its_answer, gate_ask_id, gm_grants,
+    is_human_gate, on_the_standing_grant, one_at_a_time, open_question, record_answer, record_gm_decision,
 )
 from factory_core.epics import epic_of_bead
 from factory_core.place import BIN, adopt_person_path
@@ -93,14 +92,12 @@ def landing_state(repo, bead):
     comments = bd_json("-C", repo, "comments", bead, "--json")
     if not isinstance(comments, list):
         return "unreadable", None
-    asked = max((place for place, each in enumerate(comments) if (latest_ask_in([each])[0] or {}).get("kind") == LANDING), default=None)
-    if asked is None:
+    fields, answer = ask_and_its_answer(comments, LANDING)
+    if fields is None:
         return "missing", None
-    answers = [found for found in (read_answer(comment_text(each)) for each in comments[asked + 1:]) if found]
-    if not answers:
+    if answer is None:
         return "open", None
-    mark, words = answers[-1].mark, answers[-1].words
-    return {"yes": "approved", "no": "rejected"}.get(mark, "other"), words
+    return {"yes": "approved", "no": "rejected"}.get(answer.mark, "other"), answer.words
 
 
 def _manager_for(bead, label, repo):

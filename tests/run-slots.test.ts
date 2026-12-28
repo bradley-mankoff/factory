@@ -14,7 +14,7 @@ import type { Answer, ArchonRun, Home } from "./fixtures/factory-home.ts";
 
 type Start = { folder?: string; env?: NodeJS.ProcessEnv };
 
-type WaitingListed = { project: string; asked: string; bead: string; pane: string; workflow: string; what: string; why: string };
+type WaitingListed = { project: string; asked: string; bead: string; pane: string; workflow: string; what: string; follows: string; why: string };
 
 /** A Run somebody else started, which takes one of this Mac's places. */
 const otherRun = (status = "running", id = "99999999-9999-9999-9999-999999999999"): ArchonRun => ({ id, status, workflow_name: "factory-research", user_message: "pm-other · other-1" });
@@ -474,8 +474,8 @@ void test("a P0 Epic lifts its builds ahead of every project, and a P0 piece onl
 	assert.match(lifted, /place 1 of 4 in the queue/);
 	assert.ok(lifted.includes(liftedWhy), lifted);
 	assert.deepEqual(waiting(mac).slice(0, 2), [
-		{ project: "appd", asked: "appd-epic0.1", bead: "appd-epic0.1", pane: "pm-appd", workflow: "factory-build", what: "factory-build Run for Bead appd-epic0.1", why: liftedWhy },
-		{ project: "appb", asked: "appb-epic1.1", bead: "appb-epic1.1", pane: "pm-appb", workflow: "factory-build", what: "factory-build Run for Bead appb-epic1.1", why: ordinaryWhy },
+		{ project: "appd", asked: "appd-epic0.1", bead: "appd-epic0.1", pane: "pm-appd", workflow: "factory-build", what: "factory-build Run for Bead appd-epic0.1", follows: "", why: liftedWhy },
+		{ project: "appb", asked: "appb-epic1.1", bead: "appb-epic1.1", pane: "pm-appb", workflow: "factory-build", what: "factory-build Run for Bead appb-epic1.1", follows: "", why: ordinaryWhy },
 	]);
 	const text = mac.run("factory", ["runs"]).stdout;
 	assert.ok(text.includes(`waiting 1  factory-build Run for Bead appd-epic0.1: ${liftedWhy}\n`), text);
