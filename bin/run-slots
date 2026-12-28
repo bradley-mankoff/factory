@@ -26,12 +26,18 @@ seconds old, and fewer Runs build than MAX_RUNS. `building` in factory_core/runs
 count. When Archon does not answer, nothing starts. The spacing is there because four builds that
 began in one minute once took this Mac's load past 60.
 
-**Already started.** Starting a request and deleting it are two steps, and a look cut off between
-them (a restart of the Mac does it) would start the same thing twice at the next look. So before a
-look starts a request it asks Archon whether the start already happened: whether a Run with the same
-message and Workflow began after the request was written, or for a resume, whether that Run is
-building again. If so, the request is deleted as one this look started, and nothing starts. When
-Archon does not answer, the request stays for the next look.
+**The mark.** Starting a request and deleting it are two steps, and a look cut off
+between them (a restart of the Mac does it) would start the same thing twice at the next look. So
+just before a look calls Archon it writes `starting_at` into the request, under the one lock it
+already holds. A request carrying that mark when a look begins was cut off in that gap, and the look
+settles it before anything else starts, wherever it stands in the order: for a fresh start it asks
+Archon for a Run of that Workflow begun since the mark, and for a resume, whether that Run builds
+again. When there is one, the request is deleted as one an earlier look started, its pane is told
+the Run's id, and nothing starts. When there is none, the mark is taken off and the request waits
+like any other. When Archon does not answer, the mark stays, nothing starts, and only the levels
+of what waits are refreshed for the screens. A request without a mark was never handed to Archon,
+so a look asks Archon nothing about it at all: two starts asked for in the same words, in two
+folders or differing only in an `--input`, are therefore both built, each in its turn.
 
 **The order** is the build order (factory_core/build_order.py). With room the look reads the levels of
 all that wait from Beads, one listing for each project, and starts the first; a request that waits
@@ -52,8 +58,9 @@ said to a refused start is kept beside the requests as <id>.log.
 **A start that hangs.** A look holds the one lock while it starts a request, so a start Archon hangs
 on would hold every later look and start behind it without a word. A start gets two minutes (a
 detached start returned after 1.2 seconds when tried on 2026-12-27). Then the look ends its call and
-asks the same question: a start that happened counts as accepted, one that did not leaves the list
-like a refused one, and when Archon does not answer that either, the request stays.
+asks the same question, from the mark on: a start that happened counts as accepted, one that did not
+leaves the list like a refused one, and when Archon does not answer that either, the request stays
+marked for the next look to settle.
 
 Archon starts under the utility clamp, through `/usr/sbin/taskpolicy -c utility`, and all that a Run
 starts inherits it, so builds give way to the person's own work. Where taskpolicy is missing or cannot
@@ -146,7 +153,9 @@ def new_request(arguments):
         "asked_at": time.time(),
         "bead": bead,
         "workflow": workflow,
+        "message": "" if is_resume else message,
         "resumes": resumed,
+        "supersedes": supersedes_of(arguments),
         "description": f"resume of Run {resumed[:8]}" if is_resume else run_words(workflow, bead),
         **build_order.default_levels(answered=False),
         "levels_asked_at": 0,
@@ -281,8 +290,7 @@ def positional_words(rest):
 def workflow_and_message(arguments):
     """The Workflow and message Archon reads from a fresh start's arguments: the first of the
     positional words is the Workflow and all the rest joined by spaces are the message. A start
-    typed by hand, quoted or not, has its sentence there instead of a Manager's `<pane> · <bead>`,
-    and it is the same message."""
+    typed by hand, quoted or not, has its sentence there instead of a Manager's `<pane> · <bead>`."""
     words = positional_words(arguments[2:])
     return (words[0] if words else ""), " ".join(words[1:])
 
@@ -297,23 +305,6 @@ def supersedes_of(arguments):
     return ""
 
 
-def already_started(archon, request):
-    """The Run a request was already started as, "" when Archon says it was not, or None when
-    Archon cannot say."""
-    if request["resumes"]:
-        again = runs.building_again(archon, request["resumes"], ASK_SECONDS)
-        return None if again is None else request["resumes"] if again else ""
-    workflow, message = workflow_and_message(request["arguments"])
-    superseded = supersedes_of(request["arguments"])
-    if not workflow and superseded:
-        # With `--supersedes` alone, Archon starts the old Run again from its record.
-        recorded = runs.recorded_workflow_and_message(archon, superseded, ASK_SECONDS)
-        if recorded is None:
-            return None
-        workflow, message = recorded
-    return runs.started_after(archon, workflow, message, request["asked_at"], ASK_SECONDS) if workflow else ""
-
-
 def look(archon, spacing, own=None):
     """One look, made under the lock. `own` is the request whose caller hears the outcome itself, so
     its pane gets no Notice."""
@@ -324,7 +315,7 @@ def look(archon, spacing, own=None):
 
     def tell(request, line):
         if own is None or request["id"] != own["id"]:
-            tell_pane(request["pane"], line)
+            runs.tell_pane(request["pane"], line)
 
     def accepted(request, run_id):
         # The request goes first: a look cut off after this must not find it again.
@@ -332,19 +323,31 @@ def look(archon, spacing, own=None):
         Path(LAST_START).touch()
         os.utime(LAST_START, (began, began))
         Path(start_requests.path_of(request, "log")).unlink(missing_ok=True)
-        tell(request, f"run-slots: the {request['description']} you queued is now Run {run_id}, holding a Run slot.")
+        tell(request, runs.begun_notice(request, run_id))
         return Looked(request, run_id=run_id)
 
-    # Asked before room is counted, because the Run a cut-off look started may hold the last place.
-    request = first = requests[0]
-    begun_as = already_started(archon, first)
-    if begun_as:
-        return accepted(first, begun_as)
-    no_room = why_no_room(archon, spacing)
-    if no_room:
+    def refresh_stale():
         old = seconds_from_environment("FACTORY_RUN_LEVELS_OLD_SECONDS", LEVELS_OLD_SECONDS)
         read_levels(archon, [each for each in requests if began - each["levels_asked_at"] > old])
+
+    # A marked request was cut off mid-start by an earlier look. Settling it comes before anything
+    # else starts, wherever it stands now: the Run it may have begun holds a place, and passing it
+    # over for what stands ahead would leave it to be started a second time at a later look.
+    for marked in [each for each in requests if each.get("starting_at")]:
+        begun_as = runs.started_from_mark(archon, marked, ASK_SECONDS)
+        if begun_as is None:
+            refresh_stale()
+            return Looked(no_room=f"Archon does not answer whether the {marked['description']}, which an earlier look was starting, has begun")
+        if begun_as:
+            return accepted(marked, begun_as)
+        del marked["starting_at"]
+        start_requests.write(marked)
+
+    no_room = why_no_room(archon, spacing)
+    if no_room:
+        refresh_stale()
         return Looked(no_room=no_room)
+    request = requests[0]
     if len(requests) > 1:
         read_levels(archon, requests)
         # Reading takes seconds, in which upkeep may have begun to hold starts back.
@@ -352,13 +355,6 @@ def look(archon, spacing, own=None):
         if held:
             return Looked(no_room=held)
         request = min(requests, key=build_order.queue_key)
-        if request is not first:
-            # The levels just read chose another request, whose start nobody has asked about yet.
-            begun_as = already_started(archon, request)
-            if begun_as:
-                return accepted(request, begun_as)
-    if begun_as is None:
-        return Looked(no_room="Archon does not answer whether that start has begun")
     run_id, said = start(archon, request)
     if run_id is None:
         return Looked(no_room=f"{said}, nor whether the start has begun")
@@ -386,7 +382,13 @@ def start(archon, request):
     What Archon says goes to a file and not through a pipe, because its detached owner keeps the pipe
     open for as long as the Run lives. It gets a session of its own, so that neither the end of the
     login job nor of the asking pane's shell command ends it.
+
+    The mark is written first, under the lock this look holds: a look cut off after Archon accepts
+    the start but before the request is deleted leaves a marked request, which the next look settles
+    by asking for a Run begun since the mark.
     """
+    request["starting_at"] = time.time()
+    start_requests.write(request)
     arguments, folder = request["arguments"], request["folder"]
     at = arguments.index("--") if "--" in arguments else len(arguments)
     # Asked for in the one form whose acceptance can be read, whatever the caller chose.
@@ -414,18 +416,9 @@ def start(archon, request):
     if accepted:
         return accepted.group(1), ""
     if timed_out:
-        return already_started(archon, request), "Archon did not answer within two minutes"
+        return runs.started_from_mark(archon, request, ASK_SECONDS), "Archon did not answer within two minutes"
     last_words = " ".join(" ".join(line for line in said.splitlines() if line.strip()).split())
     return "", last_words[-240:] or "it gave no reason"
-
-
-def tell_pane(pane, line):
-    """Leaves a Notice for the Manager pane that asked, through bin/tell-pm."""
-    if pane:
-        try:
-            subprocess.run([str(Path(__file__).resolve().with_name("tell-pm")), "--known", pane, line], capture_output=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
 
 
 def taskpolicy_program():

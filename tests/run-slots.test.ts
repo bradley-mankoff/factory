@@ -666,8 +666,14 @@ void test("in a folder with no Beads a start of any kind asks bd nothing and is 
 /** The ISO time `minutes` ago, as Archon stamps a Run's last activity. */
 const isoMinutesAgo = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
 
-/** A look killed while the stand-in Archon hangs on the start it accepted: the Run stands, the request still waits. */
-const lookKilledWhileArchonHangs = async (mac: Home): Promise<void> => {
+/** Clears a hanging stand-in Archon and the pid it wrote, as a caller ending the hang would. */
+const clearHang = (mac: Home): void => {
+	for (const name of ["archon-hang-start", "archon-hang.pid"]) {rmSync(join(mac.env.STAND_INS ?? "", name), { force: true });}
+};
+
+/** A look killed while the stand-in Archon hangs on a start it has "accepted" or left "unanswered". The request still waits, and Archon answers again afterwards. */
+const lookKilledWhileArchonHangs = async (mac: Home, hang: "accepted" | "unanswered"): Promise<void> => {
+	mac.stand("archon-hang-start", hang);
 	const looking = spawn(join(root, "bin", "run-slots"), ["--", archonOf(mac), "factory", "look"], { cwd: mac.home, env: { ...mac.env, FACTORY_RUN_SPACING_SECONDS: "0", FACTORY_RUN_START_TIMEOUT_SECONDS: "60" }, stdio: "ignore" });
 	const closed = new Promise((resolve) => {looking.once("close", resolve);});
 	const pidPath = join(mac.env.STAND_INS ?? "", "archon-hang.pid");
@@ -694,11 +700,8 @@ const lookKilledWhileArchonHangs = async (mac: Home): Promise<void> => {
 	} finally {
 		if (looking.exitCode === null) {looking.kill("SIGKILL");}
 	}
-};
 
-/** Clears a hanging stand-in Archon and the pid it wrote, as a caller ending the hang would. */
-const clearHang = (mac: Home): void => {
-	for (const name of ["archon-hang-start", "archon-hang.pid"]) {rmSync(join(mac.env.STAND_INS ?? "", name), { force: true });}
+	clearHang(mac);
 };
 
 /** Asserts the stand-in Archon that hangs on a start is gone: the pid it wrote names no living process. */
@@ -721,9 +724,7 @@ const assertHangEnded = async (mac: Home): Promise<void> => {
 
 /** Looks twice after a look was killed while Archon hung on the start it had accepted. */
 const lookAfterAKilledLook = async (mac: Home): Promise<void> => {
-	mac.stand("archon-hang-start", "accepted");
-	await lookKilledWhileArchonHangs(mac);
-	clearHang(mac);
+	await lookKilledWhileArchonHangs(mac, "accepted");
 	look(mac);
 	look(mac);
 };
@@ -791,24 +792,232 @@ for (const { what, args } of typedStarts) {
 	});
 }
 
-void test("when Archon does not answer whether such a Run exists, the request stays and is not started", () => {
-	const mac = withPlaces(1);
+/** The ids of the Runs the stand-in Archon has recorded. */
+const recordedRuns = (mac: Home): Array<string> => promised<Array<{ id: string }>>(readFileSync(join(mac.env.STAND_INS ?? "", "runs.json"), "utf8")).map((run) => run.id);
+
+/** The request files on disk now, as the look reads and rewrites them: what a test here needs of one is its mark and its message. */
+const requestsOnDisk = (mac: Home): Array<{ starting_at?: number; message?: string; description?: string }> => readdirSync(join(mac.factory, "run-requests")).filter((name) => name.endsWith(".json")).map((name) => promised<{ starting_at?: number; message?: string; description?: string }>(readFileSync(join(mac.factory, "run-requests", name), "utf8")));
+
+void test("two waiting starts with the same Workflow and message in two folders each get their own Run", () => {
+	const mac = withPlaces(2);
 	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	const appb = mac.project("appb", { beads: [piece("appb-1.1", 2, "appb-root")] });
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
+	build(mac, appb, "appa-1.1");
 	mac.run("factory", ["resume"]);
-	mac.runs([]);
-	// Archon answers how many Runs build, but not the list the look asks for a Run begun since the request.
+	look(mac);
+	look(mac);
+	assert.deepEqual(started(mac), ["appa-1.1", "appa-1.1"], "both starts were handed to Archon");
+	assert.deepEqual(waiting(mac), []);
+	assert.equal(new Set(recordedRuns(mac)).size, 2, "and each became a Run of its own");
+});
+
+void test("two waiting starts in one folder that differ only in an --input each get their own Run", () => {
+	const mac = withPlaces(2);
+	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	mac.run("factory", ["pause"]);
+	ask(mac, ["run", "factory-build", "pm-appa · appa-1.1", "--input", "colour=red"], { folder: appa });
+	ask(mac, ["run", "factory-build", "pm-appa · appa-1.1", "--input", "colour=blue"], { folder: appa });
+	mac.run("factory", ["resume"]);
+	look(mac);
+	look(mac);
+	assert.deepEqual(started(mac), ["appa-1.1", "appa-1.1"], "both starts were handed to Archon");
+	assert.deepEqual(waiting(mac), []);
+	assert.equal(new Set(recordedRuns(mac)).size, 2, "and each became a Run of its own");
+});
+
+void test("a look at a request without a mark asks Archon only how many Runs build before it starts it", () => {
+	const { mac } = oneWaiting();
+	const before = mac.log("archon").split("\n").filter(Boolean).length;
+	look(mac);
+	const calls = mac.log("archon").split("\n").filter(Boolean).slice(before).map((line) => promised<Array<string>>(line));
+	const asked = calls.filter((args) => args[1] !== "run" && args[1] !== "resume");
+	assert.deepEqual(asked, [
+		["workflow", "runs", "--all", "--status", "pending", "--limit", "200", "--json"],
+		["workflow", "runs", "--all", "--status", "running", "--limit", "200", "--json"],
+		["workflow", "status", "--all", "--json"],
+	], "no list of Runs begun since the request was asked for, and no Run was read by its id");
+	assert.deepEqual(started(mac), ["appa-1.1"], "the request then started as any other");
+});
+
+void test("a look killed after the mark but before Archon accepted the start is followed by looks that take the mark off and start the request once", async () => {
+	const { mac } = oneWaiting();
+	await lookKilledWhileArchonHangs(mac, "unanswered");
+	assert.deepEqual(waitingBeads(mac), ["appa-1.1"], "the request the killed look marked still waits");
+	assert.ok(requestsOnDisk(mac)[0]?.starting_at !== undefined, "and the killed look left its mark on it, written before it called Archon");
+
+	mac.run("factory", ["pause"]);
+	look(mac);
+	assert.deepEqual(waitingBeads(mac), ["appa-1.1"], "and it waits like any other while the Factory is paused");
+	assert.equal(requestsOnDisk(mac)[0]?.starting_at, undefined, "the mark is taken off when no Run began since it");
+	assert.equal(started(mac).length, 1, "only the killed look handed it to Archon, and Archon accepted nothing");
+
+	mac.run("factory", ["resume"]);
+	look(mac);
+	look(mac);
+	assert.deepEqual(started(mac).slice(1), ["appa-1.1"], "the looks after it start the request once");
+	assert.deepEqual(waiting(mac), []);
+	assert.equal(recordedRuns(mac).length, 1, "exactly one Run was recorded for it");
+});
+
+void test("when Archon does not answer about a marked request, the request and its mark stay and nothing starts", async () => {
+	const { mac } = oneWaiting();
+	await lookKilledWhileArchonHangs(mac, "accepted");
+	// Archon answers how many Runs build, but not the list that names a Run begun since the mark.
 	mac.stand("archon-broken-args", "runs --all --limit");
 	look(mac);
 	look(mac);
 	assert.deepEqual(waitingBeads(mac), ["appa-1.1"], "the request stays");
-	assert.deepEqual(started(mac), [], "nothing starts");
+	assert.ok(requestsOnDisk(mac)[0]?.starting_at !== undefined, "and its mark stays");
+	assert.deepEqual(started(mac), ["appa-1.1"], "nothing starts, and the killed look's start is not made again");
+	assert.deepEqual(notices(mac, "pm-appa"), [], "and no pane is told of a start Archon may or may not have accepted");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
 	look(mac);
-	assert.deepEqual(started(mac), ["appa-1.1"], "once Archon answers, the request starts as any other");
-	assert.deepEqual(waiting(mac), []);
+	assert.deepEqual(waiting(mac), [], "once Archon answers, the marked request is only deleted");
+	assert.deepEqual(started(mac), ["appa-1.1"], "and it is not started again");
+	assert.equal(notices(mac, "pm-appa").length, 1, "and its pane is told the Run's id then");
+});
+
+void test("a look killed after Archon accepted a fresh start deletes its request even when another request has moved ahead of it since", async () => {
+	const mac = withPlaces(1);
+	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root"), piece("appa-1.2", 2, "appa-root")] });
+	mac.run("factory", ["pause"]);
+	build(mac, appa, "appa-1.1");
+	build(mac, appa, "appa-1.2");
+	mac.run("factory", ["resume"]);
+	mac.runs([]);
+	await lookKilledWhileArchonHangs(mac, "accepted");
+	assert.deepEqual(started(mac), ["appa-1.1"], "the killed look handed the first start to Archon");
+
+	setPriority(appa, "appa-1.2", 0);
+	// A look Archon cannot answer about the mark refreshes the levels and starts nothing.
+	mac.stand("archon-broken-args", "runs --all --limit");
+	look(mac, { FACTORY_RUN_LEVELS_OLD_SECONDS: "0" });
+	assert.deepEqual(waitingBeads(mac), ["appa-1.2", "appa-1.1"], "the other request now stands ahead of the marked one");
+	assert.deepEqual(started(mac), ["appa-1.1"], "and nothing started while Archon could not answer");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
+
+	look(mac);
+	assert.deepEqual(waitingBeads(mac), ["appa-1.2"], "the marked request is deleted wherever it stands, and the one ahead of it still waits");
+	assert.deepEqual(started(mac), ["appa-1.1"], "and it is not started again");
+	assert.match(notices(mac, "pm-appa")[0] ?? "", /factory-build Run for Bead appa-1\.1 you queued is now Run 00000000-1111-1111-1111-111111111111/);
+
+	mac.runs([]);
+	look(mac);
+	assert.deepEqual(started(mac), ["appa-1.1", "appa-1.2"], "the request ahead of it then starts in its turn");
+});
+
+void test("a look killed after Archon accepted a resume deletes its request even when another request has moved ahead of it since", async () => {
+	const mac = withPlaces(1);
+	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root"), piece("appa-1.2", 2, "appa-root")] });
+	const paused = "22222222-2222-2222-2222-222222222222";
+	mac.runs([{ id: paused, status: "paused", user_message: "pm-appa · appa-1.2" }]);
+	mac.run("factory", ["pause"]);
+	ask(mac, ["resume", paused], { folder: appa });
+	build(mac, appa, "appa-1.1");
+	mac.run("factory", ["resume"]);
+	await lookKilledWhileArchonHangs(mac, "accepted");
+	assert.deepEqual(started(mac), ["resume"], "the killed look handed the resume to Archon");
+
+	setPriority(appa, "appa-1.1", 0);
+	// A look Archon cannot answer about the mark (it cannot read the Run) refreshes the levels and starts nothing.
+	mac.stand("archon-broken-args", "workflow get");
+	look(mac, { FACTORY_RUN_LEVELS_OLD_SECONDS: "0" });
+	assert.deepEqual(waitingBeads(mac), ["appa-1.1", "appa-1.2"], "the other request now stands ahead of the marked resume");
+	assert.deepEqual(started(mac), ["resume"], "and nothing started while Archon could not answer");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
+
+	look(mac);
+	assert.deepEqual(waitingBeads(mac), ["appa-1.1"], "the marked resume is deleted wherever it stands, and the one ahead of it still waits");
+	assert.deepEqual(started(mac), ["resume"], "and it is not resumed again");
+
+	mac.runs([]);
+	look(mac);
+	assert.deepEqual(started(mac), ["resume", "appa-1.1"], "the request ahead of it then starts in its turn");
+});
+
+void test("factory unqueue of a marked request whose Run exists says that it has started and names the Run", async () => {
+	const { mac } = oneWaiting();
+	await lookKilledWhileArchonHangs(mac, "accepted");
+
+	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
+	assert.notEqual(result.status, 0, result.stdout);
+	assert.match(result.stderr, /has started as Run 00000000-1111-1111-1111-111111111111/);
+	assert.match(result.stderr, /archon workflow cancel 00000000-1111-1111-1111-111111111111/);
+	assert.doesNotMatch(result.stderr, /took out of the queue/, "it never says it took out a start that is building");
+	assert.deepEqual(waiting(mac), [], "the marked request is deleted");
+	assert.deepEqual(started(mac), ["appa-1.1"], "and it is not started again");
+	const told = notices(mac, "pm-appa");
+	assert.equal(told.length, 1, told.join("\n"));
+	assert.match(told[0] ?? "", /factory-build Run for Bead appa-1\.1 you queued is now Run 00000000-1111-1111-1111-111111111111, holding a Run slot\./);
+});
+
+void test("factory unqueue of a marked resume whose Run builds again says that it has started and names the Run", async () => {
+	const mac = withPlaces(1);
+	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	const paused = "22222222-2222-2222-2222-222222222222";
+	mac.runs([{ id: paused, status: "paused", user_message: "pm-appa · appa-1.1" }]);
+	mac.run("factory", ["pause"]);
+	ask(mac, ["resume", paused], { folder: appa, env: { FACTORY_PM_AGENT: "pm-appa" } });
+	mac.run("factory", ["resume"]);
+	await lookKilledWhileArchonHangs(mac, "accepted");
+
+	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
+	assert.notEqual(result.status, 0, result.stdout);
+	assert.match(result.stderr, new RegExp(`has started as Run ${paused}`));
+	assert.match(result.stderr, new RegExp(`archon workflow cancel ${paused}`));
+	assert.doesNotMatch(result.stderr, /took out of the queue/, "it never says it took out a start that is building");
+	assert.deepEqual(waiting(mac), [], "the marked request is deleted");
+	assert.deepEqual(started(mac), ["resume"], "and it is not resumed again");
+	const told = notices(mac, "pm-appa");
+	assert.equal(told.length, 1, told.join("\n"));
+	assert.match(told[0] ?? "", new RegExp(`resume of Run 22222222 you queued is now Run ${paused}, holding a Run slot\\.`));
+});
+
+void test("a waiting request holds the message of its start in a field message, empty for a resume", () => {
+	const mac = withPlaces(1);
+	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	const paused = "22222222-2222-2222-2222-222222222222";
+	mac.runs([{ id: paused, status: "paused", user_message: "pm-appa · appa-1.1" }]);
+	mac.run("factory", ["pause"]);
+	build(mac, appa, "appa-1.1");
+	ask(mac, ["resume", paused], { folder: appa });
+
+	const held = requestsOnDisk(mac);
+	assert.equal(held.find((each) => each.description === "factory-build Run for Bead appa-1.1")?.message, "pm-appa · appa-1.1", "a fresh start holds what follows its Workflow's name");
+	assert.equal(held.find((each) => each.description === "resume of Run 22222222")?.message, "", "and a resume holds none");
+});
+
+void test("factory unqueue of a marked request Archon cannot answer about ends nonzero, says so, and keeps the request", async () => {
+	const { mac } = oneWaiting();
+	await lookKilledWhileArchonHangs(mac, "accepted");
+	// Archon answers how many Runs build, but not the list that names a Run begun since the mark.
+	mac.stand("archon-broken-args", "runs --all --limit");
+
+	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
+	assert.notEqual(result.status, 0, result.stdout);
+	assert.match(result.stderr, /Archon could not be read, so whether the marked start for Bead appa-1\.1 has started is not known; it stays in the queue/);
+	assert.deepEqual(waitingBeads(mac), ["appa-1.1"], "the marked request stays");
+	assert.ok(requestsOnDisk(mac)[0]?.starting_at !== undefined, "and its mark stays");
+	assert.deepEqual(notices(mac, "pm-appa"), [], "and no pane is told of a start Archon may or may not have accepted");
+	assert.deepEqual(started(mac), ["appa-1.1"], "only the killed look handed it to Archon");
+});
+
+void test("factory unqueue of a marked request whose Run never began takes it out of the queue", async () => {
+	const { mac } = oneWaiting();
+	await lookKilledWhileArchonHangs(mac, "unanswered");
+
+	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /took out of the queue: factory-build Run for Bead appa-1\.1/);
+	assert.deepEqual(waiting(mac), [], "the marked request is deleted");
+	assert.deepEqual(started(mac), ["appa-1.1"], "only the killed look handed it to Archon, and Archon accepted nothing");
+	assert.deepEqual(notices(mac, "pm-appa"), [], "and no pane is told of a Run that does not exist");
+
+	look(mac);
+	assert.deepEqual(started(mac), ["appa-1.1"], "and a later look never starts it");
 });
 
 void test("a waiting resume of a Run Archon does not have is refused, and the next request still starts", () => {
@@ -836,6 +1045,22 @@ void test("a running Run whose owner is unreachable no longer counts once nothin
 	mac.runs([{ ...otherRun(), owner: "unreachable", last_activity_at: isoMinutesAgo(20) }]);
 	assert.match(build(mac, appa, "appa-1.1"), /started factory-build Run for Bead appa-1\.1/);
 	assert.deepEqual(started(mac), ["appa-1.1"], "the dead Run gave its place back");
+});
+
+void test("a pending Run counts as building while its last activity is under ten minutes old", () => {
+	const mac = withPlaces(1);
+	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	mac.runs([{ ...otherRun("pending"), last_activity_at: isoMinutesAgo(5) }]);
+	assert.match(build(mac, appa, "appa-1.1"), /queued for a free Run slot/);
+	assert.deepEqual(started(mac), []);
+});
+
+void test("a pending Run no longer counts once nothing in it has moved for ten minutes", () => {
+	const mac = withPlaces(1);
+	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	mac.runs([{ ...otherRun("pending"), last_activity_at: isoMinutesAgo(20) }]);
+	assert.match(build(mac, appa, "appa-1.1"), /started factory-build Run for Bead appa-1\.1/);
+	assert.deepEqual(started(mac), ["appa-1.1"], "the dead pending Run gave its place back");
 });
 
 void test("a running Run whose owner is reachable counts however long nothing in it has moved", () => {

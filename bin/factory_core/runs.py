@@ -26,13 +26,18 @@ down" for "nothing is building".
     factory runs --json   {"runs": [...], "waiting": [...], "held_back": "<why>" or ""}
     factory unqueue <bead id>
                           take the waiting start for a Bead out of the queue, and say which it was.
-                          With none waiting it ends nonzero, and names each Run going for the Bead
-                          with the command that stops it, because it never stops one itself
+                          A request a cut-off look marked as being started is settled first: when
+                          its Run exists this says so and names it, and the pane that asked is told
+                          the Run's id as a look would tell it, and when Archon cannot say
+                          whether it exists the request stays. With none waiting it ends nonzero,
+                          and names each Run going for the Bead with the command that stops it,
+                          because it never stops one itself
 """
 import functools
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from contextlib import suppress
@@ -52,9 +57,10 @@ GOING = ("running", "paused", "pending")
 # Well above what a Mac can hold going at once, so none is crowded out of the answer.
 GOING_LIMIT = 200
 RECENT_LIMIT = 100
-# How long a Run whose owner Archon calls unreachable still counts after nothing in it moved:
-# the owner may only be slow to answer, and its Run would then build uncounted.
-UNREACHABLE_OLD_SECONDS = 600.0
+# How long a Run still counts after nothing in it moved, when Archon gives it no live owner:
+# a running one whose owner is unreachable may only be slow to answer, and a pending one
+# whose process died has no owner at all. After ten minutes neither is taken as building.
+DEAD_OLD_SECONDS = 600.0
 # How long one listing may take when `factory unqueue` asks which Runs are going, so that an Archon
 # that hangs does not hold the command for ever.
 UNQUEUE_ASK_SECONDS = 60.0
@@ -326,15 +332,19 @@ def _owners(archon, timeout):
 
 
 def _is_dead(row, owner, now):
-    """Whether a Run's process was killed, though Archon lists it as running for ever."""
+    """Whether a Run's process was killed, though Archon lists it for ever: a running one whose
+    owner is unreachable, or a pending one (which has no owner), in which nothing has moved
+    for ten minutes. A Run Archon cannot date is never taken as dead."""
     moved = _epoch(row.get("last_activity_at"))
-    return row.get("status") == "running" and owner == "unreachable" and moved is not None and now - moved >= UNREACHABLE_OLD_SECONDS
+    if moved is None or now - moved < DEAD_OLD_SECONDS:
+        return False
+    return row.get("status") == "pending" or (row.get("status") == "running" and owner == "unreachable")
 
 
 def building(archon, timeout):
     """The Runs that take one of this Mac's places, or None when the Archon named cannot say within
-    `timeout` seconds: those pending or running in any project, without the running ones whose owner
-    is unreachable and in which nothing has moved for ten minutes. A paused Run builds nothing.
+    `timeout` seconds: those pending or running in any project, without the dead ones (`_is_dead`).
+    A paused Run builds nothing.
 
     It asks for the pending ones first, so a Run that begins to run between the two answers is in both
     of them and never in neither. While Archon names no owners, every Run counts."""
@@ -355,17 +365,16 @@ def bead_of(archon, run, timeout):
     return None if row is None or row.get("ok") is False else pane_and_bead(str(row.get("user_message") or ""))[1]
 
 
-def started_after(archon, workflow, message, asked_at, timeout):
-    """The id of a Run of this Workflow with this message that began after `asked_at`, "" when there
-    is none, or None when the Archon named cannot say within `timeout` seconds. Archon stamps a start
-    to the second, so a Run begun in the very second of `asked_at` counts."""
+def started_after(archon, workflow, since, timeout):
+    """The id of a Run of this Workflow that began at or after `since`, "" when there is none, or
+    None when the Archon named cannot say within `timeout` seconds. Archon stamps a start to the
+    second, so a Run begun in the very second of `since` counts."""
     rows = _rows("--limit", str(GOING_LIMIT), archon=archon, timeout=timeout)
     if rows is None:
         return None
     for row in rows:
         began = _epoch(row.get("started_at"))
-        same = (row.get("workflow_name") or "", row.get("user_message") or "") == (workflow, message)
-        if same and began is not None and int(began) >= int(asked_at):
+        if (row.get("workflow_name") or "") == workflow and began is not None and int(began) >= int(since):
             return str(row["id"])
     return ""
 
@@ -383,11 +392,28 @@ def building_again(archon, run, timeout):
     return None if owner is None else owner != "unreachable"
 
 
-def recorded_workflow_and_message(archon, run, timeout):
-    """The Workflow and message Archon recorded for a Run, both "" when it has no such Run, or None
-    when the Archon named cannot say within `timeout` seconds."""
+def recorded_workflow(archon, run, timeout):
+    """The Workflow Archon recorded for a Run, "" when it has no such Run, or None when the Archon
+    named cannot say within `timeout` seconds."""
     row = _answer(archon, "get", run, timeout=timeout)
-    return None if row is None else (str(row.get("workflow_name") or ""), str(row.get("user_message") or ""))
+    return None if row is None else str(row.get("workflow_name") or "")
+
+
+def started_from_mark(archon, request, timeout):
+    """The Run a marked request (bin/run-slots) was already started as, "" when Archon says it was
+    not, or None when it cannot say within `timeout` seconds for one question."""
+    if archon is None:
+        return None
+    if request["resumes"]:
+        again = building_again(archon, request["resumes"], timeout)
+        return None if again is None else request["resumes"] if again else ""
+    workflow = request["workflow"]
+    if not workflow and request["supersedes"]:
+        # With `--supersedes` alone, Archon starts the old Run again under its Workflow.
+        workflow = recorded_workflow(archon, request["supersedes"], timeout)
+        if workflow is None:
+            return None
+    return started_after(archon, workflow, request["starting_at"], timeout) if workflow else ""
 
 
 def recent(limit=RECENT_LIMIT):
@@ -479,21 +505,53 @@ def runs(argv):
         print("nothing is building and nothing waits")
 
 
+def tell_pane(pane, line):
+    """Leaves a Notice for the Manager pane that asked for a start, through bin/tell-pm, best
+    effort: the pane may be closed, and the start it is told of has already happened either way."""
+    if pane:
+        try:
+            subprocess.run([os.path.join(BIN, "tell-pm"), "--known", pane, line], capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+def begun_notice(request, run_id):
+    """What the pane that asked is told when its request, no longer on the list, became a Run."""
+    return f"run-slots: the {request['description']} you queued is now Run {run_id}, holding a Run slot."
+
+
 def unqueue(argv):
     """`factory unqueue <bead id>`: see the top of this module."""
     if len(argv) != 1:
         sys.exit("usage: factory unqueue <bead id>")
     bead = argv[0]
-    # A look holds this lock until Archon has answered its start, so none is taken out from under it.
+    # A look still running holds this lock until Archon has answered its start, so no request is
+    # taken out from under it. A marked request a cut-off look left behind holds no lock, so it is
+    # settled here under it, as a look settles it, before anything is deleted.
     with start_requests.locked():
-        taken = [each for each in start_requests.waiting() if each["bead"] == bead]
-        for each in taken:
+        archon, begun, taken = find_archon(), [], []
+        for each in [one for one in start_requests.waiting() if one["bead"] == bead]:
+            run_id = started_from_mark(archon, each, UNQUEUE_ASK_SECONDS) if each.get("starting_at") else ""
+            if run_id is None:
+                sys.exit(f"factory: Archon could not be read, so whether the marked start for Bead {bead} has started is not known; it stays in the queue")
+            if run_id:
+                begun.append((each, run_id))
+            else:
+                taken.append(each)
+        for each in [*taken, *(request for request, _ in begun)]:
             start_requests.remove(each)
             # A start that Archon hung on leaves its log beside a request that still waits.
             with suppress(FileNotFoundError):
                 os.unlink(start_requests.path_of(each, "log"))
+    took = "took out of the queue: " + "; ".join(each["description"] for each in taken)
+    if begun:
+        # Told here, whoever ran this command, because no later look will find the request.
+        for each, run_id in begun:
+            tell_pane(each["pane"], begun_notice(each, run_id))
+        said = [f"{each['description']} has started as Run {run_id}; stop it with: archon workflow cancel {run_id}" for each, run_id in begun]
+        sys.exit("factory: " + "; ".join([took, *said] if taken else said))
     if taken:
-        print("took out of the queue: " + "; ".join(each["description"] for each in taken))
+        print(took)
         return
     nothing_waits = f"factory: no start for Bead {bead} is waiting in the queue"
     # Asked once the lock is free, so that a slow Archon holds up no look.
