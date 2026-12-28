@@ -583,6 +583,42 @@ void test("publishing a local project moves it to a private GitHub repo and swit
 	});
 });
 
+void test("publishing a hand-made project with no .archon folder finishes, lands by pull request, and leaves the checkout clean", () => {
+	onMac(connectedMac(), (mac) => {
+		const folder = folderOf(mac, name);
+		mkdirSync(folder, { recursive: true });
+		execFileSync("git", ["init", "-q", "-b", "main", folder], { env: mac.env });
+		writeFileSync(join(folder, "README.md"), `# ${name}\n`);
+		execFileSync("git", ["-C", folder, "add", "README.md"]);
+		commitAsTestNewcomer(folder, `Start ${name}`);
+		execFileSync("bd", ["init", "--non-interactive", "--quiet"], { cwd: folder, env: mac.env });
+		const exclude = join(folder, ".git", "info", "exclude");
+		assert.equal(readFileSync(exclude, "utf8").split("\n").includes(".archon/.env"), false, "the exclude file names no .archon/.env beforehand");
+		const main = git(folder, "rev-parse", "main");
+		const standin = githubStandin(mac);
+		const published = publishProject(mac, [name]);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.match(
+			`${published.stdout}${published.stderr}`,
+			/is now private on GitHub at https:\/\/github\.com\/test-newcomer\/demo-project with pull-request landing\./,
+			"the command says the project is private on GitHub with pull-request landing",
+		);
+		assert.equal(remoteRef(standin, "refs/heads/main"), main, "GitHub's main names the project's main");
+		assert.equal(readFileSync(join(folder, ".archon", ".env"), "utf8"), "FACTORY_LANDING=pull-request\n", "publishing writes the landing and nothing else, and asks for no check command");
+
+		const landing = spawnSync(join(factoryRoot(mac), "bin", "factory"), ["settings", "LANDING", "--here"], {
+			cwd: folder,
+			encoding: "utf8",
+			env: mac.env,
+		});
+
+		assert.equal(landing.status, 0, landing.stderr || landing.stdout);
+		assert.equal(landing.stdout.trim(), "pull-request", "the project's landing in force is pull-request, over this Mac's squash");
+		assert.equal(readFileSync(exclude, "utf8").split("\n").filter((line) => line === ".archon/.env").length, 1, "the exclude file now keeps the settings file out of git, once");
+		assert.equal(git(folder, "status", "--porcelain"), "", "the checkout is clean after publishing");
+	});
+});
+
 void test("publishing sends origin's promoted main and develop tips to GitHub, not the local branches behind them, and keeps the local remote folder, naming where it stands", () => {
 	onMac(localProject(), (mac) => {
 		const folder = folderOf(mac, name);

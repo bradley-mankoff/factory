@@ -60,8 +60,28 @@ def remotes_folder():
     return os.path.join(FACTORY_ROOT, "remotes")
 
 
+def keep_settings_out_of_git(folder):
+    """Keeps a project's `.archon/.env` out of git, as `setup_project` in scripts/install.sh does:
+    one line, added once, in the exclude file of the git folder every worktree shares,
+    so that no `.gitignore` changes and the checkout stays clean."""
+    common = run_or_stop(folder, "find the project's git folder", ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]).strip()
+    exclude = os.path.join(common, "info", "exclude")
+    held = open(exclude).read() if os.path.exists(exclude) else ""
+    if ".archon/.env" in held.splitlines():
+        return
+    os.makedirs(os.path.dirname(exclude), exist_ok=True)
+    with open(exclude, "a") as handle:
+        if held and not held.endswith("\n"):
+            handle.write("\n")
+        handle.write(".archon/.env\n")
+
+
 def set_landing(folder, landing):
-    """The project's landing, as its `.archon/.env` names it for bin/land to prefer over the Profile."""
+    """The project's landing, as its `.archon/.env` names it for bin/land to prefer over the Profile.
+
+    A project made by hand has no `.archon/` folder yet, so this makes it."""
+    os.makedirs(os.path.join(folder, ".archon"), exist_ok=True)
+    keep_settings_out_of_git(folder)
     path = os.path.join(folder, ".archon", ".env")
     lines = open(path).read().splitlines() if os.path.exists(path) else []
     landing_at = [i for i, line in enumerate(lines) if line.startswith("FACTORY_LANDING=")]
@@ -233,7 +253,8 @@ def publish(argv):
 
     Run it in the project or name it: `factory publish` or `factory publish <name>`. The project
     keeps its folder, its git history and its Beads; only its remote moves, from the Mac's
-    remote folder to GitHub, and its landing switches from squash to pull requests. What it will push is
+    remote folder to GitHub, and its landing switches from squash to pull requests. It does
+    not set the project up for Runs, which needs a check command only the project can name. What it will push is
     worked out before anything is made or changed: main, develop and the landing branch the project
     names. A project with no main and no named landing branch is refused with both ways forward. GitHub
     receives each of them at whichever of the local branch and the old origin
