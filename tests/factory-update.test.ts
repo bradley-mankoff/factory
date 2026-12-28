@@ -616,7 +616,7 @@ void test("factory update --extensions reports a local checkout the Profile chos
 		"the exception the Profile chose is named instead of silently passed over",
 	);
 
-	for (const [folder, kept] of [[managersFolder(mac), localCheckout], [managersFolder(mac), `npm:${pinnedValue("web_search")}`], [runsFolder(mac), `npm:${pinnedValue("web_search")}`]]) {
+	for (const [folder, kept] of [[managersFolder(mac), localCheckout], [managersFolder(mac), pinnedValue("PI_WEB_ACCESS")], [runsFolder(mac), pinnedValue("PI_WEB_ACCESS")]]) {
 		const after: unknown = JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
 		assert.ok(isPackageList(after) && after.packages.includes(kept), `${kept} still stands in ${folder}, a pinned one at its version`);
 	}

@@ -15,8 +15,8 @@
 #
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
 # Human, 2026-10-21), except Archon's home, which the Profile names; the settings a person
-# edits are in ~/.config/factory. Steps outside those folders are opt-in add-ons the
-# Profile names: `commands` links the Factory's commands into ~/.local/bin, drops a
+# edits are in ~/.config/factory. Steps outside those folders are opt-in parts the
+# Profile's PARTS names: `commands` links the Factory's commands into ~/.local/bin, drops a
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
 # that start the herdr server and the board at login, refresh both pi folders' model
@@ -30,8 +30,11 @@
 # it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
 # deletes scratch left in /tmp for two days at login and every six hours; and the GM grants file
 # (`~/.local/state/factory/gm/grants`), which every install touches with no setting
-# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). An install
-# into any home but the account's own leaves every login job out (may_change_login_jobs). Project Managers
+# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). A part
+# taken out of PARTS loses its launchd jobs at the next install. `usage-app` and `memory-app`
+# turn the login jobs of two menu bar apps on, and install turns them off without those names;
+# it writes neither app nor its job file, which belong to repos of their own. An install into
+# any home but the account's own leaves every login job out (may_change_login_jobs). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and run through the commands/pi script; the person's pi is left as it is
@@ -95,33 +98,7 @@ profile=$config/profile
 archon_version=0.19.0
 build_pi_version=1.9.0
 manager_pi_version=1.11.0
-# One Claude bridge for both Factory pi folders: the Factory's fork of pi-claude-bridge, upstream
-# 0.13.4 with what Runs and Managers need of it. It finds the Claude Agent SDK from its own folder,
-# because Archon runs Run nodes inside its compiled program, where the stock lookup by bare name
-# fails and every Claude call falls to the next model. It lists Opus 5.6 and Sonnet 5.6, which the
-# build set's pi does not. It gives a bash call that names no timeout 1800 seconds, not Claude Code's
-# 120 (fac-as77.100.2). And it keeps Claude's prompt cache when a section of the prompt changes
-# mid-conversation, so the conversation is not paid for again. Drop the fork once upstream has these
-# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). It runs under the pi of both sets.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3
-# The Gemini bridge a Manager Chain's antigravity/ entries need (fac-as77.98):
-# @estebanforge/pi-antigravity-bridge, which reaches the person's Google AI plan
-# through Google's own agy program. It goes into the Managers' pi folder only:
-# inside a Run node Archon's own tools replace the bridge's shadow tools, so
-# every agy command would run twice (fac-as77.99.1). It is pinned exactly, like
-# the web search, so pi update --extensions cannot move it, and it sits outside
-# both version sets because its release moves on its own. Its peer range is
-# pi ^1.9.0, which fits the Managers' 1.11.0. 1.23.12 is the release pi-chains
-# supports (its quota wording is checked against that release), and the first
-# carrying both start-up warning fixes: 1.23.9 silences the duplicate
-# auth-metadata warning, and 1.23.12 checks for the sign-in marker a keychain
-# login leaves on disk, so it no longer reports a missing login.
-antigravity_bridge=npm:@estebanforge/pi-antigravity-bridge@1.23.12
-# The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
-# the bridge is, so pi update --extensions cannot move it. It sits outside both version
-# sets above, because its release moves on its own.
-web_search=pi-web-access@0.48.0
-# The Beads board, beads-ui, which the login-jobs add-on starts at login (fac-mre8.7).
+# The Beads board, beads-ui, which the login-jobs part starts at login (fac-mre8.7).
 # A newcomer has no bdui until install brings it with npm, so install installs this
 # version globally before writing the board's login job. 0.12.6 is the version on the
 # Human's Mac (/opt/homebrew/lib/node_modules/beads-ui).
@@ -229,18 +206,19 @@ ensure_homebrew_env() {
 	exit 1
 }
 
-# Whether the Profile names one add-on. Every step install takes outside the Factory's
-# folders runs only when the Profile names its add-on, except the GM's login job, the /tmp
-# sweep's login job and the GM's grants file, which every install writes with no setting
-# naming them, so a neutral Profile's install writes nothing else outside them (fac-amz.5,
-# fac-0r6.2, fac-as77.31.4, fac-as77.31.7, fac-as77.76.1). FACTORY_ADDONS holds the Factory's
-# own add-ons and VETTED_EXTENSIONS the vetted ones; both ship empty and setup records
-# the person's ticks there. An unset list, from a Profile written before the key existed,
-# names nothing, so such a Mac keeps the core alone until its person opts in.
-addon_on() {
-	case " ${FACTORY_ADDONS-} ${VETTED_EXTENSIONS-} " in
-	*" $1 "*) return 0 ;;
-	esac
+# Whether the Profile's PARTS names one part. Install writes outside the Factory's folders
+# only for a part PARTS names, except the GM's login job, the /tmp sweep's login job and the
+# GM's grants file, which every install writes with no setting naming them (fac-amz.5,
+# fac-0r6.2, fac-as77.31.4, fac-as77.31.7, fac-as77.76.1). A part PARTS does not name is
+# switched off: drop_unasked_jobs takes its login jobs away, and switch_app_jobs turns an
+# app's job off. PARTS ships empty and setup records the person's ticks there.
+# install_factory has refused any name the settings list does not know; usage-page and
+# memory-page are known there but asked about only by the status page. A value may run over
+# lines or end in a carriage return, so it is read word by word.
+part_on() {
+	for part in $(printf '%s' "${PARTS-}" | tr '\r' ' '); do
+		[ "$part" != "$1" ] || return 0
+	done
 	return 1
 }
 
@@ -248,7 +226,7 @@ addon_on() {
 # shipped example, which is neutral; an edited Profile is never overwritten. Every
 # path that reads the Profile ships it first, because ARCHON_HOME comes from it.
 ship_profile() {
-	mkdir -p "$factory" "$config"
+	mkdir -p "$config"
 	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
 }
 
@@ -256,8 +234,9 @@ ship_profile() {
 # settings.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
-	# Cleared first, so only the Profile, never the calling shell, says whether this Mac chose Claude.
-	unset CLAUDE
+	# Cleared first, so only the Profile, never the calling shell, says whether this Mac chose
+	# Claude and which parts it has.
+	unset CLAUDE PARTS
 	# shellcheck source=/dev/null
 	. "$profile"
 	# The folders install cannot run without take the settings list's defaults when the
@@ -277,18 +256,35 @@ pi_install() {
 	PI_CODING_AGENT_DIR=$1 "$pi_cmd" install "$2" >/dev/null
 }
 
-# The pi packages the Factory depends on, each in a repo of its own (fac-qpv.8.1), by the
-# name after that repo's owner. $1 is the pi folder to install into and the rest are the
-# packages, so the Managers' folder and a Run's differ only in that list. A Mac's extra
-# packages, which the Factory does not depend on, come from the Profile's PM_PACKAGES for
-# its Managers and RUN_PACKAGES for its Runs, whose sources are whole and so take no owner's
-# prefix.
-pi_packages() {
-	agent_dir=$1
-	shift
-	for package in "$@"; do
-		pi_install "$agent_dir" "git:github.com/bradley-mankoff/$package"
+# The one add-on list, asked through its module: `carry` brings this Mac's ADDONS up to
+# date, and its PARTS (carrying the old lines into them the first time, and refusing a bad
+# line or name before install changes anything), `packages` and `extensions` name what
+# one pi loads, `source` a shipped add-on's pinned source, and `write-packages` writes
+# one folder's final package list from the list. The module reads the Profile itself, so
+# no step here names a package source of its own.
+addons_py() {
+	PYTHONPATH="$src/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m factory_core.addons "$@"
+}
+
+# Every package source the list names for one pi folder ($2: managers or runs) in one
+# class ($3: shipped or extra), one per line, for a folder ($1) to install with pi.
+# The classes keep the order install has always asked pi in: the shipped packages, then
+# this Mac's own, each in the list's order.
+pi_packages_for() {
+	for package in $(addons_py packages --profile "$profile" --pi "$2" --only "$3"); do
+		pi_install "$1" "$package"
 	done
+}
+
+# One folder's ($1) final package list, written from the one list for its pi ($2): the
+# bridges included only where this Mac has their programs, as the steps above that
+# install them already decided (a Claude Code found for Claude, agy for Gemini).
+write_addon_packages() {
+	claude_flag=
+	agy_flag=
+	[ -z "$claude_code_path" ] || claude_flag=--claude
+	agy_installed && agy_flag=--agy
+	addons_py write-packages "$1" --profile "$profile" --pi "$2" $claude_flag $agy_flag
 }
 
 # Whether one Factory pi folder already holds the Claude bridge, as a git copy, as the old
@@ -427,24 +423,6 @@ sys.exit(0 if isinstance(chains, dict) and chains else 1)
 EOF
 }
 
-# Adds one bridge ($2, a pi package source) to one pi folder's settings package list
-# ($1), at the front, after the shipped settings merge replaced the list with the shipped
-# one that names no bridge (fac-as77.19.1). The caller runs this after the bridge was
-# installed into the folder; this puts it in the list the sessions there load. Nothing
-# else in the file changes.
-add_bridge_to_settings() {
-	py - "$1" "$2" <<'EOF'
-import json, os, sys
-path, source = sys.argv[1], sys.argv[2]
-data = json.load(open(path)) if os.path.exists(path) else {}
-packages = data.get("packages", [])
-if source not in packages:
-    data["packages"] = [source, *packages]
-    json.dump(data, open(path, "w"), indent=2)
-    open(path, "a").write("\n")
-EOF
-}
-
 # The Factory's fork of pi-claude-bridge into a pi folder's own git folder, unless that fork
 # is already there at the pinned tag: its folder exists and the folder's settings name the
 # pinned source. Each Factory pi folder gets its own copy, so the Factory borrows nothing
@@ -452,10 +430,10 @@ EOF
 # claude-bridge model in a Manager's session as it does in a Run's. A folder that still
 # holds the old npm bridge loses its npm copy here, because pi identifies an npm package by
 # name and a git package by its repository URL, so leaving both would load both copies and
-# register the claude-bridge provider twice; its old npm settings entry is cleared by the
-# settings merge below, and the fork is put back in the shipped list after the merge when
-# Claude is chosen. A second install that already has the fork asks pi for nothing again and leaves
-# no npm copy behind.
+# register the claude-bridge provider twice; its old npm settings entry is cleared when
+# the folder's final package list is written from the one list below, which names the fork
+# there when Claude is chosen. A second install that already has the fork asks pi for nothing again and leaves
+# no npm copy behind. Its pinned source ($2) is the shipped list's, asked of the module.
 #
 # For one bridge install under a found Claude Code (fac-as77.19.2), the folder settings'
 # npmCommand is set for that install alone and restored after it: set_bridge_npm_command
@@ -504,17 +482,18 @@ EOF
 # none, fac-as77.19.3), so a folder never loads a bridge with no program behind it.
 install_bridge() {
 	folder=$1
+	bridge_source=$2
 	bridge_git_dir="$folder/git/github.com/bradley-mankoff/pi-claude-bridge"
-	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge\"" "$folder/settings.json"; then
+	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge_source\"" "$folder/settings.json"; then
 		previous_npm_command=$(set_bridge_npm_command "$folder/settings.json")
-		if pi_install "$folder" "$bridge"; then bridge_installed=1; else bridge_installed=; fi
+		if pi_install "$folder" "$bridge_source"; then bridge_installed=1; else bridge_installed=; fi
 		restore_bridge_npm_command "$folder/settings.json" "$previous_npm_command"
 		[ -n "$bridge_installed" ] || return 1
 	fi
 	rm -rf "$folder/npm/node_modules/pi-claude-bridge"
 }
 
-# The Managers' folder's Gemini bridge settings ($1/antigravity-bridge/config.json),
+# One pi folder's Gemini bridge settings ($1/antigravity-bridge/config.json),
 # merged from the shipped file so the pinned keys win while every setting the bridge
 # saved itself survives: a /agy toggle, approvals.mode, and acp's other options.
 # merge_json merges only the top level, which would replace whole acp and approvals
@@ -556,17 +535,19 @@ agy_installed() {
 	command -v agy >/dev/null 2>&1
 }
 
-# The pinned Gemini bridge into the Managers' folder, unless it already holds it at
+# The pinned Gemini bridge into one pi folder ($1), unless it already holds it at
 # the pin and its settings name it, then the shipped settings into the bridge's own
-# config file. The Runs' folder gets none: inside a Run node Archon's own tools
-# replace the bridge's shadow tools, so every agy command would run twice
-# (fac-as77.99.1). A Mac without agy gets nothing: no package and no settings file.
+# config file. The Runs' folder gets it only where ADDONS adds runs to it;
+# factory_core/addons.py says why it ships for the Managers alone.
+# A Mac without agy gets nothing: no package and no settings file. Its pinned source
+# ($2) is the shipped list's, asked of the module.
 install_antigravity_bridge() {
 	agy_installed || return 0
 	folder=$1
+	bridge_source=$2
 	bridge_npm_dir="$folder/npm/node_modules/@estebanforge/pi-antigravity-bridge"
-	if [ ! -d "$bridge_npm_dir" ] || ! grep -qsF "\"$antigravity_bridge\"" "$folder/settings.json"; then
-		pi_install "$folder" "$antigravity_bridge" || return 1
+	if [ ! -d "$bridge_npm_dir" ] || ! grep -qsF "\"$bridge_source\"" "$folder/settings.json"; then
+		pi_install "$folder" "$bridge_source" || return 1
 	fi
 	write_antigravity_bridge_settings "$folder"
 }
@@ -728,36 +709,33 @@ link_factory_extensions() {
 	rm -f "$agent_dir/extensions/activity.ts"
 }
 
-# The extension files a Profile names for one pi folder's extensions/, as a Mac's Chains may
-# need a registration this public repo must not hold (fac-pbg). $1 is the pi folder, $2 the
-# Profile's list and $3 the key it came from, which the note for a missing path names. Each
-# listed file is linked in, and a link there to a path no longer listed is removed, so
-# dropping one undoes it at the next install. A path this Mac does not have is reported and
-# not linked, and a link an earlier install made to it is dropped, so a Profile's own files
-# leave no link that dangles on a Mac without them. The links install makes itself
-# point into the Factory, its own pi and pi's sample subagent included, and herdr's
-# integration is a real file, so the removal leaves them alone. An unset or empty list
-# leaves the folder as it is.
-link_profile_extensions() {
+# The extension files this Mac's ADDONS names for one pi folder ($1) and pi ($2: managers
+# or runs), as a Mac's Chains may need a registration this public repo must not hold
+# (fac-pbg). Each file the list names for that pi is linked into its extensions/, and a
+# link there to a path outside the Factory that the list no longer names is removed,
+# one note line for each link removed, so taking a line out of ADDONS undoes it at
+# the next install. The links install makes
+# itself point into the Factory, its own pi and pi's sample subagent included, and
+# herdr's integration is a real file, so the removal leaves them alone. The list was
+# validated at the start of install_factory, so every path named here is on this Mac.
+link_addons_extensions() {
 	agent_dir=$1
-	listed=$2
-	key=$3
-	[ -n "$listed" ] || return 0
 	mkdir -p "$agent_dir/extensions"
-	for extension in $listed; do
-		link=$agent_dir/extensions/${extension##*/}
-		if [ -f "$extension" ]; then
-			ln -sfn "$extension" "$link"
-			continue
-		fi
-		echo "note: the Profile's $key names $extension, which this Mac does not have, so no session loads it" >&2
-		if [ -L "$link" ] && [ "$(readlink "$link")" = "$extension" ]; then rm -f "$link"; fi
+	listed=$(addons_py extensions --profile "$profile" --pi "$2")
+	printf '%s\n' "$listed" | while IFS= read -r extension; do
+		[ -n "$extension" ] || continue
+		ln -sfn "$extension" "$agent_dir/extensions/${extension##*/}"
 	done
 	for link in "$agent_dir/extensions"/*; do
 		[ -L "$link" ] || continue
 		target=$(readlink "$link")
-		case " $listed " in *" $target "*) continue ;; esac
 		case "$target" in "$factory"/*) continue ;; esac
+		case "
+$listed
+" in *"
+$target
+"*) continue ;; esac
+		echo "note: removed $link because ADDONS does not name it" >&2
 		rm -f "$link"
 	done
 }
@@ -848,13 +826,13 @@ EOF
 # The Factory's commands on the login shell's PATH (fac-y6zb.10). A blank Mac's
 # terminal PATH holds only the standard folders, so typing pm, factory or gm
 # answers "command not found" even though install linked them into ~/.local/bin.
-# Where the Profile names the commands add-on and this shell's PATH, the PATH a fresh
+# Where the Profile names the commands part and this shell's PATH, the PATH a fresh
 # login starts from before ~/.zprofile runs, lacks ~/.local/bin, install appends one
 # marked line to ~/.zprofile that puts it there, the way Homebrew's own next steps do
-# for its bin folder, and never a second copy. Nothing is written when the add-on is
+# for its bin folder, and never a second copy. Nothing is written when the part is
 # off or the PATH already has the folder. The caller prints the closing lines.
 ensure_commands_on_login_path() {
-	addon_on commands || return 0
+	part_on commands || return 0
 	case ":$PATH:" in
 	*":$HOME/.local/bin:"*) return 0 ;;
 	esac
@@ -866,7 +844,7 @@ ensure_commands_on_login_path() {
 	printf '%s\n' "$line" >> "$zprofile"
 }
 
-# gm: the one pane over the Project Managers, beside pm on PATH under the same add-on
+# gm: the one pane over the Project Managers, beside pm on PATH under the same part
 # (fac-mre8.14). gm is also GraphicsMagick's command, which many Macs have from Homebrew,
 # and ~/.local/bin goes first on the PATH, so linking over another gm would hide the
 # person's own. Install therefore links ~/.local/bin/gm only when no other gm is on the
@@ -874,7 +852,7 @@ ensure_commands_on_login_path() {
 # one line naming the other gm and giving the full path that starts the GM. A link an
 # earlier install made for the GM is replaced as usual.
 link_gm() {
-	addon_on commands || return 0
+	part_on commands || return 0
 	gm_link=$HOME/.local/bin/gm
 	gm_target=$factory/project-manager/gm
 	mkdir -p "${gm_link%/*}"
@@ -897,8 +875,12 @@ link_gm() {
 
 install_factory() {
 	capture_version
-	sync_release
 	ship_profile
+	# This Mac's own add-ons and parts: the first install carries the old lines into ADDONS
+	# and PARTS and leaves them as comments, and every install refuses a bad ADDONS line or an
+	# unknown name in PARTS here, before the release tree or anything else is changed.
+	addons_py carry --profile "$profile" --person-dir "$HOME/.pi/agent"
+	sync_release
 	read_profile
 	# Whether this Mac uses Claude, decided once here and read by every step below. A Mac
 	# chose Claude when this install was asked with --claude, when its Profile already says
@@ -963,11 +945,11 @@ install_factory() {
 	install_code_review_graph
 	# The wrapper on PATH points Archon at the Profile's Archon home and Workflow library.
 	# It is written into the Factory's own folder and, when the Profile names the commands
-	# add-on (fac-amz.5), linked into ~/.local/bin, as pm is, so whatever stands at that
+	# part (fac-amz.5), linked into ~/.local/bin, as pm is, so whatever stands at that
 	# path is replaced: writing there would follow a link a Mac's earlier Factory left and
 	# overwrite the file it points at (fac-lw9).
 	mkdir -p "$factory/commands"
-	if addon_on commands; then mkdir -p "$HOME/.local/bin"; fi
+	if part_on commands; then mkdir -p "$HOME/.local/bin"; fi
 	cat > "$archon_wrapper" <<WRAPPER
 #!/bin/sh
 # Written by the Factory's scripts/install.sh: runs Archon with the Factory's Archon home
@@ -986,7 +968,7 @@ esac
 exec "$ARCHON_HOME/bin/archon" "\$@"
 WRAPPER
 	chmod +x "$archon_wrapper"
-	if addon_on commands; then ln -sfn "$archon_wrapper" "$HOME/.local/bin/archon"; fi
+	if part_on commands; then ln -sfn "$archon_wrapper" "$HOME/.local/bin/archon"; fi
 	# Archon's small, medium and large tiers and its @aliases name the Mac's Chain roles, so
 	# a Workflow names a role and never a model or a seat (fac-qpv.1.4).
 	"$src/bin/archon-roles"
@@ -994,15 +976,15 @@ WRAPPER
 	# used below led to it. The wrapper above answers when it asks which Runs are going.
 	version_folder=$(PATH="$factory/commands:$PATH" "$src/scripts/install-version")
 	# pm: the shorthand a session starts with, in the project folder it is in. The link
-	# goes in only where the Profile names the commands add-on (fac-amz.5).
-	if addon_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
-	# em: the Epic Manager for one Epic, beside pm under the same add-on (fac-as77.1.3).
-	if addon_on commands; then ln -sfn "$factory/project-manager/em" "$HOME/.local/bin/em"; fi
-	# gm: the one pane over the Project Managers, beside pm on PATH under the same add-on,
+	# goes in only where the Profile names the commands part (fac-amz.5).
+	if part_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
+	# em: the Epic Manager for one Epic, beside pm under the same part (fac-as77.1.3).
+	if part_on commands; then ln -sfn "$factory/project-manager/em" "$HOME/.local/bin/em"; fi
+	# gm: the one pane over the Project Managers, beside pm on PATH under the same part,
 	# linked only where no other gm already answers to that name (link_gm, fac-mre8.14).
 	link_gm
 	# factory: the one command every screen, person and Manager asks the Factory through.
-	if addon_on commands; then
+	if part_on commands; then
 		ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"
 		# A command this release renamed or dropped has left a link into it that now leads nowhere.
 		for link in "$HOME/.local/bin"/*; do
@@ -1030,21 +1012,15 @@ WRAPPER
 	# The bridge a Chain's claude-bridge entries need, in this folder's own git folder, on a Mac
 	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
 	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
-	if [ -n "$claude_code_path" ]; then install_bridge "$pm_dir"; fi
+	if [ -n "$claude_code_path" ]; then install_bridge "$pm_dir" "$(addons_py source pi-claude-bridge)"; fi
 	# The Gemini bridge in this folder's npm/ folder and its pinned settings in
-	# antigravity-bridge/config.json, before the merges below replace the package list;
-	# they put it back in the list (fac-as77.98).
-	install_antigravity_bridge "$pm_dir"
-	# The Needed group (fac-qpv.8.1): the Chains, the Flows checks, the bash timeout that
-	# keeps a hung command from holding the session, the Beads context that adds the
-	# project's bd prime output to the first prompt, and the Bead links a Manager's replies
-	# carry. Each is a package in a repo of its own, so install depends on them instead of
-	# holding them; the ding and soft delete stay the person's own packages, added only where
-	# the Profile's PM_PACKAGES names them (fac-iaw.3).
-	pi_packages "$pm_dir" pi-chains pi-flows pi-bash-timeout pi-beads pi-links
-	# The web search a Manager's agents use (fac-691). It is an npm package from another author,
-	# so it is installed here by its pinned source rather than through pi_packages.
-	pi_install "$pm_dir" "npm:$web_search"
+	# antigravity-bridge/config.json, before the final package list is written below;
+	# the list puts it back in (fac-as77.98).
+	install_antigravity_bridge "$pm_dir" "$(addons_py source pi-antigravity-bridge)"
+	# The shipped packages the one list in factory_core/addons.py marks for the Managers
+	# (fac-qpv.8.1, fac-691), the bridges above apart. The ding and soft delete stay the
+	# person's own packages, added only where ADDONS names them for the Managers (fac-iaw.3).
+	pi_packages_for "$pm_dir" managers shipped
 	# The Factory skills, linked from their one installed copy, so each Manager reads its
 	# own role's skills from there (bin/manager-skills prints them for
 	# project-manager/start and project-manager/gm to name with --skill) and no second
@@ -1064,7 +1040,7 @@ WRAPPER
 	# The extensions that make a Manager a Manager, linked from the installed project-manager/, so
 	# each file's own header says what it is for and this folder holds no copy. who.ts and
 	# missing-roles-query.ts are shared by them and are no extension themselves.
-	link_factory_extensions "$pm_dir" status-check blocked-mark notices factory-manager record scout-lookups out-of-work model-roles ask-reminder tool-result-cap tool-less-ember
+	link_factory_extensions "$pm_dir" status-check blocked-mark notices factory-manager record scout-lookups out-of-work model-roles ask-reminder tool-less-ember
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
 	# the words for pm --status-check, /status-check and /new-and-status-check.
 	ln -sfn "$factory/project-manager/status-check.md" "$pm_dir/extensions/status-check.md"
@@ -1092,27 +1068,22 @@ WRAPPER
 			echo "note: herdr's pi integration did not install; a Manager's pane state and blocked mark will not reach herdr" >&2
 	fi
 	# The Manager's settings: a Run's thinking levels and hidden thinking block, merged
-	# first so the two folders cannot drift, then the Manager's own file, whose package list
-	# replaces the one pi wrote. That replacement is what lets a source the Profile drops
-	# stop loading at the next install, as a Run's does.
+	# first so the two folders cannot drift, then the Manager's own file. Neither holds a
+	# package list: write_addon_packages below writes the Managers' list whole, which
+	# is what lets a source ADDONS drops stop loading at the next install, as a Run's does.
 	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
-	if agy_installed; then add_bridge_to_settings "$pm_dir/settings.json" "$antigravity_bridge"; fi
-	# The shipped package lists name no bridge. A Mac that chose Claude and has a Claude Code
-	# gets the bridge in its Manager folder's list here, after the merges above replaced any
-	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
-	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
-	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pm_dir/settings.json" "$bridge"; fi
-	# Extra packages this Mac's Managers load, from the Profile's PM_PACKAGES, working like
-	# RUN_PACKAGES below: each goes into this folder alone and never into the person's pi.
-	# They go in after the merge, which would otherwise replace pi's record of them.
-	for package in ${PM_PACKAGES-}; do
-		pi_install "$pm_dir" "$package"
-	done
-	# Extra extension files this Mac's Managers load, from the Profile's PM_EXTENSIONS: each is
-	# linked into this folder's extensions/ alone, so a Manager loads an extension file no
-	# package carries (fac-0r6.1).
-	link_profile_extensions "$pm_dir" "${PM_EXTENSIONS-}" PM_EXTENSIONS
+	# Extra packages this Mac's Managers load, from ADDONS, working like the Runs' below:
+	# each goes into this folder alone and never into the person's pi.
+	pi_packages_for "$pm_dir" managers extra
+	# Extra extension files this Mac's Managers load, from ADDONS: each is linked into
+	# this folder's extensions/ alone, so a Manager loads an extension file no package
+	# carries (fac-0r6.1).
+	link_addons_extensions "$pm_dir" managers
+	# The package list the Managers load, bridges included only where this Mac has their
+	# programs (fac-as77.19.1, fac-as77.19.3): written after every install above, so pi's
+	# own record of them cannot stand beside it.
+	write_addon_packages "$pm_dir/settings.json" managers
 	# The bridge's settings, read from PI_CODING_AGENT_DIR, so a Manager's claude-bridge
 	# models start without a notice, on a Mac that chose Claude and has Claude Code; with
 	# none found, a settings file an earlier install left naming a missing claude loses
@@ -1164,13 +1135,13 @@ WRAPPER
 	# Retired skills: review happens in Runs, whose review prompts stay under prompts/
 	# (fac-0r6.3), and Managers read Archon's own archon-cli from their pi folder, so the
 	# shared folder's code-review, manage-run and archon skills are retired (fac-w58).
-	# Where the Profile names the commands add-on, remove the link an earlier install left
+	# Where the Profile names the commands part, remove the link an earlier install left
 	# in the shared skills folder when it points at the Factory's copy; a person's own
 	# copy, link or real skill folder is left alone, as for every skill the Factory does
 	# not ship. The shared manage-run and archon folders the person keeps are removed by
 	# hand once the installed archon-cli loads. The other Factory skills are no longer
 	# linked here (fac-0r6.1): a Manager reads them from the Manager pi folder's skills/.
-	if addon_on commands; then
+	if part_on commands; then
 		for retired in code-review manage-run archon; do
 			link=$HOME/.agents/skills/$retired
 			if [ -L "$link" ]; then
@@ -1190,47 +1161,43 @@ WRAPPER
 	exec 9>>"$factory/run-packages/lock"
 	python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 	lay_out_run_packages
-	# The Chains, Flows and bash timeout, so an AI node of a Run registers a model per role
-	# (fac-qpv.1.1), is sent back before it stops short (fac-qpv.3.1), and a command that
-	# never returns cannot hold a Run open past Archon's idle timeout (fac-rh9). pi install
-	# records them in this folder's settings.json, and every session here loads them.
+	# The Chains link, so an AI node of a Run registers a model per role (fac-qpv.1.1).
 	ln -sfn "$CHAINS" "$pi_dir/chains.json"
-	pi_packages "$pi_dir" pi-chains pi-flows pi-bash-timeout
-	# The web search a research or task node searches with (fac-691), pinned as above.
-	pi_install "$pi_dir" "npm:$web_search"
+	# The shipped packages the same list marks for the Runs, the bridge apart. pi install
+	# records them in this folder's settings.json, and every session here loads them.
+	pi_packages_for "$pi_dir" runs shipped
 	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, on a Mac
 	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
 	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
-	# The bridge is put back into the settings list after the merge below, which replaces the
-	# list with the shipped one naming no bridge.
-	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir"; fi
+	# The bridge is put back into the folder's package list when it is written below.
+	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir" "$(addons_py source pi-claude-bridge)"; fi
+	# The Gemini bridge in this folder only where ADDONS adds runs to the shipped bridge
+	# and this Mac has agy.
+	gemini_bridge=$(addons_py source pi-antigravity-bridge)
+	if agy_installed && addons_py packages --profile "$profile" --pi runs --only all --agy | grep -qxF "$gemini_bridge"; then
+		install_antigravity_bridge "$pi_dir" "$gemini_bridge"
+	fi
 	# What every AI step of a Run loads of the Factory's own, linked the same way.
-	link_factory_extensions "$pi_dir" record flow-check-heartbeat end-leftovers tool-result-cap tool-less-ember
+	link_factory_extensions "$pi_dir" record flow-check-heartbeat end-leftovers tool-less-ember
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
-	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
-	# gets the bridge in its Run folder's list here, after the merge above replaced any
-	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
-	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
-	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pi_dir/settings.json" "$bridge"; fi
 	# The folders a Run trusts, written for the Mac install runs on the same way: that
 	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.
 	merge_json "$pi_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
 	write_claude_bridge_settings "$pi_dir" "$claude_code_path"
-	# Extra pi packages this Mac's Runs load, which the core does not install: the Profile's
-	# RUN_PACKAGES lists sources as pi install takes them, such as
+	# Extra pi packages this Mac's Runs load, which the core does not install: ADDONS lists
+	# sources as pi install takes them, such as
 	# git:github.com/bradley-mankoff/pi-soft-delete, and each goes into this folder alone
-	# (fac-iaw.3). Unset or empty installs none. They go in after the merge above, because pi
-	# records each in settings.json and the merge would otherwise replace that list with the
-	# Factory's own; a Mac that drops a source from its Profile stops loading it at the next
-	# install.
-	for package in ${RUN_PACKAGES-}; do
-		pi_install "$pi_dir" "$package"
-	done
-	exec 9>&-
+	# (fac-iaw.3). None named installs none. A Mac that drops a line from ADDONS stops
+	# loading it at the next install, when the folder's list is written whole below.
+	pi_packages_for "$pi_dir" runs extra
 	# Extra pi extensions this Mac's Runs load, which the core cannot ship, such as one that
-	# registers a person's own logins and names their accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files,
-	# each linked into this folder's extensions/ alone.
-	link_profile_extensions "$pi_dir" "${RUN_EXTENSIONS-}" RUN_EXTENSIONS
+	# registers a person's own logins and names their accounts (fac-pbg). ADDONS lists
+	# absolute paths to extension files, each linked into this folder's extensions/ alone.
+	link_addons_extensions "$pi_dir" runs
+	# The package list the Runs load, the bridge included only where this Mac chose Claude
+	# and has a Claude Code (fac-as77.19.1, fac-as77.19.3).
+	write_addon_packages "$pi_dir/settings.json" runs
+	exec 9>&-
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
@@ -1247,30 +1214,32 @@ WRAPPER
 	publish_demos
 	# The login jobs that start the herdr server and the board, refresh both pi
 	# folders' model catalogs and run the watchdog every 2 minutes, only where the
-	# Profile names the login-jobs add-on, so a neutral install writes no LaunchAgent
+	# Profile names the login-jobs part, so a neutral install writes no LaunchAgent
 	# (fac-amz.5, fac-as77.104.1).
-	if addon_on login-jobs; then herdr_job; fi
-	if addon_on login-jobs; then board_job; fi
+	if part_on login-jobs; then herdr_job; fi
+	if part_on login-jobs; then board_job; fi
 	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
 	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
 	# model breaks every Run while Managers keep working.
-	if addon_on login-jobs; then models_job; fi
+	if part_on login-jobs; then models_job; fi
 	# The watchdog every 2 minutes is a login job too (fac-as77.104.1): without it a
 	# Manager whose pi has exited sits stopped until the person looks, which is the
 	# clog the watchdog Epic exists to end.
-	if addon_on login-jobs; then watchdog_job; fi
-	# Archon's web page at login, only where the Profile names the archon-web add-on: a
+	if part_on login-jobs; then watchdog_job; fi
+	# Archon's web page at login, only where the Profile names the archon-web part: a
 	# Mac that does not name it gets no such job (fac-mre8.16).
-	if addon_on archon-web; then archon_web_job; fi
-	# The hub page's server at login, only where the Profile names the hub add-on, with
+	if part_on archon-web; then archon_web_job; fi
+	# The hub page's server at login, only where the Profile names the hub part, with
 	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
-	if addon_on hub; then publish_hub; fi
+	if part_on hub; then publish_hub; fi
+	drop_unasked_jobs
+	switch_app_jobs
 	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
-	# the Mac is on, so unlike the jobs above this one is no add-on's to tick (fac-as77.31.4).
+	# the Mac is on, so unlike the jobs above this one is no part to tick (fac-as77.31.4).
 	gm_job
 	# The sweep of stale /tmp scratch at login and every six hours, on every Mac with no
 	# setting naming it: a full disk breaks every Mac alike, so like the GM's job it is no
-	# add-on's to tick (fac-as77.76.1).
+	# part to tick (fac-as77.76.1).
 	tmp_sweep_job
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written after every other step, so a failed install never claims its
@@ -1318,12 +1287,15 @@ serve_on_tailnet() {
 # restrictions"), but both forward a path to a local server, which is how this Mac already
 # serves its other services (fac-3mz.10).
 publish_demos() {
-	[ "${DEMOS_SERVE-}" = tailscale ] || return 0
-	# The demo job is a login job too, so it needs the login-jobs add-on as well as the
-	# serve key (fac-amz.5).
-	addon_on login-jobs || return 0
+	demos_served || return 0
 	demos_job
 	serve_on_tailnet /demos "$demos_port" "the demo videos"
+}
+
+# Whether this Mac serves the demo videos. The demo job is a login job too, so it needs the
+# login-jobs part as well as the serve key (fac-amz.5).
+demos_served() {
+	[ "${DEMOS_SERVE-}" = tailscale ] && part_on login-jobs
 }
 
 # The local web server for the demo folder, as its own launchd job started at login.
@@ -1352,7 +1324,7 @@ PLIST
 # Whether this install may change login jobs, and through which launchctl, left in $launchctl.
 # macOS keeps login jobs for the account, not for the folder HOME names, so an install into
 # any other home writes and loads none: a test's install once replaced this Mac's real jobs
-# (fac-as77.176.1). A test names its stand-in launchctl by absolute path with
+# (fac-as77.176.1). A test names its stand-in by absolute path with
 # FACTORY_LAUNCHCTL, and when that program is gone install fails and looks for no other.
 may_change_login_jobs() {
 	launchctl=${FACTORY_LAUNCHCTL:-launchctl}
@@ -1370,6 +1342,106 @@ may_change_login_jobs() {
 	return 1
 }
 
+# The file launchd loaded the job labelled $1 from, or a failure when it has no such job.
+# launchd keeps one list of jobs for the account, whatever home an install writes to, so
+# only this path tells this home's job from another's. The job's own lines start with one
+# tab, and those of its parts with more.
+job_loaded_from() {
+	job_state=$("$launchctl" print "gui/$(id -u)/$1" 2>/dev/null) || return 1
+	printf '%s\n' "$job_state" | sed -n "s/^$(printf '\t')path = //p"
+}
+
+# Whether $2, a file job_loaded_from named, is this home's own file for the job labelled $1.
+# The folders are compared too, because a link can give one folder two spellings.
+own_job_file() {
+	[ "$2" = "$HOME/Library/LaunchAgents/$1.plist" ] && return 0
+	[ "${2##*/}" = "$1.plist" ] && [ "${2%/*}" -ef "$HOME/Library/LaunchAgents" ]
+}
+
+# Stops one job and waits for it to go: bootout returns before the job is gone, and
+# bootstrapping too early fails with 5.
+stop_job() {
+	"$launchctl" bootout "gui/$(id -u)/$1" 2>/dev/null || true
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+		"$launchctl" print "gui/$(id -u)/$1" >/dev/null 2>&1 || break
+		sleep 0.1
+	done
+}
+
+# Takes away the login jobs no setting asks for any more (fac-as77.30.6): those this home
+# loaded are stopped, and their files go. A job another home loaded runs on, because an
+# install into a second home once stopped this Mac's real ones (fac-as77.176). A loaded
+# factory.herdr runs on too, for the reason login_job gives. factory.gm and
+# factory.tmp-sweep belong to no part, so they are never named here.
+drop_unasked_jobs() {
+	may_change_login_jobs || return 0
+	unasked=
+	part_on login-jobs || unasked="factory.herdr factory.bdui factory.models factory.watchdog"
+	demos_served || unasked="$unasked factory.demos"
+	part_on archon-web || unasked="$unasked factory.archon-web"
+	part_on hub || unasked="$unasked factory.hub"
+	dropped=
+	for label in $unasked; do
+		plist=$HOME/Library/LaunchAgents/$label.plist
+		loaded=
+		if from=$(job_loaded_from "$label"); then loaded=1; fi
+		if [ -n "$loaded" ] && [ "$label" != factory.herdr ] && own_job_file "$label" "$from"; then
+			stop_job "$label"
+		elif [ ! -f "$plist" ]; then
+			continue
+		fi
+		rm -f "$plist"
+		if [ -n "$loaded" ] && [ "$label" = factory.herdr ]; then
+			echo "note: factory.herdr no longer starts at login, but herdr is running, so it was left running; the change counts from the next login" >&2
+		else
+			dropped="$dropped $label"
+		fi
+	done
+	[ -z "$dropped" ] || echo "removed the login jobs no setting asks for any more:$dropped"
+}
+
+# Turns the login jobs of the usage and memory apps on or off in launchd, as PARTS says
+# (fac-as77.30.4). The app and its job file belong to a repo of its own and are never written.
+# Enabling and disabling act on a job's name for the whole account, whatever home this
+# install runs in, so a job is touched only where its file is in this home and launchd has not
+# loaded one of that name from elsewhere. A failure is a note: no part of the Factory needs
+# either app.
+switch_app_jobs() {
+	may_change_login_jobs || return 0
+	app_switches=$(addons_py apps)
+	for app in $app_switches; do
+		app_switch=${app%%=*}
+		label=${app#*=}
+		plist=$HOME/Library/LaunchAgents/$label.plist
+		if [ ! -f "$plist" ]; then
+			if part_on "$app_switch"; then
+				echo "note: PARTS names $app_switch, but this Mac has no login job $label, so the switch did nothing" >&2
+			fi
+			continue
+		fi
+		loaded=
+		if from=$(job_loaded_from "$label"); then
+			own_job_file "$label" "$from" || {
+				echo "note: a $label job is already loaded from $from, so $app_switch left it as it is" >&2
+				continue
+			}
+			loaded=1
+		fi
+		if part_on "$app_switch"; then
+			# Enabled first: launchd refuses to load a disabled job.
+			if ! "$launchctl" enable "gui/$(id -u)/$label" ||
+				{ [ -z "$loaded" ] && ! "$launchctl" bootstrap "gui/$(id -u)" "$plist"; }; then
+				echo "note: could not turn $label on" >&2
+			fi
+		elif ! "$launchctl" disable "gui/$(id -u)/$label"; then
+			echo "note: could not turn $label off" >&2
+		elif [ -n "$loaded" ]; then
+			stop_job "$label"
+			echo "stopped $label, which no longer opens at login; to have it back, add $app_switch to PARTS and install again"
+		fi
+	done
+}
+
 # One launchd job at login, $1 the job's label and $2 the plist body. The file is written
 # only when its text changes and the job loaded only when this Mac has not loaded it, so a
 # second install changes nothing and leaves a running job alone rather than starting it
@@ -1377,7 +1449,8 @@ may_change_login_jobs() {
 # close every pane, the one this install runs in included, so where it is loaded install
 # writes the new file, leaves the job alone, and says the change counts from the next
 # login or herdr restart (fac-as77.139.16). A herdr job that is not loaded is loaded as
-# any other job is.
+# any other job is. A job of the same name that launchd loaded from another home's folder
+# is never replaced: this home's file is written, and install says where the other is from.
 login_job() {
 	may_change_login_jobs || return 0
 	domain=gui/${user_id:=$(id -u)}
@@ -1386,18 +1459,21 @@ login_job() {
 	# A blank Mac has no LaunchAgents folder, so the first write would fail with
 	# "No such file or directory" and stop the guided setup's second install (fac-y6zb.10).
 	mkdir -p "${plist%/*}"
+	changed=
 	if [ ! -f "$plist" ] || [ "$(cat "$plist")" != "$new" ]; then
 		printf '%s\n' "$new" > "$plist"
+		changed=1
+	fi
+	if from=$(job_loaded_from "$1") && ! own_job_file "$1" "$from"; then
+		echo "note: a $1 job is already loaded from $from, so it was left as it is; this install's own counts from the next login" >&2
+		return 0
+	fi
+	if [ -n "$changed" ]; then
 		if [ "$1" = "factory.herdr" ] && "$launchctl" print "$domain/$1" >/dev/null 2>&1; then
 			echo "note: the factory.herdr job changed, but herdr is running, so it was left running; the change counts from the next login or herdr restart" >&2
 			return 0
 		fi
-		"$launchctl" bootout "$domain/$1" 2>/dev/null || true
-		# bootout returns before the job is gone; bootstrapping too early fails with 5.
-		for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-			"$launchctl" print "$domain/$1" >/dev/null 2>&1 || break
-			sleep 0.1
-		done
+		stop_job "$1"
 	fi
 	"$launchctl" print "$domain/$1" >/dev/null 2>&1 || "$launchctl" bootstrap "$domain" "$plist"
 }
@@ -1574,7 +1650,7 @@ PLIST
 	login_job factory.archon-web "$new"
 }
 
-# The hub page on this Mac's own tailnet, where the Profile asks for both the hub add-on
+# The hub page on this Mac's own tailnet, where the Profile asks for both the hub part
 # and Tailscale serving (fac-ook.2): the login job below starts the page's server on the
 # loopback address at the pinned port, and `tailscale serve` forwards the /hub/ path of
 # the Mac's Tailscale address to it, tailnet only, as publish_demos forwards /demos,
@@ -1656,7 +1732,7 @@ EOF
 # have changed (factory_core/page/server.py). One that dies is brought back. The job's PATH carries the Factory's commands
 # folder first, ahead of ~/.local/bin: bin/hub-serve runs `factory asks` for the open
 # Human gates, and that command calls a bare `archon`, which is the wrapper install keeps
-# in that folder. Without the commands add-on no ~/.local/bin/archon link exists, so with
+# in that folder. Without the commands part no ~/.local/bin/archon link exists, so with
 # only the usual folders the page would lose its open Human gates (fac-ook.2).
 hub_job() {
 	new=$(cat <<PLIST

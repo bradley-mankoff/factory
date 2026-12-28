@@ -54,7 +54,7 @@ const legacyClawProfile = [
 	"LIBRARY=$HOME/.local/share/factory/archon/workflows",
 	"FACTORYCLAW_MODEL=opencode-go/muse-spark-1.3-contributor",
 	"FACTORYCLAW_THINKING=high",
-	'FACTORY_ADDONS="commands login-jobs"',
+	'PARTS="commands login-jobs"',
 ].join("\n") + "\n";
 
 /** What a person chose for his own Mac: where the Chains file and the Workflow library are, and the demo folder on the tailnet. */
@@ -302,7 +302,7 @@ void test("without DEMOS_SERVE install starts no demo job and publishes nothing"
 
 	try {
 		assert.equal(existsSync(join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")), false, "no demo job is written");
-		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.demos/, "no demo job is loaded");
+		assert.doesNotMatch(logOf(mac.logs.launchctl), /(bootout|bootstrap) .*factory\.demos/, "no demo job is loaded");
 		assert.equal(logOf(mac.logs.tailscale), "", "tailscale is never called");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -409,7 +409,7 @@ void test("a Profile that names no commit identity leaves the project's repo as 
 });
 
 void test("install links the factory command that puts and lists Asks into ~/.local/bin", () => {
-	// The link goes in only where the Profile names the commands add-on (fac-amz.5).
+	// The link goes in only where the Profile names the commands part (fac-amz.5).
 	const mac = installedMac({ profile: squashProfile });
 
 	try {
@@ -443,9 +443,8 @@ void test("the one shipped Profile is a neutral example that installs nothing ou
 		);
 		assert.equal(value("PHONE"), "none");
 		assert.equal(value("PROTECTED_TARGETS"), "");
-		assert.equal(value("FACTORY_ADDONS"), "");
-		assert.equal(value("VETTED_EXTENSIONS"), "");
-		assert.equal(value("PM_PACKAGES"), "");
+		assert.equal(value("PARTS"), "");
+		assert.equal(value("ADDONS"), "");
 		assert.equal(value("ARCHON_HOME"), join(mac.home, ".local", "share", "factory", "archon"));
 		assert.equal(value("LIBRARY"), join(mac.home, ".local", "share", "factory", "archon", "workflows"));
 
