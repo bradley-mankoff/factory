@@ -15,21 +15,25 @@ to here. So no program types into a Manager's pane, and nothing the person is wr
     factory managers [--json]              who runs, in which state, on which model
     factory restart <label>|--all [<why>]  ask Managers to restart themselves once they are quiet
 """
+import fcntl
 import json
 import os
 import shlex
+import socket
 import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass
 
 from factory_core import record
+from factory_core.epics import bead_record
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import main_checkout, project_name
-from factory_core.reads import find_herdr, run_command
+from factory_core.reads import find_herdr, run_bounded, run_command
 
 NOTICES = os.path.join(FACTORY_ROOT, "notices")
 RESTART_REQUESTS = os.path.join(FACTORY_ROOT, "restart")
+START_LOCKS = os.path.join(FACTORY_ROOT, "start-locks")
 # The launchers, beside this command's folder, so a checkout starts its own and an install the installed.
 START = os.path.join(os.path.dirname(BIN), "project-manager", "start")
 START_GM = os.path.join(os.path.dirname(BIN), "project-manager", "gm")
@@ -255,25 +259,223 @@ def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):
     raise ManagerNotStarted(f"its session did not take its Notices within {timeout:g} seconds")
 
 
-def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT):
-    """Opens a Manager in a new herdr space that takes no focus, and returns once it is ready."""
+def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT, tab_label=""):
+    """Opens a Manager in a new herdr space that takes no focus, and returns once it is ready.
+
+    A tab_label names the new space's tab, which herdr otherwise numbers instead of naming;
+    naming it is best effort, because what its tab is called must never stop this Manager
+    starting under it."""
     refusal = refusal_inside_a_run(asked_as)
     if refusal:
         raise ManagerStartRefused(refusal)
     opened_at = time.time()
-    created, error = run_command(
-        [find_herdr() or "herdr", "workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus"], os.getcwd()
-    )
-    if error is not None:
-        raise ManagerNotStarted(error)
+    created = _run_herdr("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus")
     try:
-        pane = json.loads(created)["result"]["root_pane"]["pane_id"]
-    except (ValueError, KeyError, TypeError):
+        result = json.loads(created)["result"]
+        pane = result["root_pane"]["pane_id"]
+        tab = str((result.get("tab") or {}).get("tab_id") or "")
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise ManagerNotStarted(f"herdr made a space but named no pane for {label}")
-    _typed, error = run_command([find_herdr() or "herdr", "pane", "run", pane, command], os.getcwd())
-    if error is not None:
-        raise ManagerNotStarted(error)
-    wait_until_ready(label, opened_at, timeout)
+    if tab_label and tab:
+        try:
+            _run_herdr("tab", "rename", tab, tab_label)
+        except ManagerNotStarted:
+            pass
+    _start_in(pane, label, command, opened_at, timeout)
+
+
+def _start_in(pane, label, command, opened_at, timeout):
+    """Types a Manager's start command into the pane made for it, and waits until it is ready."""
+    _run_herdr("pane", "run", pane, command)
+    try:
+        wait_until_ready(label, opened_at, timeout)
+    except ManagerNotStarted as failure:
+        raise ManagerNotStarted(f"{label} was started in pane {pane}, but {failure}; look at that pane")
+
+
+def short_name_of(bead):
+    """The short name an Epic's tab shows, on one line, or '' when it has none."""
+    return " ".join(str((bead.get("metadata") or {}).get("short_name") or "").split())
+
+
+def _tab_label(manager):
+    """What an Epic's tab is named: its short name, else its id. A Project Manager's tab is its
+    project's, which its own start renames to PM once it runs."""
+    if manager.epic:
+        bead = bead_record(main_checkout(manager.folder), manager.epic)
+        return (short_name_of(bead) if bead else "") or manager.epic
+    return manager.project or os.path.basename(manager.folder)
+
+
+def _run_herdr(*arguments):
+    """One herdr call that changes something, cut off at a limit, handing back what herdr
+    printed. It is not a read, so a signal that ends this command's reads leaves it alone."""
+    try:
+        done = run_bounded([find_herdr() or "herdr", *arguments], default_timeout=20, track=False)
+    except OSError as failure:
+        raise ManagerNotStarted(str(failure))
+    if done is None:
+        raise ManagerNotStarted("herdr did not answer within 20 seconds")
+    if done.returncode != 0:
+        raise ManagerNotStarted((done.stderr or done.stdout).strip() or f"exit status {done.returncode}")
+    return done.stdout
+
+
+def made_pane(what, *arguments):
+    """One herdr call that makes a pane, and the pane it names."""
+    try:
+        created = _run_herdr(*arguments)
+    except ManagerNotStarted as failure:
+        raise ManagerNotStarted(f"herdr could not {what}: {failure}")
+    try:
+        result = json.loads(created)["result"]
+        return str((result.get("pane") or result.get("root_pane"))["pane_id"])
+    except (ValueError, KeyError, TypeError):
+        raise ManagerNotStarted(f"herdr could not {what}: it named no pane")
+
+
+def _focused_place():
+    """The space, tab and pane the person is looking at, or ('', '', '') when herdr does not say."""
+    for pane in herdr_list("panes", "pane", "list") or []:
+        if isinstance(pane, dict) and pane.get("focused"):
+            return str(pane.get("workspace_id") or ""), str(pane.get("tab_id") or ""), str(pane.get("pane_id") or "")
+    return "", "", ""
+
+
+def _focus_pane(pane_id):
+    """Focuses one pane by herdr's socket method pane.focus, which no CLI command offers:
+    it puts that exact pane in front of the person, in its space and tab. False when the
+    socket cannot be reached or herdr answers with an error, so the caller falls back to
+    focusing the space and tab over the CLI. The socket is the one HERDR_SOCKET_PATH names
+    (every pane's processes carry it), else the default server's."""
+    path = os.environ.get("HERDR_SOCKET_PATH") or os.path.expanduser(os.path.join("~", ".config", "herdr", "herdr.sock"))
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(5)
+            sock.connect(path)
+            sock.sendall((json.dumps({"id": "factory-focus-pane", "method": "pane.focus", "params": {"pane_id": pane_id}}) + "\n").encode())
+            data = b""
+            while b"\n" not in data:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+    except OSError:
+        return False
+    try:
+        answer = json.loads(data)
+    except ValueError:
+        return False
+    return isinstance(answer, dict) and "result" in answer and "error" not in answer
+
+
+def _restore_focus(place):
+    """Puts the focus back where it was before a swap took it, best effort: the exact pane
+    over herdr's socket when it answers, else the space and tab over the CLI. The CLI
+    fallback leaves the focus in the person's space and tab, but in the swap's source
+    pane when he was in another pane of that same tab, because herdr remembers a tab's
+    pane only until the swap moves it."""
+    space, tab, pane = place
+    if pane and _focus_pane(pane):
+        return
+    if not space:
+        return
+    calls = [("workspace", "focus", space)] + ([("tab", "focus", tab)] if tab else [])
+    for arguments in calls:
+        try:
+            _run_herdr(*arguments)
+        except ManagerNotStarted:
+            pass
+
+
+def put_above(label, counterpart, pane):
+    """Puts the started Epic Owner with this label above its Epic Manager, and says what became of it.
+
+    herdr's swap focuses its source pane and the space holding it, and the swap has no
+    --no-focus. The source is the person's own pane when he is already in the Owner's new
+    pane, else the Epic Manager's: the focus lands where the person already is, or beside
+    it. The place read before the swap is focused again after it (_restore_focus), which
+    also covers a third pane of the same tab. The two panes' order is only their placing,
+    so a swap herdr refuses or does not answer never undoes the start: the words say the
+    Owner stands below its Epic Manager instead."""
+    place = _focused_place()
+    source, target = (pane, counterpart.pane) if place[2] == pane else (counterpart.pane, pane)
+    words = ""
+    try:
+        _run_herdr("pane", "swap", "--source-pane", source, "--target-pane", target)
+    except ManagerNotStarted as failure:
+        words = f", but it stands below {counterpart.label} because herdr would not put it above: {failure}"
+    _restore_focus(place)
+    return f"started {label}{words}"
+
+
+def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT):
+    """Opens a stopped Manager again on its last conversation, Epic and branch
+    (`command_to_bring_back`), and returns words saying what became of the opening:
+    `started <label>`, or `<label> already runs` when one is already on record running.
+    What stops it raises ManagerNotStarted with the reason in words, ManagerStartRefused
+    where bin/herdr-default-guard refuses it inside a Run.
+
+    A lock named for the Manager is held from the look whether it runs until the
+    started Manager is ready, so two callers asking at the same moment start it once:
+    the second finds it running when its turn comes. The new pane opens in a split
+    beside the other Manager of the same Epic when that one runs (an Epic Owner above
+    its Epic Manager, by put_above once it has started), else in a tab in the herdr
+    space where another Manager of the project runs, named with the Epic's short name.
+    A new space is made, through open_in_new_space, only when no Manager of the project
+    runs, and its tab is named the same way. Every herdr call that makes a pane carries
+    --no-focus, and the one swap an Owner above its Epic Manager needs hands the focus
+    back (put_above), so opening a Manager never takes the person's focus.
+    """
+    os.makedirs(START_LOCKS, exist_ok=True)
+    with open(os.path.join(START_LOCKS, f"{manager.label}.lock"), "a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _bring_back_locked(manager, asked_as, timeout)
+
+
+def _bring_back_locked(manager, asked_as, timeout):
+    if find(manager.label):
+        return f"{manager.label} already runs"
+    refusal = refusal_inside_a_run(asked_as)
+    if refusal:
+        raise ManagerStartRefused(refusal)
+    command = command_to_bring_back(manager)
+    running_now = running()
+    other = {"eo": "em", "em": "eo"}.get(manager.role)
+    counterpart = next(
+        (each for each in running_now if each.role == other and each.epic == manager.epic and each.project == manager.project),
+        None,
+    )
+    if counterpart:
+        opened_at = time.time()
+        pane = made_pane(
+            "split a pane beside its Epic's other Manager", "pane", "split", counterpart.pane,
+            "--direction", "down", "--cwd", manager.folder, "--no-focus",
+        )
+    else:
+        others = [each for each in running_now if each.project == manager.project and each.label != manager.label]
+        if not others:
+            open_in_new_space(manager.folder, manager.label, command, asked_as, timeout, tab_label=_tab_label(manager))
+            return f"started {manager.label}"
+        # The Project Manager's space first, then the others': a running Manager herdr
+        # cannot place (one started in a plain terminal, say) has no space to open in,
+        # but another of the project's Managers may well have one.
+        space = ""
+        for each in [one for one in others if one.role == "pm"] + [one for one in others if one.role != "pm"]:
+            space, _tab = pane_place(each.pane)
+            if space:
+                break
+        if not space:
+            raise ManagerNotStarted(f"herdr did not say which space any running Manager of {manager.project} is in, so {manager.label} was not opened in it")
+        opened_at = time.time()
+        pane = made_pane(
+            "open a tab", "tab", "create", "--workspace", space, "--cwd", manager.folder,
+            "--label", _tab_label(manager), "--no-focus",
+        )
+    _start_in(pane, manager.label, command, opened_at, timeout)
+    if counterpart and manager.role == "eo":
+        return put_above(manager.label, counterpart, pane)
+    return f"started {manager.label}"
 
 
 def ask_to_restart(manager, why):

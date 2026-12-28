@@ -145,6 +145,13 @@ export const recordManagers = (home: string, managers: Array<Recorded & { label:
 /** Starts a process that stands for a Manager, and records it in a home's Factory as its launcher does. */
 export const recordManager = (home: string, label: string, options: Recorded): ChildProcess => recordManagers(home, [{ label, ...options }])[0];
 
+/** Kills a process that stands for a Manager, and waits until it is gone. */
+export const stopManager = async (manager: ChildProcess): Promise<void> => {
+	const gone = new Promise((resolve) => {manager.once("exit", resolve);});
+	manager.kill("SIGKILL");
+	await gone;
+};
+
 const herdr = `#!/bin/sh
 echo "$*" >> "$STAND_INS/herdr.log"
 [ ! -e "$STAND_INS/herdr-broken" ] || { echo "no server is running" >&2; exit 1; }
@@ -156,8 +163,9 @@ case "$1 $2" in
 	"pane list") cat "$STAND_INS/panes.json" 2>/dev/null || echo '{"result":{"panes":[]}}' ;;
 	"workspace list") cat "$STAND_INS/workspaces.json" 2>/dev/null || echo '{"result":{"workspaces":[]}}' ;;
 	"pane process-info") cat "$STAND_INS/process-info.json" 2>/dev/null || exit 1 ;;
-	"workspace create"|"tab create") opened new-pane "$@"; echo '{"result":{"root_pane":{"pane_id":"new-pane"}}}' ;;
+	"workspace create"|"tab create") opened new-pane "$@"; echo '{"result":{"root_pane":{"pane_id":"new-pane"},"tab":{"tab_id":"new-tab"}}}' ;;
 	"pane split") opened split-pane "$@"; echo '{"result":{"pane":{"pane_id":"split-pane"}}}' ;;
+	"pane swap") [ ! -e "$STAND_INS/swap-broken" ] || { echo "swap refused" >&2; exit 1; }; echo '{"result":{"swap":{"changed":true}}}' ;;
 	"pane run")
 		# The redirections stand on the subshell, or it would keep the caller's pipe open as long as the pane runs.
 		if [ -e "$STAND_INS/panes-run" ]; then

@@ -4,12 +4,15 @@
  * restart`, `factory spaces`, pm-find-manager, epic-owner-pane, manager-resume and tell-pm.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
-import { factoryHome, promised } from './fixtures/factory-home.ts';
-import type { Home } from './fixtures/factory-home.ts';
+import { text } from "node:stream/consumers";
+import { after, test } from "node:test";
+import { factoryHome, promised, root, stopManager } from './fixtures/factory-home.ts';
+import type { Answer, Home } from './fixtures/factory-home.ts';
 import { programsStarted } from "./fixtures/programs-started.ts";
 
 type Row = { label: string; role: string; project: string; epic: string; pane: string; pid: number; state: string; model: string };
@@ -188,6 +191,192 @@ void test("a Bead's Epic Owner is named with whether it runs", () => {
 
 	const alone = factoryHome();
 	assert.match(alone.run("epic-owner-pane", ["app-1.1"], { cwd: epic(alone, false) }).stdout, /state=stopped/);
+});
+
+/** Calls factory_core.managers.bring_back for a label's newest record, as a caller that opens a stopped Manager does. */
+const bringBackCall = `import sys
+sys.path.insert(0, ${JSON.stringify(join(root, "bin"))})
+from factory_core import managers
+manager = max((each for each in managers.every() if each.label == sys.argv[1]), key=lambda each: each.started_at)
+print(managers.bring_back(manager, asked_as="test"))`;
+
+/** Leaves this process free while it runs, so that two can run at once and a test can answer as herdr's socket. */
+const bringBack = async (mac: Home, label: string, env: NodeJS.ProcessEnv = {}): Promise<Answer> => {
+	const child = spawn("python3", ["-c", bringBackCall, label], { cwd: mac.home, env: { ...mac.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+
+	const [stdout, stderr, status] = await Promise.all([
+		text(child.stdout), text(child.stderr),
+		new Promise<number | null>((resolve, reject) => {child.once("error", reject); child.once("close", resolve);}),
+	]);
+
+	return { status, stdout, stderr };
+};
+
+void test("bring_back puts a stopped Project Manager in a tab in the space where its project's Manager runs, --no-focus, on its conversation", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }] });
+	mac.panesRun();
+	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p2", state: "working" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p2", workspace_id: "w2", tab_id: "t2" }] } }));
+	const conversation = join(mac.home, "the-pms.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle", session: conversation }));
+
+	const back = await bringBack(mac, "pm-app");
+
+	assert.equal(back.status, 0, back.stderr);
+	assert.equal(back.stdout, "started pm-app\n");
+	assert.match(mac.log("herdr"), new RegExp(`^tab create --workspace w2 --cwd ${folder} --label app --no-focus$`, "m"));
+	const { args } = mac.started("pm-app");
+	assert.equal(args[args.indexOf("--session") + 1], conversation);
+});
+
+void test("bring_back puts a stopped Epic Manager in a split below its running Owner, --no-focus, on its conversation", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }] });
+	mac.panesRun();
+	mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p1", state: "idle" });
+	const conversation = join(mac.home, "the-ems.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p6", state: "idle", session: conversation }));
+
+	const back = await bringBack(mac, "em-app-app-1");
+
+	assert.equal(back.status, 0, back.stderr);
+	assert.equal(back.stdout, "started em-app-app-1\n");
+	assert.match(mac.log("herdr"), new RegExp(`^pane split p1 --direction down --cwd ${folder} --no-focus$`, "m"));
+	assert.doesNotMatch(mac.log("herdr"), /pane swap/, "it stays below its Owner");
+	const { args, env } = mac.started("em-app-app-1");
+	assert.equal(args[args.indexOf("--session") + 1], conversation);
+	assert.equal(env.FACTORY_EM_EPIC, "app-1");
+});
+
+void test("bring_back starts a stopped Owner on its conversation even when herdr refuses to put it above its Epic Manager, and says where it stands", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", metadata: { short_name: "quiet drafts" } }] });
+	mac.panesRun();
+	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p2", state: "working" });
+	const conversation = join(mac.home, "the-owners.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
+	mac.stand("swap-broken", "");
+
+	const back = await bringBack(mac, "eo-app-app-1");
+
+	assert.equal(back.status, 0, back.stderr);
+	assert.equal(back.stdout, "started eo-app-app-1, but it stands below em-app-app-1 because herdr would not put it above: swap refused\n");
+	const { args } = mac.started("eo-app-app-1");
+	assert.equal(args[args.indexOf("--session") + 1], conversation, "it started on its conversation all the same");
+});
+
+void test("bring_back uses another running Manager's space when herdr cannot place the Project Manager", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", metadata: { short_name: "quiet drafts" } }] });
+	mac.panesRun();
+	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+	mac.manager("em-app-app-2", { role: "em", epic: "app-2", branch: "work", folder, pane: "p2", state: "working" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p2", workspace_id: "w2", tab_id: "t2" }] } }));
+	const conversation = join(mac.home, "the-owners.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
+
+	const back = await bringBack(mac, "eo-app-app-1");
+
+	assert.equal(back.status, 0, back.stderr);
+	assert.equal(back.stdout, "started eo-app-app-1\n");
+	assert.match(mac.log("herdr"), new RegExp(`^tab create --workspace w2 --cwd ${folder} --label quiet drafts --no-focus$`, "m"));
+});
+
+/** Answers herdr's socket method pane.focus for one test, recording the pane it was asked to focus. */
+const socketFocus = async (): Promise<{ path: string; asked: Array<string> }> => {
+	// A short path: unix socket paths are capped near 104 bytes, and the pretend home's is longer.
+	const folder = mkdtempSync("/tmp/factory-herdr-");
+	after(() => {rmSync(folder, { recursive: true, force: true });});
+	const path = join(folder, "s");
+
+	const asked: Array<string> = [];
+
+	const server = createServer((socket) => {
+		let buffered = "";
+
+		socket.on("data", (chunk) => {
+			buffered += chunk;
+
+			for (const line of buffered.split("\n").filter(Boolean)) {
+				const request = promised<{ id?: string; method?: string; params?: { pane_id?: string } }>(line);
+				asked.push(`${request.method ?? ""} ${request.params?.pane_id ?? ""}`.trim());
+				socket.write(`${JSON.stringify({ id: request.id ?? null, result: { type: "pane_info" } })}\n`);
+			}
+
+			buffered = "";
+		});
+	});
+
+	await new Promise<void>((resolve) => {server.listen(path, resolve);});
+
+	after(() => {server.close();});
+
+	return { path, asked };
+};
+
+void test("bring_back puts the focus back on the exact pane the person was in, a third pane of the Epic's tab", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", metadata: { short_name: "quiet drafts" } }] });
+	mac.panesRun();
+	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p2", state: "working" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [
+		{ pane_id: "p2", workspace_id: "w1", tab_id: "t1" },
+		{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: true },
+	] } }));
+	const conversation = join(mac.home, "the-owners.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
+	const herdrSocket = await socketFocus();
+
+	const back = await bringBack(mac, "eo-app-app-1", { HERDR_SOCKET_PATH: herdrSocket.path });
+
+	assert.equal(back.stdout, "started eo-app-app-1\n", back.stderr);
+	assert.match(mac.log("herdr"), /^pane swap --source-pane p2 --target-pane split-pane$/m, "the Epic Manager is the swap's source");
+	assert.deepEqual(herdrSocket.asked, ["pane.focus p7"], "the exact pane is focused again over the socket");
+});
+
+void test("bring_back keeps the focus in the Owner's new pane when the person is already in it", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", metadata: { short_name: "quiet drafts" } }] });
+	mac.panesRun();
+	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p2", state: "working" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [
+		{ pane_id: "p2", workspace_id: "w1", tab_id: "t1" },
+		{ pane_id: "split-pane", workspace_id: "w1", tab_id: "t1", focused: true },
+	] } }));
+	const conversation = join(mac.home, "the-owners.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
+	const herdrSocket = await socketFocus();
+
+	const back = await bringBack(mac, "eo-app-app-1", { HERDR_SOCKET_PATH: herdrSocket.path });
+
+	assert.equal(back.stdout, "started eo-app-app-1\n", back.stderr);
+	assert.match(mac.log("herdr"), /^pane swap --source-pane split-pane --target-pane p2$/m, "the person's own pane is the swap's source, so the swap focuses where he already is");
+	assert.deepEqual(herdrSocket.asked, ["pane.focus split-pane"]);
+});
+
+void test("two processes asking for the same stopped Manager at the same moment start it once", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }] });
+	mac.panesRun();
+	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p2", state: "working" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p2", workspace_id: "w2", tab_id: "t2" }] } }));
+	const conversation = join(mac.home, "the-pms.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle", session: conversation }));
+
+	const both = await Promise.all([bringBack(mac, "pm-app"), bringBack(mac, "pm-app")]);
+
+	assert.deepEqual(both.map(({ stdout }) => stdout).sort(), ["pm-app already runs\n", "started pm-app\n"]);
+	const made = mac.log("herdr").split("\n");
+	assert.equal(made.filter((line) => line.startsWith("tab create")).length, 1, "one tab");
+	assert.equal(made.filter((line) => line.startsWith("pane run")).length, 1, "one start at herdr");
 });
 
 void test("herdr brings a pane back as the Manager it held last, on its own conversation", () => {
