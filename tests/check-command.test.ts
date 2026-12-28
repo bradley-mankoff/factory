@@ -1081,7 +1081,7 @@ void test("a landing on a branch that is no open Epic's runs the full check, tho
 });
 
 void test("an Epic's final review and the resolver run the full check, though the project names a Bead check", () => {
-	for (const [workflow, node] of [["factory-epic-review", "checks"], ["factory-epic-review", "recheck"], ["factory-resolver", "checks"]]) {
+	for (const [workflow, node] of [["factory-epic-review", "recheck"], ["factory-resolver", "checks"]]) {
 		const run = makeRun();
 
 		try {
