@@ -24,8 +24,8 @@ The two bridges are conditional on this Mac having their programs: the Claude br
 only where Claude is chosen and a Claude Code is found, the Gemini bridge only where
 Google's agy is. Both are pinned exactly here, so pi update --extensions cannot move them.
 
-The first install after the four old lines (PM_PACKAGES, RUN_PACKAGES, PM_EXTENSIONS and
-RUN_EXTENSIONS) existed carries them into ADDONS and leaves the old lines as comments, so
+The first install that finds one of the four old lines (PM_PACKAGES, RUN_PACKAGES,
+PM_EXTENSIONS and RUN_EXTENSIONS) carries them into ADDONS and leaves them as comments, so
 after that nothing reads them. The same step carries the names install acts on from
 FACTORY_ADDONS and VETTED_EXTENSIONS into PARTS, the setting for what install does beside
 packages, with the switches of the usage and memory apps this Mac has. It says which other
@@ -47,7 +47,7 @@ Mac: a relative path is refused because install and pi would read it from differ
 folders, and a bare name or `github:owner/repo` is a path that is not there. One reading
 of a source serves the check, the carry-over and the name.
 
-The Profile is read and rewritten by factory_core/settings.py alone.
+This module reads and changes the Profile only through factory_core/settings.py.
 
 The command line is install.sh's interface: `carry`, `packages`, `extensions`, `source`
 and `write-packages`, each answering from the shipped list and the Profile's ADDONS, and
@@ -97,21 +97,21 @@ PI_WEB_ACCESS = "npm:pi-web-access@0.48.0"
 _BRADLEY = "git:github.com/bradley-mankoff"
 # The shipped part of the list, in the order each pi folder loads them: the two conditional
 # bridges first, then the Needed group in its own repos (fac-qpv.8.1) and the web search.
-# Each entry is (name, source, pis, condition), the condition naming the program this Mac
+# Each entry is (source, pis, condition), the condition naming the program this Mac
 # must have for the entry to load, or None for one it always loads. The Flows checks send an
 # agent back before it stops short (fac-qpv.3.1), the bash timeout keeps a command that never
 # returns from holding a session, or a Run past Archon's idle timeout (fac-rh9), and the
 # tool-result cap keeps a large result from filling a session's context.
 SHIPPED = [
-    ("pi-claude-bridge", CLAUDE_BRIDGE, ("managers", "runs"), "claude"),
-    ("pi-antigravity-bridge", GEMINI_BRIDGE, ("managers",), "agy"),
-    ("pi-chains", f"{_BRADLEY}/pi-chains", ("managers", "runs"), None),
-    ("pi-flows", f"{_BRADLEY}/pi-flows", ("managers", "runs"), None),
-    ("pi-bash-timeout", f"{_BRADLEY}/pi-bash-timeout", ("managers", "runs"), None),
-    ("pi-tool-result-cap", f"{_BRADLEY}/pi-tool-result-cap", ("managers", "runs", "person"), None),
-    ("pi-beads", f"{_BRADLEY}/pi-beads", ("managers",), None),
-    ("pi-links", f"{_BRADLEY}/pi-links", ("managers",), None),
-    ("pi-web-access", PI_WEB_ACCESS, ("managers", "runs"), None),
+    (CLAUDE_BRIDGE, ("managers", "runs"), "claude"),
+    (GEMINI_BRIDGE, ("managers",), "agy"),
+    (f"{_BRADLEY}/pi-chains", ("managers", "runs"), None),
+    (f"{_BRADLEY}/pi-flows", ("managers", "runs"), None),
+    (f"{_BRADLEY}/pi-bash-timeout", ("managers", "runs"), None),
+    (f"{_BRADLEY}/pi-tool-result-cap", ("managers", "runs", "person"), None),
+    (f"{_BRADLEY}/pi-beads", ("managers",), None),
+    (f"{_BRADLEY}/pi-links", ("managers",), None),
+    (PI_WEB_ACCESS, ("managers", "runs"), None),
 ]
 
 # The packages setup offers beside the Factory's own, each with the pis a tick loads it in.
@@ -129,6 +129,7 @@ _OLD_PART_KEYS = ("FACTORY_ADDONS", "VETTED_EXTENSIONS")
 _OLD_PACKAGE_LINES = (("PM_PACKAGES", "managers"), ("RUN_PACKAGES", "runs"))
 _OLD_EXTENSION_LINES = (("PM_EXTENSIONS", "managers"), ("RUN_EXTENSIONS", "runs"))
 _OLD_KEYS = tuple(key for key, _pi in _OLD_PACKAGE_LINES + _OLD_EXTENSION_LINES)
+
 
 class BadAddons(Exception):
     """One ADDONS line (or one settings value) this module refused, in plain words."""
@@ -438,17 +439,15 @@ def canonical_value(value):
     return "\n".join(dict.fromkeys(_line(entry) for entry in parse_addons(value, check_exists=False)))
 
 
-def merged_entries(parsed, conditions):
+def merged_entries(parsed):
     """The one list: the shipped entries in their order, then this Mac's own lines.
 
     A parsed line naming a shipped add-on (its package name the same, scopes matching
     where both have one) adds its pis to that entry and keeps the shipped source. Two
     other lines become one entry only when their source is the same, version included,
-    so two versions, two scopes and two extension files of one file name stay apart.
-    `conditions` says which conditional programs this Mac has (`claude`, `agy`); it does
-    not change the list, only what a pi loads from it."""
+    so two versions, two scopes and two extension files of one file name stay apart."""
     shipped = []
-    for _name, source, pis, condition in SHIPPED:
+    for source, pis, condition in SHIPPED:
         last, scope = _identity(read_source(source))
         shipped.append(_Entry(last, source, pis, "package", scope, condition, shipped=True))
     own = []
@@ -486,9 +485,9 @@ def extension_paths(entries, pi):
 
 def shipped_source(name):
     """A shipped add-on's source by its name, or a refusal naming it."""
-    for shipped_name, source, _pis, _condition in SHIPPED:
-        if shipped_name == name:
-            return source
+    for entry in merged_entries([]):
+        if entry.name == name:
+            return entry.source
     raise BadAddons(f"no shipped add-on named '{name}'")
 
 
@@ -622,7 +621,7 @@ def carry_over(profile, person_dir):
                 entry.pis.add("person")
         shipped = [
             _Entry(entry.name, _without_version(entry), {"person"}, "package", entry.scope)
-            for entry in merged_entries([], {})
+            for entry in merged_entries([])
             if any(_same_addon(entry, thing) for thing in loaded)
         ]
         return "\n".join(_line(entry) for entry in _one_per_source(_addons_in(values) + carried + shipped))
@@ -711,13 +710,13 @@ def shown_addons(value, person_dir):
     asking whether its paths are on this Mac yet. The result holds `addons`, the one list
     (the shipped entries in their order, then this Mac's own) with each add-on's name,
     source, whether it is shipped and its marks for the Managers, the Runs and the
-    person's own pi — the pis the list names for it, the conditional bridges' programs
-    gating only what install loads, as `merged_entries` says — and `differences`: an add-on
+    person's own pi (the pis the list names for it, whether or not this Mac has a bridge's
+    program, which only `package_sources` asks) and `differences`: an add-on
     the list marks for the person's pi that his pi does not load (`missing`, in list
     order), then something his pi loads that no add-on marked for it is (`extra`). A Mac
     with no pi folder at `person_dir` has no differences, and neither has one where his
     settings file cannot be read as JSON, which `person_settings_unreadable` says."""
-    entries = merged_entries(parse_addons(value, check_exists=False), {})
+    entries = merged_entries(parse_addons(value, check_exists=False))
     addons = [
         {
             "name": entry.full_name,
@@ -818,17 +817,17 @@ def main(argv):
             for note in carry_over(args.profile, args.person_dir):
                 print(note, file=sys.stderr)
         elif args.command == "packages":
-            entries = merged_entries(_profile_entries(args.profile), conditions)
+            entries = merged_entries(_profile_entries(args.profile))
             for source_text in package_sources(entries, args.pi, conditions, args.only):
                 print(source_text)
         elif args.command == "extensions":
-            entries = merged_entries(_profile_entries(args.profile), conditions)
+            entries = merged_entries(_profile_entries(args.profile))
             for path in extension_paths(entries, args.pi):
                 print(path)
         elif args.command == "source":
             print(shipped_source(args.name))
         elif args.command == "write-packages":
-            entries = merged_entries(_profile_entries(args.profile), conditions)
+            entries = merged_entries(_profile_entries(args.profile))
             write_packages(args.settings, package_sources(entries, args.pi, conditions, "all"))
         elif args.command == "parts":
             print(*offered_parts())

@@ -17,7 +17,7 @@ whenever it needs it, so no character in it can run as a command when the file i
 sourced; a value with a line break or bytes that are not UTF-8 is refused, except
 ADDONS, whose value is one add-on on each line (factory_core/addons.py reads its lines).
 Install's one-time move of old lines into ADDONS and PARTS is written here too
-(`replace_old_keys`), so no other program reads or writes the Profile.
+(`replace_old_keys`), so factory_core/addons.py never writes the Profile itself.
 
 Reading keeps the last good value of every setting. This module notes each allowed
 value as it is read or saved, in its own record at
@@ -162,7 +162,7 @@ SETTINGS = [
     ),
     _entry(
         "ADDONS", "Add-ons each pi loads",
-        "pi packages and extension files beyond what the Factory ships, shown here as one list with the shipped add-ons: each add-on with a mark for the Managers, the Runs and the person's own pi, and a line for each thing his pi loads that this list does not mark for it or lacks that it does. A source is as pi install takes it, or the path of a package folder or an extension file. install installs and links each of this Mac's own lines into the pi folders it names at the next install, and writes nothing into the person's own pi; a line naming a shipped add-on adds its pis to the shipped ones.",
+        "pi packages and extension files beyond what the Factory ships, shown here as one list with the shipped add-ons: each add-on with a mark for the Managers, the Runs and the person's own pi, and one line for each add-on his pi loads that this list does not mark for it, and for each one the list marks that his pi does not load. A source is as pi install takes it, or the path of a package folder or an extension file. install installs and links each of this Mac's own lines into the pi folders it names at the next install, and writes nothing into the person's own pi; a line naming a shipped add-on adds its pis to the shipped ones.",
         "add-ons", "", "Add-ons and packages", "after Apply",
         allows_none=True,
         none_means="each pi loads only what the Factory ships",

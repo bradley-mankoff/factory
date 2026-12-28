@@ -8,10 +8,10 @@
  * app's files. It misses what a real app does when launchd ends it.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, profileWithParts, shippedProfile, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { installed, logOf, makeMac, profileValue, profileWithParts, shippedProfile, squashProfile, stub, withMac } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 const usage = { name: "UsageBar", label: "com.bradley-mankoff.usagebar", part: "usage-app" };
@@ -25,21 +25,7 @@ const everySwitch = ["memory-app", "memory-page", "usage-app", "usage-page"];
 
 /** Runs the test's body on a Mac, and removes the Mac whether or not it held. */
 const onMac = (profile: string, body: (mac: Mac) => void): void => {
-	const mac = makeMac({ profile });
-
-	try {
-		body(mac);
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-};
-
-/** An install that must succeed, as all it printed. */
-const installed = (mac: Mac): string => {
-	const result = mac.install();
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-
-	return result.stdout + result.stderr;
+	withMac(makeMac({ profile }), body);
 };
 
 const jobFile = (mac: Mac, app: App): string => join(mac.home, "Library", "LaunchAgents", `${app.label}.plist`);

@@ -73,12 +73,12 @@ PARTS=
 
 # Add-ons each pi loads. pi packages and extension files beyond what the Factory ships, shown here
 # as one list with the shipped add-ons: each add-on with a mark for the Managers, the Runs and the
-# person's own pi, and a line for each thing his pi loads that this list does not mark for it or
-# lacks that it does. A source is as pi install takes it, or the path of a package folder or an
-# extension file. install installs and links each of this Mac's own lines into the pi folders it
-# names at the next install, and writes nothing into the person's own pi; a line naming a shipped
-# add-on adds its pis to the shipped ones. It takes one add-on on each line: its source, then its
-# pis (managers, runs, person), or none.
+# person's own pi, and one line for each add-on his pi loads that this list does not mark for it,
+# and for each one the list marks that his pi does not load. A source is as pi install takes it, or
+# the path of a package folder or an extension file. install installs and links each of this Mac's
+# own lines into the pi folders it names at the next install, and writes nothing into the person's
+# own pi; a line naming a shipped add-on adds its pis to the shipped ones. It takes one add-on on
+# each line: its source, then its pis (managers, runs, person), or none.
 ADDONS=
 
 # --- Phone and peer ---

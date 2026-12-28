@@ -7,10 +7,10 @@
  * files are there. It misses how long a real job takes to end.
  */
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileWithParts } from "./fixtures/install-mac.ts";
+import { installed, logOf, makeMac, profileWithParts, withMac } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 const everyPart = "commands login-jobs archon-web hub";
@@ -18,22 +18,11 @@ const serving = "DEMOS_SERVE=tailscale\n";
 
 /** Runs the test's body on a Mac with every part on, and removes the Mac after. */
 const onMac = (body: (mac: Mac) => void): void => {
-	const mac = makeMac({ profile: profileWithParts(everyPart), profileExtra: serving });
-
-	try {
-		body(mac);
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
+	withMac(makeMac({ profile: profileWithParts(everyPart), profileExtra: serving }), body);
 };
 
 /** An install that must succeed, as the lines it printed. */
-const installed = (mac: Mac): Array<string> => {
-	const result = mac.install();
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-
-	return (result.stdout + result.stderr).split("\n");
-};
+const installedLines = (mac: Mac): Array<string> => installed(mac).split("\n");
 
 /** Leaves only these parts on, with the demo videos served or not. */
 const setParts = (mac: Mac, parts: string, extra = serving): void => {
@@ -75,13 +64,13 @@ for (const { name, parts, extra, gone } of [
 ]) {
 	void test(`switching off ${name} stops its login job and removes its file, and nothing else`, () => {
 		onMac((mac) => {
-			installed(mac);
+			installedLines(mac);
 			const before = stateOf(mac);
 
 			assert.ok(before.loaded.includes(gone) && gone in before.files, `${gone} was there`);
 
 			setParts(mac, parts, extra);
-			const said = installed(mac).filter((line) => line.includes(gone));
+			const said = installedLines(mac).filter((line) => line.includes(gone));
 
 			assert.deepEqual(loaded(mac), before.loaded.filter((label) => label !== gone), "every other job is still loaded");
 			assert.deepEqual(jobFiles(mac), without(before.files, [gone]), "every other job's file is unchanged");
@@ -89,7 +78,7 @@ for (const { name, parts, extra, gone } of [
 			assert.equal(said.length, 1, `one line names what was removed:\n${said.join("\n")}`);
 
 			const after = stateOf(mac);
-			assert.doesNotMatch(installed(mac).join("\n"), new RegExp(gone), "a second install has nothing to say of it");
+			assert.doesNotMatch(installedLines(mac).join("\n"), new RegExp(gone), "a second install has nothing to say of it");
 			assert.deepEqual(stateOf(mac), after, "and changes nothing");
 		});
 	});
@@ -97,10 +86,10 @@ for (const { name, parts, extra, gone } of [
 
 void test("switching off login-jobs removes its five jobs' files, and leaves a running herdr running until the next login", () => {
 	onMac((mac) => {
-		installed(mac);
+		installedLines(mac);
 		const before = stateOf(mac);
 		setParts(mac, "commands archon-web hub");
-		const printed = installed(mac);
+		const printed = installedLines(mac);
 
 		assert.deepEqual(loaded(mac), before.loaded.filter((label) => !loginJobs.includes(label)), "herdr and the other parts' jobs run on");
 		assert.ok(loaded(mac).includes("factory.herdr"));
@@ -115,18 +104,18 @@ void test("switching off login-jobs removes its five jobs' files, and leaves a r
 		assert.match(printed.join("\n"), /factory\.herdr.*next login/, "install says when herdr's change counts");
 
 		const after = stateOf(mac);
-		assert.doesNotMatch(installed(mac).join("\n"), /factory\.herdr/, "a second install has nothing to say of it");
+		assert.doesNotMatch(installedLines(mac).join("\n"), /factory\.herdr/, "a second install has nothing to say of it");
 		assert.deepEqual(stateOf(mac), after, "and changes nothing");
 	});
 });
 
 void test("a herdr job that is not running is removed with the rest", () => {
 	onMac((mac) => {
-		installed(mac);
+		installedLines(mac);
 		writeFileSync(loadedFile(mac), `${loaded(mac).filter((label) => label !== "factory.herdr").join("\n")}\n`);
 		setParts(mac, "commands archon-web hub");
 
-		assert.equal(installed(mac).filter((line) => line.includes("factory.herdr")).length, 1, "it is named once, among the jobs removed");
+		assert.equal(installedLines(mac).filter((line) => line.includes("factory.herdr")).length, 1, "it is named once, among the jobs removed");
 		assert.equal("factory.herdr" in jobFiles(mac), false);
 	});
 });
@@ -143,10 +132,10 @@ const partJobs = ["factory.herdr", "factory.archon-web", "factory.hub", ...login
 
 void test("a job launchd loaded from another home's folder is left running when its part goes off", () => {
 	onMac((mac) => {
-		installed(mac);
+		installedLines(mac);
 		const elsewhere = loadElsewhere(mac, partJobs);
 		setParts(mac, "");
-		installed(mac);
+		installedLines(mac);
 
 		for (const line of elsewhere) {assert.ok(loaded(mac).includes(line), `still loaded: ${line}`);}
 
@@ -157,7 +146,7 @@ void test("a job launchd loaded from another home's folder is left running when 
 void test("a part switched on does not replace a job loaded from another home's folder", () => {
 	onMac((mac) => {
 		const elsewhere = loadElsewhere(mac, partJobs);
-		const printed = installed(mac).join("\n");
+		const printed = installedLines(mac).join("\n");
 
 		for (const line of elsewhere) {assert.ok(loaded(mac).includes(line), `still loaded: ${line}`);}
 

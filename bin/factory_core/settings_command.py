@@ -45,6 +45,7 @@ import os
 import sys
 
 from factory_core import settings as settings_module
+from factory_core.addons import PIS
 from factory_core.place import USAGE
 
 
@@ -79,7 +80,7 @@ def _setting_block(setting):
     if "addons" in setting:
         lines.append("  Add-ons:")
         for addon in setting["addons"]:
-            marks = ", ".join(pi for pi in ("managers", "runs", "person") if addon[pi])
+            marks = ", ".join(pi for pi in PIS if addon[pi])
             lines.append(f"    {addon['source']} ({marks or 'no pi'})" + (" (shipped)" if addon["shipped"] else ""))
         if setting["person_settings_unreadable"]:
             lines.append("    The person's own pi settings file cannot be read as JSON, so no differences are named.")

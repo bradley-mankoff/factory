@@ -13,6 +13,7 @@
  * every test file of the check shares an `installedMac` template; a `preparedMac` template,
  * and any template of a test file run by itself, belongs to that one file.
  */
+import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -1399,3 +1400,20 @@ export const piCalls = (log: string): Array<{ folder: string; command: string }>
 
 			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
 		});
+
+/** Runs a test's body on a Mac, and removes the Mac whether or not it held. */
+export const withMac = (mac: Mac, body: (mac: Mac) => void): void => {
+	try {
+		body(mac);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+};
+
+/** An install that must succeed, as all it printed. */
+export const installed = (mac: Mac): string => {
+	const result = mac.install();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout + result.stderr;
+};

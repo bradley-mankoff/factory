@@ -15,7 +15,7 @@ function isString(value: unknown): value is string {
 }
 
 /** The pi settings this test reads: optionally the cache-warming switch and each model's
- * thinking level. The shipped files name no packages any more; the one add-on list does. */
+ * thinking level. The shipped files name no packages; the one add-on list does. */
 type PiSettings = { cacheWarming?: string; modelThinkingLevels?: Record<string, string> };
 
 /** A guard that checks the pi settings before the test reads the bridge they name. */

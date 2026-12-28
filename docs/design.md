@@ -39,6 +39,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Managers, sessions, tokens | `record.db`, written by each agent about itself | `factory managers`, `factory sessions`, `factory costs` |
 | What happened | `news.jsonl`, with a bookmark for each reader | `factory news` |
 | This Mac's choices | the Profile | `factory settings` |
+| Which add-ons each pi loads | the list in `bin/factory_core/addons.py` and this Mac's `ADDONS` | `factory settings ADDONS` |
 | Which models a role runs on | the Chains file | `/chains`, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
 | How far landed work has travelled | landing commits, tags, this Mac's `version.json`, the other Mac's over ssh and its last known record | `factory live` |

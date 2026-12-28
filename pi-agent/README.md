@@ -16,7 +16,7 @@ Both sets are pinned at the top of `scripts/install.sh`.
 
 Install adds, in both, links to the Chains file and to the person's own `auth.json`: a link and not a copy, because a second refresh token would make the other one stale. An expired login is renewed by the person with `/login` in his own pi.
 
-A Mac adds add-ons of its own through the one `ADDONS` setting in its Profile: one add-on on each line, its source then the pis that load it (`managers`, `runs`, `person`). A local package folder is installed as pi install takes it; an extension file is linked into each named folder's `extensions/`. None is part of the core, and install writes nothing into the person's own pi.
+A Mac adds add-ons of its own through the one `ADDONS` setting in its Profile, which `factory settings ADDONS` explains. None is part of the core.
 
 ## Worth knowing
 

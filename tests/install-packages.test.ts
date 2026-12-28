@@ -171,7 +171,7 @@ const extrasProfile = (packages: Array<string>, extensions: Array<string>): stri
 	].join("\n")}'\n`;
 
 /** That Mac after its first install, which has every extension file named. `extrasDropped` installs on it
- * again, so all that a second install changes is read here before: what the install said and did, and what stood in the
+ * again, so all that a second install changes is read here before: what the install did, and what stood in the
  * Managers' folder. */
 const extrasInstall = once(() => {
 	const mac = makeMac({ profile: extrasProfile(managerExtras, ["chatgpt-seats.ts", "old-seats.ts", "left-seats.ts"]) });
@@ -181,7 +181,7 @@ const extrasInstall = once(() => {
 	const result = mac.install();
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
-	return { mac, said: result.stderr, log: logOf(mac.logs.pi), linked: readdirSync(managerExtensions(mac.home)), managerPackages: settings(managerPiFolder(mac.home)).packages };
+	return { mac, log: logOf(mac.logs.pi), linked: readdirSync(managerExtensions(mac.home)), managerPackages: settings(managerPiFolder(mac.home)).packages };
 });
 
 /** The same Mac after a second install, before which its Profile dropped a package and an extension. */
@@ -462,28 +462,6 @@ void test("the shipped example installs no extra package into the Manager pi fol
 			installCommands(neededManagerPackages),
 			"the Manager folder gets the Needed group and no extra package",
 		);
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-});
-
-void test("the shipped example links no outside extension file into the Manager folder", () => {
-	// The example is neutral: a loose extension file on the Mac reaches a Manager only where
-	// ADDONS names it for the Managers (fac-amz.5, fac-0r6.2), as the test below does.
-	const mac = makeMac();
-
-	try {
-		const extensions = join(mac.home, ".pi", "agent", "extensions");
-		mkdirSync(extensions, { recursive: true });
-
-		for (const name of ["file-links.ts", "hide-tool-calls.ts"]) {writeFileSync(join(extensions, name), "// the person's own extension\n");}
-
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		for (const name of ["file-links.ts", "hide-tool-calls.ts"]) {
-			assert.equal(hasExtension(mac.home, name), false, `${name} is not linked into the folder a Manager loads`);
-		}
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

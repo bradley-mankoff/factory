@@ -68,7 +68,7 @@ void test("install loads the tool-less Ember placeholder in the Runs' pi folder"
 });
 
 /** The steps of install.sh that write the Runs' extensions folder. */
-const extensionsStep = 'link_factory_extensions "$pi_dir" record flow-check-heartbeat end-leftovers tool-less-ember; link_addons_extensions "$pi_dir" runs';
+const extensionsStep = 'link_factory_extensions "$pi_dir" record; link_addons_extensions "$pi_dir" runs';
 
 void test("ADDONS naming an extra pi extension for the Runs links it into the Factory's pi folder", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: "ADDONS='$HOME/work/extensions/chatgpt-seats.ts runs'\n" });

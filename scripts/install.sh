@@ -267,7 +267,7 @@ addons_py() {
 }
 
 # Every package source the list names for one pi folder ($2: managers or runs) in one
-# class ($3: shipped, extra or all), one per line, for a folder ($1) to install with pi.
+# class ($3: shipped or extra), one per line, for a folder ($1) to install with pi.
 # The classes keep the order install has always asked pi in: the shipped packages, then
 # this Mac's own, each in the list's order.
 pi_packages_for() {
@@ -537,10 +537,8 @@ agy_installed() {
 
 # The pinned Gemini bridge into one pi folder ($1), unless it already holds it at
 # the pin and its settings name it, then the shipped settings into the bridge's own
-# config file. It ships for the Managers alone: inside a Run node Archon's own tools
-# replace the bridge's shadow tools, so every agy command would run twice
-# (fac-as77.99.1), so the Runs' folder gets it only where ADDONS adds runs to it, and
-# the caller below installs it there like any other shipped add-on a pi was added to.
+# config file. The Runs' folder gets it only where ADDONS adds runs to it;
+# factory_core/addons.py says why it ships for the Managers alone.
 # A Mac without agy gets nothing: no package and no settings file. Its pinned source
 # ($2) is the shipped list's, asked of the module.
 install_antigravity_bridge() {
@@ -1057,8 +1055,8 @@ WRAPPER
 			echo "note: herdr's pi integration did not install; a Manager's pane state and blocked mark will not reach herdr" >&2
 	fi
 	# The Manager's settings: a Run's thinking levels and hidden thinking block, merged
-	# first so the two folders cannot drift, then the Manager's own file. Neither ships a
-	# package list any more; the list below writes the one the Managers load whole, which
+	# first so the two folders cannot drift, then the Manager's own file. Neither holds a
+	# package list: write_addon_packages below writes the Managers' list whole, which
 	# is what lets a source ADDONS drops stop loading at the next install, as a Run's does.
 	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
@@ -1157,11 +1155,8 @@ WRAPPER
 	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
 	# The bridge is put back into the folder's package list when it is written below.
 	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir" "$(addons_py source pi-claude-bridge)"; fi
-	# The Gemini bridge in this folder only where ADDONS adds runs to the shipped bridge:
-	# it ships for the Managers alone (inside a Run every agy command would run twice,
-	# fac-as77.99.1), but a pi added to a shipped add-on gets it installed like any other,
-	# its settings written too, where this Mac has agy; the final package list below
-	# names it there then, and names it nowhere without agy.
+	# The Gemini bridge in this folder only where ADDONS adds runs to the shipped bridge
+	# and this Mac has agy.
 	gemini_bridge=$(addons_py source pi-antigravity-bridge)
 	if agy_installed && addons_py packages --profile "$profile" --pi runs --only all --agy | grep -qxF "$gemini_bridge"; then
 		install_antigravity_bridge "$pi_dir" "$gemini_bridge"

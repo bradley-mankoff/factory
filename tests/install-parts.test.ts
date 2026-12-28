@@ -10,28 +10,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { makeMac, profileValue, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import { installed, makeMac, profileValue, shippedProfile, squashProfile, withMac } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
-
-/** Runs the test's body on a Mac, and removes the Mac whether or not it held. */
-const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
-	try {
-		body(mac);
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-};
-
-/** An install that must succeed, as all it printed. */
-const installed = (mac: Mac): string => {
-	const result = mac.install();
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-
-	return result.stdout + result.stderr;
-};
 
 /** The names in a folder under the Mac's home, sorted, or none when it is not there. */
 const namesIn = (mac: Mac, ...folder: Array<string>): Array<string> => {
@@ -58,7 +41,7 @@ const oldLines = [
 const withLines = (...lines: Array<string>): string => squashProfile.replace(/^PARTS=.*$/m, lines.join("\n"));
 
 void test("the first install carries the names that did something into PARTS, does what it did before, and names the rest in one line", () => {
-	onMac(makeMac({ profile: withLines(...oldLines) }), (mac) => {
+	withMac(makeMac({ profile: withLines(...oldLines) }), (mac) => {
 		const printed = installed(mac);
 
 		assert.deepEqual(
@@ -102,7 +85,7 @@ void test("the first install carries the names that did something into PARTS, do
 });
 
 void test("old lines that name nothing carry over to no part, with no word about it", () => {
-	onMac(makeMac({ profile: withLines("FACTORY_ADDONS=none", "VETTED_EXTENSIONS=") }), (mac) => {
+	withMac(makeMac({ profile: withLines("FACTORY_ADDONS=none", "VETTED_EXTENSIONS=") }), (mac) => {
 		assert.doesNotMatch(installed(mac), /PARTS/, "nothing was left out");
 		assert.equal(profileValue(mac.home, mac.profile, "PARTS"), "");
 		assert.equal(existsSync(join(mac.home, ".local", "bin", "pm")), false, "no command is linked");
@@ -114,8 +97,8 @@ void test("an unknown name in PARTS stops install, which names it and changes no
 	const fresh = makeMac({ bare: true, profile: withLines('PARTS="commands archon-bar"', ...oldLines) });
 	const running = makeMac({ profile: squashProfile });
 
-	onMac(running, () => {
-		onMac(fresh, () => {
+	withMac(running, () => {
+		withMac(fresh, () => {
 			installed(running);
 			writeFileSync(running.profile, withLines('PARTS="commands archon-bar"', ...oldLines));
 
@@ -132,7 +115,7 @@ void test("an unknown name in PARTS stops install, which names it and changes no
 });
 
 void test("a part named in the shell that runs install, and not in the Profile, does nothing", () => {
-	onMac(makeMac({ profile: withLines() }), (mac) => {
+	withMac(makeMac({ profile: withLines() }), (mac) => {
 		mac.env["PARTS"] = "commands";
 		installed(mac);
 		assert.equal(existsSync(join(mac.home, ".local", "bin", "pm")), false, "no command is linked");
@@ -148,7 +131,7 @@ const chooseAddons = (mac: Mac, ...flags: Array<string>): string =>
 	});
 
 void test("ticking pi-soft-delete at setup loads it for the Managers and the Runs at the next install, and pi-herdr-ding for the Managers alone", () => {
-	onMac(makeMac({ profile: shippedProfile() }), (mac) => {
+	withMac(makeMac({ profile: shippedProfile() }), (mac) => {
 		installed(mac);
 		chooseAddons(mac, "--on", "pi-soft-delete", "--on", "pi-herdr-ding");
 		installed(mac);
