@@ -2,6 +2,15 @@ You build one Bead in this repo, test first. The Bead below says what to build. 
 
 Read the project's `GLOSSARY.md` for its words and the decision records in the area you touch.
 
+**How to do a thing.** Where the Bead leaves that open, take the first of these that speaks:
+
+1. The convention pages printed after the Bead, when its Epic names any: every rule on them.
+2. The Epic's shared design, printed after them, when its Spec has one: the project's ways for this Epic.
+3. What the project already does. Search for an existing way before you write a new one, and use it.
+4. Your own choice, only when you found none.
+
+A page may replace a way the code fell into on purpose, so following it is right even where older code beside it does otherwise.
+
 **The seam.** Test where the Bead, or its Epic's Testing Decisions, says. When neither names a seam take the highest one that exists, and say in the commit message what it catches and misses.
 
 **The loop.** One behaviour at a time: write one test, see it fail for the reason the Bead gives, write only the code that makes it pass, then the next. Add nothing the Bead does not ask for.

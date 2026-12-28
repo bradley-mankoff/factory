@@ -35,10 +35,13 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 |---|---|---|
 | Work, Specs, questions and answers | each project's Beads | `bd`, `factory asks` |
 | An Epic's branch, approval and pieces | labels on its Bead | `factory epic <id>` |
+| How a kind of thing is done | convention pages: a project's in its `docs/conventions/`, those all projects share in `~/.agents/skills/conventions/`; an Epic's `pages` field names the ones its work follows | `bin/bead` |
+| Which ways the Beads of one Epic share | the `## Shared design` part of its Spec | `bin/bead` |
 | Runs | Archon's database | `factory runs` |
 | Managers, sessions, tokens | `record.db`, written by each agent about itself | `factory managers`, `factory sessions`, `factory costs` |
 | What happened | `news.jsonl`, with a bookmark for each reader | `factory news` |
 | This Mac's choices | the Profile | `factory settings` |
+| Which add-ons each pi loads | the list in `bin/factory_core/addons.py` and this Mac's `ADDONS` | `factory settings ADDONS` |
 | Which models a role runs on | the Chains file | `/chains`, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
 | How far landed work has travelled | landing commits, tags, this Mac's `version.json`, the other Mac's over ssh and its last known record | `factory live` |
@@ -76,4 +79,4 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 | `scripts/` | install, setup, release and this repo's own check |
 | `tests/` | one file for each program or concern |
 
-`scripts/install.sh` puts it all under `~/.local/share/factory/`. The Human's own choices stay in `~/.config/factory/`, which no update touches. The core stands on pi, Archon, Beads and herdr, and on pi packages in repos of their own: pi-chains, pi-flows, pi-beads, pi-links and pi-bash-timeout.
+`scripts/install.sh` puts it all under `~/.local/share/factory/`. The Human's own choices stay in `~/.config/factory/`, which no update touches. The core stands on pi, Archon, Beads and herdr, and on pi packages in repos of their own: pi-chains, pi-flows, pi-beads, pi-links, pi-bash-timeout and pi-tool-result-cap.

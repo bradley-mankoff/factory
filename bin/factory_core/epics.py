@@ -8,8 +8,6 @@ shell and Python. The names of those labels are this module's alone. A shell ste
                                                       branch, approved (heads, one a line), landed (yes or "")
     factory epic --on <branch>                        the ids of the open Epics whose branch this is; exits 1
                                                       for none, and 2 when the Beads could not be read
-    factory epic <bead id> may-land-on <branch>       exits 0 when an open Epic that holds the Bead has
-                                                      this branch, and otherwise says why and what to do
     factory epic <epic id> approve <head> --on <base> the final review approved this head against this base
     factory epic <epic id> is-approved <head> --on <base>   exits 0 only for an approval nobody has used
     factory epic <epic id> move-approval <old head> <new head> --on <base>
@@ -363,8 +361,8 @@ def open_epics_on(repo, branch):
     return [str(bead["id"]) for bead in listed if epic_branch_of(bead) == branch]
 
 
-def require_open_epic_on(repo, bead, branch):
-    """Ends the command unless an open Epic that holds the Bead has this branch.
+def why_not_on(repo, bead, branch):
+    """Why a Bead may not be built onto this branch, or "" when an open Epic that holds the Bead has it.
 
     The Epic has to hold the Bead too: on another Epic's branch the Bead would be judged
     against a Spec it is no part of.
@@ -372,18 +370,18 @@ def require_open_epic_on(repo, bead, branch):
     try:
         holders = [record.get("id") for record in ancestor_records(repo, bead)]
         if not holders:
-            sys.exit(f"factory: this project has no Bead {bead}: start the Run again with the id of one it has")
-        held = any(epic in holders for epic in open_epics_on(repo, branch))
+            return f"this project has no Bead {bead}: start the Run again with the id of one it has"
+        if any(epic in holders for epic in open_epics_on(repo, branch)):
+            return ""
     except (BeadRecordUnreadable, OSError) as failure:
-        sys.exit(
-            f"factory: the Beads could not be read ({failure}), so whether {bead} belongs to an Epic is not known: "
+        return (
+            f"the Beads could not be read ({failure}), so whether {bead} belongs to an Epic is not known: "
             f"start it again once `bd show {bead}` answers"
         )
-    if not held:
-        sys.exit(
-            f"factory: {branch}, the branch this Run lands on, is not the branch of an open Epic that holds {bead}: "
-            f"put {bead} under an Epic and start it from that Epic's branch"
-        )
+    return (
+        f"{branch}, the branch this Run lands on, is not the branch of an open Epic that holds {bead}: "
+        f"put {bead} under an Epic and start it from that Epic's branch"
+    )
 
 
 def approved_heads(labels):
@@ -426,7 +424,7 @@ def _put(repo, epic, labels):
 
 def epic(argv):
     """`factory epic`: see the top of this module."""
-    usage = "usage: factory epic --on <branch> | <id> [<field>] | <id> may-land-on <branch> | <id> approve|is-approved <head> --on <base> | <id> move-approval <old> <new> --on <base>"
+    usage = "usage: factory epic --on <branch> | <id> [<field>] | <id> approve|is-approved <head> --on <base> | <id> move-approval <old> <new> --on <base>"
     if len(argv) == 2 and argv[0] == "--on":
         try:
             found = open_epics_on(os.getcwd(), argv[1])
@@ -440,9 +438,6 @@ def epic(argv):
     if not argv or argv[0].startswith("-"):
         sys.exit(usage)
     repo, asked, rest = os.getcwd(), argv[0], argv[1:]
-    if len(rest) == 2 and rest[0] == "may-land-on":
-        require_open_epic_on(repo, asked, rest[1])
-        return
     held = epic_of_bead(repo, asked)
     if held is None:
         sys.exit(f"factory: no Epic holds {asked}, or its Beads could not be read")

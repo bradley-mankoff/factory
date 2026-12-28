@@ -1,34 +1,69 @@
-#!/bin/bash
-# Reads the Bead id out of a Run's message.
-#
-#   bead "<message>"        prints `bd show` for the Bead the message names
-#   bead --id "<message>"   prints just the id
-#   bead --build "<message>"  the first step of a Run that lands a Bead: prints the Bead as
-#                           above, but only when the branch the Run lands on (bin/base) is
-#                           the branch of an open Epic that holds it (factory_core/epics.py).
-#                           docs/adr/006 says why. Anything else ends the Run here in one
-#                           sentence, left in the Run's `landing` note for the Notice
-#                           bin/finish sends.
-#
-# A Project Manager starts a Run with its pane name first and the Bead last, so the Archon
-# web UI's input line reads `news · fac-60v.12` and anyone scanning the runs sees which
-# Project Manager started each one. The Bead is the last field separated by " · ", and a
-# message that is only an id still works. A Mac that starts its Runs through a helper of
-# its own does the same there.
-set -euo pipefail
-msg=${1:?usage: bead [--id|--build] "<message>"}
-[ "$msg" = "--id" ] && { msg=${2:?usage: bead [--id] "<message>"}; id=${msg##* · }; printf '%s\n' "$id"; exit 0; }
-build=
-[ "$msg" = "--build" ] && { build=1; msg=${2:?usage: bead --build "<message>"}; }
-id=${msg##* · }
-if [ -n "$build" ]; then
-	here=$(cd "$(dirname "$0")" && pwd)
-	refuse() {
-		echo "bead: $id did not start: $1" >&2
-		if [ -n "${ARTIFACTS_DIR:-}" ]; then printf 'did not start: %s\n' "$1" >"$ARTIFACTS_DIR/landing"; fi
-		exit 1
-	}
-	branch=$("$here/base" 2>&1) || refuse "the branch this Run lands on could not be told (${branch#base: }): start it afresh from its Epic's branch"
-	why=$("$here/factory" epic "$id" may-land-on "$branch" 2>&1) || refuse "$(printf '%s\n' "$why" | sed -n '$ { s/^factory: //; p; }')"
-fi
-exec bd show "$id"
+#!/usr/bin/env python3
+"""Reads the Bead id out of a Run's message, and shows an agent that Bead and what its Epic says about how to build it.
+
+    bead "<message>"        prints `bd show` for the Bead the message names, then its Epic's pages and shared design
+    bead --id "<message>"   prints just the id
+    bead --build "<message>"
+                            the first step of a Run that lands a Bead: prints the same as the first form, but only
+                            when the branch the Run lands on (bin/base) is the branch of an open Epic that holds
+                            the Bead. docs/adr/006 says why. Anything else ends the Run here in one sentence, left
+                            in the Run's `landing` note for the Notice bin/finish sends.
+
+A Project Manager starts a Run with its pane name first and the Bead last, so the Archon
+web UI's input line reads `news · fac-60v.12` and anyone scanning the runs sees which
+Project Manager started each one. The Bead is the last field separated by " · ", and a
+message that is only an id still works. A Mac that starts its Runs through a helper of
+its own does the same there.
+
+An Epic names its pages in its `pages` metadata field: a comma-separated list of paths, or `none`. A
+path that starts with ~/ is a page all projects share; any other is read from the current folder,
+which for a Run is the root of its worktree. Every Workflow puts this output into the prompts of its
+building and reviewing agents, so none of them has to look for a page. The part of the Epic's Spec
+headed `## Shared design`, up to the next `## ` heading, follows the pages: it names the ways the
+Epic's Beads share. When the message names the Epic itself, `bd show` has printed that part already.
+A page or an Epic that cannot be read stops the Run here, before an agent starts without the rules it
+must follow.
+"""
+import os
+import re
+import subprocess
+import sys
+
+from factory_core.epics import ancestor_records, why_not_on
+from factory_core.reads import run_bounded
+
+option = sys.argv[1] if sys.argv[1:2] in (["--id"], ["--build"]) else ""
+message = "".join(sys.argv[2:3] if option else sys.argv[1:2])
+if not message:
+    sys.exit('usage: bead [--id|--build] "<message>"')
+bead = message.split(" · ")[-1]
+if option == "--id":
+    print(bead)
+    sys.exit()
+if option == "--build":
+    # An adopting Run's base takes one read of Archon for each Run in its chain.
+    base = run_bounded([os.path.join(os.path.dirname(os.path.realpath(__file__)), "base")], default_timeout=120)
+    if base is None or base.returncode:
+        reason = base.stderr.strip().removeprefix("base: ") if base else "bin/base gave no answer in two minutes"
+        why = f"the branch this Run lands on could not be told ({reason}): start it afresh from its Epic's branch"
+    else:
+        why = why_not_on(os.getcwd(), bead, base.stdout.strip())
+    if why:
+        if os.environ.get("ARTIFACTS_DIR"):
+            with open(os.path.join(os.environ["ARTIFACTS_DIR"], "landing"), "w", encoding="utf-8") as note:
+                note.write(f"did not start: {why}\n")
+        sys.exit(f"bead: {bead} did not start: {why}")
+# bd writes straight to this program's own output, so the Bead arrives byte for byte.
+if status := subprocess.run(["bd", "show", bead]).returncode:
+    sys.exit(status)
+epic = next((record for record in ancestor_records(os.getcwd(), bead) if record.get("issue_type") == "epic"), {})
+named = [page.strip() for page in (epic.get("metadata") or {}).get("pages", "none").split(",")]
+pages = [page for page in named if page not in ("", "none")]
+if pages:
+    print("\nThe Bead decides what to build, the page decides how, and only the Spec may allow a departure.")
+for page in pages:
+    with open(os.path.expanduser(page), encoding="utf-8") as handle:
+        print(f"\nConvention page {page}:\n\n{handle.read().strip()}")
+design = re.search(r"^## Shared design[ \t]*\n.*?(?=^## |\Z)", epic.get("description") or "", re.MULTILINE | re.DOTALL)
+if design and epic["id"] != bead:
+    print(f"\nEvery Bead of this Epic follows the shared design in its Spec:\n\n{design[0].strip()}")
