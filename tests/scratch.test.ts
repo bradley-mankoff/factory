@@ -12,10 +12,11 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
+import { cloneFolder } from "./fixtures/copy-template.ts";
 import { unpackedCopy } from "./fixtures/install-mac.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
@@ -115,6 +116,99 @@ void test("the scratch helper removes its folders when a test file ends, pass or
 	}
 
 	assert.deepEqual(left, [], "nothing factory-* is left under the child's tmpdir()");
+});
+
+/** What a check started from a Manager's pane inside a Run may inherit: none of it may reach a test. */
+const paneAndRunEnv = {
+	WORKFLOW_ID: "run-canary",
+	FACTORY_RUN_PID: "1",
+	ARCHON_NODE_EXECUTION: "{\"path\":\"work\"}",
+	ARTIFACTS_DIR: "/tmp/run-artifacts",
+	FACTORY_BASE_BRANCH: "canary-base",
+	FACTORY_BASE_COMMIT: "canary-commit",
+	FACTORY_MANAGER_PID: "1",
+	FACTORY_PM_AGENT: "em-canary",
+	FACTORY_EM_EPIC: "canary-epic",
+	FACTORY_EO_EPIC: "canary-owner-epic",
+	FACTORY_PM_BRANCH: "canary-branch",
+	GIT_AUTHOR_NAME: "Hostile Author",
+	GIT_AUTHOR_EMAIL: "hostile@example.invalid",
+	GIT_COMMITTER_NAME: "Hostile Author",
+	GIT_COMMITTER_EMAIL: "hostile@example.invalid",
+	GIT_CONFIG_COUNT: "1",
+	GIT_CONFIG_KEY_0: "core.excludesFile",
+	GIT_CONFIG_VALUE_0: "/hostile/ignore",
+};
+
+void test("the scratch helper gives a test file no Manager or Run variable and no person's git settings, however the check that started it was started", () => {
+	// The helper's half of fac-as77.158.4, for a bare `node --test` run. The child adds dev.txt and
+	// commits with no local identity, because a variable's absence alone would not show that git
+	// reads the helper's config rather than one that ignores the file or names nobody.
+	const helper = join(root, "tests", "fixtures", "scratch.ts");
+	const holder = scratchDir("factory-scratch-clean-");
+	const childTmp = join(holder, "tmp");
+	const marker = join(holder, "clean.json");
+	const hostileHome = join(holder, "home");
+	const hostileIgnore = join(holder, "ignore");
+	const hostileGlobal = join(holder, "gitconfig");
+	const hostileXdg = join(holder, "xdg");
+	mkdirSync(childTmp, { recursive: true });
+	mkdirSync(hostileHome, { recursive: true });
+	mkdirSync(join(hostileXdg, "git"), { recursive: true });
+	writeFileSync(hostileIgnore, "*.txt\n");
+	writeFileSync(join(hostileXdg, "git", "ignore"), "*.txt\n");
+	writeFileSync(hostileGlobal, `[core]\n\texcludesFile = ${hostileIgnore}\n`);
+
+	const child = [
+		`import { scratchDir } from ${JSON.stringify(helper)};`,
+		'import { execFileSync } from "node:child_process";',
+		'import { mkdirSync, writeFileSync } from "node:fs";',
+		'import { join } from "node:path";',
+		'import { test } from "node:test";',
+		"void test(\"records the start the helper gave it\", () => {",
+		`\tconst names = ${JSON.stringify(Object.keys(paneAndRunEnv))};`,
+		"\tconst dir = scratchDir(\"factory-scratch-clean-child-\");",
+		"\tconst repo = join(dir, \"repo\");",
+		"\tmkdirSync(repo, { recursive: true });",
+		"\tconst git = (...args: Array<string>) => execFileSync(\"git\", [\"-C\", repo, ...args], { encoding: \"utf8\" });",
+		"\tgit(\"init\", \"-q\", \"-b\", \"main\");",
+		"\twriteFileSync(join(repo, \"dev.txt\"), \"from develop\\n\");",
+		"\tgit(\"add\", \"dev.txt\");",
+		"\tgit(\"commit\", \"-qm\", \"first\");",
+		"\tconst record = { present: names.filter((name) => name in process.env), system: process.env.GIT_CONFIG_SYSTEM ?? \"\", author: git(\"log\", \"-1\", \"--format=%an <%ae>\").trim() };",
+		"\twriteFileSync(process.env.SCRATCH_MARKER, JSON.stringify(record));",
+		"});",
+		"",
+	].join("\n");
+
+	const childFile = join(holder, "clean.test.ts");
+	writeFileSync(childFile, child);
+
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		...paneAndRunEnv,
+		TMPDIR: childTmp,
+		SCRATCH_MARKER: marker,
+		HOME: hostileHome,
+		XDG_CONFIG_HOME: hostileXdg,
+		GIT_CONFIG_GLOBAL: hostileGlobal,
+		GIT_CONFIG_SYSTEM: hostileGlobal,
+		GIT_CONFIG_VALUE_0: hostileIgnore,
+	};
+
+	delete env.NODE_TEST_CONTEXT;
+
+	const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", childFile], {
+		encoding: "utf8",
+		env,
+	});
+
+	assert.equal(result.status, 0, `the child runs on the clean start the helper gave it: ${result.stdout}${result.stderr}`);
+	assert.deepEqual(
+		JSON.parse(readFileSync(marker, "utf8")),
+		{ present: [], system: "/dev/null", author: "Factory Test <factory-test@example.invalid>" },
+		"no inherited variable reaches the test, git reads no system config, and the helper's identity signs the commit",
+	);
 });
 
 void test("a pi session a notices test fails inside is stopped, so the test file exits and leaves no scratch folder", () => {
@@ -371,6 +465,23 @@ void test("the next test file sweeps a direct factory folder that has stood six 
 	assert.deepEqual(readdirSync(childTmp).filter((name) => checkParentName.test(name)), [], "the next file's own check parent is removed when it ends");
 });
 
+/** A small repo with the real scripts/check and the helpers it runs, and a linter that finds nothing. The
+ * real one takes 2.5 seconds of processor time over the Factory's own tree, which the check this file
+ * runs in has just linted, and none of the two dozen checks started here asks what it finds:
+ * tests/lint-check.test.ts does. */
+const checkedRepo = ((): string => {
+	const repo = scratchDir("factory-checked-repo-");
+
+	for (const path of ["scripts", "bin"]) {cloneFolder(join(root, path), join(repo, path));}
+
+	mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+	symlinkSync("/usr/bin/true", join(repo, "node_modules", ".bin", "oxlint"));
+	mkdirSync(join(repo, "tests"));
+	writeFileSync(join(repo, "tests", "one.test.ts"), "export const one = 1;\n");
+
+	return repo;
+})();
+
 /** One stand-in for running scripts/check against a stand-in `node`: the check's every test goes
  * to the stand-in, which records the $TMPDIR it was given. The stand-in is the edge (the
  * JavaScript runtime), so the check shell around it is the real thing. Only the check's own
@@ -404,6 +515,13 @@ const checkStandIn = (): CheckStandIn => {
 			"mkdir -p \"$TMPDIR/factory-from-node\"",
 			String.raw`printf '%s\n' "$TMPDIR" > "$CHECK_TMP_RECORD"`,
 			"[ -n \"${CHECK_ARGS_RECORD-}\" ] && printf '%s\\n' \"$*\" >> \"$CHECK_ARGS_RECORD\"",
+			"[ -n \"${CHECK_ENV_RECORD-}\" ] && env > \"$CHECK_ENV_RECORD\"",
+			// Git acts here, while the check still runs, because the check's git config is removed
+			// when it ends. A step that fails leaves git's message in the record instead of an author.
+			"[ -n \"${CHECK_GIT_RECORD-}\" ] && {",
+			"\trepo=\"$TMPDIR/factory-check-git-repo\"",
+			"\tgit init -q \"$repo\" && echo text > \"$repo/dev.txt\" && git -C \"$repo\" add dev.txt && git -C \"$repo\" commit -qm first && git -C \"$repo\" log -1 --format='%an <%ae>'",
+			"} > \"$CHECK_GIT_RECORD\" 2>&1",
 			"if [ \"$CHECK_STUB_MODE\" = hang ]; then sleep 60; fi",
 			"if [ -n \"${CHECK_STUB_LINES-}\" ]; then i=1; while [ $i -le \"$CHECK_STUB_LINES\" ]; do printf 'output line %s\\n' \"$i\"; i=$((i+1)); done; fi",
 			"if [ \"${CHECK_STUB_EXIT:-0}\" != 0 ]; then printf 'FAILURE the early failing test\\n'; if [ -z \"${CHECK_STUB_LINES-}\" ]; then i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' \"$i\"; i=$((i+1)); done; fi; fi",
@@ -444,7 +562,7 @@ const standInEnv = (standIn: CheckStandIn, mode: "pass" | "hang", extraEnv: Node
 /** Start scripts/check in its own process group, so a test can signal the check and its
  * test processes together, as Archon does, and collect its two streams as one. */
 const startCheck = (env: NodeJS.ProcessEnv) => {
-	const child = spawn("sh", [join(root, "scripts", "check")], {
+	const child = spawn("sh", [join(checkedRepo, "scripts", "check")], {
 		detached: true,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -482,6 +600,57 @@ void test("scripts/check removes the one parent scratch folder it gave the tests
 	assert.match(basename(parent), checkParentName, "the tests ran under one parent named for the check process");
 	assert.equal(existsSync(join(parent, "factory-from-node")), false, "the parent the stand-in node wrote into is removed when the check ends");
 	assert.equal(existsSync(parent), false, "the check's parent folder itself is gone");
+});
+
+void test("scripts/check gives its tests no Manager or Run variable and its own git config, however the check was started", { timeout: 120_000 }, async () => {
+	// The check's half of fac-as77.158.4. The paths the check hands over cannot show what git does
+	// with them: an empty config at the right path would still let the XDG ignore file refuse a
+	// .txt file and leave a commit without an identity. So git also acts, against that ignore file
+	// and a hostile global config, and the commit's author proves whose config it read.
+	const standIn = checkStandIn();
+	const holder = dirname(standIn.tmpdirRecord);
+	const envRecord = join(holder, "check-env.txt");
+	const gitRecord = join(holder, "check-git.txt");
+	const hostileHome = join(holder, "hostile-home");
+	const hostileXdg = join(holder, "hostile-xdg");
+	const hostileIgnore = join(holder, "hostile-ignore");
+	const hostileGlobal = join(holder, "hostile-gitconfig");
+	mkdirSync(hostileHome, { recursive: true });
+	mkdirSync(join(hostileXdg, "git"), { recursive: true });
+	writeFileSync(hostileIgnore, "*.txt\n");
+	writeFileSync(join(hostileXdg, "git", "ignore"), "*.txt\n");
+	writeFileSync(hostileGlobal, `[user]\n\tuseConfigOnly = true\n[core]\n\texcludesFile = ${hostileIgnore}\n`);
+
+	const { child, output } = startCheck({
+		...standInEnv(standIn, "pass", {
+			CHECK_ENV_RECORD: envRecord,
+			CHECK_GIT_RECORD: gitRecord,
+			HOME: hostileHome,
+			XDG_CONFIG_HOME: hostileXdg,
+			...paneAndRunEnv,
+			GIT_CONFIG_GLOBAL: hostileGlobal,
+			GIT_CONFIG_SYSTEM: "/hostile/gitconfig",
+		}),
+		FACTORY_FULL_CHECK_HELD: "1",
+	});
+
+	const { code, signal } = await waitForExit(child);
+	assert.equal(signal, null, `the check ends itself, got: ${output()}`);
+	assert.equal(code, 0, `the check passes with its stand-in node: ${output()}`);
+
+	const parent = (await waitForMarker(standIn.tmpdirRecord)).trim();
+	const recorded = readFileSync(envRecord, "utf8");
+
+	for (const name of Object.keys(paneAndRunEnv)) {
+		assert.doesNotMatch(recorded, new RegExp(`^${name}=`, "m"), `${name} does not reach the check's tests`);
+	}
+
+	assert.match(recorded, /^GIT_CONFIG_SYSTEM=\/dev\/null$/m, "git does not read the system config in the check's tests");
+	const globalLine = /^GIT_CONFIG_GLOBAL=(.*)$/m.exec(recorded)?.[1] ?? "";
+	assert.ok(globalLine.startsWith(`${parent}/`), `git's global config is the check's own file inside the check's parent, got: ${globalLine}`);
+
+	const gitRecordText = readFileSync(gitRecord, "utf8");
+	assert.equal(gitRecordText, "Factory Test <factory-test@example.invalid>\n", `git under the check's own config adds and commits a .txt file in a fresh repo and the check's identity signs it, got: ${gitRecordText}`);
 });
 
 void test("scripts/check removes its parent when the check is ended by a signal, as Archon ends a Run", { timeout: 120_000 }, async () => {
@@ -788,7 +957,7 @@ void test("scripts/check started by hand with its one slot held says it is waiti
 	const log = join(holderDir, "holder.log");
 	const release = join(holderDir, "release-holder");
 
-	const holderChild = spawn(join(root, "bin", "full-check"), ["holder check", `printf '%s\\n' 'start holder' >> '${log}'; while [ ! -f '${release}' ]; do sleep 0.05; done`], {
+	const holderChild = spawn(join(checkedRepo, "bin", "full-check"), ["holder check", `printf '%s\\n' 'start holder' >> '${log}'; while [ ! -f '${release}' ]; do sleep 0.05; done`], {
 		cwd: standIn.outerTmp,
 		env: { ...process.env, HOME: home, ARTIFACTS_DIR: "", WORKFLOW_ID: "run-holder" },
 		stdio: ["ignore", "pipe", "pipe"],
@@ -841,8 +1010,8 @@ void test("scripts/check run through bin/full-check takes one slot only and fini
 
 	const env = standInEnv(standIn, "pass", { HOME: home, ARTIFACTS_DIR: "" });
 
-	const child = spawn(join(root, "bin", "full-check"), ["checks", "'" + join(root, "scripts", "check") + "'"], {
-		cwd: root,
+	const child = spawn(join(checkedRepo, "bin", "full-check"), ["checks", "'" + join(checkedRepo, "scripts", "check") + "'"], {
+		cwd: checkedRepo,
 		detached: true,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -968,7 +1137,7 @@ void test("scripts/check started by hand still runs where taskpolicy cannot be s
  * The stand-in prints far more than a pipe holds, so the check is still writing when
  * the reader goes and its writes meet the closed pipe (fac-as77.139.15). */
 const spawnHandClosingEarly = (standIn: CheckStandIn, extraEnv: NodeJS.ProcessEnv) => {
-	const child = spawn("sh", [join(root, "scripts", "check")], {
+	const child = spawn("sh", [join(checkedRepo, "scripts", "check")], {
 		detached: true,
 		env: standInEnv(standIn, "pass", extraEnv),
 		stdio: ["ignore", "pipe", "pipe"],
@@ -1017,7 +1186,7 @@ void test("a passing scripts/check started by hand whose reader closes early sho
  * so the check itself starts with no stream there at all, not one a reader closed
  * once output was already flowing (fac-as77.139.15). */
 const spawnHandWithClosedStream = (standIn: CheckStandIn, extraEnv: NodeJS.ProcessEnv, closedStream: "stdout" | "stderr") => {
-	const child = spawn("sh", ["-c", closedStream === "stdout" ? 'exec "$1" >&-' : 'exec "$1" 2>&-', "sh", join(root, "scripts", "check")], {
+	const child = spawn("sh", ["-c", closedStream === "stdout" ? 'exec "$1" >&-' : 'exec "$1" 2>&-', "sh", join(checkedRepo, "scripts", "check")], {
 		detached: true,
 		env: standInEnv(standIn, "pass", extraEnv),
 		stdio: ["ignore", closedStream === "stdout" ? "ignore" : "pipe", closedStream === "stderr" ? "ignore" : "pipe"],

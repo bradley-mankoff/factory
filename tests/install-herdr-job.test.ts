@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
@@ -85,12 +85,9 @@ const which = (command: string, path: string): string =>
 	}).trim();
 
 void test("the herdr login job runs the default server, naming no session", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		// A named server is one the Human's own terminals never attach to, so a lookup for
 		// a Project Manager there would miss one he opened (fac-6l8).
 		assert.deepEqual(jobAt(mac).ProgramArguments.slice(1), ["server"]);
@@ -100,7 +97,7 @@ void test("the herdr login job runs the default server, naming no session", () =
 });
 
 void test("the herdr login job carries a PATH in which herdr-sidebar finds glow", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
 		// The Human has glow from Homebrew, and the person's own bin folder may hold one too,
@@ -108,9 +105,6 @@ void test("the herdr login job carries a PATH in which herdr-sidebar finds glow"
 		// folder is the only one to be found, and the plist still has to name Homebrew's.
 		const glow = join(mac.home, ".local", "bin", "glow");
 		stub(glow, "exit 0");
-
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const job = jobAt(mac);
 		assert.equal(job.Label, "factory.herdr");
@@ -180,7 +174,7 @@ void test("with no herdr on PATH install leaves the herdr login job alone", () =
 	writeFileSync(jobPath(mac), already);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("herdr_job");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(readFileSync(jobPath(mac), "utf8"), already, "the job file is byte for byte as it was");
@@ -216,12 +210,9 @@ const seedLoaded = (mac: Mac, label: string): void => {
 };
 
 void test("the herdr login job names ProcessType Interactive, so panes run ahead of clamped builds", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(jobAt(mac).ProcessType, "Interactive", "herdr starts Interactive, so its panes are not capped at the kernel priority a clamped build runs at");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -234,7 +225,7 @@ void test("installing over an older herdr job while it is loaded writes the new 
 	writeFileSync(jobPath(mac), olderHerdrPlist);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("herdr_job");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(jobAt(mac).ProcessType, "Interactive", "the job file on disk is the new one");
@@ -248,12 +239,9 @@ void test("installing over an older herdr job while it is loaded writes the new 
 });
 
 void test("install loads the herdr job when it was not loaded", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(jobAt(mac).ProcessType, "Interactive", "the job file on disk is the new one");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap [^\n]*factory\.herdr\.plist/, "launchctl was asked to load the herdr job that was not loaded");
 	} finally {
@@ -280,7 +268,7 @@ void test("another login job whose text changed is still reloaded", () => {
 	writeFileSync(gmPath, olderGmPlist);
 
 	try {
-		const result = mac.install();
+		const result = mac.step("gm_job");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.notEqual(readFileSync(gmPath, "utf8"), olderGmPlist, "the gm job file was rewritten");

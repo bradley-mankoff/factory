@@ -393,6 +393,28 @@ pull-request | squash) ;;
 *) refuse "FACTORY_LANDING=${FACTORY_LANDING:-nothing} and LANDING=${LANDING:-nothing} in $profile are neither pull-request nor squash" ;;
 esac
 
+# Whether this is the landing's turn in the queue, started by the wrapper in the squash
+# landing below. Only that wrapper may say so, and it proves it by this process's parent:
+# lockf, holding this branch's lock file. A shell that happens to carry the queued marker
+# (a Run that spawned a landing, a stray export) has no such parent, so it still waits its
+# turn instead of slipping past a queue the first landing holds. (A lock probe cannot prove
+# it: a BSD lock is per-process, so the child could never re-take its parent's lock even
+# when the parent held it rightly, and a token file two wrappers share would race the same
+# way. Nor can this shell hold the lock itself on a descriptor: macOS's sh hands a copy to
+# every child, and one left running would hold the queue after the landing.)
+queue_file=$HOME/.local/share/factory/land-queues/$repo/$base.lock
+queued=
+if [ -n "${FACTORY_LAND_QUEUED:-}" ]; then
+	parent_cmd=$(ps -o command= -p "$PPID" 2>/dev/null || true)
+	case $parent_cmd in
+	*lockf*"$queue_file"*) queued=1 ;;
+	esac
+fi
+# The marker is read once and taken out of the environment, so nothing this landing
+# starts -- its check, a git hook, the project's AFTER_LAND -- can enter the queue as
+# if it already held it.
+unset FACTORY_LAND_QUEUED
+
 # Whether the repo's entry in PROTECTED_TARGETS protects the base, and whether the repo
 # is named there at all, is answered by bin/protected-target, the one owner of that
 # Profile rule; a landing asks it before any branch moves. It answers 0 for yes and 1
@@ -413,26 +435,32 @@ refuse_protected "$base" "a landing" landed
 # A promotion may move develop as well as main (the merge below), so a protected
 # develop refuses it even where main could have moved alone.
 [ -z "$promote" ] || refuse_protected develop "a promotion" moved
-named_in_profile=
-named_status=0
-"$here/protected-target" --named "$repo" || named_status=$?
-if [ "$named_status" -eq 0 ]; then
-	named_in_profile=1
-elif [ "$named_status" -ne 1 ]; then
-	refuse "bin/protected-target could not check whether $profile names $repo, so nothing was landed"
-fi
-# An Epic branch lands by squash whatever the project's own landing is (fac-as77.1.2), so
-# a pull request is never opened into it. The protected check above has already refused a
-# protected target, Epic branch or not; the unnamed-repo refusal below guards the ordinary
-# squash landing only, since a pull-request project names no repo in PROTECTED_TARGETS
-# and its Epic Runs must still land.
-epic=
-if is_epic_branch "$base"; then
-	epic=1
+# How an Epic branch or an unnamed repo lands was settled before the wait, so the landing whose
+# turn has come does not ask again: the Epic question starts Python and reads the project's Beads.
+if [ -n "$queued" ]; then
 	landing=squash
-fi
-if [ "$landing" = squash ] && [ -z "$named_in_profile" ] && [ -z "$epic" ]; then
-	refuse "$repo is not named in $profile (PROTECTED_TARGETS) and the squash landing refuses a repo it does not name: add \"$repo\" there, or \"$repo:<the branches no landing may move>\""
+else
+	named_in_profile=
+	named_status=0
+	"$here/protected-target" --named "$repo" || named_status=$?
+	if [ "$named_status" -eq 0 ]; then
+		named_in_profile=1
+	elif [ "$named_status" -ne 1 ]; then
+		refuse "bin/protected-target could not check whether $profile names $repo, so nothing was landed"
+	fi
+	# An Epic branch lands by squash whatever the project's own landing is (fac-as77.1.2), so
+	# a pull request is never opened into it. The protected check above has already refused a
+	# protected target, Epic branch or not; the unnamed-repo refusal below guards the ordinary
+	# squash landing only, since a pull-request project names no repo in PROTECTED_TARGETS
+	# and its Epic Runs must still land.
+	epic=
+	if is_epic_branch "$base"; then
+		epic=1
+		landing=squash
+	fi
+	if [ "$landing" = squash ] && [ -z "$named_in_profile" ] && [ -z "$epic" ]; then
+		refuse "$repo is not named in $profile (PROTECTED_TARGETS) and the squash landing refuses a repo it does not name: add \"$repo\" there, or \"$repo:<the branches no landing may move>\""
+	fi
 fi
 # The branch the landing moves. Both landings need it, so it is refused once here rather
 # than once per landing.
@@ -489,7 +517,7 @@ checkout_left_alone() {
 # fac-as77.75). The worktree is found among `git worktree list`'s, not assumed to
 # be the main checkout: an Epic Manager's worktree stands on its Epic branch while
 # the main checkout stands elsewhere, and git checks a branch out in one worktree
-# only, so at most one worktree can stand on the landed branch. When no worktree
+# only, so at most one worktree whose folder is there can stand on the landed branch. When no worktree
 # stands on it, the main checkout is named in the sentence, as it was when it was
 # the only checkout this update looked at. Otherwise the worktree that stands on
 # the branch is left alone and one plain sentence says why it was not updated; a
@@ -507,22 +535,13 @@ update_landed_worktree() {
 	# branches asks for each in turn, so the branch is this call's, not $base alone.
 	update_branch=$1
 	main_checkout=$(dirname "$common")
-	landed_worktree=
-	landed_worktree_list_file=$(mktemp "${TMPDIR:-/tmp}/land-worktrees.XXXXXX")
-	if git worktree list --porcelain >"$landed_worktree_list_file" 2>/dev/null; then
-		while IFS= read -r landed_line; do
-			case $landed_line in
-			'worktree '*) landed_candidate=${landed_line#worktree } ;;
-			*) continue ;;
-			esac
-			landed_candidate_branch=$(git -C "$landed_candidate" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-			if [ "$landed_candidate_branch" = "$update_branch" ]; then
-				landed_worktree=$landed_candidate
-				break
-			fi
-		done <"$landed_worktree_list_file"
-	fi
-	rm -f "$landed_worktree_list_file"
+	landed_worktree=$(git worktree list --porcelain 2>/dev/null |
+		awk -v on="branch refs/heads/$update_branch" '/^worktree / {path = substr($0, 10)} $0 == on {print path}' |
+		# Git goes on listing a worktree whose folder is gone until it is pruned, and a locked one is never
+		# pruned. The branch may stand in a new worktree since, listed after the one that is gone.
+		while IFS= read -r path; do
+			if [ -e "$path/.git" ]; then printf '%s\n' "$path"; break; fi
+		done)
 	if [ -z "$landed_worktree" ]; then
 		main_checkout_branch=$(git -C "$main_checkout" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 		if [ -z "$main_checkout_branch" ] || [ "$main_checkout_branch" = HEAD ]; then
@@ -770,24 +789,7 @@ squash)
 	# landing runs itself under the lock, so the wait happens before any of its work; a
 	# failed push that may succeed on a newer tip exits 75 and the wrapper below puts it
 	# back in the queue once.
-	queue_file=$HOME/.local/share/factory/land-queues/$repo/$base.lock
 	mkdir -p "$(dirname "$queue_file")"
-	# Only the wrapper below may say this landing already holds the queue, and it proves
-	# it by this process's parent: lockf, holding this branch's lock file. A shell that
-	# happens to carry the queued marker (a Run that spawned a landing, a stray export)
-	# has no such parent, so it still waits its turn instead of slipping past a queue
-	# the first landing holds. (A lock probe cannot prove it: a BSD lock is per-process,
-	# so the child could never re-take its parent's lock even when the parent held it
-	# rightly, and a token file two wrappers share would race the same way.)
-	queued_marker=${FACTORY_LAND_QUEUED:-}
-	unset FACTORY_LAND_QUEUED
-	queued=
-	if [ -n "$queued_marker" ]; then
-		parent_cmd=$(ps -o command= -p "$PPID" 2>/dev/null || true)
-		case $parent_cmd in
-		*lockf*"$queue_file"*) queued=1 ;;
-		esac
-	fi
 	if [ -z "$queued" ]; then
 		command -v lockf >/dev/null 2>&1 || refuse "the landing queue needs lockf, which is not on PATH"
 		# The arguments were shifted away by the parsing above, so the child is given the
@@ -807,10 +809,7 @@ squash)
 		done
 	fi
 	queue_attempt=${FACTORY_LAND_ATTEMPT:-1}
-	# The marker is read once and taken out of the environment, so nothing this landing
-	# starts -- its check, a git hook, the project's AFTER_LAND -- can enter the queue as
-	# if it already held it.
-	unset FACTORY_LAND_QUEUED FACTORY_LAND_ATTEMPT
+	unset FACTORY_LAND_ATTEMPT
 	# The squash is built on origin's tip, fetched here, never on the main checkout's local
 	# base branch: that branch moves only when somebody pulls, so a landing since the last
 	# pull leaves it behind, and a squash built on it is refused at the push as a
@@ -821,13 +820,12 @@ squash)
 		git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" || refuse "could not fetch $base from origin, so there is no origin tip to build the squash on"
 		base_commit=refs/remotes/origin/$base
 	fi
-	git rev-parse --verify -q "$base_commit" >/dev/null || refuse "there is no $base branch to land on"
 	# The tip the squash is built on, read once here while it is the fetched tip: the push
 	# below names it as its expected old value, so a base that moves after this read is
 	# refused, never overwritten (fac-as77.118). A landing that goes back in the queue
 	# after a failed push is restarted under the lock above, so it reads the tip again
 	# and its squash, its check and its push all name the newer tip it then builds on.
-	base_tip=$(git rev-parse "$base_commit")
+	base_tip=$(git rev-parse --verify -q "$base_commit") || refuse "there is no $base branch to land on"
 	[ -n "$(git rev-list "$base_tip..HEAD")" ] || refuse "the Run made no commits to land"
 
 	# The squash is built in a worktree of its own, so the base branch need not be free and
@@ -937,9 +935,8 @@ squash)
 	;;
 promote)
 	# develop's queue is taken first and main's inside it, so two promotions never wait
-	# on each other. As in the squash landing's queue above, the marker alone proves
-	# nothing: only the two lockf wrappers around this process do, so a shell that
-	# happens to carry it still waits its turn.
+	# on each other. $queued, set at the top, proves main's lock by this process's parent;
+	# the wrapper around that one has to hold develop's as well.
 	[ "$branch" = develop ] || refuse "--promote runs from a worktree on develop, not $branch, so nothing was moved"
 	if [ -n "$hold" ]; then
 		refuse "--promote has no hold for a gate, so nothing was moved"
@@ -947,24 +944,17 @@ promote)
 	queue_dir=$HOME/.local/share/factory/land-queues/$repo
 	mkdir -p "$queue_dir"
 	develop_queue_file=$queue_dir/develop.lock
-	main_queue_file=$queue_dir/main.lock
-	queued_marker=${FACTORY_LAND_QUEUED:-}
-	unset FACTORY_LAND_QUEUED
-	queued=
-	if [ -n "$queued_marker" ]; then
+	if [ -n "$queued" ]; then
 		outer=$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ' || true)
-		case $(ps -o command= -p "$PPID" 2>/dev/null || true) in
-		*lockf*"$main_queue_file"*)
-			case $(ps -o command= -p "$outer" 2>/dev/null || true) in
-			*lockf*"$develop_queue_file"*) queued=1 ;;
-			esac
-			;;
+		case $(ps -o command= -p "$outer" 2>/dev/null || true) in
+		*lockf*"$develop_queue_file"*) ;;
+		*) queued= ;;
 		esac
 	fi
 	if [ -z "$queued" ]; then
 		command -v lockf >/dev/null 2>&1 || refuse "the landing queue needs lockf, which is not on PATH"
 		promote_status=0
-		FACTORY_LAND_QUEUED=1 lockf -k "$develop_queue_file" lockf -k "$main_queue_file" "$0" --promote --base main || promote_status=$?
+		FACTORY_LAND_QUEUED=1 lockf -k "$develop_queue_file" lockf -k "$queue_file" "$0" --promote --base main || promote_status=$?
 		exit "$promote_status"
 	fi
 	# Both tips are read from origin, never from a local branch a checkout nobody

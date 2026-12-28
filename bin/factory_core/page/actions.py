@@ -1,15 +1,16 @@
 """What the person may do from the page, and who counts as the person. An action needs the key the page
 was served with, and comes from this Mac itself or over Tailscale from the person's own login.
 """
+import json
 import os
 import secrets
 import subprocess
 from factory_core.page.freshness import invalidate_cache
-from factory_core.page.main_screen import entry_below_floor, roadmap_entry
+from factory_core.page.main_screen import roadmap_entry
 from factory_core.page.questions import open_asks
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
 from factory_core.place import BIN
-from factory_core.projects import priority_floor
+from factory_core.projects import below_priority_floor, priority_floor
 from factory_core.reads import text_or_none
 
 
@@ -147,8 +148,11 @@ def answer_ask(payload):
     """Records one answer the way answering in the asking Manager's pane would.
 
     The payload names the project, the Bead and Run the Ask concerns, and the
-    person's words. The Ask is looked up among the project's open Asks as
-    factory asks reads them now, so an Ask that is no longer open — already
+    person's words — or, for a grilling round, `answers`: its cards' answers by
+    number, each with `yes` true or with typed `words`, which go to
+    `factory answer --answers` on standard input so the words are recorded by
+    number exactly as the command records a pane answer. The Ask is looked
+    up among the project's open Asks as factory asks reads them now, so an Ask that is no longer open — already
     answered in a pane, or never there — is refused and nothing is written;
     when this Ask's own read could not finish, the lookup runs over only
     what it freshly read, and a miss there says the questions could not be
@@ -181,6 +185,7 @@ def answer_ask(payload):
     bead = payload.get("bead")
     run = payload.get("run")
     words = payload.get("answer")
+    answers = payload.get("answers")
     decision = payload.get("decision") or ""
     if not isinstance(project, str) or not project or not isinstance(bead, str) or not bead:
         return 400, "the answer must name a project and the Bead its Ask concerns"
@@ -188,9 +193,14 @@ def answer_ask(payload):
         return 400, "the answer's Run must be named as text or left out"
     if decision not in ("", "yes", "no"):
         return 400, "an answer's decision is yes or no, or left out"
-    if not isinstance(words, str) or not words.strip():
+    if answers is not None:
+        # factory answer reads the list and refuses what it cannot record.
+        if decision:
+            return 400, "answers by number carry their own yes or words, so no decision stands beside them"
+    elif not isinstance(words, str) or not words.strip():
         return 400, "the answer needs the person's words"
-    words = words.strip()
+    else:
+        words = words.strip()
     repo = repo_named(project)
     if repo is None:
         return 404, f"no project named {project} is on this Mac's project list"
@@ -213,6 +223,7 @@ def answer_ask(payload):
             # and never turns this refusal into that one.
             return 502, "the project's questions could not be read completely, so nothing was answered"
         return 404, "that Ask is no longer open, so nothing was answered"
+    given = None
     if match["kind"] == "gate":
         # A tap says which it is. Words alone never decide a gate: whether "looks good, ship it"
         # approves is a reading, and nothing here reads.
@@ -222,13 +233,15 @@ def answer_ask(payload):
             arguments = [match["run"], "reject", words]
         else:
             return 400, "tap Yes to approve it, or Send back with what to change"
+    elif answers is not None:
+        arguments, given = [match["bead"], "--answers"], json.dumps(answers)
     else:
         arguments = [*([f"--{decision}"] if decision else []), match["bead"], words]
     env = _as_the_person()
     try:
         result = subprocess.run(
             [os.path.join(BIN, "factory"), "answer", *arguments],
-            cwd=repo, env=env, capture_output=True, text=True,
+            cwd=repo, env=env, input=given, capture_output=True, text=True,
         )
     except OSError as error:
         return 502, f"factory answer could not be run: {error}"
@@ -333,7 +346,7 @@ def set_project_going(payload):
     if floor is not None and (entry is None or entry.get("state") == "unreadable"):
         # Where the project stands is not known, and a guess once set one below the floor going.
         return 502, f"{project}'s Beads could not be read, so it was not set going"
-    if entry_below_floor(entry, floor):
+    if below_priority_floor(entry, floor):
         return 409, f"{project} is below the priority floor P{floor}, so it was not set going"
     return _woken([project])
 

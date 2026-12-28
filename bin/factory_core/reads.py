@@ -12,7 +12,6 @@ from datetime import datetime
 import copy
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -553,6 +552,8 @@ def is_ancestor(repo, ancestor, descendant):
 
 def find_herdr():
     """The herdr command, on PATH or in the person's own bin folder, or None."""
+    import shutil  # loaded where it is used, because every factory command would pay for it
+
     found = shutil.which("herdr")
     if found:
         return found

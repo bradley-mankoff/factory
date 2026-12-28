@@ -32,6 +32,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Workflow**: an Archon workflow file, which says how one kind of work gets done. The **Workflow library** is the folder every project's Runs read them from: the Factory's own in `factory/`, the person's in groups beside it.
 - **Run**: one Workflow at work on one Bead, in a worktree of its own.
 - **Node**: one step of a Workflow. An agent does it, or a shell command.
+- **Round**: one pass of the work, the checks and the spec review inside a build Run. When the review refuses, the work agent reworks its findings in the next one, and a Run has three at most.
 - **Flow**: the checks an agent's work must pass before that agent may finish its node.
 - **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a wrong sentence, or a note. The first three withhold approval.
 - **Full check**: everything a project checks before work lands, the command `FACTORY_CHECK` in its `.archon/.env`. A **scoped check** is a narrower one given to a Run, for the work and the reviews only.
@@ -43,16 +44,18 @@ What each word means, in two or three sentences. Every file in this repo uses th
 ## The Mac
 
 - **Setting**: one choice about this Mac's Factory, with its meaning and its default in one list (`factory settings`). The **Profile** is the file that holds the ones changed from their default. **Last good value** is the one a running program keeps using when the file cannot be read.
-- **Run slot**: one of the places a Run may build in at the same moment (`MAX_RUNS`). A Run that finds none waits in the **Run queue**, most important first. A **full-check slot** is the same for full checks (`FULL_CHECKS`).
+- **Run slot**: one of the places a Run may build in at the same moment (`MAX_RUNS`). A Run that finds none waits in the **Run queue**, in the build order. A **full-check slot** is the same for full checks (`FULL_CHECKS`).
 - **Project limit**: how many projects may be going at once (`MAX_PROJECTS`). A project is **going** while one of its Runs builds or one of its Managers works.
-- **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it.
-- **Waking**: setting a project's Manager to work. When a project runs out of work, the next in the Human's order is woken.
+- **Build order**: what the Factory does next, compared one level after another: the project's priority, then the Epic's, then the Bead's, then who asked first. An Epic at P0 counts as if its project were P0, and a Bead at P0 as if its Epic were, which never raises the project.
+- **P0**: an emergency, the one priority that jumps the build order. The priority guide says what counts as one, and what every other level means.
+- **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it, or while it has an open Epic at P0.
+- **Waking**: setting a project's Manager to work. When a project runs out of work, the next in the Human's order is woken, counting one with an open Epic at P0 as P0.
 - **Upkeep**: a change to what Runs or Managers run on. It waits in the Run queue for a moment when nothing builds.
 - **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, and what it cost. Each agent writes its own part.
 - **News**: what happened across the projects, kept until somebody asks. Each reader has a bookmark.
 - **Status page**: the web page that shows what is going and what waits on the Human, and takes his answers.
 - **Watchdog**: the script that looks every two minutes for a Manager or a Run that stopped with work left.
-- **Peer Mac**: the other Mac this one's GM can send a line to (`GM_PEER`).
+- **Peer Mac**: the other Mac named by `GM_PEER`: this one's GM can send its GM a line, and `factory live` reads its Factory version record.
 - **Factory core**: what every Mac installs from this repo.
 
 ## Models

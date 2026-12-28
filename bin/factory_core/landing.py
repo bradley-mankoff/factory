@@ -9,7 +9,7 @@ unused:
 
 - the final review has not approved this head of the Epic branch, for this destination;
 - a question is open on the Epic or on a Bead under it;
-- a child stands in the way (bin/epic-ready), or the Epic branch here and on origin differ;
+- a child stands in the way (factory_core/epic_ready.py), or the Epic branch here and on origin differ;
 - the Profile protects the destination.
 
 No question goes to the Human for an Epic: the demos he approved were its pieces. One approval lands
@@ -38,10 +38,8 @@ unused. How the two branches move is told at the top of bin/land, under --promot
 import glob
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 from typing import NamedTuple
 
 from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch, is_ancestor
@@ -54,6 +52,7 @@ from factory_core.epics import (
     bead_under_epic, close_bead, comment_bead, epic_branch_of, epics_carried, label_bead,
     require_epic_review_approved, require_epic_review_approved_on,
 )
+from factory_core.epic_ready import ready_to_land
 from factory_core.runs import find_archon, run_message
 from factory_core import news
 from factory_core.managers import label_for
@@ -185,34 +184,21 @@ def require_no_open_ask(repo, epic):
 
 
 def require_epic_ready(repo, epic):
-    """Ends the command unless bin/epic-ready passes for the Epic.
+    """Ends the command unless factory_core.epic_ready passes for the Epic.
 
-    The check is the one `bin/epic-ready` answers, the same one an Epic Manager
-    runs before its ready-to-land Notice, so the Manager's word and this landing
+    The check is the one `bin/epic-ready` answers for an Epic Manager
+    before its ready-to-land Notice, so the Manager's word and this landing
     cannot disagree about whether anything under the Epic still blocks closing
     it. It runs before any git command moves a branch and before the epic
-    review's approval is spent: a failure forwards the check's own lines naming
+    review's approval is spent: a failure prints the check's own lines naming
     each blocking child by id, title and status — or its one sentence when the
     Epic branch's local and origin tips differ, or its one sentence saying origin
     could not be fetched when its fetch from origin fails — and leaves the approval
     unused, so the same approval lands the Epic once those children are settled and
     the two tips match again (fac-as77.70.1, fac-as77.75, fac-as77.75.2).
     """
-    try:
-        done = subprocess.run(
-            [os.path.join(BIN, "epic-ready"), epic], cwd=repo, capture_output=True, text=True
-        )
-    except OSError as failure:
-        sys.exit(
-            f"factory: bin/epic-ready could not run ({failure}), so whether {epic} is ready "
-            "to land could not be checked and nothing was landed. "
-            "The epic review's approval is unused."
-        )
-    if done.returncode == 0:
+    if ready_to_land(repo, epic):
         return
-    details = (done.stderr or done.stdout).strip()
-    if details:
-        sys.stderr.write(details + "\n")
     sys.exit(
         f"factory: {epic} is not ready to land, so nothing was landed. "
         "The epic review's approval is unused."
@@ -287,6 +273,9 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     bin/land reads as --title; no title leaves bin/land's own naming as it was,
     as a promotion's landing does (fac-as77.70.1).
     """
+    import shutil  # loaded where it is used, because every factory command would pay for it
+    import tempfile
+
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
     env.pop("ADOPTED_RUN_DIR", None)
@@ -405,6 +394,9 @@ def recorded_pass(main, commit, folder, check, approved=False):
 
 def passes_alone(main, commit, label, check, env):
     """Runs the check on one side by itself, in a worktree of its own."""
+    import shutil
+    import tempfile
+
     tmp = tempfile.mkdtemp(prefix="factory-land-side-")
     tree = os.path.join(tmp, "tree")
     try:
@@ -610,6 +602,8 @@ def commits_origin_does_not_have(worktree):
 
 def remove_worktree(main, worktree):
     """Removes a worktree from the repo listing it, leaving the branch itself standing."""
+    import shutil
+
     status, _ = git_at(main, "worktree", "remove", "--force", worktree)
     if status != 0 or os.path.exists(worktree):
         shutil.rmtree(worktree, ignore_errors=True)
@@ -655,7 +649,7 @@ def land_epic(epic, onto=None):
     # Manager settles the question first (fac-as77.34.1).
     require_no_open_ask(main, epic)
     # Before any git command moves a branch and before the epic review's approval is
-    # spent: bin/epic-ready refuses an Epic with a child still in the way, naming
+    # spent: the ready check refuses an Epic with a child still in the way, naming
     # each one, so a landing never half happens at the Epic's close (fac-as77.70.1).
     require_epic_ready(main, epic)
     git_at(main, "fetch", "-q", "origin")
@@ -668,10 +662,10 @@ def land_epic(epic, onto=None):
     if not head:
         sys.exit(f"factory: {epic}'s Epic branch {branch} could not be read, so nothing was landed.")
     if onto:
-        require_epic_review_approved_on(main, epic, head, onto)
+        require_epic_review_approved_on(epic, bead, head, onto)
         require_target_not_protected(main, onto)
     else:
-        require_epic_review_approved(main, epic, head)
+        require_epic_review_approved(epic, bead, head)
     worktree = os.path.join(
         os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
     )
@@ -816,6 +810,9 @@ def branch_worktree(main, branch):
     branch standing nowhere is first brought current with origin, then checked out in
     a temporary worktree, because bin/land lands the branch it runs on.
     """
+    import shutil
+    import tempfile
+
     status, listed = git_at(main, "worktree", "list", "--porcelain")
     folder = ""
     if status == 0:
@@ -852,6 +849,8 @@ def land_promote():
     said why it refused, so this command adds no sentence of its own, and the
     approval is marked used only after a move that happened.
     """
+    import shutil
+
     main = land_main_checkout()
     project = project_name(main)
     if not has_branch(main, "develop"):

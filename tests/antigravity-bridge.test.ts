@@ -140,36 +140,37 @@ void managerTest("a Manager session with write and edit allows agy's create_file
 	assert.equal(log.match(/^tool edit_file ran/mg)?.length, 1, "agy's edit ran exactly once");
 });
 
+/** The cap the two silence tests set. The shipped 15 minutes are too long to wait for, and the bridge
+ * takes no cap under one, so this one lasts three seconds here (tests/fixtures/short-cap.mjs). It is
+ * no whole minute, so no other timer of pi or the bridge has its length; the bridge rounds it to 1m
+ * in what it says. */
+const shortCap = { minutes: 1.25, ms: 3000 };
+
 void managerTest("a silent agy turn ends with an error inside the silence cap, not after a whole-turn cap", () => {
-	// The shipped cap is 15 minutes, too long to wait for in a test; the bridge reads
-	// the cap from config.json, so this runs the same guard at its shortest cap, one
-	// minute. turnTimeoutMin stays off, so only the silence cap can end this.
+	// turnTimeoutMin stays off, so only the silence cap can end this.
 	const mac = antigravityMac();
 
-	mac.writeConfig({ ...shippedBridgeSettings(), inactivityTimeoutMin: 1 });
+	mac.writeConfig({ ...shippedBridgeSettings(), inactivityTimeoutMin: shortCap.minutes });
 	const started = Date.now();
-	const run = mac.run({ silent: true }, { timeoutMs: 150_000 });
+	const run = mac.run({ silent: true }, { shortCap });
 	const elapsed = Date.now() - started;
 	const last = run.assistantEnds.at(-1);
 
 	assert.equal(last?.stopReason, "error", `the silent turn ended with an error: ${JSON.stringify(last)}`);
 	assert.match(last?.errorMessage ?? "", /stalled for 1m with no output/, "the silence cap ended it");
-	assert.ok(elapsed < 120_000, `it ended inside the cap: ${elapsed}ms`);
+	assert.ok(elapsed < 60_000, `it ended at the shortened cap: ${elapsed}ms`);
 });
 
 void managerTest("a turn that keeps producing output is not cut by a silence cap or a whole-turn cap", () => {
-	// 13 chunks at 10s is 130s of output, longer than the 1-minute silence cap:
-	// every chunk refreshes the silence guard, so the turn completes. A whole-turn
-	// cap of 1 minute would cut it first, and the shipped file sets none.
+	// 13 chunks at 300ms is 3.9s of output, longer than the silence cap: every chunk refreshes the
+	// silence guard, so the turn completes. A whole-turn cap of the same length would cut it, and
+	// the shipped file sets none.
 	const mac = antigravityMac();
 
-	mac.writeConfig({ ...shippedBridgeSettings(), inactivityTimeoutMin: 1, turnTimeoutMin: 0 });
-	const started = Date.now();
-	const run = mac.run({ stream: { chunks: 13, intervalMs: 10_000 } }, { timeoutMs: 240_000 });
-	const elapsed = Date.now() - started;
+	mac.writeConfig({ ...shippedBridgeSettings(), inactivityTimeoutMin: shortCap.minutes, turnTimeoutMin: 0 });
+	const run = mac.run({ stream: { chunks: 13, intervalMs: 300 } }, { shortCap });
 	const last = run.assistantEnds.at(-1);
 
-	assert.ok(elapsed > 120_000, `the turn ran past one minute of output: ${elapsed}ms`);
 	assert.notEqual(last?.stopReason, "error", `the turn that kept producing output completed: ${JSON.stringify(last)}`);
 	assert.match(last?.text ?? "", /chunk12/, "the last chunk arrived");
 	assert.doesNotMatch(last?.errorMessage ?? "", /stalled|deadline|timeout/, "no cap ended the turn");

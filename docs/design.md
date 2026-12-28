@@ -4,7 +4,7 @@ The Factory turns an Idea, a few plain sentences about what a project should do,
 
 This page is the map: which part owns what, and the rules the parts follow. How one part works is written at the top of the program that does it, and why a choice was made is in `docs/adr/`. Words are in `GLOSSARY.md`.
 
-It is made for one person on one computer. A second Mac can send its GM a line (`GM_PEER`), and shares nothing else.
+It is made for one person on one computer. A second Mac named by `GM_PEER` can send its GM a line, and `factory live` reads its Factory version record over ssh; the two Macs otherwise share nothing.
 
 ## Who decides what
 
@@ -41,14 +41,15 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | This Mac's choices | the Profile | `factory settings` |
 | Which models a role runs on | the Chains file | `/chains`, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
+| How far landed work has travelled | landing commits, tags, this Mac's `version.json`, the other Mac's over ssh and its last known record | `factory live` |
 
 The questions are answered in `bin/factory_core/`, one module for each. The `factory` command, the status page, the watchdog and the launchers import them. Every verb with `--json` is a promise to programs outside this repo, the menu bar app among them.
 
 ## What runs with nobody asking
 
 - **The status page** (`bin/hub-serve`) shows what is going and what waits on the Human, and takes his answers.
-- **The Run queue** (`bin/run-slots`) starts a Run when one of this Mac's slots is free, most important Bead first.
-- **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order.
+- **The Run queue** (`bin/run-slots`) starts a Run when one of this Mac's slots is free, in the build order (`bin/factory_core/build_order.py`).
+- **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order, counting one with an open Epic at P0 as P0.
 - **Upkeep** (`factory upkeep`): an update, or a change to what Runs use, waits for its turn in the Run queue and is made while nothing builds.
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
 - **The watchdog** (`bin/watchdog`) looks every two minutes for a Manager or Run that stopped with work left. It is a plain script, because it must work when every model is out of reach.

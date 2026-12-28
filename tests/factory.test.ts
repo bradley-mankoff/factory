@@ -22,7 +22,8 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { promised, recordManager } from "./fixtures/factory-home.ts";
+import { putProgram } from "./fixtures/copy-template.ts";
+import { promised, recordManager, recordManagers } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -143,15 +144,32 @@ type Project = {
 	exportBadLine?: boolean;
 };
 
-/** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. An Ask a pane put in carries the pane that asked it; one made before panes were recorded, or by a caller naming none, has no such line. */
-const askComment = (kind: string, bead: string, question: string, asked: string, askedBy?: string): string =>
+/** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. An Ask a pane put in carries the pane that asked it; one made before panes were recorded, or by a caller naming none, has no such line. Lines named before the question (a round's Parts, a landing's Change) stand ahead of it, as the command writes them. */
+const askComment = (kind: string, bead: string, question: string, asked: string, askedBy?: string, beforeQuestion: Array<string> = []): string =>
 	[
 		`Ask: ${kind}`,
 		`Asked: ${asked}`,
 		...(askedBy ? [`Asked by: ${askedBy}`] : []),
 		`How to answer: factory answer ${bead} "<your answer>"`,
+		...beforeQuestion,
 		`Question: ${question}`,
 	].join("\n");
+
+/** One grilling question as a round's parts carry it, and the round holding Q4 to Q6 that the answer tests use. */
+const roundQuestion = (number: number, title: string, recommended: string, text?: string) => ({ number, title, text, recommended });
+
+const roundParts = {
+	heading: "Round 2",
+	questions: [
+		roundQuestion(4, "Which feed ships first?", "Ship the archive first", "The archive has fast set."),
+		roundQuestion(5, "What is it called?", "Keep the plain name", "There is room for one name."),
+		roundQuestion(6, "When does it arrive?", "From the first day"),
+	],
+};
+
+/** The comment of the Q4-to-Q6 round Ask the answer tests seed, its parts ahead of its readable question. */
+const roundAskComment = (bead: string, askedBy?: string): string =>
+	askComment("grilling", bead, "Round 2\n\nWhich feed ships first?", "2026-12-26 09:05", askedBy, [`Parts: ${JSON.stringify(roundParts)}`]);
 
 /** One paused Human gate as the stand-in Archon reports it, and the Run behind it. Since
  * Archon 0.15.0 the Run's fields sit under `run` (`run.id`, `run.workflow`); the stand-in
@@ -194,7 +212,7 @@ type Mac = {
 	run: (
 		args: Array<string>,
 		cwd?: string,
-		options?: { timeout?: number },
+		options?: { timeout?: number; input?: string },
 	) => { status: number | null; stdout: string; stderr: string };
 	/** Starts a factory command without waiting, so a test can signal it while a stand-in bd read is still running. */
 	/** Records a Manager that ran and has stopped, with the folder, Epic and branch it led. */
@@ -219,6 +237,17 @@ type Mac = {
 /** The calls that write to Beads, as opposed to the calls that read them. */
 const bdWrites = (mac: Mac) =>
 	mac.calls().filter((call) => (call[0] === "comments" && call[1] === "add") || (call[0] === "label" && call[1] !== "list"));
+
+/** One refused grilling round: nothing written, and one sentence on standard error showing the JSON shape a round wants. */
+const assertGrillingRefused = (mac: Mac, repo: string, args: Array<string>, input?: string): void => {
+	const result = mac.run(args, repo, input === undefined ? {} : { input });
+	assert.notEqual(result.status, 0, "the round is refused");
+	assert.equal(result.stderr.trim().split("\n").length, 1, "the refusal is one sentence");
+	assert.match(result.stderr, /--round/, "the refusal names --round");
+	assert.match(result.stderr, /"heading": "Round 2"/, "the refusal shows the shape");
+	assert.match(result.stderr, /"questions": \[\{"number": 4, "title": "title", "text": "text", "recommended": "recommended"\}\]/, "the refusal shows a question's shape");
+	assert.deepEqual(mac.calls(), [], "nothing is written on the Bead");
+};
 
 /** Writes a fixture keyed by folder, with each key resolved the way the stand-in resolves
  * the folder it runs in: on a Mac whose /var is a link to /private/var. */
@@ -358,73 +387,76 @@ const makeMac = (): Mac => {
 	mkdirSync(bin, { recursive: true });
 	writeFileSync(fixtureFile, "{}\n");
 	writeFileSync(archonFixture, "{}\n");
-	writeFileSync(
+	putProgram(
 		join(bin, "bd"),
-		`#!/usr/bin/env node
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.BD_LOG, JSON.stringify(args) + "\\n");
-const at = args.indexOf("-C");
-const repo = fs.realpathSync(at === -1 ? process.cwd() : args[at + 1]);
-const rest = at === -1 ? args : args.slice(at + 2);
-const verb = rest[0];
-if ((process.env.BD_FAIL || "").split(",").includes(verb)) {
-	process.stderr.write("bd: error: no Bead matches '" + (rest[2] || verb) + "'\\n");
-	process.exit(1);
-}
-const reads = verb === "list" || verb === "show" || verb === "ready" || verb === "export" || (verb === "comments" && rest[1] !== "add") || (verb === "label" && rest[1] === "list");
-if (!reads) process.exit(0);
-const project = JSON.parse(fs.readFileSync(process.env.BD_FIXTURE, "utf8"))[repo];
-if (!project) {
-	process.stderr.write("bd: no Beads database in " + repo + "\\n");
-	process.exit(1);
-}
-if (project.childSleepSeconds) {
-	require("node:child_process").spawn("sleep", [String(project.childSleepSeconds)], { stdio: "inherit" });
-}
-if (project.sleepSeconds) {
-	if (process.env.BD_PID_FILE) fs.writeFileSync(process.env.BD_PID_FILE, String(process.pid));
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, project.sleepSeconds * 1000);
-}
-if (project.warning) {
-	process.stdout.write(project.warning + "\\n");
-} else if (verb === "show") {
-	const shown = (project.show || {})[rest[1]];
-	if (!shown) {
-		process.stderr.write("bd: no Bead matches '" + rest[1] + "'\\n");
-		process.exit(1);
-	}
-	process.stdout.write(JSON.stringify(shown) + "\\n");
-} else if (verb === "ready") {
-	process.stdout.write(JSON.stringify(project.ready || []) + "\\n");
-} else if (verb === "list") {
-	const flag = rest.indexOf("--label");
-	const label = flag === -1 ? null : rest[flag + 1];
-	const labels = project.labels || {};
-	const closed = project.closed || [];
-	const listed = (rest.includes("--status=in_progress") ? (project.building || []) : project.list).filter((bead) => {
-		if (!rest.includes("--all") && closed.includes(bead.id)) return false;
-		return !label || !project.labels || (labels[bead.id] || []).includes(label);
-	});
-	process.stdout.write(JSON.stringify(listed) + "\\n");
-} else if (verb === "export") {
-	if (project.exportRefused) {
-		process.stderr.write("bd: error: database is locked\\n");
-		process.exit(1);
-	}
-	for (const bead of project.list) {
-		const labels = project.labels ? (project.labels[bead.id] || []) : ["waiting-on-human"];
-		const status = (project.closed || []).includes(bead.id) ? "closed" : "open";
-		process.stdout.write(JSON.stringify({ id: bead.id, status, labels, comments: project.comments[bead.id] || [], description: bead.description }) + "\\n");
-	}
-	if (project.exportBadLine) process.stdout.write("bd: this line is not JSON\\n");
-} else if (verb === "comments") {
-	process.stdout.write(JSON.stringify(project.comments[rest[1]] || []) + "\\n");
-} else if (verb === "label") {
-	process.stdout.write(JSON.stringify((project.labels || {})[rest[2]] || []) + "\\n");
-}
+		String.raw`#!/usr/bin/env -S python3 -E -S
+import json, os, subprocess, sys, time
+
+args = sys.argv[1:]
+with open(os.environ["BD_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\n")
+at = args.index("-C") if "-C" in args else None
+repo = os.path.realpath(os.getcwd() if at is None else args[at + 1])
+rest = args if at is None else args[at + 2:]
+verb = rest[0]
+
+
+def refuse(why):
+    sys.stderr.write("bd: " + why + "\n")
+    sys.exit(1)
+
+
+def answer(value):
+    print(json.dumps(value))
+
+
+if verb in os.environ.get("BD_FAIL", "").split(","):
+    refuse("error: no Bead matches '" + (rest[2] if len(rest) > 2 else verb) + "'")
+if not (verb in ("list", "show", "ready", "export") or (verb == "comments" and rest[1] != "add") or (verb == "label" and rest[1] == "list")):
+    sys.exit(0)
+project = json.load(open(os.environ["BD_FIXTURE"])).get(repo)
+if not project:
+    refuse("no Beads database in " + repo)
+labels = project.get("labels")
+closed = project.get("closed", [])
+if project.get("childSleepSeconds"):
+    subprocess.Popen(["sleep", str(project["childSleepSeconds"])])
+if project.get("sleepSeconds"):
+    if os.environ.get("BD_PID_FILE"):
+        with open(os.environ["BD_PID_FILE"], "w") as named:
+            named.write(str(os.getpid()))
+    time.sleep(project["sleepSeconds"])
+if project.get("warning"):
+    print(project["warning"])
+elif verb == "show":
+    shown = project.get("show", {}).get(rest[1])
+    if not shown:
+        refuse("no Bead matches '" + rest[1] + "'")
+    answer(shown)
+elif verb == "ready":
+    answer(project.get("ready", []))
+elif verb == "list":
+    label = rest[rest.index("--label") + 1] if "--label" in rest else None
+    listed = project.get("building", []) if "--status=in_progress" in rest else project["list"]
+    answer([bead for bead in listed if ("--all" in rest or bead["id"] not in closed) and (not label or not labels or label in labels.get(bead["id"], []))])
+elif verb == "export":
+    if project.get("exportRefused"):
+        refuse("error: database is locked")
+    for bead in project["list"]:
+        shown = {
+            "id": bead["id"],
+            "status": "closed" if bead["id"] in closed else "open",
+            "labels": labels.get(bead["id"], []) if labels else ["waiting-on-human"],
+            "comments": project["comments"].get(bead["id"], []),
+        }
+        print(json.dumps({**shown, "description": bead["description"]} if "description" in bead else shown, ensure_ascii=False))
+    if project.get("exportBadLine"):
+        print("bd: this line is not JSON")
+elif verb == "comments":
+    answer(project["comments"].get(rest[1], []))
+elif verb == "label":
+    answer((labels or {}).get(rest[2], []))
 `,
-		{ mode: 0o755 },
 	);
 
 	// A herdr stub first on PATH, so no call the command makes reaches the real herdr. It writes
@@ -434,7 +466,7 @@ if (project.warning) {
 	// workspace or refuses to as HERDR_CREATE_EXIT says, and on `pane run` writes down the
 	// Notice lines then standing, touches HERDR_STATUS_FILE as a started Manager's session
 	// taking its Notices would, or refuses as HERDR_RUN_EXIT says.
-	writeFileSync(
+	putProgram(
 		join(bin, "herdr"),
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
@@ -455,55 +487,53 @@ case "$1 $2" in
 esac
 exit 0
 `,
-		{ mode: 0o755 },
 	);
 
-	writeFileSync(
+	putProgram(
 		join(bin, "archon"),
-		`#!/usr/bin/env node
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.ARCHON_LOG, JSON.stringify({ args, cwd: process.cwd(), path: process.env.PATH || "" }) + "\\n");
-const shown = JSON.parse(fs.readFileSync(process.env.ARCHON_FIXTURE, "utf8"));
-const project = shown[fs.realpathSync(process.cwd())] || {};
-const sub = args[1];
-const rest = args.slice(2);
-if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
-	const run = rest[0];
-	const item = (project.items || []).find((one) => one.run?.id === run || one.runId === run);
-	if (item) {
-		process.stdout.write(JSON.stringify({ ok: true, action: "attention", runId: run, item }) + "\\n");
-	} else if ((project.runs || {})[run]) {
-		process.stdout.write(JSON.stringify({ ok: true, action: "attention", runId: run, item: null }) + "\\n");
-	} else {
-		process.stdout.write(JSON.stringify({ ok: false, action: "attention", runId: run, error: "not_found" }) + "\\n");
-		process.exit(1);
-	}
-} else if (sub === "attention") {
-	if (project.sleepSeconds) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, project.sleepSeconds * 1000);
-	if (project.queueRefused) {
-		process.stderr.write("archon: could not read its attention queue\\n");
-		process.exit(1);
-	}
-	process.stdout.write(JSON.stringify({ ok: true, action: "attention", scope: { kind: "project" }, items: project.items || [] }) + "\\n");
-} else if (sub === "get") {
-	const refused = (project.getRefused || {})[rest[0]];
-	const run = (project.runs || {})[rest[0]];
-	if (refused !== undefined || !run) {
-		// As the real Archon answers under --json when it cannot answer for a Run: the
-		// refusal envelope on standard output and exit 1, with no text on standard error.
-		process.stdout.write(JSON.stringify({ ok: false, runId: rest[0], error: refused || "not_found" }) + "\\n");
-		process.exit(1);
-	}
-	process.stdout.write(JSON.stringify(run) + "\\n");
-} else if (sub === "approve" || sub === "reject") {
-	process.stdout.write("accepted\\n");
-} else {
-	process.stderr.write("archon: no such command\\n");
-	process.exit(2);
-}
+		String.raw`#!/usr/bin/env -S python3 -E -S
+import json, os, sys, time
+
+args = sys.argv[1:]
+here = os.path.realpath(os.getcwd())
+with open(os.environ["ARCHON_LOG"], "a") as log:
+    log.write(json.dumps({"args": args, "cwd": here, "path": os.environ.get("PATH", "")}) + "\n")
+project = json.load(open(os.environ["ARCHON_FIXTURE"])).get(here, {})
+sub = args[1] if len(args) > 1 else ""
+named = args[2] if len(args) > 2 and not args[2].startswith("--") else None
+items = project.get("items", [])
+runs = project.get("runs", {})
+
+
+def refuse(why):
+    sys.stderr.write("archon: " + why + "\n")
+    sys.exit(1)
+
+
+if sub == "attention" and named:
+    item = next((one for one in items if named in (one.get("run", {}).get("id"), one.get("runId"))), None)
+    if item is None and named not in runs:
+        print(json.dumps({"ok": False, "action": "attention", "runId": named, "error": "not_found"}))
+        sys.exit(1)
+    print(json.dumps({"ok": True, "action": "attention", "runId": named, "item": item}))
+elif sub == "attention":
+    time.sleep(project.get("sleepSeconds", 0))
+    if project.get("queueRefused"):
+        refuse("could not read its attention queue")
+    print(json.dumps({"ok": True, "action": "attention", "scope": {"kind": "project"}, "items": items}))
+elif sub == "get":
+    refused = project.get("getRefused", {}).get(named)
+    if refused is not None or named not in runs:
+        # As the real Archon answers under --json when it cannot answer for a Run: the
+        # refusal envelope on standard output and exit 1, with no text on standard error.
+        print(json.dumps({"ok": False, "runId": named, "error": refused or "not_found"}))
+        sys.exit(1)
+    print(json.dumps(runs[named]))
+elif sub in ("approve", "reject"):
+    print("accepted")
+else:
+    refuse("no such command")
 `,
-		{ mode: 0o755 },
 	);
 
 	// The login shell a gate answer asks for its PATH (fac-mre8.40), stood in at the edge:
@@ -511,7 +541,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	// the person's PATH is a no-op unless a test gives the shell a PATH of its own. Without
 	// this every answer test would depend on the real login shell of the Mac the tests run
 	// on, whose startup files rewrite PATH in their own way.
-	writeFileSync(join(bin, "login-shell"), `#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
+	putProgram(join(bin, "login-shell"), `#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n`);
 
 	const inherited: NodeJS.ProcessEnv = { ...process.env };
 
@@ -589,17 +619,20 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	/** Records the Managers HERDR_PANES names, once, as their launchers would have, before the first command asks for one. */
 	let recorded = false;
 
-	const recordManagers = () => {
+	const recordPanes = () => {
 		if (recorded) {return;}
 
 		recorded = true;
 
 		const panes = promised<Array<{ label: string; pane_id: string }>>(env.HERDR_PANES);
 
-		for (const { label, pane_id: pane } of panes) {
+		if (panes.length === 0) {return;}
+
+		recordManagers(home, panes.map(({ label, pane_id: pane }) => {
 			const [role = "", project = "", ...epic] = label.split("-");
-			recordManager(home, label, { role, folder: join(dir, "projects", project), epic: epic.join("-"), pane });
-		}
+
+			return { label, role, folder: join(dir, "projects", project), epic: epic.join("-"), pane };
+		}));
 	};
 
 	/** Records a Manager that ran and has stopped, with the folder, Epic and branch it led. */
@@ -609,7 +642,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	};
 
 	const run = (args: Array<string>, cwd = home, options: { timeout?: number } = {}) => {
-		recordManagers();
+		recordPanes();
 
 		return spawnSync(factoryCommand, args, { cwd, encoding: "utf8", env, ...options });
 	};
@@ -803,7 +836,7 @@ void test("each of the kinds held on Beads is accepted and named in its Ask", ()
 		const repo = mac.project("calc");
 
 		assert.equal(mac.run(["ask", "fac-1", "decision", "Which total?"], repo).status, 0);
-		assert.equal(mac.run(["ask", "fac-2", "grilling", "Which feeds?"], repo).status, 0);
+		assert.equal(mac.run(["ask", "fac-2", "grilling", "--round"], repo, { input: JSON.stringify(roundParts) }).status, 0);
 		assert.equal(mac.run(["ask", "fac-3", "spec-review", "Is the Spec right?"], repo).status, 0);
 		assert.equal(mac.run(["ask", "fac-4", "landing", "Land the Epic on develop?"], repo).status, 0);
 
@@ -833,6 +866,187 @@ void test("an unknown kind is refused, naming the kinds, and the Bead is left al
 		assert.match(result.stderr, /landing/, "the refusal names landing");
 		assert.match(result.stderr, /gate/, "the refusal names gate");
 		assert.deepEqual(mac.calls(), [], "nothing is written to the Bead");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round writes the parts ahead of the readable question", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		const result = mac.run(["ask", "fac-2", "grilling", "--round"], repo, { input: `${JSON.stringify(roundParts)}\n` });
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.calls()[0][3].split("\n");
+		const partsAt = lines.findIndex((line) => line.startsWith("Parts: "));
+		assert.notEqual(partsAt, -1, "the parts stand in the comment");
+		assert.deepEqual(
+			JSON.parse(lines[partsAt].slice("Parts: ".length)),
+			{
+				heading: "Round 2",
+				questions: [
+					{ number: 4, title: "Which feed ships first?", text: "The archive has fast set.", recommended: "Ship the archive first" },
+					{ number: 5, title: "What is it called?", text: "There is room for one name.", recommended: "Keep the plain name" },
+					{ number: 6, title: "When does it arrive?", text: "", recommended: "From the first day" },
+				],
+			},
+			"the parts are the round, a left-out text read as empty",
+		);
+		assert.match(lines[partsAt + 1], /^Question: /, "the parts stand one line ahead of the question");
+
+		const question = lines.slice(partsAt + 1).join("\n");
+
+		for (const words of ["Round 2", "Which feed ships first?", "The archive has fast set.", "Ship the archive first", "What is it called?", "From the first day"]) {
+			assert.ok(question.includes(words), `the readable question carries ${words}`);
+		}
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling refuses a round given as plain words, with the shape it wants and nothing written", () => {
+	const mac = makeMac();
+
+	try {
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "Which feeds?"]);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses input that is not valid JSON", () => {
+	const mac = makeMac();
+
+	try {
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], "{not json");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses a round with no questions", () => {
+	const mac = makeMac();
+
+	try {
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], JSON.stringify({ heading: "Round 2", questions: [] }));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses a round with a repeated number", () => {
+	const mac = makeMac();
+
+	try {
+		const repeated = { questions: [roundQuestion(4, "One?", "Yes"), roundQuestion(4, "Two?", "Yes")] };
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], JSON.stringify(repeated));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses a question lacking its title", () => {
+	const mac = makeMac();
+
+	try {
+		const untitled = { questions: [{ number: 4, recommended: "Ship it" }] };
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], JSON.stringify(untitled));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask grilling --round refuses a question lacking its recommended answer", () => {
+	const mac = makeMac();
+
+	try {
+		const unrecommended = { questions: [{ number: 4, title: "Which feed?" }] };
+		assertGrillingRefused(mac, mac.project("calc"), ["ask", "fac-2", "grilling", "--round"], JSON.stringify(unrecommended));
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask landing --change writes the change ahead of the question", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		const result = mac.run(["ask", "fac-4", "landing", "--change", "https://example.test/pull/42", "Land it?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.calls()[0][3].split("\n");
+		const changeAt = lines.indexOf("Change: https://example.test/pull/42");
+		assert.notEqual(changeAt, -1, "the change stands in the comment");
+		assert.equal(lines[changeAt + 1], "Question: Land it?", "the change stands one line ahead of the question");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --json gives a round as round and a landing's change as change, beside the readable question", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-2" }, { id: "fac-4" }],
+				comments: {
+					"fac-2": [{ text: roundAskComment("fac-2") }],
+					"fac-4": [{ text: askComment("landing", "fac-4", "Land it?", "2026-12-26 09:06", undefined, ["Change: some-branch"]) }],
+				},
+			},
+		});
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+
+		const [round, landing] = promised<Array<JsonRecord>>(result.stdout);
+		assert.deepEqual(round.round, {
+			heading: "Round 2",
+			questions: [
+				{ number: 4, title: "Which feed ships first?", text: "The archive has fast set.", recommended: "Ship the archive first" },
+				{ number: 5, title: "What is it called?", text: "There is room for one name.", recommended: "Keep the plain name" },
+				{ number: 6, title: "When does it arrive?", text: "", recommended: "From the first day" },
+			],
+		});
+		assert.equal(round.question, "Round 2\n\nWhich feed ships first?");
+		assert.equal(landing.change, "some-branch");
+		assert.equal(landing.question, "Land it?");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a question holding lines that start Asked: or Parts: is read back whole, the Ask's own fields unchanged", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		const question = "First line\nAsked: not the asking date\nParts: not the parts\nLast line";
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-2" }],
+				comments: {
+					"fac-2": [{ text: askComment("grilling", "fac-2", question, "2026-12-26 09:05", "em-calc-fac-9", [`Parts: ${JSON.stringify(roundParts)}`]) }],
+				},
+			},
+		});
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+
+		const [ask] = promised<Array<JsonRecord>>(result.stdout);
+		assert.equal(ask.question, question, "the question is read back whole");
+		assert.equal(ask.asked, "2026-12-26 09:05", "its own Asked line is unchanged");
+		assert.equal(ask.asking_pane, "em-calc-fac-9", "its own asking pane is unchanged");
+		assert.ok(isRecord(ask.round), "its own parts stand");
+		assert.equal(ask.round.heading, "Round 2", "its own parts are unchanged");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -1450,6 +1664,86 @@ void test("factory answer from the Project Manager's pane leaves the Notice in t
 			"the asking pane is told",
 		);
 		assert.deepEqual(mac.notices(), ["em-calc-fac-9.md"], "only the asking pane's Notice file is written");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer --answers records Q4 and Q6 by number, his words unchanged and Q5 left open, on the Bead and in the asking Manager's Notice", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-2": [{ text: roundAskComment("fac-2", "em-calc-fac-9") }] },
+				labels: { "fac-2": ["waiting-on-human"] },
+			},
+		});
+		mac.setEnv({ FACTORY_PM_AGENT: "pm-calc" });
+
+		const result = mac.run(["answer", "fac-2", "--answers"], repo, { input: JSON.stringify([{ number: 4, yes: true }, { number: 6, words: "Call it Archive" }]) });
+
+		assert.equal(result.status, 0, result.stderr);
+		const written = bdWrites(mac).filter((call) => call[0] === "comments");
+		assert.equal(written.length, 1, "one answer comment is written");
+		assert.match(written[0][3], /Q4: yes\. Q5: left open\. Q6: Call it Archive\./, "the Bead's comment says each answer by number");
+		assert.doesNotMatch(written[0][3], /no, Call it Archive/, "his words stand as he typed them");
+		assert.match(mac.notice("em-calc-fac-9").trim(), /The Human answered Ask fac-2 in calc: Q4: yes\. Q5: left open\. Q6: Call it Archive\.$/, "the asking Manager's Notice says the same");
+		assert.deepEqual(mac.notices(), ["em-calc-fac-9.md"], "only the asking pane is told");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer --answers takes the typed words over a tapped yes on the same card", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-2": [{ text: roundAskComment("fac-2", "em-calc-fac-9") }] },
+				labels: { "fac-2": ["waiting-on-human"] },
+			},
+		});
+		mac.setEnv({ FACTORY_PM_AGENT: "pm-calc" });
+
+		const result = mac.run(["answer", "fac-2", "--answers"], repo, { input: JSON.stringify([{ number: 4, yes: true, words: "Use the live name" }]) });
+
+		assert.equal(result.status, 0, result.stderr);
+		const written = bdWrites(mac).filter((call) => call[0] === "comments");
+		assert.match(written[0][3], /Q4: Use the live name\. Q5: left open\. Q6: left open\./, "the words are the answer");
+		assert.doesNotMatch(mac.notice("em-calc-fac-9"), /Q4: yes/, "the Notice does not say yes for that card");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer --answers refuses a number the round does not hold, with nothing written", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-2": [{ text: roundAskComment("fac-2", "em-calc-fac-9") }] },
+				labels: { "fac-2": ["waiting-on-human"] },
+			},
+		});
+
+		const result = mac.run(["answer", "fac-2", "--answers"], repo, { input: JSON.stringify([{ number: 4, yes: true }, { number: 9, words: "Too far" }]) });
+
+		assert.notEqual(result.status, 0, "the answers are refused");
+		assert.match(result.stderr, /Q9/, "the refusal names the number the round does not hold");
+		assert.deepEqual(bdWrites(mac), [], "nothing is written, not even the answers held");
+		assert.deepEqual(mac.notices(), [], "no Notice is left");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

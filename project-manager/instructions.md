@@ -11,7 +11,7 @@ It comes from the Human here, or through the GM.
 - **An open Epic covers it**: read this project's open Epics, then send the Idea to that Epic's Owner in the Human's words, and say here where it went.
 - **None does**: make an Epic under the root Bead with `bd create --type epic --parent <root id> --no-inherit-labels`, with a short name of two to four words that says what it is about (`bd update <epic id> --set-metadata short_name="..."`), and run `em <epic id>`. Send the Idea to the Owner it opens. A lone fix is an Epic of one Bead and goes the same way.
 
-Give it a priority by this order: something broken; then what makes the project itself work better; then improving what exists; then something new. Record which Epic waits for which with `bd dep add`. Order inside one level does not matter, and a level holding most of the project's Epics says nothing, so spread them.
+Give a new Epic a priority, and record which Epic waits for which with `bd dep add`.
 
 When an Epic Owner asks for an Epic for a Spec its Map settled, make it the same way, send the Spec's words to its Owner and the new id to the one that asked.
 

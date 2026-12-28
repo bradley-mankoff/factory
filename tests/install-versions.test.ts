@@ -11,7 +11,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
+import { once } from "./fixtures/once.ts";
 
 /** The Archon binary install puts in the Archon home, run with the Mac's own environment. */
 const installedArchon = (home: string): string => join(home, ".local", "share", "factory", "archon", "bin", "archon");
@@ -82,20 +83,22 @@ const providerAddStarts = (log: string): Array<number> =>
 		.filter((line) => line !== "")
 		.map(Number);
 
-void test("install moves a Mac on the previous Archon release to the pinned one and its provider", () => {
+/** A Mac on an earlier Archon after the step that brings the pinned one. */
+const movedMac = once(() => {
 	const mac = makeMac({ archonVersion: "v0.14.0" });
+	const result = mac.install(["--versions"]);
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return mac;
+});
+
+void test("install moves a Mac on the previous Archon release to the pinned one and its provider", () => {
+	const mac = movedMac();
 	const pinned = `v${pinnedValue("archon_version")}`;
+	const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
 
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
-		assert.match(version, new RegExp(`archon ${pinned.replaceAll(".", String.raw`\.`)}`), "the binary at the Archon home reports the pinned release");
-		assert.equal(receiptTag(mac.home), pinned, "the provider installed with that binary is the same release's");
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
+	assert.match(version, new RegExp(`archon ${pinned.replaceAll(".", String.raw`\.`)}`), "the binary at the Archon home reports the pinned release");
+	assert.equal(receiptTag(mac.home), pinned, "the provider installed with that binary is the same release's");
 });
 
 void test("a Mac moving from Archon 0.18.0 to the pinned release reinstalls Archon's pi provider at protocol 6", () => {
@@ -103,7 +106,7 @@ void test("a Mac moving from Archon 0.18.0 to the pinned release reinstalls Arch
 
 	try {
 		assert.equal(receiptProtocol(mac.home), 4, "the Mac starts on 0.18.0's protocol 4 provider");
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(providerAddAttempts(mac.logs.providerAdd), 1, "the moved Archon pin reinstalls Archon's pi provider once");
 		assert.equal(receiptTag(mac.home), "v0.19.0", "the reinstalled provider is the pinned release's");
@@ -114,11 +117,9 @@ void test("a Mac moving from Archon 0.18.0 to the pinned release reinstalls Arch
 });
 
 void test("install on a Mac already at the pinned set downloads nothing", () => {
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(logOf(mac.logs.curl), "", "the release is not asked for");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -132,19 +133,11 @@ const archonConfigPath = (home: string): string =>
 const archonConfig = (home: string): string => readFileSync(archonConfigPath(home), "utf8");
 
 void test("install turns Archon run-file retention off, so ended Runs keep their logs and artifacts", () => {
-	const mac = makeMac({ archonVersion: "v0.14.0" });
-
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(
-			archonConfig(mac.home),
-			/retention:\s*\n\s*days:\s*false/,
-			"the Archon home config sets retention.days false (the Human, 2026-10-19)",
-		);
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
+	assert.match(
+		archonConfig(movedMac().home),
+		/retention:\s*\n\s*days:\s*false/,
+		"the Archon home config sets retention.days false (the Human, 2026-10-19)",
+	);
 });
 
 void test("install keeps the Archon home config's other keys when it turns retention off", () => {
@@ -156,7 +149,7 @@ void test("install keeps the Archon home config's other keys when it turns reten
 			"defaultAssistant: pi\nretention:\n  days: 14\n",
 		);
 
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfig(mac.home);
@@ -219,7 +212,7 @@ void test("install turns retention off in the flow-style config Archon writes, l
 		"{botName: Archon Pi,defaultAssistant: pi,tiers: {small: {provider: pi,model: chain/work}}}\n",
 		);
 
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfigYaml(mac.home);
@@ -244,7 +237,7 @@ void test("install turns retention off in a flow-style config that already names
 		"{botName: Archon Pi,retention: {days: 14}}\n",
 		);
 
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfigYaml(mac.home);
@@ -264,7 +257,7 @@ void test("install nests days under retention when block-style retention has oth
 			"defaultAssistant: pi\nretention:\n  other: kept\ntiers: {small: {provider: pi}}\n",
 		);
 
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfigYaml(mac.home);
@@ -299,6 +292,8 @@ void test("install removes the copilot and opencode providers Archon 0.19.0 drop
 	// the stand-in copies the settings at its first call, and that copy names neither,
 	// while the other assistants and keys stay. The edit is harmless under the older
 	// Archon this Mac starts on, so it lands before the version move (fac-as77.21.1).
+	// The whole install runs, because any of its steps could be the one that calls
+	// Archon too early.
 	const mac = makeMac({ archonVersion: "v0.14.0" });
 	const firstSettingsSeen = join(dirname(mac.home), "first-settings-seen.yaml");
 	mac.env.ARCHON_SETTINGS_SNAPSHOT = firstSettingsSeen;
@@ -328,7 +323,7 @@ void test("install leaves a settings file naming neither dropped provider byte f
 	try {
 		writeFileSync(archonConfigPath(mac.home), keptProvidersSettings);
 
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(archonConfig(mac.home), keptProvidersSettings, "a Mac whose settings name neither dropped provider keeps its file exactly as it was");
 	} finally {
@@ -342,11 +337,11 @@ void test("running install twice gives the same Archon settings file", () => {
 	try {
 		writeFileSync(archonConfigPath(mac.home), droppedProvidersSettings);
 
-		const first = mac.install();
+		const first = mac.install(["--versions"]);
 		assert.equal(first.status, 0, first.stderr || first.stdout);
 		const afterFirst = archonConfig(mac.home);
 
-		const second = mac.install();
+		const second = mac.install(["--versions"]);
 		assert.equal(second.status, 0, second.stderr || second.stdout);
 		assert.equal(archonConfig(mac.home), afterFirst, "the second install changes nothing the first left");
 	} finally {
@@ -360,7 +355,7 @@ void test("install removes the dropped providers from a block-style assistants s
 	try {
 		writeFileSync(archonConfigPath(mac.home), droppedProvidersBlockSettings);
 
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfigYaml(mac.home);
@@ -418,13 +413,10 @@ void test("install seeds Archon's update cache at the pinned version, so a workf
 	// release itself as the latest, checked so far ahead that the pinned Archon treats it
 	// as fresh forever, so it finds nothing newer to fetch or announce at install, an
 	// hour later, or years later.
-	const mac = makeMac();
+	const mac = installedMac();
 	const pinned = pinnedValue("archon_version");
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		const cache = updateCheck(mac.home);
 		assert.equal(cache.latestVersion, pinned, "the cache names the pinned release as the latest");
 		assert.equal(cache.releaseUrl, `https://github.com/coleam00/Archon/releases/tag/v${pinned}`, "the cache's release address is the pinned release's");
@@ -448,7 +440,7 @@ void test("install resets an update cache that already names a newer Archon to t
 	try {
 		writeFileSync(updateCheckPath(mac.home), JSON.stringify({ latestVersion: "0.20.0", releaseUrl: "https://github.com/coleam00/Archon/releases/tag/v0.20.0", checkedAt: Date.now() }));
 
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const cache = updateCheck(mac.home);
@@ -463,7 +455,7 @@ void test("install retries the Archon pi plugin download once when it fails, and
 	const mac = makeMac({ archonVersion: "v0.14.0", providerAddFailures: 1 });
 
 	try {
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(receiptTag(mac.home), `v${pinnedValue("archon_version")}`, "the retry installs the pi provider");
 		assert.equal(providerAddAttempts(mac.logs.providerAdd), 2, "the download is asked for twice");
@@ -482,7 +474,7 @@ void test("install gives 'archon provider add pi' no input from install's own st
 	const mac = makeMac({ archonVersion: "v0.14.0", providerAddReadsStdin: true });
 
 	try {
-		const result = mac.install("yes\n");
+		const result = mac.install(["--versions"], "yes\n");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(logOf(mac.logs.providerAddStdin), "", "the plugin command read nothing, so no prompt in it waited on install's terminal");
 		assert.equal(receiptTag(mac.home), `v${pinnedValue("archon_version")}`, "the pi provider installs");
@@ -517,7 +509,7 @@ void test("install removes Archon's empty plugin lock after a timed-out first at
 	mac.env.FACTORY_PROVIDER_ADD_TIMEOUT = "1";
 
 	try {
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(receiptTag(mac.home), `v${pinnedValue("archon_version")}`, "the retry installs the pi provider once the lock is gone");
 		assert.equal(providerAddAttempts(mac.logs.providerAdd), 2, "the download is tried, timed out, and retried");
@@ -538,7 +530,7 @@ void test("install names Archon's plugin lock and its path when the retry fails 
 	const lockPath = join(mac.home, ".local", "share", "factory", "archon", "plugins", ".mutation-lock");
 
 	try {
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.notEqual(result.status, 0, "install fails when the retry cannot take the plugin lock away");
 		assert.ok(
 			result.stderr.includes(
@@ -557,7 +549,7 @@ void test("install names the Archon pi plugin download and says to run the insta
 	const mac = makeMac({ archonVersion: "v0.14.0", providerAddFailures: "always" });
 
 	try {
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.notEqual(result.status, 0, "install fails when the download never succeeds");
 		assert.match(
 			result.stderr,
@@ -593,7 +585,7 @@ void test("install retries the Archon binary download after GitHub resets it par
 	const pinned = `v${pinnedValue("archon_version")}`;
 
 	try {
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
@@ -609,7 +601,7 @@ void test("install names the Archon binary download and says to run the installe
 	const mac = makeMac({ archonVersion: "v0.14.0", archonDownloadFailures: "always" });
 
 	try {
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		assert.notEqual(result.status, 0, "install fails when the download never completes");
 		assert.match(
 			result.stderr,
@@ -633,7 +625,7 @@ void test("install bounds a hung Archon pi plugin download instead of waiting fo
 	mac.env.FACTORY_PROVIDER_ADD_TIMEOUT = "1";
 
 	try {
-		const result = mac.install();
+		const result = mac.install(["--versions"]);
 		const returnedAt = Date.now();
 		assert.notEqual(result.status, 0, "install fails when the download hangs");
 		// The bound runs from the download's start, never install's: at load 12 on

@@ -30,7 +30,7 @@ Blockers first, one command for each Bead in exactly this shape:
 IFS= read -r -d '' acceptance <<'AC' || true
 - [ ] <criterion>, judged by <the test, fixture, command or observation>
 AC
-bd create --silent --parent=<epic id> --no-inherit-labels --title="<Bead title>" --acceptance="$acceptance" --stdin <<'BEAD'
+bd create --silent --parent=<epic id> --no-inherit-labels --priority=<P0-P4> --title="<Bead title>" --acceptance="$acceptance" --stdin <<'BEAD'
 ## What to build
 
 <The behaviour this Bead makes work, as its users meet it, not a list of changes by layer.>
