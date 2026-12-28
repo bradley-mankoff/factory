@@ -34,6 +34,13 @@ settings list names, under each of those two, every listed project whose
 own value differs from this Mac's, as data beside the setting for the status page's Settings
 page to show, and each mistyped project's warning stands apart beside the setting with them.
 
+A shell program asks `shell_values` for every key it needs in one call, and for a
+project choice it names that key as one resolved here: it hands back assignments a
+shell can take in safely, each value quoted wherever it needs it so nothing it holds
+can run as a command, beside each warning said once. No other program in bin/ or
+project-manager/ reads the Profile; the installer still sources it until
+fac-as77.145.11 moves it.
+
 Reading keeps the last good value of every setting. This module notes each allowed
 value as it is read or saved — this Mac's from the Profile, and each project's own value
 or the lack of one from its settings file — in its own record at
@@ -73,6 +80,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import textwrap
 
 from factory_core import addons as addons_module
@@ -777,10 +785,11 @@ def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
     return default, warning, None
 
 
-def _read_settings():
+def _resolved_settings():
     """Every setting resolved against the file and the record, noting each
-    allowed value read. A Profile that cannot be read resolves every setting
-    the same way, from the record or its default, instead of refusing."""
+    allowed value read, and whether the Profile could not be read at all. A Profile
+    that cannot be read resolves every setting the same way, from the record or its
+    default, instead of refusing."""
     profile = profile_path()
     recorded = _read_last_good()
     try:
@@ -799,7 +808,13 @@ def _read_settings():
             notes[setting["key"]] = note
         resolved.append((setting, value, warning))
     _note_last_good(notes)
-    return resolved
+    return resolved, unreadable is not None
+
+
+def _read_settings():
+    """Every setting resolved against the file and the record, as `_resolved_settings`
+    resolves them."""
+    return _resolved_settings()[0]
 
 
 def list_settings():
@@ -1001,10 +1016,7 @@ def value_here_with_warning(key, folder):
     main = _project_main_checkout(folder)
     mac_value, profile_warning = get_with_warning(key)
     effective, own, warning = _resolve_project(setting, main, mac_value)
-    warnings = [warning] if warning else []
-    if own is None and effective == mac_value and profile_warning:
-        warnings.append(profile_warning)
-    return effective, "\n".join(warnings) or None
+    return effective, _here_warnings(warning, own, effective, mac_value, profile_warning)
 
 
 def value_here(key, folder):
@@ -1012,6 +1024,136 @@ def value_here(key, folder):
     resolves it, without its warning. A setting no project chooses has this Mac's value
     everywhere."""
     return value_here_with_warning(key, folder)[0]
+
+
+def _here_warnings(warning, own, effective, mac_value, mac_warning):
+    """A project's warning beside this Mac's, where the project follows this Mac: the
+    project's warning where its file is mistyped or cannot be read, and this Mac's own
+    beside it only where the project has no own value and the value in force is this
+    Mac's, so the two never contradict the value printed."""
+    warnings = [warning] if warning else []
+    if own is None and effective == mac_value and mac_warning:
+        warnings.append(mac_warning)
+    return "\n".join(warnings) or None
+
+
+def _here_by_main_checkout(setting, folder, mac_value, mac_warning):
+    """The value in force in the project `folder` stands in, by its main checkout's own
+    file, where `value_here_with_warning` refuses the folder for having no Beads project.
+
+    A landing stands in a git repo it has already resolved to a main checkout, and a
+    Manager's start supports a folder in no project at all, so neither may refuse for
+    that alone: the git main checkout's choice stands where there is one, and this Mac's
+    value where there is none. A Beads project never reaches here, as `value_here_with_warning`
+    answers it."""
+    main = _factory_projects().main_checkout(folder)
+    if not os.path.exists(os.path.join(main, ".git")):
+        return mac_value, mac_warning
+    effective, own, warning = _resolve_project(setting, main, mac_value)
+    return effective, _here_warnings(warning, own, effective, mac_value, mac_warning)
+
+
+def shell_values(keys, here_keys=(), folder=None):
+    """Every key named, as assignments a shell can take in safely, with their warnings.
+
+    `keys` are Profile keys, in any case, handed over in the order named (a key named
+    twice stands once). Each key among `here_keys` is resolved in the project `folder`
+    stands in, as `value_here_with_warning` resolves it, or by that project's main
+    checkout where the folder has no Beads project (see `_here_by_main_checkout`); every
+    other key has this Mac's value. The assignments hold one `KEY=value` line per key,
+    each value passed through `_shell_word`, so a value holding any character can never
+    run as a command when a shell takes the text in. The warnings are each distinct
+    warning once, in the order of the keys that carry them, or none where every value
+    is allowed or absent; a Profile that cannot be read at all is one trouble, said
+    once however many keys were asked for. Reading is `_read_settings`' reading, noting
+    every setting's allowed value as it does."""
+    wanted = []
+    seen = set()
+    for key in list(keys) + list(here_keys):
+        setting = entry(key)
+        if setting["key"] not in seen:
+            seen.add(setting["key"])
+            wanted.append(setting)
+    here = {entry(key)["key"] for key in here_keys}
+    resolved_all, unreadable = _resolved_settings()
+    by_key = {setting["key"]: (value, warning) for setting, value, warning in resolved_all}
+    resolved = {setting["key"]: by_key[setting["key"]] for setting in wanted}
+    for setting in wanted:
+        if setting["key"] not in here or folder is None:
+            continue
+        try:
+            resolved[setting["key"]] = value_here_with_warning(setting["key"], folder)
+        except Refused:
+            mac_value, mac_warning = resolved[setting["key"]]
+            resolved[setting["key"]] = _here_by_main_checkout(setting, folder, mac_value, mac_warning)
+    assignments = "".join(f"{setting['key']}={_shell_word(resolved[setting['key']][0])}\n" for setting in wanted)
+    # Each warning once, and one unreadable Profile said once: every key's warning for
+    # that trouble repeats the file and its trouble, differing only in the value that
+    # stands in for that key, so after the first the rest are dropped here, where the
+    # settings list shows each beside its setting.
+    profile_prefix = f"the Profile at {profile_path()} "
+    unreadable_said = False
+    warnings = []
+    for setting in wanted:
+        warning = resolved[setting["key"]][1]
+        if not warning:
+            continue
+        for line in warning.split("\n"):
+            if not line or line in warnings:
+                continue
+            if unreadable and line.startswith(profile_prefix):
+                if unreadable_said:
+                    continue
+                unreadable_said = True
+            warnings.append(line)
+    return assignments, warnings
+
+
+def main(argv):
+    """The shell programs' face of `shell_values`: the keys named on a command line, each
+    `--here KEY` resolved in `--folder PATH`'s project and `--quiet` saying no warning,
+    handed over as assignments on stdout for the shell to take in, with each warning on
+    stderr. A reading that cannot be asked prints its reason on stderr and ends 3, so
+    the calling program refuses or falls back in its own words; a malformed call ends 2.
+    A shell program runs this through a one-line Python bootstrap that puts the bin
+    folder on its path, so the calling code stands in this module alone."""
+    folder = None
+    here_keys = []
+    quiet = False
+    keys = []
+    args = list(argv)
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--quiet":
+            quiet = True
+        elif arg in ("--here", "--folder"):
+            index += 1
+            if index >= len(args):
+                print(f"settings: {arg} needs a value", file=sys.stderr)
+                raise SystemExit(2)
+            if arg == "--here":
+                here_keys.append(args[index])
+            else:
+                folder = args[index]
+        elif arg.startswith("--"):
+            print(f"settings: no option named {arg}", file=sys.stderr)
+            raise SystemExit(2)
+        else:
+            keys.append(arg)
+        index += 1
+    if not keys:
+        print("settings: no setting named", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        assignments, warnings = shell_values(keys, here_keys=here_keys, folder=folder)
+    except Exception as error:
+        print(f"settings: {error}", file=sys.stderr)
+        raise SystemExit(3) from None
+    if not quiet:
+        for warning in warnings:
+            print(warning, file=sys.stderr)
+    print(assignments, end="")
 
 
 def _require_project_choice(setting):

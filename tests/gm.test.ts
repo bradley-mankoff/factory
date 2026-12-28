@@ -143,9 +143,10 @@ exit 0
       PATH: `${bin}:${process.env.PATH}`,
       HERDR_LOG: herdrLog,
       // The scratch Archon home inside the test's temporary HOME, matching the
-      // Profile's: a Profile naming another home overwrites it as gm reads the
-      // Profile, and one naming none leaves this scratch one standing, never
-      // the calling shell's live home (fac-as77.41.1).
+      // Profile's: a Profile naming another home stands as gm reads the settings
+      // list, and one naming none gives the list's default under this HOME, the
+      // same folder, never the calling shell's live home (fac-as77.41.1,
+      // fac-as77.145.3).
       ARCHON_HOME: path.join(home, ".local", "share", "factory", "archon"),
       PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
       FACTORY_DEMOS: "/inherited/demos",
@@ -228,6 +229,8 @@ function scratchFactory(h: ReturnType<typeof makeHarness>): string {
     fs.chmodSync(copy, fs.statSync(source).mode);
   }
 
+  fs.cpSync(path.join(repoRoot, "bin", "factory_core"), path.join(factory, "bin", "factory_core"), { recursive: true });
+
   for (const name of everyManagerSkill) {
     const dir = path.join(factory, "pm-agent", "skills", name);
     fs.mkdirSync(dir, { recursive: true });
@@ -288,6 +291,27 @@ void test("a GM start exports the default library and Archon home when the Profi
     path.join(h.home, ".local", "share", "factory", "archon"),
     "Archon's home pi is pointed at is the settings list's default, not nothing",
   );
+});
+
+void test("a mistyped BOARD_PORT in the Profile starts the GM on the last good port and warns once", () => {
+  const h = makeHarness();
+  const profilePath = path.join(h.home, ".config", "factory", "profile");
+
+  fs.writeFileSync(profilePath, fs.readFileSync(profilePath, "utf8") + "BOARD_PORT=4400\n");
+  const first = h.run(path.join(repoRoot, "project-manager", "gm"));
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(h.readLaunch(first.capture).env.BEADS_BOARD_PORT, "4400", "the good port stands on the first start");
+
+  fs.writeFileSync(profilePath, fs.readFileSync(profilePath, "utf8").replace("BOARD_PORT=4400", "BOARD_PORT=banana"));
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"));
+  assert.equal(result.status, 0, result.stderr);
+
+  const launch = h.readLaunch(result.capture);
+  assert.equal(launch.env.BEADS_BOARD_PORT, "4400", "the last good port stands, never the mistyped one");
+  assert.equal(launch.args[1], "test-provider/gm-model", "the GM still starts on its chain");
+  assert.match(result.stderr, /BOARD_PORT='banana'/, "the warning names what the Profile holds");
+  assert.match(result.stderr, /the last good value '4400' is in use meanwhile/, "the warning names the value in use");
+  assert.equal(result.stderr.split("is in use meanwhile").length - 1, 1, "the warning is said once");
 });
 
 void test("gm started through a link on PATH starts the Factory's pi in the projects folder", () => {

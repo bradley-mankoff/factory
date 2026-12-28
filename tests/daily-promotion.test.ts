@@ -556,21 +556,22 @@ void test("a project whose own settings name a landing branch other than develop
 	assert.ok(!(result.stdout + result.stderr).includes("staginglanding"), "nothing is printed about that project");
 });
 
-void test("where bin/protected-target cannot answer, the project is named as skipped and the other projects are still asked", () => {
+void test("where the Profile cannot be read as a shell file, every project is still asked", () => {
 	const mac = factoryHome();
 
 	projectWithDevelopAhead(mac, "brokenprot", [carriedEpic("brokenprot-epic-a", "Build the Epic work")]);
 	projectWithDevelopAhead(mac, "afterbroken", [carriedEpic("afterbroken-epic-a", "Ship the release notes")]);
-	// The Profile is sourced by bin/protected-target with the repo as its first argument, so a
-	// Profile that ends there for the one repo stands in for protected-target being unable to
-	// answer about that project, while it still answers about the next one.
-	mac.profile('if [ "$1" = "brokenprot" ]; then echo "the Profile could not be read" >&2; exit 2; fi\nPROTECTED_TARGETS=""\n');
+	// bin/protected-target now asks the settings list, which reads a Profile the shell cannot
+	// parse as wrong for every setting and answers from the last good value, or the default
+	// where none was ever noted. No value was noted on this Mac, so no branch is protected
+	// and no project is skipped for want of an answer.
+	mac.profile("PROTECTED_TARGETS='brokenprot:main\n");
 
 	const result = runDaily(mac, DAY_ONE);
 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
-	assert.match(result.stdout + result.stderr, /skipped brokenprot/, "the project protected-target cannot answer about is named as skipped");
-	assert.deepEqual(landingQuestions(mac, "brokenprot"), [], "that project is not asked");
+	assert.equal((result.stdout + result.stderr).includes("skipped"), false, "no project is named as skipped");
+	assert.equal(landingQuestions(mac, "brokenprot").length, 1, "the first project is still asked");
 	assert.equal(landingQuestions(mac, "afterbroken").length, 1, "the other project is still asked");
 });
 

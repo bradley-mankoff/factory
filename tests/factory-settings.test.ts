@@ -2304,6 +2304,17 @@ void test("factory settings SPEC_REVIEW auto is refused naming ask and self, and
 	});
 });
 
+void test("no program under bin/ or project-manager/ sources the Profile but the settings module", () => {
+	const sourcing = String.raw`(^|[[:space:]])\.[[:space:]]+["']?(\$profile|\$HOME/\.config/factory/profile|.*\.config/factory/profile)|(^[[:space:]]*source[[:space:]]+.*profile)`;
+
+	const result = spawnSync("git", ["grep", "-n", "-E", sourcing, "--", "bin", "project-manager", ":(exclude)bin/factory_core/settings.py"], {
+		cwd: root,
+		encoding: "utf8",
+	});
+
+	assert.equal(result.status, 1, `nothing sources the Profile but the settings module (status ${result.status}):\n${result.stdout}${result.stderr}`);
+});
+
 void test("a last line ending in a backslash refuses a change, an appended setting and a floor change, naming that line", () => {
 	onMac((harness) => {
 		const backslash = String.fromCharCode(92);

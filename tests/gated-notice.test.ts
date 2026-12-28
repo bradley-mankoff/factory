@@ -150,6 +150,19 @@ void test("a Profile that names no DEMOS_URL leaves the Notice naming the video'
 	}
 });
 
+void test("a Profile naming DEMOS_URL as none by hand leaves the Notice naming the video's path", () => {
+	const run = makeRun("DEMOS_URL=none\n");
+
+	try {
+		assert.equal(run.status, 0, run.stderr);
+		const notice = run.notice();
+		assert.match(notice, /demo video at .*\/demos\/run-123\.mp4/, "the video's path is named");
+		assert.doesNotMatch(notice, /none\/run-123\.mp4/, "no link through the word none is named");
+	} finally {
+		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a gate whose demo left no video ends the Run with a demo-failed note, instead of asking the Human", () => {
 	const run = makeRunWithNoVideo("# This Mac names no DEMOS_URL.\n");
 

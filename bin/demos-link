@@ -19,16 +19,23 @@
 set -u
 run=${1:?usage: demos-link <run id> <demos folder>}
 demos=${2:?usage: demos-link <run id> <demos folder>}
-profile=$HOME/.config/factory/profile
-[ -f "$profile" ] || exit 0
-# The Profile is a plain shell file, so it is sourced as install and start do; a DEMOS_URL
-# the caller's shell inherited must not stand in for one the Profile does not name.
-url=$(
-	unset DEMOS_URL
-	# shellcheck source=/dev/null
-	. "$profile" >/dev/null 2>&1
-	printf '%s' "${DEMOS_URL-}"
-)
+# readlink -f, as gm and pm resolve their link: the settings list stands beside the real
+# file, not beside a link to it.
+here=$(dirname "$(readlink -f "$0")")
+# DEMOS_URL is asked of the one settings list in one call: a mistyped line there keeps its
+# last good value (none where none was ever noted), with its warning on stderr, so a caller
+# reading only stdout is not troubled by it. A DEMOS_URL the caller's shell inherited never
+# stands in for one the list does not name. A settings list that cannot be asked prints
+# nothing and exits 0 here, as a missing Profile did: no link is the safe answer.
+unset DEMOS_URL
+demos_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$here" DEMOS_URL) || exit 0
+eval "$demos_settings"
+url=${DEMOS_URL:-}
+# A hand-typed `none` means no address, as the list saves it empty: no link, never
+# a link to none/<run id>.mp4.
+case $url in
+[nN][oO][nN][eE]) exit 0 ;;
+esac
 [ -n "$url" ] || exit 0
 [ -s "$demos/$run.mp4" ] || exit 0
 printf '%s/%s.mp4\n' "${url%/}" "$run"
