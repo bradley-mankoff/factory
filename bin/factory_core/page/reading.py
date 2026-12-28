@@ -6,7 +6,7 @@ import os
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from factory_core import settings
 from factory_core.projects import is_root_bead, listed_repos, main_checkout, project_name
 from factory_core.reads import bd_folder, text_or_none
@@ -184,8 +184,10 @@ def project_beads_with_signature(repo):
     return beads, signature, taken_at
 
 
-# What bd answered about one Bead, by store folder: the signature it was read at, and each answer by its
-# words. A changed store starts its folder's answers anew, so none outlives the Beads it was read from.
+# The reads of one Bead, running or done, by store folder: the signature they were asked at, and each by its
+# words. A changed store starts its folder's reads anew, so none outlives the Beads it was read from. A read
+# is put here as it starts, not when it ends: a full build and a changed project's patch often ask the same
+# at once, and a read of the old store that ends late then has nowhere to push a newer one out.
 _BEAD_READS = {}
 
 
@@ -193,23 +195,31 @@ def read_of_a_bead(repo, *args):
     """What `bd <args> --json` lists about one Bead, or None when bd could not answer.
 
     It is read again only once the store's signature moved, because a picture of the page asks for every
-    open question's comments and every Spec to review, and nearly always nothing changed. A failed read
-    is not kept. Callers never change what they are given: bd's own answer, each comment's id included.
+    open question's comments and every Spec to review, and nearly always nothing changed. Whoever asks while
+    that read runs waits for its answer, or its failure. A failed read is not kept. Callers never change
+    what they are given: bd's own answer, each comment's id included.
     """
     folder = beads_folder(repo)
     signature = beads_signature(folder)
+    own = Future()
     with _BEADS_CACHE_LOCK:
-        read_at, answers = _BEAD_READS.get(folder, (None, {}))
-        if signature is not None and read_at == signature and args in answers:
-            return answers[args]
-    answer = run_json(["bd", "-C", repo, *args, "--json"])
-    if not isinstance(answer, list):
-        return None
-    if signature is not None:
-        with _BEADS_CACHE_LOCK:
-            if _BEAD_READS.get(folder, (None,))[0] != signature:
-                _BEAD_READS[folder] = (signature, {})
-            _BEAD_READS[folder][1][args] = answer
+        read_at, reads = _BEAD_READS.get(folder, (None, {}))
+        if signature is None or read_at != signature:
+            reads = {}
+            if signature is not None:
+                _BEAD_READS[folder] = (signature, reads)
+        read = reads.setdefault(args, own)
+    if read is not own:
+        return read.result()
+    answer = None
+    try:
+        listed = run_json(["bd", "-C", repo, *args, "--json"])
+        answer = listed if isinstance(listed, list) else None
+    finally:
+        if answer is None:
+            with _BEADS_CACHE_LOCK:
+                del reads[args]
+        own.set_result(answer)
     return answer
 
 
