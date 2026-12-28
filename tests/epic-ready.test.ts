@@ -3,7 +3,7 @@
  * to land, naming every child Bead still in the way. The seam is the command, run on a
  * home whose Beads a stand-in bd holds: an Epic Manager runs it in seconds
  * before its ready-to-land Notice, and `factory land` runs the same check before it
- * moves any branch (tests/factory-land.test.ts covers that caller). Nothing here
+ * moves any branch (tests/land-epic.test.ts covers that caller). Nothing here
  * looks inside bin/epic-ready.
  */
 import assert from "node:assert/strict";
