@@ -91,6 +91,13 @@ void test("with the stand-ins for npm, gh, herdr, tailscale, launchctl, brew, cl
 
 		const bin = standInFolder(mac);
 
+		// The live Factory's own commands have no stand-in on a pretend Mac, so none of them is
+		// found here before install links one: `command -v` reads each name without calling it,
+		// where a bare `factory`, `gm`, `pm` or `em` call would act on the live Factory.
+		for (const name of ["factory", "gm", "pm", "em"]) {
+			assert.equal(lookup(name), "", `${name} is not found on the pretend Mac's PATH`);
+		}
+
 		for (const name of names) {
 			assert.equal(lookup(name), join(bin, name), `${name} is found at its stand-in before it is deleted`);
 		}

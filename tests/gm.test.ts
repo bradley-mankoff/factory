@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { putProgram } from "./fixtures/copy-template.ts";
 import { recordManager } from "./fixtures/factory-home.ts";
-import { installedMac, makeMac, profileWithParts, withoutCommand } from "./fixtures/install-mac.ts";
+import { installedMac, makeMac, profileWithParts } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { once } from "./fixtures/once.ts";
 import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
@@ -855,7 +855,6 @@ const grantsIn = (home: string): string => path.join(home, ".local", "state", "f
  * commands and a page this one no longer has, and the person a link and grants of his own. */
 const commandsInstall = once(() => {
   const mac = makeMac({ profile: profileWithParts("commands") });
-  withoutCommand(mac, "gm");
   const factory = path.join(mac.home, ".local", "share", "factory");
   const bin = path.join(mac.home, ".local", "bin");
   fs.mkdirSync(bin, { recursive: true });
@@ -928,7 +927,6 @@ void test("with another gm on PATH install links nothing at ~/.local/bin/gm and 
 
 void test("with a file already at ~/.local/bin/gm install leaves it and prints one line naming it and the full path to the GM", () => {
   const mac = makeMac({ profile: profileWithParts("commands") });
-  withoutCommand(mac, "gm");
   const gmLink = path.join(mac.home, ".local", "bin", "gm");
   fs.mkdirSync(path.dirname(gmLink), { recursive: true });
   fs.writeFileSync(gmLink, "mine\n");

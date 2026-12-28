@@ -1013,6 +1013,13 @@ exit 0`;
 	// Homebrew's node brings one (fac-y6zb.2).
 	const absent = [
 		...standInCommands,
+		// The live Factory's own commands, in ~/.local/bin beside agy on a Mac that runs it:
+		// a pretend Mac has no stand-in for them, so a bare `factory`, `gm`, `pm` or `em`
+		// call would act on the live Factory (fac-as77.180.5).
+		"factory",
+		"gm",
+		"pm",
+		"em",
 		...(options.processListing !== undefined ? ["ps"] : []),
 		...(options.blank === true ? ["node", "npx"] : []),
 	];
