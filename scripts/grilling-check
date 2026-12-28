@@ -13,8 +13,8 @@ tests/fixtures/grilling-check/ holds the Idea's first recorded text, from the fi
 entry in its Bead's history, and the facts its original Round 1 had), once
 with the grilling skill at that commit and once with the working
 tree's skill,
-each on the pm Chain's model (chain/pm). A separate grader on the spec-review Chain's
-model (chain/spec-review) then gets only each question's text, told the reader does not
+each on the pm Chain's model (chain/pm). A separate grader on the review Chain's
+model (chain/review) then gets only each question's text, told the reader does not
 know the code, and marks it answerable from consequences alone or not, with a reason.
 The check passes only when every question from the working tree's skill is answerable
 and at least one from the skill at that commit is not. Both rounds and
@@ -26,7 +26,7 @@ without editing this script: GRILLING_CHECK_DRAFT_MODEL and GRILLING_CHECK_GRADE
 (the real Chains by default), GRILLING_CHECK_EXTENSION (an extra pi extension to load,
 unset live), GRILLING_CHECK_OLD_SKILL (a file holding the old skill instead of the fixed old commit's,
 for a test), and GRILLING_CHECK_PI (the pi to run). Pi runs with its extensions
-loaded, so the pi-chains extension behind chain/pm and chain/spec-review is
+loaded, so the pi-chains extension behind chain/pm and chain/review is
 present; before drafting, the check lists each named model through pi and fails
 before asking anything when a model resolves to nothing. A run needs pi on PATH (or
 GRILLING_CHECK_PI) and, live, a Mac whose Chains name both roles; a missing pi, an
@@ -61,7 +61,7 @@ IDEA_IDS = ("fac-as77.23", "fac-as77.48", "fac-as77.92")
 OLD_SKILL_COMMIT = "f3108f9034dbaead8ac2c4563848dc1191647486"
 OLD_SKILL = f"the grilling skill at the fixed old commit {OLD_SKILL_COMMIT[:8]}"
 DRAFT_MODEL = os.environ.get("GRILLING_CHECK_DRAFT_MODEL") or "chain/pm"
-GRADER_MODEL = os.environ.get("GRILLING_CHECK_GRADER_MODEL") or "chain/spec-review"
+GRADER_MODEL = os.environ.get("GRILLING_CHECK_GRADER_MODEL") or "chain/review"
 OLD_SKILL_FILE = os.environ.get("GRILLING_CHECK_OLD_SKILL")
 
 

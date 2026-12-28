@@ -228,3 +228,15 @@ void test("the core build Workflows and factory-task record the shared config be
 		assert.match(workflowNode(name, "checks"), /depends_on: \[git-config\]/, `${name}'s checks run after the restore, never before it`);
 	}
 });
+
+void test("factory-build's mending pass restores the shared config after mend, and the check before landing waits for mend (fac-as77.193.2)", () => {
+	const mendConfig = workflowNode("factory-build", "mend-config");
+
+	assert.match(mendConfig, /depends_on: \[mend\]/, "the mend-config node runs after the mend node");
+	assert.match(mendConfig, /git-config-guard" restore/, "the mend-config node restores the shared config the mending pass may have changed");
+	assert.match(
+		workflowNode("factory-build", "recheck"),
+		/depends_on: \[mend, mend-config, handed-findings, spec-notes\]/,
+		"recheck waits for mend and its config restore, so the check before landing runs on the mended tree and never beside it",
+	);
+});

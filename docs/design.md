@@ -23,7 +23,7 @@ A question goes from the agent that has it to the one that can answer it, once. 
 1. The Project Manager gives the Idea to the Owner of the Epic that covers it, or opens a new Epic with `em <epic id>`.
 2. The Epic Owner grills the Human, writes the Spec into the Epic, splits it into Beads and starts its Epic Manager.
 3. The Epic Manager starts one Run for each ready Bead. Each Run has its own worktree, cut from the Epic's branch.
-4. The Run builds, checks, reviews twice in fresh sessions (does it do what the Bead asked; does it follow the project's standards), runs the project's Bead check on the finished tree, or its full check where it names none, and lands on the Epic's branch. A Bead labelled `demo` also records a video and waits for the Human's yes.
+4. The Run builds, checks and reviews once in a fresh session (does it do what the Bead asked and keep the project's written rules). The builder then mends any small things that review listed, in one more pass with no review after it. The Run then runs the project's Bead check on the finished tree, or its full check where it names none, and lands on the Epic's branch. A Bead labelled `demo` also records a video and waits for the Human's yes.
 5. When every Bead is done the Epic Owner starts the final review, which judges the whole Epic as one change, runs the full check and lands it on the project's landing branch.
 6. The Project Manager moves develop onto main on the Human's word.
 
@@ -36,6 +36,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Work, Specs, questions and answers | each project's Beads | `bd`, `factory asks` |
 | An Epic's branch, approval and pieces | labels on its Bead | `factory epic <id>` |
 | How a kind of thing is done | convention pages: a project's in its `docs/conventions/`, those all projects share in `~/.agents/skills/conventions/`; an Epic's `pages` field names the ones its work follows | `bin/bead` |
+| What good work is, for the agent that builds and the one that reviews | `prompts/good-work.md` | `bin/node-prompts` |
 | Which ways the Beads of one Epic share | the `## Shared design` part of its Spec | `bin/bead` |
 | Runs | Archon's database | `factory runs` |
 | Starts that wait | `run-requests/`, one file for each, written by `bin/run-slots` and taken back with `factory unqueue` | `factory runs` |
