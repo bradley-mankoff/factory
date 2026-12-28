@@ -4,7 +4,7 @@ A new release, a refresh of the Runs' extensions and an install that applies a c
 need a moment when nothing builds, because a build calls the live files an install replaces. Each
 used to wait for that moment by a rule of its own, and on a busy Mac it never came. Here they wait
 together: the turn holds new starts back, lets the builds that are going finish, does all the
-upkeep that waits, and lets the starts go again, one at a time (bin/run-slots spaces them).
+upkeep that waits, and lets the starts go again, one at a time (bin/run-slots).
 
 A Run paused at a question of the person's builds nothing, so it holds nothing up, with one
 exception: a new release changes the programs that Run will finish on. So a release also waits
@@ -40,7 +40,7 @@ from factory_core.waking import PAUSED, paused
 STATE = os.path.join(FACTORY_ROOT, "upkeep.json")
 LOCK = os.path.join(FACTORY_ROOT, "upkeep.lock")
 LOG = os.path.join(FACTORY_ROOT, "upkeep.log")
-# bin/run-slots gives no slot while this file names a process that still runs, or while the
+# bin/run-slots starts nothing while this file names a process that still runs, or while the
 # Factory is paused.
 HOLD = os.path.join(FACTORY_ROOT, "run-queue.held")
 JOBS = {
@@ -145,7 +145,8 @@ def _do_what_waits():
             time.sleep(LOOK_EVERY)
             continue
         _hold(f"upkeep is running: {', '.join(ready)}")
-        # A start that took its slot just before the hold is seen by this second look.
+        # A start Archon accepted just before the hold is seen by this second reading. One that passed
+        # the hold and that Archon has not accepted yet is not.
         going = runs_module.going()
         if going is None or in_the_way(ready[0], going):
             continue
