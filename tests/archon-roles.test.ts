@@ -108,10 +108,9 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 	assert.deepEqual(aliases, [
 		["@demo", { provider: "pi", model: "chain/demo" }],
 		["@landing", { provider: "pi", model: "chain/landing" }],
+		["@review", { provider: "pi", model: "chain/review" }],
 		["@reviewer", { provider: "pi", model: "chain/work" }],
 		["@scout", { provider: "pi", model: "chain/scout" }],
-		["@spec-review", { provider: "pi", model: "chain/spec-review" }],
-		["@standards-review", { provider: "pi", model: "chain/standards-review" }],
 		["@work", { provider: "pi", model: "chain/work" }],
 	]);
 
@@ -142,7 +141,7 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 	assert.equal(readFileSync(join(home, "config.yaml"), "utf8"), config);
 });
 
-const factoryRoles = ["pm", "em", "eo", "gm", "work", "landing", "spec-review", "spec-check", "standards-review", "demo", "scout"];
+const factoryRoles = ["pm", "em", "eo", "gm", "work", "landing", "review", "spec-check", "demo", "scout"];
 
 void test("--list prints the Factory's roles, one per line", () => {
 	const env = { ...process.env };
@@ -170,7 +169,7 @@ void test("an install-scope alias the roles do not set is unset", () => {
 		.map((alias) => alias.name)
 		.sort((a, b) => a.localeCompare(b));
 
-	assert.deepEqual(install, ["@demo", "@landing", "@reviewer", "@scout", "@spec-review", "@standards-review", "@work"]);
+	assert.deepEqual(install, ["@demo", "@landing", "@review", "@reviewer", "@scout", "@work"]);
 });
 
 /** A Chains file holding the text, and --seed-chains run on it. What a whole install seeds, and a second one leaves, is in tests/install-chains-seed.test.ts. */
@@ -207,8 +206,34 @@ void test("seeding never touches a landing line already in the Chains file", () 
 			work: [{ model: "test/work", thinking: "medium" }],
 			landing: [{ model: "test/my-landing", thinking: "high" }],
 			"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			review: [{ model: "test/spec-review", thinking: "high" }],
 			"spec-check": [{ model: "test/spec-review", thinking: "high" }],
-		}, "the landing line the person set stands as it was, and only the absent role is seeded");
+		}, "the landing line the person set stands as it was, and only the absent roles are seeded: review from the old spec-review line, spec-check from review");
+	} finally {
+		chains.remove();
+	}
+});
+
+void test("seeding never touches a review line already in the Chains file, and seeds spec-check from it", () => {
+	const chains = seedableChains(
+		`${JSON.stringify(
+			{
+				review: [{ model: "test/my-review", thinking: "low" }],
+				"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			},
+			null,
+			2,
+		)}\n`,
+	);
+
+	try {
+		const run = chains.run();
+		assert.equal(run.status, 0, run.stderr || run.stdout);
+		assert.deepEqual(JSON.parse(chains.text()), {
+			review: [{ model: "test/my-review", thinking: "low" }],
+			"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			"spec-check": [{ model: "test/my-review", thinking: "low" }],
+		}, "the review line the person set stands as it was, the old spec-review line still stands, and spec-check starts from review");
 	} finally {
 		chains.remove();
 	}
@@ -256,8 +281,9 @@ void test("seeding gives nothing to a new role whose starting role has no models
 		assert.deepEqual(JSON.parse(chains.text()), {
 			work: [],
 			"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			review: [{ model: "test/spec-review", thinking: "high" }],
 			"spec-check": [{ model: "test/spec-review", thinking: "high" }],
-		}, "landing gets no copy from a work with no models, and spec-check still gets its own");
+		}, "landing gets no copy from a work with no models, and review and spec-check still get theirs, spec-check through the review just seeded");
 	} finally {
 		chains.remove();
 	}

@@ -3,10 +3,11 @@
 # prints it for a launcher, and `--list` prints every role.
 #
 # `--seed-chains <file>` gives a role added since a Mac's Chains file was written its first models: a
-# copy of those of the role it starts from, named in `seed_roles` below. A role that has a line keeps
+# copy of those of the line it starts from, named in `seed_roles` below. A role that has a line keeps
 # it, and a file that is missing, blank or not JSON is left as it was, so a new Mac still asks its
 # person for every role. scripts/install.sh runs it before anything can read a new role, because a
-# role with no models blocks every Manager (fac-as77.92.12).
+# role with no models blocks every Manager (fac-as77.92.12). It removes no line, so one whose role is
+# gone still stands.
 #
 # With no argument it sets the names Archon's Workflows use (its small, medium and large tiers and the
 # @aliases) to those Chains, so that no Workflow names a model or a login. The tiers, Archon's default
@@ -25,11 +26,13 @@
 # which the pi-chains package reads when pi starts.
 set -eu
 # Every role the Factory uses, named once (fac-as77.29.1).
-all_roles="pm em eo gm work landing spec-review spec-check standards-review demo scout"
-# Each role added since the first Chains files were written, and the role it starts from, whose Chain
-# its agent ran on before: landing settles a clash between a finished Epic and newer work, so the Epic
-# can land, and spec-check checks a Spec (fac-as77.92.12).
-seed_roles="landing:work spec-check:spec-review"
+all_roles="pm em eo gm work landing review spec-check demo scout"
+# Each role added since the first Chains files were written, and the line in the Chains file it starts
+# from: landing settles a clash between a finished Epic and newer work, so the Epic can land, and
+# spec-check checks a Spec (fac-as77.92.12). review is the one line for every review, and starts from
+# spec-review, which is no longer a role but may still stand in a file (fac-as77.193.3). The pairs are
+# read in order, so review comes before spec-check, which starts from it.
+seed_roles="landing:work review:spec-review spec-check:review"
 case "${1:-}" in
 	--list)
 		[ "$#" -eq 1 ] || { echo "usage: archon-roles --list" >&2; exit 2; }
@@ -82,10 +85,10 @@ for tier in small medium large; do
 done
 "$archon" ai default pi chain/work --scope install >/dev/null
 # Each install-scope alias and the Chain its role runs on, named once so the unset pass below
-# cannot disagree with what this loop sets. The spec review matters more than the work it
-# reads, so it keeps a Chain of its own, as do the landing, the standards review, the demo and the scout
+# cannot disagree with what this loop sets. The review matters more than the work it
+# reads, so it keeps a Chain of its own, as do the landing, the demo and the scout
 # (research Runs share the scout Chain with the Scouts a Manager sends, fac-as77.29.1).
-role_chains="@work:chain/work @landing:chain/landing @spec-review:chain/spec-review @standards-review:chain/standards-review"
+role_chains="@work:chain/work @landing:chain/landing @review:chain/review"
 role_chains="$role_chains @demo:chain/demo @scout:chain/scout @reviewer:chain/work"
 roles=
 for pair in $role_chains; do

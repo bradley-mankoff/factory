@@ -125,7 +125,7 @@ nodes:
     depends_on: [checks, resolver-target, code-map]
     when: "$resolve.output.outcome == 'resolved'"
     context: fresh
-    model: ["@spec-review", large]
+    model: ["@review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |

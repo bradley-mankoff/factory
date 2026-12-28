@@ -64,7 +64,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 
 ## Models
 
-- **Role**: a kind of agent work with a Chain of its own, such as `em` or `spec-review`. `bin/archon-roles` lists them.
+- **Role**: a kind of agent work with a Chain of its own, such as `em` or `review`. `bin/archon-roles` lists them.
 - **Chain**: the models one role runs on, in order, each at its thinking level. When a model's logins are used up, the next one takes over.
 - **Account**: one login to a provider, whose models share its usage limit. An `opencode-go` login has two: one for its paid models, and one for models whose names end in `-free`. A **seat** is a model reached through one account; a Chain entry can name several, and they take turns.
 - **Reset time**: when a used-up account comes back.

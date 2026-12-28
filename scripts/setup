@@ -294,9 +294,8 @@ role_purpose() {
 	gm) echo "looks after the whole Mac: admin, the roadmap and questions about the Factory" ;;
 	work) echo "builds each Bead" ;;
 	landing) echo "settles a clash between a finished Epic and newer work, so the Epic can land" ;;
-	spec-review) echo "checks that a Run did what its Bead asked" ;;
+	review) echo "reviews a Run against its Bead and the project's written rules" ;;
 	spec-check) echo "checks a Spec against what the person was asked and answered" ;;
-	standards-review) echo "checks a Run against the coding standards, and fixes what it finds" ;;
 	demo) echo "records a demo of the change working" ;;
 	scout) echo "looks up one question and hands back a short answer" ;;
 	esac

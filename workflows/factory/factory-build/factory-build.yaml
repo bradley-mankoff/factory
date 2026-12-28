@@ -77,7 +77,7 @@ nodes:
           depends_on: [work-finished]
           # Fresh, or Archon would go on in the work agent's own session, and that is no review.
           context: fresh
-          model: ["@spec-review", large]
+          model: ["@review", large]
           idle_timeout: 300000
           allowed_tools: [read, bash]
           prompt: |

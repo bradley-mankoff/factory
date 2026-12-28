@@ -147,7 +147,7 @@ nodes:
   - id: spec
     depends_on: [checks, epic-target, code-map, stand-on-joined]
     context: fresh
-    model: ["@spec-review", large]
+    model: ["@review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -237,7 +237,7 @@ nodes:
     depends_on: [spec, save-worktree-before-standards, code-map, handed-findings, spec-notes, stand-on-joined]
     when: "$spec.output.approved == true"
     context: fresh
-    model: ["@standards-review", large]
+    model: ["@review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
