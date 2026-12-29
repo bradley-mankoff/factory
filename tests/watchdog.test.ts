@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -28,7 +28,7 @@ const watchdogLog = (mac: Home): string => {
 };
 
 /** The watchdog's fault notes, one per repair it recorded. */
-const faultsOf = (mac: Home): Array<{ kind?: string; trouble?: string; left?: boolean }> => {
+const faultsOf = (mac: Home): Array<{ kind?: string; trouble?: string; left?: boolean; acted?: boolean }> => {
 	const file = join(mac.factory, "watchdog", "faults.jsonl");
 
 	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised<{ kind?: string; trouble?: string }>(line)) : [];
@@ -41,6 +41,34 @@ const noticesOf = (mac: Home, label: string): string => {
 };
 
 const hoursAgo = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+/** One assistant message asking for each tool call named, as pi writes it to a conversation file. */
+const callMessage = (ids: Array<string>): string =>
+	JSON.stringify({ type: "message", id: "asking", message: { role: "assistant", content: ids.map((id) => ({ type: "toolCall", id, name: "bash", arguments: { command: "sleep 600" } })) } }) + "\n";
+
+/** The result of one tool call, as pi writes it after the message that asked for it. */
+const resultMessage = (id: string): string =>
+	JSON.stringify({ type: "message", id: `result-${id}`, message: { role: "toolResult", toolCallId: id, toolName: "bash", content: [{ type: "text", text: "done" }] } }) + "\n";
+
+/** A message of the person, as pi writes it to a conversation file. */
+const personMessage = (): string => JSON.stringify({ type: "message", id: "person", message: { role: "user", content: "carry on" } }) + "\n";
+
+/** One line of faults.jsonl, as the watchdog writes it. */
+type FaultNote = { at: number; kind?: string; what?: string; said?: string; acted?: boolean; trouble?: string; left?: boolean };
+
+/** Makes every fault note look `minutes` older, so the next look stands more than ten minutes after the last. */
+const ageFaults = (mac: Home, minutes: number): void => {
+	const file = join(mac.factory, "watchdog", "faults.jsonl");
+
+	const entries = readFileSync(file, "utf8")
+		.trim()
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => promised<FaultNote>(line))
+		.map((entry) => ({ ...entry, at: entry.at - minutes * 60 }));
+
+	writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+};
 
 /** An Epic Manager whose Epic has a piece left, and the conversation it held. */
 const epicManager = (mac: Home, state: string, options: Parameters<Home["project"]>[1] = {}) => {
@@ -162,6 +190,123 @@ void test("a Manager that says it works while its conversation stands still for 
 	assert.deepEqual(await gone, [null, "SIGTERM"], "it is asked to end, and not killed");
 	assert.equal(typed(mac).length, 1, "and once only, though the ended one reads as died until the new one is recorded");
 	assert.match(typed(mac)[0] ?? "", /project-manager\/start --session/);
+});
+
+void test("a Manager that says it works and whose conversation ends in a tool call with no result yet keeps its process and gets no line, however long it has stood", async () => {
+	for (const [why, conversation] of [
+		["one call and no result", callMessage(["call-1"])],
+		["two calls in one message and a result for one only", callMessage(["call-1", "call-2"]) + resultMessage("call-1")],
+		["a conversation that cannot be read as JSON", "not a conversation\n"],
+	] as const) {
+		const mac = factoryHome();
+		const { session, stands } = epicManager(mac, "working");
+		writeFileSync(session, conversation);
+		utimesSync(session, new Date(), new Date(Date.now() - 90 * 60_000));
+		mac.stand("process-info.json", atAShellPrompt);
+
+		const answer = mac.run("watchdog");
+
+		assert.equal(answer.status, 0, `${why}: ${answer.stderr}`);
+		assert.deepEqual(typed(mac), [], why);
+		assert.equal(watchdogLog(mac), "", why);
+		assert.deepEqual(faultsOf(mac), [], why);
+		await new Promise((resolve) => {setTimeout(resolve, 100);});
+		assert.equal(stands.exitCode, null, `${why}: its process keeps running`);
+		assert.equal(stands.signalCode, null, why);
+	}
+});
+
+void test("a Manager still for 36 minutes whose conversation ends in a tool result or a message of the person is started again", async () => {
+	for (const [why, ending] of [
+		["ends in a tool result", resultMessage("call-1")],
+		["ends in a message of the person", resultMessage("call-1") + personMessage()],
+	] as const) {
+		const mac = factoryHome();
+		const { session, stands } = epicManager(mac, "working");
+		writeFileSync(session, callMessage(["call-1"]) + ending);
+		utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+		mac.stand("process-info.json", atAShellPrompt);
+
+		const gone = once(stands, "exit");
+		await lookWithoutBlocking(mac);
+
+		assert.deepEqual(await gone, [null, "SIGTERM"], why);
+		assert.equal(typed(mac).length, 1, why);
+	}
+});
+
+void test("on record, one hang is written once at looks more than ten minutes apart, and a hang after the conversation grew is written again", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { session } = epicManager(mac, "working");
+	writeFileSync(session, callMessage(["call-1"]) + resultMessage("call-1"));
+	const stoodStill = (): void => {utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));};
+
+	stoodStill();
+
+	const answer = mac.run("watchdog");
+	assert.equal(answer.status, 0, answer.stderr);
+	assert.match(watchdogLog(mac), /would have: started em-app-app-1 again, whose conversation stood still for 36 minutes/);
+	assert.deepEqual(faultsOf(mac).map((fault) => fault.kind), ["manager-hung"]);
+	assert.ok(existsSync(join(mac.factory, "watchdog", "seen.json")), "what this look saw is kept for the next");
+
+	ageFaults(mac, 11);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(faultsOf(mac).length, 1, "the same hang is not written again more than ten minutes later");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1);
+
+	ageFaults(mac, 11);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(faultsOf(mac).length, 1, "nor at a third look at the same silence");
+
+	appendFileSync(session, personMessage());
+	stoodStill();
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(faultsOf(mac).length, 2, "a hang after the conversation grew is a new hang");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 2);
+});
+
+void test("a hang written down on record is ended and started again once the watchdog is switched on", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { session, stands } = epicManager(mac, "working");
+	writeFileSync(session, callMessage(["call-1"]) + resultMessage("call-1"));
+	utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+	mac.stand("process-info.json", atAShellPrompt);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-hung", false]], "on record the hang is only written down");
+	assert.deepEqual(typed(mac), [], "and nothing is done");
+
+	ageFaults(mac, 11);
+	mac.profile("WATCHDOG=on\n");
+	const gone = once(stands, "exit");
+	await lookWithoutBlocking(mac);
+
+	assert.equal(typed(mac).length, 1, "switched on, the same hang is acted on, not taken as already repaired");
+	assert.deepEqual(await gone, [null, "SIGTERM"]);
+	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-hung", false], ["manager-hung", true]], "the acting try is a new line, marked acted");
+});
+
+void test("a look with a missing seen.json and one with a broken seen.json end without an error and write the hang down", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { session } = epicManager(mac, "working");
+	writeFileSync(session, callMessage(["call-1"]) + resultMessage("call-1"));
+	utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+	const seen = join(mac.factory, "watchdog", "seen.json");
+	assert.equal(existsSync(seen), false, "no look has kept what it saw yet");
+
+	const missing = mac.run("watchdog");
+	assert.equal(missing.status, 0, missing.stderr);
+	assert.equal(faultsOf(mac).length, 1, "a missing seen.json counts as nothing seen");
+
+	writeFileSync(seen, "not json\n");
+	ageFaults(mac, 11);
+	const broken = mac.run("watchdog");
+	assert.equal(broken.status, 0, broken.stderr);
+	assert.equal(faultsOf(mac).length, 2, "a broken seen.json counts as nothing seen, so the hang is written again");
+	assert.deepEqual(Object.keys(promised<{ hung: unknown }>(readFileSync(seen, "utf8"))), ["hung"], "the look leaves a seen.json that can be read again");
 });
 
 void test("a Manager stuck on a prompt nobody was shown is started again and told so, and one the person may know of is left", async () => {

@@ -12,7 +12,12 @@ Archon's Runs, never at a pane's screen, and it knows five faults:
   conversation, if that pane stands at a shell prompt; otherwise it is named in the log.
 - **A Manager that hangs.** It says it is working, and its conversation has not grown for 35
   minutes, which is longer than one command may run. Its process is ended, and it is brought back
-  the same way.
+  the same way. A Manager whose conversation ends in a tool call with no result yet is waiting
+  for its own command or sub-agent, however long that takes, and is left alone; so is one whose
+  conversation cannot be read. One hang is written down once while the same silence goes on
+  (kept in watchdog/seen.json between looks); a hang after the conversation grew is written
+  again; with the watchdog on, a hang only written down on record and a new try after a failed
+  one are acted on and written again.
 - **A Manager stuck on a prompt nobody was shown.** pi asks something in its pane and nothing goes on
   until somebody answers there, for ten minutes now. No question of its own is open for the person
   and he is not looking at that pane, so nobody will. It is ended and brought back the same way,
@@ -50,6 +55,7 @@ from factory_core.reads import bd_json
 
 FOLDER = os.path.join(FACTORY_ROOT, "watchdog")
 FAULTS = os.path.join(FOLDER, "faults.jsonl")
+SEEN = os.path.join(FOLDER, "seen.json")
 LOG = os.path.join(os.path.expanduser("~"), "Library", "Logs", "factory", "watchdog.log")
 HANGS_AFTER = 35 * 60
 UNSEEN_AFTER = 10 * 60
@@ -81,6 +87,43 @@ def past_faults():
     return found
 
 
+def seen_hung():
+    """The hung Managers the last look saw, by label, each with the conversation file, size and
+    last-change moment of the silence it saw, and whether it was acted on -- made, not merely
+    written down on record, and not a try that failed. A missing or
+    unreadable seen.json, or one holding anything else, counts as nothing seen."""
+    try:
+        with open(SEEN, encoding="utf8") as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    hung = held.get("hung") if isinstance(held, dict) else None
+    if not isinstance(hung, dict):
+        return {}
+    return {
+        label: entry
+        for label, entry in hung.items()
+        if isinstance(entry, dict)
+        and isinstance(entry.get("session_file"), str)
+        and isinstance(entry.get("mtime"), (int, float))
+        and not isinstance(entry.get("mtime"), bool)
+        and isinstance(entry.get("size"), int)
+        and not isinstance(entry.get("size"), bool)
+    }
+
+
+def same_silence(seen, stood):
+    """Whether what this look saw of a Manager's conversation -- its file, size and last-change
+    moment -- is the silence the last look saw, so it is the same hang and not a new one after
+    the conversation grew."""
+    return (
+        seen is not None
+        and seen.get("session_file") == stood["session_file"]
+        and seen.get("mtime") == stood["mtime"]
+        and seen.get("size") == stood["size"]
+    )
+
+
 def seconds_since(moment):
     """How long ago an ISO moment was, or None when it is no moment."""
     try:
@@ -104,6 +147,8 @@ class Look:
         # Where this look's fault notes begin in self.faults, so a report tried in this look
         # is found there however it ended.
         self.faults_at_look_start = len(self.faults)
+        self.seen_before = seen_hung()
+        self.seen_hung = {}
 
     def left_alone(self, project):
         """Why this project is not to be touched, or ""."""
@@ -161,8 +206,16 @@ class Look:
         with open(FAULTS, "a", encoding="utf8") as handle:
             handle.write(json.dumps(entry) + "\n")
 
+    def save_seen(self):
+        """Keeps what this look saw of hung Managers in watchdog/seen.json, for the next look."""
+        os.makedirs(FOLDER, exist_ok=True)
+        with open(SEEN, "w", encoding="utf8") as handle:
+            handle.write(json.dumps({"hung": self.seen_hung}) + "\n")
+
     def repair(self, kind, what, said, do):
-        """Does one repair, or in record mode only writes it down, and tells of a kind that keeps coming."""
+        """Does one repair, or in record mode only writes it down, tells of a kind that keeps
+        coming, and hands back what went wrong ('' in record mode and when the repair was made),
+        so a caller acting on a hang can tell a failed try from a made one."""
         if self.acting:
             trouble = do()
             log(f"{said}{f', but it failed: {trouble}' if trouble else ''}")
@@ -182,6 +235,7 @@ class Look:
             elif told.trouble:
                 log(f"reported {kind} to the factory Project Manager, left unread: {told.trouble}")
             self.note({"kind": "reported", "what": kind, "trouble": told.trouble, "left": told.left})
+        return trouble
 
 
 def bring_back(manager):
@@ -251,20 +305,36 @@ def close_the_prompt(manager):
 
 def look_at_managers(look):
     for manager in managers.running():
+        if manager.state == "working" and not look.left_alone(manager.project):
+            # A hang is seen and kept in seen.json before either gate below can set it aside,
+            # so a silence written down once is not written again at a later look however far
+            # past ten minutes that look stands: otherwise the looks in between, held back by
+            # the ten-minute gate, would leave seen.json without it and the next look would
+            # write it again.
+            try:
+                stood = os.stat(manager.session_file)
+            except OSError:
+                stood = None
+            if stood is not None:
+                still = time.time() - stood.st_mtime
+                if still > HANGS_AFTER and not managers.waits_for_a_tool_result(manager.session_file):
+                    silence = {"session_file": manager.session_file, "mtime": stood.st_mtime, "size": stood.st_size}
+                    before = look.seen_before.get(manager.label)
+                    seen = {**silence, "acted": bool(same_silence(before, silence) and before.get("acted"))}
+                    look.seen_hung[manager.label] = seen
+                    # The same silence as the last look is the same hang, already written down.
+                    # Written down on record is not acted on, and neither is a try that failed:
+                    # with the watchdog on, either is acted on now and written again.
+                    if not look.brought_back_lately(manager) and not (same_silence(before, silence) and (seen["acted"] or not look.acting)):
+                        trouble = look.repair("manager-hung", manager.label, f"started {manager.label} again, whose conversation stood still for {int(still / 60)} minutes while it said it was working", lambda one=manager: end_and_bring_back(one))
+                        seen["acted"] = bool(look.acting and not trouble)
+            continue
         if look.brought_back_lately(manager):
             continue
         if manager.state == "asking" and (seconds_since(manager.state_at) or 0) > UNSEEN_AFTER:
             if not (manager.role != "gm" and look.left_alone(manager.project)) and nobody_was_shown(manager):
                 look.repair("prompt-unseen", manager.label, f"started {manager.label} again, which had waited {int(seconds_since(manager.state_at) / 60)} minutes on a prompt nobody was shown", lambda one=manager: close_the_prompt(one))
             continue
-        if manager.state != "working" or look.left_alone(manager.project):
-            continue
-        try:
-            still = time.time() - os.path.getmtime(manager.session_file)
-        except OSError:
-            continue
-        if still > HANGS_AFTER:
-            look.repair("manager-hung", manager.label, f"started {manager.label} again, whose conversation stood still for {int(still / 60)} minutes while it said it was working", lambda one=manager: end_and_bring_back(one))
     for manager in managers.died():
         held = "" if manager.role == "gm" else look.left_alone(manager.project)
         # One ended a moment ago, above, counts as died until its new session is recorded.
@@ -326,6 +396,7 @@ def main():
         return
     look = Look(acting=mode != "record")
     look_at_managers(look)
+    look.save_seen()
     look_at_runs(look)
 
 
