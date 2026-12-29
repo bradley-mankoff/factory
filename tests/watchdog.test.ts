@@ -6,10 +6,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
 
@@ -245,7 +244,7 @@ void test("a tell-pm that never answers does not hold up the look, and the log a
 	mac.runs([
 		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.2", codebase_name: "p/app", completed_at: hoursAgo(1) },
 	]);
-	putProgram(join(dirname(mac.home), "bin", "herdr"), "#!/bin/sh\nsleep 30\n");
+	mac.stand("herdr-slow", "30");
 	await died(stands);
 
 	const at = Date.now();
@@ -423,7 +422,7 @@ void test("a repeated-fault report that report-pm never answers does not hold up
 	mac.run("watchdog");
 	assert.equal(noticesOf(mac, "pm-factory"), "");
 
-	putProgram(join(dirname(mac.home), "bin", "herdr"), "#!/bin/sh\nsleep 30\n");
+	mac.stand("herdr-slow", "30");
 	await died(stands);
 	mac.runs(unheard(1, 6));
 

@@ -231,7 +231,7 @@ def going_next(held, limit, limits):
 
 
 def send_to(repo, line):
-    """Leaves a line for a project's Project Manager, starting that Manager first when none runs.
+    """Leaves a line for a project's Project Manager, which bin/tell-pm opens after it when none runs.
 
     A line left unread is not told, though report-pm ends well with it safe in the Notice
     file: its sentence is the trouble, so the wake says the project was not set going and

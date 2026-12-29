@@ -12,9 +12,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, promised, stopManager } from "./fixtures/factory-home.ts";
 import type { Bead, Home } from "./fixtures/factory-home.ts";
 
@@ -547,7 +546,7 @@ void test("a clash whose Manager's herdr is slow to answer is told once over two
 	// no second line.
 	const mac = factoryHome();
 	const { notices, stands } = clashingProject(mac);
-	putProgram(join(dirname(mac.home), "bin", "herdr"), `#!/bin/sh\nsleep 1\necho "$*" >> "$STAND_INS/herdr.log"\ncase "$1 $2" in\n\t"pane list") echo '{"result":{"panes":[]}}' ;;\n\t"workspace create"|"tab create") echo '{"result":{"root_pane":{"pane_id":"new-pane"},"tab":{"tab_id":"new-tab"}}}' ;;\nesac\n`);
+	mac.stand("herdr-slow", "1");
 	await stopManager(stands);
 
 	const first = runDaily(mac, DAY_ONE, { FACTORY_TELL_TIMEOUT_SECONDS: "10" });
@@ -573,7 +572,7 @@ void test("a clash whose herdr outlasts the shared limit is not counted as told,
 	// the clash told and write no second line, failing every assertion here.
 	const mac = factoryHome();
 	const { notices, stands } = clashingProject(mac);
-	putProgram(join(dirname(mac.home), "bin", "herdr"), `#!/bin/sh\nsleep 2\necho "$*" >> "$STAND_INS/herdr.log"\ncase "$1 $2" in\n\t"pane list") echo '{"result":{"panes":[]}}' ;;\n\t"workspace create"|"tab create") echo '{"result":{"root_pane":{"pane_id":"new-pane"},"tab":{"tab_id":"new-tab"}}}' ;;\nesac\n`);
+	mac.stand("herdr-slow", "2");
 	await stopManager(stands);
 
 	const first = runDaily(mac, DAY_ONE, { FACTORY_TELL_TIMEOUT_SECONDS: "3" });

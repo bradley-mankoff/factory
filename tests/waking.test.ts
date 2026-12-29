@@ -6,10 +6,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, test } from "node:test";
-import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, promised, root } from './fixtures/factory-home.ts';
 import type { Bead, Home } from './fixtures/factory-home.ts';
 
@@ -223,7 +222,7 @@ void test("a wake whose report-pm never answers ends within the limit, says no a
 	// comes back. The shortened limit ends the wake within it rather than holding it.
 	const mac = factoryHome();
 	mac.project("one", { beads: ready });
-	putProgram(join(dirname(mac.home), "bin", "herdr"), "#!/bin/sh\nsleep 30\n");
+	mac.stand("herdr-slow", "30");
 
 	const at = Date.now();
 	const woken = mac.run("factory", ["wake", "one"], { env: { FACTORY_TELL_TIMEOUT_SECONDS: "2" } });

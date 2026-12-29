@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { putProgram } from "./fixtures/copy-template.ts";
-import { factoryHome, promised, recordManager, recordManagers } from "./fixtures/factory-home.ts";
+import { factoryHome, herdrStandIn, promised, recordManager, recordManagers } from "./fixtures/factory-home.ts";
 import type { Answer, Home } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -2612,8 +2612,9 @@ void test("factory answer whose tell-pm never answers ends within the limit and 
 
 	try {
 		const repo = askWithNoManager(mac);
-		putProgram(join(mac.dir, "bin", "herdr"), "#!/bin/sh\nsleep 30\n");
-		mac.setEnv({ FACTORY_TELL_TIMEOUT_SECONDS: "2" });
+		putProgram(join(mac.dir, "bin", "herdr"), herdrStandIn);
+		writeFileSync(join(mac.dir, "herdr-slow"), "30");
+		mac.setEnv({ FACTORY_TELL_TIMEOUT_SECONDS: "2", STAND_INS: mac.dir });
 
 		const at = Date.now();
 		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);

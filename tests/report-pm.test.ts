@@ -6,11 +6,10 @@
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { text } from "node:stream/consumers";
-import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, root, stopManager } from "./fixtures/factory-home.ts";
 import type { Answer, Home } from "./fixtures/factory-home.ts";
 
@@ -280,7 +279,7 @@ void test("with a bd that hangs and the time limit shortened, report-pm for a st
 	const mac = factoryHome();
 	const folder = mac.project("app");
 	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle" }));
-	putProgram(join(dirname(mac.home), "bin", "bd"), "#!/bin/sh\nsleep 30\n");
+	writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ list: 30 }));
 
 	const left = mac.run("report-pm", [folder, "hi"], { env: { FACTORY_TELL_TIMEOUT_SECONDS: "2" } });
 

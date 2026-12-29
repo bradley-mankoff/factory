@@ -419,13 +419,10 @@ def telling(answer):
 # How long a caller waits for bin/tell-pm or bin/report-pm to answer `leave_line` below. It
 # stands beyond the longest way home through tell-pm: SESSION_TIMEOUT, the wait it allows
 # itself for a Manager it opens as new (its FACTORY_TELL_PM_START_SECONDS default), plus the
-# three herdr calls of a first start (workspace create, tab rename, pane run) at their own
-# 20-second limit, and the pane list its failure path reads — 140 seconds of bounded calls.
-# That failure path also runs `herdr workspace close` through `run_command`, which has no
-# time limit at all, so that call stands outside the 140 seconds; it is older code this
-# change does not touch. A start that goes well never reaches the failure path, so it is
-# never cut off by its caller, even a slow one. The environment can shorten it for tests,
-# as the other deadlines allow, through FACTORY_TELL_TIMEOUT_SECONDS.
+# three herdr calls of a first start (workspace create, tab rename, pane run) and the two of
+# its failure path (pane list, workspace close), each at its own 20-second limit — 160 seconds
+# in all. The environment can shorten it for tests, as the other deadlines allow, through
+# FACTORY_TELL_TIMEOUT_SECONDS.
 TELL_TIMEOUT_SECONDS = 180
 
 
@@ -480,8 +477,11 @@ def _close_unstarted_space(label, pane):
     space = pane_place(pane)[0]
     if not space or (manager is not None and manager.pane == pane):
         return False
-    _closed, error = run_command([find_herdr() or "herdr", "workspace", "close", space], os.getcwd())
-    return error is None
+    try:
+        _run_herdr("workspace", "close", space)
+    except ManagerNotStarted:
+        return False
+    return True
 
 
 def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT, tab_label="", wait=True, allow_in_run=False):

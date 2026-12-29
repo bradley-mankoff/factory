@@ -157,9 +157,10 @@ export const stopManager = async (manager: ChildProcess): Promise<void> => {
 	await gone;
 };
 
-/** The stand-in herdr every pretend Mac uses: it logs each call, refuses while `herdr-broken` stands, and runs a pane's typed command where `panes-run` stands. */
+/** The stand-in herdr every pretend Mac uses: it logs each call, takes the seconds `herdr-slow` names over each, refuses while `herdr-broken` stands, and runs a pane's typed command where `panes-run` stands. */
 export const herdrStandIn = `#!/bin/sh
 echo "$*" >> "$STAND_INS/herdr.log"
+[ ! -e "$STAND_INS/herdr-slow" ] || sleep "$(cat "$STAND_INS/herdr-slow")"
 [ ! -e "$STAND_INS/herdr-broken" ] || { echo "no server is running" >&2; exit 1; }
 opened() {
 	pane=$1; shift

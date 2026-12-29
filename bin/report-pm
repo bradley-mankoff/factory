@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Leaves a line for another project's Project Manager, which tell-pm opens first when it has stopped.
+"""Leaves a line for another project's Project Manager, which tell-pm opens when it has stopped.
 
     report-pm [--now] <project folder> "<one line>"
 
