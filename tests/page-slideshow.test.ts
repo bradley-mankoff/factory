@@ -120,13 +120,24 @@ const turnSlide = async (frame: FrameLocator): Promise<void> => {
 	assert.notEqual(await counter(frame), before, "the slide turned");
 };
 
-/** A tap in the middle of the slideshow as it stands on the page, as a thumb lands. */
-const tapSlideshow = async (page: Page): Promise<void> => {
+/**
+ * Taps the middle of the slideshow as it stands on the page, as a thumb lands, until it shows
+ * `place`. Chrome drops a touch on a frame that appeared or moved within about the last half second,
+ * so a tap that turned nothing is made again.
+ */
+const tapSlideshowTo = async (page: Page, frame: FrameLocator, place: string): Promise<void> => {
 	const box = await page.locator("iframe").boundingBox();
 
 	assert.ok(box, "the slideshow frame has a box");
+	const before = await counter(frame);
 
-	await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+	for (let attempt = 0; attempt < 5 && (await counter(frame)) === before; attempt++) {
+		await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+
+		for (let waited = 0; waited < 15 && (await counter(frame)) === before; waited++) {await pause(0.2);}
+	}
+
+	assert.equal(await counter(frame), place, "the tap turned one slide");
 };
 
 void test("a waiting slideshow is turned with taps under its question at phone size, its link opens it alone at full size, and the answer controls stay in reach", async (t) => {
@@ -147,10 +158,8 @@ void test("a waiting slideshow is turned with taps under its question at phone s
 
 	assert.ok(questionBox && frameBox.y >= questionBox.y, "the slideshow stands under its question");
 	assert.equal(await counter(frame), "1 of 4");
-	await tapSlideshow(page);
-	await until("the second slide", async () => (await counter(frame)) === "2 of 4");
-	await tapSlideshow(page);
-	await until("the third slide", async () => (await counter(frame)) === "3 of 4");
+	await tapSlideshowTo(page, frame, "2 of 4");
+	await tapSlideshowTo(page, frame, "3 of 4");
 	assert.equal(page.url(), `http://127.0.0.1:${server.port}/`, "turning the slides does not leave the page");
 	const controls = await frame.locator(".controls").evaluate((element) => ({ scrollWidth: element.scrollWidth, clientWidth: element.clientWidth }));
 	assert.ok(controls.scrollWidth <= controls.clientWidth, `the slideshow's control row fits its frame in the page's column (${controls.scrollWidth} in ${controls.clientWidth}), Forward included`);
@@ -194,10 +203,8 @@ void test("the page's refresh does not send the slideshow back to its first slid
 	const { page } = opened;
 	const frame = await slideshowFrame(page);
 
-	await tapSlideshow(page);
-	await until("the second slide", async () => (await counter(frame)) === "2 of 4");
-	await tapSlideshow(page);
-	await until("the third slide", async () => (await counter(frame)) === "3 of 4");
+	await tapSlideshowTo(page, frame, "2 of 4");
+	await tapSlideshowTo(page, frame, "3 of 4");
 
 	// The page polls its facts every few seconds; the next poll is its refresh.
 	await page.waitForResponse((response) => response.url().includes("/data.json"), { timeout: 20_000 });
