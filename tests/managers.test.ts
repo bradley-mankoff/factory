@@ -802,6 +802,29 @@ void test("herdr brings a pane back as the Manager it held last, on its own conv
 	assert.match(unknown.stderr, /names no Manager for pane p9/);
 });
 
+void test("herdr brings a pane back on the older conversation its newest record does not name", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const session = join(mac.home, "held.jsonl");
+	writeFileSync(session, "{}\n");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle", session }));
+	// A later start in the same pane ends before pi opens a conversation, so its record names none.
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle" }));
+	// A pi that only records how it was started and exits at once, so the resume returns.
+	putProgram(join(dirname(mac.home), "bin", "pi"), `#!/usr/bin/env python3
+import json, os, sys
+label = os.environ["FACTORY_PM_AGENT"]
+with open(os.path.join(os.environ["STAND_INS"], f"pi-{label}.json"), "w") as handle:
+    json.dump({"args": sys.argv[1:], "env": dict(os.environ), "folder": os.getcwd()}, handle)
+`);
+
+	const back = mac.run("manager-resume", [], { env: { HERDR_PANE_ID: "p1" } });
+
+	assert.equal(back.status, 0, back.stderr);
+	const { args } = mac.started("pm-app");
+	assert.equal(args[args.indexOf("--session") + 1], session, "on the older conversation, the newest one that still exists");
+});
+
 void test("a space is closed only when nothing in it has work, and how to bring its Manager back is printed", () => {
 	const mac = factoryHome();
 	const app = mac.project("app");

@@ -3,10 +3,10 @@
 
 It starts the Epic's Owner in a new tab named for the Epic, in a worktree of its own on the Epic's
 branch. Run by that Owner in its own pane, it starts the Epic Manager in a pane below it instead. An
-Owner that already runs is jumped to, and one that stopped is brought back on its newest
-conversation, where factory_core.managers.bring_back puts it. An Owner that never ran, or whose
-conversation file is gone, starts on the first message instead. It prints the label of the Manager
-it started or found, and on stderr what became of an Owner's opening.
+Owner that already runs is jumped to. Every other opening is factory_core.managers.bring_back:
+on its newest conversation where one stands, and on the first message where none does — an
+Owner or Epic Manager that never ran, or whose conversation file is gone. It prints the label of
+the Manager it started or found, and on stderr what became of the opening.
 
 The worktree is ~/.local/share/factory/epics/<project>/<epic id>. One that stands is used as it
 stands. Otherwise the Epic's branch is taken: the one --branch names, else the one the Epic already
@@ -26,7 +26,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 FACTORY = os.path.dirname(HERE)
@@ -185,18 +184,6 @@ def worktree_for(repo, epic, bead, asked):
     return folder, branch
 
 
-def space_of(repo, own_pane):
-    """The herdr space an Epic's tab opens in: the caller's, else the Project Manager's, else the
-    one named for the project."""
-    space = os.environ.get("HERDR_WORKSPACE_ID", "") or (managers.pane_place(own_pane)[0] if own_pane else "")
-    leader = managers.find(managers.label_for(repo.main))
-    space = space or (managers.pane_place(leader.pane)[0] if leader else "")
-    for one in [] if space else managers.herdr_list("workspaces", "workspace", "list") or []:
-        if one.get("label") == repo.name:
-            space = str(one.get("workspace_id") or "")
-    return space or stop(f"cannot find the herdr space of {repo.name}, so no tab can open")
-
-
 def main(argv):
     epic, asked, rest = "", "", list(argv)
     while rest:
@@ -233,45 +220,22 @@ def main(argv):
         print(labels[role])
         return
     folder, branch = worktree_for(repo, epic, bead, asked)
-    if role == "eo":
-        stopped = managers.last_known(labels["eo"])
-        if stopped is not None and stopped.session_file:
-            try:
-                said = managers.bring_back(replace(stopped, folder=folder, branch=branch), asked_as="em", timeout=START_TIMEOUT)
-            except managers.ManagerStartedNotReady as failure:
-                stop(failure)
-            except managers.ManagerNotStarted as failure:
-                stop(f"{labels['eo']} could not be brought back: {failure}")
-            print(said, file=sys.stderr)
-            print(labels["eo"])
-            return
-    below = managers.find(labels["em"]) if role == "eo" else None
-    try:
-        if role == "em":
-            pane = managers.made_pane("split a pane below the Epic Owner", "pane", "split", own_pane, "--direction", "down", "--cwd", folder, "--no-focus")
-        elif below:
-            pane = managers.made_pane("split a pane beside the Epic Manager", "pane", "split", below.pane, "--direction", "down", "--cwd", folder, "--no-focus")
-        else:
-            pane = managers.made_pane("open a tab", "tab", "create", "--workspace", space_of(repo, own_pane), "--cwd", folder, "--label", short or epic, "--no-focus")
-    except managers.ManagerNotStarted as failure:
-        stop(failure)
     work = "build its Beads in this worktree" if role == "em" else "plan it in this worktree: grill, write the Spec and Beads, and start the Epic Manager when they are ready"
     message = f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then {work}."
-    variable = "FACTORY_EM_EPIC" if role == "em" else "FACTORY_EO_EPIC"
-    command = f"{variable}={epic} FACTORY_PM_BRANCH={branch} {managers.START} '{message}'"
-    typed, why = run("herdr", "pane", "run", pane, command)
-    if not typed:
-        stop(f"{labels[role]} could not be started in its pane: {why}")
-    deadline = time.monotonic() + START_TIMEOUT
-    while time.monotonic() < deadline:
-        up = managers.find(labels[role])
-        if up and up.state != "starting":
-            if below:
-                print(managers.put_above(labels[role], below, pane), file=sys.stderr)
-            print(labels[role])
-            return
-        time.sleep(0.5)
-    stop(f"{labels[role]} was started in pane {pane}, but did not open its conversation within {START_TIMEOUT:.0f} seconds; look at that pane")
+    known = managers.last_known(labels[role])
+    if known is not None and known.session_file:
+        manager, first_message = replace(known, folder=folder, branch=branch), ""
+    else:
+        base = known or managers.never_run(labels[role], role, folder, epic)
+        manager, first_message = replace(base, folder=folder, branch=branch, epic=epic), message
+    try:
+        said = managers.bring_back(manager, asked_as="em", timeout=START_TIMEOUT, first_message=first_message)
+    except managers.ManagerStartedNotReady as failure:
+        stop(failure)
+    except managers.ManagerNotStarted as failure:
+        stop(f"{labels[role]} could not be {'started' if first_message else 'brought back'}: {failure}")
+    print(said, file=sys.stderr)
+    print(labels[role])
 
 
 if __name__ == "__main__":

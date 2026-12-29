@@ -4,11 +4,12 @@
  * are stand-ins, and the launcher between them is the real project-manager/start.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised, stopManager } from './fixtures/factory-home.ts';
+import { putProgram } from "./fixtures/copy-template.ts";
+import { factoryHome, promised, root, stopManager } from './fixtures/factory-home.ts';
 import type { Bead, Home } from './fixtures/factory-home.ts';
 
 const epicBead = { id: "app-1", title: "Drafts save by themselves!", issue_type: "epic", metadata: { short_name: "quiet drafts" } };
@@ -67,11 +68,15 @@ const settings = (folder: string, lines: string): void => {
 
 void test("a new Epic gets a tab with its short name, a pushed branch cut from develop, and its Owner at work", () => {
 	const { mac, folder, origin, worktree, em } = epic();
+	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w1", tab_id: "t9" }] } }));
 	const opened = em();
 
 	assert.equal(opened.status, 0, opened.stderr);
 	assert.equal(opened.stdout, "eo-app-app-1\n");
 	assert.deepEqual(herdrMade(mac), [`tab create --workspace w1 --cwd ${worktree} --label quiet drafts --no-focus`]);
+	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length, 1, "one start command typed");
+	assert.doesNotMatch(mac.log("herdr"), /^(workspace|tab|pane) focus /m, "the focus is left alone");
 	assert.equal(mac.git(worktree, "branch", "--show-current"), "app-1-drafts-save-by-themselves");
 	assert.equal(mac.git(worktree, "rev-parse", "HEAD"), mac.git(folder, "rev-parse", "origin/develop"));
 	assert.equal(mac.git(origin, "rev-parse", "app-1-drafts-save-by-themselves"), mac.git(worktree, "rev-parse", "HEAD"));
@@ -86,7 +91,9 @@ void test("a new Epic gets a tab with its short name, a pushed branch cut from d
 });
 
 void test("an Epic with no short name shows its id, and em says how to give it one", () => {
-	const { mac, em } = epic(["main"], { metadata: {} });
+	const { mac, folder, em } = epic(["main"], { metadata: {} });
+	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w1", tab_id: "t9" }] } }));
 	assert.match(em().stderr, /app-1 has no short name.*--set-metadata short_name/);
 	assert.match(herdrMade(mac)[0] ?? "", /--label app-1 --no-focus$/);
 	assert.equal(mac.git(join(mac.factory, "epics", "app", "app-1"), "log", "-1", "--format=%s"), "work on main", "a project with no develop starts from main");
@@ -471,7 +478,8 @@ void test("a worktree that stands is used as it stands, even when origin cannot 
 	const again = em();
 	assert.equal(again.status, 0, again.stderr);
 	assert.equal(readFileSync(join(worktree, "unfinished.txt"), "utf8"), "mine\n");
-	assert.equal(herdrMade(mac).length, 1, "no second tab: no other Manager of its project runs");
+	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")).length, 2, "one new space for each start: no other Manager of its project runs");
+	assert.deepEqual(herdrMade(mac), [], "no tab or split was made");
 	assert.match(mac.log("herdr"), new RegExp(`^workspace create --cwd ${worktree} --label app-1 --no-focus$`, "m"), "its Owner is started again in a new space");
 	const { args } = mac.started("eo-app-app-1");
 	assert.equal(args.at(-1), join(mac.home, "..", "stand-ins", "eo-app-app-1.jsonl"), "on its conversation");
@@ -506,12 +514,55 @@ void test("a brought-back Owner that does not open its conversation is reported 
 	assert.doesNotMatch(failed.stderr, /could not be brought back/, "a Manager that was started is not said to have not been brought back");
 });
 
-void test("a Manager that never opens its conversation is reported with the pane to look at", () => {
+void test("a first start that runs but is not ready in time ends nonzero and names the pane, keeping its space", () => {
 	const { mac, em } = epic(["main"]);
+	// The launcher records its Manager as running in the new pane, then pi stands there without taking its Notices.
+	putProgram(join(dirname(mac.home), "bin", "pi"), "#!/bin/sh\nexec sleep 30\n");
+	const failed = em(["app-1"], { FACTORY_EM_START_SECONDS: "2" });
+	assert.equal(failed.status, 1);
+	assert.match(failed.stderr, /eo-app-app-1 was started in pane new-pane, but its session did not take its Notices within 2 seconds; look at that pane/);
+	assert.doesNotMatch(mac.log("herdr"), /workspace close/, "a Manager that runs keeps its space");
+});
+
+void test("a first start while no Manager of its project runs gets a new space, its tab named for the Epic", () => {
+	const { mac, worktree, em } = epic();
+	const opened = em();
+	assert.equal(opened.status, 0, opened.stderr);
+	assert.equal(opened.stdout, "eo-app-app-1\n");
+	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app-1 --no-focus`]);
+	assert.match(mac.log("herdr"), /^tab rename new-tab quiet drafts$/m, "its tab is named for the Epic");
+	assert.match(mac.started("eo-app-app-1").args.at(-1) ?? "", /^\*Epic app-1: get to work\..*plan it/);
+});
+
+void test("a first start whose Manager never runs ends nonzero saying the Manager could not be started, and its space is closed again", () => {
+	const { mac, em } = epic(["main"]);
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "new-pane", workspace_id: "w-new", tab_id: "new-tab" }] } }));
 	rmSync(join(mac.home, "..", "stand-ins", "panes-run"));
 	const failed = em(["app-1"], { FACTORY_EM_START_SECONDS: "1" });
 	assert.equal(failed.status, 1);
-	assert.match(failed.stderr, /eo-app-app-1 was started in pane new-pane, but did not open its conversation within 1 seconds/);
+	assert.match(failed.stderr, /em: eo-app-app-1 could not be started: its session did not take its Notices within 1 seconds, so the space made for it was closed again/);
+	assert.equal(failed.stdout, "");
+	assert.match(mac.log("herdr"), /^workspace close w-new$/m);
+});
+
+void test("tell-pm while em's first start of an Owner is typed and not yet recorded types no second start", async () => {
+	const { mac, folder } = epic();
+	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
+	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: join(mac.home, "gone.jsonl") }));
+	rmSync(join(mac.home, "..", "stand-ins", "panes-run"));
+	const child = spawn(join(root, "project-manager/em"), ["app-1"], { cwd: folder, env: { ...mac.env, HERDR_ENV: "1", HERDR_PANE_ID: "p0", HERDR_WORKSPACE_ID: "w1", FACTORY_EM_START_SECONDS: "3" } });
+	const exited = new Promise<number | null>((resolve) => {child.once("exit", (code) => resolve(code));});
+	const deadline = Date.now() + 15_000;
+
+	while (!mac.log("herdr").includes("pane run") && Date.now() < deadline) {await new Promise((resolve) => {setTimeout(resolve, 50);});}
+
+	assert.ok(mac.log("herdr").includes("pane run"), "em typed its first start");
+	const told = mac.run("tell-pm", ["app-1", "while it starts"], { cwd: folder });
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /eo-app-app-1 is being started/, "the line finds the first start under way");
+	assert.equal(await exited, 1, "em ends nonzero: its Manager never took its Notices");
+	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length, 1, "one start typed");
 });
 
 void test("inside a Run em opens nothing in the person's own herdr", () => {

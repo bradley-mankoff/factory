@@ -308,15 +308,22 @@ def at_a_shell_prompt(pane_id):
 # --- starting, bringing back, restarting ------------------------------------------------------
 
 
-def command_to_bring_back(manager):
-    """The command that starts this Manager again on its own conversation, Epic and branch."""
-    session = f" --session {shlex.quote(manager.session_file)}" if manager.session_file and os.path.exists(manager.session_file) else ""
+def command_to_bring_back(manager, first_message=""):
+    """The command that starts this Manager again on its own conversation, Epic and branch.
+
+    With `first_message` — a Manager that never ran, or whose conversation file is gone — the
+    command starts it on that message instead of a session, so no --session stands in it."""
+    opening = ""
+    if first_message:
+        opening = f" {shlex.quote(first_message)}"
+    elif manager.session_file and os.path.exists(manager.session_file):
+        opening = f" --session {shlex.quote(manager.session_file)}"
     if manager.role == "gm":
-        return f"{shlex.quote(START_GM)}{session}"
+        return f"{shlex.quote(START_GM)}{opening}"
     if manager.role == "pm":
-        return f"{shlex.quote(START)}{session}"
+        return f"{shlex.quote(START)}{opening}"
     variable = "FACTORY_EM_EPIC" if manager.role == "em" else "FACTORY_EO_EPIC"
-    return f"{variable}={shlex.quote(manager.epic)} FACTORY_PM_BRANCH={shlex.quote(manager.branch)} {shlex.quote(START)}{session}"
+    return f"{variable}={shlex.quote(manager.epic)} FACTORY_PM_BRANCH={shlex.quote(manager.branch)} {shlex.quote(START)}{opening}"
 
 
 def refusal_inside_a_run(name):
@@ -664,12 +671,16 @@ def _clear_start_note(label):
         pass
 
 
-def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT, wait=True, allow_in_run=False):
+def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT, wait=True, allow_in_run=False, first_message=""):
     """Opens a stopped Manager again on its last conversation, Epic and branch
     (`command_to_bring_back`), and returns words saying what became of the opening:
     `started <label>`, or `<label> already runs` when one is on record running, or
     `<label> is being started` when a fresh note says its start was typed moments ago and
     its record may not be written yet.
+
+    `first_message` opens a Manager that never ran, or whose conversation file is gone, by
+    starting it on that message in place of a session, under the same lock, note, place and
+    wait as any other opening.
     What stops it raises ManagerNotStarted with the reason in words -- the guard's one
     sentence where bin/herdr-default-guard refuses it inside a Run -- and ManagerStartedNotReady,
     naming the pane, when the Manager was started but is not ready within `timeout`.
@@ -699,7 +710,7 @@ def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT, wait=True, 
     focus.
     """
     with _locked_start(manager.label):
-        return _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run)
+        return _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run, first_message)
 
 
 @contextmanager
@@ -727,7 +738,7 @@ def restart_in_own_pane(manager):
         _start_in(manager.pane, manager.label, command, time.time(), SESSION_TIMEOUT, wait=False)
 
 
-def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run):
+def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run, first_message=""):
     if find(manager.label):
         _clear_start_note(manager.label)
         return f"{manager.label} already runs"
@@ -737,7 +748,7 @@ def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run):
         refusal = refusal_inside_a_run(asked_as)
         if refusal:
             raise ManagerNotStarted(refusal)
-    command = command_to_bring_back(manager)
+    command = command_to_bring_back(manager, first_message)
     running_now = running()
     other = {"eo": "em", "em": "eo"}.get(manager.role)
     counterpart = next(
