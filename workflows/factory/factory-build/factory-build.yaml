@@ -5,7 +5,7 @@ description: |
   next round of the same Run; when the review approves, the builder mends the small things it
   listed in one more pass, the project's Bead check runs, or its full check where it names none,
   and the work lands the way this Mac's Profile chooses. A Bead that carries the `demo` label also
-  records a video and waits for the Human's yes before it lands. A withheld review ends the Run
+  makes a demo and waits for the Human's yes before it lands. A withheld review ends the Run
   with its findings on the Bead. Start it with "<pane> · <bead id>". Needs FACTORY_CHECK in the
   project's .archon/.env.
 provider: pi
@@ -289,6 +289,20 @@ nodes:
     when: "$wants-demo.output == 'yes'"
     bash: 'FULL_CHECK_NODE=land-hold "$HOME/.local/share/factory/bin/land" --hold'
 
+  # What the Human is asked. The Notice and the gate's message both take it from here, so every
+  # screen carries the same sentences (fac-as77.170.1). A question that cannot be read opens
+  # no gate: this step leaves the note bin/finish reads and fails, and ask-human then takes
+  # nothing to the Human (fac-as77.170.2).
+  - id: gate-question
+    depends_on: [land-hold]
+    bash: |
+      if ! question=$("$HOME/.local/share/factory/bin/demo-lines" "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")"); then
+        printf '%s\n' "the gate's question could not be read" >"$ARTIFACTS_DIR/gate-question-failed"
+        exit 1
+      fi
+      rm -f "$ARTIFACTS_DIR/gate-question-failed"
+      printf '%s\n' "$question"
+
   - id: demo
     depends_on: [land-hold]
     context: fresh
@@ -296,11 +310,15 @@ nodes:
     idle_timeout: 300000
     allowed_tools: [read, bash, write]
     prompt: |
-      Record a demo video of this Bead's change working, for the Human's taste-and-fit
-      check. Read ~/.local/share/factory/skills/record-demo/SKILL.md and follow it. Save
-      the video as "$FACTORY_DEMOS/$WORKFLOW_ID.mp4" (FACTORY_DEMOS is in your
-      environment). Do not change, commit or push any file in this repo. Never run
-      `rm -rf` on a folder you did not create, including the folder
+      Make a demo of this Bead's change working, for the Human's taste-and-fit check: a
+      slideshow of screenshots, unless this Bead's demo section says Form: video, in which
+      case a video. Read ~/.local/share/factory/skills/record-demo/SKILL.md and follow it.
+      Save the slideshow as "$FACTORY_DEMOS/$WORKFLOW_ID.html" (FACTORY_DEMOS is in your
+      environment), or the video as "$FACTORY_DEMOS/$WORKFLOW_ID.mp4" where the Bead asks
+      for a video. This Run started from the base branch $BASE_BRANCH: the commit it
+      pointed at when the Run started is `git merge-base $BASE_BRANCH HEAD` in this
+      worktree, and "before" is the product at that commit. Do not change, commit or push
+      any file in this repo. Never run `rm -rf` on a folder you did not create, including the folder
       `$FACTORY_DEMOS` names: remove only the files you made, by exact path.
 
       Stop only a process you started, by the id you got when you started it. Never
@@ -310,24 +328,31 @@ nodes:
 
       $bead.output
 
-  # Tells the Manager the gate is open, or that the demo left no video, in which case no gate opens.
+  # Tells the Manager the gate is open, or that no demo was left, in which case no gate
+  # opens. Which demo the Run left and where it is reached are bin/demos-link's to answer,
+  # so this step looks for no file name of its own.
+  # A gate-question note left by a failed gate-question step takes nothing to the Human.
   - id: ask-human
-    depends_on: [land-hold, demo]
+    depends_on: [land-hold, demo, gate-question]
     trigger_rule: one_success
     bash: |
       held=$(cat "$ARTIFACTS_DIR/held" 2>/dev/null) || exit 1
-      demo="$FACTORY_DEMOS/$WORKFLOW_ID.mp4"
-      link=$("$HOME/.local/share/factory/bin/demos-link" "$WORKFLOW_ID" "$FACTORY_DEMOS")
-      if [ -n "$link" ]; then video="Watch the demo video at $link and do not open a link to the change."; elif [ -s "$demo" ]; then video="Open the demo video at $demo and judge from it, without opening a link to the change."; else
-        printf '%s\n' "the demo node failed to record a video" >"$ARTIFACTS_DIR/demo-failed"
+      if [ -e "$ARTIFACTS_DIR/gate-question-failed" ]; then
         exit 1
       fi
-      "$HOME/.local/share/factory/bin/tell-pm" --known "${ARGUMENTS%% · *}" "Run $WORKFLOW_ID (factory-build) for Bead $("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS") waits for the Human's taste-and-fit check of $held. $video Then answer with factory answer $WORKFLOW_ID approve, or factory answer $WORKFLOW_ID reject '<the Human's words>'."
+      question=$gate-question.output
+      demo=$("$HOME/.local/share/factory/bin/demos-link" "$WORKFLOW_ID" "$FACTORY_DEMOS")
+      if [ -z "$demo" ]; then
+        printf '%s\n' "the demo node failed to leave a demo" >"$ARTIFACTS_DIR/demo-failed"
+        exit 1
+      fi
+      "$HOME/.local/share/factory/bin/tell-pm" --known "${ARGUMENTS%% · *}" "Run $WORKFLOW_ID (factory-build) for Bead $("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS") waits for the Human's taste-and-fit check of $held. $question Open the demo at $demo and judge from it, without opening a link to the change. Then answer with factory answer $WORKFLOW_ID approve, or factory answer $WORKFLOW_ID reject '<the Human's words>'."
 
+  # The menu bar and the status page show this message as it stands, so it holds no branch or Run id.
   - id: taste
-    depends_on: [ask-human]
+    depends_on: [ask-human, gate-question]
     wait:
-      attention: "Taste and fit for this Run: does $land-hold.output look and feel right, and does it fit the Idea?"
+      attention: "$gate-question.output"
       form: approval
 
   - id: rejected

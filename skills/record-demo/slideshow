@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Builds a demo slideshow: one HTML file holding the three lines and every picture.
+
+    slideshow <spec.json> <output.html>
+    slideshow --extract <slideshow.html> <folder>
+
+The spec is one JSON object: `where`, `now` and `judge` (the three lines of a
+Bead's demo section, in the words bin/demo-lines prints) and `slides`, an ordered
+list. Each slide carries a `caption` and either an `image`, a
+picture to look at, or a `text`, words where no picture exists, such as nothing
+standing there before, and may carry `mark`: "before" or "after". Image paths are read
+from the folder holding the spec. The first slide is the three lines; a before
+and its after follow each other in the same framing, and one tap on the picture
+itself turns the slide, as the Human asked to flip through with a thumb.
+
+Every picture is held in the file as a data address, so the one HTML file loads
+nothing from outside itself and works with the network off, served and linked
+exactly as a demo video is. `--extract` writes the pictures of a finished
+slideshow back out as files (`slide-<slide number>.<ext>`, the first slide
+holding no picture), so an agent can look at each one. Installed beside
+trim-idle, the other tool the record-demo skill uses.
+"""
+import base64
+import html
+import json
+import mimetypes
+import os
+import re
+import sys
+
+MARKS = ("before", "after")
+PICTURES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
+DATA_PICTURE = re.compile(r'src="data:([^;]+);base64,([^"]+)"')
+
+
+def fail(message):
+    sys.stderr.write(f"slideshow: {message}\n")
+    raise SystemExit(1)
+
+
+def spec_lines(spec):
+    """The three lines, or the spec is refused before anything is written."""
+    lines = {}
+    for name in ("where", "now", "judge"):
+        value = spec.get(name)
+        if not isinstance(value, str) or not value.strip():
+            fail(f"the spec needs a non-empty {name!r} line")
+        lines[name] = value
+    return lines
+
+
+def slide_parts(slide, place, folder):
+    """One slide as (picture data address or None, words or None, caption, mark)."""
+    if not isinstance(slide, dict):
+        fail(f"{place} is not an object")
+    caption = slide.get("caption")
+    if not isinstance(caption, str) or not caption.strip():
+        fail(f"{place} needs a caption")
+    mark = slide.get("mark")
+    if mark is not None and mark not in MARKS:
+        fail(f"{place} has mark {mark!r}, not one of {', '.join(MARKS)}")
+    image, text = slide.get("image"), slide.get("text")
+    if bool(image) == bool(text):
+        fail(f"{place} needs exactly one of an image or text")
+    if text is not None:
+        if not isinstance(text, str) or not text.strip():
+            fail(f"{place} has text that is not words")
+        return None, text, caption, mark
+    if not isinstance(image, str):
+        fail(f"{place} has an image that is not a path")
+    path = image if os.path.isabs(image) else os.path.join(folder, image)
+    try:
+        with open(path, "rb") as picture:
+            data = picture.read()
+    except OSError as error:
+        fail(f"{place} cannot read {image}: {error.strerror or error}")
+    mime = mimetypes.guess_type(image)[0]
+    if mime not in PICTURES:
+        fail(f"{place} is not a picture this tool holds ({image})")
+    return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode("ascii")), None, caption, mark
+
+
+def caption_html(caption, mark):
+    """A caption in its strip below the picture, its before or after word ahead of it."""
+    word = f'<strong class="mark">{mark.capitalize()}</strong> ' if mark else ""
+    return f'<p class="caption {mark or ""}">{word}{html.escape(caption)}</p>'
+
+
+def slideshow_html(lines, slides):
+    """The whole file: the three lines first, then each slide, then the controls and the turning."""
+    sections = [
+        '<section class="slide current"><div class="lines">'
+        + "".join(
+            f'<p><strong>{name.capitalize()}</strong> {html.escape(lines[name])}</p>'
+            for name in ("where", "now", "judge")
+        )
+        + "</div></section>"
+    ]
+    for picture, text, caption, mark in slides:
+        if picture is not None:
+            body = f'<figure class="picture"><img src="{picture}" alt="{html.escape(caption, quote=True)}"></figure>'
+        else:
+            body = f'<div class="picture text-only"><p>{html.escape(text)}</p></div>'
+        sections.append(f'<section class="slide">{body}{caption_html(caption, mark)}</section>')
+    return TEMPLATE.replace("<!--slides-->", "\n".join(sections))
+
+
+def build(spec_path, output_path):
+    try:
+        with open(spec_path, encoding="utf-8") as spec_file:
+            spec = json.load(spec_file)
+    except OSError as error:
+        fail(f"cannot read {spec_path}: {error.strerror or error}")
+    except ValueError as error:
+        fail(f"{spec_path} is not JSON: {error}")
+    if not isinstance(spec, dict):
+        fail("the spec is not a JSON object")
+    lines = spec_lines(spec)
+    raw_slides = spec.get("slides")
+    if not isinstance(raw_slides, list) or not raw_slides:
+        fail("the spec needs a non-empty slides list")
+    folder = os.path.dirname(os.path.abspath(spec_path))
+    slides = [slide_parts(slide, f"slide {number}", folder) for number, slide in enumerate(raw_slides, 1)]
+    try:
+        with open(output_path, "w", encoding="utf-8") as output:
+            output.write(slideshow_html(lines, slides))
+    except OSError as error:
+        fail(f"cannot write {output_path}: {error.strerror or error}")
+
+
+def extract(slideshow_path, folder):
+    try:
+        with open(slideshow_path, encoding="utf-8") as slideshow_file:
+            text = slideshow_file.read()
+    except OSError as error:
+        fail(f"cannot read {slideshow_path}: {error.strerror or error}")
+    # Sections in show order: the first holds the three lines, a words-only slide
+    # holds no picture, and each picture keeps its slide's number.
+    sections = re.split(r'<section class="slide', text)[1:]
+    written = []
+    for number, section in enumerate(sections, 1):
+        match = DATA_PICTURE.search(section)
+        if match is None:
+            continue
+        mime, encoded = match.groups()
+        if mime not in PICTURES:
+            fail(f"slide {number} holds a picture of a kind this tool does not write out ({mime})")
+        name = f"slide-{number}.{PICTURES[mime]}"
+        try:
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, name), "wb") as picture:
+                picture.write(base64.b64decode(encoded))
+        except (OSError, ValueError) as error:
+            fail(f"cannot write {name} in {folder}: {error}")
+        written.append(name)
+    if not written:
+        fail(f"no pictures in {slideshow_path}")
+    print("\n".join(written))
+
+
+def main(argv):
+    if argv[:1] == ["--extract"]:
+        if len(argv) != 3:
+            fail("usage: slideshow --extract <slideshow.html> <folder>")
+        extract(argv[1], argv[2])
+    elif len(argv) == 2 and not argv[0].startswith("-"):
+        build(argv[0], argv[1])
+    else:
+        fail("usage: slideshow <spec.json> <output.html> | slideshow --extract <slideshow.html> <folder>")
+
+
+TEMPLATE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo slideshow</title>
+<style>
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; font: 16px/1.45 system-ui, -apple-system, sans-serif; background: #f4f4f2; color: #191919; }
+.slideshow { display: flex; flex-direction: column; height: 100dvh; max-width: 760px; margin: 0 auto; }
+.slide { display: none; flex: 1; min-height: 0; flex-direction: column; touch-action: pan-y; }
+.slide.current { display: flex; }
+.lines { margin: auto; padding: 24px; font-size: 1.25rem; }
+.lines strong { color: #2456c8; }
+/* The picture keeps the same share of every slide, so a before and its after flip in one framing whatever their captions say; the share is large enough that a phone picture is drawn near its real size at phone size, and a long caption scrolls in the strip left to it. */
+.picture { flex: 0 0 88%; min-height: 0; margin: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #fff; }
+.picture img { width: 100%; height: 100%; object-fit: contain; }
+.slide.enlarged .picture { overflow: auto; justify-content: flex-start; align-items: flex-start; }
+.slide.enlarged .picture img { width: auto; height: auto; max-width: none; flex: none; object-fit: none; }
+.text-only p { margin: 0; padding: 24px; font-size: 1.25rem; text-align: center; }
+.caption { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 10px 16px; background: #fff; border-top: 1px solid #ddd; }
+/* A colour for each side of the pair, so a flip shows at once which one is on screen. */
+.caption.before { background: #ffe2a8; }
+.caption.after { background: #c4ecd0; }
+.controls { display: flex; gap: 8px; align-items: center; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid #ddd; }
+/* Button padding stays small enough that Back, Enlarge, Forward and the counter fit the frame even in the status page's phone column. */
+.controls button { min-height: 44px; min-width: 0; padding: 10px 12px; font: inherit; font-weight: 600; background: #fff; color: #191919; border: 1px solid #8a8a8a; border-radius: 8px; box-shadow: 0 2px 4px rgba(0, 0, 0, .25); cursor: pointer; }
+.controls button:disabled { opacity: .45; box-shadow: none; }
+.controls button[hidden] { display: none; }
+.counter { margin: 0 auto; min-width: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main class="slideshow">
+<!--slides-->
+<nav class="controls" aria-label="Slideshow">
+<button type="button" class="back">Back</button>
+<span class="counter" role="status" aria-live="polite"></span>
+<button type="button" class="enlarge" hidden>Enlarge</button>
+<button type="button" class="forward">Forward</button>
+</nav>
+</main>
+<script>
+(function () {
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var counter = document.querySelector('.counter');
+  var back = document.querySelector('.back');
+  var forward = document.querySelector('.forward');
+  var enlarge = document.querySelector('.enlarge');
+  var index = 0;
+  var swipedAt = 0;
+  function show(next) {
+    index = Math.max(0, Math.min(slides.length - 1, next));
+    slides.forEach(function (slide, i) {
+      slide.classList.toggle('current', i === index);
+      if (i !== index) slide.classList.remove('enlarged');
+    });
+    counter.textContent = (index + 1) + ' of ' + slides.length;
+    back.disabled = index === 0;
+    forward.disabled = index === slides.length - 1;
+    enlarge.hidden = !slides[index].querySelector('img');
+    enlarge.textContent = slides[index].classList.contains('enlarged') ? 'Reduce' : 'Enlarge';
+  }
+  function turn(delta) { show(index + delta); }
+  slides.forEach(function (slide) {
+    var startX = null;
+    var startY = null;
+    slide.addEventListener('click', function () {
+      if (Date.now() - swipedAt < 400) return;
+      if (slide.classList.contains('enlarged')) return;
+      turn(1);
+    });
+    slide.addEventListener('pointerdown', function (event) {
+      startX = event.clientX;
+      startY = event.clientY;
+    });
+    slide.addEventListener('pointercancel', function () { startX = null; });
+    slide.addEventListener('pointerup', function (event) {
+      if (startX === null) return;
+      var dx = event.clientX - startX;
+      var dy = event.clientY - startY;
+      startX = null;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+        swipedAt = Date.now();
+        turn(dx < 0 ? 1 : -1);
+      }
+    });
+  });
+  back.addEventListener('click', function () { turn(-1); });
+  forward.addEventListener('click', function () { turn(1); });
+  enlarge.addEventListener('click', function () {
+    slides[index].classList.toggle('enlarged');
+    show(index);
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'ArrowRight') turn(1);
+    else if (event.key === 'ArrowLeft') turn(-1);
+  });
+  show(0);
+})();
+</script>
+</body>
+</html>
+"""
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

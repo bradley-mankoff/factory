@@ -14,7 +14,8 @@
 #   held                   bin/land: what a Human gate holds, while it is undecided.
 #   rejected               the Human's reason, or empty when he gave none. It wins over both above,
 #                          which were written before the gate.
-#   demo-failed            the demo left no video, so the gate never opened.
+#   demo-failed            the demo left neither slideshow nor video, so the gate never opened.
+#   gate-question-failed   the gate's question could not be read, so no gate opened.
 #   withheld               the review that withheld approval, written once its findings are on the Bead.
 #                          A build Run's withheld Notice also says which attempt on the Bead it was,
 #                          counted from the refusal comments the Bead holds (fac-as77.45.2); the final
@@ -178,6 +179,8 @@ withheld=$(note withheld)
 review_only=$(note review-only)
 resolver_ending=$(note resolver-ending)
 demo_failed=$(note demo-failed)
+gate_question_failed=$(note gate-question-failed)
+no_gate=${gate_question_failed:-$demo_failed}
 bead_state=$(note bead-state)
 # The spec review's notes describe the Run, not this pass's ending, so they read
 # without the resume cutoff, as the epic-target identifiers do below (fac-as77.47.2).
@@ -271,15 +274,16 @@ else
 		elif [ -n "$spec_notes" ]; then
 			how="$how; the spec review left $spec_notes notes on Bead $bead"
 		fi
-	elif [ -n "$demo_failed" ]; then
-		# A demo with no video ends the Run before the gate, so `landing` and `held` are the
-		# notes bin/land wrote before it and would report a landing no gate decided. The
-		# Human gate's only question is taste and fit of a video, so there was nothing to ask
-		# (fac-fse).
+	elif [ -n "$no_gate" ]; then
+		# The Run ended before its gate, so `landing` and `held` are the notes bin/land wrote
+		# ahead of it and would report a landing no gate decided (fac-fse, fac-as77.170.2).
+		how="ended because $no_gate, so the Human gate did not open; "
 		if [ -n "$resumed_pass" ]; then
-			how="ended because $demo_failed, so the Human gate did not open; $failed_node_sentence"
+			how=$how$failed_node_sentence
+		elif [ -n "$gate_question_failed" ]; then
+			how="${how}archon workflow get $run names the gate-question node's failure"
 		else
-			how="ended because $demo_failed, so the Human gate did not open; archon workflow get $run names the demo's failure"
+			how="${how}archon workflow get $run names the demo's failure"
 		fi
 	elif [ "$workflow" = factory-resolver ] && [ -n "$resolver_ending" ]; then
 		# A resolver ending that landed nothing leaves its own sentence, written by the

@@ -797,6 +797,54 @@ void test("a demo video plays from the demos folder, with the part a player asks
 	for (const path of ["/demos/../secret.mp4", "/demos/%2e%2e/secret.mp4", "/demos/", "/demos/none.mp4"]) {assert.equal((await page.ask(path)).status, 404, path);}
 });
 
+void test("a demo slideshow is addressed from the demos folder beside the video, and a missing demo is gone", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2"), epic("alpha-3"), epic("alpha-4")] });
+	const demos = join(mac.factory, "demos");
+	mkdirSync(join(demos, "sub"), { recursive: true });
+	writeFileSync(join(demos, "gate-1.html"), "<html>slides</html>");
+	writeFileSync(join(demos, "sub", "show.html"), "<html>shown</html>");
+	mac.runs(["1", "2"].map((n) => run(`gate-${n}`, "alpha", { status: "paused", user_message: `pm-alpha · alpha-${n}`, working_path: folder, question: "Right?" })));
+	ask(mac, folder, "alpha-3", "landing", `Land it? See ${join(demos, "sub", "show.html")}`);
+	ask(mac, folder, "alpha-4", "landing", `Land it? See ${join(demos, "never-made.html")}`);
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.deepEqual(["alpha-1", "alpha-2", "alpha-3", "alpha-4"].map((id) => [askOn(data, "alpha", id)?.slideshow, askOn(data, "alpha", id)?.slideshow_gone, askOn(data, "alpha", id)?.video, askOn(data, "alpha", id)?.video_gone]), [
+		["demos/gate-1.html", false, null, false], [null, true, null, true], ["demos/sub/show.html", false, null, false], [null, true, null, false],
+	]);
+	const shown = await page.ask("/demos/gate-1.html");
+	assert.deepEqual([shown.status, shown.body], [200, "<html>slides</html>"], "the slideshow file is served whole");
+	assert.match(shown.headers["content-type"] ?? "", /^text\/html/);
+	assert.equal(shown.headers["content-security-policy"], "sandbox allow-scripts", "a slideshow is held apart even opened alone, on this server's own origin");
+});
+
+void test("a demo that could not be read is said to be unread, never gone", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+	// The Profile ends the shell of bin/demos-link that reads it, so the real helper dies without an answer.
+	mac.profile("case $0 in */demos-link) kill -9 $$ ;; esac\n");
+	mac.runs([run("gate-1", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Right?" })]);
+	const page = await servePage(mac);
+	const shown = askOn(await page.data(), "alpha", "alpha-1");
+	assert.deepEqual([shown?.demo_unread, shown?.slideshow_gone, shown?.video_gone], [true, false, false]);
+});
+
+void test("a slideshow named by its published link is gone when its file is gone, and an unrelated address is no slideshow", async () => {
+	const mac = factoryHome();
+	mac.profile("DEMOS_URL=https://mac.example-tailnet.ts.net/demos\n");
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2"), epic("alpha-3")] });
+	mkdirSync(join(mac.factory, "demos"), { recursive: true });
+	writeFileSync(join(mac.factory, "demos", "present.html"), "<html>slides</html>");
+	ask(mac, folder, "alpha-1", "landing", "Land it? See https://mac.example-tailnet.ts.net/demos/present.html");
+	ask(mac, folder, "alpha-2", "landing", "Land it? See https://mac.example-tailnet.ts.net/demos/deleted.html");
+	ask(mac, folder, "alpha-3", "landing", "Land it? The report is at https://example.com/docs/index.html");
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.deepEqual(["alpha-1", "alpha-2", "alpha-3"].map((id) => [askOn(data, "alpha", id)?.slideshow, askOn(data, "alpha", id)?.slideshow_gone]), [
+		["https://mac.example-tailnet.ts.net/demos/present.html", false], [null, true], [null, false],
+	], "a published link stands only while its file stands, and a web page named in passing is no demo");
+});
+
 void test("a server whose files an install has changed starts again on them, once they stand still", async () => {
 	const place = scratchDir("factory-page-files-");
 	const folder = join(place, "in-use");
