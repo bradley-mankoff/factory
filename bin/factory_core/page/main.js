@@ -462,6 +462,24 @@ function picturesTooLarge(groups) {
   return false;
 }
 
+// The one step before every send: `send` runs once the chosen pictures are read
+// and fit the limit, and the reason is said beside the question where they do
+// not. With nothing to wait for it runs within the tap itself, so the buttons
+// are off before a second tap can come.
+function sendWithPictures(entry, pickers, send) {
+  const unlessTooLarge = () => {
+    if (!picturesTooLarge(pickers.map((picker) => picker.pictures))) {return send();}
+
+    sayMessage(entry.message, 'The pictures are more than 20 MB together, so nothing was sent.', 'error');
+
+    return null;
+  };
+
+  const settling = awaitPicturesReading(entry, pickers);
+
+  return settling ? settling.then((ready) => (ready ? unlessTooLarge() : null)) : unlessTooLarge();
+}
+
 // The one line at the top of the page. Two answers can be under way at once, so
 // words join what stands there; only sending the next answer clears it. The
 // line is marked by the words joining it, except that a refusal already
@@ -777,8 +795,8 @@ const PICTURE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/gi
 // small with a way to take it out again before anything is sent. The pictures
 // themselves stay in the one list this picker holds, so the answer that sends
 // them and a refresh that rebuilds the box read the same chosen pictures.
-function picturePicker(kept, onRejected) {
-  const pictures = Array.from(kept || []);
+function picturePicker(onRejected) {
+  const pictures = [];
   let failures = 0;
   let reportedFailures = 0;
   let failureWords = '';
@@ -836,12 +854,14 @@ function picturePicker(kept, onRejected) {
   let pendingReads = 0;
 
   const add = (files) => {
+    // Copied now: the browser empties its own list once the input is cleared for the next choice.
+    const chosen = Array.from(files || []);
     pendingReads++;
 
     const task = chain.then(async () => {
       let refusedWords = '';
 
-      for (const file of Array.from(files || [])) {
+      for (const file of chosen) {
         if (file.type && !PICTURE_TYPES.has(String(file.type).toLowerCase())) {
           failures++;
           refusedWords = 'Only JPEG, PNG, GIF or WebP pictures can be added.';
@@ -992,12 +1012,11 @@ function grillingRoundView(entry, round, sameAsk) {
     if (kept) { typed.value = kept.typed.value; }
 
     card.typed = typed;
-    // The card's pictures kept from the card this one replaces, by number,
-    // like its typed words, so a refresh never takes a chosen picture away.
-    // A card kept from the box this one replaces keeps its picker itself —
-    // its list and its reads still under way — so a redraw in the moment of
-    // a read cannot strand the picture being read in the old box.
-    const picker = kept && kept.picker ? kept.picker : picturePicker(kept ? kept.pictures : [], (words) => { sayMessage(entry.message, words, 'error'); });
+    // While the same round stands, a card keeps its picker itself, its list and
+    // its reads still under way, so a refresh never takes a chosen picture away.
+    // Another round starts without: unlike typed words a picture goes with a
+    // yes, so an old one would ride on the yes to a question it was not for.
+    const picker = kept && sameAsk ? kept.picker : picturePicker((words) => { sayMessage(entry.message, words, 'error'); });
     card.pictures = picker.pictures;
     card.picker = picker;
     takePastedPictures(typed, picker);
@@ -1013,17 +1032,7 @@ function grillingRoundView(entry, round, sameAsk) {
   const roundControls = document.createElement('div');
   const yesToAll = document.createElement('button');
   yesToAll.textContent = 'Yes to all';
-  yesToAll.onclick = async () => {
-    const settling = awaitPicturesReading(entry, cards.map((card) => card.picker));
-
-    if (settling && !(await settling)) {return;}
-
-    if (picturesTooLarge(cards.map((card) => card.pictures))) {
-      sayMessage(entry.message, 'The pictures are more than 20 MB together, so nothing was sent.', 'error');
-
-      return;
-    }
-
+  yesToAll.onclick = () => sendWithPictures(entry, cards.map((card) => card.picker), async () => {
     // Pictures chosen on cards ride on their own yes at their numbers, every
     // card yes either way, rather than being thrown away by the round's yes.
     if (cards.some((card) => card.pictures && card.pictures.length)) {
@@ -1033,21 +1042,11 @@ function grillingRoundView(entry, round, sameAsk) {
     }
 
     await sendAnswer(entry, { answer: 'yes', decision: 'yes' });
-  };
+  });
 
   const submit = document.createElement('button');
   submit.textContent = 'Submit answers';
-  submit.onclick = async () => {
-    const settling = awaitPicturesReading(entry, cards.map((card) => card.picker));
-
-    if (settling && !(await settling)) {return;}
-
-    if (picturesTooLarge(cards.map((card) => card.pictures))) {
-      sayMessage(entry.message, 'The pictures are more than 20 MB together, so nothing was sent.', 'error');
-
-      return;
-    }
-
+  submit.onclick = () => sendWithPictures(entry, cards.map((card) => card.picker), async () => {
     const answers = roundAnswers(cards);
 
     if (!answers.length) {
@@ -1057,7 +1056,7 @@ function grillingRoundView(entry, round, sameAsk) {
     }
 
     await sendAnswer(entry, { answers });
-  };
+  });
 
   roundControls.append(yesToAll);
   roundControls.append(submit);
@@ -1244,7 +1243,6 @@ function askBodySignature(ask) {
 
 function showAskBody(entry, ask) {
   const keptTyped = entry.typed ? entry.typed.value : '';
-  const keptPictures = entry.pictures ? Array.from(entry.pictures) : [];
 
   for (const shown of [entry.question, entry.controls, entry.context, entry.grilling ? entry.grilling.container : null]) {
     if (shown) { shown.remove(); }
@@ -1261,9 +1259,8 @@ function showAskBody(entry, ask) {
     entry.buttons = view.buttons;
     // The plain box is gone with the plain body, so no stale typed words of
     // an earlier plain Ask survive into a later one through entry.typed,
-    // and no stale chosen pictures through entry.pictures either.
+    // and no stale chosen pictures through entry.picker either.
     entry.typed = null;
-    entry.pictures = null;
     entry.picker = null;
     entry.block.insertBefore(view.container, entry.demoBox || entry.message);
   } else {
@@ -1275,22 +1272,15 @@ function showAskBody(entry, ask) {
     const isGate = ask.kind === 'gate';
     const typed = typedAnswerBox(isGate ? 'What should change?' : 'Type an answer');
     typed.value = keptTyped;
-    // The pictures kept from the box this one replaces, like its typed words,
-    // so a refresh rebuilding the body never takes a chosen picture away.
-    // Kept across a redraw as the typed words are, picker and all: its list
-    // and its reads still under way, so a picture being read when the box is
-    // redrawn stands in the new box once read, not the old one.
-    const picker = entry.picker || picturePicker(keptPictures, (words) => { sayMessage(entry.message, words, 'error'); });
-    entry.pictures = picker.pictures;
+    // While the same question stands, its picker is kept across a redraw, its
+    // list and its reads still under way. Another question starts without, as
+    // a round's card does (grillingRoundView).
+    const picker = entry.picker && entry.shownId === ask.id ? entry.picker : picturePicker((words) => { sayMessage(entry.message, words, 'error'); });
     entry.picker = picker;
     takePastedPictures(typed, picker);
     const yes = document.createElement('button');
     yes.textContent = 'Yes';
-    yes.onclick = async () => {
-      const settling = awaitPicturesReading(entry, [picker]);
-
-      if (settling && !(await settling)) {return;}
-
+    yes.onclick = () => sendWithPictures(entry, [picker], async () => {
       // A demo's approval carries no words, so a picture cannot ride on its
       // Yes: nothing is sent, and he is told to send the picture back instead.
       if (isGate && picker.pictures.length) {
@@ -1299,32 +1289,16 @@ function showAskBody(entry, ask) {
         return;
       }
 
-      if (picturesTooLarge([picker.pictures])) {
-        sayMessage(entry.message, 'The pictures are more than 20 MB together, so nothing was sent.', 'error');
-
-        return;
-      }
-
       await sendAnswer(entry, withPictures({ answer: 'yes', decision: 'yes' }, picker.pictures));
-    };
+    });
 
     const send = document.createElement('button');
     send.textContent = isGate ? 'Send back' : 'Answer';
-    send.onclick = async () => {
-      const settling = awaitPicturesReading(entry, [picker]);
-
-      if (settling && !(await settling)) {return;}
-
-      if (picturesTooLarge([picker.pictures])) {
-        sayMessage(entry.message, 'The pictures are more than 20 MB together, so nothing was sent.', 'error');
-
-        return;
-      }
-
+    send.onclick = () => sendWithPictures(entry, [picker], async () => {
       const words = typed.value.trim();
 
       if (words || picker.pictures.length) { await sendAnswer(entry, withPictures({ answer: words, decision: isGate ? 'no' : '' }, picker.pictures)); }
-    };
+    });
 
     controls.append(yes);
     controls.append(typed);
@@ -1455,7 +1429,7 @@ function askBlock(projectName, ask, parent, position) {
     const message = document.createElement('p');
     message.className = 'ask-message small-message';
     block.append(message);
-    entry = { block, question: null, controls: null, context: null, grilling: null, demoBox: null, demoFrame: null, demoVideo: null, demoAddress: null, demoLink: null, demoNote: null, typed: null, pictures: null, picker: null, message, project: projectName, ask, buttons: [], sending: false, said: '', saidKind: null, shownId: null, shownSignature: null };
+    entry = { block, question: null, controls: null, context: null, grilling: null, demoBox: null, demoFrame: null, demoVideo: null, demoAddress: null, demoLink: null, demoNote: null, typed: null, picker: null, message, project: projectName, ask, buttons: [], sending: false, said: '', saidKind: null, shownId: null, shownSignature: null };
     askEntries.set(key, entry);
   }
 

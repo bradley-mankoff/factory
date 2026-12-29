@@ -297,6 +297,21 @@ void test("a send tapped while its picture is still being read sends nothing whe
 	assert.match(words(askOn(screen, "Land it on main?")), /question changed just before your tap, so nothing was sent/);
 });
 
+void test("a picture chosen for one question does not ride on the answer to another that takes its place, and the typed words stay", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask({ question: "Which one?" })] })]));
+	const before = askOn(screen, "Which one?");
+	box(before).value = "This one.";
+	await choose(pictureInput(before), [pictureFile("old.jpg", "image/jpeg", "old-bytes")]);
+	await screen.show(facts([project("alpha", { asks: [ask({ id: "q-2", question: "Land it on main?" })] })]));
+	const plain = askOn(screen, "Land it on main?");
+	assert.deepEqual([previews(plain).length, box(plain).value], [0, "This one."]);
+
+	const { screen: rounds, block, cards } = await grilling();
+	await choose(pictureInput(cards[0]), [pictureFile("old.jpg", "image/jpeg", "old-bytes")]);
+	await rounds.show(facts([project("alpha", { asks: [ask({ id: "q-2", kind: "grilling", question: "Round 2 again", round: roundParts })] })]));
+	assert.deepEqual(withClass(block, "grilling-question").map((card) => previews(card).length), [0, 0, 0], "nor on a round's card that keeps its number");
+});
+
 void test("a picture still being read when the box is redrawn under the same question stands in the new box once read", async () => {
 	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
 	const before = askOn(screen, "Which one?");
