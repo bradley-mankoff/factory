@@ -63,10 +63,48 @@ export type Project = {
 	epic_managers: Array<EpicManager>;
 };
 
+/** A mistyped setting the main page warns about at its top, linking to that setting on the Settings page. */
+export type SettingWarning = { name: string; key: string; href: string; warning: string };
+
+/** One setting as the Settings page's facts give it: the settings list's entry with the value in use and its warnings. */
+export type SettingFacts = {
+	key: string;
+	name: string;
+	description: string;
+	kind: string;
+	value: string;
+	warning: string | null;
+	allowed: string;
+	choices: Array<string> | null;
+	options?: Array<[string, string]> | null;
+	minimum: number | null;
+	maximum: number | null;
+	allows_none: boolean;
+	none_means: string | null;
+	default: string;
+	group: string;
+	effect: string;
+	confirmation: string | null;
+	project_key: string | null;
+	projects: Array<{ project: string; value: string }>;
+	project_warnings: Array<{ project: string; warning: string }>;
+	addons?: Array<{ name: string; source: string; shipped: boolean; managers: boolean; runs: boolean; person: boolean }>;
+	differences?: Array<{ kind: string; name: string; source: string }>;
+	person_settings_unreadable?: boolean;
+};
+
+/** The Settings page's facts. */
+export type SettingsData = {
+	pages: Array<{ title: string; href: string; current: boolean }>;
+	settings: Array<SettingFacts>;
+};
+
 export type PageData = {
 	counts: { projects: number; ems: number; runs: number };
 	pages?: Array<{ title: string; href: string; current: boolean }>;
 	priority_floor?: number | null;
+	/** Mistyped settings, this Mac's and each project's, to warn about at the top of the main page. */
+	setting_warnings?: Array<SettingWarning>;
 	/** The Run limit and the project limit (null for none), each with how many go now, null while Archon cannot be read. */
 	run_limit?: number;
 	runs_building?: number | null;

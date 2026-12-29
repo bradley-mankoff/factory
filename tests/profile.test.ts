@@ -82,7 +82,7 @@ void test("install copies the one example Profile when none exists", () => {
 		// Profile and records CLAUDE=yes in it, changing no other line (fac-as77.19.1).
 		assert.equal(
 			readFileSync(mac.profile, "utf8"),
-			shippedProfile().replace(/^CLAUDE=$/m, "CLAUDE=yes"),
+			shippedProfile().replace(/^CLAUDE=no$/m, "CLAUDE=yes"),
 			"install ships the example Profile, recording the Claude choice this Mac already held",
 		);
 	} finally {

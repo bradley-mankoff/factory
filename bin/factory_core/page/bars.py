@@ -83,11 +83,12 @@ def sidebar_pages(prefix, current):
     the same root, so the links work on the Mac and through the Tailscale
     /hub/ mount alike. `current` names the page open ("main", or a bar
     page's path segment), and a bar page that is switched off, or has neither
-    file nor program on this Mac, is left out. The Runs are the Factory's own,
-    so every Mac has their page and nothing switches it off.
+    file nor program on this Mac, is left out. The Runs and the Settings are
+    the Factory's own, so every Mac has their pages and nothing switches
+    them off.
     """
     pages = [{"title": "Main", "href": prefix or "./", "current": current == "main"}]
-    for page in [*filter(bar_page_available, pages_on()), {"path": "runs", "title": "Runs"}]:
+    for page in [*filter(bar_page_available, pages_on()), {"path": "runs", "title": "Runs"}, {"path": "settings", "title": "Settings"}]:
         pages.append({"title": page["title"], "href": f"{prefix}{page['path']}/", "current": current == page["path"]})
     return pages
 

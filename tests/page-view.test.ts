@@ -880,6 +880,35 @@ void test("the page opened at a gate's own address goes to that question once it
 	assert.equal(all(screen.body).filter((each) => each.attributes.get("id") === "ask-run-1").length, 1);
 });
 
+void test("a mistyped setting warns at the top of the main page under its plain name linking to it, its sentence opening with no colon and offering a break after each slash, and goes once right", async () => {
+	const warnings = [
+		{ name: "Runs building at once", key: "MAX_RUNS", href: "settings/#MAX_RUNS", warning: "the Profile at ~/.config/factory/profile names 'lots', which is not allowed (it takes a whole number of at least 0); no good value was ever noted, so the default '4' is in use meanwhile" },
+		{ name: "Whether a Spec waits for review", key: "SPEC_REVIEW", href: "settings/#SPEC_REVIEW", warning: "housekeeping (~/Developer/projects/housekeeping/.archon/.env) names 'slf', which is not allowed (it takes ask, self); no good value was ever noted, so the default 'ask' is in use meanwhile" },
+	];
+
+	const screen = await open(facts([project("alpha")], { setting_warnings: warnings }), undefined, "http://mac.test/hub/");
+	const top = screen.document.getElementById("setting-warnings");
+	assert.ok(top);
+	const lines = withClass(top, "setting-warning");
+	assert.deepEqual(lines.map((each) => each.textContent), [
+		"Runs building at once" + warnings[0].warning,
+		"Whether a Spec waits for review" + warnings[1].warning,
+	], "the sentence stands with no colon after the button's name");
+	assert.deepEqual(lines.map((each) => each.kids[1]?.textContent), [warnings[0].warning, warnings[1].warning], "the sentence after the button is the warning as written, opening with no colon");
+
+	for (const [place, line] of lines.entries()) {
+		const sentence = line.kids[1];
+		const chunks = sentence.kids.filter((kid) => kid.tagName === "SPAN").map((kid) => kid.textContent);
+		const breaks = sentence.kids.filter((kid) => kid.tagName === "WBR");
+		assert.deepEqual([chunks.join(""), breaks.length, chunks.slice(0, -1).every((chunk) => chunk.endsWith("/"))], [warnings[place].warning, (warnings[place].warning.match(/\//g) ?? []).length, true], "a break stands after each slash, so a long path can go to the next line there instead of splitting a word");
+	}
+
+	assert.deepEqual(lines.map((each) => the(each, "its link to the setting", (kid) => kid.tagName === "A").href), ["http://mac.test/hub/settings/#MAX_RUNS", "http://mac.test/hub/settings/#SPEC_REVIEW"], "each warning opens the Settings page at that setting");
+	assert.ok(!words(top).includes("MAX_RUNS") && !words(top).includes("SPEC_REVIEW"), "no warning on the main page names a key");
+	await screen.show(facts([project("alpha")], { setting_warnings: [] }));
+	assert.deepEqual([withClass(top, "setting-warning").length, top.textContent], [0, ""], "and goes away by itself once the value is right");
+});
+
 void test("facts that cannot be loaded are said to be missing, and what was shown stays", async () => {
 	const answers = [facts([project("alpha")])];
 	const screen = await openScreen("main", { "data.json": () => answers.shift() ?? Promise.reject(new Error("the server is down")) });

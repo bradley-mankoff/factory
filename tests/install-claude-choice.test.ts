@@ -123,7 +123,7 @@ void test("a plain install on a blank Mac leaves no Claude bridge in either Fact
 			!modelsOf(chainsFile(mac)).some((model) => model.startsWith("claude-bridge/")),
 			"the model lists a plain install writes name no claude-bridge model",
 		);
-		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "", "a plain install records no Claude choice in the Profile");
+		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "no", "a plain install records CLAUDE=no in the Profile, Claude not used");
 	} finally {
 		removeMac(mac);
 	}
@@ -151,7 +151,7 @@ void test("a plain install then --claude adds the bridge without claiming a blan
 
 	try {
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "a plain install writes a blank Chains file");
-		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "", "a plain install records no Claude choice");
+		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "no", "a plain install records CLAUDE=no, Claude not used");
 
 		const result = installOk(mac, ["--claude"]);
 		const out = `${result.stdout}\n${result.stderr}`;

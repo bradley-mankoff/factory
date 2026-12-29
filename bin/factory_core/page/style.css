@@ -185,8 +185,8 @@ details details details { margin-left: var(--size-4); }
 .spec-review details { margin: var(--size-1) 0; }
 .closed-beads { margin: var(--size-1) 0; }
 .change-address { overflow-wrap: anywhere; margin: var(--size-1) 0; }
-/* Every small message on the main page (a refusal, a failure, a saved change, help and Sending… alike, at the floor, the limits, a project's priority, the go buttons and an answer): smaller than the text around it, and coloured by its kind — red for a refusal or failure, green for saved, and the page's muted colour for help. The colours are the page's own tokens, which the dark block redefines, so each kind reads in light and in dark; the two-class selectors stand over a placing rule's own colour. The words still say whether it worked: colour only marks them. */
-.small-message { font-size: .85em; }
+/* Every small message on the main page and on the Settings page (a refusal, a failure, a saved change, help and Sending… alike, at the floor, the limits, a project's priority, the go buttons and an answer on the main page, and beside each setting and in its help lines on the Settings page): smaller than the text around it, and coloured by its kind — red for a refusal or failure, green for saved, and the page's muted colour for help. The colours are the page's own tokens, which the dark block redefines, so each kind reads in light and in dark; the two-class selectors stand over a placing rule's own colour. The words still say whether it worked: colour only marks them. */
+.small-message { font-size: .85em; overflow-wrap: anywhere; }
 .small-message.small-message-error { color: var(--failed); }
 .small-message.small-message-saved { color: var(--ok); }
 .small-message.small-message-help { color: var(--muted); }
@@ -283,6 +283,39 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .settings-help, .settings-message { color: var(--muted); }
 .settings-message:empty { display: none; }
 .settings-entry { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; }
+/* A mistyped setting's warning, at the top of the main page and beside its setting on the Settings
+   page alike: the caution colour at the size of the text around it, never the small messages'
+   red, which means something waits or was just refused. The page offers a break after each
+   slash in a path (appendWithSlashBreaks in shared.js), so a long path goes to the next line
+   there; a single word longer than the line may still break, so the page never grows wider
+   than the phone. */
+#setting-warnings:empty { display: none; }
+.setting-warning { color: var(--caution); margin: var(--size-1) 0; overflow-wrap: break-word; }
+/* The warning's link is worth opening, so it looks like a button as every tappable thing here does,
+   on a line of its own above the warning's sentence on the main page. */
+.setting-warning a { display: flex; align-items: center; width: fit-content; max-width: 100%; box-sizing: border-box; min-height: 2.5rem; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); padding: 0 var(--size-2); text-decoration: none; }
+/* The Settings page: one column for a thumb, each group's heading staying at the top while its
+   settings scroll under it, each setting's control full width and its buttons bordered and
+   shadowed as every tappable thing here is. */
+#settings-load-message:empty { display: none; }
+#settings-load-message { color: var(--caution); }
+.setting-group { border-top: var(--border-size-1) solid var(--line); padding: 0 0 var(--size-2); }
+.setting-group-name { position: sticky; top: 0; background: var(--bg); font-size: var(--font-size-3); margin: 0; padding: var(--size-2) 0; }
+.setting { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0 var(--size-2); scroll-margin-top: 3rem; }
+.setting-name { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-1); }
+.setting-description, .setting-note, .setting-help { overflow-wrap: anywhere; }
+.setting-description { margin: var(--size-1) 0; }
+.setting .setting-input { font-size: var(--font-size-1); width: 100%; box-sizing: border-box; padding: var(--size-2); margin: var(--size-1) 0; box-shadow: var(--shadow-2); }
+.setting-addons { font-family: var(--font-mono); font-size: var(--font-size-fluid-0); }
+.setting-choices { display: flex; flex-wrap: wrap; gap: var(--size-2) var(--size-3); margin: var(--size-1) 0; }
+.setting-choice { display: inline-flex; align-items: center; gap: var(--size-1); min-height: 2.5rem; }
+.setting-choice input { width: 1.25rem; height: 1.25rem; flex: none; }
+.setting-help-lines, .setting-notes { margin: var(--size-1) 0; }
+.setting-note { margin: var(--size-1) 0; }
+.setting button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-shadow: var(--shadow-2); }
+.setting-message:empty { display: none; }
+.setting-confirmation { border: var(--border-size-1) solid var(--caution); border-radius: var(--radius-2); background: var(--surface); padding: var(--size-2) var(--size-3); margin: var(--size-2) 0; }
+.setting-confirmation-words { margin: var(--size-1) 0; overflow-wrap: anywhere; }
 .settings-window input, .settings-window select, .settings-window button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-sizing: border-box; }
 @media (max-width: 720px) {
 #sidebar { display: none; }

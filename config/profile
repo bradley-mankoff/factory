@@ -50,8 +50,8 @@ CHAINS=$HOME/.config/factory/chains.json
 
 # Whether Claude is used. Whether Claude is used on this Mac, through the Claude bridge. While a
 # Factory pi folder still holds the bridge, install returns CLAUDE to yes at its next run, so
-# hand-removing yes here undoes nothing by itself. It takes yes or no or none.
-CLAUDE=
+# hand-removing yes here undoes nothing by itself. It takes yes or no.
+CLAUDE=no
 
 # --- Folders ---
 

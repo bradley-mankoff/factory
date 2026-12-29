@@ -389,7 +389,39 @@ void test("factory settings refuses a priority that is not P0 to P4 or none", ()
 void test("factory settings refuses a yes-or-no setting value that is neither", () => {
 	onMac((harness) => {
 		harness.setProfile("CLAUDE=\n");
+		const shown = harness.run(["settings", "CLAUDE"]);
+		assert.equal(shown.status, 0, shown.stderr || shown.stdout);
+		assert.match(shown.stdout, /Value: no/, "an empty Claude choice reads as no");
+		assert.match(shown.stdout, /Allowed: yes or no\n/, "yes and no are the only allowed words");
+		assert.match(shown.stdout, /Default: no/, "no is the default Claude shows");
+		harness.setProfile("CLAUDE=none\n");
+		assert.match(harness.run(["settings", "CLAUDE"]).stdout, /Value: no/, "a hand-typed none reads as no in the terminal too");
 		refused(harness, ["settings", "CLAUDE", "maybe"], /yes or no/, "maybe is neither yes nor no");
+	});
+});
+
+void test("a warning names a tilde word that is no path and a folder link as they stand in the file, from a folder under home", () => {
+	onMac((harness) => {
+		const work = join(harness.home, "work");
+		mkdirSync(work, { recursive: true });
+		mkdirSync(join(harness.home, "flows"), { recursive: true });
+		const link = join(harness.dir, "flows-link");
+		symlinkSync(join(harness.home, "flows"), link);
+
+		harness.setProfile("MAX_RUNS=~4\n");
+		const tilde = harness.run(["settings", "MAX_RUNS"], work);
+		assert.equal(tilde.status, 0, tilde.stderr || tilde.stdout);
+		assert.match(tilde.stdout, /names MAX_RUNS='~4'/, "a tilde word that is no path stands as the file holds it, not joined to the folder the command runs in");
+		assert.ok(!tilde.stdout.includes(join(work, "~4")), "no working-folder path stands in the warning");
+
+		harness.setProfile(`LIBRARY=${link}\n`);
+		assert.equal(harness.run(["settings", "LIBRARY"], work).status, 0);
+		harness.setProfile(`LIBRARY=${link}\nGIT_NAME="Ann\n`);
+		const broken = harness.run(["settings", "LIBRARY"], work);
+		assert.equal(broken.status, 0, broken.stderr || broken.stdout);
+		const warningLine = broken.stdout.split("\n").find((line) => line.includes("Warning:")) ?? "";
+		assert.ok(warningLine.includes(`'${link}' is in use meanwhile`), "a link outside home pointing in stands as the file holds it, not as its target");
+		assert.ok(!warningLine.includes("~/flows"), "the link's target under home does not stand in for the link");
 	});
 });
 
@@ -990,7 +1022,7 @@ void test("a Profile with a missing closing quote lists its defaults with a warn
 
 			assert.equal(result.status, 0, `${args.join(" ")}: a reading still lists, got ${result.stderr || result.stdout}`);
 			assert.match(result.stdout, /warning/i, `${args.join(" ")}: the listing warns`);
-			assert.ok(result.stdout.includes(harness.profile), `${args.join(" ")}: names the Profile file`);
+			assert.ok(result.stdout.includes("~/.config/factory/profile"), `${args.join(" ")}: names the Profile file under ~`);
 			assert.match(result.stdout, /unexpected EOF/, `${args.join(" ")}: names the shell's own error`);
 			assert.doesNotMatch(result.stdout + result.stderr, /Traceback/, `${args.join(" ")}: no traceback`);
 			assert.equal(harness.readProfile(), broken, `${args.join(" ")}: the Profile is unchanged`);
@@ -1002,7 +1034,7 @@ void test("a Profile with a missing closing quote lists its defaults with a warn
 
 			assert.notEqual(result.status, 0, `${args.join(" ")}: refused, got ${shown}`);
 			assert.equal(shown.trim().split("\n").length, 1, `${args.join(" ")}: one plain sentence, got ${shown}`);
-			assert.ok(shown.includes(harness.profile), `${args.join(" ")}: names the Profile file`);
+			assert.ok(shown.includes("~/.config/factory/profile"), `${args.join(" ")}: names the Profile file under ~`);
 			assert.match(shown, /unexpected EOF/, `${args.join(" ")}: names the shell's own error`);
 			assert.doesNotMatch(shown, /Traceback/, `${args.join(" ")}: no traceback`);
 			assert.equal(harness.readProfile(), broken, `${args.join(" ")}: the Profile is unchanged`);
@@ -1028,7 +1060,7 @@ void test("a Profile with an unfinished if lists its defaults with a warning, re
 
 		assert.notEqual(result.status, 0, `refused, got ${shown}`);
 		assert.equal(shown.trim().split("\n").length, 1, `one plain sentence, got ${shown}`);
-		assert.ok(shown.includes(harness.profile), "names the Profile file");
+		assert.ok(shown.includes("~/.config/factory/profile"), "names the Profile file under ~");
 		assert.match(shown, /unexpected end of file/, "names the shell's own error");
 		assert.doesNotMatch(shown, /Traceback/, "no traceback");
 		assert.equal(harness.readProfile(), broken, "the Profile is unchanged");

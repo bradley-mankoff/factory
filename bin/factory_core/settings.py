@@ -168,9 +168,8 @@ SETTINGS = [
     _entry(
         "CLAUDE", "Whether Claude is used",
         "Whether Claude is used on this Mac, through the Claude bridge. While a Factory pi folder still holds the bridge, install returns CLAUDE to yes at its next run, so hand-removing yes here undoes nothing by itself.",
-        "yes or no", "", "Models", "after Apply",
+        "yes or no", "no", "Models", "after Apply",
         allows_none=True,
-        none_means="Claude is not used on this Mac",
     ),
     _entry(
         "PROJECTS_DIR", "Folder new projects go in",
@@ -333,9 +332,40 @@ def profile_path():
     return os.path.join(os.path.expanduser("~"), ".config", "factory", "profile")
 
 
+def _home_folders():
+    """The home folder as written and with its own links resolved, each once."""
+    homes = []
+    for home in (os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~"))):
+        home = home.rstrip("/")
+        if home and home != "/" and home not in homes:
+            homes.append(home)
+    return homes
+
+
+def _shown_path(path):
+    """A path as a sentence names it: the home folder written as ~, and any other path as it stands.
+
+    The home folder and the path are each tried as written and with links resolved, so a
+    home reached through a link (/tmp standing for /private/tmp) writes as ~ either way,
+    and the terminal says the same short path the page shows."""
+    homes = _home_folders()
+    for candidate in (path, os.path.expanduser(path), os.path.realpath(os.path.expanduser(path))):
+        for home in homes:
+            if candidate == home:
+                return "~"
+            if candidate.startswith(home + "/"):
+                return "~" + candidate[len(home) :]
+    return path
+
+
 def _default(entry):
     """An entry's default as a value in use, with a leading `~` read as the home folder."""
     return os.path.expanduser(entry["default"])
+
+
+def _none_means_no(setting):
+    """Whether a setting's none is its no: a yes-or-no setting may hold none or nothing in the file for no, without none standing as a choice beside no."""
+    return setting["kind"] == "yes or no" and setting["allows_none"]
 
 
 def allowed_words(entry):
@@ -347,7 +377,7 @@ def allowed_words(entry):
             words += " or none"
         return words
     if kind == "yes or no":
-        return "yes or no" + (" or none" if entry["allows_none"] else "")
+        return "yes or no"
     if kind == "priority":
         return "P0 to P4" + (" or none" if entry["allows_none"] else "")
     if kind == "whole number":
@@ -431,9 +461,10 @@ def _canonical(entry, value):
         _refuse_value(entry, "a value with a line break")
     # Where an entry allows none, the word none stands for no value in every kind,
     # so a name, address, folder or list is never saved holding the literal word. A setting with
-    # a default keeps the word, because an empty line there reads as the default.
+    # a default keeps the word, because an empty line there reads as the default; where none
+    # means no, it saves as no instead.
     if entry["allows_none"] and value.lower() == "none":
-        return "none" if entry["default"] else ""
+        return "no" if _none_means_no(entry) else ("none" if entry["default"] else "")
     kind = entry["kind"]
     if kind == "priority":
         match = re.fullmatch(r"[Pp]([0-4])", value)
@@ -461,7 +492,7 @@ def _canonical(entry, value):
         if lowered == "yes":
             return "yes"
         if lowered == "no" or (entry["allows_none"] and lowered == ""):
-            return "" if entry["allows_none"] else "no"
+            return "no"
         _refuse_value(entry, value)
     if kind == "list of words":
         # A leading ~ on a word names the home folder, as it does for a folder or
@@ -483,6 +514,27 @@ def _canonical(entry, value):
     return value
 
 
+def value_in_saved_form(key, value):
+    """A value allowed on read, in the one form a saved value is kept in, by key in any case.
+
+    A hand-written allowed value may stand in another case, with a leading `+`, or over several
+    lines — forms a one-line control cannot hold and an untouched save must not destroy. A list's
+    words stand space-separated however the file spans them, and a line break in any other kind
+    stands as a space, as a warning names it; the add-ons keep their lines as written. An empty
+    value stands for the word none where none is allowed, as a save sends it. A value this form
+    refuses stands as it was read."""
+    setting = entry(key)
+    if setting["kind"] == "add-ons":
+        # One add-on on each line however the file's lines end: a Windows editor's carriage
+        # returns are not part of any line, and a browser's text box reads lines back without them.
+        return value.replace("\r\n", "\n").replace("\r", "\n")
+    shown = " ".join(value.split()) if setting["kind"] == "list of words" else value.replace("\r", " ").replace("\n", " ")
+    try:
+        return _canonical(setting, shown if shown else "none")
+    except Refused:
+        return value
+
+
 def _shell_parse_error(path):
     """The shell's own error for a file it cannot parse, as one line, or None."""
     try:
@@ -501,7 +553,7 @@ def _require_parses(path, shown_as=None):
     `shown_as` names a scratch file by the real Profile it stands for, so a check
     of rewritten text never shows a person a temporary file's name.
     """
-    shown = shown_as or path
+    shown = _shown_path(shown_as or path)
     error = _shell_parse_error(path)
     if error is not None:
         raise Refused(f"the Profile at {shown} is not a shell file the shell can read ({error.replace(path, shown)})")
@@ -562,7 +614,7 @@ def _source(profile, shown_as, keys=None):
         try:
             output = sourced.stdout.decode("utf-8")
         except UnicodeDecodeError:
-            raise Refused(f"the Profile at {shown_as or profile} is not UTF-8 text")
+            raise Refused(f"the Profile at {_shown_path(shown_as or profile)} is not UTF-8 text")
         # Split on the newline the prints add only: a value holding a Unicode line
         # separator or a form feed is that character, never a line break.
         if output.endswith("\n"):
@@ -577,7 +629,7 @@ def _source(profile, shown_as, keys=None):
                 values[current] += "\n" + line
         if len(values) == len(keys):
             return values
-    raise Refused(f"the Profile at {shown_as or profile} could not be read as a shell file")
+    raise Refused(f"the Profile at {_shown_path(shown_as or profile)} could not be read as a shell file")
 
 
 def _in_use_value(entry, values):
@@ -746,11 +798,40 @@ def _allowed_on_read(setting, value):
     return True
 
 
-def _shown_value(setting, value):
-    """A value as a warning names it: its words, or none where none is allowed."""
+def _shorten_home(text):
+    """Text with each word naming the home folder or a path under it written under ~.
+
+    A word is shortened only where it is the home folder or starts with it and a slash, as
+    written or with the home folder's own links resolved; the word itself is never resolved,
+    so a word beginning ~ that is no path stands as it is, and a link outside home pointing
+    in stands as the link, never as its target under home."""
+    homes = _home_folders()
+
+    def shortened(word):
+        for home in homes:
+            if word == home:
+                return "~"
+            if word.startswith(home + "/"):
+                return "~" + word[len(home) :]
+        return word
+
+    return "".join(shortened(word) for word in re.split(r"(\s+)", text))
+
+
+def shown_value(setting, value):
+    """A value as a warning names it: its words, with the home folder written
+    as ~; no for an empty yes-or-no setting whose none means no, none where
+    none is allowed, and (empty) otherwise."""
     if value:
-        return value.replace("\r", " ").replace("\n", " ")
+        return _shorten_home(value.replace("\r", " ").replace("\n", " "))
+    if _none_means_no(setting):
+        return "no"
     return "none" if setting["allows_none"] else "(empty)"
+
+
+def _with_none_as_no(setting, value):
+    """A value in use with none read as no, where a setting's none means no: an empty or hand-typed none is no, and no other value moves."""
+    return "no" if _none_means_no(setting) and value.lower() in ("", "none") else value
 
 
 def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
@@ -763,25 +844,27 @@ def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
     file's name, and counts as wrong for this setting as for every other.
     """
     default = _default(setting)
+    shown_profile = _shown_path(profile)
     if unreadable is not None:
         if setting["key"] in recorded:
-            value = recorded[setting["key"]]
-            warning = f"the Profile at {profile} {unreadable}, so the last good value '{_shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
+            value = _with_none_as_no(setting, recorded[setting["key"]])
+            warning = f"the Profile at {shown_profile} {unreadable}, so the last good value '{shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
         else:
             value = default
-            warning = f"the Profile at {profile} {unreadable}, so no good value was ever noted and the default '{_shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
+            warning = f"the Profile at {shown_profile} {unreadable}, so no good value was ever noted and the default '{shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
         return value, warning, None
     value = raw[:-1] if raw.endswith("\r") else raw
     if value == "":
         return default, None, default
     if _allowed_on_read(setting, value):
-        return value, None, value
-    held = _shown_value(setting, value)
+        shown = _with_none_as_no(setting, value)
+        return shown, None, shown
+    held = shown_value(setting, value)
     if setting["key"] in recorded:
-        fallback = recorded[setting["key"]]
-        warning = f"the Profile at {profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); the last good value '{_shown_value(setting, fallback)}' is in use meanwhile"
+        fallback = _with_none_as_no(setting, recorded[setting["key"]])
+        warning = f"the Profile at {shown_profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); the last good value '{shown_value(setting, fallback)}' is in use meanwhile"
         return fallback, warning, None
-    warning = f"the Profile at {profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); no good value was ever noted, so the default '{_shown_value(setting, default)}' is in use meanwhile"
+    warning = f"the Profile at {shown_profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); no good value was ever noted, so the default '{shown_value(setting, default)}' is in use meanwhile"
     return default, warning, None
 
 
@@ -798,7 +881,7 @@ def _resolved_settings():
     except Refused as error:
         sourced = {}
         text = str(error)
-        prefix = f"the Profile at {profile} "
+        prefix = f"the Profile at {_shown_path(profile)} "
         unreadable = text[len(prefix) :] if text.startswith(prefix) else text
     resolved = []
     notes = {}
@@ -815,6 +898,24 @@ def _read_settings():
     """Every setting resolved against the file and the record, as `_resolved_settings`
     resolves them."""
     return _resolved_settings()[0]
+
+
+def _options_for(setting):
+    """The choices a drop-down offers for a setting, as [value, words] pairs, or None where
+    its kind takes no choice. None stands among them where none is allowed and is not already
+    a choice, as the empty value it saves as, except where none means no: a yes-or-no setting
+    offers yes and no only there."""
+    kind = setting["kind"]
+    if kind == "choice":
+        options = [[choice, choice] for choice in setting["choices"]]
+        if setting["allows_none"] and "none" not in setting["choices"]:
+            options.insert(0, ["", "none"])
+        return options
+    if kind == "yes or no":
+        return [["yes", "yes"], ["no", "no"]]
+    if kind == "priority":
+        return ([["", "none"]] if setting["allows_none"] else []) + [[f"P{number}", f"P{number}"] for number in range(5)]
+    return None
 
 
 def list_settings():
@@ -838,6 +939,7 @@ def list_settings():
             "warning": warning,
             "allowed": allowed_words(setting),
             "choices": setting["choices"],
+            "options": _options_for(setting),
             "minimum": setting["minimum"],
             "maximum": setting["maximum"],
             "allows_none": setting["allows_none"],
@@ -905,7 +1007,7 @@ def _project_main_checkout(folder):
     # Beads alone make no project here: bd keeps a `.beads` folder of its own in the home
     # folder, and a value written there would land in Archon's own ~/.archon.
     if not (os.path.exists(os.path.join(main, ".git")) and projects.has_beads_project(main)):
-        raise Refused(f"{folder} is not in a project, so --here names no project's own value")
+        raise Refused(f"{_shown_path(folder)} is not in a project, so --here names no project's own value")
     return main
 
 
@@ -938,14 +1040,14 @@ def _resolve_project(setting, main, mac_value):
     def in_use():
         effective = kept()[0]
         if noted is _NEVER_NOTED:
-            return f"no good value was ever noted, so the default '{_shown_value(setting, effective)}' is in use meanwhile"
+            return f"no good value was ever noted, so the default '{shown_value(setting, effective)}' is in use meanwhile"
         if noted is None:
-            return f"this Mac's value '{_shown_value(setting, effective)}' is in use meanwhile"
-        return f"the last good value '{_shown_value(setting, effective)}' is in use meanwhile"
+            return f"this Mac's value '{shown_value(setting, effective)}' is in use meanwhile"
+        return f"the last good value '{shown_value(setting, effective)}' is in use meanwhile"
 
     if unreadable is not None:
         effective, own = kept()
-        warning = f"{projects.project_name(main)} ({path}) could not be read ({unreadable}); {in_use()}; it takes {allowed_words(setting)}"
+        warning = f"{projects.project_name(main)} ({_shown_path(path)}) could not be read ({unreadable}); {in_use()}; it takes {allowed_words(setting)}"
         return effective, own, warning
     if not raw:
         _note_last_good({}, {record_key: {target: None}})
@@ -955,7 +1057,7 @@ def _resolve_project(setting, main, mac_value):
         return raw, raw, None
     effective, own = kept()
     warning = (
-        f"{projects.project_name(main)} ({path}) names {target}='{_shown_value(setting, raw)}', "
+        f"{projects.project_name(main)} ({_shown_path(path)}) names {target}='{shown_value(setting, raw)}', "
         f"which is not allowed (it takes {allowed_words(setting)}); {in_use()}"
     )
     return effective, own, warning
@@ -1091,7 +1193,7 @@ def shell_values(keys, here_keys=(), folder=None):
     # that trouble repeats the file and its trouble, differing only in the value that
     # stands in for that key, so after the first the rest are dropped here, where the
     # settings list shows each beside its setting.
-    profile_prefix = f"the Profile at {profile_path()} "
+    profile_prefix = f"the Profile at {_shown_path(profile_path())} "
     unreadable_said = False
     warnings = []
     for setting in wanted:
@@ -1231,11 +1333,11 @@ def _read_profile(profile, named="Profile"):
     except FileNotFoundError:
         return "", False, 0o644
     except OSError as error:
-        raise Refused(f"could not read the {named} at {profile} ({error.strerror or error})")
+        raise Refused(f"could not read the {named} at {_shown_path(profile)} ({error.strerror or error})")
     try:
         return raw.decode("utf-8"), True, mode
     except UnicodeDecodeError:
-        raise Refused(f"the {named} at {profile} is not UTF-8 text")
+        raise Refused(f"the {named} at {_shown_path(profile)} is not UTF-8 text")
 
 
 # The only Profile text a change may touch, matched whole from the top: a run of
@@ -1297,7 +1399,7 @@ def _plain_assignments(content, name, profile):
             if matched is None:
                 line = content.count("\n", 0, position) + 1
                 raise Refused(
-                    f"the Profile at {profile} has a line {line} that is not a blank line, a comment or a plain assignment, so change {name} in the file by hand"
+                    f"the Profile at {_shown_path(profile)} has a line {line} that is not a blank line, a comment or a plain assignment, so change {name} in the file by hand"
                 )
             found.append({
                 "key": matched.group("key"),
@@ -1379,7 +1481,7 @@ def _write_atomic(profile, content, mode, existed, named="Profile"):
     # Replacing the file by rename would not notice a file nobody may write, so a
     # read-only file is refused here instead of silently rewritten past its mode.
     if existed and not os.access(profile, os.W_OK):
-        raise Refused(f"could not write the {named} at {profile} ({os.strerror(errno.EACCES)})")
+        raise Refused(f"could not write the {named} at {_shown_path(profile)} ({os.strerror(errno.EACCES)})")
     try:
         descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".profile.", suffix=".tmp")
         try:
@@ -1396,7 +1498,7 @@ def _write_atomic(profile, content, mode, existed, named="Profile"):
                 pass
             raise
     except OSError as error:
-        raise Refused(f"could not write the {named} at {profile} ({error.strerror or error})")
+        raise Refused(f"could not write the {named} at {_shown_path(profile)} ({error.strerror or error})")
 
 
 def _project_value_rewrite(content, target, canonical):
@@ -1439,12 +1541,12 @@ def _check_project_rewrite(main, setting, canonical):
     path = _project_settings_file(main)
     resolved = os.path.realpath(path)
     if os.path.exists(resolved) and not os.access(resolved, os.W_OK):
-        raise Refused(f"could not write the {_PROJECT_FILE} at {resolved} ({os.strerror(errno.EACCES)})")
+        raise Refused(f"could not write the {_PROJECT_FILE} at {_shown_path(resolved)} ({os.strerror(errno.EACCES)})")
     content, existed, mode = _read_profile(resolved, _PROJECT_FILE)
     updated = _project_value_rewrite(content, target, canonical)
     expected = canonical or ""
     if (value_in_text(updated, target) or "") != expected:
-        raise Refused(f"changing {target} in the {_PROJECT_FILE} at {resolved} would not leave it at the new value")
+        raise Refused(f"changing {target} in the {_PROJECT_FILE} at {_shown_path(resolved)} would not leave it at the new value")
     return resolved, content, updated, existed, mode
 
 
@@ -1454,7 +1556,7 @@ def _keep_out_of_git(main):
     no `.gitignore` changes and the checkout stays clean."""
     status, common = git_at(main, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=10)
     if status != 0 or not common:
-        raise Refused(f"could not find the git folder of {main}, so its settings file cannot be kept out of git")
+        raise Refused(f"could not find the git folder of {_shown_path(main)}, so its settings file cannot be kept out of git")
     exclude = os.path.join(common, "info", "exclude")
     try:
         os.makedirs(os.path.dirname(exclude), exist_ok=True)
@@ -1464,7 +1566,7 @@ def _keep_out_of_git(main):
             if ".archon/.env" not in held.splitlines():
                 handle.write(("\n" if held and not held.endswith("\n") else "") + ".archon/.env\n")
     except OSError as error:
-        raise Refused(f"could not write {exclude} ({error.strerror or error})")
+        raise Refused(f"could not write {_shown_path(exclude)} ({error.strerror or error})")
 
 
 def _write_project_value(main, setting, canonical):
@@ -1489,7 +1591,7 @@ def _write_project_value(main, setting, canonical):
         os.makedirs(folder, exist_ok=True)
         lock = os.open(folder, os.O_RDONLY)
     except OSError as error:
-        raise Refused(f"could not write the {_PROJECT_FILE} at {path} ({error.strerror or error})")
+        raise Refused(f"could not write the {_PROJECT_FILE} at {_shown_path(path)} ({error.strerror or error})")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         resolved, content, updated, existed, mode = _check_project_rewrite(main, setting, canonical)
@@ -1578,7 +1680,7 @@ def _locked(profile):
         os.makedirs(os.path.dirname(profile), exist_ok=True)
         lock = open(profile + ".lock", "a+")
     except OSError as error:
-        raise Refused(f"could not write the Profile at {profile} ({error.strerror or error})")
+        raise Refused(f"could not write the Profile at {_shown_path(profile)} ({error.strerror or error})")
     try:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         yield

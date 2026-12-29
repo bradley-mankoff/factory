@@ -1,7 +1,3 @@
-// The key this page was served with. An action posts it back, and the server
-// refuses an action without it, so another website in the browser cannot
-// act for the person.
-const ACTION_KEY = "__HUB_ACTION_KEY__";
 const sections = new Map();
 
 function escapeHtml(text) {
@@ -71,21 +67,6 @@ function markdownHtml(markdown) {
   return html;
 }
 
-// One element put in its wanted place among its parent's children, and left
-// exactly where it is when already there: moving a node removes and
-// re-inserts it, and a browser drops keyboard focus from anything inside a
-// moved node, which closed the phone's keyboard every five seconds
-// mid-answer. parent.children is an HTMLCollection, not an Array, so
-// Array's indexOf is borrowed rather than called on it — calling one it
-// does not have throws in a browser the moment an Ask is on the page.
-function placeAt(parent, child, wanted) {
-  const siblings = parent.children;
-
-  if (Array.prototype.indexOf.call(siblings, child) !== wanted) {
-    parent.insertBefore(child, siblings[wanted] || null);
-  }
-}
-
 // One Ask's key, by the project it belongs to and the Bead and Run it
 // concerns: the one name an Ask block, a section's seen Asks and a refresh's
 // shown Asks all keep it by.
@@ -147,49 +128,6 @@ function openForNewAsks(sectionKey, entry, projectName, asks) {
   }
 
   seenAsks.set(sectionKey, current);
-}
-
-// One action sent to the server with the page's key, then the page reloads
-// its data so the action's effect shows. An action that cannot be sent says
-// so through `say`; a refusal says the server's own message there, and so
-// does a success: the server's own words — which projects a global go set
-// going, say. `say` also hears how it went: true when the server did it, false
-// when it refused, and null when no reply came. A refusal reloads too, because
-// the page may have shown what no longer stands. The senders below differ only
-// in the path they post to, the body they send, where the words go and those
-// two wordings, so the mechanics live here once.
-async function postAction(say, path, body, unsent, refused) {
-  let reply;
-
-  try {
-    reply = await fetch(pagePrefix() + path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Hub-Key': ACTION_KEY },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    say(unsent, null);
-
-    return;
-  }
-
-  const ok = reply.ok !== undefined ? reply.ok : reply.status >= 200 && reply.status < 300;
-  let message = '';
-
-  try { message = (await reply.json()).message || ''; } catch { /* an answer with no body says nothing more */ }
-
-  say(ok ? (typeof message === 'string' ? message : '') : message || refused, ok);
-  await reloadAfterAction();
-}
-
-// Words said in an entry's own message span, where the person is looking,
-// marked by sayMessage (shared.js) as saved or an error. The spans are kept
-// across refreshes, like the blocks holding them, so the words stand through
-// the polls after them. How it went comes with the words from postAction —
-// true when the server did it, false or null when it refused or no reply
-// came — and marks the message as saved or as an error.
-function sayBeside(entry) {
-  return (words, ok) => { sayMessage(entry.message, words, ok ? 'saved' : 'error'); };
 }
 
 // Which questions stood on the page at the last refresh, in their order and
@@ -1285,8 +1223,45 @@ function runLinesBlock(key, parent, runs, position) {
   return true;
 }
 
+// The warnings about mistyped settings at the top of the main page: each in the caution colour
+// and the size of the text around it (style.css), under its plain name as a link to that setting
+// on the Settings page, with no other setting shown here. The section stands empty while no
+// value is mistyped, so a corrected value takes its warning away on the next refresh by itself.
+const warningLines = new Map();
+
+function renderSettingWarnings(data) {
+  const container = document.getElementById('setting-warnings');
+
+  if (!container) {return;}
+
+  const shown = new Set();
+
+  (data.setting_warnings || []).forEach((warning, place) => {
+    const key = warning.href + '\0' + warning.warning;
+    let line = warningLines.get(key);
+
+    if (!line) {
+      line = makeElement('p', 'setting-warning');
+      const link = makeElement('a', '', warning.name);
+      link.href = warning.href;
+      const sentence = makeElement('span', '');
+      appendWithSlashBreaks(sentence, warning.warning);
+      line.append(link, sentence);
+      warningLines.set(key, line);
+    }
+
+    shown.add(key);
+    placeAt(container, line, place);
+  });
+
+  for (const [key, line] of warningLines) {
+    if (!shown.has(key)) {line.remove(); warningLines.delete(key);}
+  }
+}
+
 function render(data) {
   renderSidebar(data.pages);
+  renderSettingWarnings(data);
   renderGlobal(data, document.getElementById('global'));
   document.getElementById('counts').textContent =
     counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.ems, 'Epic Manager') + ' · ' +

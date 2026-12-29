@@ -1,0 +1,64 @@
+"""The Settings screen's facts, and the main page's warnings about mistyped settings: both from the one
+settings list (factory_core/settings.py), which holds every rule and every sentence.
+
+The Settings screen takes each setting whole, its warning naming its key as well (a departure from
+the screens page's no-codes rule, agreed for this Epic), because he looks for that key when he corrects
+the file by hand. The main page takes only the warnings, each without its key: what the file holds, what is
+allowed and the value in use, under the setting's plain name, linking to it on the Settings page. Each
+project's warning is taken from that setting's project_warnings list, whether or not the project stands
+among those that differ.
+
+A value handed to the screen stands in the one form the settings module saves (`value_in_saved_form`):
+a hand-written allowed value may stand in another case, with a leading `+`, or over several lines,
+forms a drop-down or a one-line box cannot hold, and saving such a field untouched must change
+nothing. Settling the form here, in the module that holds every rule, leaves the screen holding none.
+"""
+from factory_core import settings
+
+
+def settings_page():
+    """Every setting with its state, as `list_settings` gives it, for the Settings screen to draw:
+    its value in the one saved form and its default in the words a person reads (none or empty
+    where the default is no value), both settled by the settings module alone."""
+    listed = []
+    for setting in settings.list_settings():
+        shown = dict(setting)
+        shown["value"] = settings.value_in_saved_form(setting["key"], setting["value"])
+        shown["default"] = settings.shown_value(setting, setting["default"])
+        listed.append(shown)
+    return {"settings": listed}
+
+
+def _without_key(warning, *keys):
+    """A warning sentence with its key left out, as the main page shows it: `names KEY='…'` becomes
+    `names '…'`, the value the file holds standing where it stood. A warning naming no key — a file
+    that cannot be read at all — is already without one and stands as it is."""
+    for key in keys:
+        if key:
+            warning = warning.replace(f"names {key}='", "names '", 1)
+    return warning
+
+
+def setting_warnings():
+    """Each mistyped setting's warning for the top of the main page, in list order: this Mac's own
+    first for a setting, then each project's.
+
+    Each entry names the setting in plain words, where its link on the Settings page stands, and the
+    warning without its key. A setting whose file value is allowed or absent has no warning here, so
+    a corrected value takes its warning away by itself on the next poll. Reading these notes each
+    project's choice as every reading does, in the settings module alone."""
+    warnings = []
+    for setting in settings.list_settings():
+        href = f"settings/#{setting['key']}"
+        if setting["warning"]:
+            warnings.append({"name": setting["name"], "key": setting["key"], "href": href, "warning": _without_key(setting["warning"], setting["key"])})
+        for project_warning in setting["project_warnings"]:
+            warnings.append(
+                {
+                    "name": setting["name"],
+                    "key": setting["key"],
+                    "href": href,
+                    "warning": _without_key(project_warning["warning"], setting["project_key"]),
+                }
+            )
+    return warnings

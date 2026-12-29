@@ -263,7 +263,7 @@ async function loadBar() {
 // the page was served with and is accepted only from the person, exactly as
 // answering an Ask is. A refusal keeps the window and its controls standing
 // and shows the program's own sentence where the person is looking.
-const ACTION_KEY = "__HUB_ACTION_KEY__";
+// The key it carries is shared.js's ACTION_KEY, as every screen's is.
 const settingsReaders = new Map();
 let settingsMessage = null;
 
