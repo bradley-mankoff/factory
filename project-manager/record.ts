@@ -1,11 +1,12 @@
 /**
  * record: keeps the Factory's record of what each agent runs on, and of every model call.
  *
- * It writes two of the record's tables through bin/record (factory_core/record.py): one row a
- * conversation, replaced in place, with the login, model and thinking level it is on now, and one
- * row a model call with each token count apart. It loads in the Managers' pi and in the Runs' pi,
- * so a Manager, an agent a Manager sends and every AI step of a Run each have their row from the
- * moment they start. The person's own pi folder does not load it.
+ * It writes three of the record's tables through bin/record (factory_core/record.py): one row a
+ * conversation, replaced in place, with the login, model and thinking level it is on now, one
+ * row a model call with each token count apart, and one row a guide opening (below). It loads in
+ * the Managers' pi and in the Runs' pi, so a Manager, an agent a Manager sends and every AI step
+ * of a Run each have their row from the moment they start. The person's own pi folder does not
+ * load it.
  *
  * **Which login serves.** On a model picked by hand, the row is pi's own current login, model and
  * level. On a Chain role pi knows only the Chain, and offers it the level `off`, so neither is
@@ -18,13 +19,25 @@
  * **An answer's own row** keeps the login, model and level it ran on, whatever the conversation has
  * moved to since. A level nobody reported stays empty, because a call's row is never corrected.
  *
+ * **Which guides were opened.** When a conversation in a Run starts the recorder notes that its
+ * guide openings are being noted, and each playbook or design guide it then opens is noted with how:
+ * by the reading tool or by a shell command. An opening counts only when pi's `tool_result` event
+ * names a file in an installed `prompts/guides/` folder — at its lasting path or inside a
+ * version's folder — and the result holds that file's first line, so a listing, a search for
+ * names, a failed read and a project's own copy of a like-named file do not count. A second
+ * opening of the same guide in the same conversation changes nothing. Whether a build's builder
+ * opened what it should have is judged later from this record (`factory guides`); no review
+ * reads it.
+ *
  * A write that fails is left alone: the record must never turn a turn or a Run into a failure.
  * Each write runs to its end before its handler returns, because a session can end at once after.
  */
 import { execFile, execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { programs, whoAmI } from "./who.ts";
+import { factoryRoot, programs, whoAmI } from "./who.ts";
 
 /** The assistant fields the writes read: pi's own message shape, kept small so this file
  * does not depend on a type that may move. */
@@ -80,6 +93,58 @@ function isString(value: unknown): value is string {
  * level a Chain request ran at, and is never recorded for a Chain. */
 function isChain(ctx: ExtensionContext): boolean {
 	return ctx.model?.provider === "chain";
+}
+
+/** A spelling with its home spelled out: a leading `~`, `$HOME` or `${HOME}` is the home folder's. */
+function expandedSpelling(spelling: string): string {
+	return spelling.startsWith("~/") ? join(homedir(), spelling.slice(2))
+		: spelling.startsWith("$HOME/") ? join(homedir(), spelling.slice(6))
+		: spelling.startsWith("${HOME}/") ? join(homedir(), spelling.slice(8))
+		: spelling;
+}
+
+/** The absolute path a spelling names when it names a file directly inside an installed guides
+ * folder, else undefined: at the lasting path `factoryRoot` names, resolved through its links,
+ * or inside any version's folder beside it. A relative spelling is the given folder's. */
+function guidePathOf(spelling: string, cwd: string): string | undefined {
+	let absolute = resolve(cwd, expandedSpelling(spelling));
+
+	try {
+		absolute = realpathSync(absolute);
+	} catch {
+		// The spelling names nothing there: it can still be compared as spelled.
+	}
+
+	const lasting = join(factoryRoot, "prompts", "guides");
+	let lastingFolder = resolve(lasting);
+
+	try {
+		lastingFolder = realpathSync(lasting);
+	} catch {
+		// No lasting folder here: the spelling alone is what can be compared.
+	}
+
+	if (dirname(absolute) === lastingFolder) {return absolute;}
+
+	const versions = `${join(factoryRoot, "versions")}/`;
+	const parts = absolute.startsWith(versions) ? absolute.slice(versions.length).split("/") : [];
+
+	return parts.length === 4 && parts[1] === "prompts" && parts[2] === "guides" ? absolute : undefined;
+}
+
+/** Whether a tool result holds a guide file's first line somewhere among its lines. A listing
+ * names files without their contents and a search prefixes each match with its file and line,
+ * so neither holds the line itself the way reading the file does. */
+function resultHoldsFirstLine(file: string, lines: Array<string>): boolean {
+	let firstLine: string;
+
+	try {
+		firstLine = readFileSync(file, "utf8").split("\n", 1)[0]?.replace(/\r$/, "") ?? "";
+	} catch {
+		return false;
+	}
+
+	return firstLine.trim() !== "" && lines.some((line) => line.trim() === firstLine.trim());
 }
 
 export default function record(pi: ExtensionAPI): void {
@@ -220,6 +285,12 @@ export default function record(pi: ExtensionAPI): void {
 	 * The session fields are read here, after the seat this answer may have set. */
 	const writeAnswer = (ctx: ExtensionContext, at: string, entryId: string, identity: Identity, usage: Reply["usage"]): void => {
 		stdoutOf(recordCommand, ["answer", ...sessionFields(ctx), ...callFields(ctx, "answer", at, entryId, identity, usage)], ctx.cwd);
+	};
+
+	/** Writes one guide opening's row, or — with an empty guide — the note that this conversation's
+	 * openings are being noted. The store keeps the first row, so a second opening changes nothing. */
+	const writeGuide = (ctx: ExtensionContext, guide: string, via: string, at: string): void => {
+		stdoutOf(recordCommand, ["guide", ctx.sessionManager.getSessionId(), guide, via, at], ctx.cwd);
 	};
 
 	/** The thinking level already known for a login and model: the known identity's
@@ -368,6 +439,9 @@ export default function record(pi: ExtensionAPI): void {
 		seedSeat(ctx);
 		scanUsage(ctx, false);
 		writeSession(ctx);
+
+		if ("run" in who && who.run) {writeGuide(ctx, "", "", startedAt || new Date().toISOString());}
+
 		readWork(ctx);
 		startUsageScan();
 	});
@@ -437,6 +511,58 @@ export default function record(pi: ExtensionAPI): void {
 
 		seat = announced;
 		writeSession(lastCtx);
+	});
+
+	// The event's error mark is not read: a shell command can print a guide and then end in error,
+	// and the guide was opened all the same.
+	pi.on("tool_result", (event, ctx) => {
+		lastCtx = ctx;
+
+		if (!("run" in who) || !who.run) {return;}
+
+		const lines: Array<string> = [];
+
+		for (const part of event.content) {
+			if (part.type === "text") {lines.push(...part.text.split("\n"));}
+		}
+
+		if (lines.length === 0) {return;}
+
+		const noteOpening = (spelling: string, via: string, cwd: string): void => {
+			const file = guidePathOf(spelling, cwd);
+
+			if (file && resultHoldsFirstLine(file, lines)) {writeGuide(ctx, basename(file), via, new Date().toISOString());}
+		};
+
+		const input: unknown = event.input;
+
+		if (!isObject(input)) {return;}
+
+		if (event.toolName === "read") {
+			const pathValue: unknown = "path" in input ? input.path : undefined;
+
+			if (isString(pathValue)) {noteOpening(pathValue, "read", ctx.cwd);}
+		} else if (event.toolName === "bash") {
+			const command: unknown = "command" in input ? input.command : undefined;
+
+			if (!isString(command)) {return;}
+
+			// A shell command that changes into a folder first opens its files from there:
+			// each `&&` or `;` segment after a `cd` reads its spellings against that folder.
+			let segmentCwd = ctx.cwd;
+
+			for (const segment of command.split(/&&|;/)) {
+				const words = segment.split(/[\s'"`;|&()<>]+/).filter((word) => word !== "");
+				const cdAt = words.indexOf("cd");
+				const target = cdAt >= 0 ? words[cdAt + 1] : undefined;
+
+				if (target !== undefined) {segmentCwd = resolve(segmentCwd, expandedSpelling(target));}
+
+				for (const word of words) {
+					if (word.includes("/") || word.endsWith(".md")) {noteOpening(word, "bash", segmentCwd);}
+				}
+			}
+		}
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => {

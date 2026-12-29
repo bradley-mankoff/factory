@@ -1,6 +1,6 @@
 """The Factory's own record: which Managers run on this Mac, what every agent runs on, and what it cost.
 
-One SQLite file, ~/.local/share/factory/record.db, holds three tables. Each fact has one
+One SQLite file, ~/.local/share/factory/record.db, holds four tables. Each fact has one
 writer, and every screen and program reads it here instead of working it out from a pane's
 label, its screen or a conversation file.
 
@@ -16,6 +16,11 @@ label, its screen or a conversation file.
   Manager sent, and every AI step of a Run.
 - `calls`: one row a model call, never changed, with each token count apart. A count pi did
   not report is empty, never zero, so a missing number is not read as none.
+- `guide_openings`: one row a playbook or design guide a conversation opened, with how it was
+  opened and when first. A second opening changes nothing. A row whose guide is empty notes only
+  that the conversation's openings are being noted, written when the conversation starts: a build
+  whose builder has no such row ran before openings were noted or its notes could not be written,
+  so what it opened is unknown and `factory guides` leaves it out.
 
 A process is told from a later one with the same number by the moment it started, so a number
 the system reused never counts as the Manager that had it before. The moment is worded by `ps`
@@ -27,10 +32,11 @@ in UTC and the C locale on both sides, so a Mac that changes its time zone still
     record session <one field for each of SESSION_COLUMNS>
     record call <one field for each of CALL_COLUMNS>
     record answer <session fields> <call fields>
+    record guide <session id> <guide> <via> <at>
 
 The first three take the herdr pane from HERDR_PANE_ID. Reading is `factory managers`
-(factory_core/managers.py), `factory sessions` and `factory costs`, below. Reading opens the
-file read-only and makes nothing, so a Mac with no record answers an empty list.
+(factory_core/managers.py), `factory sessions`, `factory costs` and `factory guides`, below.
+Reading opens the file read-only and makes nothing, so a Mac with no record answers an empty list.
 """
 import datetime
 import json
@@ -42,7 +48,7 @@ import sys
 from factory_core.place import FACTORY_ROOT, verb_usage
 
 STORE = os.path.join(FACTORY_ROOT, "record.db")
-USAGE = "usage: record manager-started|manager-state|manager-ended|session|call|answer <fields>"
+USAGE = "usage: record manager-started|manager-state|manager-ended|session|call|answer|guide <fields>"
 
 MANAGER_COLUMNS = (
     "pid", "pid_started", "label", "role", "epic", "branch", "folder", "herdr_pane", "started_at",
@@ -58,6 +64,7 @@ CALL_COLUMNS = (
     "cache_read", "cache_write", "cache_write_1h", "reasoning", "total", "cost_usd",
 )
 COUNTS = ("input", "output", "cache_read", "cache_write", "cache_write_1h", "reasoning", "total")
+GUIDE_COLUMNS = ("session_id", "guide", "via", "at")
 
 
 def _table(name, columns, key, extra=""):
@@ -70,12 +77,24 @@ SCHEMA = "\n".join([
     _table("managers", MANAGER_COLUMNS, "PRIMARY KEY (pid, pid_started)"),
     _table("sessions", SESSION_COLUMNS, "PRIMARY KEY (session_id)", " CREATE INDEX IF NOT EXISTS sessions_run ON sessions (run);"),
     _table("calls", CALL_COLUMNS, "PRIMARY KEY (session_id, entry_id)", " CREATE INDEX IF NOT EXISTS calls_at ON calls (at);"),
+    _table("guide_openings", GUIDE_COLUMNS, "PRIMARY KEY (session_id, guide)"),
 ])
 
 
 def now():
     """This moment in UTC, as every time in the record is written."""
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _since(days):
+    """The moment `days` before now, in the record's wording. A span wider than the calendar
+    reaches back past the calendar's start and so reaches every row: the empty moment compares
+    before all of them."""
+    try:
+        moment = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+    except OverflowError:
+        return ""
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def started_moments(pids):
@@ -328,7 +347,7 @@ def costs(argv):
         else:
             sys.exit(f"factory: costs does not take '{flag}'\n{verb_usage('costs')}")
     by = by or ["login", "epic"]
-    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    since = _since(days)
     rows = read(
         "SELECT calls.*, sessions.epic, sessions.role, sessions.project FROM calls LEFT JOIN sessions USING (session_id) WHERE calls.at >= ?", (since,)
     )
@@ -369,9 +388,83 @@ def costs(argv):
         )
 
 
+def guide(fields):
+    """One guide opening's row, or the note that a conversation's openings are being noted when the
+    guide is empty. A second opening of the same guide in the same conversation changes nothing:
+    the first opening, how it was made and when, stands."""
+    row = dict(zip(GUIDE_COLUMNS, _fields(fields, GUIDE_COLUMNS, "guide")))
+    _write(
+        f"INSERT OR IGNORE INTO guide_openings ({', '.join(GUIDE_COLUMNS)}) VALUES ({', '.join('?' * len(GUIDE_COLUMNS))})",
+        [row[column] for column in GUIDE_COLUMNS],
+    )
+
+
+BUILDER_NODES = ("work", "rounds.work", "mend")
+
+
+def guides(argv):
+    """`factory guides [--days <n>] [--json]`: each recent build with what its builder opened.
+
+    A build is one Run of Workflow `factory-build`, and its builder is the Run's `work` and `mend`
+    conversations: a helper a step started is not the builder, and neither is the spec review. A
+    build of several passes is one line, with everything its builder opened in any of them.
+    A build whose builder conversations were not all noted from their start is left out, because
+    nobody knows what it opened: that covers a builder that ran before openings were noted and
+    one whose notes could not be written. A build whose builder opened nothing is listed as such.
+    The days choose the builds, by any of their builder conversations' starts; every builder
+    conversation of a chosen build then counts, whenever it started, so a build whose passes
+    fall on either side of the limit is listed whole or not at all.
+    """
+    days, as_json, rest = 7.0, False, list(argv)
+    while rest:
+        flag = rest.pop(0)
+        if flag == "--json":
+            as_json = True
+        elif flag == "--days" and rest and rest[0].replace(".", "", 1).isdigit():
+            days = float(rest.pop(0))
+        else:
+            sys.exit(f"factory: guides does not take '{flag}'\n{verb_usage('guides')}")
+    since = _since(days)
+    builders = read(
+        "SELECT session_id, bead, run, started_at FROM sessions WHERE kind = 'run-step' AND workflow = 'factory-build' "
+        f"AND node IN ({', '.join('?' * len(BUILDER_NODES))}) ORDER BY started_at, session_id",
+        BUILDER_NODES,
+    )
+    recent = {row["run"] for row in builders if row["started_at"] >= since}
+    builders = [row for row in builders if row["run"] in recent]
+    noted = {row["session_id"] for row in read("SELECT session_id FROM guide_openings WHERE guide = ''")}
+    opened = read("SELECT session_id, guide, via, at FROM guide_openings WHERE guide <> '' ORDER BY at, guide, session_id")
+    by_run = {}
+    for row in builders:
+        by_run.setdefault(row["run"], []).append(row)
+    builds = []
+    for run, rows in by_run.items():
+        if not run or any(row["session_id"] not in noted for row in rows):
+            continue
+        sessions = {row["session_id"] for row in rows}
+        seen, guides_opened = set(), []
+        for row in opened:
+            if row["session_id"] in sessions and row["guide"] not in seen:
+                seen.add(row["guide"])
+                guides_opened.append({"guide": row["guide"], "via": row["via"], "at": row["at"]})
+        builds.append({
+            "run": run,
+            "bead": next((row["bead"] for row in rows if row["bead"]), ""),
+            "guides": guides_opened,
+            "latest": max(row["started_at"] for row in rows),
+        })
+    builds.sort(key=lambda build: (build["latest"], build["run"]), reverse=True)
+    if as_json:
+        print(json.dumps({"days": days, "builds": [{key: build[key] for key in ("run", "bead", "guides")} for build in builds]}, indent=2))
+        return
+    for build in builds:
+        named = ", ".join(each["guide"] for each in build["guides"]) or "opened none"
+        print(f"{'  '.join(part for part in (build['bead'], build['run']) if part)}  {named}")
+
+
 WRITERS = {
     "manager-started": manager_started, "manager-state": manager_state, "manager-ended": manager_ended,
-    "session": session, "call": call, "answer": answer,
+    "session": session, "call": call, "answer": answer, "guide": guide,
 }
 
 

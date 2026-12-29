@@ -96,6 +96,7 @@ VERBS = {
     "gm-send": ("gm_link", "gm_send", '"<line>" [files...]', "send a line to the other Mac's GM"),
     "sessions": ("record", "sessions", "[--all] [--run <run id>]... [--json]", "what every running agent is on"),
     "costs": ("record", "costs", "[--days <n>] [--by epic|role|project|login|model]... [--json]", "what the model calls came to at list price"),
+    "guides": ("record", "guides", "[--days <n>] [--json]", "which playbooks and guides each recent build's builder opened"),
 }
 
 
