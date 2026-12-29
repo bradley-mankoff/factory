@@ -102,7 +102,7 @@ void test("a Manager's row says what it last answered on, when, and what is left
 	assert.deepEqual([shown[0], ...shown.slice(2)], ["claude-opus-5-6", "5h", "88% left", "resets in 3h12m", "week", "20% left"]);
 	assert.match(shown[1], /^answered \d\d:\d\d$/);
 	assert.deepEqual(withClass(row(), "manager-window-fill").map((each) => [each.attributes.get("style"), each.className.split("-").at(-1)]), [["width:88%", "green"], ["width:20%", "green"]], "a fifth left is green: every login with a fifth or more left is green, and orange on this page would look worse than the amber under a fifth");
-	await screen.show(facts([project("alpha", { manager: answeredNow({ model: "codex-a/gpt-6.1-lumen", usage: { weekly: { left: 5, resets_at: null } } }) })]));
+	await screen.show(facts([project("alpha", { manager: answeredNow({ model: "codex-a/gpt-6.1-lumen", usage: { weekly: { left: 19, resets_at: null } } }) })]));
 	assert.deepEqual([seen(row())[0], withClass(row(), "snapshot-color-yellow").length, withClass(row(), "snapshot-color-red").length], ["gpt-6.1-lumen", 1, 0], "less than a fifth left is amber, not red: red means a question waits");
 	await screen.show(facts([project("alpha", { manager: null })]));
 	assert.equal(row(), undefined);
