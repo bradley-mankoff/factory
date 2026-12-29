@@ -87,8 +87,8 @@ function placeAt(parent, child, wanted) {
 }
 
 // One Ask's key, by the project it belongs to and the Bead and Run it
-// concerns: the one name an Ask block, a section's seen Asks and a refresh's
-// shown Asks all keep it by.
+// concerns: the one name an Ask block and a refresh's shown Asks
+// both keep it by.
 function keyForAsk(projectName, ask) {
   return projectName + '\0' + ask.bead + '\0' + (ask.run || '');
 }
@@ -101,10 +101,14 @@ function keyForAsk(projectName, ask) {
 // parent — so sections follow that order however often data arrives, a
 // section that becomes active landing at its place rather than at the
 // bottom, moved only when its place really changed (placeAt above).
-// A section already on the page keeps whatever open or closed state it has,
-// until an Ask new to it arrives (openForNewAsks below) — on first load
-// every Ask it holds is new, so no question is hidden then either.
-function section(key, parent, headerText, position) {
+// A section keeps whatever open or closed state it has across refreshes,
+// first load included: sections start folded, and a question arriving does
+// not open them — the red number in the heading (`waiting`, how many open
+// questions the facts hold for this section, a project's with its Epics')
+// says that something inside waits, one tap away.
+// The one thing that opens sections for him is an address naming a question
+// (showHashTarget below). Nothing waiting shows no number.
+function section(key, parent, headerText, position, waiting) {
   let entry = sections.get(key);
 
   if (!entry) {
@@ -115,38 +119,25 @@ function section(key, parent, headerText, position) {
     // the whole header's text each poll would take that control — and any
     // choice open in it — out from under the person every few seconds.
     const title = document.createElement('span');
+    // How many questions wait inside, as a red counter beside the words and
+    // ahead of the header's other controls: the facts counted it (a project's
+    // `open_asks`, an Epic's `ask_count`), so this span only ever shows the
+    // number it is handed, and shows nothing where nothing waits.
+    const badge = document.createElement('span');
+    badge.className = 'waiting-count';
     header.append(title);
+    header.append(badge);
     element.append(header);
-    entry = { section: element, header, title };
+    entry = { section: element, header, title, badge };
     sections.set(key, entry);
   }
 
   entry.title.textContent = headerText;
+  entry.badge.textContent = waiting ? String(waiting) : '';
+  entry.badge.hidden = !waiting;
   placeAt(parent, entry.section, position);
 
   return entry;
-}
-
-// The Asks each section held at the last refresh, by section key. A section
-// opens when an Ask new to it appears — on first load every Ask is new, and an
-// Ask arriving while the page is open is new to a section that already sits
-// there closed by default, nobody having chosen it closed — and stays as the
-// person left it while the same Asks are merely shown again, so a closed-by-
-// hand section is not wrenched open every five seconds.
-const seenAsks = new Map();
-
-function openForNewAsks(sectionKey, entry, projectName, asks) {
-  const previous = seenAsks.get(sectionKey);
-  const current = new Set();
-
-  for (const ask of asks || []) {
-    const key = keyForAsk(projectName, ask);
-    current.add(key);
-
-    if (!previous || !previous.has(key)) { entry.section.open = true; }
-  }
-
-  seenAsks.set(sectionKey, current);
 }
 
 // One action sent to the server with the page's key, then the page reloads
@@ -589,8 +580,9 @@ function grillingRoundView(entry, round, sameAsk) {
 // place, or a video played as before (with its link under it, kept for a
 // screen that cannot show it, and a plain line when the demo is gone) — and a
 // yes button beside a box for typed words.
-// A plain block, never a collapsible section: what waits on the person is
-// never shut away, at the project or Epic level it belongs to.
+// A plain block, never a collapsible section of its own: it stands in full
+// at the project or Epic level it belongs to, inside a section that starts
+// folded and whose heading's red number says what waits in it.
 //
 // The block is kept across refreshes by its Ask's key, the way section()
 // keeps a section's element, so the words typed into its boxes — and the
@@ -1025,11 +1017,12 @@ function counted(count, word) {
 // day and time for an earlier day, with the full time on the answered
 // item for hover. Then one small item per account window: its label, a
 // thin bar filled to the percent left and coloured by how much is left
-// (half or more green, a fifth or more orange, less red), the percent
-// left beside the bar, and the window's reset rebuilt from the snapshot's
-// instant the way the Usage page draws it. A Manager with no usage spells
-// only its model and time. The row is styled in style.css; its words
-// are only ever set as text, never as markup.
+// (a fifth or more green, less than a fifth amber — never red here: on
+// this page red means a question waits for him), the percent left beside
+// the bar, and the window's reset rebuilt from the snapshot's instant the
+// way the Usage page draws it. A
+// Manager with no usage spells only its model and time. The row is styled
+// in style.css; its words are only ever set as text, never as markup.
 function managerModelText(model) {
   const id = String(model || '').split('/').pop();
 
@@ -1052,7 +1045,7 @@ function managerAnswered(at) {
 }
 
 function managerWindowColor(left) {
-  return left >= 50 ? 'green' : left >= 20 ? 'orange' : 'red';
+  return left >= 20 ? 'green' : 'yellow';
 }
 
 // The row's items as data first, so one formatting pass serves both the
@@ -1230,17 +1223,17 @@ function render(data) {
   clearAsks(shownAsks);
 
   for (const [key, entry] of sections) {
-    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }
+    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }
   }
 
   for (const project of data.projects || []) {
-    // A project section holding an Ask, at its own level or under one of its
-    // Epics, is opened by openForNewAsks below (on first load every
-    // Ask is new to it, so the question is seen); a section already on the
-    // page keeps the person's own choice until an Ask new to it arrives.
+    // Every section starts folded and keeps the person's own choice after
+    // that: a question arriving, at the project's level or under an Epic,
+    // does not open it — the number in its heading grows instead.
     // The header's words stop where its priority control stands, and the
-    // project's counts follow the controls: name, priority, go, counts.
-    const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++);
+    // project's counts follow the controls: name, waiting number, priority,
+    // go, counts.
+    const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++, project.open_asks);
     const controls = projectControls(project.project, projectEntry.header, project.priority);
     // The project's information icon (fac-as77.24.2): every Run of this
     // project, and no other project's.
@@ -1249,12 +1242,7 @@ function render(data) {
     // and is said in words here, never as 0.
     const epicsCount = project.open_epics === null || project.open_epics === undefined ? 'Epics not known' : counted(project.open_epics, 'Epic');
     controls.counts.textContent = ' · ' + epicsCount + ' · ' + counted(project.run_count, 'Run');
-    // New to the project means new at its own level or under any of its
-    // Epics: opening only the Epic section would leave its Ask
-    // hidden inside this closed one.
-    openForNewAsks(project.project, projectEntry, project.project,
-      (project.asks || []).concat(...(project.epics || []).map((epic) => epic.asks || [])));
-    // The project's own Asks first, at its level and never collapsed, before
+    // The project's own Asks first, at its level, before
     // the Epic sections inside it: each block is placed by its
     // position among them, so they stay first however often data arrives.
     // The Project Manager's own row stands under the summary, ahead of the
@@ -1277,10 +1265,9 @@ function render(data) {
       // The Epic sections sit under the summary, the Project
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
-      const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++);
+      const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++, epic.ask_count);
       // That section's information icon (fac-as77.24.2): only its Epic's Runs.
       runsInfoIcon(epicKey + '\0runs', epicEntry.header, runsHref, project.project, epic.id);
-      openForNewAsks(epicKey, epicEntry, project.project, epic.asks || []);
       // The Epic Owner's own row, where one runs: under the summary, ahead
       // of the Epic's Asks, as a Manager's row stands in its own section.
       const epicManagerShown = managerBlock(epicKey, epicEntry.section, epic.manager, 1);

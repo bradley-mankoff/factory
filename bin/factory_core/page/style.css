@@ -99,9 +99,12 @@
 
 /*
  * The hub pages' own tokens, on the Open Props tokens above: quiet grays for the
- * frame, and a hue only where it means something — waiting on the person,
- * failed, working, and caution. The dark block follows the device's own
- * setting and redefines every token the rules below read, so no rule below
+ * frame, and a hue only where it means something — red (--failed) where
+ * something waits for him or has failed, green (--ok) where a Run is being
+ * built or a login has a fifth or more left, amber (--caution) where a Run
+ * is paused or a login runs low, orange (--orange) where a login on the
+ * Usage page is part used. The dark block follows the device's own setting
+ * and redefines every token the rules below read, so no rule below
  * names a scheme.
  */
 :root {
@@ -115,8 +118,9 @@
   --track: var(--gray-2);
   --ok: var(--green-9);
   --caution: var(--yellow-9);
-  --waiting: var(--orange-8);
+  --orange: var(--orange-8);
   --failed: var(--red-8);
+  --on-failed: #fff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -130,8 +134,9 @@
     --track: var(--gray-8);
     --ok: var(--green-4);
     --caution: var(--yellow-4);
-    --waiting: var(--orange-4);
+    --orange: var(--orange-4);
     --failed: var(--red-4);
+    --on-failed: var(--gray-12);
   }
 }
 body { font-family: var(--font-sans); background: var(--bg); color: var(--ink); margin: var(--size-3); max-width: 720px; display: flex; flex-direction: column; line-height: var(--font-lineheight-2); }
@@ -155,6 +160,8 @@ h1 { font-size: var(--font-size-3); }
 #counts { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-3); }
 details { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
 summary { cursor: pointer; font-weight: var(--font-weight-6); padding: var(--size-1) 0; }
+/* How many questions wait in a section, in its heading: a red counter that stands out from the heading's words and reads in either scheme, because --failed and --on-failed are each redefined together in the dark block above (white on the light scheme's dark red, the near-black ground on its light red). Nothing waiting shows no counter (the span is hidden), and it is no button: no border, no shadow, only the number. */
+.waiting-count { margin-left: var(--size-2); padding: 0 var(--size-2); border-radius: var(--radius-round); background: var(--failed); color: var(--on-failed); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-7); font-variant-numeric: tabular-nums; }
 details details { margin-left: var(--size-3); }
 details details details { margin-left: var(--size-4); }
 .manager-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--size-3); row-gap: var(--size-1); color: var(--muted); font-size: var(--font-size-fluid-0); margin: var(--size-1) 0; min-width: 0; }
@@ -170,7 +177,7 @@ details details details { margin-left: var(--size-4); }
 .run-line { display: flex; flex-wrap: wrap; column-gap: var(--size-3); font-size: var(--font-size-fluid-0); min-width: 0; }
 .run-line-title { overflow-wrap: anywhere; min-width: 0; }
 .run-line-detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
-.run-line-waiting .run-line-title { color: var(--waiting); font-weight: var(--font-weight-6); }
+.run-line-waiting .run-line-title { color: var(--failed); font-weight: var(--font-weight-6); }
 .ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
 .ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--size-1) 0; }
 .ask a { overflow-wrap: anywhere; }
@@ -254,13 +261,13 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .snapshot-note, .snapshot-updated { color: var(--muted); font-size: var(--font-size-fluid-0); margin-top: var(--size-1); }
 .snapshot-color-green { color: var(--ok); }
 .snapshot-color-yellow { color: var(--caution); }
-.snapshot-color-orange { color: var(--waiting); }
+.snapshot-color-orange { color: var(--orange); }
 .snapshot-color-red { color: var(--failed); }
 .snapshot-color-gray { color: var(--muted); }
 .snapshot-meter-fill.snapshot-color-green, .manager-window-fill.snapshot-color-green { background-color: var(--ok); }
-.snapshot-meter-fill.snapshot-color-yellow { background-color: var(--caution); }
-.snapshot-meter-fill.snapshot-color-orange, .manager-window-fill.snapshot-color-orange { background-color: var(--waiting); }
-.snapshot-meter-fill.snapshot-color-red, .manager-window-fill.snapshot-color-red { background-color: var(--failed); }
+.snapshot-meter-fill.snapshot-color-yellow, .manager-window-fill.snapshot-color-yellow { background-color: var(--caution); }
+.snapshot-meter-fill.snapshot-color-orange { background-color: var(--orange); }
+.snapshot-meter-fill.snapshot-color-red { background-color: var(--failed); }
 .snapshot-meter-fill.snapshot-color-gray { background-color: var(--muted); }
 .snapshot-unavailable { color: var(--muted); }
 #settings-button { align-self: flex-start; font-size: var(--font-size-2); margin: 0 0 var(--size-2); }

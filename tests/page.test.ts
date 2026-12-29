@@ -124,6 +124,7 @@ void test("each project with something open or going has a section, in the perso
 	assert.deepEqual(first.epics.map((each) => each.id), ["alpha-1", "alpha-3", "alpha-2"], "Epic sections stand by the Epic's priority, then by name");
 	const [held, third, second] = first.epics;
 	assert.deepEqual([held.name, held.run_count, held.asks.map((each) => each.question)], ["mobile page", 2, ["Should the second Bead start today?"]], "one section for the Epic, named by its short name, its question under it whoever asked it");
+	assert.deepEqual([first.open_asks, first.epics.map((each) => each.ask_count)], [2, [1, 0, 0]], "the facts hold how many questions wait in each section, the project's with its Epics'");
 	assert.deepEqual([held.manager?.pane, held.manager?.model], ["eo-alpha-alpha-1", "owner-login/owner-model"], "the section carries its Epic Owner's facts, never its Epic Manager's");
 	assert.deepEqual(held.runs?.map(line), [["Bead alpha-1.1", "work · codex-a/gpt-6.1-lumen/high"], ["Epic review", ""]], "each of an Epic's Runs stands under it, whichever pane started it");
 	assert.deepEqual([third.name, third.manager ?? null, third.runs?.map(line)], ["aardvark list", null, [["Bead alpha-3.1", ""]]], "an Epic with only a Run going has a section, with nothing when no Owner runs");
@@ -149,7 +150,7 @@ void test("a new question on an Epic without a section gives it one through the 
 		return found?.asks.some((each) => each.question === "Now?") ? found : false;
 	});
 
-	assert.deepEqual([held.name, held.asks.map((each) => each.question)], ["Quiet epic", ["Now?"]]);
+	assert.deepEqual([held.name, held.ask_count, held.asks.map((each) => each.question)], ["Quiet epic", 1, ["Now?"]]);
 	assert.deepEqual((await page.data()).projects[0].asks, [], "its question stands in the Epic's section, not at the project's level");
 	assert.deepEqual((await page.data()).counts, { projects: 1, epics: 1, runs: 0 }, "the line at the top counts the section the re-read made");
 	assert.equal(mac.run("factory", ["answer", "--yes", "alpha-1.1", "Yes"], { cwd: folder }).status, 0);
@@ -943,4 +944,21 @@ void test("the control that opens the Runs page looks like something to tap and 
 	assert.ok(rule.includes("border:"), "it has a border");
 	assert.ok(rule.includes("box-shadow: var(--shadow-2)"), "and the page's drop shadow");
 	assert.ok(rule.includes("min-height: 2.75rem") && rule.includes("min-width: 2.75rem"), "sized at least a thumb's tap across and down");
+});
+
+void test("on the main page red means something waits: the number and a waiting Run's line are red, a nearly used-up login's bar is amber, and the Usage page keeps its colours", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac);
+	const home = await page.ask("/");
+	const sheetPath = /<link rel="stylesheet" href="([^"]+)"/.exec(home.body)?.[1] ?? "";
+	const css = (await page.ask(new URL(sheetPath, "http://x/").pathname)).body;
+	const ruleOf = (pattern: RegExp): string => pattern.exec(css)?.[1] ?? "";
+	assert.ok(ruleOf(/\.waiting-count[^{}]*\{([^}]*)\}/).includes("background: var(--failed)"), "the number in a heading stands in red, on the token the dark scheme redefines with it");
+	assert.ok(ruleOf(/\.waiting-count[^{}]*\{([^}]*)\}/).includes("color: var(--on-failed)"), "its text is the colour set for that red in each scheme, white in light and near-black in dark");
+	assert.ok(ruleOf(/\.run-line-waiting \.run-line-title[^{}]*\{([^}]*)\}/).includes("color: var(--failed)"), "a Run's line that waits for him is red, as on the Runs page");
+	assert.ok(ruleOf(/\.manager-window-fill\.snapshot-color-yellow[^{}]*\{([^}]*)\}/).includes("background-color: var(--caution)"), "a login with less than a fifth left has an amber bar");
+	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-red[^{}]*\{([^}]*)\}/).includes("background-color: var(--failed)"), "the Usage page's own red meter is unchanged");
+	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-yellow[^{}]*\{([^}]*)\}/).includes("background-color: var(--caution)"), "and so is its yellow meter, on the line this change also touched");
+	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-orange[^{}]*\{([^}]*)\}/).includes("background-color: var(--orange)"), "and so is its orange meter, which the main page no longer uses for a login");
 });

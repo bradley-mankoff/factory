@@ -48,7 +48,10 @@ def group_into_epics(beads, asks, runs, held_epics, owners):
     only counted in its project's heading. A Run or a question belonging to no Epic stands at
     the project's own level. Sections stand by the Epic's priority, then by name, each named by
     its short name else its title, with its Epic Owner's facts (`owners`, by Epic id) or nothing
-    where no Owner runs. Returns (the project's own questions, its own Runs, its Epic sections).
+    where no Owner runs. Each section carries `ask_count`, how many open questions it holds:
+    the number its heading shows, counted here once so the view counts nothing a second way (a
+    project's is its `open_asks`, made with its entry, its Epics' questions included). Returns
+    (the project's own questions, its own Runs, its Epic sections).
     The full build and the quick re-read of one changed project (freshness.py) both sort through
     this one function, so a question lands in the same place either way.
     """
@@ -83,6 +86,7 @@ def group_into_epics(beads, asks, runs, held_epics, owners):
             "name": name,
             "manager": owners.get(epic_id),
             "run_count": len(runs_by_epic.get(epic_id, [])),
+            "ask_count": len(asks_by_epic.get(epic_id, [])),
             "runs": runs_by_epic.get(epic_id, []),
             "asks": asks_by_epic.get(epic_id, []),
         }))

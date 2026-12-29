@@ -48,7 +48,16 @@ export type Window = { left: number; resets_at: string | null };
 
 export type ManagerFacts = { pane: string; model: string; at: string; usage?: { five_hour?: Window; weekly?: Window } };
 
-export type Epic = { id: string; name: string; run_count: number; asks: Array<Ask>; runs?: Array<Run>; manager?: ManagerFacts | null };
+export type Epic = {
+	id: string;
+	name: string;
+	run_count: number;
+	/** Its open questions, as its heading shows them. */
+	ask_count: number;
+	asks: Array<Ask>;
+	runs?: Array<Run>;
+	manager?: ManagerFacts | null;
+};
 
 export type Project = {
 	project: string;

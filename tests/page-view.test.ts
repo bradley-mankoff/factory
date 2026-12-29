@@ -10,8 +10,8 @@ import type { PageElement, Screen } from "./fixtures/page-browser.ts";
 import type { Ask, Epic, ManagerFacts, PageData, Project, Run } from "./fixtures/page-server.ts";
 
 const ask = (more: Partial<Ask> = {}): Ask => ({ id: "q-1", bead: "alpha-1", run: null, kind: "decision", question: "Which one?", video: null, asking_pane: "pm-alpha", ...more });
-const epic = (id: string, name: string, more: Partial<Epic> = {}): Epic => ({ id, name, run_count: 0, asks: [], runs: [], manager: null, ...more });
-const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, open_epics: 0, run_count: 0, asks: [], runs: [], epics: [], ...more });
+const epic = (id: string, name: string, more: Partial<Epic> = {}): Epic => ({ id, name, run_count: 0, ask_count: more.asks?.length ?? 0, asks: [], runs: [], manager: null, ...more });
+const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, open_epics: 0, open_asks: (more.asks?.length ?? 0) + (more.epics ?? []).reduce((total, each) => total + (each.asks?.length ?? 0), 0), run_count: 0, asks: [], runs: [], epics: [], ...more });
 const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, epics: 0, runs: 0 }, projects, ...more });
 const run = (title: string, detail: string, more: Partial<Run> = {}): Run => ({ waiting: false, title, detail, ...more });
 
@@ -101,30 +101,51 @@ void test("a Manager's row says what it last answered on, when, and what is left
 	const shown = seen(row());
 	assert.deepEqual([shown[0], ...shown.slice(2)], ["claude-opus-5-6", "5h", "88% left", "resets in 3h12m", "week", "20% left"]);
 	assert.match(shown[1], /^answered \d\d:\d\d$/);
-	assert.deepEqual(withClass(row(), "manager-window-fill").map((each) => [each.attributes.get("style"), each.className.split("-").at(-1)]), [["width:88%", "green"], ["width:20%", "orange"]]);
+	assert.deepEqual(withClass(row(), "manager-window-fill").map((each) => [each.attributes.get("style"), each.className.split("-").at(-1)]), [["width:88%", "green"], ["width:20%", "green"]], "a fifth left is green: every login with a fifth or more left is green, and orange on this page would look worse than the amber under a fifth");
 	await screen.show(facts([project("alpha", { manager: answeredNow({ model: "codex-a/gpt-6.1-lumen", usage: { weekly: { left: 5, resets_at: null } } }) })]));
-	assert.deepEqual([seen(row())[0], withClass(row(), "snapshot-color-red").length], ["gpt-6.1-lumen", 1]);
+	assert.deepEqual([seen(row())[0], withClass(row(), "snapshot-color-yellow").length, withClass(row(), "snapshot-color-red").length], ["gpt-6.1-lumen", 1, 0], "less than a fifth left is amber, not red: red means a question waits");
 	await screen.show(facts([project("alpha", { manager: null })]));
 	assert.equal(row(), undefined);
 });
 
-void test("a section stays as the person left it, and opens by itself for a question new to it, at any level", async () => {
-	const screen = await open(withAsks([], []));
+void test("a folded project and an Epic inside it show in their headings how many questions they hold, the project's with its Epics', and a section where nothing waits shows none", async () => {
+	const below = ask({ id: "q-2", bead: "alpha-2", question: "Below?" });
+	const screen = await open(withAsks([ask()], [below]));
+	const badgeOf = (what: string) => withClass(section(screen.body, what).kids[0], "waiting-count")[0];
+	assert.deepEqual([[badgeOf("alpha ·").textContent, badgeOf("alpha ·").hidden], [badgeOf("The page").textContent, badgeOf("The page").hidden]], [["2", false], ["1", false]], "the project's two are its own and its Epic's together");
+	assert.deepEqual([section(screen.body, "alpha ·").open, section(screen.body, "The page").open], [false, false], "both stand folded, their numbers saying what is inside");
+	await screen.show(withAsks([], []));
+	assert.deepEqual([[badgeOf("alpha ·").textContent, badgeOf("alpha ·").hidden], [badgeOf("The page").textContent, badgeOf("The page").hidden]], [["", true], ["", true]], "nothing waiting, no number anywhere");
+});
+
+void test("after a question is answered on the page, both headings' numbers are one lower at the reload that follows", async () => {
+	const below = ask({ id: "q-2", bead: "alpha-2", question: "Below?" });
+	const screen = await openHeld(withAsks([ask()], [below]));
+	const badgeOf = (what: string) => withClass(section(screen.body, what).kids[0], "waiting-count")[0];
+	assert.deepEqual([badgeOf("alpha ·").textContent, badgeOf("The page").textContent], ["2", "1"]);
+	void tap(button(askOn(screen, "Below?"), "Yes"));
+	// The server records the answer and serves the facts without that question from then on, so the
+	// numbers read here are the ones at the reload the answer itself causes — no poll in between.
+	await screen.reply("done", 200, withAsks([ask()], []));
+	assert.deepEqual([[badgeOf("alpha ·").textContent, badgeOf("alpha ·").hidden], [badgeOf("The page").textContent, badgeOf("The page").hidden]], [["1", false], ["", true]]);
+});
+
+void test("sections stay folded on the first load and when a question arrives, and stay as the person left them, at any level", async () => {
+	const below = ask({ id: "q-2", bead: "alpha-2", question: "Below?" });
+	const screen = await open(withAsks([ask()], [below]));
 	const [outer, inner] = [section(screen.body, "alpha ·"), section(screen.body, "The page")];
-	assert.deepEqual([outer.open, inner.open], [false, false]);
+	assert.deepEqual([outer.open, inner.open], [false, false], "the first load with questions waiting leaves every section folded");
 	outer.open = true;
 	await screen.refresh();
 	assert.equal(section(screen.body, "alpha ·"), outer, "the section itself is kept");
-	assert.equal(outer.open, true);
+	assert.equal(outer.open, true, "what he opened stays open");
 	outer.open = false;
-	await screen.show(withAsks([], [ask({ question: "Below?" })]));
-	assert.deepEqual([outer.open, inner.open], [true, true]);
-	outer.open = false;
-	await screen.refresh();
-	assert.equal(outer.open, false, "the same question does not open it again");
-	await screen.show(withAsks([ask({ bead: "alpha-9", question: "Its own?" })], [ask({ question: "Below?" })]));
-	assert.equal(outer.open, true);
-	assert.ok(askOn(screen, "Its own?").parentNode === outer && askOn(screen, "Below?").parentNode === inner, "each question stands open at the level it belongs to");
+	inner.open = true;
+	await screen.show(withAsks([ask()], [below, ask({ id: "q-3", bead: "alpha-3", question: "New below?" })]));
+	assert.deepEqual([outer.open, inner.open], [false, true], "a new question does not open the section he folded, nor fold the one he opened");
+	await screen.show(withAsks([ask(), ask({ id: "q-9", bead: "alpha-9", question: "Its own?" })], [below, ask({ id: "q-3", bead: "alpha-3", question: "New below?" })]));
+	assert.deepEqual([outer.open, inner.open], [false, true], "a new question at the project's own level leaves both as he left them");
+	assert.ok(askOn(screen, "Its own?").parentNode === outer && askOn(screen, "Below?").parentNode === inner, "each question stands at the level it belongs to");
 });
 
 void test("sections follow the facts' order, and a box being typed in keeps its words and the keyboard", async () => {

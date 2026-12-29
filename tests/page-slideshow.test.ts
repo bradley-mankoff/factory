@@ -1,7 +1,8 @@
 /**
  * The status page showing a waiting slideshow, in a real browser (fac-as77.170.3): what only
- * Chrome can show — a slide turned by taps under its question at phone size with the answers
- * still in reach, the link that opens the same file alone, a poll that does not send the
+ * Chrome can show — its folded section opened by a tap on its heading, a slide turned by taps
+ * under its question at phone size with the answers still in reach, the link that opens the
+ * same file alone, a poll that does not send the
  * slideshow back to its first slide, and a script in the slideshow file held apart from the
  * page around it. Everything else about the page is tested in the stand-in browser
  * (tests/page-view.test.ts) and through its server (tests/page.test.ts), as the Epic's shared
@@ -88,6 +89,12 @@ const until = async <Found>(what: string, find: () => Promise<Found | false | nu
 	}
 };
 
+/** Taps the folded project's heading, opening the section the question stands in, as he does to reach it: sections stay folded, their red number saying what waits inside. */
+const openSection = async (page: Page): Promise<void> => {
+	await until("the project's heading", async () => (await page.locator("summary").count()) > 0);
+	await page.locator("summary span").first().click();
+};
+
 /** The slideshow frame, once the page shows it. */
 const slideshowFrame = async (page: Page): Promise<FrameLocator> => {
 	await until("the slideshow under the question", async () => (await page.locator("iframe").isVisible()));
@@ -133,6 +140,7 @@ void test("a waiting slideshow is turned with taps under its question at phone s
 	if (opened === null) {return;}
 
 	const { page, context } = opened;
+	await openSection(page);
 	const frame = await slideshowFrame(page);
 	const frameBox = await page.locator("iframe").boundingBox();
 
@@ -184,6 +192,7 @@ void test("the page's refresh does not send the slideshow back to its first slid
 	if (opened === null) {return;}
 
 	const { page } = opened;
+	await openSection(page);
 	const frame = await slideshowFrame(page);
 
 	await tapSlideshowTo(page, frame, "2 of 4");
@@ -212,6 +221,7 @@ void test("answering an earlier question does not send the next question's slide
 	if (opened === null) {return;}
 
 	const { page } = opened;
+	await openSection(page);
 	const frames = [page.frameLocator("iframe >> nth=0"), page.frameLocator("iframe >> nth=1")];
 
 	await until("both slideshows", async () => ((await page.locator("iframe").count()) === 2));
@@ -253,6 +263,7 @@ void test("a script in the slideshow file cannot reach the status page around it
 	if (opened === null) {return;}
 
 	const { page } = opened;
+	await openSection(page);
 	const frame = await slideshowFrame(page);
 	const secret = "a secret answer";
 	await page.locator(".ask textarea").fill(secret);
