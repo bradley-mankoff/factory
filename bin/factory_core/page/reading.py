@@ -3,13 +3,12 @@ and the small readings every part of the page shares.
 """
 import json
 import os
-import subprocess
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from factory_core import settings
 from factory_core.projects import is_root_bead, listed_repos, main_checkout, project_name
-from factory_core.reads import _deadline_seconds_from_env, bd_folder, text_or_none
+from factory_core.reads import _deadline_seconds_from_env, bd_folder, run_bounded, text_or_none
 
 
 # How many of the slow outside reads, and of a global go's Notice-leavings, run
@@ -63,7 +62,7 @@ def run_json(argv, cwd=None):
     A read that fails — herdr not answering, bd refusing a project — is no
     answer, never an empty list the caller mistakes for one: a broken
     project contributes nothing and hides nothing else. A bd read of this
-    server's own is cut off at bd_timeout_seconds(): subprocess.run ends
+    server's own is cut off at bd_timeout_seconds(): the bounded runner ends
     the bd process it started when the limit passes, and the cut-off read
     answers None, a read that could not answer, like any other failure.
     """
@@ -71,7 +70,7 @@ def run_json(argv, cwd=None):
     return answer if complete else None
 
 
-def run_json_partial(argv, cwd=None):
+def run_json_partial(argv, cwd=None, timeout=None, env=None):
     """A command's JSON answer with whether it finished: (answer or None, complete, stderr).
 
     `factory asks --project` can fail a read inside it and still print every
@@ -84,12 +83,28 @@ def run_json_partial(argv, cwd=None):
     printed no JSON — hands back (None, False, stderr): nothing was read.
     The command's standard error rides along for the one caller that reads
     it: the bulk gates read names each reader repo whose gates read did not
-    finish there (fac-as77.24.14).
+    finish there (fac-as77.24.14). `timeout`, where a caller names the page's
+    own limit for a read that reaches Archon (the gates and fallback reads
+    through bin/factory, fac-as77.24.16), cuts the command off at it through
+    the one bounded runner; the limits inside bin/factory asks themselves
+    stand as they are for everybody else who calls it. `env` overrides stand
+    in the environment the command runs under, whole values for the names
+    given: the gates and fallback reads hand bin/factory asks the page's
+    limit through the FACTORY_ASKS_* names it already reads, so the command
+    ends its own Archon reads at that limit — reaping them itself — ahead
+    of this runner's backstop, which would kill it outright and orphan
+    the Archon read under it with no limit at all (fac-as77.24.16).
     """
-    timeout = bd_timeout_seconds() if argv and argv[0] == "bd" else None
+    if timeout is None and argv and argv[0] == "bd":
+        timeout = bd_timeout_seconds()
     try:
-        result = subprocess.run(argv, cwd=cwd or bd_folder(argv), capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
+        result = run_bounded(
+            argv, cwd=cwd or bd_folder(argv), default_timeout=timeout,
+            env={**os.environ, **env} if env else None,
+        )
+    except OSError:
+        return None, False, ""
+    if result is None:
         return None, False, ""
     try:
         answer = json.loads(result.stdout)

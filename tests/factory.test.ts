@@ -412,6 +412,8 @@ def answer(value):
 
 if verb in os.environ.get("BD_FAIL", "").split(","):
     refuse("error: no Bead matches '" + (rest[2] if len(rest) > 2 else verb) + "'")
+if verb == "label" and len(rest) > 3 and rest[1] == "add" and rest[3] == os.environ.get("BD_FAIL_LABEL"):
+    refuse("error: database is locked")
 if not (verb in ("list", "show", "ready", "export") or (verb == "comments" and rest[1] != "add") or (verb == "label" and rest[1] == "list")):
     sys.exit(0)
 project = json.load(open(os.environ["BD_FIXTURE"])).get(repo)
@@ -1705,6 +1707,37 @@ void test("factory answer replaces the Ask's waiting-on-human label with answere
 	}
 });
 
+void test("factory answer ends with 3 when bd refuses only the answered label, and still tells the Manager", () => {
+	// The comment is written and waiting-on-human taken off before the answered label is
+	// added, so an answer whose last write bd refuses is in state: the Manager is still
+	// told, and the command ends with 3, not 1 (fac-as77.24.16). Where only the comment was
+	// written and waiting-on-human still stands, the question is still open and 1 is right.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		mac.setEnv({ BD_FAIL_LABEL: "answered" });
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 3, "recorded, but its last label was refused");
+		assert.match(result.stderr, /could not write to fac-1: bd label add failed/, "the refusal is still named");
+		assert.deepEqual(
+			bdWrites(mac).filter((call) => call[0] === "label"),
+			[
+				["label", "remove", "fac-1", "waiting-on-human"],
+				["label", "add", "fac-1", "answered"],
+			],
+			"both label writes were tried, in order",
+		);
+		assert.match(mac.notice("pm-calc"), /Yes, round up\./, "the Manager was still told");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory answer leaves one [now] Notice line naming the project, the Bead and the answer, for a running Manager", () => {
 	// The run happens in the project folder, as a screen or a Project Manager does, so the
 	// pane's Notice file is the one the project's .archon/.env names (fac-3mz.2).
@@ -2283,7 +2316,7 @@ void test("factory answer inside a Run for a stopped Project Manager of a paused
 
 		const result = mac.run(["answer", "fac-1", "Ship it tonight."], repo);
 
-		assert.notEqual(result.status, 0, "inside a Run the answer ends nonzero, naming factory answer, as before");
+		assert.equal(result.status, 3, "inside a Run the recorded answer ends with 3, naming factory answer, as before (fac-as77.24.16)");
 		assert.match(result.stderr, /the answer waits for pm-calc/, "standard error says that the answer waits");
 		assert.equal(mac.herdrCalls().some((call) => call.startsWith("workspace create") || call.startsWith("pane run")), false, "nobody is opened");
 		assert.match(mac.notice("pm-calc").trim(), /\[now\] The Human answered Ask fac-1 in calc: Ship it tonight\.$/, "the line is in the Notice file");
@@ -2595,7 +2628,7 @@ void test("factory answer whose tell-pm refuses is reported as its failure, not 
 
 		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
 
-		assert.notEqual(result.status, 0, "a tell-pm failure ends non-zero");
+		assert.equal(result.status, 3, "a tell-pm failure after the answer was recorded ends with 3: recorded, but not told (fac-as77.24.16)");
 		assert.match(result.stderr, /bin\/tell-pm could not tell pm-calc/, "the report names tell-pm's failure");
 		assert.doesNotMatch(result.stderr, /no Manager runs yet/, "the report does not say no Manager is running when one was found");
 		assert.ok(bdWrites(mac).some((call) => call[0] === "comments" && call[1] === "add"), "the answer is on the Bead");
@@ -2620,7 +2653,7 @@ void test("factory answer whose tell-pm never answers ends within the limit and 
 		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
 
 		assert.ok(Date.now() - at < 15_000, "the answer ended within the limit, not for herdr's half minute");
-		assert.notEqual(result.status, 0, "no answer in time is not told");
+		assert.equal(result.status, 3, "no answer in time is not told, though the answer was recorded: 3 (fac-as77.24.16)");
 		assert.match(result.stderr, /bin\/tell-pm did not answer within 2 seconds/, "standard error says no answer came within the limit");
 		assert.match(result.stderr, /bin\/tell-pm could not tell pm-calc/, "and that tell-pm could not tell the Manager");
 		assert.doesNotMatch(result.stdout, /told pm-calc/, "nobody is said to have been told");
@@ -4040,7 +4073,7 @@ for (const { decision, words, said } of [
 
 			const result = mac.run(["answer", "run-a", decision, ...words], repo);
 
-			assert.notEqual(result.status, 0, "a missing record is a failure");
+			assert.equal(result.status, 3, "a missing record after Archon took the answer ends with 3: given, but not recorded on the Bead (fac-as77.24.16)");
 			assert.ok(mac.archonCalls().some((call) => call.args[1] === decision), "Archon took the answer");
 			assert.equal(mac.notice("pm-calc").trim().slice("2026-11-18 18:51 [now] ".length), `The Human answered Ask fac-1 in calc: ${said}`);
 			assert.match(result.stderr, /fac-1 has no record of the answer/);
@@ -4429,7 +4462,7 @@ void test("factory answer inside a Run never starts a Manager in the person's de
 
 			const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
 
-			assert.notEqual(result.status, 0, `factory answer exits nonzero for ${JSON.stringify(runEnv)}`);
+			assert.equal(result.status, 3, `factory answer ends with 3 for ${JSON.stringify(runEnv)}: recorded, but its Manager was not opened inside a Run`);
 			assert.match(result.stderr, /^factory answer: refused inside a Run/, `the first line names the command typed and the reason for ${JSON.stringify(runEnv)}`);
 			assert.match(result.stderr, /use a named server/, `the refusal says a named server works for ${JSON.stringify(runEnv)}`);
 			assert.match(result.stdout, /recorded the Human's answer on fac-1/, `the recorded answer is still said for ${JSON.stringify(runEnv)}`);

@@ -62,6 +62,17 @@ exits nonzero with the refusal naming factory answer.
 A gate's answer that Beads cannot record still sends its Notice, because Archon has already taken it
 and a second try finds no gate. The command then says the record is missing and exits nonzero.
 
+Where the answer is in state and only something after it failed, the command exits 3, its own
+status for "recorded, but …": bd refused only the answered label, after the comment was written
+and waiting-on-human taken off; bin/tell-pm could not leave the Notice (or gave no answer in
+time), or who to tell could not be looked up; the refusal above inside a Run; and a gate's Bead
+comment that Beads refused after Archon took the answer. In the label case the telling still
+happens first, as it does for a gate. A screen reading the status takes the question out of what
+it keeps on 0 and on 3, and leaves it in on every other status, where the answer did not get into
+state — a comment written while waiting-on-human still stands is still an open question, and 1
+is right there. Every other exit here — a refusal before anything is written, a usage error —
+is 1, as before.
+
 What was done goes to standard output, and what went wrong to standard error, also when the answer
 was recorded and the command exits 0. So a screen tells a warning from a plain success by whether
 standard error is empty.
@@ -86,6 +97,30 @@ from factory_core.runs import run_details
 
 # What an answer given with --ask is refused with when its question is not the one waiting.
 QUESTION_GONE = "factory: the question has changed or is no longer open, so nothing was recorded"
+
+
+# The exit status for an answer already in state — its comment written and waiting label off,
+# or given to Archon at a gate — where only what followed failed: bd refused the answered label,
+# the Notice could not be left or who to tell could not be looked up, or Beads refused the
+# comment Archon had already been given the answer ahead of (fac-as77.24.16). It stands apart
+# from 1, where the answer did not get into state, so a reader of the status need not guess
+# from the words.
+RECORDED_BUT = 3
+
+
+def _recorded_but(message):
+    """Ends the command with `RECORDED_BUT`, saying `message` on standard error: the answer is
+    in state and only what followed it failed, so no second try should be made to record it."""
+    print(message, file=sys.stderr)
+    raise SystemExit(RECORDED_BUT)
+
+
+def _tell_then_recorded_but(tell):
+    """Tells the Manager, then ends with `RECORDED_BUT`: the answer is recorded — its comment
+    stands and waiting-on-human is off — but bd refused the answered label, which standard
+    error named in record_answer, so the telling happens before the status is given."""
+    tell()
+    sys.exit(RECORDED_BUT)
 
 
 # The one sentence answers given in any other shape are refused with, showing the
@@ -136,7 +171,7 @@ def _leave_notice(label, notice, done, open_new=False):
     if not told.left:
         if told.trouble:
             sys.stderr.write(told.trouble + "\n")
-        sys.exit(f"factory: {done}, but bin/tell-pm could not tell {label}")
+        _recorded_but(f"factory: {done}, but bin/tell-pm could not tell {label}")
     return told
 
 
@@ -151,7 +186,13 @@ def _tell(bead, notice, done, label, repo):
     if label and here == label:
         print(f"factory: {done}; {label} is the pane this command runs in, so no Notice was left.")
         return
-    manager, open_new = _manager_for(bead, label, repo)
+    try:
+        manager, open_new = _manager_for(bead, label, repo)
+    except Exception as error:
+        # The answer is recorded and only the telling could not be made: who to tell is read
+        # from the record, and a record that cannot be read must not end the command with a
+        # traceback and 1 where the answer stands (fac-as77.24.16).
+        _recorded_but(f"factory: {done}, but the Manager to tell could not be looked up ({error})")
     if here and manager.label == here:
         print(f"factory: {done}; {here} is the pane this command runs in, so no Notice was left.")
         return
@@ -173,7 +214,7 @@ def _tell(bead, notice, done, label, repo):
         print(f"factory: {done}.")
         refusal = managers.refusal_inside_a_run("factory answer")
         if refusal:
-            sys.exit(f"{refusal}\nfactory: {waits}")
+            _recorded_but(f"{refusal}\nfactory: {waits}")
         print(f"factory: no Manager runs yet to act on it ({reason}); {waits}", file=sys.stderr)
         return
     started = f"; started {manager.label}" if f"started {manager.label}" in sent else ""
@@ -204,12 +245,19 @@ def _answer_gate(run, decision, words):
     def tell():
         label = starter
         if decision == REJECT:
-            epic = epic_of_bead(repo, bead)
-            owner = managers.owner_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
+            try:
+                epic = epic_of_bead(repo, bead)
+                owner = managers.owner_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
+            except Exception:
+                # Archon has the answer; a lookup that fails here must not undo the telling
+                # to the pane that started the Run, which is the fallback below anyway.
+                owner = None
             label = owner.label if owner else starter
         _tell_answered(bead, said, label, repo, f"gave Archon the Human's answer for {bead}" if written.returncode != 0 else "")
         if written.returncode != 0:
-            sys.exit(1)
+            # Archon has the answer and the Manager was told; only the Bead's record is
+            # missing, which standard error already named above: recorded-but, not refused.
+            sys.exit(RECORDED_BUT)
 
     return tell
 
@@ -307,8 +355,9 @@ def _answer_by_number(ask, ask_id, by_number):
     # Cards without pictures keep the one dotted sentence they always had, typed
     # words spanning lines included; cards with them stand line by line.
     said = "\n".join(segments) if any_pictures else " ".join(segments)
-    record_answer(ask, said)
-    return partial(_tell_answered, ask, said, fields.get("asking_pane") or "", repo)
+    labelled = record_answer(ask, said)
+    told = partial(_tell_answered, ask, said, fields.get("asking_pane") or "", repo)
+    return told if labelled else partial(_tell_then_recorded_but, told)
 
 
 def _answer_waiting_gate(ask, ask_id, decision, words):
@@ -334,9 +383,10 @@ def _answer_in_words(ask, ask_id, words, mark):
         mark = bare_yes_or_no(words)
     repo = os.getcwd()
     fields = _open_ask_fields(ask, ask_id)
-    record_answer(ask, words, mark)
+    labelled = record_answer(ask, words, mark)
     said = f'{mark}: {words}' if mark and bare_yes_or_no(words) != mark else words
-    return partial(_tell_answered, ask, said, fields.get("asking_pane") or "", repo)
+    told = partial(_tell_answered, ask, said, fields.get("asking_pane") or "", repo)
+    return told if labelled else partial(_tell_then_recorded_but, told)
 
 
 def answer(argv):

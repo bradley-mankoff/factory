@@ -173,6 +173,8 @@ details { border-top: var(--border-size-1) solid var(--line); padding: var(--siz
 summary { cursor: pointer; font-weight: var(--font-weight-6); padding: var(--size-1) 0; }
 /* How many questions wait in a section, in its heading: a red counter that stands out from the heading's words and reads in either scheme, because --failed and --on-failed are each redefined together in the dark block above (white on the light scheme's dark red, the near-black ground on its light red). Nothing waiting shows no counter (the span is hidden), and it is no button: no border, no shadow, only the number. */
 .waiting-count { margin-left: var(--size-2); padding: 0 var(--size-2); border-radius: var(--radius-round); background: var(--failed); color: var(--on-failed); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-7); font-variant-numeric: tabular-nums; }
+/* Beside that number where a read of the section's questions did not finish: the number counts what was read, and these quiet words say more may wait, or that the questions are not known where nothing was read (fac-as77.24.16). */
+.asks-may-wait { margin-left: var(--size-2); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-5); color: var(--muted); }
 /* A count in a project's heading ("2 Epics", "0 Runs") never breaks between its number and its word, where the heading wraps over two lines on the phone (fac-as77.24.10). */
 .heading-count { white-space: nowrap; }
 details details { margin-left: var(--size-3); }

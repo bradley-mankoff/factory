@@ -145,7 +145,7 @@ import zlib
 
 from factory_core.reads import (
     ASK_PROJECT_TIMEOUT_SECONDS, ASK_READ_TIMEOUT_SECONDS, ASK_TIMEOUT_SECONDS, AskReadLimits,
-    _deadline_seconds_from_env, archon_list, bd_json, bd_write, local_date, run_bounded,
+    _deadline_seconds_from_env, archon_list, bd_json, bd_write, local_date, run_bd, run_bounded,
     stop_reads_when_signalled,
 )
 from factory_core.place import BIN, FACTORY_DEMOS, FACTORY_ROOT, file_value, verb_usage
@@ -1112,11 +1112,20 @@ def record_answer(bead, words, mark=""):
     """Writes an answer into state: the dated comment, then the label swap.
 
     The answer goes on the Bead before the label moves, so an Ask labelled answered always
-    carries the words its status promises.
+    carries the words its status promises. Hands back whether that last label landed: where
+    bd refused only it, the comment stands and waiting-on-human is already off, so the answer
+    is recorded in everything but its label — False, for the caller to tell the Manager still
+    and end as recorded-but (answers.py). A refusal of the comment or of taking
+    waiting-on-human off ends the command as bd_write always has: the question still stands.
     """
     bd_write(bead, "comments", "add", bead, answer_comment(words, mark))
     bd_write(bead, "label", "remove", bead, LABEL)
-    bd_write(bead, "label", "add", bead, ANSWERED)
+    written = run_bd("label", "add", bead, ANSWERED, track=False)
+    if written.returncode != 0:
+        sys.stderr.write(written.stderr)
+        sys.stderr.write(f"factory: could not write to {bead}: bd label add failed\n")
+        return False
+    return True
 
 
 def comment_text(comment):

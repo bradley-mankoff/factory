@@ -3,11 +3,15 @@ from factory_core import managers
 from factory_core.page.bars import BAR_PAGES, bar_snapshot
 
 
-def latest_manager_turns():
-    """What each running Manager last answered on, by its label: {label: {at, model}}."""
+def latest_manager_turns(up=None):
+    """What each running Manager last answered on, by its label: {label: {at, model}}.
+
+    `up`, the Managers a caller has already read (`managers.running()` in
+    the same breath), stands in for that read, so a build or a re-read reads
+    the record once for both answers (fac-as77.24.16)."""
     return {
         manager.label: {"at": manager.last_answer_at, "model": f"{manager.login}/{manager.model}"}
-        for manager in managers.running()
+        for manager in (managers.running() if up is None else up)
         if manager.last_answer_at and manager.model
     }
 

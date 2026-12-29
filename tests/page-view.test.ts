@@ -110,6 +110,16 @@ void test("the page counts what is going and gives each project and Epic a headi
 	const unknown = section(screen.body, "alpha ·").kids[0].textContent;
 	assert.match(unknown, /Epics not known · 0 Runs$/, "an Epic count that is not known is said in words");
 	assert.doesNotMatch(unknown, /0 Epics|null|undefined/);
+	await screen.show(facts([project("alpha", { open_epics: 3, run_count: null, epics: [epic("alpha-1", "The page", { run_count: null })] })], { counts: { projects: 1, epics: 1, runs: null } }));
+	const runsUnknown = section(screen.body, "alpha ·").kids[0].textContent;
+	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic · Runs not known", "the top line says the Runs are not known and shows no 0 for them");
+	assert.match(runsUnknown, /3 Epics · Runs not known$/, "and the project's heading says the same for its Runs");
+	assert.match(section(screen.body, "The page").kids[0].textContent, /^The page · Runs not known$/, "and an Epic's heading does too");
+	assert.doesNotMatch(runsUnknown, /0 Runs|null|undefined/);
+	await screen.show(facts([project("alpha", { open_epics: 3, run_count: 1, epics: [one] })], { counts: { projects: 1, epics: 1, runs: 1 }, built_at: "2026-12-29T21:55:00", stale: true }));
+	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic · 1 Run in motion · as of 21:55", "a state served old says as of the time it was taken");
+	await screen.show(facts([project("alpha", { open_epics: 3, run_count: 1, epics: [one] })], { counts: { projects: 1, epics: 1, runs: 1 }, built_at: "2026-12-29T22:10:00", stale: false }));
+	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic · 1 Run in motion", "and the words go once a newer one comes");
 });
 
 void test("each Run is a line under its Epic, one that waits marked, and the lines follow the facts", async () => {
@@ -149,6 +159,17 @@ void test("a folded project and an Epic inside it show in their headings how man
 	assert.deepEqual([section(screen.body, "alpha ·").open, section(screen.body, "The page").open], [false, false], "both stand folded, their numbers saying what is inside");
 	await screen.show(withAsks([], []));
 	assert.deepEqual([[badgeOf("alpha ·").textContent, badgeOf("alpha ·").hidden], [badgeOf("The page").textContent, badgeOf("The page").hidden]], [["", true], ["", true]], "nothing waiting, no number anywhere");
+});
+
+void test("a heading whose questions could not all be read keeps the red number of those read and says more may wait, or that its questions are not known when none were read", async () => {
+	const screen = await open(withAsks([ask()], [ask({ id: "q-2", bead: "alpha-2", question: "Below?" })]));
+	const heading = (what: string) => section(screen.body, what).kids[0];
+	const words = (what: string) => withClass(heading(what), "asks-may-wait")[0];
+	assert.deepEqual([[words("alpha ·")?.textContent ?? "", words("alpha ·")?.hidden ?? true], [words("The page")?.textContent ?? "", words("The page")?.hidden ?? true]], [["", true], ["", true]], "no words stand beside a number read whole");
+	await screen.show(facts([project("alpha", { open_asks: 1, asks_incomplete: true, asks: [ask()], epics: [epic("alpha-1", "The page", { asks: [], ask_count: 0, asks_incomplete: true })] })]));
+	assert.deepEqual([withClass(heading("alpha ·"), "waiting-count")[0].textContent, words("alpha ·")?.textContent, words("The page")?.textContent], ["1", "more may wait", "questions not known"], "the number stays for what was read, and Epic with nothing read says its questions are not known");
+	await screen.show(withAsks([ask()], []));
+	assert.deepEqual([words("alpha ·")?.hidden ?? true, words("The page")?.hidden ?? true], [true, true], "once the reads finish the words go");
 });
 
 void test("after a question is answered on the page, both headings' numbers are one lower at the reload that follows", async () => {

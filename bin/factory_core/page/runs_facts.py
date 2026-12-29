@@ -2,11 +2,13 @@
 Runs page, where each stands under the Epic that holds its Bead and that Epic's project, whichever pane
 started it. name_of is the one place that names a Run, and a build waiting to start, for both.
 """
+import copy
+import threading
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
 from factory_core import epics, record, runs
-from factory_core.page.reading import beads_by_id, beads_of_projects, name_order
+from factory_core.page.reading import archon_timeout_seconds, beads_by_id, beads_of_projects, name_order
 from factory_core.projects import is_root_bead
 
 # What a Runs page's address can keep, by project and by Epic id. The information icons on the main
@@ -111,17 +113,34 @@ def _facts(going, by_project):
     return found
 
 
+# The Run lines last read for each project, by project name: while Archon cannot say which Runs are
+# going, the lines last shown keep their project's place on the page (its counts say the Runs are
+# not known), as an unfinished gates read keeps the gates last shown (fac-as77.24.16).
+_LAST_RUN_LINES = {}
+
+
+_LAST_RUN_LINES_LOCK = threading.Lock()
+
+
 def run_lines_by_project(going, beads):
-    """The main page's Run lines, by project, named from each project's `beads`, the paused ones first.
-    None show while Archon cannot say which Runs are `going`. A line shows what the Run builds and
-    what its step runs on only — no Bead id and no Workflow name, which the Runs page keeps."""
+    """The main page's Run lines, by project, named from each project's `beads`, the paused ones first,
+    beside whether `going` was read at all: (lines, known). While Archon cannot say which Runs are
+    going (`going` None) the lines last shown stand and known is False, so no count is made from
+    them. A line shows what the Run builds and what its step runs on only — no Bead id and no
+    Workflow name, which the Runs page keeps."""
+    global _LAST_RUN_LINES
+    if going is None:
+        with _LAST_RUN_LINES_LOCK:
+            return copy.deepcopy(_LAST_RUN_LINES), False
     lines = {}
-    for run in sorted(_facts(going or [], _by_project_and_id(beads)), key=lambda run: not run["paused"]):
+    for run in sorted(_facts(going, _by_project_and_id(beads)), key=lambda run: not run["paused"]):
         lines.setdefault(run["project"], []).append({
             "epic_id": run["epic_id"], "title": run["title"],
             "waiting": run["paused"], "detail": " · ".join(part for part in (run["step"], run["on"]) if part),
         })
-    return lines
+    with _LAST_RUN_LINES_LOCK:
+        _LAST_RUN_LINES = copy.deepcopy(lines)
+    return lines, True
 
 
 def _keeps(kept, project, epic_id):
@@ -165,7 +184,7 @@ def runs_page(query, questions):
     question on the main page waits for."""
     named = parse_qs(query or "")
     kept = {name: named[name][0] for name in FILTERS if named.get(name)}
-    going, starts = runs.going(), runs.waiting()
+    going, starts = runs.going(timeout=archon_timeout_seconds()), runs.waiting()
     projects_named = {run.project for run in going or []} | {start["project"] for start in starts} | {kept.get("project", "")}
     by_project = _by_project_and_id(beads_of_projects(projects_named))
     shown = dict(kept)

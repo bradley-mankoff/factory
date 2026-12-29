@@ -9,9 +9,11 @@ import re
 import secrets
 import subprocess
 from factory_core import settings, upkeep as upkeep_module
+from factory_core.answers import RECORDED_BUT
 from factory_core.page.freshness import invalidate_cache
 from factory_core.page.main_screen import roadmap_entry
 from factory_core.asks import bare_yes_or_no
+from factory_core.page.questions import forget_answered_ask
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import below_priority_floor, priority_floor
@@ -396,8 +398,21 @@ def answer_ask(payload):
     except OSError as error:
         return 502, f"factory answer could not be run: {error}"
     # The answered Ask is gone, or another stands where the page showed this one, so
-    # the next poll must rebuild rather than serve the build that still shows it.
-    invalidate_cache()
+    # the next poll must rebuild rather than serve the build that still shows it. The
+    # last state is kept behind that rebuild, for a poll that times out on it or finds
+    # it failing (fac-as77.24.16): this Ask is taken out of it where the answer was
+    # recorded — exit 0, or factory answer's own 3 where the answer is in state and
+    # only what followed it failed (its Notice, or the Bead comment behind a gate's
+    # answer) — and left in it on every other exit, where the answer did not get into
+    # state and its still-open question (and the page's typed words under it) stays.
+    # A round answered by number is answered whole, so it leaves with the rest. The
+    # answered question also leaves the memory of questions last shown at the same
+    # moment, by its id, so a build or quick re-read that read it before the answer
+    # cannot write it back, and no unfinished read merges it back while it cannot finish.
+    recorded = result.returncode in (0, RECORDED_BUT)
+    if recorded:
+        forget_answered_ask(repo, bead, run, ask_id)
+    invalidate_cache((project, bead, run) if recorded else None)
     if result.returncode != 0:
         return 409, (result.stderr or result.stdout).strip() or "factory answer refused the answer"
     return 200, result.stderr.strip()

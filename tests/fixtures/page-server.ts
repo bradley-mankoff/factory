@@ -51,7 +51,10 @@ export type ManagerFacts = { pane: string; model: string; at: string; usage?: { 
 export type Epic = {
 	id: string;
 	name: string;
-	run_count: number;
+	/** Its Runs going, or null while Archon cannot say which Runs are going. */
+	run_count: number | null;
+	/** Whether a read that could have found more of its questions did not finish. */
+	asks_incomplete?: boolean;
 	/** Its open questions, as its heading shows them. */
 	ask_count: number;
 	asks: Array<Ask>;
@@ -65,7 +68,12 @@ export type Project = {
 	due?: string | null;
 	open_epics?: number | null;
 	open_asks?: number;
-	run_count: number;
+	/** Whether a read that could have found more of its questions did not finish. */
+	asks_incomplete?: boolean;
+	/** Whether the gates it shows were read whole. */
+	gates_incomplete?: boolean;
+	/** Its Runs going, or null while Archon cannot say which Runs are going. */
+	run_count: number | null;
 	asks: Array<Ask>;
 	runs?: Array<Run>;
 	manager?: ManagerFacts | null;
@@ -120,7 +128,11 @@ export type SettingsData = {
 };
 
 export type PageData = {
-	counts: { projects: number; epics: number; runs: number };
+	/** Runs is null while Archon cannot say which Runs are going, never 0 for them. */
+	counts: { projects: number; epics: number; runs: number | null };
+	/** When the build behind this answer was taken, and whether it is older than the page's stale limit. */
+	built_at?: string;
+	stale?: boolean;
 	pages?: Array<{ title: string; href: string; current: boolean }>;
 	priority_floor?: number | null;
 	/** Mistyped settings, this Mac's and each project's, to warn about at the top of the main page. */

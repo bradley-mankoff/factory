@@ -203,12 +203,12 @@ def bd_folder(command):
     return command[2] if command[:2] == ["bd", "-C"] and os.path.isdir(command[2]) else None
 
 
-def _spawn(command, cwd):
-    """Starts one read or write with its output captured as text."""
-    return subprocess.Popen(command, cwd=cwd or bd_folder(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def _spawn(command, cwd, env=None):
+    """Starts one read or write with its output captured as text, under `env` where one is given."""
+    return subprocess.Popen(command, cwd=cwd or bd_folder(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
 
 
-def _launch_read(command, cwd):
+def _launch_read(command, cwd, env=None):
     """Starts one bounded read and registers it, as one step a stop signal cannot break into.
 
     Checking the stopping flag, spawning the read and registering it happen
@@ -230,7 +230,7 @@ def _launch_read(command, cwd):
     with _RUNNING_READS_LOCK:
         process = None
         if not _STOPPING.is_set():
-            process = _spawn(command, cwd)
+            process = _spawn(command, cwd, env)
             _RUNNING_READS.add(process)
     if _STOPPING.is_set():
         _finish_stop()
@@ -336,7 +336,7 @@ def stop_reads_when_signalled():
         pass
 
 
-def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None, track=True):
+def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None, track=True, env=None):
     """Runs one external read, cut off at a hard deadline, or None when it does not answer.
 
     The one timeout plumbing every bounded read shares — a bd read, an Archon read, a
@@ -353,7 +353,8 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
     the killed read left behind holding those pipes does not hold the read past its limit
     (fac-as77.141.8). While it runs it is registered, unless track=False, where
     `stop_reads_when_signalled` can end it: only reads register, never a bd write
-    (fac-as77.141). An OSError propagates: the caller words its own refusal for the
+    (fac-as77.141). `env`, where given, is the whole environment the command runs
+    under. An OSError propagates: the caller words its own refusal for the
     command it ran.
     """
     if limits is not None:
@@ -366,7 +367,7 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
             return None
     else:
         timeout = default_timeout
-    process = _launch_read(command, cwd) if track else _spawn(command, cwd)
+    process = _launch_read(command, cwd, env) if track else _spawn(command, cwd, env)
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

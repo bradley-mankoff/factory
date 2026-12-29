@@ -89,7 +89,7 @@ function keyForAsk(projectName, ask) {
 // says that something inside waits, one tap away.
 // The one thing that opens sections for him is an address naming a question
 // (showHashTarget below). Nothing waiting shows no number.
-function section(key, parent, headerText, position, waiting) {
+function section(key, parent, headerText, position, waiting, incomplete) {
   let entry = sections.get(key);
 
   if (!entry) {
@@ -106,16 +106,25 @@ function section(key, parent, headerText, position, waiting) {
     // number it is handed, and shows nothing where nothing waits.
     const badge = document.createElement('span');
     badge.className = 'waiting-count';
+    // Beside the number, where a read that could have found more questions
+    // for this section did not finish: the number stays the count of those
+    // read, and these words say so. With nothing read they say the
+    // questions are not known instead (fac-as77.24.16).
+    const more = document.createElement('span');
+    more.className = 'asks-may-wait';
     header.append(title);
     header.append(badge);
+    header.append(more);
     element.append(header);
-    entry = { section: element, header, title, badge };
+    entry = { section: element, header, title, badge, more };
     sections.set(key, entry);
   }
 
   entry.title.textContent = headerText;
   entry.badge.textContent = waiting ? String(waiting) : '';
   entry.badge.hidden = !waiting;
+  entry.more.textContent = incomplete ? (waiting ? 'more may wait' : 'questions not known') : '';
+  entry.more.hidden = !incomplete;
   placeAt(parent, entry.section, position);
 
   return entry;
@@ -1594,8 +1603,20 @@ function renderGlobal(data, container) {
   runsInfoIcon('global\0runs', globalEntry.floorRow, runsHref, null, null);
 }
 
-// A count with the word that agrees with it: '1 project', '2 projects'.
+// The time a served build was taken at, as the person reads it on his phone: HH:MM.
+function asOfWhen(builtAt) {
+  const taken = new Date(builtAt);
+
+  if (Number.isNaN(taken.getTime())) {return '';}
+
+  return taken.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+}
+
+// A count with the word that agrees with it: '1 project', '2 projects'. A count that is not
+// known (null) is said in words, never as 0: 'Runs not known'.
 function counted(count, word) {
+  if (count === null || count === undefined) {return word[0].toUpperCase() + word.slice(1) + 's not known';}
+
   return count + ' ' + word + (count === 1 ? '' : 's');
 }
 
@@ -1823,9 +1844,13 @@ function render(data) {
   renderSidebar(data.pages);
   renderSettingWarnings(data);
   renderGlobal(data, document.getElementById('global'));
+  // A build older than the page's stale limit — and the last state kept after an action,
+  // whatever its age — is served with the time it was taken (its `built_at`, set by the
+  // server for that answer), never as if it were current.
+  const staleWords = data.stale && data.built_at ? ' · as of ' + asOfWhen(data.built_at) : '';
   document.getElementById('counts').textContent =
     counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.epics, 'Epic') + ' · ' +
-    counted(data.counts.runs, 'Run') + ' in motion';
+    (data.counts.runs === null || data.counts.runs === undefined ? counted(data.counts.runs, 'Run') : counted(data.counts.runs, 'Run') + ' in motion') + staleWords;
   const main = document.getElementById('projects');
   const runsHref = runsPageHref(data);
   const shown = new Set();
@@ -1865,7 +1890,7 @@ function render(data) {
     // The header's words stop where its priority control stands, and the
     // project's counts follow the controls: name, waiting number, priority,
     // go, counts.
-    const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++, project.open_asks);
+    const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++, project.open_asks, project.asks_incomplete);
     heldSections.push({ header: projectEntry.header, words: project.project, waiting: project.open_asks, section: projectEntry.section, parentSection: null });
     const controls = projectControls(project.project, projectEntry.header, project.priority);
     // The project's information icon (fac-as77.24.2): every Run of this
@@ -1873,7 +1898,7 @@ function render(data) {
     runsInfoIcon(project.project + '\0runs', projectEntry.header, runsHref, project.project, null);
     // An Epic count no finished Beads read has answered is None in the facts
     // and is said in words here, never as 0.
-    const epicsCount = project.open_epics === null || project.open_epics === undefined ? 'Epics not known' : counted(project.open_epics, 'Epic');
+    const epicsCount = counted(project.open_epics, 'Epic');
     // Each count in its own part (.heading-count in style.css never breaks), so a heading
     // wrapping over two lines on the phone cannot part a number from its word (fac-as77.24.10).
     controls.counts.textContent = '';
@@ -1902,7 +1927,7 @@ function render(data) {
       // The Epic sections sit under the summary, the Project
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
-      const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++, epic.ask_count);
+      const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++, epic.ask_count, epic.asks_incomplete);
       heldSections.push({ header: epicEntry.header, words: project.project + ' \u203a ' + (epic.name || epic.id), waiting: epic.ask_count, section: epicEntry.section, parentSection: projectEntry.section });
       // That section's information icon (fac-as77.24.2): only its Epic's Runs.
       runsInfoIcon(epicKey + '\0runs', epicEntry.header, runsHref, project.project, epic.id);

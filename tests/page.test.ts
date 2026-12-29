@@ -258,9 +258,24 @@ void test("while Archon cannot be read the page still shows the Managers and the
 	mac.stand("archon-broken", "");
 	const page = await servePage(mac);
 	const data = await page.data();
-	assert.deepEqual([data.counts, asksOf(data, "alpha").length], [{ projects: 1, epics: 1, runs: 0 }, 1]);
+	assert.deepEqual([data.counts, asksOf(data, "alpha").length], [{ projects: 1, epics: 1, runs: null }, 1], "Runs Archon cannot name are not known, never counted as none");
+	assert.equal(data.projects[0].run_count, null, "and the project's own Run count says the same");
 	assert.deepEqual([data.runs_building, data.projects_going], [null, null], "what goes now is not known while Archon cannot be read, not stated as a number");
 	assert.match((await page.ask("/runs/data.json")).body, /Archon could not be read/);
+});
+
+void test("a project shown for its Runs alone stays while Archon cannot be read, with its Runs not known", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [task("alpha-1")] });
+	mac.runs([run("run-live", "alpha", { user_message: "pm-alpha · alpha-1" })]);
+	const page = await servePage(mac);
+	assert.deepEqual([(await page.data()).projects.map((each) => each.project), (await page.data()).projects[0].run_count], [["alpha"], 1]);
+	mac.stand("archon-broken", "");
+	const kept = await page.until("the picture made without Archon", (each) => (each.counts.runs === null ? each : false));
+	assert.deepEqual([kept.projects.map((each) => each.project), kept.projects[0].run_count, kept.counts], [["alpha"], null, { projects: 1, epics: 0, runs: null }], "the project does not leave for a read that could not say, and no 0 stands for its Runs");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
+	const again = await page.until("Archon answering again", (each) => (each.counts.runs === 1 ? each : false));
+	assert.equal(again.projects[0].run_count, 1, "and the count the answering Archon gives stands again");
 });
 
 void test("the project's priority is its root Bead's, never that of another Bead carrying the label", async () => {
@@ -305,6 +320,686 @@ void test("the server reads nothing until the page asks, and builds at most once
 	await Promise.all([page.data(), page.data(), page.data()]);
 	assert.ok(once > 0);
 	assert.equal(reads(), once);
+});
+
+void test("when nobody asked the page for longer than a minute, the first answer holds a Manager started meanwhile", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac, { HUB_STALE_AFTER_SECONDS: "1" });
+	assert.deepEqual((await page.data()).projects[0].epics, [], "no section stands while no Manager of the Epic runs");
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	await pause(1.3);
+	const first = await page.data();
+	assert.deepEqual(first.projects[0].epics.map((each) => each.id), ["alpha-1"], "the first answer after the quiet minute waited for the new build, and holds the Manager");
+});
+
+void test("when that fresh read takes longer than its limit, the last state is served with the time it was taken until a newer one comes", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_STALE_AFTER_SECONDS: "1", HUB_FRESH_WAIT_SECONDS: "1", HUB_ARCHON_TIMEOUT_SECONDS: "10" });
+	const first = await page.data();
+	assert.deepEqual([first.projects[0].epics.map((each) => each.id), first.stale ?? false, first.built_at !== undefined], [["alpha-1"], false, true]);
+	mac.manager("em-alpha-alpha-2", { role: "em", epic: "alpha-2", folder, state: "idle" });
+	mac.stand("archon-runs-slow", "4");
+	await pause(1.3);
+	const began = Date.now();
+	const served = await page.data();
+	assert.ok(Date.now() - began < 3500, "the wait for the new build is bounded");
+	assert.deepEqual([served.projects[0].epics.map((each) => each.id), served.stale, served.built_at], [["alpha-1"], true, first.built_at], "the last state stands, said to be as of when it was taken");
+	const fresh = await page.until("the newer state", (each) => (!each.stale && each.projects[0]?.epics.some((one) => one.id === "alpha-2") ? each : false));
+	assert.deepEqual([fresh.stale, fresh.built_at === first.built_at], [false, false], "until a poll brings the new one, whose time stands in its place");
+});
+
+void test("a build that ends in failure lets the next one start", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac);
+	assert.deepEqual((await page.data()).projects[0].epics, []);
+	const store = join(mac.factory, "record.db");
+	chmodSync(store, 0o000);
+
+	try {
+		await pause(0.6);
+		await page.data();
+		await pause(0.5);
+	} finally {
+		chmodSync(store, 0o644);
+	}
+
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	const held = await page.until("the section from the build after the failed one", (each) => (each.projects[0]?.epics.some((one) => one.id === "alpha-1") ? each : false));
+	assert.deepEqual(held.projects[0].epics.map((each) => each.id), ["alpha-1"], "the failed build cleared its claim, so this build ran");
+});
+
+void test("a synchronous build that fails before it starts lets the next poll build", async () => {
+	const mac = factoryHome();
+
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac);
+	const projectsFile = join(mac.home, ".config", "factory", "projects");
+
+	chmodSync(projectsFile, 0o000);
+
+	try {
+		await assert.rejects(page.ask("/data.json"));
+	} finally {
+		chmodSync(projectsFile, 0o644);
+	}
+
+	const data = await page.data();
+
+	assert.deepEqual(data.projects.map((each) => each.project), ["alpha"], "the failed first build left no claim standing for the next poll to wait behind for ever");
+});
+
+void test("a quick re-read keeps the gates' own unfinished flag from the entry it patches, though a newer build has read the gates whole and not landed yet", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" })] });
+	const beta = mac.project("beta", { beads: [epic("beta-1")] });
+
+	mac.runs([run("run-gate", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1.1", working_path: alpha, question: "Right?" })]);
+	mac.stand("archon-broken", "");
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "8" });
+	const first = await page.data();
+
+	assert.deepEqual([first.projects.find((each) => each.project === "alpha")?.open_asks, first.projects.find((each) => each.project === "alpha")?.asks_incomplete], [0, true], "the server starts while Archon refuses, so alpha's gate is not known whole");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
+	slow(beta, { list: 20 });
+	await pause(0.6);
+
+	const attentions = () => mac.log("archon").split("\n").filter((line) => line.includes("attention")).length;
+	const beforeBuild = attentions();
+
+	void page.data();
+
+	for (let tries = 0; attentions() <= beforeBuild && tries < 100; tries++) {await pause(0.1);}
+
+	assert.ok(attentions() > beforeBuild, "the newer build is reading alpha's gate");
+	await pause(1);
+	ask(mac, alpha, "alpha-1.1", "decision", "Now?");
+
+	const patched = await page.until("the quick re-read", (each) => (asksOf(each, "alpha").some((one) => one.question === "Now?") && asksOf(each, "alpha").length === 1 ? each : false));
+	const alphaEntry = patched.projects.find((each) => each.project === "alpha");
+
+	assert.deepEqual([alphaEntry?.open_asks, alphaEntry?.asks_incomplete, alphaEntry?.epics[0]?.asks_incomplete], [1, true, true], "the patched entry's gates were not read whole, and the newer build that read them whole has not landed yet");
+
+	const landed = await page.until("the newer build landed", (each) => (asksOf(each, "alpha").length === 2 && !each.projects.find((one) => one.project === "alpha")?.asks_incomplete ? each : false));
+
+	assert.deepEqual(asksOf(landed, "alpha").map((each) => each.question).sort(), ["Now?", "Right?"], "once the build lands, the gate and the Bead question stand together and the words go");
+});
+
+void test("a gate that arrives after a whole read and cannot be described is not counted as none", async () => {
+	const mac = factoryHome();
+
+	mac.project("alpha", { beads: [task("alpha-1")] });
+	const page = await servePage(mac);
+
+	assert.deepEqual((await page.data()).projects, [], "no gate, and nothing open, so no project stands");
+
+	const folder = join(mac.home, "projects", "alpha");
+
+	mac.runs([run("gate-1", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Right?" })]);
+	mac.stand("archon-broken-args", "get gate-1");
+
+	const refused = await page.until("the arriving gate refused", (each) => (each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual([refused.projects[0].project, refused.projects[0].open_asks, asksOf(refused, "alpha")], ["alpha", 0, []], "Archon listed the gate but could not describe it and nothing was kept for it: not whole, beside a number of none read");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
+
+	const read = await page.until("the gate described", (each) => (asksOf(each, "alpha").length === 1 && !each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual([read.projects[0].open_asks, read.projects[0].asks_incomplete], [1, false]);
+});
+
+void test("a project that was not on the page is not put there by a comments read that could not finish, by the quick re-read or by the build after it", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "2" });
+
+	assert.deepEqual((await page.data()).projects, [], "nothing stands in alpha, so no project is on the page");
+
+	ask(mac, folder, "alpha-1", "decision", "Now?");
+	slow(folder, { comments: 5 });
+
+	const patched = await page.data();
+
+	assert.deepEqual(patched.projects, [], "the quick re-read could not read the question's comments, and alpha was not there before, so it is not put there");
+
+	await pause(3);
+
+	assert.deepEqual((await page.data()).projects, [], "and the build that read the Beads the same way does not put it there either");
+
+	slow(folder, {});
+
+	const read = await page.until("the question read", (each) => (asksOf(each, "alpha").length === 1 ? each : false));
+
+	assert.deepEqual([read.projects[0]?.open_asks, read.projects[0]?.asks_incomplete], [1, false], "once the comments can be read the question stands, and alpha with it");
+});
+
+void test("a project whose only standing reason is a question that cannot be read keeps its place when the Beads themselves cannot be read next", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2")] });
+
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	ask(mac, folder, "alpha-1", "decision", "One?");
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "2", HUB_ARCHON_TIMEOUT_SECONDS: "2" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1");
+
+	assert.ok(shown?.id, "alpha stands for its first question, read whole");
+	assert.equal((await page.act("/answer", { project: "alpha", bead: "alpha-1", run: shown.run, ask: shown.id, answer: "Done." })).status, 200);
+
+	ask(mac, folder, "alpha-2", "decision", "Two?");
+	slow(folder, { comments: 5 });
+
+	const unread = await page.until("the second question unread", (each) => (each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual([unread.projects.map((each) => each.project), unread.projects[0]?.open_asks, asksOf(unread, "alpha")], [["alpha"], 0, []], "the first question is answered and the second could not be read: alpha, already there, keeps its place with nothing read");
+
+	writeFileSync(join(folder, ".beads", "broken"), "");
+	// A changed manifest, so the cached Beads read is not served again and the build really does fall back.
+	writeFileSync(join(folder, ".beads", "dolt", ".dolt", "noms", "manifest"), "a different store state");
+
+	// The first build to land may have begun before the Beads broke; the next began after it landed, so after the break.
+	const landed = await page.until("a build landed", (each) => (each.built_at !== unread.built_at ? each : false));
+	const still = await page.until("the next build landed under the broken Beads", (each) => (each.built_at !== landed.built_at ? each : false));
+
+	assert.deepEqual([still.projects.map((each) => each.project), still.projects[0]?.open_asks, still.projects[0]?.asks_incomplete], [["alpha"], 0, true], "the Beads themselves cannot be read now, through the fallback read: alpha still keeps its place, said not known");
+
+	rmSync(join(folder, ".beads", "broken"));
+	slow(folder, {});
+
+	const read = await page.until("both reads whole again", (each) => (asksOf(each, "alpha").map((one) => one.question).includes("Two?") && !each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual([read.projects[0]?.open_asks, asksOf(read, "alpha").map((each) => each.question)], [1, ["Two?"]], "once the reads finish the second question stands and the words go");
+});
+
+void test("a resting project is not put on the page by a gates read that could not finish, while a project already there keeps its place and the words", async () => {
+	const mac = factoryHome();
+
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	mac.project("beta", { beads: [epic("beta-1", { status: "closed" }), task("beta-1.1", { parent: "beta-1", status: "closed" })] });
+	const page = await servePage(mac);
+
+	assert.deepEqual((await page.data()).projects.map((each) => each.project), ["alpha"], "beta rests: nothing open in it, so it stands nowhere");
+
+	mac.stand("archon-broken", "");
+
+	const unread = await page.until("the failed gates read", (each) => (each.counts.runs === null ? each : false));
+
+	assert.deepEqual(unread.projects.map((each) => each.project), ["alpha"], "no paused Run could be read for any project, so no question is known to wait in beta, and beta is not put there by the failed read");
+	assert.equal(unread.projects[0]?.asks_incomplete, true, "alpha, already on the page, keeps its place and says its questions are not known beside its number");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
+
+	const read = await page.until("Archon answering again", (each) => (each.counts.runs === 0 ? each : false));
+
+	assert.deepEqual([read.projects.map((each) => each.project), read.projects[0]?.asks_incomplete], [["alpha"], false], "once the read finishes the words go, and beta still rests off the page");
+});
+
+void test("a cut-off comments read followed by a refusing Archon keeps the Bead question's number with the gates said beside it", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" })] });
+
+	ask(mac, folder, "alpha-1.1", "decision", "Now?");
+	slow(folder, { comments: 5 });
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "2" });
+	const first = await page.data();
+
+	assert.deepEqual([first.projects[0].open_asks, first.projects[0].asks_incomplete], [0, true], "the comments could not be read and nothing was kept");
+
+	slow(folder, {});
+	mac.stand("archon-broken", "");
+
+	const refused = await page.until("the Bead question read while Archon refuses", (each) => (asksOf(each, "alpha").length === 1 && each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual([refused.projects[0].open_asks, refused.projects[0].epics[0]?.asks_incomplete, asksOf(refused, "alpha").map((each) => each.question)], [1, true, ["Now?"]], "the Bead question counts again, and the gates' failed read is said beside it");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
+
+	const read = await page.until("Archon answering again", (each) => (asksOf(each, "alpha").length === 1 && !each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.equal(read.projects[0].asks_incomplete, false);
+});
+
+void test("a cut-off comments read followed by a quick re-read keeps the shown question and says more may wait", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2")] });
+
+	ask(mac, folder, "alpha-1", "decision", "One?");
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "2", HUB_CACHE_SECONDS: "600" });
+
+	assert.deepEqual([(await page.data()).projects[0].open_asks, (await page.data()).projects[0].asks_incomplete], [1, false]);
+
+	slow(folder, { comments: 6 });
+	ask(mac, folder, "alpha-2", "decision", "Two?");
+
+	const patched = await page.until("the quick re-read with cut-off comments", (each) => (asksOf(each, "alpha").length === 1 && each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual([patched.projects[0].open_asks, asksOf(patched, "alpha").map((each) => each.question)], [1, ["One?"]], "the shown question is kept whole, and the unread Bead's question is said beside its number");
+
+	slow(folder, {});
+	assert.equal(mac.run("factory", ["ask", "alpha-2", "decision", "--replace", "Two again?"], { cwd: folder }).status, 0);
+
+	const read = await page.until("both questions read", (each) => (asksOf(each, "alpha").length === 2 && !each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual(read.projects[0].open_asks, 2);
+});
+
+void test("after an answer, the next poll waits at most the fresh wait for its build and serves the last state without the answered question", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+
+	ask(mac, folder, "alpha-1", "decision", "When?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "6", HUB_FRESH_WAIT_SECONDS: "2" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1");
+
+	assert.ok(shown?.id, "the question stands before it is answered");
+
+	mac.stand("archon-hang-args", "workflow runs --all");
+	assert.equal((await page.act("/answer", { project: "alpha", bead: "alpha-1", run: shown.run, ask: shown.id, answer: "Ship it tonight." })).status, 200);
+
+	const began = Date.now();
+	const served = await page.data();
+
+	assert.ok(Date.now() - began < 4000, "the poll after the answer did not wait out the hanging listing's six seconds");
+	assert.deepEqual([askOn(served, "alpha", "alpha-1"), served.built_at, served.stale], [undefined, first.built_at, true], "the last state stands without the answered question, said to be as of the time it was taken whatever its age");
+
+	const landed = await page.until("the build the hanging listing held up", (each) => (each.counts.runs === null ? each : false));
+
+	assert.equal(askOn(landed, "alpha", "alpha-1"), undefined, "and the build that lands still does not put the answered question back");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+
+	const current = await page.until("Archon answering again", (each) => (each.counts.runs === 0 ? each : false));
+
+	assert.equal(current.counts.runs, 0);
+});
+
+void test("after an answer, when builds fail the page serves the last state without the answered question instead of an error", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+
+	ask(mac, folder, "alpha-1", "decision", "When?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac);
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1");
+
+	assert.ok(shown?.id, "the question stands before it is answered");
+	assert.equal((await page.act("/answer", { project: "alpha", bead: "alpha-1", run: shown.run, ask: shown.id, answer: "Ship it tonight." })).status, 200);
+
+	const store = join(mac.factory, "record.db");
+
+	chmodSync(store, 0o000);
+
+	try {
+		const served = await page.data();
+
+		assert.deepEqual([askOn(served, "alpha", "alpha-1"), served.built_at], [undefined, first.built_at], "the last state, without the answered question, instead of a dropped connection");
+	} finally {
+		chmodSync(store, 0o644);
+	}
+
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+
+	const held = await page.until("a build after the failures", (each) => (each.projects[0]?.epics.some((one) => one.id === "alpha-1") ? each : false));
+
+	assert.deepEqual(held.projects[0].epics.map((each) => each.id), ["alpha-1"], "and the next build runs once the record can be read again");
+});
+
+void test("an answer that is refused keeps its still-open question in the last state the page falls back on", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+
+	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Right?" })]);
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "6", HUB_FRESH_WAIT_SECONDS: "2" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1");
+
+	assert.ok(shown?.id, "the gate stands before it is answered");
+
+	mac.stand("archon-hang-args", "workflow runs --all");
+	mac.stand("archon-broken-args", "reject");
+
+	const refused = await page.act("/answer", { project: "alpha", bead: "alpha-1", run: shown.run, ask: shown.id, decision: "no", answer: "Send it back." });
+
+	assert.deepEqual([refused.status, /could not reject/.test(refused.message)], [409, true], refused.message);
+
+	const began = Date.now();
+	const served = await page.data();
+
+	assert.ok(Date.now() - began < 4000, "the poll after the refusal is bounded like one after a recorded answer");
+	assert.deepEqual([asksOf(served, "alpha").map((each) => each.question), served.projects[0].open_asks, served.stale], [["Right?"], 1, true], "nothing was recorded, so the question stays, and the state is said to be as of its taken time");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
+
+	const landed = await page.until("the build after the refusal", (each) => (each.counts.runs === 1 && !each.stale ? each : false));
+
+	assert.deepEqual([asksOf(landed, "alpha").map((each) => each.question), landed.projects[0].asks_incomplete], [["Right?"], false]);
+});
+
+void test("an answer recorded on a Bead whose Notice could not be left leaves the last state, and is still refused to the page as it was", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+
+	ask(mac, folder, "alpha-1", "decision", "When?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "6", HUB_FRESH_WAIT_SECONDS: "2", FACTORY_TELL_TIMEOUT_SECONDS: "0.05" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1");
+
+	assert.ok(shown?.id, "the question stands before it is answered");
+
+	mac.stand("archon-hang-args", "workflow runs --all");
+
+	const refused = await page.act("/answer", { project: "alpha", bead: "alpha-1", run: shown.run, ask: shown.id, answer: "Ship it tonight." });
+
+	assert.deepEqual([refused.status, /could not tell pm-alpha/.test(refused.message)], [409, true], refused.message);
+	assert.deepEqual(bead(mac, "alpha", "alpha-1").labels, ["answered"], "the answer was recorded on the Bead before its Notice failed");
+
+	const began = Date.now();
+	const served = await page.data();
+
+	assert.ok(Date.now() - began < 4000, "the poll after the recorded answer is bounded");
+	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_asks, served.stale], [[], 0, true], "a recorded answer's question is not put back because its Notice failed: factory answer ends 3 there, and the page takes the question out on 3 as on 0");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+
+	const landed = await page.until("the build after the recorded answer", (each) => (each.counts.runs === 0 ? each : false));
+
+	assert.equal(askOn(landed, "alpha", "alpha-1"), undefined, "and the build that lands still does not put it back");
+});
+
+void test("a gate Archon took whose Bead comment Beads refused leaves the last state and the gates last shown, so it stays away while Archon cannot be read", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" })] });
+
+	mac.runs([run("gate-1", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1.1", working_path: folder, question: "Right?" })]);
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "6", HUB_FRESH_WAIT_SECONDS: "2" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1.1");
+
+	assert.equal(shown?.question, "Right?", "the gate stands before it is answered");
+
+	mac.stand("archon-hang-args", "workflow runs --all");
+	writeFileSync(join(folder, ".beads", "broken"), "");
+
+	const refused = await page.act("/answer", { project: "alpha", bead: "alpha-1.1", run: shown?.run, ask: shown?.id, answer: "Yes", decision: "yes" });
+
+	rmSync(join(folder, ".beads", "broken"));
+
+	assert.deepEqual([refused.status, /has no record of the answer/.test(refused.message)], [409, true], refused.message);
+
+	const served = await page.data();
+
+	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_asks, served.stale], [[], 0, true], "Archon took the gate's answer, so its question leaves the kept state though Beads refused the comment: factory answer ends 3 there");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+	mac.stand("archon-broken", "");
+
+	const unread = await page.until("a build whose gates read Archon refused", (each) => (each.counts.runs === null ? each : false));
+
+	assert.deepEqual([asksOf(unread, "alpha"), unread.projects[0].asks_incomplete], [[], true], "the answered gate does not come back from the gates last shown while Archon cannot be read");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
+
+	const landed = await page.until("Archon answering again", (each) => (each.counts.runs === 1 && !each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual(asksOf(landed, "alpha"), [], "and the gate stays gone once Archon answers again");
+});
+
+void test("an answer whose last label Beads refused leaves the kept state, the comment standing recorded and the waiting label gone", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+
+	ask(mac, folder, "alpha-1", "decision", "When?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "6", HUB_FRESH_WAIT_SECONDS: "2", BD_FAIL_LABEL: "answered" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1");
+
+	assert.ok(shown?.id, "the question stands before it is answered");
+
+	mac.stand("archon-hang-args", "workflow runs --all");
+
+	const refused = await page.act("/answer", { project: "alpha", bead: "alpha-1", run: shown.run, ask: shown.id, answer: "Ship it tonight." });
+
+	assert.deepEqual([refused.status, /bd label add failed/.test(refused.message)], [409, true], refused.message);
+	assert.deepEqual(bead(mac, "alpha", "alpha-1").labels, [], "the comment was written and waiting-on-human taken off; only the answered label was refused, so the answer is in state and factory answer ends 3");
+	assert.match(bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "", /Ship it tonight\.$/);
+
+	const served = await page.data();
+
+	assert.deepEqual([asksOf(served, "alpha"), served.stale], [[], true], "the question leaves the kept state on 3, though the reply to the page is still 409");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+
+	const landed = await page.until("the build after the recorded answer", (each) => (each.counts.runs === 0 ? each : false));
+
+	assert.equal(askOn(landed, "alpha", "alpha-1"), undefined, "and the landed build does not put it back");
+});
+
+void test("an answer recorded before its Manager could not be looked up leaves the kept state, with no traceback for the page to show", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+
+	ask(mac, folder, "alpha-1", "decision", "When?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "6", HUB_FRESH_WAIT_SECONDS: "2" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1");
+
+	assert.ok(shown?.id, "the question stands before it is answered");
+
+	mac.stand("archon-hang-args", "workflow runs --all");
+	const store = join(mac.factory, "record.db");
+
+	chmodSync(store, 0o000);
+
+	let refused: Awaited<ReturnType<typeof page.act>>;
+
+	try {
+		refused = await page.act("/answer", { project: "alpha", bead: "alpha-1", run: shown.run, ask: shown.id, answer: "Ship it tonight." });
+	} finally {
+		chmodSync(store, 0o644);
+	}
+
+	assert.deepEqual([refused.status, /recorded the Human's answer on alpha-1, but/.test(refused.message), /Traceback/.test(refused.message)], [409, true, false], refused.message);
+	assert.deepEqual(bead(mac, "alpha", "alpha-1").labels, ["answered"], "the answer was recorded before the Manager lookup failed");
+
+	const served = await page.data();
+
+	assert.deepEqual([asksOf(served, "alpha"), served.stale], [[], true], "only what followed the recorded answer failed, so factory answer ends 3 and the question leaves the kept state");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+
+	const landed = await page.until("the build after the recorded answer", (each) => (each.counts.runs === 0 ? each : false));
+
+	assert.equal(askOn(landed, "alpha", "alpha-1"), undefined, "and the landed build does not put it back");
+});
+
+void test("an answered gate stays away when a build that began before the answer finishes after it, into memory the next failed gates read merges from", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" })] });
+
+	mac.runs([run("gate-1", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1.1", working_path: folder, question: "Right?" })]);
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	slow(folder, { list: 6 });
+	const page = await servePage(mac, { HUB_FRESH_WAIT_SECONDS: "2" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1.1");
+
+	assert.equal(shown?.question, "Right?", "the gate stands before it is answered");
+
+	await pause(0.6);
+	const lists = () => mac.log("bd").split("\n").filter((line) => line.startsWith("list")).length;
+	const beforeBuild = lists();
+
+	void page.data();
+
+	for (let tries = 0; lists() <= beforeBuild && tries < 100; tries++) {await pause(0.1);}
+
+	assert.ok(lists() > beforeBuild, "a background build is reading alpha's Beads, slowly");
+
+	const answered = await page.act("/answer", { project: "alpha", bead: "alpha-1.1", run: shown?.run, ask: shown?.id, answer: "Yes", decision: "yes" });
+
+	assert.equal(answered.status, 200, answered.message);
+
+	mac.stand("archon-broken", "");
+
+	const unread = await page.until("a build landed while Archon refuses", (each) => (each.counts.runs === null ? each : false));
+
+	assert.deepEqual([asksOf(unread, "alpha"), unread.projects[0]?.asks_incomplete], [[], true], "the build that began before the answer finished after it, but the gate it read does not come back from the gates last shown");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
+	slow(folder, {});
+
+	const landed = await page.until("Archon answering again", (each) => (each.counts.runs === 1 && !each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual(asksOf(landed, "alpha"), [], "and the gate stays gone once Archon answers again");
+});
+
+void test("an answered Bead question does not come back through the fallback read when the project's Beads cannot be read just after the answer", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+
+	ask(mac, folder, "alpha-1", "decision", "When?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_FRESH_WAIT_SECONDS: "2" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1");
+
+	assert.ok(shown?.id, "the question stands before it is answered");
+	assert.equal((await page.act("/answer", { project: "alpha", bead: "alpha-1", run: shown.run, ask: shown.id, answer: "Ship it tonight." })).status, 200);
+	assert.deepEqual(bead(mac, "alpha", "alpha-1").labels, ["answered"], "the answer is recorded on the Bead");
+
+	writeFileSync(join(folder, ".beads", "broken"), "");
+
+	const unread = await page.until("a build through the fallback read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual([asksOf(unread, "alpha"), unread.projects[0]?.open_asks], [[], 0], "the fallback read merged what was last shown beside what it could not read, but the answered question is not among what was last shown any more");
+
+	rmSync(join(folder, ".beads", "broken"));
+
+	const landed = await page.until("the Beads readable again", (each) => (each.counts.runs === 0 && !each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual(asksOf(landed, "alpha"), [], "and it stays gone once the Beads can be read again");
+});
+
+void test("a round answered by number leaves the last state whole, with nothing said to wait behind its number", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+
+	askRound(mac, folder, "alpha-1");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "6", HUB_FRESH_WAIT_SECONDS: "2" });
+	const first = await page.data();
+	const shown = askOn(first, "alpha", "alpha-1");
+
+	assert.ok(shown?.id, "the round stands before it is answered");
+
+	mac.stand("archon-hang-args", "workflow runs --all");
+
+	const posted = await page.act("/answer", { project: "alpha", bead: "alpha-1", run: shown.run, ask: shown.id, answers: [{ number: 4, yes: true }, { number: 5, yes: true }, { number: 6, yes: true }] });
+
+	assert.equal(posted.status, 200, posted.message);
+	assert.deepEqual(bead(mac, "alpha", "alpha-1").labels, ["answered"], "the round was answered in full");
+
+	const began = Date.now();
+	const served = await page.data();
+
+	assert.ok(Date.now() - began < 4000, "the poll after the round answer is bounded");
+	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_asks, served.projects[0].asks_incomplete, served.stale], [[], 0, false, true], "the answered round is not put back, and nothing of it is said to wait: every question of the round was recorded, the unanswered ones as left open");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+
+	const landed = await page.until("the build after the round answer", (each) => (each.counts.runs === 0 && !each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.deepEqual(asksOf(landed, "alpha"), [], "and the landed build agrees: nothing stands");
+});
+
+void test("a gates read cut off at the page's limit leaves no Archon process running behind it", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+
+	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Alpha?" })]);
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1" });
+
+	assert.equal(asksOf(await page.data(), "alpha").length, 1);
+
+	mac.stand("archon-hang-args", "attention");
+	await pause(0.6);
+
+	const began = Date.now();
+
+	void page.data();
+
+	const cut = await page.until("the cut-off gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.ok(Date.now() - began < 3500, "the build ended at the page's limit");
+	assert.equal(asksOf(cut, "alpha").length, 1, "and the gate last shown stands");
+
+	const pid = Number(readFileSync(join(mac.env.STAND_INS ?? "", "archon-hang.pid"), "utf8").trim());
+
+	await pause(0.5);
+
+	assert.throws(() => process.kill(pid, 0), "no hanging Archon child was orphaned behind the cut-off factory asks");
+
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+
+	const read = await page.until("the gates read whole again", (each) => (!each.projects[0]?.asks_incomplete ? each : false));
+
+	assert.equal(asksOf(read, "alpha").length, 1);
+});
+
+void test("a project that joins by a quick re-read shows no 0 for Runs while Runs are not known", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1", { status: "closed" }), task("alpha-1.1", { parent: "alpha-1" })] });
+
+	mac.stand("archon-broken-args", "--status running");
+	const page = await servePage(mac, { HUB_CACHE_SECONDS: "600" });
+	const first = await page.data();
+
+	assert.deepEqual([first.projects, first.counts.runs], [[], null], "nothing open, and the Runs are not known");
+
+	ask(mac, folder, "alpha-1.1", "decision", "Now?");
+
+	const joined = await page.until("the project joined by the quick re-read", (each) => (each.projects[0] && asksOf(each, "alpha").length === 1 ? each : false));
+
+	assert.deepEqual([joined.projects[0].run_count, joined.projects[0].epics[0]?.run_count, joined.counts.runs], [null, null, null], "no 0 stands for Runs that are not known, in the project, its Epic, or the counts");
+});
+
+void test("an answer is recorded while the build its own recording started is still running, and that build does not put it back", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	ask(mac, folder, "alpha-1", "decision", "One?");
+	ask(mac, folder, "alpha-2", "decision", "Two?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "10" });
+	const [one, two] = [await shownOn(page, "alpha", "alpha-1"), await shownOn(page, "alpha", "alpha-2")];
+	mac.stand("archon-runs-slow", "6");
+	assert.equal((await page.act("/answer", { ...one, answer: "Yes one." })).status, 200);
+	const listings = () => mac.log("archon").split("\n").filter((line) => line.includes('"runs"')).length;
+	const beforeBuild = listings();
+	const building = page.data();
+
+	for (let tries = 0; listings() <= beforeBuild && tries < 100; tries++) {await pause(0.1);}
+
+	assert.ok(listings() > beforeBuild, "the build the first answer started is running");
+
+	const began = Date.now();
+	assert.equal((await page.act("/answer", { ...two, answer: "Yes two." })).status, 200);
+	assert.ok(Date.now() - began < 4000, "the second answer did not wait behind the build the first one started");
+	const settled = await building;
+	assert.deepEqual(asksOf(settled, "alpha"), [], "neither answered question is put back by the build that began before the second answer");
 });
 
 void test("a new question shows at once though a build waits on slow gates, and stays when that older build ends", async () => {
@@ -414,11 +1109,90 @@ void test("gates stay as they were shown while the paused Runs cannot be read", 
 	const page = await servePage(mac, { HUB_CACHE_SECONDS: "0" });
 	assert.equal(asksOf(await page.data(), "alpha").length, 1);
 	mac.stand("archon-broken", "");
-	const kept = await page.until("a picture made without Archon", (each) => (each.counts.runs === 0 ? each : false));
+	const kept = await page.until("a picture made without Archon", (each) => (each.counts.runs === null ? each : false));
 	assert.deepEqual(asksOf(kept, "alpha").map((each) => each.question), ["Alpha?"]);
 	mac.runs([]);
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
 	await page.until("the answered gate gone", (each) => asksOf(each, "alpha").length === 0);
+});
+
+void test("a Bead question whose comments cannot be read is not counted as none waiting, and a project not already there is put there only once it is read", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [task("alpha-1")] });
+	const beta = mac.project("beta", { beads: [epic("beta-1"), task("beta-1.1", { parent: "beta-1" })] });
+	ask(mac, alpha, "alpha-1", "decision", "Alpha?");
+	ask(mac, beta, "beta-1.1", "decision", "Beta?");
+	slow(alpha, { comments: 5 });
+	slow(beta, { comments: 5 });
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "2" });
+	const data = await page.data();
+	const alphaEntry = data.projects.find((each) => each.project === "alpha");
+	const betaEntry = data.projects.find((each) => each.project === "beta");
+	assert.equal(alphaEntry, undefined, "nothing read of alpha's only question, and alpha was not on the page before: the failed read does not put it there (fac-as77.24.16)");
+	assert.deepEqual([betaEntry?.epics[0]?.ask_count, betaEntry?.epics[0]?.asks_incomplete, betaEntry?.asks_incomplete], [0, true, true], "beta stands for its open Epic, so the Epic holding its unread Bead says its questions are not known beside a number of none read");
+	slow(alpha, {});
+	slow(beta, {});
+	const read = await page.until("both questions read", (each) => (asksOf(each, "alpha").length === 1 && asksOf(each, "beta").length === 1 ? each : false));
+	assert.deepEqual([read.projects.find((each) => each.project === "alpha")?.asks_incomplete, read.projects.find((each) => each.project === "beta")?.epics[0]?.asks_incomplete], [false, false], "once the reads finish the words go");
+});
+
+void test("a gate Archon listed but could not describe makes the gates not whole, beside the gate that was read", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2")] });
+
+	const gates = (first: string) => [
+		run("gate-1", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: first }),
+		run("gate-2", "alpha", { status: "paused", user_message: "pm-alpha · alpha-2", working_path: folder, question: "Two?" }),
+	];
+
+	mac.runs(gates("One?"));
+	mac.stand("archon-broken-args", "get gate-2");
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.deepEqual([asksOf(data, "alpha").map((each) => each.question), data.projects[0].open_asks, data.projects[0].asks_incomplete], [["One?"], 1, true], "the read gate keeps its number and the unread one is said beside it, though nothing was kept for it");
+
+	mac.runs(gates("One again?"));
+	const again = await page.until("the changed first gate on a still unfinished read", (each) => (asksOf(each, "alpha")[0]?.question === "One again?" ? each : false));
+	assert.deepEqual([again.projects[0].open_asks, again.projects[0].asks_incomplete], [1, true], "a later unfinished read is still not whole, not read whole because a gate stands last shown");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
+	const read = await page.until("both gates described", (each) => (asksOf(each, "alpha").length === 2 ? each : false));
+	assert.deepEqual([read.projects[0].open_asks, read.projects[0].asks_incomplete], [2, false], "once Archon describes both, the words go");
+});
+
+void test("a question read whole keeps its number when a later Archon read fails, with more may wait beside it", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" })] });
+	ask(mac, folder, "alpha-1.1", "decision", "Now?");
+	const page = await servePage(mac);
+	const first = await page.data();
+	assert.deepEqual([first.projects[0].open_asks, first.projects[0].asks_incomplete, first.projects[0].epics[0]?.asks_incomplete], [1, false, false]);
+	mac.stand("archon-broken", "");
+	const failed = await page.until("the failed gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
+	assert.deepEqual([failed.projects[0].open_asks, failed.projects[0].epics[0]?.ask_count, failed.projects[0].epics[0]?.asks_incomplete, asksOf(failed, "alpha").map((each) => each.question)], [1, 1, true, ["Now?"]], "the question just read keeps its red number, and the failed read is said beside it");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
+	const read = await page.until("the gates read whole again", (each) => (asksOf(each, "alpha").length === 1 && !each.projects[0]?.asks_incomplete ? each : false));
+	assert.equal(read.projects[0].asks_incomplete, false);
+});
+
+void test("questions from a fallback read that did not finish are not read whole on the next poll either, and a project whose Beads were never read stays said not known", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" })] });
+	const beta = mac.project("beta", { beads: [task("beta-1")] });
+	ask(mac, alpha, "alpha-1.1", "decision", "Alpha?");
+	const gate = (question: string) => run("run-gate", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1.1", working_path: alpha, question });
+	mac.runs([gate("Gate?")]);
+	slow(alpha, { list: 4, export: 4 });
+	slow(beta, { list: 4, export: 4 });
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "1", HUB_ARCHON_TIMEOUT_SECONDS: "1" });
+	const data = await page.data();
+	assert.deepEqual([data.projects.map((each) => each.project), data.projects.find((each) => each.project === "alpha")?.open_epics, data.projects.find((each) => each.project === "alpha")?.asks_incomplete], [["alpha", "beta"], null, true], "beta, whose Beads were never read and which holds no question, is shown as not known rather than left out");
+	mac.runs([gate("Gate again?")]);
+	const again = await page.until("the changed gate through another unfinished fallback", (each) => (asksOf(each, "alpha").some((one) => one.question === "Gate again?") ? each : false));
+	assert.equal(again.projects.find((each) => each.project === "alpha")?.asks_incomplete, true, "nothing was ever read whole in between, so the count is still not whole");
+	slow(alpha, {});
+	slow(beta, {});
+	const read = await page.until("both projects read whole", (each) => (each.projects.find((one) => one.project === "alpha")?.open_asks === 2 && !each.projects.find((one) => one.project === "alpha")?.asks_incomplete ? each : false));
+	assert.deepEqual([read.projects.find((one) => one.project === "alpha")?.epics[0]?.ask_count, read.projects.some((one) => one.project === "beta")], [2, false], "the Epic holds both questions once read, and beta, now known to hold nothing open, leaves");
 });
 
 void test("a question's comments and Spec are read once while no Bead changes, and again in the next picture after one does", async () => {
@@ -480,6 +1254,58 @@ void test("a change of priority bd does not finish is refused in time, and says 
 		const refused = await page.act("/priority", { project: "alpha", priority: 1 });
 		assert.deepEqual([refused.status, words.test(refused.message)], [502, true], refused.message);
 	}
+});
+
+void test("while somebody looks, a poll waits at most the two seconds for a slow project's re-read and shows the quick project's question in that same answer", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1")] });
+	const beta = mac.project("beta", { beads: [epic("beta-1")] });
+	const page = await servePage(mac);
+	await page.data();
+	slow(alpha, { comments: 6 });
+	ask(mac, alpha, "alpha-1", "decision", "Slow?");
+	ask(mac, beta, "beta-1", "decision", "Quick?");
+	const began = Date.now();
+	const first = await page.data();
+	assert.ok(Date.now() - began < 3500, "the poll waited out its two seconds, not the slow project's six");
+	assert.ok(askOn(first, "beta", "beta-1"), "the quick project's patch landed inside that same wait");
+});
+
+void test("with Archon that never answers, an answer on a Bead is recorded and the page still answers, then is current again when Archon answers", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	ask(mac, folder, "alpha-1", "decision", "When?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1" });
+	const shown = await shownOn(page, "alpha", "alpha-1");
+	mac.stand("archon-hang-args", "workflow runs --all");
+	const began = Date.now();
+	assert.equal((await page.act("/answer", { ...shown, answer: "Ship it tonight." })).status, 200, "the answer is recorded though Archon never answers");
+	assert.match(bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "", /Ship it tonight\.$/);
+	const answered = await page.data();
+	assert.ok(Date.now() - began < 15_000, "neither the answer nor the next poll waited for a hanging listing");
+	assert.deepEqual([askOn(answered, "alpha", "alpha-1"), answered.counts.runs], [undefined, null], "the answered question is gone and the Runs are not known, not none");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+	const current = await page.until("Archon answering again", (each) => (each.counts.runs === 0 ? each : false));
+	assert.deepEqual([askOn(current, "alpha", "alpha-1"), current.counts.runs], [undefined, 0], "the next state is current once Archon answers again");
+});
+
+void test("a gates read cut off at the page's limit ends the build there and keeps the gates last shown", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Alpha?" })]);
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1" });
+	assert.deepEqual([asksOf(await page.data(), "alpha").map((each) => each.question), (await page.data()).projects[0].asks_incomplete], [["Alpha?"], false]);
+	mac.stand("archon-slow", "4");
+	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Alpha again?" })]);
+	await pause(0.6);
+	const began = Date.now();
+	void page.data();
+	const cut = await page.until("the cut-off gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
+	assert.ok(Date.now() - began < 3500, "the build ended at the page's limit for its gates read, not at the slow queue's answer");
+	assert.deepEqual([asksOf(cut, "alpha").map((each) => each.question), cut.projects[0].open_asks], [["Alpha?"], 1], "the gates last shown stand beside the words that the read did not finish");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-slow"));
+	await page.until("the changed gate once the read finishes", (each) => (asksOf(each, "alpha")[0]?.question === "Alpha again?" && !each.projects[0]?.asks_incomplete ? each : false));
 });
 
 void test("a build that began before a change does not put the old order back", async () => {

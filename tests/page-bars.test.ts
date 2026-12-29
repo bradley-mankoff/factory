@@ -130,6 +130,21 @@ void test("the main page never tells an app somebody looks, and does not wait fo
 	assert.ok(!existsSync(join(barsFolder(mac), "usage-bar.wanted")));
 });
 
+void test("while an app's snapshot program runs slowly for its own page, the main page is built without waiting for it", async () => {
+	const mac = macWithPages();
+	mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
+	program(mac, "usage-bar-snapshot", `sleep 6; cat <<'END'\n${example("usage-bar")}\nEND`);
+	const page = await servePage(mac);
+	const ownPage = barData(page, "/usage/");
+	await pause(0.6);
+	assert.equal(calls(mac, "usage-bar-snapshot"), 1, "the app's own page has its program running");
+	const began = Date.now();
+	const data = await page.data();
+	assert.ok(Date.now() - began < 4000, "the main page did not wait behind the lock the slow program held");
+	assert.deepEqual(data.projects.map((each) => each.project), ["alpha"]);
+	assert.equal((await ownPage).snapshot?.title, "Usage", "and the app's own page gets its fresh snapshot when the program answers");
+});
+
 void test("a Mac without the app has no such page to open, and one whose app fails says so in a line", async () => {
 	const mac = macWithPages();
 	const page = await servePage(mac);
@@ -356,6 +371,17 @@ void test("polls of the Runs page read a project's Beads again only once one cha
 	change(mac, folder);
 	await runsData(page);
 	assert.equal(lists(mac), 2);
+});
+
+void test("with an Archon that never answers, the Runs page answers within the page's limit and says Archon could not be read", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [{ id: "alpha-1" }] });
+	mac.stand("archon-hang-args", "workflow runs --all");
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1" });
+	const began = Date.now();
+	const data = await runsData(page);
+	assert.ok(Date.now() - began < 4000, "the answer did not wait for a hanging listing");
+	assert.deepEqual([data.projects, /Archon could not be read/.test(data.message ?? "")], [null, true]);
 });
 
 void test("the first answer of the Runs page says which Run waits for him without making the main page's picture", async () => {
