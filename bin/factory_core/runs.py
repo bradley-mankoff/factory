@@ -50,7 +50,7 @@ from datetime import datetime, timezone
 
 from factory_core import managers, start_requests
 from factory_core.build_order import why as build_order_why
-from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.projects import listed_repos, main_checkout, project_name
 from factory_core.reads import archon_json, run_bounded, text_or_none
 
@@ -540,7 +540,7 @@ def run_message(pane, bead_id):
 def runs(argv):
     """`factory runs [--json]`: see the top of this module."""
     if argv not in ([], ["--json"]):
-        sys.exit("usage: factory runs [--json]")
+        sys.exit(verb_usage('runs'))
     found = going()
     if found is None:
         sys.exit("factory: Archon could not be read, so which Runs are going is not known")
@@ -575,7 +575,7 @@ def begun_notice(request, run_id):
 def unqueue(argv):
     """`factory unqueue <bead id>`: see the top of this module."""
     if len(argv) != 1:
-        sys.exit("usage: factory unqueue <bead id>")
+        sys.exit(verb_usage('unqueue'))
     bead = argv[0]
     # A look still running holds this lock until Archon has answered its start, so no request is
     # taken out from under it. A marked request a cut-off look left behind holds no lock, so it is

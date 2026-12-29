@@ -30,7 +30,7 @@ from typing import NamedTuple, Optional
 
 from factory_core import record
 from factory_core.epics import bead_record
-from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER
+from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, verb_usage
 from factory_core.projects import below_priority_floor, main_checkout, priority_floor, project_name, project_roadmap
 from factory_core.reads import find_herdr, run_bounded, run_command
 
@@ -773,7 +773,7 @@ def stamp():
 def restart(argv):
     """`factory restart <label>|--all [<why>]`."""
     if not argv or argv[0].startswith("-") and argv[0] != "--all":
-        sys.exit("usage: factory restart <label>|--all [<why>]")
+        sys.exit(verb_usage('restart'))
     why = " ".join(argv[1:]) or "a restart was asked for"
     up = running()
     asked = up if argv[0] == "--all" else [manager for manager in up if manager.label == argv[0]]
@@ -790,7 +790,7 @@ def managers(argv):
         stamp()
         return
     if argv not in ([], ["--json"]):
-        sys.exit("usage: factory managers [--json]")
+        sys.exit(verb_usage('managers'))
     up = sorted(running(), key=lambda each: (each.project, each.epic, each.role))
     if argv:
         print(json.dumps([asdict(manager) for manager in up], indent=2))

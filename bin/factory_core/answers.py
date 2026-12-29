@@ -32,6 +32,11 @@ goes on in the background; the Bead's comment is the record. The Run inherits th
 answered it, and a screen started by launchd has only the bare one, so the person's login PATH is
 put on first. Without it a landing once died for want of npm.
 
+The answer also goes into the news (factory_core/news.py), naming the project the folder
+belongs to rather than an Epic's own folder, so the GM's catch-up can say where each answer
+belongs; like a question, an answer whose news cannot be kept is still recorded and told, and
+the feed warns instead. A gate's answer is news too.
+
 The Notice goes to the Manager that asked, through bin/tell-pm with --now, because it is the
 person's own word: tell-pm writes the line first -- `[now]` after its date, so a busy Manager
 takes it in before its next step -- and then opens a stopped Manager on its own conversation,
@@ -60,18 +65,17 @@ import os
 import subprocess
 import sys
 
-from factory_core import managers
+from factory_core import managers, news
 from factory_core.asks import (
     APPROVE, LANDING, REJECT, answer_comment, ask_and_its_answer, gate_ask_id,
     is_human_gate, one_at_a_time, open_question, record_answer,
 )
 from factory_core.epics import epic_of_bead
-from factory_core.place import BIN, adopt_person_path
-from factory_core.projects import main_checkout, project_name
+from factory_core.place import BIN, adopt_person_path, verb_usage
+from factory_core.projects import main_checkout
 from factory_core.reads import archon_json, bd_json, run_bd
 from factory_core.runs import run_details
 
-USAGE = "usage: factory answer [--ask <ask id>] [--yes|--no] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers | factory answer [--ask <ask id>] <run id> approve|reject <words>"
 
 # What an answer given with --ask is refused with when its question is not the one waiting.
 QUESTION_GONE = "factory: the question has changed or is no longer open, so nothing was recorded"
@@ -173,9 +177,9 @@ def _tell(bead, notice, done, label, repo):
 def _answer_gate(run, decision, words):
     """Gives Archon the answer and records it; hands back the telling."""
     if decision == APPROVE and words:
-        sys.exit(f"factory: approve takes no words after it; reject with the Human's words\n{USAGE}")
+        sys.exit(f"factory: approve takes no words after it; reject with the Human's words\n{verb_usage('answer')}")
     if decision == REJECT and not words:
-        sys.exit(f"factory: reject needs the Human's words for the rework\n{USAGE}")
+        sys.exit(f"factory: reject needs the Human's words for the rework\n{verb_usage('answer')}")
     repo = os.getcwd()
     bead, starter, _answered = run_details(repo, run)
     if not bead:
@@ -207,7 +211,10 @@ def _answer_gate(run, decision, words):
 def _tell_answered(bead, said, label, repo, done=""):
     """Tells the Manager named what the Human answered; `done` is given where the Bead has no record of it."""
     done = done or f"recorded the Human's answer on {bead}"
-    _tell(bead, f"The Human answered Ask {bead} in {project_name(repo)}: {said}", done, label, repo)
+    project = managers.project_of_folder(repo)
+    text = f"The Human answered Ask {bead} in {project}: {said}"
+    news.happened(news.ANSWERED, project, text)
+    _tell(bead, text, done, label, repo)
 
 
 def _open_ask_fields(ask, ask_id):
@@ -281,7 +288,7 @@ def _answer_waiting_gate(ask, ask_id, decision, words):
     if ask_id and (not isinstance(item, dict) or gate_ask_id(ask, item.get("pausedAt")) != ask_id):
         sys.exit(QUESTION_GONE)
     if not isinstance(item, dict):
-        sys.exit(f"factory: gate {ask} no longer waits in {project_name(os.getcwd())}'s Archon queue, so nothing was answered")
+        sys.exit(f"factory: gate {ask} no longer waits in {managers.project_of_folder(os.getcwd())}'s Archon queue, so nothing was answered")
     if not is_human_gate(item):
         sys.exit(f"factory: Run {ask} waits on something other than a Human gate, so nothing was answered")
     return _answer_gate(ask, decision, words)
@@ -307,25 +314,25 @@ def answer(argv):
             mark = flag[2:]
         elif flag == "--ask":
             if not argv or not argv[0]:
-                sys.exit(f"factory: --ask needs the question's id after it\n{USAGE}")
+                sys.exit(f"factory: --ask needs the question's id after it\n{verb_usage('answer')}")
             ask_id, argv = argv[0], argv[1:]
         else:
-            sys.exit(f"factory: '{flag}' is not a form of factory answer\n{USAGE}")
+            sys.exit(f"factory: '{flag}' is not a form of factory answer\n{verb_usage('answer')}")
     if argv[1:2] == ["--answers"]:
         if mark:
-            sys.exit(f"factory: --answers takes no --yes or --no, because each answer carries its own yes or words\n{USAGE}")
+            sys.exit(f"factory: --answers takes no --yes or --no, because each answer carries its own yes or words\n{verb_usage('answer')}")
         if len(argv) != 2:
-            sys.exit(f"factory: answer --answers needs a Bead id and the answers on standard input\n{USAGE}")
+            sys.exit(f"factory: answer --answers needs a Bead id and the answers on standard input\n{verb_usage('answer')}")
         by_number = _answers_from_stdin()
         with one_at_a_time(argv[0]):
             tell = _answer_by_number(argv[0], ask_id, by_number)
         tell()
         return
     if len(argv) < 2 and not (argv and mark):
-        sys.exit(f"factory: answer needs an Ask and the Human's answer\n{USAGE}")
+        sys.exit(f"factory: answer needs an Ask and the Human's answer\n{verb_usage('answer')}")
     ask, words = argv[0], " ".join(argv[1:]).strip() or mark
     if not words:
-        sys.exit(f"factory: answer needs the Human's words for {ask}\n{USAGE}")
+        sys.exit(f"factory: answer needs the Human's words for {ask}\n{verb_usage('answer')}")
     # An id says whether its question is this Run's gate, so an answer to a Bead's never waits for Archon.
     at_a_gate = len(argv) > 1 and argv[1] in (APPROVE, REJECT) and (not ask_id or ask_id.startswith(gate_ask_id(ask, "")))
     if at_a_gate:

@@ -23,6 +23,7 @@ import os
 import subprocess
 import sys
 
+from factory_core.place import verb_usage
 from factory_core.reads import bd_json, run_bd
 
 
@@ -424,7 +425,7 @@ def _put(repo, epic, labels):
 
 def epic(argv):
     """`factory epic`: see the top of this module."""
-    usage = "usage: factory epic --on <branch> | <id> [<field>] | <id> approve|is-approved <head> --on <base> | <id> move-approval <old> <new> --on <base>"
+    usage = verb_usage('epic')
     if len(argv) == 2 and argv[0] == "--on":
         try:
             found = open_epics_on(os.getcwd(), argv[1])

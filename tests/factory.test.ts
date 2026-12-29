@@ -799,6 +799,29 @@ void test("a new question is news, and one whose news cannot be kept is recorded
 	}
 });
 
+void test("factory ask and answer in an Epic's worktree write news naming the project, not the Epic (fac-as77.179.10)", () => {
+	const mac = factoryHome();
+	const calc = mac.project("calc", { beads: [{ id: "calc-1" }] });
+	const worktree = join(mac.factory, "epics", "calc", "calc-1");
+	mkdirSync(join(mac.factory, "epics", "calc"), { recursive: true });
+	mac.git(calc, "worktree", "add", "--detach", worktree);
+	mac.manager("eo-calc-calc-1", { role: "eo", epic: "calc-1", folder: worktree, branch: "calc-1", state: "idle" });
+
+	const asked = mac.run("factory", ["ask", "calc-1", "decision", "Which total?"], { cwd: worktree, env: { FACTORY_PM_AGENT: "eo-calc-calc-1" } });
+	assert.equal(asked.status, 0, asked.stderr + asked.stdout);
+	const answered = mac.run("factory", ["answer", "calc-1", "Round up."], { cwd: worktree });
+	assert.equal(answered.status, 0, answered.stderr + answered.stdout);
+
+	const events = readFileSync(join(mac.factory, "news.jsonl"), "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => promised<{ kind: string; project: string; text: string }>(line));
+
+	assert.ok(events.every((event) => event.project === "calc"), `every news event names calc: ${JSON.stringify(events)}`);
+	assert.ok(events.some((event) => event.kind === "question" && /\bin calc\b/.test(event.text)), "the question's news says calc");
+	assert.ok(events.some((event) => event.kind === "answered" && /\bin calc\b/.test(event.text)), "the answer's news says calc");
+});
+
 void test("factory ask records the pane that asked it, from the caller's FACTORY_PM_AGENT", () => {
 	// An Epic Manager asks about its own Epic from its own pane, so the Ask itself carries
 	// that pane: the answer can then go back to it wherever the Human answers (fac-as77.1.1).
@@ -1290,6 +1313,55 @@ void test("factory asks --project lists a project's Asks from a linked worktree,
 	}
 });
 
+void test("factory asks --project lists a project's Asks from an Epic's worktree (fac-as77.179.10)", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		makeGitRepo(calc);
+		const worktree = join(mac.dir, "home", ".local", "share", "factory", "epics", "calc", "calc-1");
+		addLinkedWorktree(calc, worktree);
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Which total?", "2026-11-18 09:05") }] },
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--project", worktree]);
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the Epic worktree lists its project's Asks");
+		assert.equal(JSON.parse(result.stdout)[0].project, "calc", "the Asks are its project's");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project naming a main checkout lists its Asks when only its linked worktree is listed", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		makeGitRepo(calc);
+		const linked = join(mac.dir, "worktrees", "calc-build");
+		addLinkedWorktree(calc, linked);
+		mac.projects([linked]);
+		mac.beads({
+			[linked]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Which total?", "2026-11-18 09:05") }] },
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--project", calc]);
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "naming the main checkout finds the listed linked checkout of the same repo");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory asks lists each Ask once when a main checkout and its linked worktree are both projects, under the checkout whose Manager asked", () => {
 	// A linked worktree shares its main checkout's Beads database, so reading both
 	// checkouts would list every Ask twice. The list reads the database once and names
@@ -1460,6 +1532,76 @@ void test("factory asks --project pointed at a listed git repo with no Beads pri
 
 		assert.deepEqual(mac.calls(), [], "no bd call errors for a folder outside any project");
 		assert.deepEqual(mac.archonCalls(), [], "no archon call is made for a folder outside any project");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project naming a folder that does not exist exits nonzero and names it, with and without --json (fac-as77.179.10)", () => {
+	const mac = makeMac();
+
+	try {
+		mac.projects([mac.project("calc")]);
+		const missing = join(mac.dir, "projects", "calc-typo");
+
+		for (const args of [["asks", "--project", missing], ["asks", "--json", "--project", missing]]) {
+			const result = mac.run(args);
+			assert.notEqual(result.status, 0, `${args.join(" ")} exits nonzero`);
+			assert.ok(`${result.stdout}${result.stderr}`.includes(missing), `${args.join(" ")} names the folder it does not know: ${result.stdout}${result.stderr}`);
+		}
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project naming a repo with Beads that is not on the project list exits nonzero and names it, with and without --json (fac-as77.179.10)", () => {
+	const mac = makeMac();
+
+	try {
+		mac.projects([mac.project("calc")]);
+		const other = join(mac.dir, "projects", "other");
+		mkdirSync(join(other, ".beads"), { recursive: true });
+		makeGitRepo(other);
+		// A clone of the listed project keeps its folder name: same name, different repo.
+		const clone = join(mac.dir, "elsewhere", "calc");
+		mkdirSync(join(clone, ".beads"), { recursive: true });
+		makeGitRepo(clone);
+
+		for (const unlisted of [other, clone]) {
+			for (const args of [["asks", "--project", unlisted], ["asks", "--json", "--project", unlisted]]) {
+				const result = mac.run(args);
+				assert.notEqual(result.status, 0, `${args.join(" ")} exits nonzero`);
+				assert.ok(`${result.stdout}${result.stderr}`.includes(unlisted), `${args.join(" ")} names the repo it does not know: ${result.stdout}${result.stderr}`);
+			}
+		}
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a mistake in ask, asks, acted, floor, roadmap, settings and land prints the same usage as factory <verb> --help (fac-as77.179.10)", () => {
+	const mac = makeMac();
+
+	try {
+		const mistakes: Array<[string, Array<string>]> = [
+			["ask", ["ask"]],
+			["asks", ["asks", "--bogus"]],
+			["acted", ["acted"]],
+			["floor", ["floor", "P1", "P2"]],
+			["roadmap", ["roadmap", "--bogus"]],
+			["settings", ["settings", "one", "two", "three", "four"]],
+			["land", ["land", "--bogus"]],
+		];
+
+		for (const [verb, args] of mistakes) {
+			const help = mac.run([verb, "--help"]);
+			assert.equal(help.status, 0, `factory ${verb} --help: ${help.stderr}`);
+			const usage = help.stdout.split("\n")[0] ?? "";
+			const result = mac.run(args);
+			assert.notEqual(result.status, 0, `${args.join(" ")} exits nonzero`);
+			const printed = result.stderr.split("\n").find((line) => line.startsWith("usage:"));
+			assert.equal(printed, usage, `factory ${verb} mistake prints its help usage`);
+		}
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

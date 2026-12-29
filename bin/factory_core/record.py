@@ -39,7 +39,7 @@ import sqlite3
 import subprocess
 import sys
 
-from factory_core.place import FACTORY_ROOT
+from factory_core.place import FACTORY_ROOT, verb_usage
 
 STORE = os.path.join(FACTORY_ROOT, "record.db")
 USAGE = "usage: record manager-started|manager-state|manager-ended|session|call|answer <fields>"
@@ -245,7 +245,7 @@ def sessions(argv):
         elif flag == "--run" and rest:
             runs.append(rest.pop(0))
         else:
-            sys.exit(f"factory: sessions does not take '{flag}'\nusage: factory sessions [--all] [--run <run id>]... [--json]")
+            sys.exit(f"factory: sessions does not take '{flag}'\n{verb_usage('sessions')}")
     if runs:
         where, values = f"WHERE run IN ({', '.join('?' * len(runs))})", runs
     else:
@@ -326,7 +326,7 @@ def costs(argv):
         elif flag == "--by" and rest and rest[0] in allowed:
             by.append(rest.pop(0))
         else:
-            sys.exit(f"factory: costs does not take '{flag}'\nusage: factory costs [--days <n>] [--by {'|'.join(allowed)}]... [--json]")
+            sys.exit(f"factory: costs does not take '{flag}'\n{verb_usage('costs')}")
     by = by or ["login", "epic"]
     since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     rows = read(

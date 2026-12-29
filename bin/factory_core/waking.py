@@ -51,7 +51,7 @@ import time
 
 from factory_core import managers as managers_module
 from factory_core import news, runs as runs_module, settings
-from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.projects import (
     below_priority_floor, effective_project_level, exported_beads, listed_repos, not_a_project, priority_floor,
     project_name, project_roadmap, repo_groups,
@@ -328,7 +328,7 @@ def wake(argv):
     dry_run = argv == ["--dry-run"]
     named = [] if dry_run else argv
     if any(word.startswith("-") for word in named):
-        sys.exit("usage: factory wake [--dry-run] | factory wake <project>...")
+        sys.exit(verb_usage('wake'))
 
     if named:
         # A project the person named needs no choosing and no Archon answer, so it takes no
@@ -376,7 +376,7 @@ def wake(argv):
 def motion(argv):
     """`factory motion [--json]`: see the top of this module."""
     if argv not in ([], ["--json"]):
-        sys.exit("usage: factory motion [--json]")
+        sys.exit(verb_usage('motion'))
     held = places(limits=_read_limits())
     if held is None:
         sys.exit("factory: Archon could not be read, so no count of free places was given")
@@ -397,12 +397,12 @@ def motion(argv):
 def out_of_work(argv):
     """The turn-end check: see the top of this module. It says each run-out once."""
     if len(argv) != 2 or argv[0] != "--project":
-        sys.exit("usage: factory out-of-work --project <repo>")
+        sys.exit(verb_usage('out-of-work'))
     repo = os.path.realpath(os.path.expanduser(argv[1]))
     if not_a_project(repo):
         return
     stop_reads_when_signalled()
-    name = project_name(repo)
+    name = managers_module.project_of_folder(repo)
     building = bd_json("-C", repo, "list", "--status=in_progress", "--json", "--limit", "1")
     ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "1")
     if not isinstance(building, list) or not isinstance(ready, list):
@@ -419,8 +419,8 @@ def out_of_work(argv):
 def stuck(argv):
     """`factory stuck "<what the project waits on>"`, run in the project's folder."""
     if not argv:
-        sys.exit('usage: factory stuck "<what the project waits on>"')
-    name = project_name(os.getcwd())
+        sys.exit(verb_usage('stuck'))
+    name = managers_module.project_of_folder(os.getcwd())
     if not news.happened(news.STUCK, name, f"{name} is stuck: {' '.join(argv)}"):
         sys.exit(1)
     print(f"factory: kept for the catch-up: {name} is stuck: {' '.join(argv)}")

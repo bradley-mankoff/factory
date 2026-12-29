@@ -57,7 +57,9 @@ not fail the command; a project whose Beads or Archon cannot be read is reported
 skipped in a Mac-wide list, so one broken project never hides the rest. A listed folder
 with no Beads is named in one plain sentence,
 `<folder> is not a Factory project yet (it has no Beads)`, instead of bd's error, and `factory asks --project <folder>` pointed at such a folder prints nothing
-and ends well, because a folder outside any project has no Asks (fac-as77.78).
+and ends well, because a folder outside any project has no Asks (fac-as77.78). A `--project` naming a folder that does not exist, or a repo with Beads that is
+not on this Mac's list of projects, ends nonzero naming the value given, with and without `--json`, so a mistyped folder never reads as "no question waits"
+(fac-as77.179.10).
 
 `factory ask` writes the comment first and the label second. When bd refuses the Bead (a
 mistyped id, a folder with no Beads) the command ends with a factory: line naming the Bead
@@ -145,7 +147,7 @@ from factory_core.reads import (
     _deadline_seconds_from_env, archon_list, bd_json, bd_write, local_date, run_bounded,
     stop_reads_when_signalled,
 )
-from factory_core.place import BIN, FACTORY_DEMOS, FACTORY_ROOT, USAGE, file_value
+from factory_core.place import BIN, FACTORY_DEMOS, FACTORY_ROOT, file_value, verb_usage
 from factory_core.projects import (
     NO_BEADS_NOTE, exported_beads, listed_repos, main_checkout, not_a_project, project_name,
     repo_groups, same_repo,
@@ -153,7 +155,7 @@ from factory_core.projects import (
 from factory_core.epics import LANDING_USED, bead_record
 from factory_core.runs import going, run_details
 from factory_core import news
-from factory_core.managers import checkout_for_label
+from factory_core.managers import checkout_for_label, project_of_folder
 
 
 # A gate is the one kind Archon holds, and is answered with one of two words: approve
@@ -317,7 +319,7 @@ def ask_record(bead, kind, question, round_parts=None, change=None, asked=None, 
     """
     repo = os.getcwd()
     return {
-        "project": project_name(repo),
+        "project": project_of_folder(repo),
         "repo": repo,
         "asking_pane": pane or os.environ.get("FACTORY_PM_AGENT") or None,
         "bead": bead,
@@ -405,7 +407,7 @@ def _refuse_a_second_question(bead, kind):
 
 def ask(argv, asked=None, pane=None):
     if len(argv) < 2:
-        sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
+        sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{verb_usage('ask')}")
     bead, kind, *words = argv
     if kind not in KINDS:
         sys.exit(f"factory: unknown kind '{kind}'; the kinds are {', '.join(KINDS)}")
@@ -420,7 +422,7 @@ def ask(argv, asked=None, pane=None):
         else:
             change, words = "".join(words[:1]).strip(), words[1:]
             if not change or "\n" in change or "\r" in change:
-                sys.exit(f"factory: --change needs the address or branch after it\n{USAGE}")
+                sys.exit(f"factory: --change needs the address or branch after it\n{verb_usage('ask')}")
     if kind == GRILLING:
         # A round is asked with its parts, never as plain words: a Manager still
         # wording it the old way would lose its cards without knowing.
@@ -434,7 +436,7 @@ def ask(argv, asked=None, pane=None):
         # The rest is one question: a shell that does not quote it still asks the whole thing.
         question = " ".join(words)
         if not question:
-            sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
+            sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{verb_usage('ask')}")
     record = ask_record(bead, kind, question, round_parts, change, asked, pane)
     with one_at_a_time(bead):
         if kind != GATE and not replace:
@@ -703,15 +705,18 @@ def asks(argv):
             argv = argv[1:]
         elif argv[0] == "--project":
             if len(argv) < 2:
-                sys.exit(f"factory: --project needs the repo to limit the list to\n{USAGE}")
+                sys.exit(f"factory: --project needs the repo to limit the list to\n{verb_usage('asks')}")
             wanted = argv[1]
             argv = argv[2:]
         else:
-            sys.exit(f"factory: asks does not take '{argv[0]}'\n{USAGE}")
+            sys.exit(f"factory: asks does not take '{argv[0]}'\n{verb_usage('asks')}")
     if wanted is not None and not_a_project(os.path.realpath(os.path.expanduser(wanted))):
         # A folder outside any project has no Asks: print nothing and end well, so
         # the per-turn blocked-mark check stays silent there (fac-as77.78).
         return
+    if wanted is not None and not os.path.isdir(os.path.expanduser(wanted)):
+        # A mistyped folder is not "no question waits": name the value and end nonzero.
+        sys.exit(f"factory: --project {wanted} is not a project on this Mac (no such folder)")
     # Stopping this command ends every read it has running, bd reads included, so
     # nothing is left queued on a project's lock behind it (fac-as77.141).
     stop_reads_when_signalled()
@@ -729,11 +734,18 @@ def asks(argv):
     limits = AskReadLimits(whole_seconds, per_read_seconds)
     repos = listed_repos()
     if wanted is not None:
-        # The projects file can list linked checkouts beside main checkouts, so a
-        # worktree an EM leads resolves to its main checkout before the comparison.
-        # Matching either spelling also suits a projects file that names a worktree itself.
+        # The projects file can list a linked checkout instead of, or beside, the main
+        # checkout, so checkouts are compared through their main checkout: naming any
+        # checkout of a listed repo (a main checkout, a linked worktree, an Epic's
+        # worktree) finds it, while a clone of it under the same folder name does not,
+        # because its main checkout is another folder.
         main = main_checkout(wanted)
-        repos = [repo for repo in repos if same_repo(wanted, repo) or same_repo(main, repo)]
+        repos = [
+            repo for repo in repos
+            if same_repo(wanted, repo) or same_repo(main, repo) or same_repo(main, main_checkout(repo))
+        ]
+        if not repos:
+            sys.exit(f"factory: --project {wanted} is not a project on this Mac (it is not on the list of projects)")
     paused_in = checkouts_with_a_paused_run(limits) if gates_only else None
     if gates_only and paused_in is None:
         print("factory: skipped every gate: Archon could not say which Runs are paused", file=sys.stderr)
@@ -1259,18 +1271,18 @@ def acted(argv):
             argv = argv[1:]
         elif argv[0] == "--close":
             if len(argv) < 2 or not argv[1].strip():
-                sys.exit(f"factory: --close needs the reason after it\n{USAGE}")
+                sys.exit(f"factory: --close needs the reason after it\n{verb_usage('acted')}")
             close_reason = argv[1].strip()
             argv = argv[2:]
         elif argv[0].startswith("--"):
-            sys.exit(f"factory: acted does not take '{argv[0]}'\n{USAGE}")
+            sys.exit(f"factory: acted does not take '{argv[0]}'\n{verb_usage('acted')}")
         elif bead is None:
             bead = argv[0]
             argv = argv[1:]
         else:
-            sys.exit(f"factory: acted takes one Bead id, not '{argv[0]}'\n{USAGE}")
+            sys.exit(f"factory: acted takes one Bead id, not '{argv[0]}'\n{verb_usage('acted')}")
     if bead is None:
-        sys.exit(f"factory: acted needs a Bead id\n{USAGE}")
+        sys.exit(f"factory: acted needs a Bead id\n{verb_usage('acted')}")
     labels = bd_json("label", "list", bead, "--json")
     if not isinstance(labels, list):
         sys.exit(f"factory: could not read the labels on {bead}, so nothing was written")
