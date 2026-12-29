@@ -5,9 +5,8 @@ body, through gog under the sign-in gog already has. The verb takes no address:
 the one recipient is MAIL_ADDRESS in this Mac's Profile, read through
 factory_core/settings.py like every other setting, so a misheard or false request
 can reach nobody else. Every check that can be made here is made before gog is
-asked to send, and each refusal says which check failed, what to do about it and
-that nothing was sent (a send gog never answered, or answered only that the
-request may be retried, is the one refusal that cannot say so): each file must
+asked to send, and each refusal before the send says which check failed, what to
+do about it and that nothing was sent: each file must
 be there and be a file, the files together must fit in 25 MB of mail, an address
 must be set, gog must be installed, and `gog auth list` must name a signed-in
 account. A file name holding a comma needs one check more, because gog versions
@@ -21,8 +20,16 @@ asked. The send itself is one gog call run without a shell, its recipient,
 subject and body as `--flag=value` words and each file as one `--attach=`
 word, so a note or a file name beginning with a flag, or holding quotes,
 backticks, a dollar sign or a line break, reaches gog as the words they are and
-runs nothing. Only gog's own refusal can still stop a send that passed every
-check, and its words are passed on with the assurance that nothing was sent.
+runs nothing. Only gog's own answer can still stop a send that passed every
+check, and what that answer proves decides the wording: exit 4 (auth) alone
+keeps the assurance that nothing was sent, because an auth failure means gog
+made no authenticated send. Every other failure after the send was handed to
+gog — no answer at all, exit 8 (retryable), exit 1, which is how gog v0.35.0
+answers a connection dropped after the request went out, or any other exit —
+cannot tell whether the mail went, so its refusal passes gog's own words on
+where gog answered, says the mail may have gone, and tells the person to check
+the Sent folder of the account gog sends from before sending again, lest the
+file go twice.
 A file that went stands in the news (factory_core/news.py) under its name and the
 time the news carries, and the address stands nowhere in it.
 """
@@ -39,6 +46,9 @@ from factory_core.reads import run_bounded
 # The most mail can carry: Gmail takes no message over 25 MB, attachments included.
 MAIL_LIMIT_BYTES = 25 * 1024 * 1024
 
+# The one subject every mailed file carries, the dry-run probe included.
+MAIL_SUBJECT = "A file you asked for"
+
 
 def _one_line(text):
     """One name or answer as one line: its line breaks are spaces, so a refusal or a report stays one line."""
@@ -48,6 +58,11 @@ def _one_line(text):
 def _refuse(message):
     """Ends the verb with one `factory: mail:` line on stderr."""
     sys.exit(f"factory: mail: {message}")
+
+
+def _refuse_may_have_gone(said):
+    """Refuses a send whose fate is unknown, saying where to look before trying again."""
+    _refuse(f"{said}; this mail may have gone, so check the Sent folder of the account gog sends from before sending again")
 
 
 def _no_sign_in():
@@ -68,7 +83,7 @@ def _gog_attachments(gog, address, value):
     """
     command = [
         gog, "gmail", "send", "--json", "--dry-run", f"--to={address}",
-        "--subject=A file you asked for", "--body=checking a file name", f"--attach={value}", "--no-input",
+        f"--subject={MAIL_SUBJECT}", "--body=checking a file name", f"--attach={value}", "--no-input",
     ]
     try:
         probed = run_bounded(command, default_timeout=30)
@@ -198,7 +213,7 @@ def mail(argv):
         "gmail",
         "send",
         f"--to={address}",
-        "--subject=A file you asked for",
+        f"--subject={MAIL_SUBJECT}",
         f"--body={note}",
         *[f"--attach={named}" for named in attach],
         "--no-input",
@@ -209,22 +224,19 @@ def mail(argv):
     except OSError as error:
         _refuse(f"gog could not be run here ({error}); check gog is installed, then try again; nothing was sent")
     if sent is None:
-        _refuse("gog did not answer within two minutes, so this mail may not have gone; check the account before sending again")
-    if sent.returncode == 8:
-        # gog's own exit for a request that may have gone out with its answer lost
-        # (its help lists 8 as retryable): whether the mail went is not known here,
-        # so this refusal, like the timeout one above, does not claim nothing was sent.
-        _refuse("gog's answer was lost (exit 8, retryable), so this mail may have gone; check the account before sending again")
+        _refuse_may_have_gone("gog did not answer within two minutes")
     if sent.returncode == 4:
-        # gog's own exit for a sign-in it cannot use (its help lists 4 as auth), past
-        # the check above: the sign-in went away between the asking and the sending.
+        # Auth (exit 4): the sign-in went away between the asking and the sending,
+        # so gog made no authenticated send and _no_sign_in keeps its assurance.
         _no_sign_in()
     if sent.returncode != 0:
+        # Every other exit is may-have-gone (see the docstring): from the exit
+        # alone, exit 1's dropped connection cannot be told from a local refusal.
         answered = [line.strip() for line in (sent.stderr or sent.stdout).splitlines() if line.strip()]
         detail = answered[-1] if answered else f"gog failed with exit {sent.returncode}"
         if detail.endswith("."):
             detail = detail[:-1]
-        _refuse(f"gog refused the send: {detail}; nothing was sent")
+        _refuse_may_have_gone(f"gog's send failed: {detail}")
 
     news.happened(news.MAILED, "factory", f"A file was mailed to the person: {', '.join(names)}")
     print(f"factory: mail: sent {', '.join(_one_line(name) for name in names)} to the address set on this Mac")

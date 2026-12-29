@@ -160,6 +160,14 @@ elif args[:2] == ["gmail", "send"]:
     if os.environ.get("GOG_MODE") == "retryable":
         print("gog: the stand-in lost the answer", file=sys.stderr)
         sys.exit(8)
+    if os.environ.get("GOG_MODE") == "dropped":
+        # As gog v0.35.0 answers when the connection drops after the request went out:
+        # exit 1, with the round-trip error as its last word.
+        print('Post "https://gmail.googleapis.com/gmail/v1/users/me/messages/send": round trip: EOF', file=sys.stderr)
+        sys.exit(1)
+    if os.environ.get("GOG_MODE") == "denied":
+        print("gog: the stand-in was denied this send", file=sys.stderr)
+        sys.exit(6)
     print("sent")
 else:
     print("gog stand-in: unexpected call", file=sys.stderr)
@@ -321,6 +329,7 @@ void test("with no address set, nothing is sent and the person is told to set it
 	assert.notEqual(result.status, 0, "an unset address refuses");
 	assert.match(result.stderr, /MAIL_ADDRESS/, "the refusal names the setting to set");
 	assert.match(result.stderr, /factory settings/, "the refusal says how to set it");
+	assert.match(result.stderr, /nothing was sent/, "a refusal before the send says nothing was sent");
 	assert.deepEqual(harness.calls(), [], "gog is never called");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
 });
@@ -336,6 +345,7 @@ void test("with no gog on this Mac, nothing is sent and the person is told to in
 	assert.notEqual(result.status, 0, "a missing gog refuses");
 	assert.match(result.stderr, /gog/, "the refusal names gog");
 	assert.match(result.stderr, /install/i, "the refusal says to install it");
+	assert.match(result.stderr, /nothing was sent/, "a refusal before the send says nothing was sent");
 	assert.deepEqual(harness.calls(), [], "no send is recorded");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
 });
@@ -350,6 +360,7 @@ void test("with no sign-in, no send reaches gog and the person is told to sign i
 
 	assert.notEqual(result.status, 0, "a signed-out gog refuses");
 	assert.match(result.stderr, /gog login/, "the refusal says how to sign in");
+	assert.match(result.stderr, /nothing was sent/, "a refusal before the send says nothing was sent");
 	assert.deepEqual(harness.calls().filter((call) => call.args[1] === "send"), [], "gog is never handed a send");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
 });
@@ -365,10 +376,12 @@ void test("a file that is not there, and a folder, are refused before gog is cal
 
 	assert.notEqual(absent.status, 0, "a missing file refuses");
 	assert.match(absent.stderr, /nope\.txt/, "the refusal names the file that is not there");
+	assert.match(absent.stderr, /nothing was sent/, "a refusal before the send says nothing was sent");
 	const folder = harness.run(["mail", "the folder", join(harness.work, "a-folder")]);
 
 	assert.notEqual(folder.status, 0, "a folder is not a file to mail");
 	assert.match(folder.stderr, /a-folder/, "the refusal names the folder");
+	assert.match(folder.stderr, /nothing was sent/, "a refusal before the send says nothing was sent");
 	assert.deepEqual(harness.calls(), [], "gog is never called");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
 });
@@ -385,11 +398,12 @@ void test("files too large for mail are refused before gog is called", () => {
 	assert.notEqual(result.status, 0, "a file over the mail limit refuses");
 	assert.match(result.stderr, /25 MB/, "the refusal names the limit");
 	assert.match(result.stderr, /big\.bin/, "the refusal names the file");
+	assert.match(result.stderr, /nothing was sent/, "a refusal before the send says nothing was sent");
 	assert.deepEqual(harness.calls(), [], "gog is never called");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
 });
 
-void test("when gog refuses the send, the person is told gog's words and the news gains nothing", () => {
+void test("when gog refuses the send (exit 1), the person is told gog's words and that the mail may have gone, and the news gains nothing", () => {
 	const harness = makeHarness();
 
 	harness.profile(personAddress);
@@ -399,7 +413,41 @@ void test("when gog refuses the send, the person is told gog's words and the new
 
 	assert.notEqual(result.status, 0, "gog's refusal is the verb's refusal");
 	assert.match(result.stderr, /the stand-in refused this send/, "gog's own words reach the person");
-	assert.match(result.stderr, /nothing was sent/, "the refusal says nothing went out");
+	assert.match(result.stderr, /may have gone/, "exit 1 does not prove the mail stayed unsent, so the refusal does not claim it did");
+	assert.equal(result.stderr.includes("nothing was sent"), false, "the verb claims nothing it does not know");
+	assert.deepEqual(harness.news(), [], "the news gains nothing");
+});
+
+void test("when the connection drops after the request went out (exit 1), gog's words reach the person with where to look before sending again", () => {
+	const harness = makeHarness();
+
+	harness.profile(personAddress);
+	const report = aFile(harness, "report.txt");
+
+	const result = harness.run(["mail", "the report", report], { GOG_MODE: "dropped" });
+
+	assert.notEqual(result.status, 0, "a dropped connection refuses");
+	assert.match(result.stderr, /round trip: EOF/, "gog's own words reach the person");
+	assert.match(result.stderr, /gmail\.googleapis\.com/, "gog's words name the send that was in flight");
+	assert.match(result.stderr, /may have gone/, "the mail may have gone, so the refusal says so");
+	assert.match(result.stderr, /Sent/, "the refusal says where to look");
+	assert.match(result.stderr, /before sending again/, "the refusal says to look before sending again, lest the file go twice");
+	assert.equal(result.stderr.includes("nothing was sent"), false, "the verb does not tell the person something untrue");
+	assert.deepEqual(harness.news(), [], "the news gains nothing");
+});
+
+void test("when gog denies the send (exit 6), the verb does not claim nothing was sent", () => {
+	const harness = makeHarness();
+
+	harness.profile(personAddress);
+	const report = aFile(harness, "report.txt");
+
+	const result = harness.run(["mail", "the report", report], { GOG_MODE: "denied" });
+
+	assert.notEqual(result.status, 0, "gog's denial is the verb's refusal");
+	assert.match(result.stderr, /the stand-in was denied this send/, "gog's own words reach the person");
+	assert.match(result.stderr, /may have gone/, "no exit but auth proves the mail stayed unsent, so the refusal says it may have gone");
+	assert.equal(result.stderr.includes("nothing was sent"), false, "the verb claims nothing it does not know");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
 });
 
@@ -513,6 +561,7 @@ void test("a name no splitting gog can read back is refused with a rename, and n
 	assert.notEqual(result.status, 0, "an unreadable-back file name refuses");
 	assert.match(result.stderr, /odd\\,name\.txt/, "the refusal names the file");
 	assert.match(result.stderr, /rename/i, "the refusal says to rename it");
+	assert.match(result.stderr, /nothing was sent/, "a refusal before the send says nothing was sent");
 	assert.deepEqual(harness.calls().filter((call) => call.args[1] === "send" && !call.args.includes("--dry-run")), [], "no real send reaches gog");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
 });
@@ -527,6 +576,7 @@ void test("when gog cannot be asked how it reads commas, nothing is sent and the
 
 	assert.notEqual(result.status, 0, "an unanswerable gog refuses rather than guess");
 	assert.match(result.stderr, /rename/i, "the refusal says to rename the file");
+	assert.match(result.stderr, /nothing was sent/, "a refusal before the send says nothing was sent");
 	assert.deepEqual(harness.calls().filter((call) => call.args[1] === "send" && !call.args.includes("--dry-run")), [], "no real send reaches gog");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
 });
@@ -541,6 +591,7 @@ void test("a sign-in gog lists but cannot use is told plainly, with how to sign 
 
 	assert.notEqual(result.status, 0, "gog's auth refusal is the verb's refusal");
 	assert.match(result.stderr, /gog login/, "the refusal says how to sign in");
+	assert.match(result.stderr, /nothing was sent/, "exit 4 keeps the assurance: an auth failure means gog made no authenticated send");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
 });
 
