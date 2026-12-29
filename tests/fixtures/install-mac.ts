@@ -1,8 +1,11 @@
 /**
  * One temporary Mac, for the tests whose seam is installation: a HOME with the files a Mac
  * already has, and stand-ins on PATH for the commands scripts/install.sh calls outside the
- * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew, uv and
- * bdui) and for bd, whose database costs seconds to make. A test reads back the files install
+ * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew, uv,
+ * bdui and claude) and for bd, whose database costs seconds to make. No folder of the real Mac
+ * is on its PATH: its other commands come from links inside the check's scratch folder, leaving
+ * out every program that has a stand-in, so a stand-in that is gone is "command not found" and
+ * never the real program (fac-as77.180.3). A test reads back the files install
  * leaves on that Mac and the log each stand-in wrote; nothing looks inside install.sh. `bare`
  * gives a Mac before the Factory's core is on it, which setup must bring up.
  *
@@ -16,7 +19,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { cloneFolder, linkPrograms, nameCopy, namingItself, putProgram, putStandInBd, sharePrograms } from "./copy-template.ts";
@@ -186,6 +189,8 @@ install) exec python3 -E -S - "$PI_CODING_AGENT_DIR" "$2" <<'PYTHON' ;;
 import json, os, sys
 
 folder, source = sys.argv[1:]
+if source == "npm:gone-from-npm":
+    sys.exit("npm error 404 gone-from-npm")
 file = os.path.join(folder, "settings.json")
 settings = json.load(open(file)) if os.path.exists(file) else {}
 # pi records the source in the agent folder's settings.json, so a test reads the list a
@@ -218,7 +223,7 @@ if source.startswith("git:github.com/"):
     # folder settings' npmCommand or plain npm: the --omit=dev on that command line
     # replaces the npm_config_omit the pi process inherited, so only an --omit in npmCommand
     # itself, beside it, skips the optional ones. A download also leaves a line in the folder's
-    # bundled-downloads.log in the folder root, outside the platform
+    # bundled-downloads.log in the git folder, outside the platform
     # package, so a test can tell never-downloaded from downloaded-then-removed.
     if "pi-claude-bridge" in source:
         sdk = os.path.join(package, "node_modules", "@anthropic-ai")
@@ -230,15 +235,46 @@ if source.startswith("git:github.com/"):
             machine = {"x86_64": "x64"}.get(os.uname().machine, os.uname().machine)
             platform = f"claude-agent-sdk-{sys.platform}-{machine}"
             put(os.path.join(sdk, platform, "claude"), "the bundled Claude Code")
-            put(os.path.join(folder, "bundled-downloads.log"), platform)
+            put(os.path.join(folder, "git", "bundled-downloads.log"), platform)
 elif source.startswith("npm:"):
     name = source[4:]
     os.makedirs(os.path.join(folder, "npm", "node_modules", name[:name.index("@", 1)] if "@" in name[1:] else name), exist_ok=True)
 PYTHON
 esac
+# pi update --extensions takes each unpinned package away and puts its next version in the same
+# folder, and ends with an error at the first it cannot fetch, the ones before it already moved.
+case "$*" in
+"update --extensions") exec python3 -E -S - "$PI_CODING_AGENT_DIR" <<'PYTHON' ;;
+import json, os, shutil, sys
+
+folder = sys.argv[1]
+for source in json.load(open(os.path.join(folder, "settings.json"))).get("packages", []):
+    kind, _, name = source.partition(":")
+    if kind not in ("npm", "git") or "@" in name[1:]:
+        continue
+    if name == "gone-from-npm":
+        sys.exit("npm error 404 " + name)
+    package = os.path.join(folder, *(["npm", "node_modules"] if kind == "npm" else ["git"]), name)
+    file = os.path.join(package, "package.json")
+    version = json.load(open(file))["version"] if os.path.exists(file) else 1
+    shutil.rmtree(package, ignore_errors=True)
+    os.makedirs(package)
+    with open(file, "w") as out:
+        out.write(json.dumps({"version": version + 1}, separators=(",", ":")))
+PYTHON
+esac
 exit
 */
 process.exit(require("node:child_process").spawnSync("/bin/sh", [__filename, ...process.argv.slice(2)], { stdio: "inherit" }).status);`;
+
+/** Every path under a folder with the file's contents, so a test says a whole tree is
+ * untouched, not just its top; a link or a folder carries no contents. */
+export const treeContents = (folder: string): Array<string> =>
+	existsSync(folder)
+		? readdirSync(folder, { recursive: true, encoding: "utf8" })
+			.map((path) => `${path}:${lstatSync(join(folder, path)).isFile() ? readFileSync(join(folder, path), "utf8") : ""}`)
+			.sort()
+		: [];
 
 /** The starting state `makeMac` builds, one field per fact about the Mac before install. */
 export type MakeMacOptions = {
@@ -297,11 +333,11 @@ export type MakeMacOptions = {
 	// has; without it the stand-in Mac has none, even when the Mac running the test
 	// does, because install adds the Gemini bridge only where agy is (fac-as77.98).
 	agy?: boolean;
-	// A claude program on the Mac's PATH (its first folder), as a Mac that already has
-	// Claude Code installed where the person's shell finds it.
-	claudeOnPath?: boolean;
-	// A claude program only in ~/.local/bin, where Anthropic's installer puts it: not
-	// on the stand-in Mac's PATH, so install finds it in that folder alone.
+	// No claude on the Mac's PATH, so install looks where Anthropic's installer puts it, or
+	// fetches it (fac-as77.19.3). Every other Mac has a stand-in there.
+	noClaudeOnPath?: boolean;
+	// A claude program in ~/.local/bin, where Anthropic's installer puts it: that folder
+	// is not on the stand-in Mac's PATH.
 	claudeInLocalBin?: boolean;
 	// Anthropic's installer, as the stand-in curl serves it, fails: no claude is put
 	// in place, so a test sees what install does when Claude Code is still missing
@@ -350,6 +386,30 @@ const macIn = (dir: string, env: NodeJS.ProcessEnv): Mac => {
 };
 
 /**
+ * Every program that has a stand-in on a pretend Mac, by name: archon's stand-in stands at
+ * its absolute path in Archon's home, the rest in the Mac's stand-in folder.
+ */
+const standInCommands = [
+	"agy",
+	"archon",
+	"bd",
+	"bdui",
+	"brew",
+	"claude",
+	"codesign",
+	"curl",
+	"gh",
+	"herdr",
+	"launchctl",
+	"npm",
+	"openclaw",
+	"pi",
+	"swift",
+	"tailscale",
+	"uv",
+];
+
+/**
  * A folder of links to this Mac's own commands on `path`, all but those named. It holds some three
  * thousand links, so it is made once and read by every Mac that needs it, in the folder the check's test
  * files share, because a template made in one of them is copied in another.
@@ -362,7 +422,7 @@ const commandsWithout = (absent: Array<string>, path: string): string => {
 	const made = scratchDir("factory-commands-");
 	const linked = new Set(absent);
 
-	for (const from of path.split(":")) {
+	for (const from of path.split(":").filter(Boolean)) {
 		let names: Array<string>;
 
 		try {
@@ -682,9 +742,9 @@ esac`,
 	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
 
-	// A claude program where the test asks for one (fac-as77.19.2): on PATH, or only in
-	// ~/.local/bin where Anthropic's installer puts it.
-	if (options.claudeOnPath) {stub(join(bin, "claude"), "exit 0");}
+	// A stand-in claude is on PATH unless the test asks for none, because install fetches
+	// Claude Code on a Mac without one.
+	if (!options.noClaudeOnPath) {stub(join(bin, "claude"), "exit 0");}
 
 	if (options.claudeInLocalBin) {stub(join(home, ".local", "bin", "claude"), "exit 0");}
 
@@ -1005,38 +1065,28 @@ exit 0`;
 	stub(join(bin, "swift"), `printf '%s\\n' "$*" >> "$SWIFT_LOG"\nexit 1`);
 	stub(join(bin, "codesign"), `printf '%s\\n' "$*" >> "$CODESIGN_LOG"\nexit 1`);
 
-	// The PATH every stand-in sits on, Homebrew's folder beside it, and, for a Mac before
-	// the core is on it, a folder of links to this Mac's own commands except the ones the
-	// core installs and the pi and brew the person may already have: setup must miss each
-	// of them until it installs one. A blank Mac also hides the JavaScript runtime with
-	// npm (fac-y6zb.2), so the installer must bring node. A non-bare, non-blank Mac keeps
-	// this Mac's PATH, as it has them already.
+	// A Mac before the core is on it has no stand-in for the core's commands, a blank one also
+	// none for npm, and one without Homebrew none for brew. The links leave those names out
+	// all the same, so setup must miss each of them until it installs one (fac-y6zb.2).
 	const homebrewBin = join(home, ".homebrew", "bin");
 
-	// This Mac's own agy never reaches the stand-in Mac: a test Mac has agy exactly when
-	// its test asks (options.agy), so the same tests give the same result on a Mac with
-	// agy and one without (fac-as77.98).
-	const inheritedPath = (process.env.PATH ?? "")
-		.split(":")
-		.filter((folder) => folder !== "" && !existsSync(join(folder, "agy")))
-		.join(":");
+	// `ps` has a stand-in only when a test names the Mac's processes, so only then is the real
+	// one left out. Node has none, because stand-ins run on it, so only a blank Mac, which has
+	// no JavaScript runtime until Homebrew's node brings one, goes without the real one.
+	const absent = [
+		...standInCommands,
+		// The live Factory's own commands, in ~/.local/bin beside agy on a Mac that runs it:
+		// a pretend Mac has no stand-in for them, so a bare `factory`, `gm`, `pm` or `em`
+		// call would act on the live Factory (fac-as77.180.5).
+		"factory",
+		"gm",
+		"pm",
+		"em",
+		...(options.processListing !== undefined ? ["ps"] : []),
+		...(options.blank === true ? ["node", "npx"] : []),
+	];
 
-	let searchPath = `${bin}:${homebrewBin}:${inheritedPath}`;
-
-	// A Mac with no Homebrew anywhere on PATH links this Mac's own commands except brew:
-	// the stub is left out above, and the system's own brew is filtered here, so the
-	// installer must refuse (fac-y6zb.2). It starts from the same links as a Mac before
-	// the core is on it, which hides the commands the core installs instead.
-	const hideBrew = withoutCore || options.noBrew === true;
-
-	if (hideBrew) {
-		// claude is absent too: a Mac built from this Mac's own commands does not inherit
-		// this Mac's own Claude Code, so a test that wants one there asks for it with
-		// claudeOnPath or claudeInLocalBin.
-		const absent = ["brew", "claude", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])];
-
-		searchPath = `${bin}:${homebrewBin}:${commandsWithout(absent, inheritedPath)}`;
-	}
+	const searchPath = `${bin}:${homebrewBin}:${commandsWithout(absent, process.env.PATH ?? "")}`;
 
 	// The shell a test runs in may itself run inside a Project Manager's pane or a Run,
 	// so none of its HERDR_ variables reach the Mac: project-manager/start would rename
@@ -1095,6 +1145,14 @@ exit 0`;
 		// The stand-in by its path, so an install still running after this folder is deleted
 		// fails instead of finding the real launchctl on PATH (fac-as77.176.1).
 		FACTORY_LAUNCHCTL: join(bin, "launchctl"),
+		// Its own Homebrew and Tailscale by their paths, so install never looks for them at
+		// this Mac's real places (fac-as77.180.3): a Homebrew found at its usual prefixes
+		// would put this Mac's own programs back on the stand-in Mac's PATH, and the
+		// Tailscale in the Mac app is this Mac's real one. A Mac with no Homebrew has no
+		// brew stand-in to name, so its variable names nothing inside its scratch folder
+		// and install looks for no other.
+		FACTORY_BREW_CANDIDATES: join(bin, "brew"),
+		FACTORY_TAILSCALE: join(bin, "tailscale"),
 	};
 
 	if (options.claudeInstallerFails) {env.CLAUDE_INSTALLER_FAILS = "1";}
@@ -1119,6 +1177,20 @@ exit 0`;
 	for (const profileKey of profileKeys) {delete env[profileKey];}
 
 	return macIn(dir, env);
+};
+
+/**
+ * Takes this Mac's own <name> off the stand-in Mac's PATH, for a test that needs a Mac without
+ * it. The folder of links is swapped for one without <name>, never changed, because other Macs
+ * read it too. The Mac's own stand-ins stay.
+ */
+export const withoutCommand = (mac: Mac, name: string): void => {
+	const own = `${dirname(mac.home)}/`;
+
+	mac.env.PATH = (mac.env.PATH ?? "")
+		.split(":")
+		.map((folder) => (folder.startsWith(own) ? folder : commandsWithout([name], folder)))
+		.join(":");
 };
 
 /** A Mac no test is handed: the folder it stands in, the environment its commands run with, and the
@@ -1384,7 +1456,10 @@ export const logOf = (path: string): string => (existsSync(path) ? readFileSync(
  * decide whether to fetch pi, and the stand-in records that probe with an empty folder.
  * The parse stays total over those lines (folder "", command the probe), because
  * trimming the log would eat the leading tab that marks the empty folder and leave a
- * line with no command to read (fac-8rq). */
+ * line with no command to read (fac-8rq).
+ *
+ * An install gets the Runs' packages in a copy that then takes the place of theirs
+ * (factory_core/run_packages.py), so a call for that copy is given as one for the Runs' folder. */
 export const piCalls = (log: string): Array<{ folder: string; command: string }> =>
 	log
 		.split("\n")
@@ -1392,7 +1467,7 @@ export const piCalls = (log: string): Array<{ folder: string; command: string }>
 		.map((line) => {
 			const tab = line.indexOf("\t");
 
-			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
+			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab).replace(/run-packages\/next$/, "pi-agent"), command: line.slice(tab + 1) };
 		});
 
 /** Runs a test's body on a Mac, and removes the Mac whether or not it held. */
@@ -1411,3 +1486,15 @@ export const installed = (mac: Mac): string => {
 
 	return result.stdout + result.stderr;
 };
+
+/** A step of install.sh that must succeed on this Mac, as all it printed. */
+export const stepped = (mac: Mac, commands: string): string => {
+	const result = mac.step(commands);
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout + result.stderr;
+};
+
+/** Brings the old lines over into ADDONS and PARTS, as an install does first, and gives what it printed. */
+export const carried = (mac: Mac): string =>
+	stepped(mac, 'addons_py carry --profile "$profile" --person-dir "$HOME/.pi/agent"');

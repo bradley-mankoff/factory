@@ -11,12 +11,18 @@ leaves them out. Every call is written to $STAND_INS/archon.log. It fails every 
 $STAND_INS/archon-broken stands; where that file names a project, only that project's queue fails. It
 fails a call whose arguments hold the text of $STAND_INS/archon-broken-args, and, once a start has
 begun to hang (below), a call whose arguments hold the text of $STAND_INS/archon-broken-after-start.
-$STAND_INS/archon-slow holds the seconds a start takes, or an answer about a queue takes to arrive once it is read. It refuses every
+$STAND_INS/archon-slow holds the seconds a start takes, or an answer about a queue takes to arrive once it is read.
+$STAND_INS/archon-runs-slow holds the seconds the first `workflow runs` answer takes, which spends it.
+While $STAND_INS/starts-after-a-question stands, the first answer about Runs is followed by the start of
+every pending one. While $STAND_INS/resumes-after-a-question stands, the answer about paused Runs
+is followed by every paused one going on to running. It refuses every
 start whose arguments hold the text of $STAND_INS/archon-refuses. While $STAND_INS/archon-hang-start
 holds `accepted`, a start records its Run, prints its acceptance and then hangs; holding `silent`,
 it records its Run, prints nothing and hangs; holding anything else, it hangs before recording
-anything; either way it writes its process number to $STAND_INS/archon-hang.pid first. Each
-start's environment and folder are written to $STAND_INS/started-<run id>.json.
+anything; either way it writes its process number to $STAND_INS/archon-hang.pid first. While
+$STAND_INS/archon-hold-start stands, a start waits until the file is removed, however long that
+takes, which is a test's to decide. Each start's environment and folder are written to
+$STAND_INS/started-<run id>.json.
 """
 import fcntl
 import json
@@ -93,7 +99,14 @@ if broken_args and broken_args.strip() in " ".join(args):
 broken_after = text_of("archon-broken-after-start")
 if broken_after and os.path.exists(os.path.join(folder, "archon-hang.pid")) and broken_after.strip() in " ".join(args):
     sys.exit("archon: the database is locked")
+if args[:2] == ["workflow", "runs"]:
+    slow = text_of("archon-runs-slow")
+    if slow:
+        os.unlink(os.path.join(folder, "archon-runs-slow"))
+        time.sleep(float(slow))
 if args[:2] in (["workflow", "run"], ["workflow", "resume"]):
+    while text_of("archon-hold-start") is not None:
+        time.sleep(0.02)
     time.sleep(float(text_of("archon-slow") or 0))
 if args[1] in ("approve", "reject", "run", "resume"):
     lock = open(os.path.join(folder, "runs.lock"), "w", encoding="utf8")
@@ -103,9 +116,12 @@ if args[:2] == ["workflow", "attention"]:
     # After the read, so that two commands started together both see the gate waiting.
     time.sleep(float(text_of("archon-slow") or 0))
 if args[:2] == ["workflow", "runs"]:
-    if "--status" in args:
-        runs = [run for run in runs if run["status"] == args[args.index("--status") + 1]]
-    print(json.dumps({"runs": [shown(run) for run in runs[: int(args[args.index("--limit") + 1])]]}))
+    listed = [run for run in runs if "--status" not in args or run["status"] == args[args.index("--status") + 1]]
+    print(json.dumps({"runs": [shown(run) for run in listed[: int(args[args.index("--limit") + 1])]]}))
+    if text_of("starts-after-a-question") is not None:
+        save([{**run, "status": "running"} if run["status"] == "pending" else run for run in runs])
+    if text_of("resumes-after-a-question") is not None and "--status" in args and args[args.index("--status") + 1] == "paused":
+        save([{**run, "status": "running"} if run["status"] == "paused" else run for run in runs])
 elif args[:2] == ["workflow", "status"]:
     going = [run for run in runs if run["status"] in ("running", "paused")]
     print(json.dumps({"runs": [shown({**run, "owner": run.get("owner") or "reachable"}) for run in going]}))

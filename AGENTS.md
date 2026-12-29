@@ -18,10 +18,10 @@ When you change how something works, change what is written about it in the same
 ## Rules
 
 - **One reader for each question.** Before you read Archon, herdr, a Bead's labels, the Profile or a session file, look for the module in `bin/factory_core/` that answers it, and use or extend that.
-- **Write new, keep no compatibility.** When a part is replaced, the old part goes in the same change. Take nothing from the retired Factory in `~/Developer/archive/`.
+- **Write new, keep no compatibility.** When a part is replaced, the old part goes in the same change. Take nothing from the retired Factory in `~/Developer/archive/`. The one exception is a record that versions of the Factory share, because a Run finishes on the version it started with (`docs/adr/008-versions-side-by-side.md`): it changes in two steps. One version adds the new form, bears with it missing, and leaves the record so that the version before can still read and write it. A later one takes the old form away. Where that cannot be done, raise `shared_records` in `scripts/install.sh`, and that install waits until no Run is going or paused.
 - **Judgment in models, mechanics in scripts.** Reading a field, comparing two values or checking that a record exists is a short script, never a model call (the Human, 2026-11-17). What needs judgment is guidance in instructions, never a gate whose job is to restrict which changes are allowed.
 - **Fix the source.** Prevent a problem where the work is made, not with a later step that cleans up after it.
-- **Fast checks.** Run the tests you can reach while you work, `node --test tests/<file>`, and `scripts/check --reach` once at the end. The full check judges the Epic. Never copy `.code-review-graph/` into a test's folder: it is 192 MB.
+- **Fast checks.** Run the tests you can reach while you work, `node --test tests/<file>`. In a Run, the Run checks the finished work itself and sends the builder back when it fails, so the builder does not run the same check by hand first. Work outside a Run ends with `scripts/check --reach`. The full check judges the Epic. Never copy `.code-review-graph/` into a test's folder: it is 192 MB.
 - **Running another program from Python**: read `docs/conventions/running-other-tools.md` first.
 - **Prefer real parts in a test.** A stand-in for `bd`, `archon` or `herdr` answers as the real one does, and lives in `tests/` once for all tests.
 - **Plain voice** in every file, Bead and commit message.

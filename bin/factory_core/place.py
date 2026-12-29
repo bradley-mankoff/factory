@@ -1,11 +1,34 @@
-"""Where this Mac keeps the Factory: its folders, its settings module, and the words each command is used with."""
+"""Where this Mac keeps the Factory: its folders and the links into them, its settings module, and the words each command is used with."""
 import os
 import pwd
+import re
 import subprocess
 
 
 # The folder the Factory's commands stand in, beside this package.
 BIN = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+# The folder whose paths last from version to version. The programs run from their own version's folder
+# (scripts/install-version), so whatever outlives the call, such as a Manager it starts, is named through
+# this one, which leads to the version in use. A checkout is its own.
+OWN_FOLDER = os.path.dirname(BIN)
+LASTING_FOLDER = (
+    os.path.dirname(os.path.dirname(OWN_FOLDER))
+    if os.path.islink(os.path.join(os.path.dirname(OWN_FOLDER), "in-use")) else OWN_FOLDER
+)
+
+
+def lead_link(link, target):
+    """Has a link lead to its target, by a rename, so no moment has none."""
+    new = link + ".new"
+    if os.path.lexists(new):
+        # A move that was cut short left it.
+        os.unlink(new)
+    if os.path.islink(link) and os.readlink(link) == target:
+        return
+    os.symlink(target, new)
+    os.replace(new, link)
 
 
 # Every Profile value comes through factory_core/settings.py, which also names the
@@ -18,9 +41,9 @@ BIN = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 FACTORY_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "factory")
 
 
-# The demo folder install makes for the videos a Human gate shows, named in every
+# The demo folder install makes for the demos a Human gate shows, named in every
 # project's .archon/.env as FACTORY_DEMOS. It stands in for a project set up before that
-# key existed, so a gate's video is still found (fac-3mz.7).
+# key existed, so a gate's demo is still found (fac-3mz.7).
 FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
 
 
@@ -38,7 +61,7 @@ SETUP_MODELS_COMMAND = "~/.local/share/factory/release/scripts/setup models --ye
 
 USAGE = (
     "usage: factory ask <bead id> <kind> [--replace] <question> | factory ask <bead id> grilling [--replace] --round | factory ask <bead id> landing [--replace] [--change <address or branch>] <question> "
-    "| factory answer [--ask <ask id>] [--gm [--reason <why>]] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers "
+    "| factory answer [--ask <ask id>] [--yes|--no] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers "
     "| factory acted [--all] <bead id> [--close \"<reason>\"] "
     "| factory asks [--json] [--open] [--gates] [--project <repo>] "
     "| factory quiet --project <repo> "
@@ -46,7 +69,7 @@ USAGE = (
     "| factory roadmap [--json] "
     "| factory floor [<priority>|none] "
     "| factory motion [--json] "
-    "| factory settings [--json] [<key> [<value>|--default]] "
+    "| factory settings [--json] [<key> [<value>|--default] [--here]] "
     "| factory spaces [--close] "
     "| factory land <epic id> [--onto <branch>] | factory land --promote [--release <version>] "
     "| factory live [--json] [<bead or epic id>] "
@@ -67,29 +90,42 @@ UPDATE_USAGE = "usage: factory update [--extensions]"
 PUBLISH_USAGE = "usage: factory publish [<name>]"
 
 
+# What stands after KEY= on one line: a quoted value or a bare one, and a comment after either.
+_WRITTEN_VALUE = re.compile(r"""(?:(?P<quote>["'])(?P<quoted>.*)(?P=quote)|(?P<bare>.*?))(?:\s+#.*)?""")
+
+
+def value_in_text(text, key):
+    """The value a KEY=value text names for the key, or None where no line names it, and "" where
+    the line is there but empty.
+
+    People write these files by hand too, so a line may be indented or carry an `export`, the
+    last line for the key wins as it does in a shell that sources the file, and quotes around
+    the value and a comment after it are no part of it. A bare value of several words is kept
+    whole, though a shell would stop at the first.
+    """
+    found = None
+    assignment = re.compile(r"(?:export\s+)?" + re.escape(key) + r"=(.*)")
+    for line in text.splitlines():
+        assigned = assignment.fullmatch(line.strip())
+        if assigned:
+            written = _WRITTEN_VALUE.fullmatch(assigned.group(1))
+            found = written["quoted"] if written["quote"] else written["bare"].strip()
+    return found
+
+
 def file_value(path, key):
-    """One value from a project's KEY=value file, such as its .archon/.env.
+    """One value from a project's KEY=value file, such as its .archon/.env, as `value_in_text`
+    reads it, or None where the file is absent.
 
     The Profile is not read here: its values come through the settings module
-    (fac-as77.145.2), which reads the file as a shell sourcing it would leave
-    it. The answer is None when the file or the key is absent, and "" when the
-    key is there but empty, while an empty pane or session names nothing
-    and its caller says so. The value is unquoted, because install quotes one that carries
-    a space or a quote.
+    (fac-as77.145.2), which reads the file as a shell sourcing it would leave it. A byte
+    that is not UTF-8, in a comment say, hides none of the file's other lines.
     """
     try:
-        with open(path) as handle:
-            lines = handle.read().splitlines()
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return value_in_text(handle.read(), key)
     except OSError:
         return None
-    for line in lines:
-        line = line.strip()
-        if line.startswith(key + "="):
-            value = line[len(key) + 1 :]
-            if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
-                value = value[1:-1]
-            return value
-    return None
 
 
 def login_shell_path():

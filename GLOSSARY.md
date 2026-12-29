@@ -41,6 +41,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a broken written rule, a small thing, or a note. The first four withhold approval, except that in the final review of an Epic the first reviewer leaves broken written rules to the second.
 - **Full check**: everything a project checks, the command `FACTORY_CHECK` in its `.archon/.env`. It judges an Epic before it lands.
 - **Bead check**: the narrower command a project may name for a Bead that lands on its Epic's branch, `FACTORY_BEAD_CHECK` in the same file. Without one the full check judges the Bead too. A **scoped check** is a command given to one Run; in a build it judges the work and the reviews only.
+- **Demo**: what the Human judges a finished piece by: a slideshow of screenshots, before and after, that he turns himself. It opens with where he meets the piece, what is different now and what to judge. A video takes its place only for an animation or a product shown to outsiders.
 - **Human gate**: the point where a Run waits for the Human to judge a demo.
 - **Landing**: putting finished commits on the branch they belong to, by pull request or as one squashed commit, as this Mac or the project says. The **landing branch** is the one a project's Epics start from and land on: develop, unless the project names another.
 - **Worktree verdict**: what a Run's worktree has become. KEEP is in use, REVIEW holds something found nowhere else, LANE is a place Runs land, DEAD can go.
@@ -55,7 +56,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **P0**: an emergency, the one priority that jumps the build order. The priority guide says what counts as one, and what every other level means.
 - **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it, or while it has an open Epic at P0.
 - **Waking**: setting a project's Manager to work. When a project runs out of work, the next in the Human's order is woken, counting one with an open Epic at P0 as P0.
-- **Upkeep**: a change to what Runs or Managers run on. It waits in the Run queue for a moment when nothing builds.
+- **Upkeep**: a new version of the Factory, or an install that applies a changed setting. It goes in beside the version that going Runs finish on, and no Run starts while the installer works.
 - **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, and what it cost. Each agent writes its own part.
 - **News**: what happened across the projects, kept until somebody asks. Each reader has a bookmark.
 - **Status page**: the web page that shows what is going and what waits on the Human, and takes his answers.

@@ -26,7 +26,7 @@ from factory_core.page.bars import (
 from factory_core.page.freshness import page_data
 from factory_core.page.questions import runs_waiting_on_a_question
 from factory_core.page.runs_facts import runs_page
-from factory_core.place import FACTORY_DEMOS
+from factory_core.place import FACTORY_DEMOS, LASTING_FOLDER
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
@@ -72,7 +72,8 @@ class Hub(BaseHTTPRequestHandler):
     GET /runs/data.json with the Runs page and its facts, GET /<page>/,
     GET /<page>/data.json with each bar page and its snapshot (fac-as77.24.1),
     GET /<page>/settings.json with a bar page's settings (fac-as77.24.3)
-    and GET /demos/<file> with a demo video this server itself serves, records an answer at
+    and GET /demos/<file> with a demo, a slideshow or a video, that this
+    server itself serves, records an answer at
     POST /answer, changes a priority at POST /priority, changes the priority
     floor at POST /floor, sets projects going at POST /go and POST /go-all and
     hands a settings save at POST /<page>/settings to that page's Bar settings
@@ -141,7 +142,7 @@ class Hub(BaseHTTPRequestHandler):
     def serve_demo(self, path):
         """Answers one GET or HEAD for a file in the demos folder, read only.
 
-        The route exists for a video with no published address: the folder is the
+        The route exists for a demo with no published address: the folder is the
         whole of what it publishes, so a name resolving outside the folder — by
         .., an encoded climb or a link — and a missing file are both answered
         404, never with anything outside the folder. A Range request is answered
@@ -169,11 +170,17 @@ class Hub(BaseHTTPRequestHandler):
                 return
             status = 206
         length = max(0, end - start + 1)
+        content_type = mimetypes.guess_type(target)[0] or "video/mp4"
         headers = [("Accept-Ranges", "bytes")]
+        if content_type == "text/html":
+            # A slideshow is a file an agent made: held apart even opened alone on
+            # this server's own origin, so its scripts run in an opaque origin and
+            # cannot read this page or its answer key from the same host.
+            headers.append(("Content-Security-Policy", "sandbox allow-scripts"))
         if status == 206:
             headers.append(("Content-Range", f"bytes {start}-{end}/{size}"))
         self.send_response(status)
-        self.send_header("Content-Type", mimetypes.guess_type(target)[0] or "video/mp4")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
         for header_name, header_value in headers:
             self.send_header(header_name, header_value)
@@ -181,11 +188,11 @@ class Hub(BaseHTTPRequestHandler):
         if self.command == "HEAD":
             return
         try:
-            with open(target, "rb") as video:
-                video.seek(start)
+            with open(target, "rb") as demo:
+                demo.seek(start)
                 remaining = length
                 while remaining:
-                    chunk = video.read(min(remaining, 64 * 1024))
+                    chunk = demo.read(min(remaining, 64 * 1024))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
@@ -271,8 +278,9 @@ class Hub(BaseHTTPRequestHandler):
 
 
 def what_it_runs_on(folder):
-    """The Factory's modules and the page's own files as they stand, to see that an install changed them."""
-    found = []
+    """The Factory's modules and the page's own files as they stand, and the version's folder they are
+    in, to see that an install changed them."""
+    found = [(os.path.realpath(folder), "", 0, 0)]
     for where, _folders, files in os.walk(folder):
         for name in files:
             if name.endswith((".py", ".js", ".css", ".html")):
@@ -300,5 +308,6 @@ def main():
         sys.exit("usage: hub-serve <port>")
     actions.HUB_PORT = int(sys.argv[1])
     action_key()  # Now, so two first requests at once cannot each make one.
-    threading.Thread(target=start_again_when_replaced, args=(os.path.dirname(HERE),), daemon=True).start()
+    modules = os.path.join(LASTING_FOLDER, "bin", "factory_core")
+    threading.Thread(target=start_again_when_replaced, args=(modules,), daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", actions.HUB_PORT), Hub).serve_forever()

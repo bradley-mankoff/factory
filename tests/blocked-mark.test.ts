@@ -21,6 +21,7 @@ import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -30,6 +31,9 @@ const herdrIntegration = path.join(repoRoot, "tests", "fixtures", "herdr-blocked
 
 /** Holds each model turn open so a test reads the turn-level check before the run settles. */
 const turnDelay = path.join(repoRoot, "tests", "fixtures", "turn-delay.ts");
+
+/** Gives a session's lookups the limit its test has written, from one turn to the next. */
+const blockedMarkTimeout = path.join(repoRoot, "tests", "fixtures", "blocked-mark-timeout.ts");
 const pane = "w1:p1";
 
 /** The JSON `factory asks --json` lists for the project, written by the test. */
@@ -69,8 +73,6 @@ type Fixtures = {
 	tabLabel?: string;
 	/** Make the stand-in herdr fail every call, the way a Manager that cannot reach herdr would meet it. */
 	herdrFails?: boolean;
-	/** The seconds the extension gives one `factory asks` lookup before it stops it, as FACTORY_BLOCKED_MARK_TIMEOUT_MS names it; unset, the production 150 seconds stand. */
-	factoryTimeoutMs?: string;
 	/** Make the stand-in herdr never answer its first call (it sleeps until stopped), the way a hung herdr would meet the tab update. */
 	herdrHangsFirst?: boolean;
 	/** The milliseconds each `herdr` call may run before the extension stops it, as FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS names it; unset, the production 5 seconds stand. */
@@ -97,6 +99,8 @@ type Machine = {
 	factoryStatusFile: string;
 	/** The file whose removal lets a held `factory` answer. */
 	factoryHold: string;
+	/** The file holding the milliseconds one `factory` lookup may run; without it the production limit stands. */
+	factoryTimeoutFile: string;
 	/** The file whose removal lets a held model reply. */
 	replyHold: string;
 	/** The file whose removal lets a held `herdr` call answer, when a test writes one. */
@@ -150,6 +154,7 @@ function makeMachine(fixtures: Fixtures): Machine {
 	const herdrLog = path.join(root, "herdr.log");
 	const blockedLog = path.join(root, "blocked.jsonl");
 	const factoryHold = path.join(root, "factory.hold");
+	const factoryTimeoutFile = path.join(root, "factory.timeout");
 	const replyHold = path.join(root, "reply.hold");
 	const herdrHold = path.join(root, "herdr.hold");
 	const asksFile = path.join(root, "asks.json");
@@ -236,6 +241,7 @@ exit 0
 		providerLog: path.join(root, "requests.jsonl"),
 		asksFile,
 		factoryHold,
+		factoryTimeoutFile,
 		replyHold,
 		herdrHold,
 		tabLabelFile,
@@ -253,7 +259,8 @@ function setAsks(machine: Machine, asks: Array<unknown>): void {
 const askCall = (machine: Machine): string =>
 	`asks --project ${fs.realpathSync(machine.repo)} --open --json`;
 
-/** Releases a held command: `factory` or the model replies once its hold file is gone. */
+/** Removes a file the test wrote: a held command replies once its hold file is gone, and the
+ * production lookup limit is back at the next turn once the limit's file is. */
 function release(file: string): void {
 	fs.rmSync(file, { force: true });
 }
@@ -300,6 +307,7 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 		FACTORY_ASKS: machine.asksFile,
 		FACTORY_STATUS: machine.factoryStatusFile,
 		FACTORY_HOLD: machine.factoryHold,
+		BLOCKED_MARK_TIMEOUT_FILE: machine.factoryTimeoutFile,
 		HERDR_HOLD: machine.herdrHold,
 		HERDR_LOG: machine.herdrLog,
 		HERDR_TAB_LABEL: machine.tabLabelFile,
@@ -325,14 +333,13 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	if (machine.fixtures.herdrHangsFirst) {child.HERDR_STUB_HANG_FIRST = "1";}
 	else {delete child.HERDR_STUB_HANG_FIRST;}
 
-	// The herdr-call limit the test names, when it names one, the way the lookup limit is named above.
+	// The herdr-call limit the test names, when it names one, so the inherited environment's never reaches the session.
 	if (machine.fixtures.herdrTimeoutMs) {child.FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS = machine.fixtures.herdrTimeoutMs;}
 	else {delete child.FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS;}
 
-	// The lookup limit the test names, when it names one: the inherited environment's
-	// never reaches the session, so the production 150 seconds stand otherwise.
-	if (machine.fixtures.factoryTimeoutMs) {child.FACTORY_BLOCKED_MARK_TIMEOUT_MS = machine.fixtures.factoryTimeoutMs;}
-	else {delete child.FACTORY_BLOCKED_MARK_TIMEOUT_MS;}
+	// The inherited lookup limit never reaches the session: a test that needs a short one
+	// writes it for the timeout fixture.
+	delete child.FACTORY_BLOCKED_MARK_TIMEOUT_MS;
 
 	return child;
 }
@@ -374,9 +381,17 @@ const piArgs = (run: Array<string>, extensions: Array<string>): Array<string> =>
  * command line's extensions in a Project Manager's session. `continueSession` starts it on
  * the folder's most recent session, as `pi --continue` does for a resumed Project Manager.
  * `turnDelay` loads the turn-delay fixture last, so each model turn stays open long enough
- * for the turn-level check's answer to come back before the run settles. */
-function startPi(machine: Machine, options: { continueSession?: boolean; turnDelay?: boolean } = {}): Pi {
-	const extensions = [blockedMark, testProvider, herdrIntegration, ...(options.turnDelay ? [turnDelay] : [])];
+ * for the turn-level check's answer to come back before the run settles. `lookupLimit` loads
+ * the timeout fixture first, so the limit a test wrote stands before a turn's first check. */
+function startPi(machine: Machine, options: { continueSession?: boolean; turnDelay?: boolean; lookupLimit?: boolean } = {}): Pi {
+	const extensions = [
+		...(options.lookupLimit ? [blockedMarkTimeout] : []),
+		blockedMark,
+		testProvider,
+		herdrIntegration,
+		...(options.turnDelay ? [turnDelay] : []),
+	];
+
 	const env = childEnv(machine);
 
 	// The turn-delay fixture holds each turn open this long; a second covers the check's
@@ -1367,12 +1382,14 @@ void test("a herdr call that hangs is stopped at its limit, and an Ask answered 
 });
 
 void test("a factory that never answers is stopped at the limit, a standing mark stays up, and the next check starts a new lookup", async () => {
-	const machine = makeMachine({ asks: OPEN_ASK, factoryTimeoutMs: "1200" });
-	const pi = startPi(machine);
+	const machine = makeMachine({ asks: OPEN_ASK });
+	const pi = startPi(machine, { lookupLimit: true });
 
 	try {
 		await firstTurnMarked(machine, pi);
 		const callsBefore = lines(machine.factoryLog).length;
+		// Only the sleeping lookups get this short limit, from the next turn's start.
+		fs.writeFileSync(machine.factoryTimeoutFile, "1200\n");
 		fs.writeFileSync(machine.factoryHold, "every\n");
 		const heldAt = Date.now();
 		await pi.turn("work while factory sleeps");
@@ -1388,9 +1405,14 @@ void test("a factory that never answers is stopped at the limit, a standing mark
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
 		], "the standing mark stays up through the stopped lookups");
 
-		release(machine.factoryHold);
+		// The lookup that clears the mark is an ordinary one, which a busy Mac may not
+		// finish in 1.2 seconds, so it gets the production limit back (fac-as77.180.4). The
+		// hold stands until the turn has settled, so this turn's checks ask for a lookup
+		// after the limit is back and the Ask is answered.
+		release(machine.factoryTimeoutFile);
 		setAsks(machine, ANSWERED_ASK);
 		await pi.turn("take up the answer");
+		release(machine.factoryHold);
 
 		assert.deepEqual(await waitForEvents(machine.blockedLog, 2), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -1404,17 +1426,36 @@ void test("a factory that never answers is stopped at the limit, a standing mark
 void test("a helper agent in print mode hands back its answer and never looks up the Manager's Asks", async () => {
 	// fac-as77.141.5: the subagent tool starts pi the way this test does -- JSON output,
 	// print mode, no session -- with the Manager's pane variables inherited, so this
-	// extension loads in the helper too. The stand-in factory is held, slower than the
-	// helper's turn, so a lookup started here could only answer after the helper's
-	// session is gone, on a stale context. The helper does no lookup and touches no
-	// mark or tab, and hands back its answer instead.
+	// extension loads in the helper too. The helper does no lookup and touches no
+	// mark or tab, and hands back its answer instead. Its reply is held while the test
+	// watches the stand-in factory, so a lookup started here would write its log line
+	// while the helper's turn is still open, instead of racing the session's end.
 	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "every", tabId: "w1:t1" });
 
+	// The Manager's pane variables, as a helper sent by a Manager inherits them (who.ts):
+	// FACTORY_PM_AGENT names the Manager's pane and FACTORY_MANAGER_PID is the Manager's own
+	// number — this runner's number stands in here, never the helper's own. childEnv takes the
+	// pane name away when a fixture names none and the harness strips the runner's marks, so
+	// without these the session reads as the person's own and the extension races a lookup
+	// against its shutdown instead of standing down as a helper. The Run marks go too, so the
+	// Manager inheritance alone tells who this session is.
+	const env = childEnv(machine);
+	env.FACTORY_PM_AGENT = "pm-calc";
+	env.FACTORY_MANAGER_PID = String(process.pid);
+	delete env.WORKFLOW_ID;
+	delete env.FACTORY_RUN_PID;
+
+	// Detached, so the finally below can stop the helper whole — pi and anything it spawned, in its group.
 	const child: ChildProcess = spawn(
 		piOnPath(),
 		[...piArgs(["--mode", "json", "-p", "--no-session"], [blockedMark, testProvider, herdrIntegration]), "say what you found"],
-		{ cwd: machine.repo, stdio: ["ignore", "pipe", "pipe"], env: childEnv(machine) },
+		{ cwd: machine.repo, detached: true, stdio: ["ignore", "pipe", "pipe"], env },
 	);
+
+	// Hold the model's reply, so the helper's turn stays open while the test watches for a
+	// lookup below. The request reaching the provider comes after the session-start and
+	// agent-start checks, which are the ones that would have spawned a lookup by then.
+	fs.writeFileSync(machine.replyHold, "");
 
 	let stdout = "";
 	let stderr = "";
@@ -1428,16 +1469,41 @@ void test("a helper agent in print mode hands back its answer and never looks up
 	});
 
 	try {
-		const code = await new Promise<number | null>((resolve) => {
-			const timer = setTimeout(() => {
-				child.kill("SIGKILL");
-			}, 20_000);
+		const exited = (): boolean => child.exitCode !== null || child.signalCode !== null;
 
-			child.once("exit", (exitCode) => {
-				clearTimeout(timer);
-				resolve(exitCode);
+		// While the reply is held, watch the stand-in factory for QUIET_MS from the request
+		// reaching the provider, breaking at once on a lookup's log line: a helper that looked
+		// up its Manager's Asks has written that line by then, and one that did not has had
+		// the same time to do it. Only then is the reply let go to end the turn. The request
+		// itself, and the helper's exit after it, take the five-minute hang limit in
+		// tests/fixtures/hang-limit.ts, so a helper hung for good fails this test naming the
+		// wait instead of holding the check, and the finally below stops it whole.
+		const hang = hangLimit();
+
+		while (lines(machine.providerLog).length === 0 && !exited()) {
+			hang.failIfHung(`the helper's request never reached the test provider\nstderr: ${stderr}`);
+
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
 			});
+		}
+
+		const requestedAt = Date.now();
+
+		while (lines(machine.factoryLog).length === 0 && Date.now() - requestedAt < QUIET_MS) {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
+		}
+
+		release(machine.replyHold);
+
+		const exitedPromise = new Promise<number | null>((resolve) => {
+			if (exited()) {resolve(child.exitCode);}
+			else {child.once("exit", (exitCode) => {resolve(exitCode);});}
 		});
+
+		const code = await hang.untilEnded(exitedPromise, "the helper never exited after its reply was let go");
 
 		assert.equal(code, 0, `the helper exits 0, not crashed on its Manager's waiting mark\nstderr: ${stderr}\nstdout: ${stdout}`);
 		assert.ok(stdout.includes("answered"), `the helper's answer is printed\nstdout: ${stdout}`);
@@ -1445,9 +1511,9 @@ void test("a helper agent in print mode hands back its answer and never looks up
 		assert.deepEqual(lines(machine.herdrLog), [], "the stand-in herdr was never started for the helper");
 		assert.deepEqual(events(machine.blockedLog), [], "no mark is raised in the helper");
 	} finally {
+		release(machine.replyHold);
 		release(machine.factoryHold);
-
-		if (child.exitCode === null) {child.kill("SIGKILL");}
+		stopProgram(child);
 	}
 });
 

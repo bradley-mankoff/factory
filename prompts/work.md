@@ -12,6 +12,8 @@ A Bead that is two kinds follows the kind it mainly is, and you may open the sec
 
 **The loop.** One behaviour at a time: write one test, see it fail for the reason the Bead gives, write only the code that makes it pass, then the next.
 
+**Look at what you built for a person to see.** When your change alters something a person sees, run it, take pictures of it at the size it is used at, look at them, and fix what is visibly wrong before you finish: overlapping or cut-off text, a broken layout, unreadable colours, an error on screen. Do this for every such Bead, with the demo label or without. `~/.local/share/factory/skills/record-demo/SKILL.md` says how: headless Chrome for a web page, and `~/.local/share/factory/skills/record-demo/terminal-shot --size <columns>x<rows> --shot <picture.png> -- <command>` for a terminal program such as pi or herdr, drawn in his own Ghostty look. This is an instruction and no gate: where the product cannot be run in this Run, say so in your last message and go on.
+
 **The commit.** Commit when your tests pass, with the Bead's id in the message. The message also says which interface you built and what the alternative would have cost, and, where neither the Bead nor its Epic named the seam, what the one you took catches and misses. Where the prompt carries findings from a review, settle each one, or say in the commit message why it is wrong.
 
 **Judge your own work before you hand it over.** Read your whole diff against the page, line by line, as a stranger who wants to find the fault, and mend what you find. Do it as often as you want.

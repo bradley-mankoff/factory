@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised, root } from "./fixtures/factory-home.ts";
+import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
 import type { Answer, ArchonRun, Home } from "./fixtures/factory-home.ts";
 
 type Start = { folder?: string; env?: NodeJS.ProcessEnv };
@@ -187,22 +188,73 @@ void test("factory unqueue while a look is starting that request takes nothing o
 	const { mac, appa } = fullMac();
 	build(mac, appa, "appa-epic1.1");
 	mac.runs([]);
-	mac.stand("archon-slow", "2");
-	const looking = spawn(join(root, "bin", "run-slots"), ["--", archonOf(mac), "factory", "look"], { cwd: mac.home, env: { ...mac.env, FACTORY_RUN_SPACING_SECONDS: "0" }, stdio: "ignore" });
-	const ended = new Promise((resolve) => {looking.on("close", resolve);});
+	// The stand-in Archon holds its answer to the look's start until this test lets it go, so
+	// the look holds the requests lock while it waits for that answer: no fixed time stands
+	// between the look's asking and the unqueue reaching that lock.
+	mac.stand("archon-hold-start", "");
+	const heldStart = join(mac.env.STAND_INS ?? "", "archon-hold-start");
+	// Both programs are spawned detached, so the finally below can stop each in its group. The
+	// Archon the look starts is not among them: bin/run-slots starts it with
+	// start_new_session=True, in a session of its own, so stopProgram(looking) does not reach
+	// it. What lets that held stand-in Archon go in the finally is its rmSync(heldStart)
+	// before stopProgram(looking): with the hold file gone, it stops waiting and ends.
+	const looking = spawn(join(root, "bin", "run-slots"), ["--", archonOf(mac), "factory", "look"], { cwd: mac.home, detached: true, env: { ...mac.env, FACTORY_RUN_SPACING_SECONDS: "0" }, stdio: "ignore" });
+	const looked = new Promise((resolve) => {looking.on("close", resolve);});
+	let unqueuing: ReturnType<typeof spawn> | undefined;
+	let unqueuedOut = "";
+	let unqueuedErr = "";
 
-	while (started(mac).length === 0 && looking.exitCode === null) {
-		await new Promise((resolve) => {setTimeout(resolve, 20);});
+	try {
+		// The waits below take the five-minute hang limit in tests/fixtures/hang-limit.ts, so a
+		// program hung for good fails this test naming the wait instead of holding the check,
+		// and the finally below stops both programs in their groups and lets the held Archon go.
+		const hang = hangLimit();
+
+		while (started(mac).length === 0 && looking.exitCode === null) {
+			hang.failIfHung("waiting for the look to ask Archon for the start of appa-epic1.1");
+			await new Promise((resolve) => {setTimeout(resolve, 20);});
+		}
+
+		// Archon has been asked for the start and has not answered, and the look holds the lock
+		// meanwhile: without unqueue taking that lock, the request would be there to take out.
+		assert.deepEqual(waitingBeads(mac), ["appa-epic1.1"]);
+
+		unqueuing = spawn(join(root, "bin", "factory"), ["unqueue", "appa-epic1.1"], { cwd: mac.home, detached: true, env: mac.env, stdio: ["ignore", "pipe", "pipe"] });
+		unqueuing.stdout.on("data", (chunk: Buffer) => {unqueuedOut += chunk.toString();});
+		unqueuing.stderr.on("data", (chunk: Buffer) => {unqueuedErr += chunk.toString();});
+		const unqueued = new Promise<number | null>((resolve) => {unqueuing!.on("close", (code) => {resolve(code);});});
+
+		// Up and at the lock is the unqueue process holding the lock file open, blocked on the
+		// flock the look holds, as tests/waking.test.ts reads it: until then, letting Archon
+		// answer could let the look finish and go before the unqueue ever asked.
+		const lockFile = join(mac.factory, "run-requests", "lock");
+
+		const atTheLock = (): boolean => {
+			try {
+				return execFileSync("/usr/sbin/lsof", ["-t", lockFile], { encoding: "utf8" }).split("\n").filter(Boolean).includes(String(unqueuing!.pid));
+			} catch {
+				return false;
+			}
+		};
+
+		while (!atTheLock() && unqueuing.exitCode === null) {
+			hang.failIfHung("waiting for the unqueue command to reach the run-requests lock");
+			await new Promise((resolve) => {setTimeout(resolve, 20);});
+		}
+
+		rmSync(heldStart);
+		const status = await hang.untilEnded(unqueued, "waiting for the unqueue command to end");
+		await hang.untilEnded(looked, "waiting for the look to end");
+		assert.notEqual(status, 0, unqueuedOut);
+		assert.match(unqueuedErr, /has started as Run 00000000-1111-1111-1111-111111111111 .*archon workflow cancel 00000000-1111-1111-1111-111111111111/);
+		assert.deepEqual(started(mac), ["appa-epic1.1"]);
+		assert.deepEqual(waiting(mac), []);
+	} finally {
+		rmSync(heldStart, { force: true });
+		stopProgram(looking);
+
+		if (unqueuing) {stopProgram(unqueuing);}
 	}
-
-	// Archon is still slow to answer the look, which holds the lock: without it, the request would be there to take out.
-	assert.deepEqual(waitingBeads(mac), ["appa-epic1.1"]);
-	const result = mac.run("factory", ["unqueue", "appa-epic1.1"]);
-	await ended;
-	assert.notEqual(result.status, 0, result.stdout);
-	assert.match(result.stderr, /has started as Run 00000000-1111-1111-1111-111111111111 .*archon workflow cancel 00000000-1111-1111-1111-111111111111/);
-	assert.deepEqual(started(mac), ["appa-epic1.1"]);
-	assert.deepEqual(waiting(mac), []);
 });
 
 void test("a start with a free place answers with its Run's id and leaves nothing on the list", () => {
@@ -227,7 +279,7 @@ void test("requests that stand after a restart start each exactly once, by proje
 	build(mac, appa, "appa-epic1.1");
 	build(mac, appb, "appb-epic2.1");
 	build(mac, appb, "appb-epic1.1");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	assert.deepEqual(started(mac), []);
 
 	look(mac);
@@ -295,7 +347,7 @@ void test("a Run Archon lists as pending counts as building, and a paused one do
 /** What keeps a look from starting anything, how it is lifted, and what a start asked for meanwhile is told. */
 const holds: Array<{ what: string; hold: (mac: Home) => void; lift: (mac: Home) => void; said: RegExp }> = [
 	{ what: "Archon does not answer how many Runs build", hold: (mac) => {mac.stand("archon-broken", "");}, lift: (mac) => {rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));}, said: /Archon does not answer/ },
-	{ what: "the Factory is paused", hold: (mac) => {mac.run("factory", ["pause", "a move"]);}, lift: (mac) => {mac.run("factory", ["resume"]);}, said: /the Factory is paused: a move/ },
+	{ what: "the Factory is paused", hold: (mac) => {mac.run("factory", ["pause", "a move"]);}, lift: (mac) => {mac.unpause();}, said: /the Factory is paused: a move/ },
 	{ what: "upkeep holds starts back", hold: (mac) => {writeFileSync(join(mac.factory, "run-queue.held"), JSON.stringify({ pid: process.pid, why: "an install" }));}, lift: (mac) => {writeFileSync(join(mac.factory, "run-queue.held"), JSON.stringify({ pid: 2 ** 30, why: "an install that died" }));}, said: /an install/ },
 ];
 
@@ -743,7 +795,7 @@ const oneWaiting = () => {
 	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root"), piece("appa-1.2", 2, "appa-root")] });
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	mac.runs([]);
 
 	return { mac, appa };
@@ -766,7 +818,7 @@ void test("a look killed after Archon accepted a resume is followed by looks tha
 	mac.runs([{ id: paused, status: "paused", user_message: "pm-appa · appa-1.1" }]);
 	mac.run("factory", ["pause"]);
 	ask(mac, ["resume", paused], { folder: appa });
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	await lookAfterAKilledLook(mac);
 	assert.deepEqual(waiting(mac), [], "the request is deleted, though the resumed Run holds the one place");
 	assert.deepEqual(started(mac), ["resume"], "Archon was asked to resume it once, by the look that was killed");
@@ -788,7 +840,7 @@ for (const { what, args } of typedStarts) {
 		mac.runs([{ id: "33333333-3333-3333-3333-333333333333", status: "failed", workflow_name: "factory-build", user_message: "pm-appa · appa-1.1", started_at: isoMinutesAgo(60) }]);
 		mac.run("factory", ["pause"]);
 		ask(mac, ["run", ...args], { folder: appa });
-		mac.run("factory", ["resume"]);
+		mac.unpause();
 		await lookAfterAKilledLook(mac);
 		assert.deepEqual(waiting(mac), [], "the request is deleted");
 		assert.equal(started(mac).length, 1, "Archon was asked to start it once, by the look that was killed");
@@ -808,7 +860,7 @@ void test("two waiting starts with the same Workflow and message in two folders 
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
 	build(mac, appb, "appa-1.1");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	look(mac);
 	look(mac);
 	assert.deepEqual(started(mac), ["appa-1.1", "appa-1.1"], "both starts were handed to Archon");
@@ -822,7 +874,7 @@ void test("two waiting starts in one folder that differ only in an --input each 
 	mac.run("factory", ["pause"]);
 	ask(mac, ["run", "factory-build", "pm-appa · appa-1.1", "--input", "colour=red"], { folder: appa });
 	ask(mac, ["run", "factory-build", "pm-appa · appa-1.1", "--input", "colour=blue"], { folder: appa });
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	look(mac);
 	look(mac);
 	assert.deepEqual(started(mac), ["appa-1.1", "appa-1.1"], "both starts were handed to Archon");
@@ -856,7 +908,7 @@ void test("a look killed after the mark but before Archon accepted the start is 
 	assert.equal(requestsOnDisk(mac)[0]?.starting_at, undefined, "the mark is taken off when no Run began since it");
 	assert.equal(started(mac).length, 1, "only the killed look handed it to Archon, and Archon accepted nothing");
 
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	look(mac);
 	look(mac);
 	assert.deepEqual(started(mac).slice(1), ["appa-1.1"], "the looks after it start the request once");
@@ -889,7 +941,7 @@ void test("a look killed after Archon accepted a fresh start deletes its request
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
 	build(mac, appa, "appa-1.2");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	mac.runs([]);
 	await lookKilledWhileArchonHangs(mac, "accepted");
 	assert.deepEqual(started(mac), ["appa-1.1"], "the killed look handed the first start to Archon");
@@ -920,7 +972,7 @@ void test("a look killed after Archon accepted a resume deletes its request even
 	mac.run("factory", ["pause"]);
 	ask(mac, ["resume", paused], { folder: appa });
 	build(mac, appa, "appa-1.1");
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	await lookKilledWhileArchonHangs(mac, "accepted");
 	assert.deepEqual(started(mac), ["resume"], "the killed look handed the resume to Archon");
 
@@ -964,7 +1016,7 @@ void test("factory unqueue of a marked resume whose Run builds again says that i
 	mac.runs([{ id: paused, status: "paused", user_message: "pm-appa · appa-1.1" }]);
 	mac.run("factory", ["pause"]);
 	ask(mac, ["resume", paused], { folder: appa, env: { FACTORY_PM_AGENT: "pm-appa" } });
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	await lookKilledWhileArchonHangs(mac, "accepted");
 
 	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
@@ -1031,7 +1083,7 @@ void test("a waiting resume of a Run Archon does not have is refused, and the ne
 	mac.run("factory", ["pause"]);
 	ask(mac, ["resume", "44444444-4444-4444-4444-444444444444"], { folder: appa, env: { FACTORY_PM_AGENT: "pm-appa" } });
 	setPriority(appa, "appa-1.1", 4);
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	mac.stand("archon-refuses", "44444444-4444-4444-4444-444444444444");
 	assert.deepEqual(goInTurn(mac), ["resume", "appa-1.1"]);
 	assert.match(notices(mac, "pm-appa")[0] ?? "", /Archon never started resume of Run 44444444/);
@@ -1153,7 +1205,7 @@ void test("two waiting starts with the same message in different Workflows both 
 	mac.run("factory", ["pause"]);
 	build(mac, appa, "appa-1.1");
 	ask(mac, ["run", "factory-research", "pm-appa · appa-1.1"], { folder: appa });
-	mac.run("factory", ["resume"]);
+	mac.unpause();
 	mac.runs([]);
 	look(mac);
 	look(mac);

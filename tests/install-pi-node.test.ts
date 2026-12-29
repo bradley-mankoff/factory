@@ -9,11 +9,11 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { putProgram } from "./fixtures/copy-template.ts";
-import { logOf, makeMac, pinnedValue, projectRepo, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, pinnedValue, projectRepo, repoRoot, squashProfile, stub, withoutCommand } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** Run the test's body on its own temporary Mac, then remove the Mac. */
@@ -136,45 +136,11 @@ void test("install fails with one plain sentence when no node starts", () => {
 	onMac((mac) => {
 		projectRepo(mac);
 		const broken = brokenNodeFolder(mac);
-		// No folder on this PATH holds a working node, and no folder here is probed:
-		// every folder is one this test made. The broken stub stands first. The
-		// stand-in bin folder follows, so install's brew stand-in is still met and no
-		// other stand-in there is a node. After it stands a folder this test made of
-		// links to this Mac's own commands: one link for each command on the
-		// runner's PATH, except node, npm and npx,
-		// which are left out so no link can start a working node for install to find.
-		// Install still finds the tools it runs before choosing a node (git, rsync,
-		// python3 and the shell's own commands) through those links. Probing the
-		// runner's nodes or naming the host's own folders would import the host Mac
-		// into the stand-in world, and a host folder that did hold a node would let
-		// this case pass for the wrong reason.
-		const macBin = mac.env.PATH.split(":")[0];
-		const systemBin = join(dirname(mac.home), "system-bin");
-		mkdirSync(systemBin, { recursive: true });
-
-		for (const folder of (process.env.PATH ?? "").split(":")) {
-			if (!folder) {continue;}
-
-			let names: Array<string>;
-
-			try {
-				names = readdirSync(folder);
-			} catch {
-				continue;
-			}
-
-			for (const name of names) {
-				if (name === "node" || name === "npm" || name === "npx" || existsSync(join(systemBin, name))) {continue;}
-
-				try {
-					symlinkSync(join(folder, name), join(systemBin, name));
-				} catch {
-					// A folder that vanished or a name another folder already linked.
-				}
-			}
-		}
-
-		const env = { ...mac.env, PATH: [broken, macBin, systemBin].join(":"), FACTORY_NODE_FALLBACKS: "" };
+		// The broken node stands first, and no folder behind it holds another: this Mac's own
+		// is taken off the PATH, because install finding it would let this case pass for the
+		// wrong reason.
+		withoutCommand(mac, "node");
+		const env = { ...mac.env, PATH: `${broken}:${mac.env.PATH}`, FACTORY_NODE_FALLBACKS: "" };
 
 		const installed = spawnSync(join(repoRoot, "scripts", "install.sh"), ["--versions"], { cwd: mac.home, encoding: "utf8", env });
 		assert.notEqual(installed.status, 0, `install stops: ${installed.stdout}${installed.stderr}`);

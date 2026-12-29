@@ -3,7 +3,7 @@
 
     node-prompts [<workflow folder>]
 
-Each Markdown file in ~/.local/share/factory/prompts/ is the convention for one kind of AI node:
+Each Markdown file in prompts/, beside this program's folder, is the convention for one kind of AI node:
 `work`, `task`, `review_spec`, `review_standards`, `resolve`. A Workflow runs this as a bash node with
 the id `prompts`, and each AI node's prompt starts with its convention, `$prompts.output.work` for
 example, followed by what is particular to that Workflow. Three files are not conventions:
