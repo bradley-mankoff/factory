@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { putProgram } from "./fixtures/copy-template.ts";
-import { factoryHome, herdrStandIn, promised, recordManager, recordManagers } from "./fixtures/factory-home.ts";
+import { PROFILE_ENDING_DEMOS_LINK, factoryHome, herdrStandIn, promised, recordManager, recordManagers } from "./fixtures/factory-home.ts";
 import type { Answer, Home } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -3717,8 +3717,7 @@ void test("factory asks says which gate's demo could not be read, and still list
 
 	try {
 		projectWithPausedGate(mac);
-		// The Profile ends the shell of bin/demos-link that reads it, so the real helper dies without an answer.
-		mac.profile(["case $0 in */demos-link) kill -9 $$ ;; esac"]);
+		mac.profile([PROFILE_ENDING_DEMOS_LINK]);
 
 		const result = mac.run(["asks", "--json"]);
 

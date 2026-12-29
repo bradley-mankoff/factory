@@ -13,6 +13,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
+import { captureApplied, noteApplied, recordApplied } from "./fixtures/applied-capture.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -354,7 +355,28 @@ void test("factory settings refuses a whole number that is not a whole number", 
 void test("factory settings refuses a whole number below the smallest allowed", () => {
 	onMac((harness) => {
 		harness.setProfile("MAX_RUNS=4\n");
-		refused(harness, ["settings", "MAX_RUNS", "0"], /at least 1/, "zero Runs would queue every start forever");
+		refused(harness, ["settings", "MAX_RUNS", "-1"], /'-1' is not allowed for Runs building at once: it takes a whole number of at least 0/, "a negative number of Runs is below the smallest allowed");
+		const again = harness.run(["settings", "MAX_RUNS", "-1"]);
+		assert.ok(!`${again.stdout}${again.stderr}`.includes("MAX_RUNS"), "the refusal names the setting by its plain name, never its key");
+	});
+});
+
+void test("factory settings saves 0 for both limits, and an emptied project limit is still no limit", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=4\nMAX_PROJECTS=4\n");
+		const runs = harness.run(["settings", "MAX_RUNS", "0"]);
+		assert.equal(runs.status, 0, runs.stderr || runs.stdout);
+		assert.match(runs.stdout, /MAX_RUNS changed from 4 to 0/, "0 Runs building at once is saved, so no new start begins");
+		const projects = harness.run(["settings", "MAX_PROJECTS", "0"]);
+		assert.equal(projects.status, 0, projects.stderr || projects.stdout);
+		assert.equal(harness.readProfile(), "MAX_RUNS=0\nMAX_PROJECTS=0\n", "0 stands in the Profile for each limit, not none");
+		assert.match(blockFor(harness.run(["settings"]).stdout, "MAX_RUNS"), /Value: 0/, "0 reads back as 0");
+		assert.match(blockFor(harness.run(["settings"]).stdout, "MAX_PROJECTS"), /Value: 0/, "0 projects going at once reads back as 0, not no limit");
+		const none = harness.run(["settings", "MAX_PROJECTS", "none"]);
+		assert.equal(none.status, 0, none.stderr || none.stdout);
+		assert.equal(harness.readProfile(), "MAX_RUNS=0\nMAX_PROJECTS=none\n", "none still saves as no limit, beside a saved 0");
+		refused(harness, ["settings", "MAX_PROJECTS", "-1"], /'-1' is not allowed for Projects going at once: it takes a whole number of at least 0, or none/, "a negative number of projects is below the smallest allowed");
+		refused(harness, ["settings", "FULL_CHECKS", "0"], /'0' is not allowed for Full checks at once: it takes a whole number of at least 1/, "0 full checks would land nothing, so that limit keeps 1 as its smallest");
 	});
 });
 
@@ -368,7 +390,72 @@ void test("factory settings refuses a priority that is not P0 to P4 or none", ()
 void test("factory settings refuses a yes-or-no setting value that is neither", () => {
 	onMac((harness) => {
 		harness.setProfile("CLAUDE=\n");
+		const shown = harness.run(["settings", "CLAUDE"]);
+		assert.equal(shown.status, 0, shown.stderr || shown.stdout);
+		assert.match(shown.stdout, /Value: no/, "an empty Claude choice reads as no");
+		assert.match(shown.stdout, /Allowed: yes or no\n/, "yes and no are the only allowed words");
+		assert.match(shown.stdout, /Default: no/, "no is the default Claude shows");
+		harness.setProfile("CLAUDE=none\n");
+		assert.match(harness.run(["settings", "CLAUDE"]).stdout, /Value: no/, "a hand-typed none reads as no in the terminal too");
 		refused(harness, ["settings", "CLAUDE", "maybe"], /yes or no/, "maybe is neither yes nor no");
+	});
+});
+
+void test("a hand-typed quoted ~ in a folder setting and capitals in a yes-or-no value read as a saved value would, and reading leaves the Profile's text alone", () => {
+	onMac((harness) => {
+		const profile = 'CHAINS="~/x.json"\nCLAUDE=YES\n';
+
+		harness.setProfile(profile);
+		assert.equal(listedValue(harness, "CHAINS"), join(harness.home, "x.json"), "a quoted ~ names the home folder when read, as it would when saved, never a folder named ~");
+		assert.equal(listedValue(harness, "CLAUDE"), "yes", "capitals in a yes-or-no value read in lowercase, as a saved value stands");
+		assert.equal(harness.readProfile(), profile, "reading changed no text in the Profile");
+
+		harness.setProfile("CLAUDE=maybe\n");
+		assert.equal(listedValue(harness, "CLAUDE"), "yes", "behind a mistyped line the last good value is the yes the good reading noted, in its saved form");
+	});
+});
+
+void test("a hand-typed none reads as empty where none is allowed and is no choice, and stands where none is itself a choice", () => {
+	onMac((harness) => {
+		harness.setProfile("DEMOS_URL=NONE\nGIT_NAME=None\n");
+		assert.equal(listedValue(harness, "DEMOS_URL"), "", "DEMOS_URL=NONE names no address, in capitals too, never a link through the word none");
+		assert.equal(listedValue(harness, "GIT_NAME"), "", "GIT_NAME=None names no commit name an install could take for a person's name");
+		harness.setProfile("PHONE=none\nMAX_PROJECTS=NONE\nPRIORITY_FLOOR=none\n");
+		assert.equal(listedValue(harness, "PHONE"), "none", "none is a choice for the phone, so it stands as it is");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "", "MAX_PROJECTS=NONE names no limit, in the empty form every other reader takes for none");
+		assert.match(harness.run(["settings", "MAX_PROJECTS"]).stdout, /Value: none/, "the terminal still shows the project limit's none in words");
+		assert.equal(listedValue(harness, "PRIORITY_FLOOR"), "", "PRIORITY_FLOOR=none names no floor, as the empty line does");
+		harness.setProfile("MAX_PROJECTS=bogus\n");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "", "behind a mistyped line the noted none is in use again, as no limit");
+		const record: unknown = JSON.parse(readFileSync(join(harness.home, ".local", "share", "factory", "settings-last-good.json"), "utf8"));
+
+		assert.ok(isRecord(record), "the last good record parses");
+		assert.equal(record["MAX_PROJECTS"], "none", "the record keeps the word none, the form the version before reads as no limit, never the empty form it would misread as zero");
+	});
+});
+
+void test("a warning names a tilde word that is no path and a folder link as they stand in the file, from a folder under home", () => {
+	onMac((harness) => {
+		const work = join(harness.home, "work");
+		mkdirSync(work, { recursive: true });
+		mkdirSync(join(harness.home, "flows"), { recursive: true });
+		const link = join(harness.dir, "flows-link");
+		symlinkSync(join(harness.home, "flows"), link);
+
+		harness.setProfile("MAX_RUNS=~4\n");
+		const tilde = harness.run(["settings", "MAX_RUNS"], work);
+		assert.equal(tilde.status, 0, tilde.stderr || tilde.stdout);
+		assert.match(tilde.stdout, /names MAX_RUNS='~4'/, "a tilde word that is no path stands as the file holds it, not joined to the folder the command runs in");
+		assert.ok(!tilde.stdout.includes(join(work, "~4")), "no working-folder path stands in the warning");
+
+		harness.setProfile(`LIBRARY=${link}\n`);
+		assert.equal(harness.run(["settings", "LIBRARY"], work).status, 0);
+		harness.setProfile(`LIBRARY=${link}\nGIT_NAME="Ann\n`);
+		const broken = harness.run(["settings", "LIBRARY"], work);
+		assert.equal(broken.status, 0, broken.stderr || broken.stdout);
+		const warningLine = broken.stdout.split("\n").find((line) => line.includes("Warning:")) ?? "";
+		assert.ok(warningLine.includes(`'${link}' is in use meanwhile`), "a link outside home pointing in stands as the file holds it, not as its target");
+		assert.ok(!warningLine.includes("~/flows"), "the link's target under home does not stand in for the link");
 	});
 });
 
@@ -602,6 +689,74 @@ void test("saving a setting notes its value, so a later mistyped value keeps the
 	});
 });
 
+void test("a setting that counts only after Apply is marked saved, not applied yet after it changes, by command or by hand, and unmarked after a successful install, and a setting that counts at once never is", () => {
+	onMac((harness) => {
+		harness.setProfile("PARTS=commands\nMAX_RUNS=4\n");
+
+		// A successful install, as scripts/install.sh calls it at their end: the values its reading
+		// captured are handed back and noted, so a later change stands out against them.
+		const installed = (): void => {
+			noteApplied({ ...process.env, HOME: harness.home });
+		};
+
+		installed();
+		assert.doesNotMatch(blockFor(harness.run(["settings"]).stdout, "PARTS"), /Saved, not applied yet/, "the values the last install ran with carry no mark");
+		assert.equal(listedEntry(harness, "PARTS")["not_applied"], false, "the data says the part install ran with is applied");
+
+		assert.equal(harness.run(["settings", "PARTS", "commands hub"]).status, 0);
+		assert.equal(harness.run(["settings", "MAX_RUNS", "7"]).status, 0);
+
+		const shown = harness.run(["settings"]).stdout;
+
+		assert.match(blockFor(shown, "PARTS"), /Saved, not applied yet/, "a saved part install has not run for yet is marked in the command");
+		assert.equal(listedEntry(harness, "PARTS")["not_applied"], true, "the data marks it too, for other programs");
+		assert.doesNotMatch(blockFor(shown, "MAX_RUNS"), /not applied yet/, "a limit that counts at once is never marked, though it changed with it");
+		assert.equal(listedEntry(harness, "MAX_RUNS")["not_applied"], false);
+
+		installed();
+
+		const applied = harness.run(["settings"]).stdout;
+
+		assert.doesNotMatch(blockFor(applied, "PARTS"), /not applied yet/, "the next successful install clears the mark");
+		assert.equal(listedEntry(harness, "PARTS")["not_applied"], false);
+
+		harness.setProfile("PARTS=commands\nMAX_RUNS=7\n");
+		assert.match(blockFor(harness.run(["settings"]).stdout, "PARTS"), /Saved, not applied yet/, "a hand edit back from what the last install ran with is marked as well");
+
+		installed();
+		assert.doesNotMatch(blockFor(harness.run(["settings"]).stdout, "PARTS"), /not applied yet/, "and a successful install clears a hand edit's mark too");
+	});
+});
+
+void test("a first capture, noted after a second capture took a value saved between them, notes its own values only", () => {
+	onMac((harness) => {
+		harness.setProfile("PARTS=commands\n");
+
+		// A capture and a noting, through the shell face the installer itself uses:
+		// --capture-applied hands the capture over as one assignment's JSON text, and
+		// --record-applied notes that text handed back whole.
+		const env = { ...process.env, HOME: harness.home };
+
+		recordApplied(env, captureApplied(env));
+		const first = captureApplied(env);
+
+		assert.equal(harness.run(["settings", "PARTS", "commands hub"]).status, 0);
+
+		const second: unknown = JSON.parse(captureApplied(env));
+
+		assert.ok(isRecord(second), "the capture a reading hands back is a mapping by key");
+		assert.equal(second["PARTS"], "commands hub", "the second capture took the value saved between the captures");
+
+		recordApplied(env, first);
+
+		assert.equal(listedEntry(harness, "PARTS")["not_applied"], true, "the first capture notes its own values only, so the part saved after it stands marked");
+		const recordFile: unknown = JSON.parse(readFileSync(join(harness.home, ".local", "share", "factory", "settings-last-good.json"), "utf8"));
+
+		assert.ok(isRecord(recordFile), "the settings record stands there");
+		assert.ok(!("applied_pending" in recordFile), "no capture stands pending in the record for another install to mix into its noting");
+	});
+});
+
 void test("a mistyped Run limit with no good value ever noted uses the default, and the warning says so", () => {
 	onMac((harness) => {
 		harness.setProfile("MAX_RUNS=lots\n");
@@ -610,7 +765,7 @@ void test("a mistyped Run limit with no good value ever noted uses the default, 
 
 		assert.equal(entry["value"], "4", "the default Run limit is in use");
 		assert.match(String(entry["warning"] ?? ""), /MAX_RUNS='lots'/, "the warning names what the file holds");
-		assert.match(String(entry["warning"] ?? ""), /whole number of at least 1/, "the warning names what is allowed");
+		assert.match(String(entry["warning"] ?? ""), /whole number of at least 0/, "the warning names what is allowed");
 		assert.match(String(entry["warning"] ?? ""), /no good value was ever noted/, "the warning says no good value was noted");
 		assert.match(String(entry["warning"] ?? ""), /default '4'/, "the warning names the default in use");
 		assert.equal(harness.readProfile(), "MAX_RUNS=lots\n", "the mistyped line stands as it was");
@@ -655,6 +810,63 @@ void test("a missing or empty key gives the default with no warning", () => {
 		assert.equal(runs["warning"], null, "an empty key is no mistake");
 		assert.equal(checks["value"], "2", "a missing full-check limit reads as its default");
 		assert.equal(checks["warning"], null, "a missing key is no mistake");
+	});
+});
+
+void test("an empty project limit line means no limit with no warning, and a missing line still gives the default", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_PROJECTS=6\n");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "6", "the good project limit reads as itself before the line is emptied");
+
+		harness.setProfile("MAX_RUNS=\nMAX_PROJECTS=\n");
+		const emptied = listedEntry(harness, "MAX_PROJECTS");
+		assert.equal(emptied["value"], "", "an emptied project limit line is no limit, in the empty form every other reader takes for none");
+		assert.equal(emptied["warning"], null, "an emptied project limit line warns about nothing");
+		assert.match(blockFor(harness.run(["settings", "MAX_PROJECTS"]).stdout, "MAX_PROJECTS"), /Value: none/, "the terminal shows the emptied project limit as no limit");
+		const runs = listedEntry(harness, "MAX_RUNS");
+		assert.equal(runs["value"], "4", "an emptied Run limit still reads as its default");
+		assert.equal(runs["warning"], null, "an emptied Run limit warns about nothing");
+
+		harness.setProfile('MAX_PROJECTS=""\n');
+		const quoted = listedEntry(harness, "MAX_PROJECTS");
+		assert.equal(quoted["value"], "", "a quoted empty project limit line is no limit too");
+		assert.equal(quoted["warning"], null, "a quoted empty project limit line warns about nothing");
+
+		harness.setProfile("MAX_RUNS=4\n");
+		const missing = listedEntry(harness, "MAX_PROJECTS");
+		assert.equal(missing["value"], "4", "a missing project limit line still reads as its default");
+		assert.equal(missing["warning"], null, "a missing project limit line warns about nothing");
+	});
+});
+
+void test("a mistyped project limit falls back to no limit when its last good reading was the empty line", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_PROJECTS=\n");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "", "the empty line reads as no limit");
+		const record: unknown = JSON.parse(readFileSync(join(harness.home, ".local", "share", "factory", "settings-last-good.json"), "utf8"));
+		assert.ok(isRecord(record), "the last good record parses");
+		assert.equal(record["MAX_PROJECTS"], "none", "the empty line notes the word none as its last good value, as a typed none does");
+
+		harness.setProfile("MAX_PROJECTS=bogus\n");
+		const mistyped = listedEntry(harness, "MAX_PROJECTS");
+		assert.equal(mistyped["value"], "", "behind a mistyped line the noted no limit is in use again");
+		assert.match(String(mistyped["warning"] ?? ""), /last good value 'none'/, "the warning names the noted no limit in use meanwhile");
+	});
+});
+
+void test("changing another setting leaves an empty project limit line as it stands", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=4\nMAX_PROJECTS=\n");
+		const changed = harness.run(["settings", "MAX_RUNS", "5"]);
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		assert.equal(harness.readProfile(), "MAX_RUNS=5\nMAX_PROJECTS=\n", "only the Run limit line changed");
+		assert.doesNotMatch(changed.stdout, /MAX_PROJECTS changed/, "the emptied project limit did not move with the change");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "", "the emptied line still reads as no limit afterwards");
+
+		harness.setProfile('MAX_RUNS=5\nMAX_PROJECTS=""\n');
+		const again = harness.run(["settings", "MAX_RUNS", "6"]);
+		assert.equal(again.status, 0, again.stderr || again.stdout);
+		assert.equal(harness.readProfile(), 'MAX_RUNS=6\nMAX_PROJECTS=""\n', "a quoted emptied project limit line stands as it was too");
 	});
 });
 
@@ -969,7 +1181,7 @@ void test("a Profile with a missing closing quote lists its defaults with a warn
 
 			assert.equal(result.status, 0, `${args.join(" ")}: a reading still lists, got ${result.stderr || result.stdout}`);
 			assert.match(result.stdout, /warning/i, `${args.join(" ")}: the listing warns`);
-			assert.ok(result.stdout.includes(harness.profile), `${args.join(" ")}: names the Profile file`);
+			assert.ok(result.stdout.includes("~/.config/factory/profile"), `${args.join(" ")}: names the Profile file under ~`);
 			assert.match(result.stdout, /unexpected EOF/, `${args.join(" ")}: names the shell's own error`);
 			assert.doesNotMatch(result.stdout + result.stderr, /Traceback/, `${args.join(" ")}: no traceback`);
 			assert.equal(harness.readProfile(), broken, `${args.join(" ")}: the Profile is unchanged`);
@@ -981,7 +1193,7 @@ void test("a Profile with a missing closing quote lists its defaults with a warn
 
 			assert.notEqual(result.status, 0, `${args.join(" ")}: refused, got ${shown}`);
 			assert.equal(shown.trim().split("\n").length, 1, `${args.join(" ")}: one plain sentence, got ${shown}`);
-			assert.ok(shown.includes(harness.profile), `${args.join(" ")}: names the Profile file`);
+			assert.ok(shown.includes("~/.config/factory/profile"), `${args.join(" ")}: names the Profile file under ~`);
 			assert.match(shown, /unexpected EOF/, `${args.join(" ")}: names the shell's own error`);
 			assert.doesNotMatch(shown, /Traceback/, `${args.join(" ")}: no traceback`);
 			assert.equal(harness.readProfile(), broken, `${args.join(" ")}: the Profile is unchanged`);
@@ -1007,7 +1219,7 @@ void test("a Profile with an unfinished if lists its defaults with a warning, re
 
 		assert.notEqual(result.status, 0, `refused, got ${shown}`);
 		assert.equal(shown.trim().split("\n").length, 1, `one plain sentence, got ${shown}`);
-		assert.ok(shown.includes(harness.profile), "names the Profile file");
+		assert.ok(shown.includes("~/.config/factory/profile"), "names the Profile file under ~");
 		assert.match(shown, /unexpected end of file/, "names the shell's own error");
 		assert.doesNotMatch(shown, /Traceback/, "no traceback");
 		assert.equal(harness.readProfile(), broken, "the Profile is unchanged");
@@ -1737,6 +1949,11 @@ void test("a project's first own value makes its settings file and leaves the ch
 /** Every line of a project's .archon/.env, as the file stands. */
 const readProjectEnv = (folder: string): string => readFileSync(join(folder, ".archon", ".env"), "utf8");
 
+/** Rewrites a scratch project's settings file, as a hand edit would. */
+const setProjectEnv = (folder: string, text: string): void => {
+	writeFileSync(join(folder, ".archon", ".env"), text);
+};
+
 void test("factory settings KEY value --here writes only the project's own value in the project it runs in, and --default --here takes it away", () => {
 	onMac((harness) => {
 		const profile = "SPEC_REVIEW=ask\nLANDING=pull-request\n";
@@ -1926,6 +2143,342 @@ void test("factory settings names under each of the two project settings every p
 	});
 });
 
+void test("a mistyped project Spec value keeps the project's last read value, warns on --here's error output, and leaves its file unchanged", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=ask\nFACTORY_CHECK=true\n");
+
+		const read = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(read.status, 0, read.stderr || read.stdout);
+		assert.equal(read.stdout, "ask\n", "the project's own value reads first");
+		assert.equal(read.stderr, "", "a right value warns about nothing");
+
+		setProjectEnv(alpha, "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n");
+
+		const mistyped = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(mistyped.status, 0, mistyped.stderr || mistyped.stdout);
+		assert.equal(mistyped.stdout, "ask\n", "the last good project value is in force, not this Mac's");
+		assert.match(mistyped.stderr, /alpha/, "the warning names the project");
+		assert.match(mistyped.stderr, /akk/, "the warning names what the file holds");
+		assert.match(mistyped.stderr, /ask, self/, "the warning names what is allowed");
+		assert.match(mistyped.stderr, /'ask' is in use/, "the warning names the value in use");
+		assert.equal(readProjectEnv(alpha), "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n", "the project's file is unchanged");
+	});
+});
+
+void test("a project read with no choice of its own follows this Mac's present value when its line is later mistyped", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "FACTORY_CHECK=true\n");
+
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "self\n", "with no choice of its own the project follows this Mac");
+
+		harness.setProfile("SPEC_REVIEW=ask\n");
+		setProjectEnv(alpha, "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n");
+
+		const mistyped = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(mistyped.status, 0, mistyped.stderr || mistyped.stdout);
+		assert.equal(mistyped.stdout, "ask\n", "this Mac's present value is in force, because the project had none of its own");
+		assert.match(mistyped.stderr, /akk/, "the warning names what the file holds");
+		assert.match(mistyped.stderr, /this Mac's value 'ask' is in use/, "the warning names this Mac's value in use");
+	});
+});
+
+void test("a mistyped project Spec value that was never read uses the default, and the warning says so", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n");
+
+		const mistyped = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(mistyped.status, 0, mistyped.stderr || mistyped.stdout);
+		assert.equal(mistyped.stdout, "ask\n", "the default is in force when nothing was ever noted, not this Mac's self");
+		assert.match(mistyped.stderr, /alpha/, "the warning names the project");
+		assert.match(mistyped.stderr, /akk/, "the warning names what the file holds");
+		assert.match(mistyped.stderr, /no good value was ever noted/, "the warning says no good value was noted");
+		assert.match(mistyped.stderr, /default 'ask'/, "the warning names the default in use");
+	});
+});
+
+void test("taking a project's choice away with --default --here follows this Mac at once, with no return of the old value when mistyped straight after", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=ask\nFACTORY_CHECK=true\n");
+
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "ask\n", "the project's own value reads first");
+
+		const gone = harness.run(["settings", "SPEC_REVIEW", "--default", "--here"], alpha);
+
+		assert.equal(gone.status, 0, gone.stderr || gone.stdout);
+		assert.match(gone.stdout, /from ask to self/, "it prints the old and new value in force");
+		assert.equal(readProjectEnv(alpha), "FACTORY_CHECK=true\n", "only the project's own line is gone");
+
+		setProjectEnv(alpha, "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n");
+
+		const mistyped = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(mistyped.stdout, "self\n", "the old project value does not return when a later line is mistyped");
+	});
+});
+
+void test("deleting a project's own line follows this Mac at once, with no warning and no return of the old value", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=ask\nFACTORY_CHECK=true\n");
+
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "ask\n", "the project's own value reads first");
+
+		setProjectEnv(alpha, "FACTORY_CHECK=true\n");
+
+		const after = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(after.stdout, "self\n", "this Mac's value is in force at once");
+		assert.equal(after.stderr, "", "a missing line is no mistake");
+
+		setProjectEnv(alpha, "SPEC_REVIEW=\nFACTORY_CHECK=true\n");
+
+		const empty = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(empty.stdout, "self\n", "an empty line is no choice of its own");
+		assert.equal(empty.stderr, "", "an empty value warns about nothing");
+
+		setProjectEnv(alpha, "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n");
+
+		const mistyped = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(mistyped.stdout, "self\n", "the old project value does not return when a later line is mistyped");
+	});
+});
+
+void test("a mistyped value in one project changes nothing for another, and factory settings names the mistyped project with its warning in text and --json", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=ask\n");
+		const beta = makeProject(harness, "beta", "SPEC_REVIEW=self\n");
+
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "ask\n", "alpha's own value reads first");
+
+		setProjectEnv(alpha, "SPEC_REVIEW=akk\n");
+		writeFileSync(join(harness.home, ".config", "factory", "projects"), `${alpha}\n${beta}\n`);
+
+		const betaRead = harness.run(["settings", "SPEC_REVIEW", "--here"], beta);
+
+		assert.equal(betaRead.stdout, "self\n", "beta's own value is unchanged by alpha's mistake");
+		assert.equal(betaRead.stderr, "", "beta warns about nothing");
+		assert.equal(readProjectEnv(beta), "SPEC_REVIEW=self\n", "beta's file is as it was");
+
+		const listed = harness.run(["settings"]);
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		const block = blockFor(listed.stdout, "SPEC_REVIEW");
+
+		assert.match(block, /Warning:/, "the setting carries a warning");
+		assert.match(block, /alpha/, "the warning in the list names the mistyped project");
+		assert.match(block, /akk/, "the warning in the list names what alpha's file holds");
+		assert.match(block, /'ask' is in use/, "the warning in the list names the value in use for alpha");
+
+		const asJson = harness.run(["settings", "--json"]);
+
+		assert.equal(asJson.status, 0, asJson.stderr || asJson.stdout);
+		const parsed: unknown = JSON.parse(asJson.stdout);
+		assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+		const byKey = new Map(parsed.map((entry) => [entry["key"], entry]));
+
+		assert.equal(byKey.get("SPEC_REVIEW")?.["warning"], null, "this Mac's own value is right, so the setting's warning is none");
+		const projectWarnings = byKey.get("SPEC_REVIEW")?.["project_warnings"];
+
+		assert.ok(isRecordList(projectWarnings), "the data carries each project's warning apart");
+		assert.equal(projectWarnings.length, 1, "only alpha's warning stands there");
+		assert.equal(projectWarnings[0]?.["project"], "alpha", "the data names the mistyped project");
+		assert.match(String(projectWarnings[0]?.["warning"] ?? ""), /akk/, "the data names what alpha's file holds");
+		assert.match(String(projectWarnings[0]?.["warning"] ?? ""), /'ask' is in use/, "the data names the value in use for alpha");
+		assert.deepEqual(byKey.get("SPEC_REVIEW")?.["projects"], [{ project: "alpha", value: "ask" }], "the data names alpha's kept value as differing from this Mac's");
+	});
+});
+
+void test("two mistyped projects and this Mac keep each warning apart in text and --json, and --here warns for the value it prints", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=slef\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=self\n");
+		const beta = makeProject(harness, "beta", "SPEC_REVIEW=ask\n");
+		const gamma = makeProject(harness, "gamma", "FACTORY_CHECK=true\n");
+
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "self\n", "alpha's own value reads first");
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], beta).stdout, "ask\n", "beta's own value reads first");
+
+		setProjectEnv(alpha, "SPEC_REVIEW=akk\n");
+		setProjectEnv(beta, "SPEC_REVIEW=sefl\n");
+		writeFileSync(join(harness.home, ".config", "factory", "projects"), `${alpha}\n${beta}\n${gamma}\n`);
+
+		const listed = harness.run(["settings"]);
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		const block = blockFor(listed.stdout, "SPEC_REVIEW");
+
+		assert.match(block, /Warning:[^\n]*slef/, "this Mac's own warning stands on its own line");
+		assert.match(block, /Warning:[^\n]*alpha[^\n]*akk[^\n]*'self' is in use meanwhile\n/, "alpha's warning ends its own line, naming alpha's value in use");
+		assert.match(block, /Warning:[^\n]*beta[^\n]*sefl[^\n]*'ask' is in use meanwhile\n/, "beta's warning ends its own line, naming beta's value in use");
+
+		const asJson = harness.run(["settings", "--json"]);
+
+		assert.equal(asJson.status, 0, asJson.stderr || asJson.stdout);
+		const parsed: unknown = JSON.parse(asJson.stdout);
+		assert.ok(isRecordList(parsed), "the JSON form is a list of settings");
+		const byKey = new Map(parsed.map((entry) => [entry["key"], entry]));
+
+		assert.match(String(byKey.get("SPEC_REVIEW")?.["warning"] ?? ""), /slef/, "the setting's warning is this Mac's own");
+		const projectWarnings = byKey.get("SPEC_REVIEW")?.["project_warnings"];
+
+		assert.ok(isRecordList(projectWarnings), "the data carries each project's warning apart");
+		assert.deepEqual(projectWarnings.map((one) => one["project"]), ["alpha", "beta"], "the data names each mistyped project in listed order");
+		assert.match(String(projectWarnings[0]?.["warning"] ?? ""), /akk/, "alpha's warning names what its file holds");
+		assert.match(String(projectWarnings[0]?.["warning"] ?? ""), /'self' is in use/, "alpha's data names its value in use");
+		assert.match(String(projectWarnings[1]?.["warning"] ?? ""), /sefl/, "beta's warning names what its file holds");
+		assert.match(String(projectWarnings[1]?.["warning"] ?? ""), /'ask' is in use/, "beta's data names its value in use");
+
+		const alphaRead = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(alphaRead.stdout, "self\n", "alpha's kept value prints");
+		assert.match(alphaRead.stderr, /alpha/, "alpha's --here warning names alpha");
+		assert.doesNotMatch(alphaRead.stderr, /slef/, "this Mac's warning does not stand beside alpha's own value");
+
+		const gammaRead = harness.run(["settings", "SPEC_REVIEW", "--here"], gamma);
+
+		assert.equal(gammaRead.stdout, "ask\n", "gamma follows this Mac, whose mistyped value gives the default");
+		assert.match(gammaRead.stderr, /slef/, "this Mac's warning stands where gamma follows this Mac");
+	});
+});
+
+void test("a project's choice changed through factory settings is the one kept when its line is later mistyped", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=self\n");
+
+		const changed = harness.run(["settings", "SPEC_REVIEW", "ask", "--here"], alpha);
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		assert.match(changed.stdout, /from self to ask/, "it prints the old and new value in force");
+
+		setProjectEnv(alpha, "SPEC_REVIEW=akk\n");
+
+		const mistyped = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(mistyped.stdout, "ask\n", "the changed value, which differs from this Mac's, is kept");
+	});
+});
+
+void test("a mistyped project landing keeps the project's last read landing and names its FACTORY_LANDING line", () => {
+	onMac((harness) => {
+		harness.setProfile("LANDING=pull-request\n");
+		const alpha = makeProject(harness, "alpha", "FACTORY_LANDING=squash\n");
+
+		assert.equal(harness.run(["settings", "LANDING", "--here"], alpha).stdout, "squash\n", "the project's own landing reads first");
+
+		setProjectEnv(alpha, "FACTORY_LANDING=squashh\n");
+
+		const mistyped = harness.run(["settings", "LANDING", "--here"], alpha);
+
+		assert.equal(mistyped.status, 0, mistyped.stderr || mistyped.stdout);
+		assert.equal(mistyped.stdout, "squash\n", "the last good project landing is in force");
+		assert.match(mistyped.stderr, /alpha/, "the warning names the project");
+		assert.match(mistyped.stderr, /FACTORY_LANDING='squashh'/, "the warning names what the file holds");
+		assert.match(mistyped.stderr, /'squash' is in use/, "the warning names the value in use");
+	});
+});
+
+void test("a project settings file that cannot be read keeps the project's last noted value", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=ask\n");
+
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "ask\n", "the project's own value reads first");
+
+		rmSync(join(alpha, ".archon", ".env"));
+		mkdirSync(join(alpha, ".archon", ".env"));
+
+		const unreadable = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(unreadable.status, 0, unreadable.stderr || unreadable.stdout);
+		assert.equal(unreadable.stdout, "ask\n", "the last noted project value is in force");
+		assert.match(unreadable.stderr, /alpha/, "the warning names the project");
+		assert.match(unreadable.stderr, /could not be read/, "the warning names the trouble");
+		assert.match(unreadable.stderr, /'ask' is in use/, "the warning names the value in use");
+	});
+});
+
+void test("a double-quoted project value followed by a comment holding quote marks reads as its own value", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", 'SPEC_REVIEW="ask" # was "self"\n');
+
+		const read = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(read.status, 0, read.stderr || read.stdout);
+		assert.equal(read.stdout, "ask\n", "the quoted value ends at its own closing quote mark");
+		assert.equal(read.stderr, "", "a right value warns about nothing");
+	});
+});
+
+void test("a single-quoted project value followed by a comment holding quote marks reads as its own value", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW='ask' # was 'self'\n");
+
+		const read = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(read.status, 0, read.stderr || read.stdout);
+		assert.equal(read.stdout, "ask\n", "the quoted value ends at its own closing quote mark");
+		assert.equal(read.stderr, "", "a right value warns about nothing");
+	});
+});
+
+void test("a quoted project value holding a # or escaped quote marks reads as it did before, and one followed by a comment holding quote marks reads as a shell reads it", () => {
+	onMac((harness) => {
+		harness.setProfile("SPEC_REVIEW=self\n");
+		const alpha = makeProject(harness, "alpha", "SPEC_REVIEW=ask\n");
+
+		assert.equal(harness.run(["settings", "SPEC_REVIEW", "--here"], alpha).stdout, "ask\n", "the project's own value reads first");
+
+		setProjectEnv(alpha, 'SPEC_REVIEW="ak#k"\n');
+
+		const held = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(held.stdout, "ask\n", "the noted value is in force");
+		assert.match(held.stderr, /SPEC_REVIEW='ak#k'/, "the # inside the quoted value is part of what the file holds");
+
+		setProjectEnv(alpha, 'SPEC_REVIEW="a\\"sk"\n');
+
+		const escaped = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(escaped.stdout, "ask\n", "the noted value is still in force");
+		assert.match(escaped.stderr, /SPEC_REVIEW='a\\"sk'/, "the escaped quote mark inside the value is part of what the file holds, as before");
+
+		setProjectEnv(alpha, 'SPEC_REVIEW="a \\" # b"\n');
+
+		const heldHash = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(heldHash.stdout, "ask\n", "the noted value is still in force");
+		assert.match(heldHash.stderr, /SPEC_REVIEW='a \\" # b', which is not allowed/, "an escaped quote mark before a blank and a # inside the quotes is part of the value, as before");
+
+		setProjectEnv(alpha, 'SPEC_REVIEW="a \\" # b" # was "self"\n');
+
+		const heldHashComment = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(heldHashComment.stdout, "ask\n", "the noted value is still in force");
+		assert.match(heldHashComment.stderr, /SPEC_REVIEW='a \\" # b', which is not allowed/, "with a real comment after it, the value still ends at its own closing quote mark");
+
+		setProjectEnv(alpha, "SPEC_REVIEW='a\\' # was 'self'\n");
+
+		const singleBackslash = harness.run(["settings", "SPEC_REVIEW", "--here"], alpha);
+
+		assert.equal(singleBackslash.stdout, "ask\n", "the noted value is still in force");
+		assert.match(singleBackslash.stderr, /SPEC_REVIEW='a\\', which is not allowed/, "inside single quote marks a backslash is an ordinary character, as a shell reads it, so the value ends at the quote mark after it");
+	});
+});
+
 void test("factory settings SPEC_REVIEW auto is refused naming ask and self, and the setting's shown text says a change counts at once", () => {
 	onMac((harness) => {
 		harness.setProfile("SPEC_REVIEW=ask\n");
@@ -1940,6 +2493,17 @@ void test("factory settings SPEC_REVIEW auto is refused naming ask and self, and
 		assert.match(block, /Takes effect: at once/, "the block says when a change takes effect");
 		assert.doesNotMatch(block, /\bauto\b/, "nothing in the block mentions the value that went");
 	});
+});
+
+void test("no program under bin/, project-manager/ or scripts/ sources the Profile but the settings module", () => {
+	const sourcing = String.raw`(^|[[:space:]])\.[[:space:]]+["']?(\$profile|\$HOME/\.config/factory/profile|.*\.config/factory/profile)|(^[[:space:]]*source[[:space:]]+.*profile)`;
+
+	const result = spawnSync("git", ["grep", "-n", "-E", sourcing, "--", "bin", "project-manager", "scripts", ":(exclude)bin/factory_core/settings.py"], {
+		cwd: root,
+		encoding: "utf8",
+	});
+
+	assert.equal(result.status, 1, `nothing sources the Profile but the settings module (status ${result.status}):\n${result.stdout}${result.stderr}`);
 });
 
 void test("a last line ending in a backslash refuses a change, an appended setting and a floor change, naming that line", () => {

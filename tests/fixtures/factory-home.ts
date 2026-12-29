@@ -319,3 +319,6 @@ time.sleep(60)
 		},
 	};
 };
+
+/** A Profile line that ends bin/demos-link while the settings list reads the Profile for it, so the real helper dies without an answer. It ends the whole line of shells above it named so, because the helper asks inside a subshell. */
+export const PROFILE_ENDING_DEMOS_LINK = 'p=$PPID; while [ "${p:-1}" -gt 1 ]; do up=$(ps -o ppid= -p "$p" | tr -d " "); case $(ps -o command= -p "$p") in *factory_core.settings*) ;; */demos-link*) kill -9 "$p" ;; esac; p=$up; done';

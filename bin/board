@@ -23,14 +23,21 @@ bdui=${BDUI:-$(command -v bdui)} || {
 	exit 1
 }
 
-# The Profile names the port, and one written before the key existed names none, so the
-# default stands until it does. The pi-links package links each Bead id to this same port and
-# keeps the same 3917, since the link and the board have to agree.
+# readlink -f, as gm and pm resolve their link: the settings list and bin/beads-groups
+# stand beside the real file, not beside a link to it.
+here=$(dirname "$(readlink -f "$0")")
+
+# The port the Mac's Profile names, asked of the one settings list in one call: a mistyped
+# line there keeps its last good value, with its warning on stderr. One written before the
+# key existed names none, so the list's default stands until it does. The pi-links package
+# links each Bead id to this same port and keeps the same 3917, since the link and the board
+# have to agree. A settings list that cannot be asked leaves the board on the default port
+# rather than not starting at all, as a helper that cannot run does below.
 BOARD_PORT=
-profile=$HOME/.config/factory/profile
-if [ -f "$profile" ]; then
-	# shellcheck source=/dev/null
-	. "$profile"
+if board_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$here" BOARD_PORT); then
+	eval "$board_settings"
+else
+	echo "board: the settings could not be read from the settings list, so the board starts on the default port" >&2
 fi
 port=${BOARD_PORT:-3917}
 
@@ -50,8 +57,6 @@ port=${BOARD_PORT:-3917}
 # database. The loop below skips a listed checkout whose database the boot or an
 # earlier listed checkout already covers, whatever the order of the list; a submodule
 # has a database of its own, so it is registered beside its superproject.
-here=$(cd "$(dirname "$0")" && pwd)
-
 projects=$HOME/.config/factory/projects
 set --
 if [ -f "$projects" ]; then

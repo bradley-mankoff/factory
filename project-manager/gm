@@ -23,15 +23,20 @@ factory=$(cd "$here/.." && pwd)
 pi=$factory/commands/pi
 [ -x "$pi" ] || pi=pi
 
-# The Profile, this Mac's settings file: install.sh ships the personal one when it is
-# missing. Without one, say how to make it rather than start with no model.
+# This Mac's settings, asked of the one settings list in one call: a mistyped line keeps
+# its last good value, with its warning said once on stderr and passed on from here.
+# Without a Profile, say how to make it rather than start with no model.
 profile=$HOME/.config/factory/profile
 [ -f "$profile" ] || { echo "gm: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
 # PM_MODEL, GM_MODEL, CHAINS and PROJECTS_DIR belong to the Mac, so nothing inherited
-# chooses any of them.
+# chooses any of them. PM_MODEL and CHAINS are cleared as before though the GM asks for
+# neither: neither may reach it from the calling shell.
 unset PM_MODEL GM_MODEL CHAINS PROJECTS_DIR FACTORY_MANAGER_STARTED_MODEL
-# shellcheck source=/dev/null
-. "$profile"
+gm_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$factory/bin" GM_MODEL PROJECTS_DIR LIBRARY ARCHON_HOME BOARD_PORT) || {
+	echo "gm: the settings could not be read from the settings list, so no GM was started" >&2
+	exit 2
+}
+eval "$gm_settings"
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
 LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
 ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}

@@ -1,8 +1,8 @@
 /**
  * A test Profile that names no Archon home or library must never reach the live Factory:
- * the fixture reads a Profile the way the installer does (sourcing it), so a key the
- * Profile leaves out must not fall back to the parent shell, where every Run and Manager
- * shell exports the live ARCHON_HOME and LIBRARY (fac-kdzp). The seam is installation.
+ * the fixture sources the Profile itself to read it, so a key the Profile leaves out must
+ * not fall back to the parent shell, where every Run and Manager shell exports the live
+ * ARCHON_HOME and LIBRARY (fac-kdzp). The seam is installation.
  */
 import assert from "node:assert/strict";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";

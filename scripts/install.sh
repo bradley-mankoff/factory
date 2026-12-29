@@ -67,7 +67,9 @@
 # Install records which version it installed and where from in
 # ~/.local/share/factory/version.json: the release's version and its source when the
 # installer passes FACTORY_VERSION and FACTORY_SOURCE, or "a clone at commit <sha>"
-# when it runs from a git checkout. `factory version` prints that record.
+# when it runs from a git checkout. `factory version` prints that record. A full
+# install also notes the settings it ran with, which is what "saved, not applied yet" is
+# worked out against (bin/factory_core/settings.py says how).
 set -eu
 
 src=$(cd "$(dirname "$0")/.." && pwd)
@@ -243,23 +245,42 @@ ship_profile() {
 	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
 }
 
-# Read the Profile into this shell. A step that needs it stops rather than run with no
-# settings.
+# Every setting install needs, asked of the one settings list in one call (fac-as77.145.11).
+# The list is the one in the tree this install runs from, never another tree's, whose reading
+# could differ from the tree doing the installing: after sync_release that is the release
+# being installed. A step that needs the settings stops rather than run with none. One
+# install reads here again for each project it sets up, so only the first reading says the
+# warnings. In a full install (want_applied_capture) that first reading also hands over
+# applied_capture, which note_applied_capture hands back at the end; why it is kept in this
+# shell meanwhile is said at the top of bin/factory_core/settings.py.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
-	# Cleared first, so only the Profile, never the calling shell, says whether this Mac chose
-	# Claude and which parts it has.
-	unset CLAUDE PARTS
-	# shellcheck source=/dev/null
-	. "$profile"
-	# The folders install cannot run without take the settings list's defaults when the
-	# Profile names none — returning one to its default removes its line, and install
-	# runs under set -u (fac-as77.145.1).
-	ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
-	LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
-	CHAINS=${CHAINS:-$HOME/.config/factory/chains.json}
+	# Cleared first, so only the Profile, through the list, never the calling shell, says
+	# whether this Mac chose Claude, which parts it has, or where anything stands.
+	unset ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE
+	profile_quiet=
+	capture_applied=
+	if [ -n "${install_profile_read-}" ]; then profile_quiet=--quiet; elif [ -n "${want_applied_capture-}" ]; then capture_applied=--capture-applied; fi
+	install_profile_read=1
+	install_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$src/bin" $profile_quiet $capture_applied ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE) || {
+		echo "error: the settings could not be read from the settings list in $src/bin, so install stopped" >&2
+		exit 1
+	}
+	eval "$install_settings"
 	# bin/archon-roles reads Archon's home from the environment.
 	export ARCHON_HOME
+}
+
+# Hands the capture back at a successful end, with the values this install rewrote itself
+# beside it: applied_CLAUDE and the two applied_HUB_TAILSCALE names are set only where it
+# rewrote them. An install that did everything but keep this note still succeeded, so a
+# failure here is passed over.
+note_applied_capture() {
+	set -- --record-applied "${applied_capture-}"
+	if [ -n "${applied_CLAUDE+x}" ]; then set -- "$@" "CLAUDE=$applied_CLAUDE"; fi
+	if [ -n "${applied_HUB_TAILSCALE_LOGIN+x}" ]; then set -- "$@" "HUB_TAILSCALE_LOGIN=$applied_HUB_TAILSCALE_LOGIN"; fi
+	if [ -n "${applied_HUB_TAILSCALE_NAME+x}" ]; then set -- "$@" "HUB_TAILSCALE_NAME=$applied_HUB_TAILSCALE_NAME"; fi
+	python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$src/bin" "$@" || true
 }
 
 # One pi package source into one pi folder, quietly: pi records the source in that folder's
@@ -1036,6 +1057,10 @@ install_factory() {
 	# unknown name in PARTS here, before the release tree or anything else is changed.
 	addons_py carry --profile "$profile" --person-dir "$HOME/.pi/agent"
 	sync_release
+	want_applied_capture=1
+	# This install starts with no capture and no rewritten value of its own to pass at its
+	# end, whatever the shell that started it handed down.
+	unset applied_capture applied_CLAUDE applied_HUB_TAILSCALE_LOGIN applied_HUB_TAILSCALE_NAME
 	read_profile
 	# Whether this Mac uses Claude, decided once here and read by every step below. A Mac
 	# chose Claude when this install was asked with --claude, when its Profile already says
@@ -1054,6 +1079,7 @@ install_factory() {
 	if [ -n "$claude_chosen" ] && [ "${CLAUDE-}" != yes ]; then
 		record_claude_choice "$profile"
 		CLAUDE=yes
+		applied_CLAUDE=yes
 	fi
 	# The Claude Code this Mac has, found once here and passed to every bridge step below:
 	# with one found, both Factory pi folders install the bridge without its bundled copy
@@ -1930,6 +1956,8 @@ if name:
 with open(path, "w") as handle:
     handle.write("\n".join(lines) + "\n")
 EOF
+	applied_HUB_TAILSCALE_LOGIN="$login"
+	applied_HUB_TAILSCALE_NAME="$name"
 }
 
 # The hub page's server, as its own launchd job started at login (fac-ook.2). It binds
@@ -2836,6 +2864,13 @@ if [ $# -eq 0 ]; then
 		fi
 		setup_project "$repo"
 	done < "$config/projects"
+	# The capture this install kept in its own hands since it read the Profile, noted last
+	# (note_applied_capture, above). Only this full install notes it — the --versions step,
+	# one project's setup and the --beside-runs asking apply none of the settings, and none
+	# of them captures one either.
+	if [ -n "${applied_capture-}" ]; then
+		note_applied_capture
+	fi
 	# Last of all: Managers restart themselves, once quiet, when what they run on has changed
 	# (factory_core/managers.py). An install that changed none of it moves no stamp.
 	"$factory/bin/factory" managers --stamp || true

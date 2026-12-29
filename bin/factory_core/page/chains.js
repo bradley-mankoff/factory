@@ -14,8 +14,6 @@
 // whatever it is, and other roles stay editable throughout. A save touches only the role
 // it saved: edits and messages standing on every other role are left as they are.
 
-const ACTION_KEY = "__HUB_ACTION_KEY__";
-
 // What the screen holds: the Chains as last read or saved (`savedByRole`, which a save
 // sends back as what the role held), the person's edits beside it (`editedByRole`), the
 // offered models and thinking levels sent once for the whole page, and each role's last

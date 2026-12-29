@@ -6,7 +6,7 @@ import contextvars
 import io
 import os
 from concurrent.futures import ThreadPoolExecutor
-from factory_core import managers, runs as runs_reader
+from factory_core import managers, runs as runs_reader, settings, waking
 from factory_core.asks import named_manager_pane
 from factory_core.managers import label_for
 from factory_core.page.manager_facts import latest_manager_turns, manager_fact, manager_usage_snapshot
@@ -15,22 +15,23 @@ from factory_core.page.questions import (
     merged_gates_with_last_shown, remember_shown_asks,
 )
 from factory_core.page.reading import (
-    PARALLEL_LIMIT, beads_folder, earliest_root_bead, last_successful_beads, name_order,
-    project_beads_with_signature,
+    PARALLEL_LIMIT, archon_timeout_seconds, beads_folder, earliest_root_bead, last_successful_beads,
+    name_order, project_beads_with_signature,
 )
 from factory_core.page.runs_facts import run_lines_by_project
 from factory_core.projects import listed_repos, priority_floor, project_name, project_roadmap
 
 
-def epic_managers_up(repos):
-    """How many Epic Managers run on this Mac, and each listed project's, as {label, epic}."""
+def epic_managers_up(repos, up):
+    """How many Epic Managers run on this Mac, and each listed project's, as {label, epic},
+    from the Managers already read for this build (`up`)."""
     names = {project_name(repo) for repo in repos}
-    up = [manager for manager in managers.running() if manager.role == "em"]
+    ems = [manager for manager in up if manager.role == "em"]
     by_project = {}
-    for manager in up:
+    for manager in ems:
         if manager.project in names:
             by_project.setdefault(manager.project, []).append({"label": manager.label, "epic": manager.epic})
-    return len(up), by_project
+    return len(ems), by_project
 
 
 def roadmap_entry(repo):
@@ -185,15 +186,20 @@ def build_data():
     Each project's Beads and Asks are read in parallel — the reads are
     slow commands (bd, factory), not work this server does — so one
     build over every project takes a few seconds, not a few seconds a project.
-    The Runs come from one read for the build (factory_core/runs.py). A project is
-    listed when it has an open Epic, an EM up, a Run in motion or
+    The Run lines and the places projects hold come from one read of the Runs going
+    (factory_core/runs.py, going()), and how many build now from a second one, building().
+    A project is listed when it has an open Epic, an EM up, a Run in motion or
     an open Ask, by priority then name A to Z (a project with no root Bead
     counts at the P2 default). The data also carries this Mac's priority
-    floor for the global section's control.
+    floor for the global section's control, and beside it the Run limit with how many
+    Runs build now, as bin/run-slots counts them, and the project limit with how many
+    projects hold a place, as `factory motion` counts them. A count Archon could not
+    answer is None, shown as nothing.
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
-    em_total, em_by_project = epic_managers_up(repos)
-    # The Runs going, from one read of Archon, each Manager section's latest
+    up = managers.running()
+    em_total, em_by_project = epic_managers_up(repos, up)
+    # The Runs going, those building now, each Manager section's latest
     # turn and account usage (fac-as77.24.6), and the gates are read beside
     # the project states below, not before them: a stale usage snapshot is
     # refreshed by running its program once, which took longer than every
@@ -201,8 +207,11 @@ def build_data():
     # (fac-as77.24.14). Only the gates feed a project state, which waits for
     # them itself. The Run lines take their names from the Beads the project
     # states read, so they are made once both those and the Runs are here.
-    with ThreadPoolExecutor(max_workers=4) as side_reads:
-        runs_read = side_reads.submit(runs_reader.going)
+    # Building now is a read of its own, because going() also lists the dead
+    # Runs, which hold no slot.
+    with ThreadPoolExecutor(max_workers=5) as side_reads:
+        runs_read = side_reads.submit(runs_reader.going, timeout=archon_timeout_seconds())
+        building_read = side_reads.submit(runs_reader.building, runs_reader.find_archon(), archon_timeout_seconds())
         turns_read = side_reads.submit(latest_manager_turns)
         usage_read = side_reads.submit(manager_usage_snapshot)
         gates_read = side_reads.submit(gate_asks_by_repo)
@@ -214,7 +223,10 @@ def build_data():
             states = list(pool.map(state_for, repos))
 
         beads_by_project = {project_name(repo): state["beads"] for repo, state in zip(repos, states)}
-        runs_by_project = run_lines_by_project(runs_read.result(), beads_by_project)
+        going_runs, building_runs = runs_read.result(), building_read.result()
+        # places() given no Runs would ask Archon again, so it is not asked without them.
+        places_held = waking.places(going=going_runs, up=up) if going_runs is not None else None
+        runs_by_project = run_lines_by_project(going_runs, beads_by_project)
         turns = turns_read.result()
         usage_snapshot = usage_read.result()
 
@@ -302,6 +314,10 @@ def build_data():
     return {
         "counts": {"projects": projects_in_motion, "ems": em_total, "runs": run_total},
         "priority_floor": priority_floor(),
+        "run_limit": waking.limit_number(settings.get_value("MAX_RUNS")),
+        "runs_building": len(building_runs) if building_runs is not None else None,
+        "project_limit": waking.project_limit(),
+        "projects_going": len(places_held) if places_held is not None else None,
         "projects": projects,
     }
 

@@ -115,6 +115,41 @@ def ask_for(job):
     go_on()
 
 
+def snapshot():
+    """The turn's state as it stands on disk: the jobs waiting and, under `waits_for`, how many
+    Runs each waits for (null while that is not known) and why, the job running, and how each
+    job ended last. A reader that only shows it asks here, so a restart of the reader loses
+    nothing it would show."""
+    return _state()
+
+
+def turn_dead():
+    """Whether no turn runs now. A running turn holds the turn lock for its whole doing, so the
+    lock being free means the turn that left a job waiting or running is gone — by finishing,
+    whose next look would have cleared it, or by dying, whose jobs a new turn must pick up."""
+    os.makedirs(FACTORY_ROOT, exist_ok=True)
+    with open(LOCK, "a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
+
+
+def drop_waiting(job):
+    """Drops one job while it waits, leaving every other waiting job standing, and says whether
+    it stood waiting to be dropped. A job that has begun is not dropped: it runs to its end."""
+    dropped = []
+
+    def drop(state):
+        if job in state["waiting"]:
+            state["waiting"] = [each for each in state["waiting"] if each != job]
+            dropped.append(job)
+
+    _state(drop)
+    return bool(dropped)
+
+
 def _hold(why):
     _write(HOLD, {"pid": os.getpid(), "why": why})
 
@@ -135,8 +170,22 @@ def _turn():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 return
-            # Only a turn that died, with the Mac or by itself, leaves a job named as running.
-            _state(lambda state: state.update(running=""))
+            # Only a turn that died, with the Mac or by itself, leaves a job named as running:
+            # that job was cut short — its installer may or may not still be running apart
+            # from us, but this turn will not learn how it ended — so it is ended here as
+            # cut short, and stands so on `factory upkeep` and the Settings page until the
+            # next asking, instead of vanishing with no ending shown.
+            def restart(state):
+                job = state["running"]
+                if job:
+                    state["ended"][job] = {
+                        "at": time.strftime("%Y-%m-%d %H:%M"),
+                        "worked": False,
+                        "last_lines": ["the turn doing it ended before the installer finished, so it was cut short"],
+                    }
+                state["running"] = ""
+
+            _state(restart)
             try:
                 _do_what_waits()
             finally:
