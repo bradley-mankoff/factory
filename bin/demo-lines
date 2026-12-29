@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""demo-lines <bead id>: the message a Human gate asks with, read in the project's folder.
+
+It prints one line: the sentences of the **Where**, **Now** and **Judge** lines under the Bead's
+`## What the demo shows` heading, every character kept, without their labels. The skill to-beads
+gives that section its shape. A Bead whose section lacks any of the three, as older ones do, gets
+its title and "Does it look and feel right?".
+
+Everything that shows these lines asks here, so nobody writes a second version of what the Human is
+told to judge (fac-as77.170.1). A Bead that bd cannot show ends it with an error: no gate opens on a
+guessed question.
+"""
+import os
+import re
+import sys
+
+from factory_core.epics import bead_record
+
+HEADING = "## What the demo shows"
+NAMES = ("Where", "Now", "Judge")
+# The colon may stand on either side of the closing bold, because agents write both.
+LINE = re.compile(r"[-*]\s+\*\*(Where|Now|Judge)(?::\*\*|\*\*:)\s*(.+)")
+
+
+def demo_sentences(description):
+    """The Where, Now and Judge sentences of the demo section, as many as it holds."""
+    found = {}
+    in_section = False
+    for line in map(str.strip, description.splitlines()):
+        if line.startswith("#"):
+            in_section = line == HEADING
+        elif in_section and (match := LINE.fullmatch(line)):
+            found.setdefault(match[1], match[2])
+    return [found[name] for name in NAMES if name in found]
+
+
+def gate_message(bead):
+    """What the gate asks about a Bead."""
+    sentences = demo_sentences(bead.get("description") or "")
+    if len(sentences) == len(NAMES):
+        return " ".join(sentences)
+    title = bead["title"]
+    return f"{title}{'' if title.endswith(('.', '?', '!')) else '.'} Does it look and feel right?"
+
+
+if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
+    sys.stderr.write("usage: demo-lines <bead id>\n")
+    sys.exit(2)
+shown = bead_record(os.getcwd(), sys.argv[1])
+if shown is None:
+    sys.exit(f"demo-lines: bd could not show Bead {sys.argv[1]}")
+print(gate_message(shown))

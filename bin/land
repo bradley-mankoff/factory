@@ -175,7 +175,7 @@ done
 
 # note <file> <one line>: leaves a note in the Run's artifacts for the Workflow's last
 # node, which cannot read a failed node's output back. `landing` is how the landing ended;
-# `held` is what a Human gate is asked about.
+# `held` names what a Human gate holds, for the gate's Notice and for bin/finish.
 note() {
 	if [ -n "${ARTIFACTS_DIR:-}" ]; then printf '%s\n' "$2" >"$ARTIFACTS_DIR/$1"; fi
 }

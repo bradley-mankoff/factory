@@ -986,6 +986,47 @@ link_gm() {
 	ln -sfn "$gm_target" "$gm_link"
 }
 
+# The login jobs as PARTS and DEMOS_SERVE ask for them: those asked for are written and loaded, the others
+# taken away.
+set_login_jobs() {
+	publish_demos
+	# The login jobs that start the herdr server and the board, refresh both pi
+	# folders' model catalogs and run the watchdog every 2 minutes, only where the
+	# Profile names the login-jobs part, so a neutral install writes no LaunchAgent
+	# (fac-amz.5, fac-as77.104.1).
+	if part_on login-jobs; then herdr_job; fi
+	if part_on login-jobs; then board_job; fi
+	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
+	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
+	# model breaks every Run while Managers keep working.
+	if part_on login-jobs; then models_job; fi
+	# The watchdog every 2 minutes is a login job too (fac-as77.104.1): without it a
+	# Manager whose pi has exited sits stopped until the person looks, which is the
+	# clog the watchdog Epic exists to end.
+	if part_on login-jobs; then watchdog_job; fi
+	# Archon's web page at login, only where the Profile names the archon-web part: a
+	# Mac that does not name it gets no such job (fac-mre8.16).
+	if part_on archon-web; then archon_web_job; fi
+	# The hub page's server at login, only where the Profile names the hub part, with
+	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
+	if part_on hub; then publish_hub; fi
+	drop_unasked_jobs
+	switch_app_jobs
+	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
+	# the Mac is on, so unlike the jobs above this one is no part to tick (fac-as77.31.4).
+	gm_job
+	# The sweep of stale /tmp scratch at login and every six hours, on every Mac with no
+	# setting naming it: a full disk breaks every Mac alike, so like the GM's job it is no
+	# part to tick (fac-as77.76.1).
+	tmp_sweep_job
+	# Every Mac's projects have a develop branch, so like the GM's and the sweep's jobs the
+	# daily promotion job is no add-on's to tick (fac-as77.92.6).
+	daily_promotion_job
+	# The look that starts the Runs that wait, on every Mac with no setting naming it: a start
+	# that had to wait would never begin without it (fac-as77.172.1).
+	run_look_job
+}
+
 install_factory() {
 	trap install_exit EXIT
 	capture_version
@@ -1133,9 +1174,12 @@ WRAPPER
 		fi
 		printf 'gitdir: %s\n' "$ARCHON_HOME/library.git" > "$LIBRARY/.git"
 	fi
-	# What the record-demo skill records with: playwright-core driving the Human's own Chrome
-	# (channel 'chrome'), so no browser is downloaded.
-	[ -d "$factory/demo/node_modules/playwright-core" ] || npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 >/dev/null
+	# What the record-demo skill takes its pictures with: playwright-core driving the Human's own Chrome
+	# (channel 'chrome'), so no browser is downloaded, and xterm.js, which draws a terminal program's
+	# screen for terminal-shot in that same Chrome, with its Unicode add-on so emoji take two columns.
+	if [ ! -d "$factory/demo/node_modules/playwright-core" ] || [ ! -d "$factory/demo/node_modules/@xterm/xterm" ] || [ ! -d "$factory/demo/node_modules/@xterm/addon-unicode11" ]; then
+		npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 @xterm/xterm@6.0.0 @xterm/addon-unicode11@0.9.0 >/dev/null
+	fi
 	# The Runs' packages, in a copy of the set in use, because Runs may be going
 	# (bin/factory_core/run_packages.py). Descriptor 9 holds the lock a refresh takes too, until the
 	# copy is in place, or what one of the two adds would be lost.
@@ -1342,45 +1386,10 @@ WRAPPER
 	# Manager folder's notice above already says it for a Mac with neither.
 	link_login "$pi_dir" || true
 
-	# The demo videos a Run records for a Human gate, in a folder the Factory owns
+	# The demos a Run makes for a Human gate, in a folder the Factory owns
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
 	mkdir -p "$factory/demos"
-	publish_demos
-	# The login jobs that start the herdr server and the board, refresh both pi
-	# folders' model catalogs and run the watchdog every 2 minutes, only where the
-	# Profile names the login-jobs part, so a neutral install writes no LaunchAgent
-	# (fac-amz.5, fac-as77.104.1).
-	if part_on login-jobs; then herdr_job; fi
-	if part_on login-jobs; then board_job; fi
-	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
-	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
-	# model breaks every Run while Managers keep working.
-	if part_on login-jobs; then models_job; fi
-	# The watchdog every 2 minutes is a login job too (fac-as77.104.1): without it a
-	# Manager whose pi has exited sits stopped until the person looks, which is the
-	# clog the watchdog Epic exists to end.
-	if part_on login-jobs; then watchdog_job; fi
-	# Archon's web page at login, only where the Profile names the archon-web part: a
-	# Mac that does not name it gets no such job (fac-mre8.16).
-	if part_on archon-web; then archon_web_job; fi
-	# The hub page's server at login, only where the Profile names the hub part, with
-	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
-	if part_on hub; then publish_hub; fi
-	drop_unasked_jobs
-	switch_app_jobs
-	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
-	# the Mac is on, so unlike the jobs above this one is no part to tick (fac-as77.31.4).
-	gm_job
-	# The sweep of stale /tmp scratch at login and every six hours, on every Mac with no
-	# setting naming it: a full disk breaks every Mac alike, so like the GM's job it is no
-	# part to tick (fac-as77.76.1).
-	tmp_sweep_job
-	# Every Mac's projects have a develop branch, so like the GM's and the sweep's jobs the
-	# daily promotion job is no add-on's to tick (fac-as77.92.6).
-	daily_promotion_job
-	# The look that starts the Runs that wait, on every Mac with no setting naming it: a start
-	# that had to wait would never begin without it (fac-as77.172.1).
-	run_look_job
+	set_login_jobs
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written here, at the end of install_factory; project setup runs after it, and
 	# a failure there rolls this record back too (fac-y6zb.1).
@@ -1418,7 +1427,7 @@ find_tailscale_bin() {
 
 # Forwards one path of this Mac's Tailscale address to a loopback server, so only the
 # tailnet reaches it: $1 is the path ("/demos" or "/hub/"), $2 the server's port, and $3
-# what is published, named in the messages below ("the demo videos", "the hub page").
+# what is published, named in the messages below ("the demos", "the hub page").
 # Setting the same path again changes nothing, so a second install is safe.
 serve_on_tailnet() {
 	find_tailscale_bin || {
@@ -1430,7 +1439,7 @@ serve_on_tailnet() {
 }
 
 # Publishes the Factory's demo folder on this Mac's own tailnet when the Profile asks, so
-# a gate's video link, <DEMOS_URL>/<run id>.mp4, plays wherever the Human taps it
+# a gate's demo link, <DEMOS_URL>/<run id>.html or .mp4, opens wherever the Human taps it
 # (fac-3mz.7). DEMOS_SERVE=tailscale starts a login job that serves the folder on the
 # loopback address at the pinned port, and forwards the /demos path of the Mac's Tailscale
 # address to it with tailscale serve, which only the tailnet can reach; without that key
@@ -1441,19 +1450,19 @@ serve_on_tailnet() {
 publish_demos() {
 	demos_served || return 0
 	demos_job
-	serve_on_tailnet /demos "$demos_port" "the demo videos"
+	serve_on_tailnet /demos "$demos_port" "the demos"
 }
 
-# Whether this Mac serves the demo videos. The demo job is a login job too, so it needs the
+# Whether this Mac serves the demos. The demo job is a login job too, so it needs the
 # login-jobs part as well as the serve key (fac-amz.5).
 demos_served() {
 	[ "${DEMOS_SERVE-}" = tailscale ] && part_on login-jobs
 }
 
 # The local web server for the demo folder, as its own launchd job started at login.
-# Tailscale on this Mac forwards /demos to it (publish_demos), so a gate's video plays from
-# any screen without the video leaving the tailnet. bin/demos-serve binds the loopback
-# address and answers Range requests, which Safari on iPhone needs (fac-3mz.10).
+# Tailscale on this Mac forwards /demos to it (publish_demos), so a gate's demo opens from
+# any screen without the demo leaving the tailnet. bin/demos-serve binds the loopback
+# address and answers Range requests, which Safari on iPhone needs for a video (fac-3mz.10).
 demos_job() {
 	new=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -2671,7 +2680,7 @@ setup_project() {
 	# start gives the pane.
 	pane=$("$src/bin/pm-pane" "$repo")
 	read_profile
-	# Demo videos are the Factory's, so one FACTORY_DEMOS serves every project (fac-3mz.7).
+	# Demos are the Factory's, so one FACTORY_DEMOS serves every project (fac-3mz.7).
 	demos=$factory/demos
 	mkdir -p "$demos"
 

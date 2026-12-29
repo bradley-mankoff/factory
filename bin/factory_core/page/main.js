@@ -553,9 +553,10 @@ function grillingRoundView(entry, round, sameAsk) {
 }
 
 // One Ask waiting on the person, in full: its question word for word, its
-// demo video playing under the question when it has one (with its link under
-// the player, kept for a screen that cannot play it, and a plain line when the
-// video is gone), and a yes button beside a box for typed words.
+// demo playing under the question when it has one — a slideshow turned in
+// place, or a video played as before (with its link under it, kept for a
+// screen that cannot show it, and a plain line when the demo is gone) — and a
+// yes button beside a box for typed words.
 // A plain block, never a collapsible section: what waits on the person is
 // never shut away, at the project or Epic Manager level it belongs to.
 //
@@ -638,12 +639,12 @@ function changeIn(ask) {
   return { text: change, href: /^https?:\/\//.test(change) ? change : null };
 }
 
-// What a landing Ask shows under its question besides the demo video the page
-// already plays there (fac-ook.12): the Epic's closed Beads, one line each by
+// What a landing Ask shows under its question besides the demo the page
+// already shows there (fac-ook.12): the Epic's closed Beads, one line each by
 // title with its id, and the Ask's change — its pull request address as its
 // own link, or otherwise its branch as plain text, where a squash landing
 // names no pull request and a promotion names the branch it promotes. The
-// video and the answer controls follow it in the
+// demo and the answer controls follow it in the
 // block, so the person reads what would land, where it is, and watches it,
 // in that order. Nothing here for a landing with no closed Beads and no
 // change — unless its closed Beads and branch were never read for it, where
@@ -744,7 +745,7 @@ function showAskBody(entry, ask) {
     // The plain box is gone with the plain body, so no stale typed words of
     // an earlier plain Ask survive into a later one through entry.typed.
     entry.typed = null;
-    entry.block.insertBefore(view.container, entry.videoBox || entry.message);
+    entry.block.insertBefore(view.container, entry.demoBox || entry.message);
   } else {
     entry.grilling = null;
     const question = document.createElement('p');
@@ -769,12 +770,12 @@ function showAskBody(entry, ask) {
     controls.append(yes);
     controls.append(typed);
     controls.append(send);
-    entry.block.insertBefore(question, entry.videoBox || entry.message);
-    // The kind's context stands under the question, ahead of the video and
+    entry.block.insertBefore(question, entry.demoBox || entry.message);
+    // The kind's context stands under the question, ahead of the demo and
     // the answer controls alike, so what the person is judging is read first.
     const context = askContextView(ask);
 
-    if (context) { entry.block.insertBefore(context, entry.videoBox || entry.message); }
+    if (context) { entry.block.insertBefore(context, entry.demoBox || entry.message); }
 
     entry.context = context;
     entry.block.insertBefore(controls, entry.message);
@@ -787,6 +788,92 @@ function showAskBody(entry, ask) {
   setSending(entry, entry.sending);
   entry.shownId = ask.id;
   entry.shownSignature = askBodySignature(ask);
+}
+
+// The demo of an Ask, directly under its question: its slideshow, turned in
+// place, or else its video, with a link under it that opens it alone, or one
+// plain line where there is none to show.
+function showDemo(entry, ask) {
+  if (!(ask.slideshow || ask.slideshow_gone || ask.video || ask.video_gone || ask.demo_unread)) {
+    if (entry.demoBox) { entry.demoBox.remove(); }
+
+    entry.demoBox = null;
+
+    return;
+  }
+
+  if (!entry.demoBox) { addDemoBox(entry); }
+
+  // A demo already shown stays when a refresh could not read it again.
+  if (ask.demo_unread && entry.demoAddress) { return; }
+
+  const address = ask.slideshow || ask.video || null;
+  entry.demoFrame.hidden = !ask.slideshow;
+  entry.demoVideo.hidden = !address || Boolean(ask.slideshow);
+  entry.demoLink.hidden = !address;
+
+  if (!address) {
+    entry.demoNote.textContent = ask.demo_unread ? 'The demo could not be read.' : ask.slideshow_gone ? DEMO_GONE : VIDEO_GONE;
+    entry.demoNote.hidden = false;
+  } else if (entry.demoAddress !== address) {
+    // Compared with the address the page stored itself, never with src: a
+    // browser reads src back resolved against the page, so this server's own
+    // relative demos/ address would look new every time, and setting it again
+    // on every refresh would send a slideshow back to its first slide, start a
+    // video again and hide its gone line.
+    (ask.slideshow ? entry.demoFrame : entry.demoVideo).src = address;
+    entry.demoLink.href = address;
+    entry.demoNote.hidden = true;
+  }
+
+  entry.demoAddress = address;
+}
+
+const DEMO_GONE = 'This demo is gone.';
+const VIDEO_GONE = 'This demo video is gone.';
+
+function addDemoBox(entry) {
+  const box = document.createElement('div');
+  box.className = 'demo';
+  // The slideshow is a file an agent made, so it is held apart from this
+  // page: sandboxed with its scripts allowed to turn its slides, but no
+  // same origin — a script inside it reaches neither this page's address
+  // nor the box where the answer is typed, and cannot navigate this page.
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-scripts');
+  frame.setAttribute('title', 'Demo slideshow');
+  const video = document.createElement('video');
+  video.controls = true;
+  video.playsInline = true;
+
+  if (video.setAttribute) { video.setAttribute('playsinline', ''); video.setAttribute('controls', ''); }
+
+  video.preload = 'metadata';
+  video.autoplay = false;
+  const link = document.createElement('a');
+  link.textContent = 'Open full size';
+  const note = document.createElement('p');
+  note.className = 'demo-note';
+  note.hidden = true;
+  // A video that cannot be played, because its file is gone by the time the
+  // player asks for it, shows the plain line instead of an error. A frame
+  // raises no such error, so the page's data looks for a slideshow's file.
+  video.onerror = () => { note.textContent = VIDEO_GONE; note.hidden = false; };
+
+  box.append(frame);
+  box.append(video);
+  box.append(link);
+  box.append(note);
+  entry.demoBox = box;
+  entry.demoFrame = frame;
+  entry.demoVideo = video;
+  entry.demoAddress = null;
+  entry.demoLink = link;
+  entry.demoNote = note;
+  // Ahead of the answer controls, so the demo stands directly under the
+  // question on the first showing exactly as showAskBody's anchors put it
+  // on every later one.
+  entry.block.insertBefore(box, entry.controls || entry.message);
 }
 
 function askBlock(projectName, ask, parent, position) {
@@ -808,7 +895,7 @@ function askBlock(projectName, ask, parent, position) {
     const message = document.createElement('p');
     message.className = 'ask-message small-message';
     block.append(message);
-    entry = { block, question: null, controls: null, context: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, buttons: [], sending: false, said: '', saidKind: null, shownId: null, shownSignature: null };
+    entry = { block, question: null, controls: null, context: null, grilling: null, demoBox: null, demoFrame: null, demoVideo: null, demoAddress: null, demoLink: null, demoNote: null, typed: null, message, project: projectName, ask, buttons: [], sending: false, said: '', saidKind: null, shownId: null, shownSignature: null };
     askEntries.set(key, entry);
   }
 
@@ -819,71 +906,7 @@ function askBlock(projectName, ask, parent, position) {
 
   if (entry.shownSignature !== askBodySignature(ask)) { showAskBody(entry, ask); }
 
-  if (ask.video || ask.video_gone) {
-    if (!entry.videoBox) {
-      const box = document.createElement('div');
-      box.className = 'demo-video';
-      const video = document.createElement('video');
-      video.controls = true;
-      video.playsInline = true;
-
-      if (video.setAttribute) { video.setAttribute('playsinline', ''); video.setAttribute('controls', ''); }
-
-      video.preload = 'metadata';
-      video.autoplay = false;
-      const link = document.createElement('a');
-      const gone = document.createElement('p');
-      gone.className = 'demo-video-gone';
-      gone.textContent = 'This demo video is gone.';
-      gone.hidden = true;
-      // A video that cannot be played — its file is gone by the time the player
-      // asks for it — shows the plain line instead of an error.
-      video.onerror = () => { gone.hidden = false; };
-
-      box.append(video);
-      box.append(link);
-      box.append(gone);
-      entry.videoBox = box;
-      entry.video = video;
-      entry.videoAddress = null;
-      entry.link = link;
-      entry.videoGone = gone;
-      // Ahead of the answer controls, so the player stands directly under the
-      // question on the first showing exactly as showAskBody's anchors put it
-      // on every later one.
-      entry.block.insertBefore(box, entry.controls || entry.message);
-    }
-
-    if (ask.video) {
-      entry.video.hidden = false;
-      entry.link.hidden = false;
-
-      // Compare with the address the page stored itself, never with video.src:
-      // a browser reads src back resolved against the page, so this server's own
-      // relative demos/<file> address would never match, and setting src again
-      // on every refresh would restart the video and hide the gone line again.
-      if (entry.videoAddress !== ask.video) {
-        entry.videoAddress = ask.video;
-        entry.video.src = ask.video;
-        entry.link.href = ask.video;
-        entry.videoGone.hidden = true;
-      }
-
-      if (entry.link.textContent !== ask.video) { entry.link.textContent = ask.video; }
-    } else {
-      entry.videoAddress = null;
-      entry.video.hidden = true;
-      entry.link.hidden = true;
-      entry.videoGone.hidden = false;
-    }
-  } else if (entry.videoBox) {
-    entry.videoBox.remove();
-    entry.videoBox = null;
-    entry.video = null;
-    entry.videoAddress = null;
-    entry.link = null;
-    entry.videoGone = null;
-  }
+  showDemo(entry, ask);
 
   // Asks sit under the summary, ahead of the sections inside this one.
   placeAt(parent, entry.block, 1 + position);
@@ -891,9 +914,9 @@ function askBlock(projectName, ask, parent, position) {
   return entry.block;
 }
 
-// The Ask blocks no longer in the data, taken out once the refresh that
-// dropped them has run, so a waiting question is shown once however often
-// data arrives and an answered one leaves the page.
+// The Ask blocks no longer in the data, taken out before the refresh that
+// dropped them places anything (see render), so a waiting question is shown
+// once however often data arrives and an answered one leaves the page.
 function clearAsks(shown) {
   for (const [key, entry] of askEntries) {
     if (!shown.has(key)) { questionLeft(entry); entry.block.remove(); askEntries.delete(key); }
@@ -1273,8 +1296,30 @@ function render(data) {
   const shownAsks = new Map();
   let projectPosition = 0;
 
+  // What this refresh shows, worked out before anything is placed, and what
+  // it no longer shows taken out first: a block still standing where a
+  // departed neighbour stood would be moved by placeAt below for no change
+  // of its own, and moving a node reloads a slideshow frame inside it,
+  // sending it back to its first slide.
   for (const project of data.projects || []) {
     shown.add(project.project);
+
+    for (const ask of project.asks || []) { shownAsks.set(keyForAsk(project.project, ask), ask.id); }
+
+    for (const em of project.epic_managers || []) {
+      shown.add(project.project + '\0' + em.label);
+
+      for (const ask of em.asks || []) { shownAsks.set(keyForAsk(project.project, ask), ask.id); }
+    }
+  }
+
+  clearAsks(shownAsks);
+
+  for (const [key, entry] of sections) {
+    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }
+  }
+
+  for (const project of data.projects || []) {
     // A project section holding an Ask, at its own level or under one of its
     // Epic Managers, is opened by openForNewAsks below (on first load every
     // Ask is new to it, so the question is seen); a section already on the
@@ -1302,7 +1347,6 @@ function render(data) {
     let askPosition = projectManagerShown ? 1 : 0;
 
     for (const ask of project.asks || []) {
-      shownAsks.set(keyForAsk(project.project, ask), ask.id);
       askBlock(project.project, ask, projectEntry.section, askPosition++);
     }
 
@@ -1313,7 +1357,6 @@ function render(data) {
 
     for (const em of project.epic_managers || []) {
       const emKey = project.project + '\0' + em.label;
-      shown.add(emKey);
       // The Epic Manager sections sit under the summary, the Project
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
@@ -1325,7 +1368,6 @@ function render(data) {
       let emAskPosition = emManagerShown ? 1 : 0;
 
       for (const ask of em.asks || []) {
-        shownAsks.set(keyForAsk(project.project, ask), ask.id);
         askBlock(project.project, ask, emEntry.section, emAskPosition++);
       }
 
@@ -1333,12 +1375,7 @@ function render(data) {
     }
   }
 
-  clearAsks(shownAsks);
   noteQuestions(shownAsks);
-
-  for (const [key, entry] of sections) {
-    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }
-  }
 }
 
 const parentOf = (element) => element.parentNode || element.parent;

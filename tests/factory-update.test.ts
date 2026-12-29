@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
+import { commandsNaming } from "./fixtures/hang-limit.ts";
 import { installedMac, logOf, pinnedValue, preparedMac, profileValue, projectRepo, stub, treeContents, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { once } from "./fixtures/once.ts";
@@ -346,6 +347,9 @@ const upkeep = (mac: Mac): string => spawnSync(factoryCommand(mac), ["upkeep"], 
 
 const queueIsHeld = (mac: Mac): boolean => existsSync(join(factoryRoot(mac), "run-queue.held"));
 
+/** Whether an upkeep turn started by itself for this Mac, and no other Mac's, is still going. */
+const turnIsGoing = (mac: Mac): boolean => commandsNaming(factoryRoot(mac)).some((line) => line.includes("upkeep --turn"));
+
 /** One Run going and one paused, as Archon lists them. */
 const oneGoingOnePaused = [{ id: "abc123", status: "running" }, { id: "def456", status: "paused" }];
 
@@ -441,6 +445,10 @@ for (const { kind, make, said } of needsTheMac) {
 			await until(() => versionRecord(mac) !== before, "installed the release");
 			await until(() => /update done/.test(upkeep(mac)) && !queueIsHeld(mac), "let the queue go");
 			assert.notEqual(readFileSync(join(factoryRoot(mac), "managers-stamp"), "utf8"), stampBefore, "each Manager sees that what it runs on has changed");
+			// The update asked a turn to run by itself in this Mac's home, and that turn goes on
+			// writing its state there after the done this test read and the queue's release, until
+			// it ends: wait for the turn itself, not only for what it wrote, before the folder goes.
+			await until(() => !turnIsGoing(mac), "the upkeep turn ended");
 		} finally {
 			cleanUp(mac, releases);
 		}

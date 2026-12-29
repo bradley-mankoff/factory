@@ -32,6 +32,10 @@ export type Ask = {
 	question: string;
 	video: string | null;
 	video_gone?: boolean;
+	slideshow?: string | null;
+	slideshow_gone?: boolean;
+	/** Which demo its Run left could not be read, so none is said to be gone. */
+	demo_unread?: boolean;
 	asking_pane: string | null;
 	/** A grilling round's parts and a landing's change, as `factory asks` gives them. */
 	round?: Round;

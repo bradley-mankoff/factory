@@ -21,8 +21,10 @@ is followed by every paused one going on to running. It refuses every
 start whose arguments hold the text of $STAND_INS/archon-refuses. While $STAND_INS/archon-hang-start
 holds `accepted`, a start records its Run, prints its acceptance and then hangs; holding `silent`,
 it records its Run, prints nothing and hangs; holding anything else, it hangs before recording
-anything; either way it writes its process number to $STAND_INS/archon-hang.pid first. Each
-start's environment and folder are written to $STAND_INS/started-<run id>.json.
+anything; either way it writes its process number to $STAND_INS/archon-hang.pid first. While
+$STAND_INS/archon-hold-start stands, a start waits until the file is removed, however long that
+takes, which is a test's to decide. Each start's environment and folder are written to
+$STAND_INS/started-<run id>.json.
 """
 import fcntl
 import json
@@ -108,6 +110,8 @@ if args[:2] == ["workflow", "runs"]:
         os.unlink(os.path.join(folder, "archon-runs-slow"))
         time.sleep(float(slow))
 if args[:2] in (["workflow", "run"], ["workflow", "resume"]):
+    while text_of("archon-hold-start") is not None:
+        time.sleep(0.02)
     time.sleep(float(text_of("archon-slow") or 0))
 if args[1] in ("approve", "reject", "run", "resume"):
     lock = open(os.path.join(folder, "runs.lock"), "w", encoding="utf8")
