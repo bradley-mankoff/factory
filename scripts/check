@@ -6,6 +6,12 @@
 # lint break fails in seconds instead of after the whole suite. Fast by design; a long
 # test belongs in the background with this reading its saved result.
 #
+# scripts/check --reach is the same check with only the test files the change can reach,
+# which scripts/reach picks and names on the output with why. It is what an agent runs in
+# place of the whole suite. It takes no full-check slot, so it runs its test files a third
+# of the Mac's cores at a time and never fewer than two, few enough to stand beside the
+# full checks that hold the slots.
+#
 # Started by hand — with no FACTORY_FULL_CHECK_HELD mark from bin/full-check — this
 # check runs itself through the bin/full-check beside it, with
 # FACTORY_FULL_CHECK_BY_HAND=1: the whole check then holds one of the Mac's
@@ -22,9 +28,14 @@
 # gives the whole run one parent folder there, `factory-check-<pid>-<rand>`, and exports it
 # as $TMPDIR: the trap below removes it when the check ends, by signal as by exit, and the
 # sweep at the start removes the parents of checks already gone, which a check killed
-# outright (SIGKILL, a cancel) could not remove itself (fac-as77.53). A parent whose pid
-# still runs is another check's live scratch — checks run in parallel on this Mac — and
-# stays. A direct factory-* folder carries no pid to judge — the folders checks from before
+# outright (SIGKILL, a cancel) could not remove itself (fac-as77.53). A check is gone once
+# its shell and every process of its process group have ended: when the shell alone is
+# killed, its tests run on in the group and still need their stand-ins (fac-as77.180.2).
+# The check writes its group in a `pgid` file in its parent, because its shell's pid is the
+# group's id only when the shell leads the group; a parent without that file, as older
+# branches make, is judged by its pid as its group. A parent in use is another check's live
+# scratch — checks run in parallel on this Mac — and stays. A direct factory-* folder
+# carries no pid to judge — the folders checks from before
 # one parent per check left when killed outright — so one untouched for six hours is swept
 # as a leftover, while a fresh one stands. The six-hour sweep is not limited to test
 # folders: it also takes the Factory's production scratch in $TMPDIR (factory-land-*,
@@ -45,11 +56,20 @@
 # still made under $TMPDIR as before, nested inside a live parent when run from one,
 # and removed by the trap at its end.
 set -e
+reach=
+case "$*" in
+	'') ;;
+	--reach) reach=1 ;;
+	*)
+		echo "usage: scripts/check [--reach]" >&2
+		exit 2
+		;;
+esac
 # By hand, this check first takes a full-check slot through the helper beside it
 # and runs under the utility clamp under it; through the helper already (the mark it sets on
 # the check it runs) it goes straight on. Where no helper stands beside it, the
 # check runs as it did before rather than failing for the missing helper.
-if [ -z "${FACTORY_FULL_CHECK_HELD:-}" ]; then
+if [ -z "$reach" ] && [ -z "${FACTORY_FULL_CHECK_HELD:-}" ]; then
 	check_dir=$(dirname "$0")
 	if [ -x "$check_dir/../bin/full-check" ]; then
 		FACTORY_FULL_CHECK_BY_HAND=1
@@ -67,16 +87,30 @@ fi
 # the helper: drop it before anything this check runs inherits it, so neither
 # the check's own commands nor its tests see it (fac-as77.139.15).
 unset FACTORY_FULL_CHECK_OWN_PATH
-# A Run that started this check names FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT for
-# the check it runs (fac-as77.58). This check's tests shape their own Runs, each naming
-# its own base, so the outer Run's variables must not leak into the Runs they shape:
-# drop them here as a bare `node --test` run's harnesses drop them (fac-as77.58).
-unset FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
+# scripts/reach alone is still told the commit the Run started from.
+reach_base=${FACTORY_BASE_COMMIT:-}
+# A clean start for the tests (fac-as77.158.4): whose pi a test starts must not depend on the
+# Manager's pane or the Run this check was started from, nor its commits on a shell's git
+# settings. A test that wants one of these sets it itself. Dropped only here, because the hand
+# start above takes its full-check slot by ARTIFACTS_DIR and WORKFLOW_ID. tests/fixtures/scratch.ts
+# reads the names, and the git config below, from here for a bare `node --test` run.
+unset WORKFLOW_ID FACTORY_RUN_PID ARCHON_NODE_EXECUTION ARTIFACTS_DIR FACTORY_BEAD_CHECK FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT FACTORY_MANAGER_PID FACTORY_MANAGER_STARTED_MODEL FACTORY_MANAGER_STARTED_STAMP FACTORY_PM_AGENT FACTORY_EM_EPIC FACTORY_EO_EPIC FACTORY_PM_BRANCH GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_CONFIG_COUNT
+for key in $(env | awk -F= '/^GIT_CONFIG_(KEY|VALUE)_[0-9]+=/ {print $1}'); do
+	unset "$key"
+done
 cd "$(dirname "$0")/.."
 outer_tmp=${TMPDIR:-/tmp}
-# Whether pid $1 still runs: ps catches another person's process, which kill -0 refuses.
-running() {
-	kill -0 "$1" 2>/dev/null || [ -n "$(ps -p "$1" -o comm= 2>/dev/null)" ]
+# Whether the check parent in folder $2, named for pid $1, is still in use. ps catches
+# another person's process or group, which kill -0 refuses.
+in_use() {
+	if kill -0 "$1" 2>/dev/null || [ -n "$(ps -p "$1" -o comm= 2>/dev/null)" ]; then
+		return 0
+	fi
+	pgid=$(cat "$2/pgid" 2>/dev/null || true)
+	case "$pgid" in
+		''|0*|*[!0-9]*) pgid=$1 ;;
+	esac
+	kill -0 -- "-$pgid" 2>/dev/null || [ -n "$(ps -o pid= -g "$pgid" 2>/dev/null)" ]
 }
 sweep_tmp=$outer_tmp
 walk_tmp=${outer_tmp%/}
@@ -90,7 +124,7 @@ while :; do
 			case "$owner_pid" in
 				''|*[!0-9]*) ;;
 				*)
-					if running "$owner_pid"; then
+					if in_use "$owner_pid" "$walk_tmp"; then
 						sweep_tmp=$(dirname "$walk_tmp")
 					fi
 					;;
@@ -110,7 +144,7 @@ for entry in "$sweep_tmp"/factory-check-*; do
 	case "$pid" in
 		''|*[!0-9]*) continue ;;
 	esac
-	if running "$pid"; then
+	if in_use "$pid" "$entry"; then
 		continue
 	fi
 	rm -rf "$entry" || true
@@ -118,9 +152,30 @@ done
 find "$sweep_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
 factory_check_tmp=$(mktemp -d "$outer_tmp/factory-check-$$-XXXXXX")
 export TMPDIR=$factory_check_tmp
+# Written now, because nobody can ask a dead shell for its group.
+ps -o pgid= -p $$ | tr -d ' ' > "$factory_check_tmp/pgid"
 # A test sends nobody usage statistics. bd's writer of them also runs on after its command has ended,
 # and a test then could not remove its folder (2026-12-25).
 export DO_NOT_TRACK=1
+# Git's global config is the check's own, in the parent the trap below removes: a test identity,
+# so no Mac has to carry one; no excludes file, so neither core.excludesFile nor the XDG ignore
+# file can keep a test's file out of its repo; one default branch on every Mac; and none of git's
+# upkeep, which every commit, fetch and push otherwise starts as one more process.
+cat > "$factory_check_tmp/gitconfig" <<'GITCONFIG'
+[user]
+	name = Factory Test
+	email = factory-test@example.invalid
+[core]
+	excludesFile = /dev/null
+[init]
+	defaultBranch = main
+[maintenance]
+	auto = false
+[receive]
+	autogc = false
+GITCONFIG
+export GIT_CONFIG_GLOBAL="$factory_check_tmp/gitconfig"
+export GIT_CONFIG_SYSTEM=/dev/null
 trap 'rm -rf "$factory_check_tmp" 2>/dev/null || true' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -146,32 +201,75 @@ fi
 # herdr server, where a stray space once sat at pi's trust prompt (fac-as77.54). It fails the
 # call and writes the call down, and the check fails on that record after the tests ran. A
 # test that names herdr by absolute path passes it by, which this check cannot see.
-mkdir "$factory_check_tmp/herdr-tripwire"
-cat > "$factory_check_tmp/herdr-tripwire/herdr" <<TRIPWIRE
+mkdir "$factory_check_tmp/first-on-path"
+cat > "$factory_check_tmp/first-on-path/herdr" <<TRIPWIRE
 #!/bin/sh
 echo "herdr \$*" >> "$factory_check_tmp/herdr-tripwire-calls"
 echo "herdr: a test reached the real herdr; put a stand-in herdr first on the test's PATH" >&2
 exit 97
 TRIPWIRE
-chmod +x "$factory_check_tmp/herdr-tripwire/herdr"
-PATH="$factory_check_tmp/herdr-tripwire:$PATH"
+chmod +x "$factory_check_tmp/first-on-path/herdr"
+PATH="$factory_check_tmp/first-on-path:$PATH"
 export PATH
-# Half the cores at a time, rounded down and at least 2: two whole checks alone
+# Two programs the tests start by the thousand stand beside it. Python itself: a framework Python, as
+# Homebrew's is, is a launcher that starts the real one, at a quarter of what a short program costs. And
+# the Mac's own rsync, because Homebrew's waits a fifth of a second longer to end.
+ln -s "$(python3 -c 'import os, sys; real = sys.base_prefix + "/Resources/Python.app/Contents/MacOS/Python"; print(real if os.path.exists(real) else sys.executable)')" "$factory_check_tmp/first-on-path/python3"
+[ ! -x /usr/bin/rsync ] || ln -s /usr/bin/rsync "$factory_check_tmp/first-on-path/rsync"
+# The whole suite runs half the cores at a time, rounded down and at least 2, and the
+# targeted check a third: the person allows two whole suites at once seven cores for ten
+# minutes (2026-12-28), which is 2,100 processor seconds for one, and two whole checks alone
 # must not fill the Mac, each test file spawning bd, git and more (fac-as77.139.15).
 cores=$(sysctl -n hw.nlogicalcpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')
 case "$cores" in ''|*[!0-9]*) cores=2 ;; esac
-concurrency=$((cores / 2))
+if [ -n "$reach" ]; then
+	concurrency=$((cores / 3))
+	tests=$(FACTORY_BASE_COMMIT="$reach_base" scripts/reach)
+else
+	concurrency=$((cores / 2))
+	tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
+fi
 if [ "$concurrency" -lt 2 ]; then
 	concurrency=2
 fi
-tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
-[ -z "$tests" ] || node --experimental-strip-types --no-warnings --test-concurrency="$concurrency" --test $tests
+# Node takes a second reporter beside its usual spec one, writing each test file's
+# duration to the file the closing report below reads. The tests run, and their status is
+# kept and deferred, never in a pipe: the report's `times` would read nothing from inside
+# one, and a failing test would end the check before the report could be printed.
+durations=$factory_check_tmp/test-durations.tsv
+status=0
+if [ -n "$tests" ]; then
+	node --experimental-strip-types --no-warnings --test-concurrency="$concurrency" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/check-reporter.mjs --test-reporter-destination="$durations" --test $tests || status=$?
+fi
 if [ -s "$factory_check_tmp/herdr-tripwire-calls" ]; then
 	echo "a test called the real herdr:" >&2
 	cat "$factory_check_tmp/herdr-tripwire-calls" >&2
-	exit 1
+	if [ "$status" -eq 0 ]; then
+		status=1
+	fi
 fi
 for f in $(grep -lE '^#!/bin/(ba)?sh' bin/* project-manager/* scripts/* 2>/dev/null); do
-	case "$(head -1 "$f")" in *bash*) bash -n "$f" ;; *) sh -n "$f" ;; esac
+	# The first failure stands: a later one does not replace the status the check already had.
+	if [ "$status" -eq 0 ]; then
+		case "$(head -1 "$f")" in *bash*) bash -n "$f" || status=$? ;; *) sh -n "$f" || status=$? ;; esac
+	fi
 done
-echo "check passed"
+if [ "$status" -eq 0 ]; then
+	echo "check passed"
+fi
+# The closing report: what the check cost, printed last whether the tests passed or not,
+# and nothing fails because of it. `times` is written to a file by the shell itself — in a
+# pipe or a command substitution it would report the empty times of the subshell that ran
+# it, not this check's. Its first line is the shell's own times, its second its children's.
+repo_root=$(pwd -P)
+echo "check: five slowest test files (tests that only read an installed Mac can share one, tests/fixtures/install-mac.ts):"
+if [ -f "$durations" ]; then
+	sort -rn "$durations" | head -n 5 | while IFS="$(printf '\t')" read -r ms file; do
+		echo "check: ${file#$repo_root/} (${ms}ms)"
+	done
+fi
+times > "$factory_check_tmp/times"
+# One sum in seconds, the shell's own user and system times and its children's beside them,
+# so the closing line can be read against an allowance given in processor seconds.
+awk 'function secs(field) {at = index(field, "m"); return substr(field, 1, at - 1) * 60 + substr(field, at + 1, length(field) - at - 1)} NR==1 {total = secs($1) + secs($2)} NR==2 {printf "check: processor time: %.3fs\n", total + secs($1) + secs($2)}' "$factory_check_tmp/times"
+exit "$status"

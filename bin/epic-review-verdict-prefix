@@ -13,13 +13,16 @@ if [ $# -ne 2 ]; then
 	exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
-artifact() { "$here/epic-review-artifact" "$1"; }
-
-epic_branch=$(artifact epic-branch)
-base_branch=$(artifact epic-target)
-base_commit=$(artifact epic-base-commit)
-reviewed_head=$(artifact epic-head)
-joined_tree=$(artifact epic-joined-tree)
-check_result=$(artifact check-result)
+saved=$("$here/epic-review-artifact" epic-branch epic-target epic-base-commit epic-head epic-joined-tree check-result)
+{
+	IFS= read -r epic_branch
+	IFS= read -r base_branch
+	IFS= read -r base_commit
+	IFS= read -r reviewed_head
+	IFS= read -r joined_tree
+	IFS= read -r check_result
+} <<SAVED
+$saved
+SAVED
 printf 'Epic review verdict in Run %s (factory-epic-review): base branch %s at %s, Epic branch %s head %s, joined tree %s. Check: %s. Spec review: %s. Standards review: %s.\n' \
 	"${WORKFLOW_ID:-}" "$base_branch" "$base_commit" "$epic_branch" "$reviewed_head" "$joined_tree" "$check_result" "$1" "$2"

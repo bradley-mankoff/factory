@@ -14,6 +14,8 @@
 # Factory folder is the checkout's, never the link's folder, when gm is typed on PATH.
 here=$(dirname "$(readlink -f "$0")")
 factory=$(cd "$here/.." && pwd)
+# By the path of a version's own folder (scripts/install-version), it goes on by the one that lasts.
+[ ! -L "$factory/../in-use" ] || factory=$(cd "$factory/../.." && pwd)
 
 # The Factory's own pi, which install pins in the Factory's root and runs through the commands/pi script,
 # so the GM runs the version the Factory set and never the person's own. A checkout
@@ -21,15 +23,20 @@ factory=$(cd "$here/.." && pwd)
 pi=$factory/commands/pi
 [ -x "$pi" ] || pi=pi
 
-# The Profile, this Mac's settings file: install.sh ships the personal one when it is
-# missing. Without one, say how to make it rather than start with no model.
+# This Mac's settings, asked of the one settings list in one call: a mistyped line keeps
+# its last good value, with its warning said once on stderr and passed on from here.
+# Without a Profile, say how to make it rather than start with no model.
 profile=$HOME/.config/factory/profile
 [ -f "$profile" ] || { echo "gm: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
 # PM_MODEL, GM_MODEL, CHAINS and PROJECTS_DIR belong to the Mac, so nothing inherited
-# chooses any of them.
-unset PM_MODEL GM_MODEL CHAINS PROJECTS_DIR
-# shellcheck source=/dev/null
-. "$profile"
+# chooses any of them. PM_MODEL and CHAINS are cleared as before though the GM asks for
+# neither: neither may reach it from the calling shell.
+unset PM_MODEL GM_MODEL CHAINS PROJECTS_DIR FACTORY_MANAGER_STARTED_MODEL
+gm_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$factory/bin" GM_MODEL PROJECTS_DIR LIBRARY ARCHON_HOME BOARD_PORT) || {
+	echo "gm: the settings could not be read from the settings list, so no GM was started" >&2
+	exit 2
+}
+eval "$gm_settings"
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
 LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
 ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
@@ -40,7 +47,7 @@ GM_MODEL=${GM_MODEL:-$("$factory/bin/archon-roles" --chain gm)}
 # folder carries no .archon/.env to read, and an inherited Notices file, branch, check
 # or demos folder would point it at one project's inbox. Its own Notice file is named
 # below, after this clearing, so only that file reaches it.
-unset FACTORY_NOTICES_FILE FACTORY_PM_BRANCH FACTORY_CHECK FACTORY_DEMOS FACTORY_EM_EPIC FACTORY_EO_EPIC
+unset FACTORY_NOTICES_FILE FACTORY_PM_BRANCH FACTORY_CHECK FACTORY_BEAD_CHECK FACTORY_DEMOS FACTORY_EM_EPIC FACTORY_EO_EPIC
 
 mkdir -p "$PROJECTS_DIR" || exit 2
 cd "$PROJECTS_DIR" || exit 2
@@ -86,14 +93,6 @@ export PI_CHAINS_FILE
 # (factory_core/news.py) until the person asks. What does is a line from the other Mac's GM and
 # one a Manager is asked to send.
 FACTORY_NOTICES_FILE=$HOME/.local/share/factory/notices/$pane.md
-# The GM's grants list, in its state folder beside its councils (fac-as77.31.7): the
-# kinds of decision the person has granted it, one a line, which it changes only on
-# the person's word. Install makes the file empty on a new install; starting the GM
-# makes it stand here too, so a Mac whose install predates the list, or whose file
-# was taken away, starts with no grants rather than deciding on an unwritten word.
-# Touch never overwrites: a list the person granted stands as it was.
-mkdir -p "$HOME/.local/state/factory/gm" 2>/dev/null || true
-touch "$HOME/.local/state/factory/gm/grants" 2>/dev/null || true
 BEADS_BOARD_PORT=${BOARD_PORT:-3917}
 export FACTORY_NOTICES_FILE BEADS_BOARD_PORT
 
@@ -119,6 +118,9 @@ skill_role=gm
 # pi's extensions tell this Manager from an agent it sends (project-manager/who.ts).
 FACTORY_MANAGER_PID=$$
 export FACTORY_MANAGER_PID
+# The model this start is on, for factory-manager.ts.
+FACTORY_MANAGER_STARTED_MODEL=$GM_MODEL
+export FACTORY_MANAGER_STARTED_MODEL
 "$factory/bin/record" manager-started "$pane" gm "" "" "$PWD" "$$" || true
 
 exec "$pi" \

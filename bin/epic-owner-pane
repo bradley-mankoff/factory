@@ -1,36 +1,32 @@
 #!/usr/bin/env python3
 """The Epic a Bead sits under and its Epic Owner, for the shell programs that write to one.
 
-    epic-owner-pane <bead id>          epic=, pane= (the Owner's label) and state= (running or stopped)
-    epic-owner-pane --main-checkout    the project's main checkout, from any of its worktrees
+    epic-owner-pane <bead id>          epic=, pane= (the Owner's label), state= and status=
+    epic-owner-pane --main-checkout    the project's main checkout, from any of its worktrees,
+                                       or the folder this runs in when that is in no repo
 
-It exits 1 when bd names no Epic for the Bead.
+state= is the Owner as the record stands: running, stopped (he has run and does not run now),
+or never-ran (this Mac has no record of him). status= is the Epic Bead's own status, so a
+writer can tell a closed Epic, whose line belongs elsewhere, from an open one whose stopped
+Owner it opens. It exits 1 when bd names no Epic for the Bead.
 """
 import os
-import subprocess
 import sys
 
 from factory_core.epics import epic_of_bead
-from factory_core.managers import find, label_for
-
-
-def main_checkout():
-    """The first worktree git lists is the main one, whichever checkout this runs in."""
-    listed = subprocess.run(["git", "worktree", "list", "--porcelain"], capture_output=True, text=True)
-    first = listed.stdout.splitlines()[0] if listed.returncode == 0 and listed.stdout else ""
-    return os.path.realpath(first[len("worktree "):]) if first.startswith("worktree ") else ""
-
+from factory_core.managers import every, label_for
+from factory_core.projects import main_checkout
 
 if len(sys.argv) != 2:
     sys.exit("usage: epic-owner-pane <bead id> | --main-checkout")
-main = main_checkout()
+main = main_checkout(os.getcwd())
 if sys.argv[1] == "--main-checkout":
-    if not main:
-        sys.exit(1)
     print(main)
     sys.exit(0)
-epic = epic_of_bead(main or os.getcwd(), sys.argv[1])
-label = label_for(main or os.getcwd(), str(epic["id"]), "eo") if epic and epic.get("id") else ""
+epic = epic_of_bead(main, sys.argv[1])
+label = label_for(main, str(epic["id"]), "eo") if epic and epic.get("id") else ""
 if not label:
     sys.exit(1)
-print(f"epic={epic['id']}\npane={label}\nstate={'running' if find(label) else 'stopped'}")
+known = [each for each in every() if each.label == label]
+state = "running" if any(each.running for each in known) else "stopped" if known else "never-ran"
+print(f"epic={epic['id']}\npane={label}\nstate={state}\nstatus={epic.get('status') or ''}")

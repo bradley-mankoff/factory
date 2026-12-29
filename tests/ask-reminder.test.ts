@@ -23,6 +23,7 @@ import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { managerPiSpawn } from "./fixtures/manager-pi.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 import {
 	answeredAsksNamed,
@@ -290,24 +291,35 @@ function startPi(machine: Machine) {
 	else {delete env.WORKFLOW_ID;}
 
 	delete env.NODE_OPTIONS;
+	// The runner's own Manager and Run numbers never reach the session: a Manager session here
+	// names its number the way the launchers do (below), and a Run session marks itself.
+	delete env.FACTORY_MANAGER_PID;
+	delete env.FACTORY_RUN_PID;
+
+	const piFlags = [
+		"--mode",
+		"rpc",
+		"-ne",
+		"-ns",
+		"-np",
+		"-nc",
+		"--no-mcp",
+		"-e",
+		askReminder,
+		"-e",
+		testProvider,
+		"--model",
+		"reply-test/reply",
+	];
+
+	// A Manager session is started as a Manager's own pi; the person's session and a Run
+	// step's start pi as they stand.
+	const asManager = machine.agent !== null && machine.workflowId === null;
+	const spawned = asManager ? managerPiSpawn(piOnPath(), piFlags) : { command: piOnPath(), argv: piFlags };
 
 	const child: ChildProcess = spawn(
-		piOnPath(),
-		[
-			"--mode",
-			"rpc",
-			"-ne",
-			"-ns",
-			"-np",
-			"-nc",
-			"--no-mcp",
-			"-e",
-			askReminder,
-			"-e",
-			testProvider,
-			"--model",
-			"reply-test/reply",
-		],
+		spawned.command,
+		spawned.argv,
 		{ cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env },
 	);
 
@@ -405,8 +417,10 @@ void test("a Manager that ends its turn with a question and no Ask is sent one r
 		const sent = conversation(reminded);
 
 		assert.ok(sent.includes("put it in with factory ask"), `the reminder says to put the question in with factory ask: ${sent}`);
-		assert.ok(sent.includes("show it in full"), "the reminder says to show the question in full");
-		assert.ok(sent.includes("otherwise go on"), "the reminder says to go on when the question does not wait on the person");
+		assert.ok(sent.includes("does not wait on the person, go on"), "the reminder says to go on when the question does not wait on the person");
+		assert.ok(sent.includes("where it shows the question in full, do not print the question again"), "the reminder says not to print the question again where the last message shows it in full");
+		assert.ok(sent.includes("end with one short line that says it waits for an answer"), "the reminder says to end with one short line that says the question waits");
+		assert.ok(sent.includes("Only where it does not, show the question in full now"), "the reminder says to show the question in full only where the last message did not");
 		await sleep(QUIET_MS);
 		assert.equal(readRequests(machine.log).length, 2, "exactly one reminder follow-up was sent");
 	} finally {
@@ -460,7 +474,7 @@ void test("a Manager that put an Ask in during its turn is sent no reminder", as
 			fs.readFileSync(machine.factoryLog, "utf8").includes("ask fac-1 decision Should I delete the 351 GB on the T7?"),
 			"the turn ran factory ask",
 		);
-		assert.ok(!conversation(after).includes("show it in full"), "no reminder was sent");
+		assert.ok(!conversation(after).includes("do not print the question again"), "no reminder was sent");
 		await sleep(QUIET_MS);
 		assert.equal(readRequests(machine.log).length, 2, "no follow-up starts after the Ask turn");
 	} finally {

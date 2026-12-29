@@ -111,9 +111,13 @@ export function startPi(
 		deadChangeNotification?: boolean;
 		log?: string;
 		replyFail?: string;
+		/** The replies the model gives, as tests/fixtures/reply-test-provider.ts reads them. */
+		replyScript?: string;
 		noticesMax?: number;
 		noticesTtlMs?: number;
 		noticesRetryCapMs?: number;
+		/** Read the Notice file as often as a Manager's session does, instead of ten times as often. */
+		shippedPace?: boolean;
 		prepareFailure?: string;
 		prepareFailureLog?: string;
 		sessionPath?: string;
@@ -134,12 +138,17 @@ export function startPi(
 		DEAD_CHANGE_LOG: machine.deadWatchLog,
 		REPLY_TEST_HOLD: machine.replyHold,
 		REPLY_TEST_FAIL: options.replyFail ?? "",
+		REPLY_TEST_SCRIPT: options.replyScript ?? "",
 		PREPARE_FAILURE_FILE: options.prepareFailure ?? "",
 		PREPARE_FAILURE_LOG: options.prepareFailureLog ?? "",
 		FACTORY_NOTICES_MAX_PER_READ: options.noticesMax === undefined ? "" : String(options.noticesMax),
 		FACTORY_NOTICES_DELIVERED_TTL_MS: options.noticesTtlMs === undefined ? "" : String(options.noticesTtlMs),
 		FACTORY_NOTICES_SEND_RETRY_CAP_MS: options.noticesRetryCapMs === undefined ? "" : String(options.noticesRetryCapMs),
 	};
+
+	// The waits between tries of a send are counted in reads, so they shrink with it.
+	if (options.shippedPace) {delete env.FACTORY_NOTICES_READ_EVERY_MS;}
+	else {env.FACTORY_NOTICES_READ_EVERY_MS = "100";}
 
 	// The broken change notification loads only in the session a test asks for it in.
 	delete env.NODE_OPTIONS;

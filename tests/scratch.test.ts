@@ -5,17 +5,18 @@
  * the happy path, or not at all, and a check killed mid-run skipped even that. Every folder
  * now sits under one parent per check, `factory-check-<pid>-<rand>` in $TMPDIR, which the
  * check removes when it ends and the next check sweeps when it starts once the owning
- * process is gone. The seams are the shared scratch helper in tests/fixtures/scratch.ts and
- * scripts/check, each run here in a child process against its own $TMPDIR, so this test
- * reads back what the child's cleanup, killing and next start left.
+ * process and its process group are gone. The seams are the shared scratch helper in
+ * tests/fixtures/scratch.ts and scripts/check, each run here in a child process against
+ * its own $TMPDIR, so this test reads back what the child's cleanup, killing and next start left.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
+import { cloneFolder } from "./fixtures/copy-template.ts";
 import { unpackedCopy } from "./fixtures/install-mac.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
@@ -117,6 +118,101 @@ void test("the scratch helper removes its folders when a test file ends, pass or
 	assert.deepEqual(left, [], "nothing factory-* is left under the child's tmpdir()");
 });
 
+/** What a check started from a Manager's pane inside a Run may inherit: none of it may reach a test. */
+const paneAndRunEnv = {
+	WORKFLOW_ID: "run-canary",
+	FACTORY_RUN_PID: "1",
+	ARCHON_NODE_EXECUTION: "{\"path\":\"work\"}",
+	ARTIFACTS_DIR: "/tmp/run-artifacts",
+	FACTORY_BASE_BRANCH: "canary-base",
+	FACTORY_BASE_COMMIT: "canary-commit",
+	FACTORY_MANAGER_PID: "1",
+	FACTORY_MANAGER_STARTED_MODEL: "canary-model",
+	FACTORY_MANAGER_STARTED_STAMP: "canary-stamp",
+	FACTORY_PM_AGENT: "em-canary",
+	FACTORY_EM_EPIC: "canary-epic",
+	FACTORY_EO_EPIC: "canary-owner-epic",
+	FACTORY_PM_BRANCH: "canary-branch",
+	GIT_AUTHOR_NAME: "Hostile Author",
+	GIT_AUTHOR_EMAIL: "hostile@example.invalid",
+	GIT_COMMITTER_NAME: "Hostile Author",
+	GIT_COMMITTER_EMAIL: "hostile@example.invalid",
+	GIT_CONFIG_COUNT: "1",
+	GIT_CONFIG_KEY_0: "core.excludesFile",
+	GIT_CONFIG_VALUE_0: "/hostile/ignore",
+};
+
+void test("the scratch helper gives a test file no Manager or Run variable and no person's git settings, however the check that started it was started", () => {
+	// The helper's half of fac-as77.158.4, for a bare `node --test` run. The child adds dev.txt and
+	// commits with no local identity, because a variable's absence alone would not show that git
+	// reads the helper's config rather than one that ignores the file or names nobody.
+	const helper = join(root, "tests", "fixtures", "scratch.ts");
+	const holder = scratchDir("factory-scratch-clean-");
+	const childTmp = join(holder, "tmp");
+	const marker = join(holder, "clean.json");
+	const hostileHome = join(holder, "home");
+	const hostileIgnore = join(holder, "ignore");
+	const hostileGlobal = join(holder, "gitconfig");
+	const hostileXdg = join(holder, "xdg");
+	mkdirSync(childTmp, { recursive: true });
+	mkdirSync(hostileHome, { recursive: true });
+	mkdirSync(join(hostileXdg, "git"), { recursive: true });
+	writeFileSync(hostileIgnore, "*.txt\n");
+	writeFileSync(join(hostileXdg, "git", "ignore"), "*.txt\n");
+	writeFileSync(hostileGlobal, `[core]\n\texcludesFile = ${hostileIgnore}\n`);
+
+	const child = [
+		`import { scratchDir } from ${JSON.stringify(helper)};`,
+		'import { execFileSync } from "node:child_process";',
+		'import { mkdirSync, writeFileSync } from "node:fs";',
+		'import { join } from "node:path";',
+		'import { test } from "node:test";',
+		"void test(\"records the start the helper gave it\", () => {",
+		`\tconst names = ${JSON.stringify(Object.keys(paneAndRunEnv))};`,
+		"\tconst dir = scratchDir(\"factory-scratch-clean-child-\");",
+		"\tconst repo = join(dir, \"repo\");",
+		"\tmkdirSync(repo, { recursive: true });",
+		"\tconst git = (...args: Array<string>) => execFileSync(\"git\", [\"-C\", repo, ...args], { encoding: \"utf8\" });",
+		"\tgit(\"init\", \"-q\", \"-b\", \"main\");",
+		"\twriteFileSync(join(repo, \"dev.txt\"), \"from develop\\n\");",
+		"\tgit(\"add\", \"dev.txt\");",
+		"\tgit(\"commit\", \"-qm\", \"first\");",
+		"\tconst record = { present: names.filter((name) => name in process.env), system: process.env.GIT_CONFIG_SYSTEM ?? \"\", author: git(\"log\", \"-1\", \"--format=%an <%ae>\").trim() };",
+		"\twriteFileSync(process.env.SCRATCH_MARKER, JSON.stringify(record));",
+		"});",
+		"",
+	].join("\n");
+
+	const childFile = join(holder, "clean.test.ts");
+	writeFileSync(childFile, child);
+
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		...paneAndRunEnv,
+		TMPDIR: childTmp,
+		SCRATCH_MARKER: marker,
+		HOME: hostileHome,
+		XDG_CONFIG_HOME: hostileXdg,
+		GIT_CONFIG_GLOBAL: hostileGlobal,
+		GIT_CONFIG_SYSTEM: hostileGlobal,
+		GIT_CONFIG_VALUE_0: hostileIgnore,
+	};
+
+	delete env.NODE_TEST_CONTEXT;
+
+	const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", childFile], {
+		encoding: "utf8",
+		env,
+	});
+
+	assert.equal(result.status, 0, `the child runs on the clean start the helper gave it: ${result.stdout}${result.stderr}`);
+	assert.deepEqual(
+		JSON.parse(readFileSync(marker, "utf8")),
+		{ present: [], system: "/dev/null", author: "Factory Test <factory-test@example.invalid>" },
+		"no inherited variable reaches the test, git reads no system config, and the helper's identity signs the commit",
+	);
+});
+
 void test("a pi session a notices test fails inside is stopped, so the test file exits and leaves no scratch folder", () => {
 	// The failure that hung a Run for 11 hours (fac-hotw second pass): a pi session whose test
 	// fails or times out before its bare stop leaked, and its open stdio pipes kept the test
@@ -170,16 +266,26 @@ void test("a pi session a notices test fails inside is stopped, so the test file
 	assert.deepEqual(left, [], "nothing factory-* is left under the child's tmpdir()");
 });
 
-/** Import the scratch helper in a child test file whose $TMPDIR is `tmpFolder`, as the next
- * test file of a bare run would, and hand back the child's result. The child must not
+/** Run `source` as a test file of a bare run whose $TMPDIR is `tmpFolder`. The child must not
  * inherit this file's NODE_TEST_CONTEXT, for the reason runChild gives: with it the child
  * reports to a harness that is not there. */
-const importScratchHelper = (tmpFolder: string) => {
-	const helper = join(root, "tests", "fixtures", "scratch.ts");
-	const holder = scratchDir("factory-scratch-test-");
+const runTestFile = (tmpFolder: string, source: string, extraEnv: NodeJS.ProcessEnv = {}) => {
+	const file = join(scratchDir("factory-scratch-test-"), "next.test.ts");
+	writeFileSync(file, source);
+	const env = { ...process.env, TMPDIR: tmpFolder, ...extraEnv };
+	delete env.NODE_TEST_CONTEXT;
 
-	const next = [
-		`import { scratchDir } from ${JSON.stringify(helper)};`,
+	return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", file], {
+		encoding: "utf8",
+		env,
+	});
+};
+
+/** Import the scratch helper in a child test file whose $TMPDIR is `tmpFolder`, as the next
+ * test file of a bare run would, and hand back the child's result. */
+const importScratchHelper = (tmpFolder: string) =>
+	runTestFile(tmpFolder, [
+		`import { scratchDir } from ${JSON.stringify(join(root, "tests", "fixtures", "scratch.ts"))};`,
 		'import { existsSync, writeFileSync } from "node:fs";',
 		'import { join } from "node:path";',
 		'import { test } from "node:test";',
@@ -189,18 +295,7 @@ const importScratchHelper = (tmpFolder: string) => {
 		"\twriteFileSync(join(dir, \"made\"), \"made\\n\");",
 		"});",
 		"",
-	].join("\n");
-
-	const nextFile = join(holder, "next.test.ts");
-	writeFileSync(nextFile, next);
-	const env = { ...process.env, TMPDIR: tmpFolder };
-	delete env.NODE_TEST_CONTEXT;
-
-	return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", nextFile], {
-		encoding: "utf8",
-		env,
-	});
-};
+	].join("\n"));
 
 /** Seed in `folder` the check parent of a process that is gone, holding the file a killed
  * check would leave, and return its path. */
@@ -219,23 +314,26 @@ const checkParentName = /^factory-check-\d+-[A-Za-z0-9]+$/;
 /** Wait a little between polls, for a marker a child process writes. */
 const waitBetweenPolls = (): Promise<void> => new Promise((resolve) => {setTimeout(resolve, 50);});
 
-/** Read a marker file a child process writes once it is running, waiting until it appears
- * with content; a child that never gets there fails this test by the deadline, not by
- * hanging the suite. */
-async function waitForMarker(path: string): Promise<string> {
+/** Wait until `holds` is true, failing with `failure` by the deadline, not by hanging the suite. */
+async function waitUntil(failure: string, holds: () => boolean): Promise<void> {
 	const deadline = Date.now() + 30_000;
 
 	while (Date.now() < deadline) {
-		if (existsSync(path)) {
-			const text = readFileSync(path, "utf8").trim();
-
-			if (text) {return text;}
-		}
+		if (holds()) {return;}
 
 		await waitBetweenPolls();
 	}
 
-	assert.fail(`the child never wrote its marker: ${path}`);
+	assert.fail(failure);
+}
+
+/** Read a marker file a child process writes once it is running, waiting until it appears
+ * with content. */
+async function waitForMarker(path: string): Promise<string> {
+	const read = (): string => (existsSync(path) ? readFileSync(path, "utf8").trim() : "");
+	await waitUntil(`the child never wrote its marker: ${path}`, () => read() !== "");
+
+	return read();
 }
 
 /** When a spawned child exits, and how: its exit code, or the signal that ended it. */
@@ -243,6 +341,32 @@ const waitForExit = (child: ChildProcess): Promise<{ code: number | null; signal
 	new Promise((resolve) => {
 		child.once("close", (code, signal) => resolve({ code, signal }));
 	});
+
+/** When a spawned process itself exits, without waiting for its streams to close: a check
+ * shell killed outright leaves a test holding the streams open, so `close` would not come
+ * until that test ends too. Register this before the signal is sent. */
+const waitForProcessExit = (child: ChildProcess): Promise<{ code: number | null; signal: NodeJS.Signals | null }> =>
+	new Promise((resolve) => {
+		child.once("exit", (code, signal) => resolve({ code, signal }));
+	});
+
+/** Whether any process of the group `pgid` still runs, another person's included. */
+const groupAlive = (pgid: number): boolean => {
+	try {
+		process.kill(-pgid, 0);
+
+		return true;
+	} catch (error) {
+		return error instanceof Error && "code" in error && error.code === "EPERM";
+	}
+};
+
+/** The non-empty lines a stand-in recorded in `path`, none while it has recorded nothing. */
+const logLines = (path: string): Array<string> => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : []);
+
+/** Wait until a stand-in has recorded at least `count` lines in `path`. */
+const waitForLogLines = (path: string, count: number): Promise<void> =>
+	waitUntil(`the stand-in never recorded ${count} calls in ${path}`, () => logLines(path).length >= count);
 
 /** Signal a spawned child's whole process group, as Archon ending a Run signals the check:
  * the check shell and the test processes under it get the signal together. */
@@ -263,40 +387,67 @@ type RecordedChild = { dir: string; pid: number; parent: string };
 const isRecordedChild = (value: unknown): value is RecordedChild =>
 	typeof value === "object" && value !== null && "dir" in value && typeof value.dir === "string" && "pid" in value && typeof value.pid === "number" && "parent" in value && typeof value.parent === "string";
 
-void test("a test file killed outright leaves its check parent, which the next test file sweeps at its start", { timeout: 120_000 }, async () => {
-	// A check killed outright (SIGKILL, a cancel) never runs its file-end cleanup, so its
-	// parent and every folder in it stay in $TMPDIR. The next test file to import the helper
-	// sweeps parents whose owning process is gone — and only those, so a check still running
-	// in parallel keeps its scratch.
-	const helper = join(root, "tests", "fixtures", "scratch.ts");
+/** Start a test file that never ends, as a bare run would, with `lines` run before it reports
+ * itself in `marker`. The runner leads a process group of its own, because this test's own group
+ * outlives the child and would keep its check parent standing. */
+const startHangingFile = (lines: Array<string> = []) => {
 	const holder = holderOutsideLiveChecks();
 	const childTmp = join(holder, "tmp");
-	const marker = join(holder, "killed.txt");
+	const marker = join(holder, "hanging.json");
 	mkdirSync(childTmp, { recursive: true });
 
-	const hanging = [
-		`import { scratchDir } from ${JSON.stringify(helper)};`,
+	const hangingFile = join(holder, "hanging.test.ts");
+	writeFileSync(hangingFile, [
+		`import { scratchDir } from ${JSON.stringify(join(root, "tests", "fixtures", "scratch.ts"))};`,
+		'import { spawn } from "node:child_process";',
 		'import { writeFileSync } from "node:fs";',
 		'import { dirname } from "node:path";',
 		'import { test } from "node:test";',
 		"const dir = scratchDir(\"factory-scratch-child-\");",
+		...lines,
 		String.raw`writeFileSync(process.env.SCRATCH_MARKER, JSON.stringify({ dir, pid: process.pid, parent: dirname(dir) }) + "\n");`,
 		"void test(\"a test that never ends, as a killed check leaves it\", async () => {",
 		"\tawait new Promise((resolve) => setTimeout(resolve, 120_000));",
 		"});",
 		"",
-	].join("\n");
-
-	const hangingFile = join(holder, "hanging.test.ts");
-	writeFileSync(hangingFile, hanging);
+	].join("\n"));
 
 	const env = { ...process.env, TMPDIR: childTmp, SCRATCH_MARKER: marker };
 	delete env.NODE_TEST_CONTEXT;
 
 	const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", hangingFile], {
+		detached: true,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
+
+	return { child, childTmp, marker };
+};
+
+/** Seed in `folder` the check parent an older branch makes, empty and with no record of its
+ * group, for a running process that leads a group of its own. */
+const seedOlderParent = (folder: string) => {
+	const owner = spawn("/bin/sleep", ["60"], { detached: true, stdio: "ignore" });
+	assert.ok(owner.pid, "the owner has a process id to name the parent for");
+	const parent = join(folder, `factory-check-${owner.pid}-seeded0`);
+	mkdirSync(parent, { recursive: true });
+
+	return { owner, parent };
+};
+
+/** What a test file inside a killed check writes in its marker: its tmpdir, its scratch folders' parent, and any check parent inside that tmpdir. */
+type InsideKilledCheck = { tmp: string; parent: string; checkFolders: Array<string> };
+
+/** Whether a parsed marker holds the inside-killed-check fields. */
+const isInsideKilledCheck = (value: unknown): value is InsideKilledCheck =>
+	typeof value === "object" && value !== null && "tmp" in value && typeof value.tmp === "string" && "parent" in value && typeof value.parent === "string" && "checkFolders" in value && Array.isArray(value.checkFolders);
+
+void test("a test file killed outright leaves its check parent, which the next test file sweeps at its start", { timeout: 120_000 }, async () => {
+	// A check killed outright (SIGKILL, a cancel) never runs its file-end cleanup, so its
+	// parent and every folder in it stay in $TMPDIR. The next test file to import the helper
+	// sweeps parents whose owning process and its process group are gone — and only those, so
+	// a check still running in parallel keeps its scratch.
+	const { child, childTmp, marker } = startHangingFile();
 
 	let recorded: RecordedChild | undefined;
 
@@ -327,7 +478,7 @@ void test("a test file killed outright leaves its check parent, which the next t
 		assert.equal(existsSync(recorded.parent), false, "the next start swept the killed child's check parent");
 		assert.deepEqual(readdirSync(childTmp), [], "nothing factory-* is left under the tmpdir after the sweep and the next file's own cleanup");
 	} finally {
-		if (child.exitCode === null && child.signalCode === null) {child.kill("SIGKILL");}
+		if (child.exitCode === null && child.signalCode === null) {signalGroup(child, "SIGKILL");}
 
 		if (recorded) {
 			try {
@@ -336,6 +487,58 @@ void test("a test file killed outright leaves its check parent, which the next t
 				// Already gone, which is the state the sweep below requires.
 			}
 		}
+	}
+});
+
+void test("a test file killed outright while a command it started runs on keeps its check parent until that command has ended, and the next test file then sweeps it", { timeout: 120_000 }, async () => {
+	const { child, childTmp, marker } = startHangingFile(['spawn("/bin/sleep", ["60"], { stdio: "ignore" });']);
+	const group = child.pid;
+	assert.ok(group, "the runner has a process id, which is the id of the group the command runs in");
+
+	try {
+		const recorded: unknown = JSON.parse(await waitForMarker(marker));
+
+		if (!isRecordedChild(recorded)) {assert.fail("the child marker holds its scratch folder, its pid and its parent");}
+
+		// The runner ends with the test file it ran, so the command is all that is left of the group.
+		process.kill(recorded.pid, "SIGKILL");
+		await waitForExit(child);
+		assert.ok(groupAlive(group), "the command runs on after the test file and its runner are gone");
+
+		const kept = importScratchHelper(childTmp);
+
+		assert.equal(kept.status, 0, `the next test file passes: ${kept.stdout}${kept.stderr}`);
+		assert.ok(existsSync(recorded.parent), "the next start keeps the check parent while the command still runs");
+
+		signalGroup(child, "SIGKILL");
+		await waitUntil("the command the killed test file started never ended", () => !groupAlive(group));
+
+		const swept = importScratchHelper(childTmp);
+
+		assert.equal(swept.status, 0, `the next test file passes: ${swept.stdout}${swept.stderr}`);
+		assert.deepEqual(readdirSync(childTmp), [], "the next start sweeps the check parent once the command has ended");
+	} finally {
+		signalGroup(child, "SIGKILL");
+	}
+});
+
+void test("a check parent with nothing else in it, as an older branch makes, is kept while its process runs and swept when it does not, by the scratch helper", { timeout: 120_000 }, async () => {
+	const childTmp = join(holderOutsideLiveChecks(), "tmp");
+	const { owner, parent } = seedOlderParent(childTmp);
+
+	try {
+		const kept = importScratchHelper(childTmp);
+		assert.equal(kept.status, 0, `the next test file passes: ${kept.stdout}${kept.stderr}`);
+		assert.ok(existsSync(parent), "a parent whose process still runs is kept");
+
+		owner.kill("SIGKILL");
+		await waitForExit(owner);
+
+		const swept = importScratchHelper(childTmp);
+		assert.equal(swept.status, 0, `the next test file passes: ${swept.stdout}${swept.stderr}`);
+		assert.equal(existsSync(parent), false, "a parent whose process has gone is swept");
+	} finally {
+		owner.kill("SIGKILL");
 	}
 });
 
@@ -371,6 +574,23 @@ void test("the next test file sweeps a direct factory folder that has stood six 
 	assert.deepEqual(readdirSync(childTmp).filter((name) => checkParentName.test(name)), [], "the next file's own check parent is removed when it ends");
 });
 
+/** A small repo with the real scripts/check and the helpers it runs, and a linter that finds nothing. The
+ * real one takes 2.5 seconds of processor time over the Factory's own tree, which the check this file
+ * runs in has just linted, and none of the two dozen checks started here asks what it finds:
+ * tests/lint-check.test.ts does. */
+const checkedRepo = ((): string => {
+	const repo = scratchDir("factory-checked-repo-");
+
+	for (const path of ["scripts", "bin"]) {cloneFolder(join(root, path), join(repo, path));}
+
+	mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+	symlinkSync("/usr/bin/true", join(repo, "node_modules", ".bin", "oxlint"));
+	mkdirSync(join(repo, "tests"));
+	writeFileSync(join(repo, "tests", "one.test.ts"), "export const one = 1;\n");
+
+	return repo;
+})();
+
 /** One stand-in for running scripts/check against a stand-in `node`: the check's every test goes
  * to the stand-in, which records the $TMPDIR it was given. The stand-in is the edge (the
  * JavaScript runtime), so the check shell around it is the real thing. Only the check's own
@@ -404,6 +624,28 @@ const checkStandIn = (): CheckStandIn => {
 			"mkdir -p \"$TMPDIR/factory-from-node\"",
 			String.raw`printf '%s\n' "$TMPDIR" > "$CHECK_TMP_RECORD"`,
 			"[ -n \"${CHECK_ARGS_RECORD-}\" ] && printf '%s\\n' \"$*\" >> \"$CHECK_ARGS_RECORD\"",
+			"[ -n \"${CHECK_ENV_RECORD-}\" ] && env > \"$CHECK_ENV_RECORD\"",
+			// Git acts here, while the check still runs, because the check's git config is removed
+			// when it ends. A step that fails leaves git's message in the record instead of an author.
+			"[ -n \"${CHECK_GIT_RECORD-}\" ] && {",
+			"\trepo=\"$TMPDIR/factory-check-git-repo\"",
+			"\tgit init -q \"$repo\" && echo text > \"$repo/dev.txt\" && git -C \"$repo\" add dev.txt && git -C \"$repo\" commit -qm first && git -C \"$repo\" log -1 --format='%an <%ae>'",
+			"} > \"$CHECK_GIT_RECORD\" 2>&1",
+			// Loop mode is the killed-check trial: a test calling a stand-in once a second, the
+			// stand-in it calls made in the check's own parent, with the folder named by
+			// CHECK_BEHIND_DIR behind it on PATH. The stand-in records each call in the file
+			// CHECK_STANDIN_LOG names, outside the parent, so a deletion shows as calls
+			// stopping there and starting in the behind folder's own record instead.
+			"if [ \"$CHECK_STUB_MODE\" = loop ]; then",
+			"\tmkdir -p \"$TMPDIR/standins\"",
+			"\tcat > \"$TMPDIR/standins/factory-pretend-cmd\" <<'PRETEND'",
+			"#!/bin/sh",
+			String.raw`printf 'standin\n' >> "$CHECK_STANDIN_LOG"`,
+			"PRETEND",
+			"\tchmod +x \"$TMPDIR/standins/factory-pretend-cmd\"",
+			"\tPATH=\"$TMPDIR/standins:$CHECK_BEHIND_DIR:/usr/bin:/bin\"",
+			"\twhile :; do factory-pretend-cmd; sleep 1; done",
+			"fi",
 			"if [ \"$CHECK_STUB_MODE\" = hang ]; then sleep 60; fi",
 			"if [ -n \"${CHECK_STUB_LINES-}\" ]; then i=1; while [ $i -le \"$CHECK_STUB_LINES\" ]; do printf 'output line %s\\n' \"$i\"; i=$((i+1)); done; fi",
 			"if [ \"${CHECK_STUB_EXIT:-0}\" != 0 ]; then printf 'FAILURE the early failing test\\n'; if [ -z \"${CHECK_STUB_LINES-}\" ]; then i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' \"$i\"; i=$((i+1)); done; fi; fi",
@@ -423,7 +665,7 @@ const checkStandIn = (): CheckStandIn => {
  * stand-in's outer folder as $TMPDIR, and neither full-check mark, so the check starts
  * by hand until a caller sets the mark. `extraEnv` lays its own lines over the rest,
  * as a hand start's scratch HOME is laid over here. */
-const standInEnv = (standIn: CheckStandIn, mode: "pass" | "hang", extraEnv: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
+const standInEnv = (standIn: CheckStandIn, mode: "pass" | "hang" | "loop", extraEnv: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		PATH: `${standIn.stubBin}:${process.env.PATH}`,
@@ -444,7 +686,7 @@ const standInEnv = (standIn: CheckStandIn, mode: "pass" | "hang", extraEnv: Node
 /** Start scripts/check in its own process group, so a test can signal the check and its
  * test processes together, as Archon does, and collect its two streams as one. */
 const startCheck = (env: NodeJS.ProcessEnv) => {
-	const child = spawn("sh", [join(root, "scripts", "check")], {
+	const child = spawn("sh", [join(checkedRepo, "scripts", "check")], {
 		detached: true,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -482,6 +724,57 @@ void test("scripts/check removes the one parent scratch folder it gave the tests
 	assert.match(basename(parent), checkParentName, "the tests ran under one parent named for the check process");
 	assert.equal(existsSync(join(parent, "factory-from-node")), false, "the parent the stand-in node wrote into is removed when the check ends");
 	assert.equal(existsSync(parent), false, "the check's parent folder itself is gone");
+});
+
+void test("scripts/check gives its tests no Manager or Run variable and its own git config, however the check was started", { timeout: 120_000 }, async () => {
+	// The check's half of fac-as77.158.4. The paths the check hands over cannot show what git does
+	// with them: an empty config at the right path would still let the XDG ignore file refuse a
+	// .txt file and leave a commit without an identity. So git also acts, against that ignore file
+	// and a hostile global config, and the commit's author proves whose config it read.
+	const standIn = checkStandIn();
+	const holder = dirname(standIn.tmpdirRecord);
+	const envRecord = join(holder, "check-env.txt");
+	const gitRecord = join(holder, "check-git.txt");
+	const hostileHome = join(holder, "hostile-home");
+	const hostileXdg = join(holder, "hostile-xdg");
+	const hostileIgnore = join(holder, "hostile-ignore");
+	const hostileGlobal = join(holder, "hostile-gitconfig");
+	mkdirSync(hostileHome, { recursive: true });
+	mkdirSync(join(hostileXdg, "git"), { recursive: true });
+	writeFileSync(hostileIgnore, "*.txt\n");
+	writeFileSync(join(hostileXdg, "git", "ignore"), "*.txt\n");
+	writeFileSync(hostileGlobal, `[user]\n\tuseConfigOnly = true\n[core]\n\texcludesFile = ${hostileIgnore}\n`);
+
+	const { child, output } = startCheck({
+		...standInEnv(standIn, "pass", {
+			CHECK_ENV_RECORD: envRecord,
+			CHECK_GIT_RECORD: gitRecord,
+			HOME: hostileHome,
+			XDG_CONFIG_HOME: hostileXdg,
+			...paneAndRunEnv,
+			GIT_CONFIG_GLOBAL: hostileGlobal,
+			GIT_CONFIG_SYSTEM: "/hostile/gitconfig",
+		}),
+		FACTORY_FULL_CHECK_HELD: "1",
+	});
+
+	const { code, signal } = await waitForExit(child);
+	assert.equal(signal, null, `the check ends itself, got: ${output()}`);
+	assert.equal(code, 0, `the check passes with its stand-in node: ${output()}`);
+
+	const parent = (await waitForMarker(standIn.tmpdirRecord)).trim();
+	const recorded = readFileSync(envRecord, "utf8");
+
+	for (const name of Object.keys(paneAndRunEnv)) {
+		assert.doesNotMatch(recorded, new RegExp(`^${name}=`, "m"), `${name} does not reach the check's tests`);
+	}
+
+	assert.match(recorded, /^GIT_CONFIG_SYSTEM=\/dev\/null$/m, "git does not read the system config in the check's tests");
+	const globalLine = /^GIT_CONFIG_GLOBAL=(.*)$/m.exec(recorded)?.[1] ?? "";
+	assert.ok(globalLine.startsWith(`${parent}/`), `git's global config is the check's own file inside the check's parent, got: ${globalLine}`);
+
+	const gitRecordText = readFileSync(gitRecord, "utf8");
+	assert.equal(gitRecordText, "Factory Test <factory-test@example.invalid>\n", `git under the check's own config adds and commits a .txt file in a fresh repo and the check's identity signs it, got: ${gitRecordText}`);
 });
 
 void test("scripts/check removes its parent when the check is ended by a signal, as Archon ends a Run", { timeout: 120_000 }, async () => {
@@ -531,6 +824,131 @@ void test("the next scripts/check sweeps a parent left by a check killed outrigh
 		assert.equal(readFileSync(join(liveParent, "leftover"), "utf8"), "still in use\n", "a running check's parent is left alone, with its contents");
 	} finally {
 		if (first.child.exitCode === null && first.child.signalCode === null) {signalGroup(first.child, "SIGKILL");}
+	}
+});
+
+void test("a check whose shell is killed outright keeps its folder and its stand-ins while its test runs on beside a second check, and the next check sweeps it once that test has ended", { timeout: 120_000 }, async () => {
+	// Reproduced 2026-12-27: a test calling a stand-in once a second reached the stand-in 5
+	// times, its check was killed with kill -9 on the shell alone, a second check started,
+	// and the next 7 calls reached the real program behind the stand-in. Here the program
+	// behind the stand-in on PATH is a second, recording stand-in — never a real one — so
+	// every call after the second check is judged by which record it lands in. The first
+	// check runs in a process group of its own, as Archon starts a check, so killing its
+	// shell alone leaves its test running in that group.
+	const standIn = checkStandIn();
+	const holderDir = dirname(standIn.tmpdirRecord);
+	const behindDir = join(holderDir, "behind");
+	const standinLog = join(holderDir, "standin.log");
+	const behindLog = join(holderDir, "behind.log");
+	mkdirSync(behindDir, { recursive: true });
+	writeFileSync(join(behindDir, "factory-pretend-cmd"), ["#!/bin/sh", String.raw`printf 'behind\n' >> ` + JSON.stringify(behindLog), ""].join("\n"), { mode: 0o755 });
+
+	const first = startCheck({ ...standInEnv(standIn, "loop", { CHECK_STANDIN_LOG: standinLog, CHECK_BEHIND_DIR: behindDir }), FACTORY_FULL_CHECK_HELD: "1" });
+	const shellPid = first.child.pid;
+	assert.ok(shellPid, "the first check has a process id to kill and to name its parent");
+
+	try {
+		const killedParent = await waitForMarker(standIn.tmpdirRecord);
+		assert.match(basename(killedParent), checkParentName, "the first check's tests ran under one parent named for the check shell");
+		assert.ok(basename(killedParent).startsWith(`factory-check-${shellPid}-`), "the parent is named for the check shell's process");
+		await waitForLogLines(standinLog, 2);
+		assert.ok(existsSync(join(killedParent, "standins", "factory-pretend-cmd")), "the stand-in the test calls stands in the check's parent");
+		const callsAtKill = logLines(standinLog).length;
+
+		// The shell alone is killed outright, as in the trial: its test runs on in its group.
+		const shellExit = waitForProcessExit(first.child);
+		process.kill(shellPid, "SIGKILL");
+		await shellExit;
+		assert.ok(existsSync(killedParent), "a check killed outright cannot remove its parent: it is the next check's to sweep");
+
+		const second = spawnCheck(standIn, "pass");
+		const secondExit = await waitForExit(second.child);
+
+		assert.equal(secondExit.code, 0, `the second check passes beside the killed one: ${second.output()}`);
+		assert.ok(existsSync(killedParent), "the second check kept the killed check's parent while its test still runs");
+		assert.ok(existsSync(join(killedParent, "standins", "factory-pretend-cmd")), "the stand-in itself still stands after the second check");
+		await waitForLogLines(standinLog, callsAtKill + 2);
+		assert.deepEqual(logLines(behindLog), [], "no call after the second check reached the stand-in behind the first");
+
+		// Once the last process of the killed check has ended, the next check's start takes it.
+		signalGroup(first.child, "SIGKILL");
+		await waitUntil("the killed check's process group never emptied", () => !groupAlive(shellPid));
+
+		const third = spawnCheck(standIn, "pass");
+		const thirdExit = await waitForExit(third.child);
+
+		assert.equal(thirdExit.code, 0, `the third check passes: ${third.output()}`);
+		assert.equal(existsSync(killedParent), false, "the next check swept the killed check's parent once its last process had ended");
+	} finally {
+		signalGroup(first.child, "SIGKILL");
+	}
+});
+
+void test("a test file that starts after its check's shell was killed uses the check's folder and makes no check parent inside it", { timeout: 120_000 }, async () => {
+	// A test file starting under a killed check's $TMPDIR would, judging the dead shell
+	// alone, make a check parent of its own inside the killed check's folder. The folder
+	// counts as live while any process of the killed check's group runs — here the hanging
+	// test the stand-in node stands for — so the test file uses that folder as its own.
+	const standIn = checkStandIn();
+	const first = spawnCheck(standIn, "hang");
+	const shellPid = first.child.pid;
+	assert.ok(shellPid, "the first check has a process id to kill");
+
+	try {
+		const killedParent = await waitForMarker(standIn.tmpdirRecord);
+		assert.ok(existsSync(join(killedParent, "factory-from-node")), "the first check is running under its parent");
+
+		const shellExit = waitForProcessExit(first.child);
+		process.kill(shellPid, "SIGKILL");
+		await shellExit;
+		assert.ok(existsSync(killedParent), "a check killed outright cannot remove its parent");
+
+		const marker = join(scratchDir("factory-scratch-test-"), "inside-killed-check.json");
+
+		const result = runTestFile(killedParent, [
+			`import { scratchDir } from ${JSON.stringify(join(root, "tests", "fixtures", "scratch.ts"))};`,
+			'import { readdirSync, writeFileSync } from "node:fs";',
+			'import { tmpdir } from "node:os";',
+			'import { dirname } from "node:path";',
+			"const dir = scratchDir(\"factory-scratch-child-\");",
+			String.raw`writeFileSync(process.env.SCRATCH_MARKER, JSON.stringify({ tmp: tmpdir(), parent: dirname(dir), checkFolders: readdirSync(tmpdir()).filter((name) => name.startsWith("factory-check-")) }) + "\n");`,
+			"",
+		].join("\n"), { SCRATCH_MARKER: marker });
+
+		assert.equal(result.status, 0, `the test file inside the killed check passes: ${result.stdout}${result.stderr}`);
+
+		const recorded: unknown = JSON.parse(readFileSync(marker, "utf8"));
+
+		if (!isInsideKilledCheck(recorded)) {assert.fail("the inside-killed-check marker holds its tmpdir, its parent and its check folders");}
+
+		assert.equal(recorded.tmp, killedParent, "the test file's tmpdir is the killed check's folder");
+		assert.equal(recorded.parent, killedParent, "the test file's scratch folders sit directly in the killed check's folder");
+		assert.deepEqual(recorded.checkFolders, [], "the test file made no factory-check- folder inside the killed check's folder");
+		assert.ok(existsSync(killedParent), "the killed check's folder still stands after the test file ends");
+	} finally {
+		signalGroup(first.child, "SIGKILL");
+	}
+});
+
+void test("a check parent with nothing else in it, as an older branch makes, is kept while its process runs and swept when it does not, by scripts/check", { timeout: 120_000 }, async () => {
+	const standIn = checkStandIn();
+	const { owner, parent } = seedOlderParent(standIn.outerTmp);
+
+	try {
+		const kept = spawnCheck(standIn, "pass");
+		const keptExit = await waitForExit(kept.child);
+		assert.equal(keptExit.code, 0, `the check passes: ${kept.output()}`);
+		assert.ok(existsSync(parent), "a parent whose process still runs is kept");
+
+		owner.kill("SIGKILL");
+		await waitForExit(owner);
+
+		const swept = spawnCheck(standIn, "pass");
+		const sweptExit = await waitForExit(swept.child);
+		assert.equal(sweptExit.code, 0, `the check passes: ${swept.output()}`);
+		assert.equal(existsSync(parent), false, "a parent whose process has gone is swept");
+	} finally {
+		owner.kill("SIGKILL");
 	}
 });
 
@@ -788,7 +1206,7 @@ void test("scripts/check started by hand with its one slot held says it is waiti
 	const log = join(holderDir, "holder.log");
 	const release = join(holderDir, "release-holder");
 
-	const holderChild = spawn(join(root, "bin", "full-check"), ["holder check", `printf '%s\\n' 'start holder' >> '${log}'; while [ ! -f '${release}' ]; do sleep 0.05; done`], {
+	const holderChild = spawn(join(checkedRepo, "bin", "full-check"), ["holder check", `printf '%s\\n' 'start holder' >> '${log}'; while [ ! -f '${release}' ]; do sleep 0.05; done`], {
 		cwd: standIn.outerTmp,
 		env: { ...process.env, HOME: home, ARTIFACTS_DIR: "", WORKFLOW_ID: "run-holder" },
 		stdio: ["ignore", "pipe", "pipe"],
@@ -841,8 +1259,8 @@ void test("scripts/check run through bin/full-check takes one slot only and fini
 
 	const env = standInEnv(standIn, "pass", { HOME: home, ARTIFACTS_DIR: "" });
 
-	const child = spawn(join(root, "bin", "full-check"), ["checks", "'" + join(root, "scripts", "check") + "'"], {
-		cwd: root,
+	const child = spawn(join(checkedRepo, "bin", "full-check"), ["checks", "'" + join(checkedRepo, "scripts", "check") + "'"], {
+		cwd: checkedRepo,
 		detached: true,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -968,7 +1386,7 @@ void test("scripts/check started by hand still runs where taskpolicy cannot be s
  * The stand-in prints far more than a pipe holds, so the check is still writing when
  * the reader goes and its writes meet the closed pipe (fac-as77.139.15). */
 const spawnHandClosingEarly = (standIn: CheckStandIn, extraEnv: NodeJS.ProcessEnv) => {
-	const child = spawn("sh", [join(root, "scripts", "check")], {
+	const child = spawn("sh", [join(checkedRepo, "scripts", "check")], {
 		detached: true,
 		env: standInEnv(standIn, "pass", extraEnv),
 		stdio: ["ignore", "pipe", "pipe"],
@@ -1017,7 +1435,7 @@ void test("a passing scripts/check started by hand whose reader closes early sho
  * so the check itself starts with no stream there at all, not one a reader closed
  * once output was already flowing (fac-as77.139.15). */
 const spawnHandWithClosedStream = (standIn: CheckStandIn, extraEnv: NodeJS.ProcessEnv, closedStream: "stdout" | "stderr") => {
-	const child = spawn("sh", ["-c", closedStream === "stdout" ? 'exec "$1" >&-' : 'exec "$1" 2>&-', "sh", join(root, "scripts", "check")], {
+	const child = spawn("sh", ["-c", closedStream === "stdout" ? 'exec "$1" >&-' : 'exec "$1" 2>&-', "sh", join(checkedRepo, "scripts", "check")], {
 		detached: true,
 		env: standInEnv(standIn, "pass", extraEnv),
 		stdio: ["ignore", closedStream === "stdout" ? "ignore" : "pipe", closedStream === "stderr" ? "ignore" : "pipe"],

@@ -8,6 +8,8 @@ Interview the Human until you share one understanding of the Idea; `to-spec` the
 
 Use `domain-modeling` throughout, as the Spec uses the project's words. Say at once when a word conflicts with `GLOSSARY.md`, propose a precise word for a vague one, and write each word there as soon as it is settled.
 
+Before the first round, read "What a Spec is checked for" in the `to-spec` skill, so your questions settle what that fresh reading will look for.
+
 ## Rounds
 
 Every decision branches into those hanging off it. Ask, in one round, every question whose prerequisites are settled; one depending on another still open belongs to a later round. Then wait: each round's answers settle some decisions and open others, so work out the next afresh.
@@ -57,7 +59,7 @@ Never ask what you could look up: read the code, the Beads or the docs, or run a
 
 ## Reaching the Human
 
-Put each round in as above and show it in full in this pane. His answers come back by number, his words as he typed them; record a sentence he gives in the pane with `factory answer <epic id> "<his words>"` before you settle the round, and `factory acted <epic id>` once you have. The next round is a new Ask. Name a landing's change with `--change "<address or branch>"` before its question; leave it out when the Bead's branch is the one to show.
+Put each round in as above and show it in full in this pane, once. His answers come back by number, his words as he typed them; record a sentence he gives in the pane with `factory answer <epic id> "<his words>"` before you settle the round, and `factory acted <epic id>` once you have. The next round is a new Ask. Name a landing's change with `--change "<address or branch>"` before its question; leave it out when the Bead's branch is the one to show.
 
 ## When it ends
 

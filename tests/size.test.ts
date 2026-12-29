@@ -105,6 +105,7 @@ void test("scripts/size counts what install copies or links into place, and only
 		"workflows/factory/README.md": "How to pick a Workflow.\n",
 		"workflows/factory/factory-build/factory-build.yaml": "name: factory-build\n",
 		"scripts/install.sh": "install the Factory\n",
+		"scripts/install-version": "put a version in place\n",
 		"scripts/install-workflows": "copy the core Workflows\n",
 		"bin/factory": "list the Asks\n",
 		"project-manager/instructions.md": "lead the project\n",
@@ -112,7 +113,6 @@ void test("scripts/size counts what install copies or links into place, and only
 		"prompts/work.md": "build the Bead\n",
 		"pi-agent/settings.json": "{}\n",
 		"config/profile": "LANDING=squash\n",
-		"demo/trim-idle": "trim the video\n",
 		// Left out by the older decisions too: copied evidence, the tests, the Beads
 		// database and the integration files bd init writes.
 		"reference/notes.md": "Copied evidence.\n",
@@ -127,6 +127,7 @@ void test("scripts/size counts what install copies or links into place, and only
 		"workflows/factory/README.md": 1,
 		"workflows/factory/factory-build/factory-build.yaml": 1,
 		"scripts/install.sh": 1,
+		"scripts/install-version": 1,
 		"scripts/install-workflows": 1,
 		"bin/factory": 1,
 		"project-manager/instructions.md": 1,
@@ -134,6 +135,5 @@ void test("scripts/size counts what install copies or links into place, and only
 		"prompts/work.md": 1,
 		"pi-agent/settings.json": 1,
 		"config/profile": 1,
-		"demo/trim-idle": 1,
 	});
 });

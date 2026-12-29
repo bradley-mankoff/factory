@@ -10,17 +10,32 @@ import { after } from "node:test";
 import { promised } from "./factory-home.ts";
 import type { Home, Json } from "./factory-home.ts";
 
-export type Run = { id: string; pane: string | null; waiting: boolean; bead: string | null; node: string | null; model: string | null; title: string; detail: string };
+export type Run = {
+	id: string;
+	waiting: boolean;
+	/** What it builds, by name, and the short name of the Epic that holds it where no heading above it says so. */
+	title: string;
+	epic: string;
+	detail: string;
+	/** Its Bead's id and its Workflow. */
+	note: string;
+};
 
 export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
 
 export type Ask = {
+	/** The question's own id, as `factory asks` gives it. An answer sent for it carries this as `ask`. */
+	id?: string;
 	bead: string;
 	run: string | null;
 	kind: string;
 	question: string;
 	video: string | null;
 	video_gone?: boolean;
+	slideshow?: string | null;
+	slideshow_gone?: boolean;
+	/** Which demo its Run left could not be read, so none is said to be gone. */
+	demo_unread?: boolean;
 	asking_pane: string | null;
 	/** A grilling round's parts and a landing's change, as `factory asks` gives them. */
 	round?: Round;
@@ -52,11 +67,89 @@ export type Project = {
 	epic_managers: Array<EpicManager>;
 };
 
+/** A mistyped setting the main page warns about at its top, linking to that setting on the Settings page. */
+export type SettingWarning = { name: string; key: string; href: string; warning: string };
+
+/** One setting as the Settings page's facts give it: the settings list's entry with the value in use and its warnings. */
+export type SettingFacts = {
+	key: string;
+	name: string;
+	description: string;
+	kind: string;
+	value: string;
+	warning: string | null;
+	allowed: string;
+	choices: Array<string> | null;
+	options?: Array<[string, string]> | null;
+	minimum: number | null;
+	maximum: number | null;
+	allows_none: boolean;
+	none_means: string | null;
+	default: string;
+	group: string;
+	effect: string;
+	confirmation: string | null;
+	project_key: string | null;
+	/** Whether this setting counts only after Apply and its value differs from what the last successful install ran with. */
+	not_applied?: boolean;
+	projects: Array<{ project: string; value: string }>;
+	project_warnings: Array<{ project: string; warning: string }>;
+	addons?: Array<{ name: string; source: string; shipped: boolean; managers: boolean; runs: boolean; person: boolean }>;
+	differences?: Array<{ kind: string; name: string; source: string }>;
+	person_settings_unreadable?: boolean;
+};
+
+/** The Apply turn on the Settings page, as the upkeep module states it. `runs` is how many builds a waiting Apply waits for, null while that is not known. */
+export type ApplyFacts = {
+	state: "none" | "waiting" | "running" | "ended";
+	runs: number | null;
+	why: string;
+	ended: { at: string; worked: boolean; last_lines: Array<string> } | null;
+};
+
+/** The Settings page's facts. */
+export type SettingsData = {
+	pages: Array<{ title: string; href: string; current: boolean }>;
+	settings: Array<SettingFacts>;
+	apply?: ApplyFacts;
+};
+
 export type PageData = {
 	counts: { projects: number; ems: number; runs: number };
 	pages?: Array<{ title: string; href: string; current: boolean }>;
 	priority_floor?: number | null;
+	/** Mistyped settings, this Mac's and each project's, to warn about at the top of the main page. */
+	setting_warnings?: Array<SettingWarning>;
+	/** The Run limit and the project limit (null for none), each with how many go now, null while Archon cannot be read. */
+	run_limit?: number;
+	runs_building?: number | null;
+	project_limit?: number | null;
+	projects_going?: number | null;
 	projects: Array<Project>;
+};
+
+/** A Run as the Runs page's facts give it. `asks` waits for the person's answer. */
+export type RunFacts = {
+	id: string;
+	title: string;
+	/** Its Bead's id and its Workflow. */
+	note: string;
+	state: "asks" | "building" | "paused";
+	since: string;
+	step: string;
+	/** The login, model and thinking level its step runs on. */
+	on: string;
+	steps: Array<{ name: string; on: string; state: "done" | "now" | "next"; since?: string }>;
+};
+
+export type RunsData = {
+	pages: Array<{ title: string; href: string; current: boolean }>;
+	/** null while Archon cannot say what is going, with the reason as `message`. */
+	projects: Array<{ name: string; runs: Array<RunFacts>; epics: Array<{ id: string; name: string; runs: Array<RunFacts> }> }> | null;
+	starts?: Array<{ place: number; project: string; epic: string; title: string; note: string }>;
+	held_back?: string;
+	message: string | null;
+	filter: { project?: string; epic?: string } | null;
 };
 
 export type Reply = { status: number; headers: IncomingHttpHeaders; body: string };
@@ -70,6 +163,10 @@ export type PageServer = {
 	until: <Found>(what: string, find: (data: PageData) => Found | false | null | undefined, seconds?: number) => Promise<Found>;
 	/** An act of the person's own from this Mac's browser: the key the page carries, at the loopback address. */
 	act: (path: string, payload: Json, headers?: Record<string, string>) => Promise<{ status: number; message: string }>;
+	/** The key a page opened now carries. */
+	key: () => Promise<string>;
+	/** Ends this server, as an update does before the next one starts. */
+	stop: () => Promise<void>;
 };
 
 /** Every Ask a project's section shows, at its own level and under its Epic Managers. */
@@ -101,9 +198,9 @@ const answers = (port: number): Promise<boolean> =>
 
 export const pause = (seconds: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, seconds * 1000); });
 
-export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}): Promise<PageServer> => {
+export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}, binFolder = join(import.meta.dirname, "..", "..", "bin")): Promise<PageServer> => {
 	const port = await freePort();
-	const server = spawn("python3", [join(import.meta.dirname, "page-server.py"), String(port)], { env: { ...mac.env, HUB_CACHE_SECONDS: "0.5", ...env }, stdio: ["pipe", "ignore", "pipe"] });
+	const server = spawn("python3", [join(import.meta.dirname, "page-server.py"), String(port), binFolder], { env: { ...mac.env, HUB_CACHE_SECONDS: "0.5", ...env }, stdio: ["pipe", "ignore", "pipe"] });
 	let said = "";
 	server.stderr.on("data", (chunk: Buffer) => { said = `${said}${chunk.toString()}`.slice(-4000); });
 	after(() => { server.kill("SIGKILL"); });
@@ -130,7 +227,8 @@ export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}): Promise
 		});
 
 	const data: PageServer["data"] = async () => promised<PageData>((await ask("/data.json")).body);
-	let key: string | undefined;
+	const key: PageServer["key"] = async () => /const ACTION_KEY = "([^"]+)"/.exec((await ask("/")).body)?.[1] ?? "";
+	let opened: string | undefined;
 
 	return {
 		port,
@@ -146,10 +244,16 @@ export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}): Promise
 			}
 		},
 		act: async (path, payload, headers = {}) => {
-			key ??= /const ACTION_KEY = "([^"]+)"/.exec((await ask("/")).body)?.[1] ?? "";
-			const reply = await ask(path, { method: "POST", body: JSON.stringify(payload), headers: { "Content-Type": "application/json", "X-Hub-Key": key, ...headers } });
+			opened ??= await key();
+			const reply = await ask(path, { method: "POST", body: JSON.stringify(payload), headers: { "Content-Type": "application/json", "X-Hub-Key": opened, ...headers } });
 
 			return { status: reply.status, message: promised<{ message: string }>(reply.body).message };
+		},
+		key,
+		stop: async () => {
+			const ended = new Promise((resolve) => { server.once("exit", resolve); });
+			server.kill("SIGKILL");
+			await ended;
 		},
 	};
 };

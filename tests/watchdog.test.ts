@@ -3,11 +3,13 @@
  * brought back in its pane, a Run nobody heard end is told of, and everything else is left alone.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { factoryHome } from './fixtures/factory-home.ts';
+import { factoryHome, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
 
 const atAShellPrompt = JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "-zsh" }] } } });
@@ -23,6 +25,13 @@ const watchdogLog = (mac: Home): string => {
 	const file = join(mac.home, "Library", "Logs", "factory", "watchdog.log");
 
 	return existsSync(file) ? readFileSync(file, "utf8") : "";
+};
+
+/** The watchdog's fault notes, one per repair it recorded. */
+const faultsOf = (mac: Home): Array<{ kind?: string; trouble?: string; left?: boolean }> => {
+	const file = join(mac.factory, "watchdog", "faults.jsonl");
+
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised<{ kind?: string; trouble?: string }>(line)) : [];
 };
 
 const noticesOf = (mac: Home, label: string): string => {
@@ -43,8 +52,15 @@ const epicManager = (mac: Home, state: string, options: Parameters<Home["project
 	return { folder, session, stands };
 };
 
+/** One look that leaves this test free to run meanwhile, for a look that may end a Manager. The process
+ * standing for that Manager is this test's own child, and `mac.run` would keep the test from noticing
+ * its end: the watchdog then finds it still listed and waits its full twenty seconds for it. */
+const lookWithoutBlocking = async (mac: Home): Promise<void> => {
+	await once(spawn(join(import.meta.dirname, "..", "bin", "watchdog"), [], { cwd: mac.home, env: mac.env, stdio: "ignore" }), "exit");
+};
+
 const died = async (stands: ReturnType<Home["manager"]>): Promise<void> => {
-	const gone = new Promise((resolve) => {stands.once("exit", resolve);});
+	const gone = once(stands, "exit");
 	stands.kill("SIGKILL");
 	await gone;
 };
@@ -65,6 +81,33 @@ void test("a Manager that died with work left is brought back in its own pane, o
 	assert.equal(typed(mac).length, 1, "not again within ten minutes");
 });
 
+void test("a stopped Epic Owner whose newest dead record names no conversation is brought back in its pane on its older conversation, and a line after that start names the same file", async () => {
+	// pi ended in its first seconds after a restart in the pane, so the newest record names no
+	// conversation while the older record's file still stands. The watchdog must start it on
+	// that file, not on an empty conversation that would become the newest from then on.
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
+	const session = join(mac.home, "the-owners.jsonl");
+	writeFileSync(session, "{}\n");
+	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session }));
+	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle" }));
+	mac.stand("process-info.json", atAShellPrompt);
+
+	mac.run("watchdog");
+
+	assert.equal(typed(mac).length, 1);
+	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run p7 cd ${folder} && FACTORY_EO_EPIC=app-1 FACTORY_PM_BRANCH=work \\S+/project-manager/start --session ${session}$`), "the watchdog started it in its own pane on the older conversation");
+
+	// The start the watchdog typed records itself with no conversation and ends at once, in
+	// the same pane: a line for the stopped Owner afterwards still names the same file.
+	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle" }));
+	const told = mac.run("tell-pm", ["app-1", "after the watchdog start"], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.equal(typed(mac).length, 2, "tell-pm opened the stopped Owner again");
+	assert.match(typed(mac)[1] ?? "", new RegExp(`--session ${session}$`), "tell-pm names the same conversation file");
+});
+
 void test("a Manager that died is left alone when nothing is left to do, its pane is used, or its project is paused", async () => {
 	for (const [why, options, pane] of [
 		["its Epic is closed", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] }, atAShellPrompt],
@@ -79,6 +122,16 @@ void test("a Manager that died is left alone when nothing is left to do, its pan
 		mac.run("watchdog");
 		assert.deepEqual(typed(mac), [], why);
 	}
+});
+
+void test("a Manager that died in a project below the floor is brought back while its P0 Epic is open", async () => {
+	const mac = factoryHome();
+	mac.profile("PRIORITY_FLOOR=P1\n");
+	const { stands } = epicManager(mac, "idle", { priority: 4, beads: [{ id: "app-1", issue_type: "epic", priority: 0 }, { id: "app-1.1", parent: "app-1" }] });
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1);
 });
 
 void test("a Manager that was quit is not brought back", async () => {
@@ -104,13 +157,14 @@ void test("a Manager that says it works while its conversation stands still for 
 	assert.deepEqual(typed(mac), []);
 
 	minutes(36);
-	const gone = new Promise((resolve) => {stands.once("exit", resolve);});
-	mac.run("watchdog");
-	await gone;
+	const gone = once(stands, "exit");
+	await lookWithoutBlocking(mac);
+	assert.deepEqual(await gone, [null, "SIGTERM"], "it is asked to end, and not killed");
+	assert.equal(typed(mac).length, 1, "and once only, though the ended one reads as died until the new one is recorded");
 	assert.match(typed(mac)[0] ?? "", /project-manager\/start --session/);
 });
 
-void test("a Manager stuck on a prompt nobody was shown is started again and told so, and one the person may know of is left", () => {
+void test("a Manager stuck on a prompt nobody was shown is started again and told so, and one the person may know of is left", async () => {
 	for (const [why, minutes, focused, asks, again] of [
 		["nobody was shown it", 11, false, false, true],
 		["it has only just opened", 5, false, false, false],
@@ -127,9 +181,100 @@ void test("a Manager stuck on a prompt nobody was shown is started again and tol
 		const store = new DatabaseSync(join(mac.factory, "record.db"));
 		store.prepare("UPDATE managers SET state_at = ?").run(hoursAgo(minutes / 60));
 		store.close();
-		mac.run("watchdog");
+		await lookWithoutBlocking(mac);
 		assert.deepEqual([typed(mac).length, /nobody was shown/.test(noticesOf(mac, "em-app-app-1"))], again ? [1, true] : [0, false], why);
 	}
+});
+
+void test("a closed starter is opened for a Run that ended unheard and for one that stands still", async () => {
+	// The Epic is closed, so the watchdog has no dead-Manager repair to make in the pane
+	// itself; its two Run lines go through tell-pm, which opens the stopped Epic Manager
+	// once for both (fac-as77.179.5 review).
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] });
+	const session = join(mac.home, "conversation.jsonl");
+	writeFileSync(session, "{}\n");
+	const stands = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session });
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.2", codebase_name: "p/app", completed_at: hoursAgo(1) },
+		{ id: "55555555-eeee", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.5", codebase_name: "p/app", last_activity_at: hoursAgo(1.5), active_nodes: ["rounds", "rounds.work"] },
+	]);
+	await died(stands);
+
+	mac.run("watchdog");
+
+	const told = noticesOf(mac, "em-app-app-1");
+	assert.match(told, /Run 22222222-bbbb \(factory-build\).*ended failed and its own Notice never came/);
+	assert.match(told, /Run 55555555-eeee .* has not moved for 90 minutes/);
+	assert.equal(typed(mac).length, 1, "the closed starter was opened once for both lines");
+});
+
+void test("when herdr refuses to open a closed Manager for a Run line, the watchdog's log and fault note hold tell-pm's sentence that nobody reads it yet", async () => {
+	// tell-pm ends well with the line safe in its Notice file and a sentence saying nobody reads it
+	// yet; the watchdog must record that sentence as the trouble, not only that the pane was told.
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] });
+	const session = join(mac.home, "conversation.jsonl");
+	writeFileSync(session, "{}\n");
+	const stands = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session });
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.2", codebase_name: "p/app", completed_at: hoursAgo(1) },
+	]);
+	mac.stand("herdr-broken", "");
+	await died(stands);
+
+	mac.run("watchdog");
+
+	const sentence = "tell-pm: the line is in em-app-app-1's Notice file, but nobody reads it yet: no server is running.";
+	assert.match(noticesOf(mac, "em-app-app-1"), /Run 22222222-bbbb \(factory-build\).*ended failed and its own Notice never came/, "the line was kept where the Manager will read it");
+	assert.ok(watchdogLog(mac).includes(`but it failed: ${sentence}`), "the log holds tell-pm's sentence as what went wrong, not only that the pane was told");
+	const fault = faultsOf(mac).find((each) => each.kind === "run-unheard");
+	assert.equal(fault?.trouble, sentence, "the fault note holds tell-pm's sentence as what went wrong");
+});
+
+void test("a tell-pm that never answers does not hold up the look, and the log and fault note say no answer came within the limit", async () => {
+	// herdr behind tell-pm sleeps half a minute on every call, so tell-pm never ends in
+	// the look's own time. The shortened limit ends the tell within it, the trouble says
+	// so with the limit named, and the line tell-pm wrote first still stands in the file.
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] });
+	const session = join(mac.home, "conversation.jsonl");
+	writeFileSync(session, "{}\n");
+	const stands = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session });
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.2", codebase_name: "p/app", completed_at: hoursAgo(1) },
+	]);
+	mac.stand("herdr-slow", "30");
+	await died(stands);
+
+	const at = Date.now();
+	mac.run("watchdog", [], { env: { FACTORY_TELL_TIMEOUT_SECONDS: "2" } });
+
+	assert.ok(Date.now() - at < 15_000, "the look went on within the limit, not for tell-pm's half minute");
+	assert.match(noticesOf(mac, "em-app-app-1"), /Run 22222222-bbbb \(factory-build\).*ended failed and its own Notice never came/, "tell-pm wrote the line before herdr was asked");
+	assert.ok(watchdogLog(mac).includes("but it failed: bin/tell-pm did not answer within 2 seconds"), "the log says no answer came within the limit");
+	const fault = faultsOf(mac).find((each) => each.kind === "run-unheard");
+	assert.equal(fault?.trouble, "bin/tell-pm did not answer within 2 seconds", "the fault note holds the same trouble");
+});
+
+void test("a dead Manager brought back in its own pane is not opened again for a Run line in the same look", async () => {
+	// The Epic is open and has an open piece, so the watchdog brings its dead Epic Manager back
+	// in p7 itself; the Run line that follows in the same look must find that start noted and
+	// open nobody: one start typed, and herdr is never asked to focus anything (fac-as77.179.5).
+	const mac = factoryHome();
+	const { folder, stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.1", codebase_name: "p/app", completed_at: hoursAgo(1) },
+	]);
+	await died(stands);
+
+	mac.run("watchdog");
+
+	assert.equal(typed(mac).length, 1, "one start was typed");
+	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run p7 cd ${folder} && FACTORY_EM_EPIC=app-1`));
+	assert.match(noticesOf(mac, "em-app-app-1"), /Run 22222222-bbbb \(factory-build\).*ended failed and its own Notice never came/);
+	assert.doesNotMatch(mac.log("herdr"), /workspace create|pane split|tab create|focus/, "no second pane was made and no focus was taken");
 });
 
 void test("a Run that ended with no Notice is told of once, and one its Manager heard of is not", () => {
@@ -156,7 +301,7 @@ void test("a Run in which nothing moved for an hour is named to the Manager that
 	const mac = factoryHome();
 	mac.project("app");
 	mac.runs([
-		{ id: "55555555-eeee", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.5", codebase_name: "p/app", last_activity_at: hoursAgo(1.5), active_nodes: ["work"] },
+		{ id: "55555555-eeee", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.5", codebase_name: "p/app", last_activity_at: hoursAgo(1.5), active_nodes: ["rounds", "rounds.work"] },
 		{ id: "66666666-ffff", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.6", codebase_name: "p/app", last_activity_at: hoursAgo(0.5) },
 	]);
 	mac.run("watchdog");
@@ -164,6 +309,7 @@ void test("a Run in which nothing moved for an hour is named to the Manager that
 	assert.match(noticesOf(mac, "em-app-app-1"), /Run 55555555-eeee .* has not moved for 90 minutes at step work/);
 	assert.doesNotMatch(noticesOf(mac, "em-app-app-1"), /66666666/);
 	assert.doesNotMatch(mac.log("archon"), /cancel|resume/);
+	assert.doesNotMatch(mac.log("archon"), /--verbose/, "the watchdog asks without --verbose, as it does every two minutes");
 });
 
 void test("in record mode it writes down what it would do and does nothing, and off looks at nothing", async () => {
@@ -204,4 +350,120 @@ void test("a kind of fault met three times in a day is reported to the Factory's
 	const told = noticesOf(mac, "pm-factory").trim().split("\n");
 	assert.equal(told.length, 1);
 	assert.match(told[0] ?? "", /The watchdog met the same fault 3 times in a day: run-unheard/);
+});
+
+void test("with the factory project paused and its Project Manager closed, a repeated-fault report nobody reads yet is left once, and the log and fault note hold tell-pm's sentence", async () => {
+	// The report lies in pm-factory's Notice file, so it is safe and counts as made for the week
+	// even though why_it_waits keeps the paused project's Manager closed and nobody reads it yet:
+	// later looks meeting the same fault leave no second report, but the sentence is kept.
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory", { state: "paused" });
+	const stands = mac.manager("pm-factory", { role: "pm", folder: factory, pane: "p9", state: "idle" });
+	await died(stands);
+
+	mac.runs(unheard(1, 3));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory"), "");
+
+	mac.runs(unheard(1, 6));
+	mac.run("watchdog");
+	const sentence = "tell-pm: the line is in pm-factory's Notice file, but nobody reads it yet: pm-factory is in a project that is paused.";
+	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "one report was left");
+	assert.ok(watchdogLog(mac).includes(sentence), "the log holds tell-pm's sentence for the report");
+	const reported = faultsOf(mac).filter((each) => each.kind === "reported");
+	assert.deepEqual(reported.map((each) => each.trouble), [sentence], "the fault note holds tell-pm's sentence");
+
+	mac.runs(unheard(1, 9));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "the report left unread counts as made, so later looks leave no second one");
+});
+
+void test("when herdr refuses to open the factory Project Manager for a repeated-fault report, the log and fault note hold tell-pm's sentence and the report counts as made", async () => {
+	// The report leaves through report-pm, which goes through tell-pm: when herdr refuses there,
+	// tell-pm ends well with the line safe and a sentence saying nobody reads it yet. That sentence
+	// is the trouble in the log and the fault note, but the line was left, so the report counts as
+	// made for the week and the next look with a fault of this kind leaves no second one.
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory");
+	const stands = mac.manager("pm-factory", { role: "pm", folder: factory, pane: "p9", state: "idle" });
+	mac.stand("herdr-broken", "");
+	await died(stands);
+
+	mac.runs(unheard(1, 3));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory"), "");
+
+	mac.runs(unheard(1, 6));
+	mac.run("watchdog");
+	const sentence = "tell-pm: the line is in pm-factory's Notice file, but nobody reads it yet: no server is running.";
+	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "one report was left, once in this look");
+	assert.ok(watchdogLog(mac).includes(sentence), "the log holds tell-pm's sentence for the report");
+	const reported = faultsOf(mac).filter((each) => each.kind === "reported");
+	assert.deepEqual(reported.map((each) => each.trouble), [sentence], "the fault note holds tell-pm's sentence");
+
+	mac.runs(unheard(1, 9));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "the report left unread counts as made, so the next look leaves no second one");
+});
+
+void test("a repeated-fault report that report-pm never answers does not hold up the look, and no report counts as made", async () => {
+	// The report leaves through report-pm, as the Run lines leave through tell-pm: with
+	// herdr behind it sleeping half a minute on every call, the shortened shared limit
+	// ends the look's report within it, the log and the fault note say no answer came
+	// within the limit, and the report is not left.
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory");
+	const stands = mac.manager("pm-factory", { role: "pm", folder: factory, pane: "p9", state: "idle" });
+
+	mac.runs(unheard(1, 3));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory"), "");
+
+	mac.stand("herdr-slow", "30");
+	await died(stands);
+	mac.runs(unheard(1, 6));
+
+	const at = Date.now();
+	mac.run("watchdog", [], { env: { FACTORY_TELL_TIMEOUT_SECONDS: "2" } });
+
+	assert.ok(Date.now() - at < 15_000, "the look went on within the limit, not for herdr's half minute");
+	assert.match(watchdogLog(mac), /could not report run-unheard to the factory Project Manager: .*did not answer within 2 seconds/, "the log says the report could not be made because no answer came within the limit");
+	const reported = faultsOf(mac).filter((each) => each.kind === "reported");
+	assert.equal(reported.length, 1, "one report was tried in the look");
+	assert.match(reported[0]?.trouble ?? "", /did not answer within 2 seconds/, "the fault note holds the same trouble");
+	assert.equal(reported[0]?.left, false, "no answer in time was not left");
+});
+
+void test("a repeated-fault report that report-pm could not leave at all is tried again at the next look that meets the fault, and once in a look", async () => {
+	// While the notices folder is a file, tell-pm cannot write the line and report-pm ends
+	// nonzero, so no report was left: later faults in the same look do not try it again, and
+	// the next look that meets the fault does. Its Manager runs, so the retried report is
+	// told at once when the folder is a folder again.
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory");
+	mac.manager("pm-factory", { role: "pm", folder: factory, pane: "p9", state: "idle" });
+	const noticesPath = join(mac.factory, "notices");
+	writeFileSync(noticesPath, "not a folder\n");
+
+	mac.runs(unheard(1, 3));
+	mac.run("watchdog");
+	mac.runs(unheard(1, 6));
+	mac.run("watchdog");
+	const failed = faultsOf(mac).filter((each) => each.kind === "reported");
+	assert.equal(failed.length, 1, "one report was tried in the look, though the fault was met again in it");
+	assert.match(failed[0]?.trouble ?? "", /was not left for pm-factory/, "the fault note holds why report-pm could not leave it");
+	assert.equal(noticesOf(mac, "pm-factory"), "");
+
+	rmSync(noticesPath);
+	mkdirSync(noticesPath, { recursive: true });
+	mac.runs(unheard(1, 9));
+	mac.run("watchdog");
+	const told = noticesOf(mac, "pm-factory").trim().split("\n");
+	assert.equal(told.length, 1, "the next look that meets the fault tried the report again, and it was left");
+	assert.match(told[0] ?? "", /The watchdog met the same fault 6 times in a day: run-unheard/, "the retried report names the fault and every time it was met");
+	assert.deepEqual(faultsOf(mac).filter((each) => each.kind === "reported").map((each) => each.trouble === ""), [false, true], "the first report could not be left and the retried one was told");
 });

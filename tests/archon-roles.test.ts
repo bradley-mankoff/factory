@@ -8,10 +8,11 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { once } from "./fixtures/once.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -87,55 +88,60 @@ const listAliases = (home: string): Array<Alias> => {
 	return aliases;
 };
 
-void test("every role Archon names runs on a Chain, and a second run changes nothing", () => {
+/** A Mac's Archon after the roles were set over what that Mac had: aliases naming a model directly, at
+ * install scope, from before Chains, and one of the person's own at user scope (fac-qpv.1.7). */
+const roledHome = once(() => {
 	const home = makeArchonHome();
+	runArchon(home, ["ai", "alias", "set", "@worker", "pi", "chain/old", "--scope", "install"]);
+	runArchon(home, ["ai", "alias", "set", "@general", "pi", "chain/old", "--scope", "install"]);
+	runArchon(home, ["ai", "alias", "set", "@worker", "pi", "chain/mine", "--scope", "user"]);
+	const run = runRoles(home);
+	assert.equal(run.status, 0, run.stderr || run.stdout);
 
-	try {
-		const first = runRoles(home);
-		assert.equal(first.status, 0, first.stderr || first.stdout);
-
-		const aliases = listAliases(home).map((alias): [string, Role] => [alias.name, alias.effective]);
-		aliases.sort((a, b) => a[0].localeCompare(b[0]));
-		assert.deepEqual(aliases, [
-			["@demo", { provider: "pi", model: "chain/demo" }],
-			["@reviewer", { provider: "pi", model: "chain/work" }],
-			["@scout", { provider: "pi", model: "chain/scout" }],
-			["@spec-review", { provider: "pi", model: "chain/spec-review" }],
-			["@standards-review", { provider: "pi", model: "chain/standards-review" }],
-			["@work", { provider: "pi", model: "chain/work" }],
-		]);
-
-		const tierParsed: unknown = JSON.parse(runArchon(home, ["ai", "tier", "list", "--json"]));
-
-		if (!isRecord(tierParsed)) {
-			throw new Error("archon did not print a tier map");
-		}
-
-		const tierValue: unknown = tierParsed.tiers;
-
-		if (!isTierList(tierValue)) {
-			throw new Error("archon did not print a tier list");
-		}
-
-		const tiers = tierValue.map((tier): [string, Role] => [tier.tier, tier.effective]);
-
-		tiers.sort((a, b) => a[0].localeCompare(b[0]));
-		assert.deepEqual(tiers, [
-			["large", { provider: "pi", model: "chain/work" }],
-			["medium", { provider: "pi", model: "chain/work" }],
-			["small", { provider: "pi", model: "chain/work" }],
-		]);
-
-		const config = readFileSync(join(home, "config.yaml"), "utf8");
-		const second = runRoles(home);
-		assert.equal(second.status, 0, second.stderr || second.stdout);
-		assert.equal(readFileSync(join(home, "config.yaml"), "utf8"), config);
-	} finally {
-		rmSync(home, { recursive: true, force: true });
-	}
+	return home;
 });
 
-const factoryRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+void test("every role Archon names runs on a Chain, and a second run changes nothing", () => {
+	const home = roledHome();
+	const aliases = listAliases(home).filter((alias) => alias.user === null).map((alias): [string, Role] => [alias.name, alias.effective]);
+	aliases.sort((a, b) => a[0].localeCompare(b[0]));
+	assert.deepEqual(aliases, [
+		["@demo", { provider: "pi", model: "chain/demo" }],
+		["@landing", { provider: "pi", model: "chain/landing" }],
+		["@review", { provider: "pi", model: "chain/review" }],
+		["@reviewer", { provider: "pi", model: "chain/work" }],
+		["@scout", { provider: "pi", model: "chain/scout" }],
+		["@work", { provider: "pi", model: "chain/work" }],
+	]);
+
+	const tierParsed: unknown = JSON.parse(runArchon(home, ["ai", "tier", "list", "--json"]));
+
+	if (!isRecord(tierParsed)) {
+		throw new Error("archon did not print a tier map");
+	}
+
+	const tierValue: unknown = tierParsed.tiers;
+
+	if (!isTierList(tierValue)) {
+		throw new Error("archon did not print a tier list");
+	}
+
+	const tiers = tierValue.map((tier): [string, Role] => [tier.tier, tier.effective]);
+
+	tiers.sort((a, b) => a[0].localeCompare(b[0]));
+	assert.deepEqual(tiers, [
+		["large", { provider: "pi", model: "chain/work" }],
+		["medium", { provider: "pi", model: "chain/work" }],
+		["small", { provider: "pi", model: "chain/work" }],
+	]);
+
+	const config = readFileSync(join(home, "config.yaml"), "utf8");
+	const second = runRoles(home);
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	assert.equal(readFileSync(join(home, "config.yaml"), "utf8"), config);
+});
+
+const factoryRoles = ["pm", "em", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 void test("--list prints the Factory's roles, one per line", () => {
 	const env = { ...process.env };
@@ -158,41 +164,135 @@ void test("--chain names each Factory role's own Chain", () => {
 });
 
 void test("an install-scope alias the roles do not set is unset", () => {
-	const home = makeArchonHome();
+	const install = listAliases(roledHome())
+		.filter((alias) => alias.install !== null)
+		.map((alias) => alias.name)
+		.sort((a, b) => a.localeCompare(b));
+
+	assert.deepEqual(install, ["@demo", "@landing", "@review", "@reviewer", "@scout", "@work"]);
+});
+
+/** A Chains file holding the text, and --seed-chains run on it. What a whole install seeds, and a second one leaves, is in tests/install-chains-seed.test.ts. */
+const seedableChains = (text: string) => {
+	const dir = scratchDir("factory-seed-chains-");
+	const file = join(dir, "chains.json");
+	writeFileSync(file, text);
+
+	return {
+		file,
+		run: () => spawnSync(helper, ["--seed-chains", file], { encoding: "utf8" }),
+		text: () => readFileSync(file, "utf8"),
+		remove: () => rmSync(dir, { recursive: true, force: true }),
+	};
+};
+
+void test("seeding never touches a landing line already in the Chains file", () => {
+	const chains = seedableChains(
+		`${JSON.stringify(
+			{
+				work: [{ model: "test/work", thinking: "medium" }],
+				landing: [{ model: "test/my-landing", thinking: "high" }],
+				"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			},
+			null,
+			2,
+		)}\n`,
+	);
 
 	try {
-		// What one Mac's config.yaml still had from before Chains: aliases naming a
-		// model directly, at install scope (fac-qpv.1.7).
-		runArchon(home, ["ai", "alias", "set", "@worker", "pi", "chain/old", "--scope", "install"]);
-		runArchon(home, ["ai", "alias", "set", "@general", "pi", "chain/old", "--scope", "install"]);
-
-		const run = runRoles(home);
+		const run = chains.run();
 		assert.equal(run.status, 0, run.stderr || run.stdout);
-
-		const install = listAliases(home)
-			.filter((alias) => alias.install !== null)
-			.map((alias) => alias.name)
-			.sort((a, b) => a.localeCompare(b));
-
-		assert.deepEqual(install, ["@demo", "@reviewer", "@scout", "@spec-review", "@standards-review", "@work"]);
+		assert.deepEqual(JSON.parse(chains.text()), {
+			work: [{ model: "test/work", thinking: "medium" }],
+			landing: [{ model: "test/my-landing", thinking: "high" }],
+			"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			review: [{ model: "test/spec-review", thinking: "high" }],
+			"work-advisor": [{ model: "test/spec-review", thinking: "high" }],
+			"spec-check": [{ model: "test/spec-review", thinking: "high" }],
+		}, "the landing line the person set stands as it was, and only the absent roles are seeded: review from the old spec-review line, work-advisor and spec-check from review");
 	} finally {
-		rmSync(home, { recursive: true, force: true });
+		chains.remove();
+	}
+});
+
+void test("seeding never touches a review line already in the Chains file, and seeds work-advisor and spec-check from it", () => {
+	const chains = seedableChains(
+		`${JSON.stringify(
+			{
+				review: [{ model: "test/my-review", thinking: "low" }],
+				"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			},
+			null,
+			2,
+		)}\n`,
+	);
+
+	try {
+		const run = chains.run();
+		assert.equal(run.status, 0, run.stderr || run.stdout);
+		assert.deepEqual(JSON.parse(chains.text()), {
+			review: [{ model: "test/my-review", thinking: "low" }],
+			"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			"work-advisor": [{ model: "test/my-review", thinking: "low" }],
+			"spec-check": [{ model: "test/my-review", thinking: "low" }],
+		}, "the review line the person set stands as it was, the old spec-review line still stands, and work-advisor and spec-check start from review");
+	} finally {
+		chains.remove();
+	}
+});
+
+void test("seeding a blank Chains file leaves it blank", () => {
+	const chains = seedableChains("{}\n");
+
+	try {
+		const run = chains.run();
+		assert.equal(run.status, 0, run.stderr || run.stdout);
+		assert.equal(chains.text(), "{}\n", "a new Mac still asks its person for every role");
+	} finally {
+		chains.remove();
+	}
+});
+
+void test("seeding a Chains file that is not JSON leaves it as it was", () => {
+	const chains = seedableChains("{ not json\n");
+
+	try {
+		const run = chains.run();
+		assert.equal(run.status, 0, run.stderr || run.stdout);
+		assert.equal(chains.text(), "{ not json\n", "an unreadable file is left exactly as it was");
+	} finally {
+		chains.remove();
+	}
+});
+
+void test("seeding gives nothing to a new role whose starting role has no models", () => {
+	const chains = seedableChains(
+		`${JSON.stringify(
+			{
+				work: [],
+				"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			},
+			null,
+			2,
+		)}\n`,
+	);
+
+	try {
+		const run = chains.run();
+		assert.equal(run.status, 0, run.stderr || run.stdout);
+		assert.deepEqual(JSON.parse(chains.text()), {
+			work: [],
+			"spec-review": [{ model: "test/spec-review", thinking: "high" }],
+			review: [{ model: "test/spec-review", thinking: "high" }],
+			"work-advisor": [{ model: "test/spec-review", thinking: "high" }],
+			"spec-check": [{ model: "test/spec-review", thinking: "high" }],
+		}, "landing gets no copy from a work with no models, and review, work-advisor and spec-check still get theirs, the last two through the review just seeded");
+	} finally {
+		chains.remove();
 	}
 });
 
 void test("a user-scope alias the roles do not set is kept", () => {
-	const home = makeArchonHome();
-
-	try {
-		// @worker at user scope is the person's own alias, so the roles leave it alone (fac-qpv.1.7).
-		runArchon(home, ["ai", "alias", "set", "@worker", "pi", "chain/mine", "--scope", "user"]);
-
-		const run = runRoles(home);
-		assert.equal(run.status, 0, run.stderr || run.stdout);
-
-		const worker = listAliases(home).find((alias) => alias.name === "@worker");
-		assert.deepEqual(worker?.user, { provider: "pi", model: "chain/mine" });
-	} finally {
-		rmSync(home, { recursive: true, force: true });
-	}
+	const worker = listAliases(roledHome()).find((alias) => alias.name === "@worker");
+	assert.deepEqual(worker?.user, { provider: "pi", model: "chain/mine" });
 });

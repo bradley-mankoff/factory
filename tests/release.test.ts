@@ -199,6 +199,35 @@ void test("a clean tree with a passing check tags, pushes the tag and publishes 
 	}
 });
 
+void test("the release script publishes the notes file it is given as the release text", () => {
+	const scratch = makeScratch();
+
+	try {
+		const notes = join(scratch.dir, "notes.txt");
+		writeFileSync(notes, "Factory 1.0\n\nThis release carries:\n- Build the Epic work\n");
+		const result = scratch.release(["1.0", notes]);
+		assert.equal(result.status, 0, `a clean tree releases with notes, got: ${result.stdout}${result.stderr}`);
+		assert.match(scratch.ghCalls(), new RegExp(`release create 1\\.0 --notes-file ${notes}`), "the GitHub release is published with the notes file, not generated notes");
+		assert.equal(readFileSync(notes, "utf8"), "Factory 1.0\n\nThis release carries:\n- Build the Epic work\n", "the notes file stands as it was given");
+	} finally {
+		scratch.remove();
+	}
+});
+
+void test("the release script refuses a notes file that does not exist, changing nothing", () => {
+	const scratch = makeScratch();
+
+	try {
+		const result = scratch.release(["1.0", join(scratch.dir, "no-notes.txt")]);
+		assert.notEqual(result.status, 0, "a missing notes file refuses");
+		assert.match(`${result.stdout}${result.stderr}`, /notes file .* does not exist/, "the refusal names the notes file");
+		assert.equal(scratch.tags().local, "", "no tag is cut when the notes file is missing");
+		assert.equal(scratch.ghCalls(), "", "no GitHub release is published when the notes file is missing");
+	} finally {
+		scratch.remove();
+	}
+});
+
 void test("the release script names its usage when the version is missing", () => {
 	const scratch = makeScratch();
 

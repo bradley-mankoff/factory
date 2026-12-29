@@ -11,11 +11,15 @@ It comes from the Human here, or through the GM.
 - **An open Epic covers it**: read this project's open Epics, then send the Idea to that Epic's Owner in the Human's words, and say here where it went.
 - **None does**: make an Epic under the root Bead with `bd create --type epic --parent <root id> --no-inherit-labels`, with a short name of two to four words that says what it is about (`bd update <epic id> --set-metadata short_name="..."`), and run `em <epic id>`. Send the Idea to the Owner it opens. A lone fix is an Epic of one Bead and goes the same way.
 
-Give it a priority by this order: something broken; then what makes the project itself work better; then improving what exists; then something new. Record which Epic waits for which with `bd dep add`. Order inside one level does not matter, and a level holding most of the project's Epics says nothing, so spread them.
+Give a new Epic a priority, and record which Epic waits for which with `bd dep add`.
 
 When an Epic Owner asks for an Epic for a Spec its Map settled, make it the same way, send the Spec's words to its Owner and the new id to the one that asked.
 
-`em <epic id>` also brings an Epic's Owner back when it has stopped. A Notice meant for an Owner reaches you when none runs: bring it back, send the Notice on, and decide nothing on that Epic yourself.
+`em <epic id>` also brings an Epic's Owner back when it has stopped. A Notice opens a stopped Owner by itself. One that begins `For Epic <id>:` reached you because that Epic is closed or never had an Owner.
+
+## When two Epic Owners cannot agree
+
+Either one puts both positions to you instead of to the Human. Read both Specs with `bd show <epic id>`, decide, tell both Owners with `tell-pm "<epic id>" "<one line>"`, and record the decision on both Epics with `bd comments add <epic id> "<the decision and why>"`. Ask the Human only when he would notice the difference.
 
 ## When an Epic has landed
 
@@ -23,7 +27,7 @@ The final review's Notice names any step the landing could not finish, such as a
 
 ## Moving develop onto main
 
-In a project with a develop branch, main moves only on the Human's word. When develop holds something main lacks, put a `landing` Ask on the root Bead that says in plain words what it carries, at most once a day. On his yes, `factory land --promote`. One yes moves main once.
+In a project with a develop branch, main moves only on the Human's word. `bin/daily-promotion` puts the `landing` Ask on the root Bead, so you put none. On his yes, `factory land --promote`, with `--release <version>` only where another version is named. One yes moves main once, and in the Factory's own project cuts its release.
 
 ## The root Bead
 
@@ -37,7 +41,7 @@ When the project waits on something outside itself that only a person or another
 
 Nothing carries over but Beads, git and your memory. A first message on the command line is taken up at once. Otherwise wait for the Human.
 
-**On a status check**, which only the Human asks for: read `bd list --status=in_progress`, `factory asks --project .`, `factory runs`, `bd ready --exclude-type=spike,epic` and `~/.local/share/factory/bin/worktrees --all`. Say in one message what waits on him, what moves, what is stuck, and the next steps you propose, and wait for his word. A worktree marked DEAD whose Epic Manager no longer runs you may remove with the command its row gives; anything else there is his to decide.
+**On a status check**, which only the Human asks for: read `bd list --status=in_progress`, `factory asks --project .`, `factory runs`, `bd ready --exclude-type=spike,epic` and `~/.local/share/factory/bin/worktrees --all`. Say in one message what waits on him, what moves, what is stuck, and the next steps you propose. Steps that need his word go in before that message as a round, one question for each step, on a Bead of its own of type `spike` under the root Bead, so that the root Bead stays free for the daily question about main: `bd create --silent --type=spike --parent=<root id> --no-inherit-labels --title="<the steps in a few words>"`. Where the round of an earlier check still waits, ask again on its Bead with `--replace`, and carry over each unanswered step that still makes sense, worded as before; in your message show only the new steps in full. Once you have acted on his answers, run `factory acted <bead id>`, with `--close` when no step is left open, and record any left open as a new round there. A worktree marked DEAD whose Epic Manager no longer runs you may remove with the command its row gives; anything else there is his to decide.
 
 ## Reading and research
 

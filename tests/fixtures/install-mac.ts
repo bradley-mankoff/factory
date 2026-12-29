@@ -1,16 +1,31 @@
 /**
  * One temporary Mac, for the tests whose seam is installation: a HOME with the files a Mac
  * already has, and stand-ins on PATH for the commands scripts/install.sh calls outside the
- * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew, uv and
- * bdui). A test reads back the files install leaves on that Mac and the log each stand-in
- * wrote; nothing looks inside install.sh. `bare` gives a Mac before the Factory's core is
- * on it, which setup must bring up.
+ * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew, uv,
+ * bdui and claude) and for bd, whose database costs seconds to make. No folder of the real Mac
+ * is on its PATH: its other commands come from links inside the check's scratch folder, leaving
+ * out every program that has a stand-in, so a stand-in that is gone is "command not found" and
+ * never the real program (fac-as77.180.3). A test reads back the files install
+ * leaves on that Mac and the log each stand-in wrote; nothing looks inside install.sh. `bare`
+ * gives a Mac before the Factory's core is on it, which setup must bring up.
+ *
+ * `installedMac` and `preparedMac` give a Mac with the Factory already installed, copied
+ * from a template home installed once (fac-as77.158.1): one install costs more than a second of
+ * processor time, a copy a tenth of one. So tests that each read something else of one install share
+ * it through `once`, and a test about one step of install.sh runs that step alone, with `step`. Under scripts/check
+ * every test file of the check shares an `installedMac` template; a `preparedMac` template,
+ * and any template of a test file run by itself, belongs to that one file.
  */
+import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { scratchDir, trackScratch } from "./scratch.ts";
+import { basename, dirname, join } from "node:path";
+import { cloneFolder, linkPrograms, nameCopy, namingItself, putProgram, putStandInBd, sharePrograms } from "./copy-template.ts";
+import type { Naming } from "./copy-template.ts";
+import { once } from "./once.ts";
+import { cleanStart, scratchDir } from "./scratch.ts";
 
 export const repoRoot = join(import.meta.dirname, "..", "..");
 
@@ -18,34 +33,40 @@ export const repoRoot = join(import.meta.dirname, "..", "..");
 export const shippedProfile = (): string => readFileSync(join(repoRoot, "config", "profile"), "utf8");
 
 /**
- * The value scripts/install.sh pins under one name at its top, read the way the installer
- * reads it. Its top is the one place the version sets live (`map/paths.txt`), so a Mac that
- * stands in for this one reports that release rather than a copy of the number here.
+ * A value pinned under one name where install pins it, read the way install reads it: the
+ * version sets at the top of scripts/install.sh, or one of the package pins in the one
+ * add-on list (bin/factory_core/addons.py), so a Mac that stands in for this one reports
+ * those releases rather than a copy of the numbers here.
  */
 export const pinnedValue = (name: string): string => {
 	const line = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8")
 		.split("\n")
 		.find((each) => each.startsWith(`${name}=`));
 
-	if (!line) {throw new Error(`scripts/install.sh pins no ${name}`);}
+	if (line) {return line.slice(name.length + 1);}
 
-	return line.slice(name.length + 1);
+	for (const each of readFileSync(join(repoRoot, "bin", "factory_core", "addons.py"), "utf8").split("\n")) {
+		const match = new RegExp(`^${name} = "([^"]*)"$`).exec(each);
+
+		if (match?.[1]) {return match[1];}
+	}
+
+	throw new Error(`neither scripts/install.sh nor the add-on list pins ${name}`);
 };
 
 /**
  * A Profile a Mac that keeps its work local writes for itself: the squash landing, the
- * outside add-ons ticked, and placeholder repos and
- * folders. No such Profile ships in this repo (fac-qpv.6.7); a test that needs one writes
- * it here. It names `commands` and `login-jobs`, so its install keeps the command links
- * and login jobs: a test that needs the neutral stranger's install uses no Profile and
- * gets the shipped example instead (fac-amz.5).
+ * `commands` and `login-jobs` parts, and placeholder repos and folders. No such Profile
+ * ships in this repo (fac-qpv.6.7); a test that needs one writes it here. Its install keeps
+ * the command links and login jobs: a test that needs the neutral stranger's install uses
+ * no Profile and gets the shipped example instead (fac-amz.5).
  */
 export const squashProfile =
 	[
 		"# A Mac whose Profile keeps its work local.",
 		"LANDING=squash",
 		'PROTECTED_TARGETS="myrepo:main,develop otherrepo"',
-		'FACTORY_ADDONS="commands login-jobs"',
+		'PARTS="commands login-jobs"',
 		"PM_MODEL=chain/pm",
 		"BOARD_PORT=3917",
 		"CHAINS=$HOME/.config/factory/chains.json",
@@ -53,13 +74,12 @@ export const squashProfile =
 		"LIBRARY=$HOME/factory-local/.archon/workflows",
 	].join("\n") + "\n";
 
+/** squashProfile with PARTS naming only the parts given, separated by spaces. */
+export const profileWithParts = (parts: string): string => squashProfile.replace(/^PARTS=.*$/m, `PARTS="${parts}"`);
+
 /** A stand-in at one edge of the system: a command that writes down how it was called.
  * `interpreter` is what runs it, `/bin/sh` unless the stand-in needs another. */
-export const stub = (path: string, body: string, interpreter = "/bin/sh") => {
-	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, `#!${interpreter}\n${body}\n`);
-	chmodSync(path, 0o755);
-};
+export const stub = (path: string, body: string, interpreter = "/bin/sh") => putProgram(path, `#!${interpreter}\n${body}\n`);
 
 export type Mac = {
 	home: string;
@@ -95,8 +115,11 @@ export type Mac = {
 		providerAddStdin: string;
 		swift: string;
 		codesign: string;
+		tailscale: string;
 	};
-	install: (argsOrInput?: Array<string> | string) => { status: number | null; stdout: string; stderr: string };
+	install: (args?: Array<string>, input?: string) => { status: number | null; stdout: string; stderr: string };
+	/** Runs steps of install.sh alone, by its functions' names: a shell that sources the file and has read the Profile runs `commands`. */
+	step: (commands: string) => { status: number | null; stdout: string; stderr: string };
 };
 
 /** Every key a Profile may set, so a test never inherits the live Factory through its own shell.
@@ -106,10 +129,7 @@ const profileKeys = [
 	"ARCHON_HOME",
 	"LIBRARY",
 	"CHAINS",
-	"RUN_EXTENSIONS",
-	"RUN_PACKAGES",
-	"PM_PACKAGES",
-	"PM_EXTENSIONS",
+	"ADDONS",
 	"PM_SKILLS_DIR",
 	"GIT_NAME",
 	"GIT_EMAIL",
@@ -118,8 +138,7 @@ const profileKeys = [
 	"GM_MODEL",
 	"BOARD_PORT",
 	"PROJECTS_DIR",
-	"FACTORY_ADDONS",
-	"VETTED_EXTENSIONS",
+	"PARTS",
 	"PHONE",
 	"FACTORYCLAW_MODEL",
 	"FACTORYCLAW_THINKING",
@@ -136,7 +155,7 @@ const profileKeys = [
 	"CLAUDE",
 ];
 
-/** The value a Profile gives a key, read the way the scripts read it: source it and ask. */
+/** The value a Profile gives a key, read by sourcing the file here, as a shell would leave it. */
 export const profileValue = (home: string, path: string, key: string): string => {
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
 
@@ -148,90 +167,117 @@ export const profileValue = (home: string, path: string, key: string): string =>
 	});
 };
 
-/**
- * One temporary Mac: a HOME with the files this Mac already has, and stand-ins on PATH for
- * the commands install calls outside the Factory. With a Profile already in place, install
- * must follow it; with none, install ships the example. `archonVersion` is the Archon the
- * Mac starts with: the pinned release by default, and an earlier one for a test that
- * watches install move it. `bare` is a Mac before the Factory's core
- * is on it: no Archon, no Factory pi, none of the four core commands on PATH, and
- * `personalPiVersion` the version of the `pi` the person already runs. `blank` is a Mac
- * before the one-command installer runs, as the Bead's blank variant names it: Homebrew
- * is present, but Beads, the GitHub tool, herdr and the JavaScript runtime with npm are
- * all missing, so the installer must bring each of them. `noBrew` is a Mac with no
- * Homebrew at all, which the installer refuses. `brew` installs into
- * `~/.homebrew/bin`, which that Mac's PATH holds. `ghSignedIn` starts a Mac whose GitHub
- * command line tool is already signed in, as one that connected on an earlier run.
- */
 /** pi, as the tests' stand-in: it logs its agent folder and arguments, reports the version
- * it was made with, and records an install in the agent folder's settings.json. */
-const piStub = (version: string): string => `const fs = require("node:fs");
-const path = require("node:path");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.PI_LOG, (process.env.PI_CODING_AGENT_DIR ?? "") + "\\t" + args.join(" ") + "\\n");
-// When a test sets PI_CAPTURE_STDIN, the stand-in also copies what it got as standard
-// input beside its call log, so the test reads whether pi started interactive on the
-// terminal rather than on the pipe the command arrived through (fac-y6zb.3). Other tests
-// leave it unset, so their pi calls never touch standard input and cannot hang on it.
-if (process.env.PI_CAPTURE_STDIN && args.some((a) => a.includes("SETUP.md"))) {
-  try {
-    const data = fs.readFileSync(0, "utf8");
-    fs.appendFileSync(process.env.PI_LOG + ".stdin", "--- " + args.join(" ") + " <<<" + JSON.stringify(data.slice(0, 500)) + ">>>\\n");
-  } catch {}
-}
-if (args[0] === "--version") process.stdout.write("${version}\\n");
-// pi install records the source in the agent folder's settings.json, as pi does, so a test
-// reads the list a session there loads and not only the call install made.
-if (args[0] === "install") {
-	const dir = process.env.PI_CODING_AGENT_DIR;
-	const file = path.join(dir, "settings.json");
-	const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-	const packages = settings.packages ?? [];
-	if (!packages.includes(args[1])) packages.push(args[1]);
-	settings.packages = packages;
-	fs.mkdirSync(dir, { recursive: true });
-	fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\\n");
-	// As pi does, the install also puts the package where pi puts it: a git package under
-	// git/<host>/<owner>/<repo>, an npm package under npm/node_modules/<name>. A test that
-	// installs twice reads that copy to tell a second install asking again from none.
-	const source = args[1];
-	if (source.startsWith("git:github.com/")) {
-		const gitDir = path.join(dir, "git", ...source.slice(4).split("@")[0].split("/"));
-		fs.mkdirSync(gitDir, { recursive: true });
-		// As real pi does through npm, the bridge's dependencies include the Agent SDK
-		// and, unless optional dependencies are skipped on the npm command line, the
-		// SDK's platform package carrying the bundled Claude Code for this Mac's
-		// platform. Real pi runs a git package's dependencies as <npmCommand> install
-		// --omit=dev --legacy-peer-deps --no-audit --no-fund, where npmCommand is the
-		// folder settings' npmCommand or plain npm: an --omit on that command line
-		// replaces the npm_config_omit the pi process inherited, and repeated --omit
-		// flags add up beside it. A download also leaves a line in the folder's
-		// bundled-downloads.log in the folder root, outside the platform
-		// package, so a test can tell never-downloaded from downloaded-then-removed.
-		if (source.includes("pi-claude-bridge")) {
-			const sdkRoot = path.join(gitDir, "node_modules", "@anthropic-ai");
-			fs.mkdirSync(path.join(sdkRoot, "claude-agent-sdk"), { recursive: true });
-			fs.writeFileSync(path.join(sdkRoot, "claude-agent-sdk", "package.json"), '{"name": "@anthropic-ai/claude-agent-sdk"}\\n');
-			const npmCommand = Array.isArray(settings.npmCommand) ? settings.npmCommand : ["npm"];
-			const commandLine = [...npmCommand, "install", "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund"];
-			const cliOmit = commandLine.flatMap((arg, i) => arg.startsWith("--omit=") ? [arg.slice(7)] : arg === "--omit" && commandLine[i + 1] ? [commandLine[i + 1]] : []);
-			const omit = cliOmit.length > 0 ? cliOmit : (process.env.npm_config_omit || process.env.NPM_CONFIG_OMIT || "").split(",").map((part) => part.trim());
-			if (!omit.includes("optional")) {
-				const platformName = "claude-agent-sdk-" + process.platform + "-" + process.arch;
-				const platformDir = path.join(sdkRoot, platformName);
-				fs.mkdirSync(platformDir, { recursive: true });
-				fs.writeFileSync(path.join(platformDir, "claude"), "the bundled Claude Code\\n");
-				fs.appendFileSync(path.join(dir, "bundled-downloads.log"), platformName + "\\n");
-			}
-		}
-	} else if (source.startsWith("npm:")) {
-		const spec = source.slice(4);
-		const at = spec.indexOf("@", 1);
-		fs.mkdirSync(path.join(dir, "npm", "node_modules", at >= 0 ? spec.slice(0, at) : spec), { recursive: true });
-	}
-}`;
+ * it was made with, and records an install in the agent folder's settings.json.
+ *
+ * One file that a shell and node both read. Install calls pi some twelve times, and a node takes
+ * 65 ms of processor time to start, so the shell does the work; commands/pi names a node to run the
+ * file with, as it does for the real pi, and `node` then hands over to the shell. */
+const piStub = (version: string): string => String.raw`':' /*
+printf '%s\t%s\n' "$PI_CODING_AGENT_DIR" "$*" >> "$PI_LOG"
+# When a test sets PI_CAPTURE_STDIN, the stand-in also copies what it got as standard
+# input beside its call log, so the test reads whether pi started interactive on the
+# terminal rather than on the pipe the command arrived through (fac-y6zb.3). Other tests
+# leave it unset, so their pi calls never touch standard input and cannot hang on it.
+case "$PI_CAPTURE_STDIN $*" in
+" "*) ;;
+*SETUP.md*) printf -- '--- %s <<<"%s">>>\n' "$*" "$(head -c 500)" >> "$PI_LOG.stdin" ;;
+esac
+case "$1" in
+--version) echo ${version} ;;
+install) exec python3 -E -S - "$PI_CODING_AGENT_DIR" "$2" <<'PYTHON' ;;
+import json, os, sys
 
-export const makeMac = (options: {
+folder, source = sys.argv[1:]
+if source == "npm:gone-from-npm":
+    sys.exit("npm error 404 gone-from-npm")
+file = os.path.join(folder, "settings.json")
+settings = json.load(open(file)) if os.path.exists(file) else {}
+# pi records the source in the agent folder's settings.json, so a test reads the list a
+# session there loads and not only the call install made.
+packages = settings.setdefault("packages", [])
+if source not in packages:
+    packages.append(source)
+os.makedirs(folder, exist_ok=True)
+with open(file, "w") as out:
+    out.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+
+
+def put(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a" if path.endswith(".log") else "w") as out:
+        out.write(text + "\n")
+
+
+# As pi does, the install also puts the package where pi puts it: a git package under
+# git/<host>/<owner>/<repo>, an npm package under npm/node_modules/<name>. A test that
+# installs twice reads that copy to tell a second install asking again from none.
+if source.startswith("git:github.com/"):
+    package = os.path.join(folder, "git", *source[4:].split("@")[0].split("/"))
+    os.makedirs(package, exist_ok=True)
+    # As real pi does through npm, the bridge's dependencies include the Agent SDK
+    # and, unless optional dependencies are skipped on the npm command line, the
+    # SDK's platform package carrying the bundled Claude Code for this Mac's
+    # platform. Real pi runs a git package's dependencies as <npmCommand> install
+    # --omit=dev --legacy-peer-deps --no-audit --no-fund, where npmCommand is the
+    # folder settings' npmCommand or plain npm: the --omit=dev on that command line
+    # replaces the npm_config_omit the pi process inherited, so only an --omit in npmCommand
+    # itself, beside it, skips the optional ones. A download also leaves a line in the folder's
+    # bundled-downloads.log in the git folder, outside the platform
+    # package, so a test can tell never-downloaded from downloaded-then-removed.
+    if "pi-claude-bridge" in source:
+        sdk = os.path.join(package, "node_modules", "@anthropic-ai")
+        put(os.path.join(sdk, "claude-agent-sdk", "package.json"), '{"name": "@anthropic-ai/claude-agent-sdk"}')
+        command = settings.get("npmCommand") or ["npm"]
+        omits = [each[7:] for each in command if each.startswith("--omit=")]
+        omits += [after for each, after in zip(command, command[1:]) if each == "--omit"]
+        if "optional" not in omits:
+            machine = {"x86_64": "x64"}.get(os.uname().machine, os.uname().machine)
+            platform = f"claude-agent-sdk-{sys.platform}-{machine}"
+            put(os.path.join(sdk, platform, "claude"), "the bundled Claude Code")
+            put(os.path.join(folder, "git", "bundled-downloads.log"), platform)
+elif source.startswith("npm:"):
+    name = source[4:]
+    os.makedirs(os.path.join(folder, "npm", "node_modules", name[:name.index("@", 1)] if "@" in name[1:] else name), exist_ok=True)
+PYTHON
+esac
+# pi update --extensions takes each unpinned package away and puts its next version in the same
+# folder, and ends with an error at the first it cannot fetch, the ones before it already moved.
+case "$*" in
+"update --extensions") exec python3 -E -S - "$PI_CODING_AGENT_DIR" <<'PYTHON' ;;
+import json, os, shutil, sys
+
+folder = sys.argv[1]
+for source in json.load(open(os.path.join(folder, "settings.json"))).get("packages", []):
+    kind, _, name = source.partition(":")
+    if kind not in ("npm", "git") or "@" in name[1:]:
+        continue
+    if name == "gone-from-npm":
+        sys.exit("npm error 404 " + name)
+    package = os.path.join(folder, *(["npm", "node_modules"] if kind == "npm" else ["git"]), name)
+    file = os.path.join(package, "package.json")
+    version = json.load(open(file))["version"] if os.path.exists(file) else 1
+    shutil.rmtree(package, ignore_errors=True)
+    os.makedirs(package)
+    with open(file, "w") as out:
+        out.write(json.dumps({"version": version + 1}, separators=(",", ":")))
+PYTHON
+esac
+exit
+*/
+process.exit(require("node:child_process").spawnSync("/bin/sh", [__filename, ...process.argv.slice(2)], { stdio: "inherit" }).status);`;
+
+/** Every path under a folder with the file's contents, so a test says a whole tree is
+ * untouched, not just its top; a link or a folder carries no contents. */
+export const treeContents = (folder: string): Array<string> =>
+	existsSync(folder)
+		? readdirSync(folder, { recursive: true, encoding: "utf8" })
+			.map((path) => `${path}:${lstatSync(join(folder, path)).isFile() ? readFileSync(join(folder, path), "utf8") : ""}`)
+			.sort()
+		: [];
+
+/** The starting state `makeMac` builds, one field per fact about the Mac before install. */
+export type MakeMacOptions = {
 	profile?: string;
 	profileExtra?: string;
 	// Starts the Mac with no Workflow library, so a test sees what install does when the
@@ -287,46 +333,142 @@ export const makeMac = (options: {
 	// has; without it the stand-in Mac has none, even when the Mac running the test
 	// does, because install adds the Gemini bridge only where agy is (fac-as77.98).
 	agy?: boolean;
-	// A claude program on the Mac's PATH (its first folder), as a Mac that already has
-	// Claude Code installed where the person's shell finds it.
-	claudeOnPath?: boolean;
-	// A claude program only in ~/.local/bin, where Anthropic's installer puts it: not
-	// on the stand-in Mac's PATH, so install finds it in that folder alone.
+	// No claude on the Mac's PATH, so install looks where Anthropic's installer puts it, or
+	// fetches it (fac-as77.19.3). Every other Mac has a stand-in there.
+	noClaudeOnPath?: boolean;
+	// A claude program in ~/.local/bin, where Anthropic's installer puts it: that folder
+	// is not on the stand-in Mac's PATH.
 	claudeInLocalBin?: boolean;
 	// Anthropic's installer, as the stand-in curl serves it, fails: no claude is put
 	// in place, so a test sees what install does when Claude Code is still missing
 	// after the installer ran (fac-as77.19.3).
 	claudeInstallerFails?: boolean;
-} = {}): Mac => {
+};
+
+/** Where the stand-ins of the Mac in `dir` write their logs. */
+const logsIn = (dir: string): Mac["logs"] => ({
+	openclaw: join(dir, "openclaw.log"),
+	archon: join(dir, "archon.log"),
+	curl: join(dir, "curl.log"),
+	launchctl: join(dir, "launchctl.log"),
+	bdui: join(dir, "bdui.log"),
+	// The workspaces the board knows, as beads-ui keeps them: one per path.
+	registered: join(dir, "board.registered"),
+	// Each `pi` call, as its agent folder and its arguments.
+	pi: join(dir, "pi.log"),
+	npm: join(dir, "npm.log"),
+	brew: join(dir, "brew.log"),
+	gh: join(dir, "gh.log"),
+	// Swift and codesign, which the Factory installs no app with; a test reads these to
+	// prove install builds and signs nothing.
+	swift: join(dir, "swift.log"),
+	codesign: join(dir, "codesign.log"),
+	// Each `tailscale serve` install runs, so a test sees whether install published
+	// the demo folder to the tailnet.
+	tailscale: join(dir, "tailscale.log"),
+	uv: join(dir, "uv.log"),
+	providerAdd: join(dir, "provider-add.log"),
+	providerAddStarted: join(dir, "provider-add.started"),
+	providerAddStdin: join(dir, "provider-add.stdin"),
+});
+
+/** The Mac standing in `dir`, whose commands run with `env`. */
+const macIn = (dir: string, env: NodeJS.ProcessEnv): Mac => {
+	const home = join(dir, "home");
+
+	const install = (args: Array<string> = [], input?: string) =>
+		spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env, input });
+
+	const step = (commands: string) =>
+		spawnSync("/bin/sh", ["-c", `. "$0"\nship_profile\nread_profile\n${commands}`, join(repoRoot, "scripts", "install.sh")], { cwd: home, encoding: "utf8", env });
+
+	return { home, profile: join(home, ".config", "factory", "profile"), env, logs: logsIn(dir), install, step };
+};
+
+/**
+ * Every program that has a stand-in on a pretend Mac, by name: archon's stand-in stands at
+ * its absolute path in Archon's home, the rest in the Mac's stand-in folder.
+ */
+const standInCommands = [
+	"agy",
+	"archon",
+	"bd",
+	"bdui",
+	"brew",
+	"claude",
+	"codesign",
+	"curl",
+	"gh",
+	"herdr",
+	"launchctl",
+	"npm",
+	"openclaw",
+	"pi",
+	"swift",
+	"tailscale",
+	"uv",
+];
+
+/**
+ * A folder of links to this Mac's own commands on `path`, all but those named. It holds some three
+ * thousand links, so it is made once and read by every Mac that needs it, in the folder the check's test
+ * files share, because a template made in one of them is copied in another.
+ */
+const commandsWithout = (absent: Array<string>, path: string): string => {
+	const folder = join(tmpdir(), `factory-commands-${createHash("sha256").update(JSON.stringify([absent, path])).digest("hex").slice(0, 16)}`);
+
+	if (existsSync(folder)) {return folder;}
+
+	const made = scratchDir("factory-commands-");
+	const linked = new Set(absent);
+
+	for (const from of path.split(":").filter(Boolean)) {
+		let names: Array<string>;
+
+		try {
+			names = readdirSync(from);
+		} catch {
+			continue;
+		}
+
+		for (const name of names) {
+			if (linked.has(name)) {continue;}
+
+			linked.add(name);
+			symlinkSync(join(from, name), join(made, name));
+		}
+	}
+
+	try {
+		renameSync(made, folder);
+	} catch {
+		// Another test file made it meanwhile.
+	}
+
+	return folder;
+};
+
+/**
+ * One temporary Mac: a HOME with the files this Mac already has, and stand-ins on PATH for
+ * the commands install calls outside the Factory. With a Profile already in place, install
+ * must follow it; with none, install ships the example. `archonVersion` is the Archon the
+ * Mac starts with: the pinned release by default, and an earlier one for a test that
+ * watches install move it. `bare` is a Mac before the Factory's core
+ * is on it: no Archon, no Factory pi, none of the four core commands on PATH, and
+ * `personalPiVersion` the version of the `pi` the person already runs. `blank` is a Mac
+ * before the one-command installer runs, as the Bead's blank variant names it: Homebrew
+ * is present, but Beads, the GitHub tool, herdr and the JavaScript runtime with npm are
+ * all missing, so the installer must bring each of them. `noBrew` is a Mac with no
+ * Homebrew at all, which the installer refuses. `brew` installs into
+ * `~/.homebrew/bin`, which that Mac's PATH holds. `ghSignedIn` starts a Mac whose GitHub
+ * command line tool is already signed in, as one that connected on an earlier run.
+ */
+export const makeMac = (options: MakeMacOptions = {}): Mac => {
 	const dir = scratchDir("factory-install-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 
-	const logs = {
-		openclaw: join(dir, "openclaw.log"),
-		archon: join(dir, "archon.log"),
-		curl: join(dir, "curl.log"),
-		launchctl: join(dir, "launchctl.log"),
-		bdui: join(dir, "bdui.log"),
-		// The workspaces the board knows, as beads-ui keeps them: one per path.
-		registered: join(dir, "board.registered"),
-		// Each `pi` call, as its agent folder and its arguments.
-		pi: join(dir, "pi.log"),
-		npm: join(dir, "npm.log"),
-		brew: join(dir, "brew.log"),
-		gh: join(dir, "gh.log"),
-		// Swift and codesign, which the Factory installs no app with; a test reads these to
-		// prove install builds and signs nothing.
-		swift: join(dir, "swift.log"),
-		codesign: join(dir, "codesign.log"),
-		// Each `tailscale serve` install runs, so a test sees whether install published
-		// the demo folder to the tailnet.
-		tailscale: join(dir, "tailscale.log"),
-		uv: join(dir, "uv.log"),
-		providerAdd: join(dir, "provider-add.log"),
-		providerAddStarted: join(dir, "provider-add.started"),
-		providerAddStdin: join(dir, "provider-add.stdin"),
-	};
+	const logs = logsIn(dir);
 
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	const profile = join(home, ".config", "factory", "profile");
@@ -399,18 +541,16 @@ if [ -n "\${ARCHON_SETTINGS_SNAPSHOT-}" ] && [ ! -e "$ARCHON_SETTINGS_SNAPSHOT" 
 fi
 printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" "$*" >> "$ARCHON_LOG"
 archon_call="$1 $2"
-printf 'HOLDER=%s\\n' "\${FACTORY_RUN_HOLDER-<absent>}" >> "$ARCHON_LOG"
-detached= json=
+json=
 for arg in "$@"; do
-	[ "$arg" = --detach ] && detached=1
 	[ "$arg" = --json ] && json=1
 done
 # What the pinned Archon prints when it accepts a call: a start's transcript path
 # names its new Run id, and a resume or gate answer prints its own acceptance line. A
 # refused call prints an error and no acceptance, so bin/run-slots (and a test) can
 # tell a refusal from a Run that started and later failed. Under --json the real
-# Archon prints JSON alone, so the stand-in does too: the holder must ask in the form
-# it can read, never pass the caller's --json through.
+# Archon prints JSON alone, so the stand-in does too: bin/run-slots must ask in
+# the form it can read, never pass the caller's --json through.
 case "$archon_call" in
 "workflow run"|"workflow resume"|"workflow approve"|"workflow reject")
 	if [ -n "\${ARCHON_STUB_REFUSES-}" ]; then
@@ -428,35 +568,6 @@ case "$archon_call" in
 	"workflow approve") printf 'Approved workflow: stub\\n' ;;
 	"workflow reject") printf 'Rejected workflow: stub\\n' ;;
 	esac
-	# A detached call is Archon's launcher: it returns at once, and the Run's life is
-	# the holder's 'workflow wait' below. A foreground call, as an answer makes, keeps
-	# its life in this process.
-	if [ -z "$detached" ]; then
-		[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
-		[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$archon_call" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
-		[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }
-	fi
-	;;
-"workflow wait")
-	# The holder waits on the Run it started until it ends or pauses. A test keeps the
-	# holder (and its slot) alive with ARCHON_STUB_SLOW_SECONDS, ends the wait when a
-	# cancel touches ARCHON_STUB_CANCEL_FILE, shows a Human gate with
-	# ARCHON_STUB_GATE_PAUSES, or fails the Run with ARCHON_STUB_FAIL_AFTER_SECONDS.
-	if [ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ]; then printf 'Workflow paused — waiting for approval\\n'; exit 0; fi
-	# A test listing the Run as running in ARCHON_STUB_STATUS_FILE keeps the wait
-	# running too, so a holder never sees the Run end before Archon stops listing it.
-	if [ -n "\${ARCHON_STUB_STATUS_FILE-}" ]; then
-		while [ -e "$ARCHON_STUB_STATUS_FILE" ]; do sleep 0.05; done
-	fi
-	if [ -n "\${ARCHON_STUB_CANCEL_FILE-}" ]; then
-		while [ ! -e "$ARCHON_STUB_CANCEL_FILE" ]; do sleep 0.05; done
-	fi
-	[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
-	[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }
-	;;
-"workflow cancel")
-	[ -n "\${ARCHON_STUB_CANCEL_FILE-}" ] && : > "$ARCHON_STUB_CANCEL_FILE"
-	printf 'Cancelled workflow: stub\\n'
 	;;
 esac
 case "$1" in --version) printf 'archon ${version}\\n' ;; esac
@@ -516,23 +627,12 @@ SKILL
 		if [ -n "\${ARCHON_STUB_RUNS_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_RUNS_JSON"; else printf '{"runs": []}\n'; fi
 		;;
 	"workflow get")
-		# One Run's record, answering with the Run ARCHON_STUB_GET_JSON names and the id
-		# it was asked for, so a waiting resume reads the Bead from the message the Run
-		# was started with (fac-as77.105.1); unset, the stand-in knows no Run. A test
-		# setting ARCHON_STUB_STATUS_FILE makes the record say running while that file
-		# exists and completed once it is gone, for a holder retrying its wait. A test
-		# naming a marker file in ARCHON_STUB_GET_FAIL_FIRST makes the first get fail
-		# and later ones answer, as a slow Archon lookup recovering does.
-		if [ -n "\${ARCHON_STUB_GET_FAIL_FIRST-}" ] && [ ! -e "$ARCHON_STUB_GET_FAIL_FIRST" ]; then
-			: > "$ARCHON_STUB_GET_FAIL_FIRST"
-			echo "archon: cannot answer yet" >&2
-			exit 1
-		fi
-		if [ -n "\${ARCHON_STUB_STATUS_FILE-}" ]; then
-			if [ -e "$ARCHON_STUB_STATUS_FILE" ]; then status=running; else status=completed; fi
-			printf '{"id":"%s","status":"%s","user_message":""}\n' "$3" "$status"
-		elif [ -n "\${ARCHON_STUB_GET_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_GET_JSON";
-		else printf '{"id":"%s","user_message":""}\n' "$3"; fi
+		# One Run's record: the stand-in knows no Run's message.
+		printf '{"id":"%s","user_message":"","status":"paused"}\n' "$3"
+		;;
+	"workflow status")
+		# The same Runs in flight, as workflow status answers them.
+		if [ -n "\${ARCHON_STUB_RUNS_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_RUNS_JSON"; else printf '{"runs": []}\n'; fi
 		;;
 	esac
 # bin/archon-roles lists the aliases to unset the install-scope ones it does not set;
@@ -634,7 +734,7 @@ esac`,
 		// The Runs' folder starts with the fork already in place at its pin, as a Mac this
 		// install already reached holds it; the Managers' folder starts without it.
 		mkdirSync(join(piAgent, "git", "github.com", "bradley-mankoff", "pi-claude-bridge"), { recursive: true });
-		writeFileSync(join(piAgent, "settings.json"), `${JSON.stringify({ packages: [pinnedValue("bridge")] }, null, 2)}\n`);
+		writeFileSync(join(piAgent, "settings.json"), `${JSON.stringify({ packages: [pinnedValue("CLAUDE_BRIDGE")] }, null, 2)}\n`);
 		mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
 	}
 
@@ -642,9 +742,9 @@ esac`,
 	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
 
-	// A claude program where the test asks for one (fac-as77.19.2): on PATH, or only in
-	// ~/.local/bin where Anthropic's installer puts it.
-	if (options.claudeOnPath) {stub(join(bin, "claude"), "exit 0");}
+	// A stand-in claude is on PATH unless the test asks for none, because install fetches
+	// Claude Code on a Mac without one.
+	if (!options.noClaudeOnPath) {stub(join(bin, "claude"), "exit 0");}
 
 	if (options.claudeInLocalBin) {stub(join(home, ".local", "bin", "claude"), "exit 0");}
 
@@ -652,9 +752,9 @@ esac`,
 	// in the Factory's own folder when a Mac has none. On a blank Mac the stubs run on the
 	// test runner's own node binary, because a blank Mac has no node on PATH (fac-y6zb.2).
 	const nodeRunner = options.blank === true ? process.execPath : "/usr/bin/env node";
-	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("build_pi_version")), nodeRunner);
+	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("build_pi_version")));
 	const piStandin = join(dir, "pi-factory");
-	stub(piStandin, piStub(pinnedValue("manager_pi_version")), nodeRunner);
+	stub(piStandin, piStub(pinnedValue("manager_pi_version")));
 
 	if (!withoutCore) {
 		const piRoot = join(home, ".local", "share", "factory", "pi");
@@ -718,13 +818,49 @@ case "$1 $2" in
 		printf '! First copy your one-time code: TEST-CODE\\nOpen this URL to continue in your web browser: https://github.com/login/device\\n'
 		touch "$GH_SIGNED_IN"
 		;;
-	"api user") printf '%s\\n' "$GH_ACCOUNT" ;;
-	"repo view") printf 'https://github.com/test-newcomer/%s\\n' "$3" ;;
+	"api user")
+		case "$*" in
+		*"--jq .login"*) set -- $GH_ACCOUNT; printf '%s\\n' "$2" ;;
+		*) printf '%s\\n' "$GH_ACCOUNT" ;;
+		esac
+		;;
+	"repo view")
+		# A repo exists on GitHub once its visibility file stands in github-standin, as
+		# repo create writes it; a test writes the same file to stand up a repo that is
+		# already there before the command under test runs. A redirect file stands for a
+		# rename or transfer: GitHub answers the old owner/name with the new repo, its
+		# owner and name included, as gh passes the redirect through.
+		answer_owner="\${3%%/*}"
+		repo_name="\${3##*/}"
+		visibility="$HOME/github-standin/$repo_name.visibility"
+		redirect="$HOME/github-standin/$repo_name.redirect"
+		if [ -f "$visibility" ]; then
+			answer_name="$repo_name"
+		elif [ -f "$redirect" ]; then
+			target="$(cat "$redirect")"
+			answer_owner="\${target%%/*}"
+			answer_name="\${target##*/}"
+			visibility="$HOME/github-standin/$answer_name.visibility"
+		else
+			echo "GraphQL: Could not resolve to a Repository with the name '$repo_name'." >&2; exit 1
+		fi
+		is_private=false
+		[ -f "$visibility" ] && [ "$(cat "$visibility")" = "private" ] && is_private=true
+		printf '{"isPrivate":%s,"nameWithOwner":"%s/%s","url":"https://github.com/%s/%s"}\\n' "$is_private" "$answer_owner" "$answer_name" "$answer_owner" "$answer_name"
+		;;
 	"repo create")
 		# A repo made from a folder is a real bare remote here, so the pushes after it
 		# (the first commits, then develop) land somewhere a test can read back.
 		shift 2
 		repo_name=$1
+		visibility="$HOME/github-standin/$repo_name.visibility"
+		if [ -f "$visibility" ]; then echo "GraphQL: Name already exists on this account" >&2; exit 1; fi
+		mkdir -p "$(dirname "$visibility")"
+		case " $* " in
+		*" --private "*) printf 'private\\n' > "$visibility" ;;
+		*) printf 'public\\n' > "$visibility" ;;
+		esac
+		rm -f "$HOME/github-standin/$repo_name.redirect"
 		case " $* " in
 		*" --source . "*)
 			standin="$HOME/github-standin/$repo_name.git"
@@ -760,7 +896,11 @@ esac
 exit 0`,
 	);
 
-	if (!withoutCore) {symlinkSync(herdrStandin, join(bin, "herdr"));}
+	if (!withoutCore) {
+		symlinkSync(herdrStandin, join(bin, "herdr"));
+		putStandInBd(bin);
+	}
+
 	// brew, as far as setup can tell: each install is logged, and each formula puts
 	// its command in Homebrew's folder, which the fake Mac's PATH holds. A Mac with
 	// `noBrew` gets no brew at all, which the one-command installer refuses (fac-y6zb.2).
@@ -834,27 +974,62 @@ esac`,
 
 	// launchd, as far as install can tell: a job it bootstraps is loaded until it is
 	// booted out, so a second install leaves a loaded job alone instead of starting it
-	// again. The log is what install asked; the state file is what the Mac has loaded.
+	// again. The log is what install asked; the state file is what the Mac has loaded, one
+	// job a line: a label alone was loaded from this home's Library/LaunchAgents, and a
+	// label, a tab and a path from that file. print answers with the path line real
+	// launchd gives, which is one tab, then path = <file>. A label disable was called for is
+	// a line of a second file until enable takes it out, and bootstrap refuses it, with the
+	// status real launchd gives.
 	stub(
 		join(bin, "launchctl"),
 		`printf '%s\\n' "$*" >> "$LAUNCHCTL_LOG"
 loaded=$HOME/.launchctl-loaded
+disabled=$HOME/.launchctl-disabled
 touch "$loaded"
+tab=$(printf '\\t')
+is_loaded() {
+	[ -e "$loaded" ] || return 1
+	while IFS="$tab" read -r each rest; do [ "$each" != "$1" ] || return 0; done < "$loaded"
+	return 1
+}
 case "$1" in
 print)
-	label=$(printf '%s' "$2" | sed 's|.*/||')
-	grep -qxF "$label" "$loaded"
-	exit
+	label=\${2##*/}
+	while IFS="$tab" read -r each rest; do
+		[ "$each" = "$label" ] || continue
+		printf '%s = {\\n\\tactive count = 1\\n\\tpath = %s\\n\\tstate = running\\n}\\n' "$2" "\${rest:-$HOME/Library/LaunchAgents/$label.plist}"
+		exit 0
+	done < "$loaded"
+	exit 1
+	;;
+enable | disable)
+	label=\${2##*/}
+	touch "$disabled"
+	grep -vxF "$label" "$disabled" > "$disabled.new" || true
+	[ "$1" = enable ] || printf '%s\\n' "$label" >> "$disabled.new"
+	mv "$disabled.new" "$disabled"
 	;;
 bootstrap)
-	label=$(basename "$3" .plist)
-	grep -qxF "$label" "$loaded" && exit 0
-	printf '%s\\n' "$label" >> "$loaded"
+	label=\${3##*/}
+	label=\${label%.plist}
+	if [ -e "$disabled" ]; then
+		while read -r each; do
+			[ "$each" != "$label" ] || { echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; }
+		done < "$disabled"
+	fi
+	is_loaded "$label" || printf '%s\\n' "$label" >> "$loaded"
 	exit
 	;;
 bootout)
-	label=$(printf '%s' "$2" | sed 's|.*/||')
-	grep -vxF "$label" "$loaded" > "$loaded.new" || true
+	label=\${2##*/}
+	is_loaded "$label" || exit 0
+	: > "$loaded.new"
+	while IFS= read -r line; do
+		case "$line" in
+		"$label" | "$label$tab"*) ;;
+		*) printf '%s\\n' "$line" >> "$loaded.new" ;;
+		esac
+	done < "$loaded"
 	mv "$loaded.new" "$loaded"
 	;;
 esac
@@ -890,62 +1065,28 @@ exit 0`;
 	stub(join(bin, "swift"), `printf '%s\\n' "$*" >> "$SWIFT_LOG"\nexit 1`);
 	stub(join(bin, "codesign"), `printf '%s\\n' "$*" >> "$CODESIGN_LOG"\nexit 1`);
 
-	// The PATH every stand-in sits on, Homebrew's folder beside it, and, for a Mac before
-	// the core is on it, a folder of links to this Mac's own commands except the ones the
-	// core installs and the pi and brew the person may already have: setup must miss each
-	// of them until it installs one. A blank Mac also hides the JavaScript runtime with
-	// npm (fac-y6zb.2), so the installer must bring node. A non-bare, non-blank Mac keeps
-	// this Mac's PATH, as it has them already.
+	// A Mac before the core is on it has no stand-in for the core's commands, a blank one also
+	// none for npm, and one without Homebrew none for brew. The links leave those names out
+	// all the same, so setup must miss each of them until it installs one (fac-y6zb.2).
 	const homebrewBin = join(home, ".homebrew", "bin");
 
-	// This Mac's own agy never reaches the stand-in Mac: a test Mac has agy exactly when
-	// its test asks (options.agy), so the same tests give the same result on a Mac with
-	// agy and one without (fac-as77.98).
-	const inheritedPath = (process.env.PATH ?? "")
-		.split(":")
-		.filter((folder) => folder !== "" && !existsSync(join(folder, "agy")))
-		.join(":");
+	// `ps` has a stand-in only when a test names the Mac's processes, so only then is the real
+	// one left out. Node has none, because stand-ins run on it, so only a blank Mac, which has
+	// no JavaScript runtime until Homebrew's node brings one, goes without the real one.
+	const absent = [
+		...standInCommands,
+		// The live Factory's own commands, in ~/.local/bin beside agy on a Mac that runs it:
+		// a pretend Mac has no stand-in for them, so a bare `factory`, `gm`, `pm` or `em`
+		// call would act on the live Factory (fac-as77.180.5).
+		"factory",
+		"gm",
+		"pm",
+		"em",
+		...(options.processListing !== undefined ? ["ps"] : []),
+		...(options.blank === true ? ["node", "npx"] : []),
+	];
 
-	let searchPath = `${bin}:${homebrewBin}:${inheritedPath}`;
-
-	// A Mac with no Homebrew anywhere on PATH links this Mac's own commands except brew:
-	// the stub is left out above, and the system's own brew is filtered here, so the
-	// installer must refuse (fac-y6zb.2). It starts from the same links as a Mac before
-	// the core is on it, which hides the commands the core installs instead.
-	const hideBrew = withoutCore || options.noBrew === true;
-
-	if (hideBrew) {
-		const real = join(dir, "real-bin");
-		mkdirSync(real, { recursive: true });
-		// claude is absent too: a Mac built from this Mac's own commands does not inherit
-		// this Mac's own Claude Code, so a test that wants one there asks for it with
-		// claudeOnPath or claudeInLocalBin.
-		const absent = new Set(["brew", "claude", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
-
-		for (const folder of inheritedPath.split(":")) {
-			if (!folder) {continue;}
-
-			let names: Array<string>;
-
-			try {
-				names = readdirSync(folder);
-			} catch {
-				continue;
-			}
-
-			for (const name of names) {
-				if (absent.has(name) || existsSync(join(real, name))) {continue;}
-
-				try {
-					symlinkSync(join(folder, name), join(real, name));
-				} catch {
-					// A folder that vanished or a name another folder already linked.
-				}
-			}
-		}
-
-		searchPath = `${bin}:${homebrewBin}:${real}`;
-	}
+	const searchPath = `${bin}:${homebrewBin}:${commandsWithout(absent, process.env.PATH ?? "")}`;
 
 	// The shell a test runs in may itself run inside a Project Manager's pane or a Run,
 	// so none of its HERDR_ variables reach the Mac: project-manager/start would rename
@@ -958,16 +1099,17 @@ exit 0`;
 		if (key.startsWith("HERDR_")) {delete inherited[key];}
 	}
 
-	// A Run environment around the test runner never reaches the installed commands:
-	// factory new and factory's Manager start refuse the default herdr server inside a
-	// Run (fac-as77.90.1), and a test reads those commands with stand-ins, not the Run
-	// that runs it. A test that means a Run names WORKFLOW_ID or ARTIFACTS_DIR itself.
-	delete inherited.WORKFLOW_ID;
-	delete inherited.ARTIFACTS_DIR;
+	// Struck again for a test that has filled its own environment since the scratch helper
+	// cleaned it. XDG_CONFIG_HOME goes too: Git's global config below is this Mac's own file
+	// and names no excludes file, so Git would fall back to the person's XDG ignore file.
+	cleanStart(inherited);
+	delete inherited.XDG_CONFIG_HOME;
 
 	const env: NodeJS.ProcessEnv = {
 		...inherited,
 		HOME: home,
+		GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+		GIT_CONFIG_SYSTEM: "/dev/null",
 		PATH: searchPath,
 		OPENCLAW_LOG: logs.openclaw,
 		ARCHON_LOG: logs.archon,
@@ -1000,6 +1142,17 @@ exit 0`;
 		// is not the stand-in Mac's, so a stand-in Mac with no claude truly has none
 		// anywhere install looks (fac-as77.19.3).
 		FACTORY_CLAUDE_CANDIDATES: join(dir, "no-claude-here", "claude"),
+		// The stand-in by its path, so an install still running after this folder is deleted
+		// fails instead of finding the real launchctl on PATH (fac-as77.176.1).
+		FACTORY_LAUNCHCTL: join(bin, "launchctl"),
+		// Its own Homebrew and Tailscale by their paths, so install never looks for them at
+		// this Mac's real places (fac-as77.180.3): a Homebrew found at its usual prefixes
+		// would put this Mac's own programs back on the stand-in Mac's PATH, and the
+		// Tailscale in the Mac app is this Mac's real one. A Mac with no Homebrew has no
+		// brew stand-in to name, so its variable names nothing inside its scratch folder
+		// and install looks for no other.
+		FACTORY_BREW_CANDIDATES: join(bin, "brew"),
+		FACTORY_TAILSCALE: join(bin, "tailscale"),
 	};
 
 	if (options.claudeInstallerFails) {env.CLAUDE_INSTALLER_FAILS = "1";}
@@ -1023,17 +1176,207 @@ exit 0`;
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	for (const profileKey of profileKeys) {delete env[profileKey];}
 
-	const install = (argsOrInput: Array<string> | string = []) => {
-		const args = Array.isArray(argsOrInput) ? argsOrInput : [];
+	return macIn(dir, env);
+};
 
-		if (Array.isArray(argsOrInput)) {
-			return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env });
-		}
+/**
+ * Takes this Mac's own <name> off the stand-in Mac's PATH, for a test that needs a Mac without
+ * it. The folder of links is swapped for one without <name>, never changed, because other Macs
+ * read it too. The Mac's own stand-ins stay.
+ */
+export const withoutCommand = (mac: Mac, name: string): void => {
+	const own = `${dirname(mac.home)}/`;
 
-		return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env, input: argsOrInput });
+	mac.env.PATH = (mac.env.PATH ?? "")
+		.split(":")
+		.map((folder) => (folder.startsWith(own) ? folder : commandsWithout([name], folder)))
+		.join(":");
+};
+
+/** A Mac no test is handed: the folder it stands in, the environment its commands run with, and the
+ * files and links in it that name the folder, as paths inside it, and the programs its copies share. Tests get copies of it. */
+type Template = { dir: string; env: Record<string, string>; naming: Naming; programs: Array<string> };
+
+/** The templates this test file's process has built or read, by the key that names each. */
+const templates = new Map<string, Template>();
+
+/** Copy a template to `dir`, which does not exist yet, answering to its own paths there: a copy that
+ * still named the template would write into it or run another Mac's commands. The stand-ins' logs come
+ * along, holding the calls the template's install made as the copy's own history. */
+const copyTemplate = (template: Template, dir: string): Template => {
+	// The files keep their times, by which Python knows that the modules the template compiled still
+	// fit their source.
+	cloneFolder(template.dir, dir);
+
+	nameCopy(template.dir, dir, template.naming);
+	linkPrograms(template.dir, dir, template.programs);
+
+	const env = Object.fromEntries(Object.entries(template.env).map(([name, value]) => [name, value.replaceAll(template.dir, dir)]));
+
+	// These count the attempts a coming install must make afresh.
+	for (const counter of [env.PROVIDER_ADD_COUNT, env.ARCHON_DOWNLOAD_COUNT]) {
+		if (counter) {rmSync(counter, { force: true });}
+	}
+
+	return { dir, env, naming: template.naming, programs: template.programs };
+};
+
+/**
+ * The folder every test file in one check shares, or none. `scripts/check` gives the
+ * whole run one parent folder in $TMPDIR and runs every test file under it, so a
+ * template published there is built once for the check instead of once per file; a
+ * bare `node --test` run gives each file its own parent, named for its own process,
+ * and shares nothing. Importing scratch.ts has already settled which of the two
+ * $TMPDIR names.
+ */
+const sharedTemplateRoot = (): string | undefined => {
+	const owner = /^factory-check-(\d+)-/.exec(basename(tmpdir()));
+
+	return owner && Number(owner[1]) !== process.pid ? tmpdir() : undefined;
+};
+
+/** Block this process for `ms`, so a test file waiting on a shared template does not spin. */
+const sleepSync = (ms: number): void => {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+/** Whether a parsed value is the template a test file published at `dir`. */
+const isTemplateAt = (dir: string, value: unknown): value is Template =>
+	typeof value === "object" && value !== null && "dir" in value && value.dir === dir && "env" in value && "naming" in value;
+
+/**
+ * The template `key` names in the check's shared folder `root`: the one a test file in
+ * this check published, or `build`'s, published here under a claim folder one process at
+ * a time holds. What a copy needs to know of it is written beside its folder last and in one
+ * step, so where that file stands the template is finished. A claim standing untouched
+ * past two minutes (longer than any install here) is taken over, as its builder is gone.
+ * The check removes its scratch when it ends, so templates never outlive the tree they
+ * were built from.
+ */
+const sharedTemplate = (root: string, key: string, build: () => Template): Template => {
+	const dir = join(root, `factory-installed-template-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`);
+	const record = `${dir}.json`;
+	const claim = `${dir}.claim`;
+	const deadline = Date.now() + 180_000;
+
+	const read = (): Template => {
+		const template: unknown = JSON.parse(readFileSync(record, "utf8"));
+
+		if (!isTemplateAt(dir, template)) {throw new Error(`${record} holds no readable template`);}
+
+		return template;
 	};
 
-	return { home, profile, env, logs, install };
+	while (true) {
+		if (existsSync(record)) {return read();}
+
+		try {
+			mkdirSync(claim);
+		} catch {
+			try {
+				if (Date.now() - statSync(claim).mtimeMs > 120_000) {
+					rmSync(claim, { recursive: true, force: true });
+					continue;
+				}
+			} catch {
+				continue;
+			}
+
+			if (Date.now() > deadline) {throw new Error(`timed out waiting for the shared template at ${dir}`);}
+
+			sleepSync(100);
+			continue;
+		}
+
+		try {
+			if (existsSync(record)) {return read();}
+
+			const built = build();
+
+			// What a builder that died halfway left.
+			rmSync(dir, { recursive: true, force: true });
+			const published = copyTemplate(built, dir);
+
+			writeFileSync(`${record}.part`, JSON.stringify(published));
+			renameSync(`${record}.part`, record);
+
+			return published;
+		} finally {
+			rmSync(claim, { recursive: true, force: true });
+		}
+	}
+};
+
+/** A template made by running `build` on the Mac `start` gives. */
+const buildTemplate = (build: (mac: Mac) => void, start: () => Mac): Template => {
+	const mac = start();
+
+	build(mac);
+	const dir = dirname(mac.home);
+	// Compiled once here, or every copy would compile what its first command loads.
+	spawnSync("python3", ["-m", "compileall", "-q", join(mac.home, ".local", "share", "factory", "bin", "factory_core")]);
+
+	// The release tree is a copy of this repo's files, made before the folder existed, so no file in it names it.
+	const { files, links, others } = namingItself(dir, [join("home", ".local", "share", "factory", "release")]);
+
+	const env = Object.fromEntries(Object.entries(mac.env).flatMap(([name, value]) => value === undefined ? [] : [[name, value]]));
+
+	// The stand-ins and the installed commands. An install writes over some other programs in place.
+	const shared = ["bin", join("home", ".local", "share", "factory", "bin"), join("home", ".local", "share", "factory", "project-manager")];
+	const programs = others.filter((inside) => shared.some((folder) => inside.startsWith(`${folder}/`)) && statSync(join(dir, inside)).mode & 0o100);
+	sharePrograms(dir, programs);
+
+	return { dir, env, naming: { files, links }, programs };
+};
+
+/** A Mac copied for one test from the template `key` names, which `make` gives this process once. */
+const macFromTemplate = (key: string, make: () => Template): Mac => {
+	const template = templates.get(key) ?? make();
+
+	templates.set(key, template);
+	const copy = copyTemplate(template, join(scratchDir("factory-install-"), "mac"));
+
+	return macIn(copy.dir, copy.env);
+};
+
+/**
+ * A Mac with the Factory installed by `build` on a template, copied afresh for this
+ * test (fac-as77.158.1). The first test in a file that names a `key` builds the template:
+ * it takes the Mac `start` gives, a new one unless told otherwise, seeds it and installs on
+ * it in `build`, and hands it to no test; every test naming the same key gets a copy (retargeted to
+ * where it stands) whose stand-in logs hold the template install's calls. The key must
+ * name everything `build` and `start` do differently, or a test would be handed
+ * another test's Mac. A test about a first install, or one whose install must fail,
+ * retry or download, keeps its own `makeMac` and `install`; this is for a test that
+ * asks what an installed Factory does, or what a second install, a changed choice or
+ * an update does on one. An install on a copy is a second install, which skips what the
+ * template's did: files a first install must meet are put there before it, on a
+ * `makeMac` or in `build`.
+ */
+export const preparedMac = (key: string, build: (mac: Mac) => void, start: () => Mac = makeMac): Mac =>
+	macFromTemplate(key, () => buildTemplate(build, start));
+
+/**
+ * A Mac with the Factory installed from `options`, copied from a template one install
+ * built for those options — with `installArgs` passed to that one install, as
+ * `--claude` is. The template's install must succeed; a test whose install fails,
+ * retries or downloads keeps its own `makeMac` and `install`, because it asks
+ * about the install run itself.
+ */
+export const installedMac = (options: MakeMacOptions & { installArgs?: Array<string> } = {}): Mac => {
+	const { installArgs, ...macOptions } = options;
+	const key = `installed:${JSON.stringify(Object.fromEntries(Object.entries(options).sort(([a], [b]) => (a < b ? -1 : 1))))}`;
+
+	const build = (mac: Mac): void => {
+		const result = mac.install(installArgs ?? []);
+
+		if (result.status !== 0) {throw new Error(`installing the template Mac failed (${result.status}):\n${result.stdout}\n${result.stderr}`);}
+	};
+
+	const make = (): Template => buildTemplate(build, () => makeMac(macOptions));
+	const root = sharedTemplateRoot();
+
+	return macFromTemplate(key, root ? () => sharedTemplate(root, key, make) : make);
 };
 
 /**
@@ -1068,26 +1411,25 @@ export const unpackedCopy = (source: string = repoRoot): string => {
 	return copy;
 };
 
+const releaseSource = "https://example.com/factory/releases/tag/v9.9.9-test";
+
 /**
  * A release archive standing in for GitHub (fac-y6zb.2): a tarball of the Factory's tree
  * with a top-level folder, as the source archive a release tag unpacks, minus the git
  * folder, the Beads database, the live project environment and the build tooling a release
  * never ships. The one-command installer unpacks it instead of downloading, so no test
- * reaches the network, and records the version and source beside it.
+ * reaches the network, and records the version and source beside it. Made once for the tests of a
+ * file, which only read it.
  */
-export const releaseArchive = (
-	version = "9.9.9-test",
-	source = "https://example.com/factory/releases/tag/v9.9.9-test",
-) => {
+export const releaseArchive = once(() => {
 	const stage = scratchDir("factory-release-stage-");
-	const top = join(stage, `factory-${version}`);
-	copyTree(repoRoot, top);
-	const archive = trackScratch(join(tmpdir(), `factory-release-${process.pid}-${Date.now()}.tar.gz`));
+	const version = "9.9.9-test";
+	copyTree(repoRoot, join(stage, `factory-${version}`));
+	const archive = join(scratchDir("factory-release-archive-"), "factory.tar.gz");
 	execFileSync("tar", ["-czf", archive, "-C", stage, `factory-${version}`]);
-	rmSync(stage, { recursive: true, force: true });
 
-	return { archive, version, source };
-};
+	return { archive, version, source: releaseSource };
+});
 
 /**
  * A project repo on this temporary Mac, ready for install: git and Beads as `bd init`
@@ -1114,7 +1456,10 @@ export const logOf = (path: string): string => (existsSync(path) ? readFileSync(
  * decide whether to fetch pi, and the stand-in records that probe with an empty folder.
  * The parse stays total over those lines (folder "", command the probe), because
  * trimming the log would eat the leading tab that marks the empty folder and leave a
- * line with no command to read (fac-8rq). */
+ * line with no command to read (fac-8rq).
+ *
+ * An install gets the Runs' packages in a copy that then takes the place of theirs
+ * (factory_core/run_packages.py), so a call for that copy is given as one for the Runs' folder. */
 export const piCalls = (log: string): Array<{ folder: string; command: string }> =>
 	log
 		.split("\n")
@@ -1122,5 +1467,34 @@ export const piCalls = (log: string): Array<{ folder: string; command: string }>
 		.map((line) => {
 			const tab = line.indexOf("\t");
 
-			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
+			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab).replace(/run-packages\/next$/, "pi-agent"), command: line.slice(tab + 1) };
 		});
+
+/** Runs a test's body on a Mac, and removes the Mac whether or not it held. */
+export const withMac = (mac: Mac, body: (mac: Mac) => void): void => {
+	try {
+		body(mac);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+};
+
+/** An install that must succeed, as all it printed. */
+export const installed = (mac: Mac): string => {
+	const result = mac.install();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout + result.stderr;
+};
+
+/** A step of install.sh that must succeed on this Mac, as all it printed. */
+export const stepped = (mac: Mac, commands: string): string => {
+	const result = mac.step(commands);
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout + result.stderr;
+};
+
+/** Brings the old lines over into ADDONS and PARTS, as an install does first, and gives what it printed. */
+export const carried = (mac: Mac): string =>
+	stepped(mac, 'addons_py carry --profile "$profile" --person-dir "$HOME/.pi/agent"');

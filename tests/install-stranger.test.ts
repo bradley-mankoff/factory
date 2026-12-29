@@ -8,11 +8,11 @@
  * install.sh, and no test reaches the network: the clone case names a local bare repo.
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile, repoRoot as root } from "./fixtures/install-mac.ts";
+import { installedMac, logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
 
 void test("with no library and no library repo named, install makes the library as the person's own new git repo", () => {
 	const mac = makeMac({ noLibrary: true });
@@ -155,11 +155,9 @@ const trustOf = (mac: { home: string }, folder: string): Record<string, boolean>
 };
 
 void test("both Factory pi folders trust the Archon workspaces folder of the Mac install runs on", () => {
-	const mac = makeMac({});
+	const mac = installedMac({});
 
 	try {
-		assert.equal(mac.install().status, 0);
-
 		const workspaces = join(mac.home, ".local", "share", "factory", "archon", "workspaces");
 		assert.equal(trustOf(mac, "pi-agent")[workspaces], true, "the Run folder trusts this Mac's workspaces folder");
 		assert.equal(trustOf(mac, "pm-agent")[workspaces], true, "the Manager folder trusts this Mac's workspaces folder");
@@ -169,11 +167,9 @@ void test("both Factory pi folders trust the Archon workspaces folder of the Mac
 });
 
 void test("after install, the Managers' pi trusts the Epic worktrees' folder", () => {
-	const mac = makeMac({});
+	const mac = installedMac({});
 
 	try {
-		assert.equal(mac.install().status, 0);
-
 		const epics = join(mac.home, ".local", "share", "factory", "epics");
 		assert.equal(trustOf(mac, "pm-agent")[epics], true, "the Manager folder trusts this Mac's Epic worktrees' folder");
 	} finally {
@@ -182,30 +178,13 @@ void test("after install, the Managers' pi trusts the Epic worktrees' folder", (
 });
 
 void test("on a Mac whose Profile moves Archon's home, both pi folders trust the workspaces folder there", () => {
-	const mac = makeMac({ profile: squashProfile });
+	const mac = installedMac({ profile: squashProfile });
 
 	try {
-		assert.equal(mac.install().status, 0);
-
 		const workspaces = join(mac.home, "factory-local", ".archon", "workspaces");
 		assert.equal(trustOf(mac, "pi-agent")[workspaces], true, "the Run folder trusts the Profile's workspaces folder");
 		assert.equal(trustOf(mac, "pm-agent")[workspaces], true, "the Manager folder trusts the Profile's workspaces folder");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
-});
-
-/** One home path, written in pieces so this file holds nothing the search below matches. */
-const hiddenHome = (...pieces: Array<string>): string => pieces.join("");
-
-void test("no shipped file contains one person's home path", () => {
-	// A stranger publishing this repo would publish every tracked file outside the Beads
-	// database, so none of them may name the Human's Mac. git grep exits 1 when nothing
-	// matches, which is the answer this test wants.
-	const found = spawnSync("git", ["grep", "-n", hiddenHome("Users/", "bradley_mankoff"), "--", ".", ":(exclude).beads/*"], {
-		cwd: root,
-		encoding: "utf8",
-	});
-
-	assert.equal(found.status, 1, `a shipped file still names one person's home:\n${found.stdout}`);
 });

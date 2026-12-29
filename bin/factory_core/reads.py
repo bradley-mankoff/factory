@@ -12,7 +12,6 @@ from datetime import datetime
 import copy
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -134,7 +133,7 @@ class ReadBudget:
 
 
 class AskReadLimits:
-    """One `factory asks` command's time bounds: one read's limit and the whole command's.
+    """One command's time bounds, for `factory asks`, `factory wake` and `factory motion`: one read's limit and the whole's.
 
     A read gets at most the smaller of the two limits left: its own share and the
     seconds left before the whole command's deadline, so both bounds hold at once
@@ -346,7 +345,7 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
     answers None, a read that could not answer, instead of carrying its caller past
     pi-herdr-ding's 2-second kill (fac-as77.37.4). With no hard deadline, the read runs
     under `default_timeout` instead, and `default_timeout` is ignored when a hard
-    deadline is given; `limits` (`factory asks`'s AskReadLimits), when given, decides
+    deadline is given; `limits` (an AskReadLimits), when given, decides
     alone: the read runs under the smaller of its one-read and whole-command shares, and a cut-off read
     marks the limits, as a spent whole-command limit does without starting a read.
     A read cut off at its timeout is killed and waited for itself, and its output pipes are
@@ -420,15 +419,16 @@ def bd_write(bead, *args):
         sys.exit(f"factory: could not write to {bead}: bd {' '.join(args[:2])} failed")
 
 
-def bd_json(*args, hard_deadline=None):
+def bd_json(*args, hard_deadline=None, limits=None):
     """Runs the Beads CLI and reads its JSON, or None when it could not answer.
 
     bd may refuse, or print something other than its JSON on stdout (a warning, say). Both
     are a bd that could not answer, so the caller reports and skips that project. A
     `hard_deadline` already passed answers None without starting the read, and a read the
-    hard deadline cuts off is None too (fac-as77.37.4).
+    hard deadline cuts off is None too (fac-as77.37.4). Given `limits`, the read runs under
+    them instead, and one cut off at them is None too and marks the limits.
     """
-    result = run_bounded(["bd", *args], hard_deadline=hard_deadline)
+    result = run_bounded(["bd", *args], hard_deadline=hard_deadline, limits=limits)
     if result is None:
         return None
     if result.returncode != 0:
@@ -512,20 +512,35 @@ def run_or_stop(folder, what, args):
     return out
 
 
-def git_at(repo, *args):
-    """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable."""
+def git_at(repo, *args, timeout=None):
+    """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable.
+
+    Git is cut off at a timeout, where one is given, and then counts as unreadable. Only reads take one, since run_bounded lets a signal end what it runs.
+    """
+    command = ["git", "-C", repo, *args]
     try:
-        done = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+        if timeout is None:
+            done = subprocess.run(command, capture_output=True, text=True)
+        else:
+            done = run_bounded(command, default_timeout=timeout)
     except OSError:
         return None, ""
+    if done is None:
+        return None, ""
     return done.returncode, done.stdout.strip()
+
+
+def object_id(repo, revision):
+    """The id of the object a revision names, or '' where it names none."""
+    status, found = git_at(repo, "rev-parse", "--verify", "-q", revision)
+    return found if status == 0 else ""
 
 
 def branch_head(repo, branch):
     """The head sha of a branch where the repo names it locally or on origin, or ''."""
     for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
-        status, head = git_at(repo, "rev-parse", "--verify", "-q", ref)
-        if status == 0 and head:
+        head = object_id(repo, ref)
+        if head:
             return head
     return ""
 
@@ -543,6 +558,8 @@ def is_ancestor(repo, ancestor, descendant):
 
 def find_herdr():
     """The herdr command, on PATH or in the person's own bin folder, or None."""
+    import shutil  # loaded where it is used, because every factory command would pay for it
+
     found = shutil.which("herdr")
     if found:
         return found

@@ -10,17 +10,17 @@ Take the next one `bd ready --exclude-type=spike,epic` shows for this Epic, and 
 
 1. **Claim it**: `bd update <id> --claim`.
 2. **Pick the Workflow** from `$LIBRARY/factory/README.md`, which says what each is for. `factory-build` is the one for code; it shows the Human a demo by itself when the Bead carries the `demo` label. `factory-task` is for one step with no review. A Workflow of your own, or a fork, needs the `write-workflow` skill first.
-3. **Start it**, naming yourself first and the Bead last: `archon workflow run <workflow> --detach "$FACTORY_PM_AGENT · <bead id>"`. Push your branch first, because a Run starts from the branch as origin has it. A line that says it is queued means it is started and waiting: do not start it again and do not wait on the call.
+3. **Start it**, naming yourself first and the Bead last: `archon workflow run <workflow> --detach "$FACTORY_PM_AGENT · <bead id>"`. Push your branch first, because a Run starts from the branch as origin has it. A line that says it is queued means it starts by itself when its turn comes, and a Notice then names the Run or says why Archon refused it: do not start it again and do not wait for it. While it only waits, `factory unqueue <bead id>` takes it back.
 4. **Record it** on the Bead when you know the Run id: `bd comments add <id> "Run <run id> $(~/.local/share/factory/bin/run-link <run id>) started with <workflow>."`, with the check command when you gave one.
 5. **Do not poll.** The Run's ending arrives as a Notice. Look sooner only with `archon workflow get <run id>` or `archon workflow logs <run id>`, and stop one only with `archon workflow cancel <run id>`, which sends no Notice.
 
-**A narrower check.** When the project's full check is slow, or fails on the base for tests this Bead cannot affect, add `--input check_command='<command>'` before `--detach`. Scope it by what the change can reach, shared code included. It judges the work and the reviews; the full check still runs before anything lands. In a Node project with a root `package-lock.json`, begin it with `~/.local/share/factory/bin/shared-deps &&`, and never run an installer over the `node_modules` link that makes.
+**A narrower check.** A project that names a Bead check (`FACTORY_BEAD_CHECK` in `.archon/.env`) needs none from you. Where it names none and its full check is slow, or fails on the base for tests this Bead cannot affect, add `--input check_command='<command>'` before `--detach`. Scope it by what the change can reach, shared code included. Have it run test files at most two at a time, and never have it run an installer: the Run puts a Node project's locked dependencies in place. In `factory-build` it judges the work and the reviews, and the full check still runs before the landing.
 
 ## When a Run ends
 
 Read the Run and the Bead before you act.
 
-- **It landed.** The Run recorded itself and closed the Bead. Pull nothing: the landing updated your worktree. Pass on to your Epic Owner any notes the spec review left on the Bead, naming the Run, the Bead and how many, and go on without waiting. A Bead labelled `after-landing` stays open for the steps its description names: do them, then close it. Then remove the Run's worktree with the command its Notice gives, and its demo video, `$FACTORY_DEMOS/<run id>.mp4`.
+- **It landed.** The Run recorded itself and closed the Bead. Pull nothing: the landing updated your worktree. Pass on to your Epic Owner any notes the spec review left on the Bead, naming the Run, the Bead and how many, and go on without waiting. A Bead labelled `after-landing` stays open for the steps its description names: do them, then close it. Then remove the Run's worktree with the command its Notice gives.
 - **The machine failed, for the first time in this Run**: the work step timed out with its work committed, a check died waiting for its slot, or a model's provider timed out. Go on at once without asking. When the work step itself failed, start the same Workflow with `--adopt <run id>`; when a later step did, `archon workflow resume <run id> --detach`. Give an adopting Run the same message and check command again, and no `--base`.
 - **Anything else that did not land**, a second machine failure included. Comment on the Bead: `Run <run id>, Workflow <name>: ended without a landing at <step>. <What went wrong.>` Then tell your Epic Owner the Run, the Bead, the step, and the withheld findings or the failing check, and leave the branch and worktree as they are. Start nothing on that Bead until the answer comes, and then do what it says.
 
@@ -28,9 +28,9 @@ A withheld Run's work is on its branch, so its worktree goes only when the work 
 
 ## A demo gate
 
-The Notice names the video. Watch all of it first, as the `record-demo` skill says. What you can name as wrong is a defect and never the Human's question: an error on screen, text that overlaps or is cut off, an internal name or id, a control that is there only for testing. Those go back for rework, not to the Human.
+The Notice names the demo. Look through all of it before you ask, as the `record-demo` skill says: write a slideshow's pictures out with `~/.local/share/factory/skills/record-demo/slideshow --extract $FACTORY_DEMOS/<run id>.html <a folder you made>` and read each one, or watch the whole video, `$FACTORY_DEMOS/<run id>.mp4`. What you can name as wrong is a defect and never the Human's question: an error on screen, text that overlaps or is cut off, an internal name or id, a control that is there only for testing. Those go back for rework, not to the Human.
 
-Then `factory ask <bead id> gate "<the question>"`: in one plain sentence what the new piece is for, then what the video shows, with its link as the Notice gives it. The Human judges how it looks and feels and whether it fits, from the video alone. His yes lands it. His no goes to your Epic Owner, who tells you what to rework.
+Then `factory ask <bead id> gate "<the question>"`: the question is the Notice's own sentences about the piece, word for word, with the demo's link. The Human judges how it looks and feels and whether it fits, from the demo alone. His yes lands it. His no goes to your Epic Owner, who tells you what to rework. Once you have acted on his answer, delete that demo file by its exact path.
 
 ## When every Bead is done
 

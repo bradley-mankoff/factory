@@ -16,11 +16,13 @@
  * stand-in factory's process (fac-as77.141.5).
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
+import { managerPiSpawn } from "./fixtures/manager-pi.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -30,6 +32,9 @@ const herdrIntegration = path.join(repoRoot, "tests", "fixtures", "herdr-blocked
 
 /** Holds each model turn open so a test reads the turn-level check before the run settles. */
 const turnDelay = path.join(repoRoot, "tests", "fixtures", "turn-delay.ts");
+
+/** Gives a session's lookups the limit its test has written, from one turn to the next. */
+const blockedMarkTimeout = path.join(repoRoot, "tests", "fixtures", "blocked-mark-timeout.ts");
 const pane = "w1:p1";
 
 /** The JSON `factory asks --json` lists for the project, written by the test. */
@@ -63,18 +68,18 @@ type Fixtures = {
 	outsideHerdr?: boolean;
 	/** The pane this session is, as FACTORY_PM_AGENT names it: the pane that asked an Ask is read against it. Unset, the session names no pane. */
 	paneName?: string;
+	/** The Epic this session leads, as FACTORY_EO_EPIC or FACTORY_EM_EPIC names it for its role, with its pane name. */
+	epic?: string;
 	/** The herdr tab this session is in, as HERDR_TAB_ID names it. Unset, the session names no tab to rename. */
 	tabId?: string;
 	/** The tab's own label, as the stand-in herdr holds it. Unset, the tab is named pm-calc. */
 	tabLabel?: string;
 	/** Make the stand-in herdr fail every call, the way a Manager that cannot reach herdr would meet it. */
 	herdrFails?: boolean;
-	/** The seconds the extension gives one `factory asks` lookup before it stops it, as FACTORY_BLOCKED_MARK_TIMEOUT_MS names it; unset, the production 150 seconds stand. */
-	factoryTimeoutMs?: string;
 	/** Make the stand-in herdr never answer its first call (it sleeps until stopped), the way a hung herdr would meet the tab update. */
 	herdrHangsFirst?: boolean;
-	/** The milliseconds each `herdr` call may run before the extension stops it, as FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS names it; unset, the production 5 seconds stand. */
-	herdrTimeoutMs?: string;
+	/** The milliseconds each short call may run before the extension stops it, as FACTORY_BLOCKED_MARK_SHORT_CALL_TIMEOUT_MS names it; unset, the production 5 seconds stand. */
+	shortCallTimeoutMs?: string;
 };
 
 type Machine = {
@@ -97,6 +102,8 @@ type Machine = {
 	factoryStatusFile: string;
 	/** The file whose removal lets a held `factory` answer. */
 	factoryHold: string;
+	/** The file holding the milliseconds one `factory` lookup may run; without it the production limit stands. */
+	factoryTimeoutFile: string;
 	/** The file whose removal lets a held model reply. */
 	replyHold: string;
 	/** The file whose removal lets a held `herdr` call answer, when a test writes one. */
@@ -136,10 +143,14 @@ function writeAsks(file: string, asks: Array<unknown>): void {
 function makeMachine(fixtures: Fixtures): Machine {
 	const root = scratchDir("factory-blocked-mark-");
 	const home = path.join(root, "home");
-	const repo = path.join(root, "repo");
+	// The project folder is named calc, for the pane names the fixtures carry (pm-calc and
+	// its Epic pair), and is a git repo, so bin/pm-pane can name a Manager from its main
+	// checkout as a launcher's session does.
+	const repo = path.join(root, "calc");
 	const bin = path.join(root, "bin");
 	fs.mkdirSync(home, { recursive: true });
 	fs.mkdirSync(repo, { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
 	fs.mkdirSync(bin, { recursive: true });
 	fs.mkdirSync(path.join(root, "pi-agent"), { recursive: true });
 	const factoryLog = path.join(root, "factory.log");
@@ -150,6 +161,7 @@ function makeMachine(fixtures: Fixtures): Machine {
 	const herdrLog = path.join(root, "herdr.log");
 	const blockedLog = path.join(root, "blocked.jsonl");
 	const factoryHold = path.join(root, "factory.hold");
+	const factoryTimeoutFile = path.join(root, "factory.timeout");
 	const replyHold = path.join(root, "reply.hold");
 	const herdrHold = path.join(root, "herdr.hold");
 	const asksFile = path.join(root, "asks.json");
@@ -236,6 +248,7 @@ exit 0
 		providerLog: path.join(root, "requests.jsonl"),
 		asksFile,
 		factoryHold,
+		factoryTimeoutFile,
 		replyHold,
 		herdrHold,
 		tabLabelFile,
@@ -253,7 +266,8 @@ function setAsks(machine: Machine, asks: Array<unknown>): void {
 const askCall = (machine: Machine): string =>
 	`asks --project ${fs.realpathSync(machine.repo)} --open --json`;
 
-/** Releases a held command: `factory` or the model replies once its hold file is gone. */
+/** Removes a file the test wrote: a held command replies once its hold file is gone, and the
+ * production lookup limit is back at the next turn once the limit's file is. */
 function release(file: string): void {
 	fs.rmSync(file, { force: true });
 }
@@ -284,6 +298,11 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 
 	for (const key of Object.keys(env)) {if (key.startsWith("HERDR_")) {delete env[key];}}
 
+	// The check can run inside a Run or a Manager; the sessions it starts are a plain Mac's, so
+	// the runner's own Factory marks never reach them. FACTORY_MANAGER_PID is named by startPi
+	// itself, the way a launcher names it (see there).
+	for (const key of ["WORKFLOW_ID", "ARCHON_NODE_EXECUTION", "FACTORY_RUN_PID", "FACTORY_MANAGER_PID", "FACTORY_EO_EPIC", "FACTORY_EM_EPIC"]) {delete env[key];}
+
 	const child: NodeJS.ProcessEnv = {
 		...env,
 		HOME: machine.home,
@@ -300,6 +319,7 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 		FACTORY_ASKS: machine.asksFile,
 		FACTORY_STATUS: machine.factoryStatusFile,
 		FACTORY_HOLD: machine.factoryHold,
+		BLOCKED_MARK_TIMEOUT_FILE: machine.factoryTimeoutFile,
 		HERDR_HOLD: machine.herdrHold,
 		HERDR_LOG: machine.herdrLog,
 		HERDR_TAB_LABEL: machine.tabLabelFile,
@@ -316,6 +336,10 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	if (machine.fixtures.paneName) {child.FACTORY_PM_AGENT = machine.fixtures.paneName;}
 	else {delete child.FACTORY_PM_AGENT;}
 
+	// The Epic this session leads, when the fixture names one, under the variable its role carries.
+	if (machine.fixtures.epic && machine.fixtures.paneName?.startsWith("eo-")) {child.FACTORY_EO_EPIC = machine.fixtures.epic;}
+	else if (machine.fixtures.epic && machine.fixtures.paneName?.startsWith("em-")) {child.FACTORY_EM_EPIC = machine.fixtures.epic;}
+
 	// The tab the session is in, when the fixture names one: the inherited HERDR_TAB_ID was
 	// cleared above, so a session names no tab unless the test chose one.
 	if (machine.fixtures.tabId) {child.HERDR_TAB_ID = machine.fixtures.tabId;}
@@ -325,14 +349,13 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	if (machine.fixtures.herdrHangsFirst) {child.HERDR_STUB_HANG_FIRST = "1";}
 	else {delete child.HERDR_STUB_HANG_FIRST;}
 
-	// The herdr-call limit the test names, when it names one, the way the lookup limit is named above.
-	if (machine.fixtures.herdrTimeoutMs) {child.FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS = machine.fixtures.herdrTimeoutMs;}
-	else {delete child.FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS;}
+	// The short-call limit the test names, when it names one, so the inherited environment's never reaches the session.
+	if (machine.fixtures.shortCallTimeoutMs) {child.FACTORY_BLOCKED_MARK_SHORT_CALL_TIMEOUT_MS = machine.fixtures.shortCallTimeoutMs;}
+	else {delete child.FACTORY_BLOCKED_MARK_SHORT_CALL_TIMEOUT_MS;}
 
-	// The lookup limit the test names, when it names one: the inherited environment's
-	// never reaches the session, so the production 150 seconds stand otherwise.
-	if (machine.fixtures.factoryTimeoutMs) {child.FACTORY_BLOCKED_MARK_TIMEOUT_MS = machine.fixtures.factoryTimeoutMs;}
-	else {delete child.FACTORY_BLOCKED_MARK_TIMEOUT_MS;}
+	// The inherited lookup limit never reaches the session: a test that needs a short one
+	// writes it for the timeout fixture.
+	delete child.FACTORY_BLOCKED_MARK_TIMEOUT_MS;
 
 	return child;
 }
@@ -374,20 +397,26 @@ const piArgs = (run: Array<string>, extensions: Array<string>): Array<string> =>
  * command line's extensions in a Project Manager's session. `continueSession` starts it on
  * the folder's most recent session, as `pi --continue` does for a resumed Project Manager.
  * `turnDelay` loads the turn-delay fixture last, so each model turn stays open long enough
- * for the turn-level check's answer to come back before the run settles. */
-function startPi(machine: Machine, options: { continueSession?: boolean; turnDelay?: boolean } = {}): Pi {
-	const extensions = [blockedMark, testProvider, herdrIntegration, ...(options.turnDelay ? [turnDelay] : [])];
+ * for the turn-level check's answer to come back before the run settles. `lookupLimit` loads
+ * the timeout fixture first, so the limit a test wrote stands before a turn's first check. */
+function startPi(machine: Machine, options: { continueSession?: boolean; turnDelay?: boolean; lookupLimit?: boolean } = {}): Pi {
+	const extensions = [
+		...(options.lookupLimit ? [blockedMarkTimeout] : []),
+		blockedMark,
+		testProvider,
+		herdrIntegration,
+		...(options.turnDelay ? [turnDelay] : []),
+	];
+
 	const env = childEnv(machine);
 
 	// The turn-delay fixture holds each turn open this long; a second covers the check's
 	// answer with room for a loaded Mac.
 	if (options.turnDelay) { env.TURN_DELAY_MS = "1000"; }
 
-	const child: ChildProcess = spawn(
-		piOnPath(),
-		piArgs(["--mode", "rpc", ...(options.continueSession ? ["--continue"] : [])], extensions),
-		{ cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env },
-	);
+	// Started as a Manager's own pi, naming its process number as the launchers do.
+	const spawned = managerPiSpawn(piOnPath(), piArgs(["--mode", "rpc", ...(options.continueSession ? ["--continue"] : [])], extensions));
+	const child: ChildProcess = spawn(spawned.command, spawned.argv, { cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env });
 
 	let buffer = "";
 	let stderr = "";
@@ -576,36 +605,70 @@ async function waitForEvents(file: string, count: number): Promise<Array<Blocked
 const factoryPidOf = (machine: Machine): number =>
 	Number(fs.existsSync(machine.factoryPid) ? fs.readFileSync(machine.factoryPid, "utf8").trim() : "");
 
+/** Whether process `pid` is still in the process table. */
+const isRunning = (pid: number): boolean => {
+	try {
+		process.kill(pid, 0);
+
+		return true;
+	} catch {
+		return false;
+	}
+};
+
 /** Wait until process `pid` is gone, so a test reads a stopped lookup from the process
  * table rather than from a log the stopped process could no longer write. */
 async function waitForPidGone(pid: number, timeoutMs = 5000): Promise<void> {
 	await waitUntil(
 		() => pid,
-		() => {
-			try {
-				process.kill(pid, 0);
-
-				return false;
-			} catch {
-				return true;
-			}
-		},
+		() => !isRunning(pid),
 		() => `the stand-in factory process ${pid} is still running`,
 		timeoutMs,
 	);
 }
 
-/** How long a test waits before reading the events when it expects none: the extension asks
- * factory at the turn's start and end, and the event arrives once the answer is read, so a
- * test that read at once could miss one still on its way. */
-const QUIET_MS = 1000;
+/** How long nothing may happen before a test reads what the extension did not do. It is counted from
+ * the end of the last lookup, and all that is left then is for pi to read that lookup's answer, move
+ * the mark and start a follow-up, so it need not cover the lookup's own time. */
+const QUIET_MS = 300;
 
-/** Waits that window out, then returns the events herdr's integration would have been told,
- * for a test that expects none. */
+/** Whether a lookup the stand-in factory began is still running: it writes its log line first, its
+ * pid next, and that it has read the Asks last. */
+const lookupRuns = (machine: Machine): boolean => {
+	if (lines(machine.factoryRead).length < lines(machine.factoryLog).length) {return true;}
+
+	return lines(machine.factoryLog).length > 0 && isRunning(factoryPidOf(machine));
+};
+
+/** Waits until no `factory` lookup has run or started for QUIET_MS, so a test starts from a drained
+ * check loop. Checks asked for while a lookup runs are answered by one follow-up lookup, so a turn's
+ * start, turn-end and settle checks read two or three times between them, and no exact count is
+ * promised. */
+async function waitForChecksDrained(machine: Machine): Promise<void> {
+	const deadline = Date.now() + 15_000;
+	let lastCount = lines(machine.factoryLog).length;
+	let quietSince = Date.now();
+
+	while (Date.now() - quietSince < QUIET_MS) {
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
+
+		const count = lines(machine.factoryLog).length;
+
+		if (count !== lastCount || lookupRuns(machine)) {
+			lastCount = count;
+			quietSince = Date.now();
+		}
+
+		if (Date.now() > deadline) {throw new Error("factory lookups never went quiet");}
+	}
+}
+
+/** Waits until the checks are drained, then returns the events herdr's integration would have been
+ * told, for a test that expects none more. */
 async function quietEvents(machine: Machine): Promise<Array<BlockedEvent>> {
-	await new Promise((resolve) => {
-		setTimeout(resolve, QUIET_MS);
-	});
+	await waitForChecksDrained(machine);
 
 	return events(machine.blockedLog);
 }
@@ -622,33 +685,6 @@ async function waitForTabLabel(machine: Machine, label: string, timeoutMs = 15_0
 		() => `the tab label holds ${JSON.stringify(tabLabelOf(machine))}, not ${JSON.stringify(label)}`,
 		timeoutMs,
 	);
-}
-
-/** Waits until no new `factory` lookup has started for QUIET_MS, so a test starts from a
- * drained check loop. Checks asked for while a lookup runs are answered by one follow-up
- * lookup, so a turn's start, turn-end and settle checks read two or three times between
- * them, and no exact count is promised. */
-async function waitForChecksDrained(machine: Machine): Promise<void> {
-	const deadline = Date.now() + 15_000;
-	let lastCount = lines(machine.factoryLog).length;
-	let lastChange = Date.now();
-
-	for (;;) {
-		const count = lines(machine.factoryLog).length;
-
-		if (count !== lastCount) {
-			lastCount = count;
-			lastChange = Date.now();
-		}
-
-		if (count > 0 && Date.now() - lastChange >= QUIET_MS) {return;}
-
-		if (Date.now() > deadline) {throw new Error("factory lookups never went quiet");}
-
-		await new Promise((resolve) => {
-			setTimeout(resolve, 20);
-		});
-	}
 }
 
 /** Runs the first turn to its end and waits until the open Ask's mark has been raised and
@@ -804,7 +840,6 @@ void test("a later turn with the Ask still open raises no second event", async (
 	try {
 		await firstTurnMarked(machine, pi);
 		await pi.turn("read the Run's report");
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -971,7 +1006,6 @@ void test("a factory that cannot answer leaves a standing mark alone", async () 
 
 		fs.writeFileSync(machine.asksFile, "bd: could not read the Beads database\n");
 		await pi.turn("read the Run's report");
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -994,7 +1028,6 @@ void test("a lookup that exits nonzero after printing an empty list leaves a sta
 		setAsks(machine, []);
 		fs.writeFileSync(machine.factoryStatusFile, "1\n");
 		await pi.turn("read the Run's report");
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -1099,6 +1132,258 @@ void test("when the Ask is answered the waiting mark comes off the tab label, le
 	}
 });
 
+void test("an Epic Manager's open Ask leaves the raised hand on the shared tab when the Epic Owner checks", async () => {
+	// An Epic Owner and its Epic Manager share one tab (bin/pm-pane), and the Manager's check
+	// raised the hand on it. The Owner has no Ask of its own, so its pane stays unmarked, but
+	// its check must not take the hand off while the Manager in the same tab still waits
+	// (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.1", asking_pane: "em-calc-fac-9" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+
+		assert.deepEqual(await quietEvents(machine), [], "the Owner's own pane is not marked for the Manager's Ask");
+		assert.equal(tabLabelOf(machine), "\u270b fac-9", "the shared tab keeps its raised hand while the Epic Manager waits");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an Epic Owner's open Ask leaves the raised hand on the shared tab when the Epic Manager checks", async () => {
+	// The same shared tab with the roles exchanged: the Owner's Ask waits, the Manager has
+	// none of its own, and the Manager's check leaves the hand standing (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "em-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9", asking_pane: "eo-calc-fac-9" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("build the next Bead");
+
+		assert.deepEqual(await quietEvents(machine), [], "the Manager's own pane is not marked for the Owner's Ask");
+		assert.equal(tabLabelOf(machine), "\u270b fac-9", "the shared tab keeps its raised hand while the Epic Owner waits");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("when neither Manager of an Epic has an open Ask, a session restarted since the hand went up takes it off the shared tab", async () => {
+	// The hand stands on the tab from before this session -- the Manager it belongs to ran
+	// before a restart, and this fresh session never raised its own pane mark. With no open
+	// Ask from either Manager sharing the tab, this session's first check takes the hand off
+	// anyway, leaving the tab's own name (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "no Ask of either Manager is open, so no pane is marked");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask from another Epic's Manager does not keep the raised hand on this shared tab", async () => {
+	// A different Epic has its own tab: its Manager's Ask leaves this tab's hand to be taken
+	// off by a check here that finds neither of this Epic's Managers waiting (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-10.1", asking_pane: "em-calc-fac-10" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "another Epic's Ask marks no pane here");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask from the Project Manager does not keep the raised hand on an Epic's shared tab", async () => {
+	// The Project Manager sits in its own tab (its label reads PM): its Ask is not a question
+	// from either Manager sharing this Epic's tab, so it does not hold this tab's hand up
+	// (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9", asking_pane: "pm-calc" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "the Project Manager's Ask marks no pane here");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an Epic Manager's Ask leaves the hand on the shared tab when their pane names took pm-pane's hashed long form", async () => {
+	// For a long Epic id bin/pm-pane names the pair in its hashed form, which shares no
+	// suffix between eo- and em- (these are the names it prints for this Epic id and project):
+	// the other Manager's Ask, on a Bead of this session's Epic, still holds this tab's hand
+	// up (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-as77-179-long-d16f36",
+		epic: "fac-as77.179-long-epic-identifier-42",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-42long",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-as77.179-long-epic-identifier-42.1", asking_pane: "em-calc-fac-as77-179-long-2d6bf5" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+
+		assert.deepEqual(await quietEvents(machine), [], "the Owner's own pane is not marked for the Manager's Ask");
+		assert.equal(tabLabelOf(machine), "\u270b fac-42long", "the shared tab keeps its raised hand while the Epic Manager waits");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("when neither Manager of an Epic has an open Ask, the Epic Manager's check takes the hand off their shared tab too", async () => {
+	// Criterion 2 with the roles exchanged: a fresh Epic Manager session, a hand left on the
+	// tab from before its restart and no open Ask from either Manager sharing it, takes the
+	// hand off (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "em-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("build the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "no Ask of either Manager is open, so no pane is marked");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask from an Epic nested under this one does not keep the raised hand on this shared tab", async () => {
+	// fac-9.51 is an Epic of its own, nested under fac-9: its Beads' ids start with fac-9.,
+	// but its Manager is not the Manager sharing this tab. The hand already on this tab comes
+	// off at this check, which finds neither of this Epic's Managers waiting (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.51.2", asking_pane: "em-calc-fac-9-51" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "the nested Epic's Ask marks no pane here");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask from an Epic nested under this one puts no hand on this shared tab", async () => {
+	// The same nested Epic's Ask, on the nested Epic itself, with this tab unmarked: this
+	// check raises nothing here (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.51", asking_pane: "em-calc-fac-9-51" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+
+		assert.deepEqual(await quietEvents(machine), [], "the nested Epic's Ask marks no pane here");
+		assert.equal(tabLabelOf(machine), "fac-9", "no hand goes up on this tab for another Epic's question");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("when the other Manager's name cannot be read, a check with no Ask of its own leaves the shared tab as it stands", async () => {
+	// Naming the counterpart reads the session's folder (its main checkout, then bin/pm-pane),
+	// and that naming can fail or run past its limit, as on a Mac too busy to start the
+	// programs in time. That is not word that nobody waits in this tab: with no Ask of this
+	// pane's own, the check leaves the hand on it rather than clearing the mark on a guess.
+	// The folder goes away while the first lookup is held, before any check has named the
+	// counterpart, so naming fails while herdr still answers (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.1", asking_pane: "em-calc-fac-9" }],
+		factoryHolds: "every",
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		fs.writeFileSync(machine.replyHold, "");
+		pi.send("plan the next Bead");
+		await waitForLines(machine.factoryRead, 1);
+		fs.rmSync(machine.repo, { recursive: true, force: true });
+		release(machine.factoryHold);
+		release(machine.replyHold);
+		await pi.waitForSettled(1);
+
+		assert.deepEqual(await quietEvents(machine), [], "the Owner's own pane is not marked for the Manager's Ask");
+		assert.equal(tabLabelOf(machine), "\u270b fac-9", "an unread name never takes the hand off a tab whose other Manager may still wait");
+	} finally {
+		release(machine.replyHold);
+		release(machine.factoryHold);
+		await pi.stop();
+	}
+});
+
 void test("a Manager that cannot reach herdr still runs and marks its pane blocked", async () => {
 	// Every herdr call fails here, the way a Manager on a Mac herdr cannot be reached would
 	// meet it: the turn still settles, the pane mark still rises, and the tab is left alone.
@@ -1150,7 +1435,6 @@ void test("an Ask that comes back after a clear raises the mark again", async ()
 
 		setAsks(machine, OPEN_ASK);
 		await pi.turn("ask the next question");
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -1244,7 +1528,6 @@ void test("a standing mark stays up when an overtaken empty answer's follow-up l
 		fs.writeFileSync(machine.factoryStatusFile, "1\n");
 		release(machine.factoryHold);
 		await waitForLines(machine.factoryLog, callsBefore + 2);
-		await waitForChecksDrained(machine);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -1345,7 +1628,7 @@ void test("a herdr call that hangs is stopped at its limit, and an Ask answered 
 	// answers must be stopped at its limit (here shortened to 300ms): the pane
 	// mark still rises, the loop is freed, and the follow-up lookup for the Ask
 	// answered meanwhile clears it in moments instead of never (fac-as77.141).
-	const machine = makeMachine({ asks: OPEN_ASK, tabId: "w1:t1", tabLabel: "pm-calc", herdrHangsFirst: true, herdrTimeoutMs: "300" });
+	const machine = makeMachine({ asks: OPEN_ASK, tabId: "w1:t1", tabLabel: "pm-calc", herdrHangsFirst: true, shortCallTimeoutMs: "300" });
 	const pi = startPi(machine);
 
 	try {
@@ -1365,12 +1648,14 @@ void test("a herdr call that hangs is stopped at its limit, and an Ask answered 
 });
 
 void test("a factory that never answers is stopped at the limit, a standing mark stays up, and the next check starts a new lookup", async () => {
-	const machine = makeMachine({ asks: OPEN_ASK, factoryTimeoutMs: "1200" });
-	const pi = startPi(machine);
+	const machine = makeMachine({ asks: OPEN_ASK });
+	const pi = startPi(machine, { lookupLimit: true });
 
 	try {
 		await firstTurnMarked(machine, pi);
 		const callsBefore = lines(machine.factoryLog).length;
+		// Only the sleeping lookups get this short limit, from the next turn's start.
+		fs.writeFileSync(machine.factoryTimeoutFile, "1200\n");
 		fs.writeFileSync(machine.factoryHold, "every\n");
 		const heldAt = Date.now();
 		await pi.turn("work while factory sleeps");
@@ -1386,9 +1671,14 @@ void test("a factory that never answers is stopped at the limit, a standing mark
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
 		], "the standing mark stays up through the stopped lookups");
 
-		release(machine.factoryHold);
+		// The lookup that clears the mark is an ordinary one, which a busy Mac may not
+		// finish in 1.2 seconds, so it gets the production limit back (fac-as77.180.4). The
+		// hold stands until the turn has settled, so this turn's checks ask for a lookup
+		// after the limit is back and the Ask is answered.
+		release(machine.factoryTimeoutFile);
 		setAsks(machine, ANSWERED_ASK);
 		await pi.turn("take up the answer");
+		release(machine.factoryHold);
 
 		assert.deepEqual(await waitForEvents(machine.blockedLog, 2), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -1402,17 +1692,36 @@ void test("a factory that never answers is stopped at the limit, a standing mark
 void test("a helper agent in print mode hands back its answer and never looks up the Manager's Asks", async () => {
 	// fac-as77.141.5: the subagent tool starts pi the way this test does -- JSON output,
 	// print mode, no session -- with the Manager's pane variables inherited, so this
-	// extension loads in the helper too. The stand-in factory is held, slower than the
-	// helper's turn, so a lookup started here could only answer after the helper's
-	// session is gone, on a stale context. The helper does no lookup and touches no
-	// mark or tab, and hands back its answer instead.
+	// extension loads in the helper too. The helper does no lookup and touches no
+	// mark or tab, and hands back its answer instead. Its reply is held while the test
+	// watches the stand-in factory, so a lookup started here would write its log line
+	// while the helper's turn is still open, instead of racing the session's end.
 	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "every", tabId: "w1:t1" });
 
+	// The Manager's pane variables, as a helper sent by a Manager inherits them (who.ts):
+	// FACTORY_PM_AGENT names the Manager's pane and FACTORY_MANAGER_PID is the Manager's own
+	// number — this runner's number stands in here, never the helper's own. childEnv takes the
+	// pane name away when a fixture names none and the harness strips the runner's marks, so
+	// without these the session reads as the person's own and the extension races a lookup
+	// against its shutdown instead of standing down as a helper. The Run marks go too, so the
+	// Manager inheritance alone tells who this session is.
+	const env = childEnv(machine);
+	env.FACTORY_PM_AGENT = "pm-calc";
+	env.FACTORY_MANAGER_PID = String(process.pid);
+	delete env.WORKFLOW_ID;
+	delete env.FACTORY_RUN_PID;
+
+	// Detached, so the finally below can stop the helper whole — pi and anything it spawned, in its group.
 	const child: ChildProcess = spawn(
 		piOnPath(),
 		[...piArgs(["--mode", "json", "-p", "--no-session"], [blockedMark, testProvider, herdrIntegration]), "say what you found"],
-		{ cwd: machine.repo, stdio: ["ignore", "pipe", "pipe"], env: childEnv(machine) },
+		{ cwd: machine.repo, detached: true, stdio: ["ignore", "pipe", "pipe"], env },
 	);
+
+	// Hold the model's reply, so the helper's turn stays open while the test watches for a
+	// lookup below. The request reaching the provider comes after the session-start and
+	// agent-start checks, which are the ones that would have spawned a lookup by then.
+	fs.writeFileSync(machine.replyHold, "");
 
 	let stdout = "";
 	let stderr = "";
@@ -1426,16 +1735,41 @@ void test("a helper agent in print mode hands back its answer and never looks up
 	});
 
 	try {
-		const code = await new Promise<number | null>((resolve) => {
-			const timer = setTimeout(() => {
-				child.kill("SIGKILL");
-			}, 20_000);
+		const exited = (): boolean => child.exitCode !== null || child.signalCode !== null;
 
-			child.once("exit", (exitCode) => {
-				clearTimeout(timer);
-				resolve(exitCode);
+		// While the reply is held, watch the stand-in factory for QUIET_MS from the request
+		// reaching the provider, breaking at once on a lookup's log line: a helper that looked
+		// up its Manager's Asks has written that line by then, and one that did not has had
+		// the same time to do it. Only then is the reply let go to end the turn. The request
+		// itself, and the helper's exit after it, take the five-minute hang limit in
+		// tests/fixtures/hang-limit.ts, so a helper hung for good fails this test naming the
+		// wait instead of holding the check, and the finally below stops it whole.
+		const hang = hangLimit();
+
+		while (lines(machine.providerLog).length === 0 && !exited()) {
+			hang.failIfHung(`the helper's request never reached the test provider\nstderr: ${stderr}`);
+
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
 			});
+		}
+
+		const requestedAt = Date.now();
+
+		while (lines(machine.factoryLog).length === 0 && Date.now() - requestedAt < QUIET_MS) {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
+		}
+
+		release(machine.replyHold);
+
+		const exitedPromise = new Promise<number | null>((resolve) => {
+			if (exited()) {resolve(child.exitCode);}
+			else {child.once("exit", (exitCode) => {resolve(exitCode);});}
 		});
+
+		const code = await hang.untilEnded(exitedPromise, "the helper never exited after its reply was let go");
 
 		assert.equal(code, 0, `the helper exits 0, not crashed on its Manager's waiting mark\nstderr: ${stderr}\nstdout: ${stdout}`);
 		assert.ok(stdout.includes("answered"), `the helper's answer is printed\nstdout: ${stdout}`);
@@ -1443,9 +1777,89 @@ void test("a helper agent in print mode hands back its answer and never looks up
 		assert.deepEqual(lines(machine.herdrLog), [], "the stand-in herdr was never started for the helper");
 		assert.deepEqual(events(machine.blockedLog), [], "no mark is raised in the helper");
 	} finally {
+		release(machine.replyHold);
 		release(machine.factoryHold);
+		stopProgram(child);
+	}
+});
 
-		if (child.exitCode === null) {child.kill("SIGKILL");}
+void test("an agent carrying a Manager's name and no Manager process number touches neither mark nor tab", async () => {
+	// An agent a Manager starts without FACTORY_MANAGER_PID -- the variable its launcher sets
+	// to its own process number -- carries the Manager's pane name but is not the Manager:
+	// who.ts counts it a helper, so this extension stands down here exactly as it does for a
+	// helper sent with the number inherited (fac-as77.179.7). Driven the way the subagent tool
+	// drives pi, with its reply held while the test watches, as in the helper test above.
+	const machine = makeMachine({
+		asks: [{ ...OPEN_ASK[0], asking_pane: "pm-calc" }],
+		factoryHolds: "every",
+		tabId: "w1:t1",
+		tabLabel: "pm-calc",
+	});
+
+	const env = childEnv(machine);
+	env.FACTORY_PM_AGENT = "pm-calc";
+	delete env.FACTORY_MANAGER_PID;
+	delete env.WORKFLOW_ID;
+	delete env.FACTORY_RUN_PID;
+
+	const child: ChildProcess = spawn(
+		piOnPath(),
+		[...piArgs(["--mode", "json", "-p", "--no-session"], [blockedMark, testProvider, herdrIntegration]), "say what you found"],
+		{ cwd: machine.repo, detached: true, stdio: ["ignore", "pipe", "pipe"], env },
+	);
+
+	fs.writeFileSync(machine.replyHold, "");
+
+	let stdout = "";
+	let stderr = "";
+	child.stdout!.setEncoding("utf8");
+	child.stdout!.on("data", (chunk: string) => {
+		stdout += chunk;
+	});
+	child.stderr!.setEncoding("utf8");
+	child.stderr!.on("data", (chunk: string) => {
+		stderr += chunk;
+	});
+
+	try {
+		const exited = (): boolean => child.exitCode !== null || child.signalCode !== null;
+		const hang = hangLimit();
+
+		while (lines(machine.providerLog).length === 0 && !exited()) {
+			hang.failIfHung(`the agent's request never reached the test provider\nstderr: ${stderr}`);
+
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
+		}
+
+		const requestedAt = Date.now();
+
+		while (lines(machine.factoryLog).length === 0 && Date.now() - requestedAt < QUIET_MS) {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
+		}
+
+		release(machine.replyHold);
+
+		const exitedPromise = new Promise<number | null>((resolve) => {
+			if (exited()) {resolve(child.exitCode);}
+			else {child.once("exit", (exitCode) => {resolve(exitCode);});}
+		});
+
+		const code = await hang.untilEnded(exitedPromise, "the agent never exited after its reply was let go");
+
+		assert.equal(code, 0, `the agent exits 0, not crashed on its Manager's waiting mark\nstderr: ${stderr}\nstdout: ${stdout}`);
+		assert.ok(stdout.includes("answered"), `the agent's answer is printed\nstdout: ${stdout}`);
+		assert.deepEqual(lines(machine.factoryLog), [], "the stand-in factory was never started for the agent");
+		assert.deepEqual(lines(machine.herdrLog), [], "the stand-in herdr was never started for the agent");
+		assert.deepEqual(events(machine.blockedLog), [], "no pane mark is raised for the agent");
+		assert.equal(tabLabelOf(machine), "pm-calc", "the tab is left exactly as it stood");
+	} finally {
+		release(machine.replyHold);
+		release(machine.factoryHold);
+		stopProgram(child);
 	}
 });
 

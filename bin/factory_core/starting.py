@@ -1,4 +1,4 @@
-"""The rules for starting a Run, before it waits for a slot (bin/run-slots).
+"""The rules for starting a Run, before it asks for a place (bin/run-slots).
 
 An Epic Manager starts Runs only for its own Epic: a Bead named at the end of the Run's message must
 be that Epic or sit under it, at any depth, or nothing starts, because its Epic Owner plans the rest.

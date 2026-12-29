@@ -6,6 +6,8 @@ shell and Python. The names of those labels are this module's alone. A shell ste
     factory epic <bead or epic id>                    the Epic that holds it, as data
     factory epic <bead or epic id> <field>            one field: id, title, short_name, status, priority,
                                                       branch, approved (heads, one a line), landed (yes or "")
+    factory epic --on <branch>                        the ids of the open Epics whose branch this is; exits 1
+                                                      for none, and 2 when the Beads could not be read
     factory epic <epic id> approve <head> --on <base> the final review approved this head against this base
     factory epic <epic id> is-approved <head> --on <base>   exits 0 only for an approval nobody has used
     factory epic <epic id> move-approval <old head> <new head> --on <base>
@@ -21,6 +23,7 @@ import os
 import subprocess
 import sys
 
+from factory_core.place import verb_usage
 from factory_core.reads import bd_json, run_bd
 
 
@@ -187,17 +190,14 @@ def after_landing_children(repo, epic):
     return waiting or None
 
 
-def epic_review_labels(repo, epic):
-    """The Epic's labels as bd lists them, with an unreadable or spent approval refused.
+def epic_review_labels(epic, record):
+    """The Epic's labels from its Bead as bd showed it, with a spent approval refused.
 
-    Both epic-review gates read the approval through this one helper, so a reading
-    bd could not answer and an approval a landing already used refuse in the same
-    words whichever gate lands: one approval lands once (fac-mre8.28), however a
-    label still names the head it approved.
+    Both epic-review gates read the approval through this one helper, so an approval a
+    landing already used refuses in the same words whichever gate lands: one approval
+    lands once (fac-mre8.28), however a label still names the head it approved.
     """
-    labels = bd_json("-C", repo, "label", "list", epic, "--json")
-    if not isinstance(labels, list):
-        sys.exit(f"factory: {epic}'s epic review approval could not be read, so nothing was landed.")
+    labels = record.get("labels") or []
     if LANDING_USED in labels:
         sys.exit(
             f"factory: {epic}'s epic review approval was already used to land, so nothing was landed. "
@@ -221,16 +221,16 @@ def require_head_label(epic, head, labels):
         )
 
 
-def require_epic_review_approved(repo, epic, head):
+def require_epic_review_approved(epic, record, head):
     """Ends the command unless the epic review approved this exact Epic branch head.
 
     The approval names a head, not a moment, so this gate reads the labels with
     `epic_review_labels` and asks `require_head_label` for that head's label.
     """
-    require_head_label(epic, head, epic_review_labels(repo, epic))
+    require_head_label(epic, head, epic_review_labels(epic, record))
 
 
-def require_epic_review_approved_on(repo, epic, head, onto):
+def require_epic_review_approved_on(epic, record, head, onto):
     """Ends the command unless the recorded approval compared this Epic head with `onto`.
 
     The approval node labels the Epic `epic-review-approved-on:<base branch>:<head>`
@@ -245,7 +245,7 @@ def require_epic_review_approved_on(repo, epic, head, onto):
     head-only approval that names no base. An approval a landing already used refuses
     too, however it still names the branch and head: one approval lands once.
     """
-    labels = epic_review_labels(repo, epic)
+    labels = epic_review_labels(epic, record)
     compared = []
     for label in labels:
         if not isinstance(label, str) or not label.startswith(EPIC_REVIEW_APPROVED_ON):
@@ -348,6 +348,43 @@ def epics_carried(main):
     return carried
 
 
+def open_epics_on(repo, branch):
+    """The ids of the open Epics whose branch this is. main and develop are never an Epic's.
+
+    Raises BeadRecordUnreadable when bd could not list them, so that no caller takes an
+    unread list for a branch without an Epic.
+    """
+    if branch in ("main", "develop"):
+        return []
+    listed = bd_json("-C", repo, "list", "--type", "epic", "--status", "open,in_progress,blocked,deferred", "--json", "--limit", "0")
+    if not isinstance(listed, list):
+        raise BeadRecordUnreadable("bd could not list this project's Epics")
+    return [str(bead["id"]) for bead in listed if epic_branch_of(bead) == branch]
+
+
+def why_not_on(repo, bead, branch):
+    """Why a Bead may not be built onto this branch, or "" when an open Epic that holds the Bead has it.
+
+    The Epic has to hold the Bead too: on another Epic's branch the Bead would be judged
+    against a Spec it is no part of.
+    """
+    try:
+        holders = [record.get("id") for record in ancestor_records(repo, bead)]
+        if not holders:
+            return f"this project has no Bead {bead}: start the Run again with the id of one it has"
+        if any(epic in holders for epic in open_epics_on(repo, branch)):
+            return ""
+    except (BeadRecordUnreadable, OSError) as failure:
+        return (
+            f"the Beads could not be read ({failure}), so whether {bead} belongs to an Epic is not known: "
+            f"start it again once `bd show {bead}` answers"
+        )
+    return (
+        f"{branch}, the branch this Run lands on, is not the branch of an open Epic that holds {bead}: "
+        f"put {bead} under an Epic and start it from that Epic's branch"
+    )
+
+
 def approved_heads(labels):
     """Every head an approval stands for, with the base it was compared with ("" where none is named)."""
     found = {}
@@ -388,14 +425,16 @@ def _put(repo, epic, labels):
 
 def epic(argv):
     """`factory epic`: see the top of this module."""
-    usage = "usage: factory epic --open | <id> [<field>] | <id> approve|is-approved <head> --on <base> | <id> move-approval <old> <new> --on <base>"
-    if argv == ["--open"]:
-        listed = bd_json("-C", os.getcwd(), "list", "--type", "epic", "--status", "open,in_progress,blocked,deferred", "--json", "--limit", "0")
-        if not isinstance(listed, list):
-            sys.exit("factory: this project's Epics could not be read")
-        for bead in listed:
-            facts = as_data(bead)
-            print(f"{facts['id']}\t{facts['branch']}\t{facts['title']}")
+    usage = verb_usage('epic')
+    if len(argv) == 2 and argv[0] == "--on":
+        try:
+            found = open_epics_on(os.getcwd(), argv[1])
+        except (BeadRecordUnreadable, OSError) as failure:
+            sys.stderr.write(f"factory: {failure}\n")
+            sys.exit(2)
+        if not found:
+            sys.exit(1)
+        print("\n".join(found))
         return
     if not argv or argv[0].startswith("-"):
         sys.exit(usage)

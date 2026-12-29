@@ -5,12 +5,15 @@
  * A Manager is the process its launcher became: project-manager/start and project-manager/gm
  * export FACTORY_MANAGER_PID with their own number and then become pi, which keeps it. An agent
  * a Manager sends inherits every variable of its Manager's, that one included, but runs under a
- * number of its own, so it is never taken for its Manager. A Run's steps all run inside Archon's
- * process, which marks itself the same way on its first step, so an agent a step sends is told
- * from the step. The person's own pi has none of these variables.
+ * number of its own, so it is never taken for its Manager; an agent sent without that variable
+ * inherits the Manager's name but no Manager number, and is a helper the same way. Only a
+ * process carrying its launcher's number is a Manager, so a test that starts pi itself has to
+ * name the number the way the launchers do. A Run's steps all run inside Archon's process,
+ * which marks itself the same way on its first step, so an agent a step sends is told from the
+ * step. The person's own pi has none of these variables.
  */
-import { realpathSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 export type Role = "gm" | "pm" | "eo" | "em";
 
@@ -20,8 +23,15 @@ export type Who =
 	| { kind: "helper"; label: string; run: string; node: string }
 	| { kind: "person" };
 
-/** The Factory's folder, found from this file through the link install makes to it. */
-export const factoryRoot = dirname(dirname(realpathSync(import.meta.filename)));
+/** The folder of this file's own version, found through the links install makes to it. */
+const ownFolder = dirname(dirname(realpathSync(import.meta.filename)));
+
+/** The Factory's folder, whose paths last from version to version (scripts/install-version). */
+export const factoryRoot = existsSync(join(ownFolder, "..", "in-use")) ? dirname(dirname(ownFolder)) : ownFolder;
+
+/** The folder of the programs an extension runs: a step of a Run's those of the extension's own version,
+ * a Manager's those in use, because a Manager can outlive the version it started on. */
+export const programs = (): string => join(process.env.WORKFLOW_ID ? ownFolder : factoryRoot, "bin");
 
 /** A guard for what Archon says of the step it runs. */
 function namesAStep(value: unknown): value is { path: string } {
@@ -60,8 +70,9 @@ export function whoAmI(): Who {
 
 	if (!label) {return { kind: "person" };}
 
-	// Unset only where no launcher ran, as in a test that starts pi itself.
-	if ((process.env.FACTORY_MANAGER_PID ?? own) !== own) {return { kind: "helper", label, run, node: "" };}
+	// The launcher's number, or no number at all: a process with this Manager's name but not
+	// its number -- inherited mismatch and unset alike -- is an agent the Manager sent.
+	if (process.env.FACTORY_MANAGER_PID !== own) {return { kind: "helper", label, run, node: "" };}
 
 	return { kind: "manager", label, role: roleOf(label), epic: process.env.FACTORY_EO_EPIC ?? process.env.FACTORY_EM_EPIC ?? "" };
 }

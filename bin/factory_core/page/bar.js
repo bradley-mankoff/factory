@@ -32,31 +32,13 @@ function valueClass(value) {
   return value && (value.value === null || value.value === undefined) ? ' snapshot-unavailable' : '';
 }
 
-function makeElement(tag, className, text) {
-  const element = document.createElement(tag);
-
-  if (className) {element.className = className;}
-
-  if (text !== undefined) {element.textContent = text;}
-
-  return element;
-}
-
 function valueSpan(value, baseClass) {
   return makeElement('span', baseClass + valueClass(value), displayedText(value));
 }
 
-function openableLink(url, className, serverLink) {
-  // A bars' https address opens, as it always has. A relative address inside
-  // this server's own paths opens only on a link this server itself joined
-  // into the snapshot and marked serverLink (a waiting Run's link to its Ask
-  // on the main page, fac-as77.24.5): the server takes that mark out of every
-  // snapshot it serves before adding its own, so a marked link in what a page
-  // receives is the server's own, and a relative address a snapshot itself
-  // wrote stays plain text. A protocol-relative //host address is another
-  // host's, and opens nothing, marked or not.
-  const relative = typeof url === 'string' && (url.startsWith('../') || url.startsWith('./') || url.startsWith('#') || /^\/(?!\/)/.test(url));
-  const safe = typeof url === 'string' && (/^https?:\/\//i.test(url) || (serverLink === true && relative));
+function openableLink(url, className) {
+  // Only a full web address opens: any other one an app writes stays plain text.
+  const safe = typeof url === 'string' && /^https?:\/\//i.test(url);
   const element = document.createElement(safe ? 'a' : 'span');
   element.className = className;
 
@@ -165,74 +147,6 @@ function renderList(section, container, sectionIndex) {
   if (section.note) {container.append(makeElement('div', 'snapshot-note', section.note));}
 }
 
-function groupItem(item, container) {
-  // Every group row carries capped-row (style.css): its title and its values
-  // stay within 36rem at the left of a wide page, so the eye follows a row
-  // from its left column to its right instead of crossing the whole page.
-  const box = makeElement('div', 'snapshot-group-item capped-row');
-  const head = makeElement('div', 'snapshot-group-head');
-  const titles = makeElement('span', 'snapshot-group-titles');
-  // A struck item's title alone is struck through and greyed (bar-kit v0.3.0,
-  // its line in the primary colour from v0.4.0); a missing struck means not
-  // struck, and the mark never reaches the item's children below.
-  const title = makeElement('span', 'snapshot-group-title' + (item.struck === true ? ' snapshot-group-title-struck' : ''));
-  // Each part of the title, split at its ' · ' separators, stands in its
-  // own span with white-space: nowrap (style.css), the separators standing
-  // between the parts as plain spans of their own, so a line can break
-  // only between parts: a Bead id never splits inside the word or after
-  // its hyphen at a phone width, whatever the Epic short name beside it,
-  // and a part carrying spaces of its own (an Epic short name) stays whole.
-  String(item.title || '').split(' · ').forEach((part, index) => {
-    if (index > 0) {title.append(makeElement('span', '', ' · '));}
-
-    title.append(makeElement('span', 'snapshot-group-title-part', part));
-  });
-  titles.append(title);
-
-  // A detail stands on the title line right after the title, in the subtitle's
-  // small secondary style on one truncated line (bar-kit v0.4.0); the title
-  // keeps its full width first, so the detail is what gives way: it stands
-  // beside the title when both fit together, drops below the title when
-  // they do not (the titles line wraps), and is cut with an ellipsis only
-  // when it is too wide even on a line of its own (style.css's group rules).
-  if (typeof item.detail === 'string' && item.detail) {titles.append(makeElement('span', 'snapshot-group-detail', item.detail));}
-
-  head.append(titles);
-  const values = makeElement('span', 'snapshot-group-values');
-
-  if (item.value) {values.append(valueSpan(item.value, 'snapshot-group-value'));}
-
-  if (item.waiting) {
-    const waitingWord = colorWordClass(item.waiting.color) || ' snapshot-color-orange';
-    values.append(makeElement('span', 'snapshot-waiting' + waitingWord, 'waiting ' + displayedText(item.waiting)));
-  }
-
-  head.append(values);
-  box.append(head);
-
-  // A subtitle keeps its own line under the title line (bar-kit v0.4.0), so a
-  // detail on the title line never crowds it; both stand as written.
-  if (item.subtitle) {box.append(makeElement('div', 'snapshot-group-subtitle', item.subtitle));}
-
-  for (const action of item.actions || []) {
-    if (action.kind === 'link' && action.url) {
-      const link = openableLink(action.url, 'snapshot-link snapshot-action', action.serverLink === true);
-      link.textContent = action.label || '';
-      box.append(link);
-    }
-  }
-
-  if (item.children && item.children.length) {
-    const children = makeElement('div', 'snapshot-group-children');
-
-    for (const child of item.children) {groupItem(child, children);}
-
-    box.append(children);
-  }
-
-  container.append(box);
-}
-
 function renderLinks(section, container) {
   for (const item of section.items || []) {
     const link = openableLink(item.url, 'snapshot-link');
@@ -285,8 +199,6 @@ function renderSnapshot(snapshot) {
       renderMeters(section, box);
     } else if (section.kind === 'list') {
       renderList(section, box, sectionIndex);
-    } else if (section.kind === 'groups') {
-      for (const item of section.items || []) {groupItem(item, box);}
     } else if (section.kind === 'links') {
       renderLinks(section, box);
     } else if (section.kind === 'notice') {
@@ -316,33 +228,8 @@ function unavailableLine() {
   return PAGE_TITLE + ' is not available right now.';
 }
 
-// The filter the Runs page's address named (fac-as77.24.2), shown where the
-// person opened it from: the project and Manager pane it keeps only those
-// Runs for, with a tap that removes it and opens every Run again. No filter
-// — every other Bar page, and the Runs page opened plain — shows nothing.
-// The removal names this page itself (../runs/), so it stays inside
-// whatever mount the page was reached through.
-function renderRunsFilter(filter) {
-  const container = document.getElementById('runs-filter');
-
-  if (!container) {return;}
-
-  container.textContent = '';
-  container.className = '';
-
-  if (!filter || (!filter.project && !filter.pane)) {return;}
-
-  const shown = [filter.project, filter.pane].filter(Boolean).join(' \u00b7 ');
-  container.className = 'runs-filter';
-  container.append(makeElement('span', 'runs-filter-label', 'Showing only ' + shown + ' Runs'));
-  const clear = makeElement('a', 'runs-filter-clear', 'Show all Runs');
-  clear.href = '../runs/';
-  container.append(clear);
-}
-
 function renderBarData(data) {
   renderSidebar(data.pages);
-  renderRunsFilter(data.filter);
 
   if (!data.snapshot) {
     const container = document.getElementById('snapshot');
@@ -360,10 +247,7 @@ function renderBarData(data) {
 
 async function loadBar() {
   try {
-    // The page's own query rides along, so a filtered Runs page asks for
-    // its filtered snapshot (fac-as77.24.2); a page opened plain asks as it
-    // always did, location.search being empty there.
-    const answer = await fetch(pagePrefix() + 'data.json' + (location.search || ''));
+    const answer = await fetch(pagePrefix() + 'data.json');
     renderBarData(await answer.json());
   } catch {
     const container = document.getElementById('snapshot');
@@ -379,17 +263,9 @@ async function loadBar() {
 // the page was served with and is accepted only from the person, exactly as
 // answering an Ask is. A refusal keeps the window and its controls standing
 // and shows the program's own sentence where the person is looking.
-const ACTION_KEY = "__HUB_ACTION_KEY__";
+// The key it carries is shared.js's ACTION_KEY, as every screen's is.
 const settingsReaders = new Map();
 let settingsMessage = null;
-
-function settingsButton(text, onclick) {
-  const button = makeElement('button', '', text);
-  button.setAttribute('type', 'button');
-  button.onclick = onclick;
-
-  return button;
-}
 
 function settingsChoices(field) {
   return (Array.isArray(field.choices) ? field.choices : []).filter((choice) => choice && typeof choice.id === 'string');
@@ -478,9 +354,9 @@ function settingsControl(field, value) {
         for (const each of rows) {container.append(each.row);}
       };
 
-      const up = settingsButton('Move up', () => move(-1));
+      const up = makeButton('Move up', () => move(-1));
       up.setAttribute('aria-label', 'Move ' + (choice.text || choice.id) + ' up');
-      const down = settingsButton('Move down', () => move(1));
+      const down = makeButton('Move down', () => move(1));
       down.setAttribute('aria-label', 'Move ' + (choice.text || choice.id) + ' down');
       row.append(up);
       row.append(down);
@@ -540,7 +416,7 @@ function settingsControl(field, value) {
       for (const entryField of entryFields) {renderSettingsField(entryField, row, source[entryField.id], readers);}
 
       const entry = {row, readers};
-      row.append(settingsButton('Remove', () => {
+      row.append(makeButton('Remove', () => {
         const at = entries.indexOf(entry);
 
         if (at >= 0) {entries.splice(at, 1);}
@@ -553,7 +429,7 @@ function settingsControl(field, value) {
 
     for (const entryValue of Array.isArray(value) ? value : []) {addEntry(entryValue);}
 
-    container.append(settingsButton('Add entry', () => {
+    container.append(makeButton('Add entry', () => {
       const defaults = {};
 
       for (const entryField of entryFields) {
@@ -590,7 +466,7 @@ function renderSettingsField(field, container, value, readers) {
 
   if (typeof field.patternText === 'string' && field.patternText) {help.push(field.patternText);}
 
-  if (help.length) {box.append(makeElement('div', 'settings-help', help.join(' ')));}
+  if (help.length) {box.append(makeElement('div', 'settings-help small-message small-message-help', help.join(' ')));}
 
   const control = settingsControl(field, value);
   box.append(control.element);
@@ -600,7 +476,7 @@ function renderSettingsField(field, container, value, readers) {
   container.append(box);
 }
 
-function drawSettings(settings, messageText) {
+function drawSettings(settings, messageText, kind) {
   const settingsWindow = document.getElementById('settings-window');
 
   if (!settingsWindow) {return;}
@@ -609,7 +485,10 @@ function drawSettings(settings, messageText) {
   settingsReaders.clear();
   const title = settings && typeof settings.title === 'string' && settings.title ? settings.title : 'Settings';
   settingsWindow.append(makeElement('div', 'settings-title', title));
-  settingsMessage = makeElement('div', 'settings-message', messageText || '');
+  settingsMessage = makeElement('div', 'settings-message small-message', messageText || '');
+
+  if (messageText) {markMessage(settingsMessage, kind || 'help');}
+
   settingsWindow.append(settingsMessage);
   const fields = settings && Array.isArray(settings.fields) ? settings.fields : [];
   let group = null;
@@ -626,8 +505,8 @@ function drawSettings(settings, messageText) {
   }
 
   const actions = makeElement('div', 'settings-actions');
-  actions.append(settingsButton('Save settings', () => saveSettings()));
-  actions.append(settingsButton('Close', () => {settingsWindow.hidden = true;}));
+  actions.append(makeButton('Save settings', () => saveSettings()));
+  actions.append(makeButton('Close', () => {settingsWindow.hidden = true;}));
   settingsWindow.append(actions);
   settingsWindow.hidden = false;
 }
@@ -644,7 +523,7 @@ async function openSettings() {
 
   settingsWindow.hidden = false;
   settingsWindow.textContent = '';
-  settingsWindow.append(makeElement('div', 'settings-message', 'Loading settings\u2026'));
+  settingsWindow.append(makeElement('div', 'settings-message small-message small-message-help', 'Loading settings\u2026'));
 
   try {
     const answer = await fetch(pagePrefix() + 'settings.json');
@@ -665,7 +544,7 @@ async function saveSettings() {
 
   for (const [id, read] of settingsReaders) {values[id] = read();}
 
-  if (settingsMessage) {settingsMessage.textContent = '';}
+  if (settingsMessage) {sayMessage(settingsMessage, '', null);}
 
   try {
     const answer = await fetch(pagePrefix() + 'settings', {
@@ -677,12 +556,12 @@ async function saveSettings() {
     const data = await answer.json().catch(() => ({}));
 
     if (data && data.settings) {
-      drawSettings(data.settings, data.message || 'Settings saved.');
+      drawSettings(data.settings, data.message || 'Settings saved.', 'saved');
     } else if (settingsMessage) {
-      settingsMessage.textContent = (data && data.message) || 'Settings could not be saved right now.';
+      sayMessage(settingsMessage, (data && data.message) || 'Settings could not be saved right now.', 'error');
     }
   } catch {
-    if (settingsMessage) {settingsMessage.textContent = 'Settings could not be saved right now.';}
+    if (settingsMessage) {sayMessage(settingsMessage, 'Settings could not be saved right now.', 'error');}
   }
 }
 
@@ -699,6 +578,4 @@ function wireSettingsButton() {
 
 wireSettingsButton();
 
-void loadBar();
-
-setInterval(loadBar, 5000);
+keepFresh(loadBar);

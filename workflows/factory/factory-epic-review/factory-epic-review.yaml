@@ -1,12 +1,12 @@
 name: factory-epic-review
 description: |
   Reviews a whole Epic as one change and lands it. The Epic branch is joined with the base named by
-  --base; the project's check runs on the joined tree; a spec review judges it against the Epic's Spec
-  and every Bead under it, and a standards review fixes the small things it finds and commits them. On
-  both approvals the approval is recorded on the Epic and `factory land` lands it on that base, unless
-  this Mac's Profile protects the base: then the Run ends with its verdict. A withheld review ends the
-  Run with its findings on the Epic. The Epic's Owner starts it when the Epic Manager says the Epic is
-  ready to land:
+  --base; a spec review judges the joined tree against the Epic's Spec and every Bead under it, and a
+  standards review settles the broken written rules and small things it is handed, and whatever else would
+  hold the Epic up, and commits what it changed. On both approvals and a passed full check the approval is
+  recorded on the Epic and `factory land` lands it on that base, unless this Mac's Profile protects the
+  base: then the Run ends with its verdict. A withheld review ends the Run with its findings on the Epic.
+  The Epic's Owner starts it when the Epic Manager says the Epic is ready to land:
   archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"
   The person is asked nothing here: what he judges by looking, he judged at each piece's demo.
 provider: pi
@@ -96,9 +96,11 @@ nodes:
       printf '%s\n' "$joined_commit" >"$ARTIFACTS_DIR/epic-joined-commit"
       printf 'Epic: %s\nEpic branch: %s\nBase branch: %s\nBase commit: %s\nEpic branch head: %s\nJoined tree: %s\n' "$epic_id" "$epic_branch" "$base_branch" "$base_commit" "$epic_head" "$joined_tree"
 
-  # The project's check on the joined tree. A signal that ends the Run while the check runs is left to
-  # bin/full-check, so the result says STOPPED rather than FAILED. The check is told the base branch and
-  # commit, because a detached worktree has no local branch to compare with.
+  # The project's check on the joined tree. A project that names a Bead check has a full check too slow to
+  # spend on an Epic a review may refuse, so there it waits for recheck (docs/adr/006). A signal that ends
+  # the Run while the check runs is left to bin/full-check, so the result says STOPPED rather than FAILED.
+  # The check is told the base branch and commit, because a detached worktree has no local branch to
+  # compare with.
   - id: checks
     depends_on: [epic-target, stand-on-joined]
     bash: |
@@ -107,6 +109,12 @@ nodes:
       FACTORY_BASE_COMMIT=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-base-commit)
       export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
+      if [ -n "${FACTORY_BEAD_CHECK:-}" ]; then
+        printf '%s\n' "not run" >"$ARTIFACTS_DIR/check-result"
+        printf '%s\n' "The full check did not run, because it waits for both reviews to approve." >"$ARTIFACTS_DIR/no-check-note"
+        echo "CHECKS NOT RUN: no check ran before the reviews, because this project names a Bead check: each Bead passed its own tests before it landed, and the full check runs once, after both reviews approve, on the commit that would land. The missing check is no finding."
+        exit 0
+      fi
       trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
       trap - TERM INT HUP
@@ -140,7 +148,7 @@ nodes:
   - id: spec
     depends_on: [checks, epic-target, code-map, stand-on-joined]
     context: fresh
-    model: ["@spec-review", large]
+    model: ["@review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -152,6 +160,12 @@ nodes:
       judge the diff criterion by criterion against the Spec and every child's
       acceptance criteria together: no less than the Spec asks, no more than it asks,
       and nothing left half-done in one Bead that another was to finish.
+
+      One change to your convention for this Run: a second reviewer follows you, who
+      holds the change against the written rules and settles what breaks one. Leave
+      broken written rules to that review and do not look for them. One you come across
+      is still listed as a `broken_rule`, but it does not withhold approval here: the
+      second reviewer gets it listed.
 
       The Epic branch, its base branch, the base commit, the Epic head and the joined
       tree are:
@@ -168,9 +182,9 @@ nodes:
 
       $checks.output
 
-      The checks output above shows only the check's last forty lines: its whole output is
-      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
-      when a failing test you need to name is not in the lines shown.
+      Where a check ran, the checks output above shows only its last forty lines: its whole
+      output is saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open
+      that file when a failing test you need to name is not in the lines shown.
     output_format:
       type: object
       properties:
@@ -181,19 +195,19 @@ nodes:
           items:
             type: object
             properties:
-              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, document, note]}
+              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, broken_rule, small, note]}
               needs_manager: {type: boolean}
               text: {type: string}
             required: [class, needs_manager, text]
       required: [approved, feedback, findings]
 
-  # Wrong sentences the spec review found, for the standards review to correct.
-  - id: document-findings
+  # The broken written rules and the small things the spec review found, for the standards review to settle.
+  - id: handed-findings
     depends_on: [spec]
     when: "$spec.output.approved == true"
     bash: |
       findings=$spec.output.findings
-      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" document
+      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" broken_rule small
 
   # The rest an approved spec review noticed goes on the Epic, for its Owner to decide on.
   - id: spec-notes
@@ -207,7 +221,7 @@ nodes:
         exit 0
       fi
       bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review notes in Run $WORKFLOW_ID; the spec review approved the Run, and these notes do not withhold approval:
-      $lines" || exit $?
+      $lines" >&2 || exit $?
       count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count note) || exit $?
       printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
 
@@ -221,27 +235,32 @@ nodes:
   # Fixes what it finds and commits it on the joined commit. approve-epic brings that commit to the Epic
   # branch once the check has passed on it.
   - id: standards
-    depends_on: [spec, save-worktree-before-standards, code-map, document-findings, spec-notes, stand-on-joined]
+    depends_on: [spec, save-worktree-before-standards, code-map, handed-findings, spec-notes, stand-on-joined]
     when: "$spec.output.approved == true"
     context: fresh
-    model: ["@standards-review", large]
+    model: ["@review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
       $prompts.output.review_standards
 
       One change to that convention for this Run: you fix findings yourself and commit
-      them here, on the local commit that joins the Epic branch with its base
-      as in a build. Commit all your fixes as one commit whose message
-      names the Epic and says it is the standards review's fixes, and change only
-      the files the diff touches, except for the spec review's document findings
-      below.
+      them here, on the local commit that joins the Epic branch with its base.
+      Commit all your fixes as one commit whose message names the Epic and says it is
+      the standards review's fixes, and change only the files the diff touches, except
+      for the spec review's findings below.
 
-      The spec review's document findings are below, each with its file and line; when
-      there are none, the lines below that heading are empty. Correct every one, even in a
-      file the diff does not touch, and withhold approval if you cannot correct one:
+      Settle what you are handed below and what would otherwise hold the Epic up: a
+      broken written rule that stands, or a fault a person can reach. Leave other
+      tidying alone, even where the page names a better way; say in your feedback
+      what you left and why.
 
-      $document-findings.output
+      The broken written rules and the small findings the spec review left to you are
+      below, each with its file and line; when there are none, the lines below that heading
+      are empty. Settle every one, even in a file the diff does not touch, and withhold
+      approval if you cannot settle one:
+
+      $handed-findings.output
 
       This Run reviews a whole Epic as one change. The Epic branch, its base branch,
       the base commit, the Epic head and the joined tree are:
@@ -261,9 +280,9 @@ nodes:
 
       $checks.output
 
-      The checks output above shows only the check's last forty lines: its whole output is
-      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
-      when a failing test you need to name is not in the lines shown.
+      Where a check ran, the checks output above shows only its last forty lines: its whole
+      output is saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open
+      that file when a failing test you need to name is not in the lines shown.
     output_format:
       type: object
       properties:
@@ -310,7 +329,9 @@ nodes:
 
   # The check on the commit the standards review made, or on the joined commit when it made none. It
   # stands on that commit itself, because a resumed Run may be anywhere, and saves which commit passed:
-  # approve-epic approves no other. Changes left uncommitted stop it.
+  # approve-epic approves no other. Changes the standards review left uncommitted stop it. Where this is
+  # the only full check, what else lies in the worktree is first moved into a patch in the artifacts:
+  # beside such files bin/full-check records no pass, and the landing would run the whole check again.
   - id: recheck
     depends_on: [git-config]
     when: "$standards.output.approved == true"
@@ -328,6 +349,10 @@ nodes:
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if [ -s "$ARTIFACTS_DIR/standards-left-changes" ]; then
         refuse "The standards review left uncommitted changes in this Run's worktree, so the check after the reviews did not run on a committed version and nothing was pushed, labelled or landed."
+      fi
+      if [ -n "${FACTORY_BEAD_CHECK:-}" ] && [ -n "$(git status --porcelain)" ]; then
+        git add -A && git diff --cached --binary >>"$ARTIFACTS_DIR/left-by-reviews.patch" && git reset -q --hard &&
+          echo "Files left uncommitted in this worktree were moved to $ARTIFACTS_DIR/left-by-reviews.patch"
       fi
       fix_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" fix-commit)
       joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
@@ -370,8 +395,8 @@ nodes:
       rm -f "$ARTIFACTS_DIR/refused"
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       artifact=$HOME/.local/share/factory/bin/epic-review-artifact
-      epic_branch=$("$artifact" epic-branch)
-      reviewed_head=$("$artifact" epic-head)
+      saved=$("$artifact" epic-branch epic-head recheck-passed-commit fix-commit epic-joined-commit epic-target)
+      { IFS= read -r epic_branch; IFS= read -r reviewed_head; IFS= read -r passed_commit; IFS= read -r fix_commit; IFS= read -r joined_commit; IFS= read -r base_branch; } <<<"$saved"
       [ -n "$reviewed_head" ] || { echo "factory-epic-review: no Epic branch head was saved for the reviews to approve, so nothing is labelled" >&2; exit 1; }
       approved_head=$reviewed_head
       # refuse <sentence>: leave the reason for record-verdict and fail this node.
@@ -380,12 +405,9 @@ nodes:
         echo "factory-epic-review: $1" >&2
         exit 1
       }
-      # The commit the recheck stood on when its check passed, or when it skipped
+      # passed_commit is the commit the recheck stood on when its check passed, or when it skipped
       # on a matching pass record; empty when this pass's recheck wrote no note.
-      passed_commit=$("$artifact" recheck-passed-commit)
-      fix_commit=$("$artifact" fix-commit)
       if [ -n "$fix_commit" ] && [ "$fix_commit" != "$reviewed_head" ]; then
-        joined_commit=$("$artifact" epic-joined-commit)
         if [ -z "$joined_commit" ] || ! git merge-base --is-ancestor "$joined_commit" "$fix_commit" 2>/dev/null; then
           refuse "Fix commit $fix_commit does not descend from the joined commit $joined_commit, so it was not pushed to Epic branch $epic_branch and nothing was labelled or landed."
         fi
@@ -396,10 +418,8 @@ nodes:
         moved_info=$("$HOME/.local/share/factory/bin/epic-review-moved-head" "$epic_branch" "$reviewed_head")
         moved=$(printf '%s\n' "$moved_info" | sed -n 's/^moved=//p')
         [ "$moved" != moved ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
-        joined_commit=$("$artifact" epic-joined-commit)
         [ -n "$passed_commit" ] && [ "$passed_commit" = "$joined_commit" ] || refuse "The check has not passed on the joined commit in this Run, so nothing was labelled or landed."
       fi
-      base_branch=$("$artifact" epic-target)
       "$HOME/.local/share/factory/bin/factory" epic "$epic_id" approve "$approved_head" --on "$base_branch" || exit $?
       printf '%s\n' "$approved_head" >"$ARTIFACTS_DIR/approved"
       printf 'epic-review-approved:%s\n' "$approved_head"
@@ -433,10 +453,8 @@ nodes:
       if [ -s "$ARTIFACTS_DIR/withheld" ]; then exit 0; fi
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       artifact=$HOME/.local/share/factory/bin/epic-review-artifact
-      epic_branch=$("$artifact" epic-branch)
-      reviewed_head=$("$artifact" epic-head)
-      recheck_result=$("$artifact" recheck-result)
-      fix_commit=$("$artifact" fix-commit)
+      saved=$("$artifact" epic-branch epic-head recheck-result fix-commit epic-joined-commit)
+      { IFS= read -r epic_branch; IFS= read -r reviewed_head; IFS= read -r recheck_result; IFS= read -r fix_commit; IFS= read -r joined_commit; } <<<"$saved"
       refused=$("$artifact" refused)
       # A commit of the standards review that is not on the Epic branch yet is named in every ending, with
       # the command that brings it there.
@@ -469,7 +487,6 @@ nodes:
       elif [ -s "$ARTIFACTS_DIR/approved" ]; then
         if [ -n "$kept_fix" ]; then
           conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at fix commit $fix_commit against this base; the reviewed head was $reviewed_head."
-          joined_commit=$("$artifact" epic-joined-commit)
           fix_detail=
           if [ -n "$joined_commit" ]; then
             for commit in $(git rev-list --reverse "$joined_commit..$fix_commit" 2>/dev/null); do
@@ -556,10 +573,11 @@ nodes:
       findings=$spec.output.findings
       lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
       prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" withheld "not run")
+      no_check_note=$("$HOME/.local/share/factory/bin/epic-review-artifact" no-check-note)
       bd comments add "$epic_id" "$prefix Spec review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
       $feedback
       $lines
-      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
+      ${no_check_note:-The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output.}" || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
   # After git-config, which saves the review's commit, and also when git-config failed.
@@ -575,9 +593,10 @@ nodes:
       epic_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-branch)
       fix_note=
       if [ -n "$fix_commit" ]; then fix_note="$("$HOME/.local/share/factory/bin/epic-review-fix-note" "$fix_commit" "$epic_branch") "; fi
+      no_check_note=$("$HOME/.local/share/factory/bin/epic-review-artifact" no-check-note)
       bd comments add "$epic_id" "$prefix Standards review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
       $feedback
-      $fix_note The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
+      $fix_note ${no_check_note:-The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output.}" || exit $?
       printf '%s\n' "the standards review" >"$ARTIFACTS_DIR/withheld"
 
   # Every ending of every pass sends its own Notice.

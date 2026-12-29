@@ -17,6 +17,8 @@
 # named by bin/pm-pane, and the same name goes out as FACTORY_PM_AGENT, so a Run started here says
 # whom to tell.
 factory=$(cd "$(dirname "$0")/.." && pwd)
+# By the path of a version's own folder (scripts/install-version), it goes on by the one that lasts.
+[ ! -L "$factory/../in-use" ] || factory=$(cd "$factory/../.." && pwd)
 
 # The Factory's own pi, which install pins in the Factory's root and runs through the commands/pi script,
 # so a Manager runs the version the Factory set and never the person's own. A checkout with
@@ -60,15 +62,30 @@ if [ ! -f .archon/.env ] && [ ! -L .archon/.env ] && [ -n "$main_checkout" ] && 
 	mkdir -p .archon
 	ln -s "$main_checkout/.archon/.env" .archon/.env
 fi
+# Few projects name a Bead check, and one the shell carries from another project must not judge this one's.
+unset FACTORY_BEAD_CHECK
 [ ! -f .archon/.env ] || { set -a; . .archon/.env; set +a; }
 
-# This Mac's Profile, read after the project's file, so that where both name a key the Mac's
-# value stands. Install writes one when it is missing. A project's file chooses no model.
+# This Mac's settings, asked of the one settings list in one call after the project's
+# file, so that where both name a Mac key the Mac's value stands and a project's file
+# chooses no model. A mistyped line in either file keeps its last good value, with its
+# warning said once on stderr and passed on from here. SPEC_REVIEW is the one key a
+# project chooses for itself, resolved in this project in the same call. Install writes
+# a Profile when one is missing.
 profile=$HOME/.config/factory/profile
 [ -f "$profile" ] || { echo "start: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
-unset PM_MODEL EM_MODEL EO_MODEL CHAINS
-# shellcheck source=/dev/null
-. "$profile"
+unset PM_MODEL EM_MODEL EO_MODEL CHAINS FACTORY_MANAGER_STARTED_MODEL
+start_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$factory/bin" --here SPEC_REVIEW --folder "$PWD" PM_MODEL EM_MODEL EO_MODEL CHAINS LIBRARY ARCHON_HOME BOARD_PORT SPEC_REVIEW) || {
+	echo "start: the settings could not be read from the settings list, so no Manager was started" >&2
+	exit 2
+}
+eval "$start_settings"
+# SPEC_REVIEW was asked above only to note this project's last good choice and pass its
+# warning on. It is cleared again, resolved value and any raw one the project's file
+# exported alike: who approves a Spec is read from the project's file when the planner
+# needs it (`factory settings SPEC_REVIEW --here`), never fixed here at the start, so a
+# change reaches a Manager already running.
+unset SPEC_REVIEW
 LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
 ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
 # Each kind of Manager runs on its role's Chain, unless the Profile names a model for it.
@@ -297,6 +314,9 @@ set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/shar
 # pi's extensions tell this Manager from an agent it sends (project-manager/who.ts).
 FACTORY_MANAGER_PID=$$
 export FACTORY_MANAGER_PID
+# The model this start is on (PM_MODEL above, each role's own by then), for factory-manager.ts.
+FACTORY_MANAGER_STARTED_MODEL=$PM_MODEL
+export FACTORY_MANAGER_STARTED_MODEL
 "$factory/bin/record" manager-started "$pane" "${lead_role:-pm}" "${lead_epic:-}" "${FACTORY_PM_BRANCH:-}" "$PWD" "$$" || true
 
 exec "$pi" "$@"

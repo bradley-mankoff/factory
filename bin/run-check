@@ -1,35 +1,52 @@
 #!/usr/bin/env python3
-"""Runs a Run's check at one of its steps, once for each tree and command.
+"""Runs the check that judges a Run at one of its steps, once for each tree and command.
 
-    run-check checks     the check judged while the work and the reviews run: this Run's scoped
-                         check_command when it was given one, else the project's FACTORY_CHECK
-    run-check recheck    always the project's FACTORY_CHECK, before anything lands
-    run-check flow       what the work agent's own finish runs, the same check as `checks`
-    run-check command    prints the command `flow` runs, for the Workflow's prompts step
+    run-check checks            before a build's review: the command given to this Run, else the
+                                project's Bead check, else its full check
+    run-check flow              the same, for the work agent's own finish
+    run-check task              the same, for factory-task, which has no review
+    run-check recheck           before a build lands, after its review and any mending pass: the
+                                Bead check, else the full check
+    run-check squash <command>  the command bin/land names, on the squash it would push
+    run-check command           prints the command that runs `flow`, for the Workflow's prompts step
+
+The project's .archon/.env names its Bead check as FACTORY_BEAD_CHECK and its full check as
+FACTORY_CHECK. docs/adr/006-a-bead-is-judged-by-the-tests-it-can-reach.md says why there are two.
 
 The check sees the base this Run is judged against in FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT:
 the branch it lands on, and the commit it left that branch at.
 
 A pass is remembered in the Run's artifacts by the tree it passed and the command it ran, and a later
-step asking for the same tree and command says so and runs nothing. The work agent's finish and the
-`checks` step ran the same command on the same tree one after the other, which was 15 percent of all
-test time in the week before 2026-12-25. Uncommitted or untracked files are in no tree, so a pass
+step or landing asking for the same tree and command says so and runs nothing. The work agent's finish
+and the `checks` step ran the same command on the same tree one after the other, which was 15 percent
+of all test time in the week before 2026-12-25. Uncommitted or untracked files are in no tree, so a pass
 beside them is not remembered.
 
-A full check holds one of this Mac's check slots and saves its output through bin/full-check. A
-scoped one runs here, under the same clamp that lets the person's own work go first, and saves its
-output the same way. `checks` prints CHECKS PASSED, FAILED or STOPPED, with the output's last forty
-lines, and exits 0 for the reviews to read; `recheck` and `flow` exit as the check did.
+The full check, and nothing else, runs through bin/full-check, which holds one of this Mac's check
+slots, saves the output and remembers the pass. Any other command runs here, under the same clamp that
+lets the person's own work go first, and saves its output the same way. A signal that ends the Run ends
+the check too.
+
+Every step prints CHECKS PASSED, FAILED or STOPPED, with the output's last forty lines. `checks` exits
+0, for the review to read what it printed; the others exit as the check did.
 """
 import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 
-BIN = os.path.dirname(os.path.realpath(__file__))
+from factory_core import dependencies
+from factory_core.place import BIN
+
 ARTIFACTS = os.environ.get("ARTIFACTS_DIR", "")
+# The passes of every check but the full one, whose own record bin/full-check-record keeps.
+PASSES = os.path.join(ARTIFACTS, "check-passes")
+# What each step calls its check; its saved output is named after it.
+LABELS = {"checks": "checks", "flow": "flow", "task": "checks", "recheck": "recheck", "squash": "squash check"}
 
 
 def git(*arguments):
@@ -54,7 +71,7 @@ def tree_now():
 
 def passes():
     try:
-        with open(os.path.join(ARTIFACTS, "scoped-passes"), encoding="utf8") as handle:
+        with open(PASSES, encoding="utf8") as handle:
             return [json.loads(line) for line in handle if line.strip()]
     except (OSError, ValueError):
         return []
@@ -68,57 +85,88 @@ def passed_already(tree, command, full):
     return {"tree": tree, "command": command} in passes()
 
 
-def run_scoped(step, command, tree):
-    """A narrowed check: its exit status and what it printed, saved whole under the step's name."""
+def run(command, output, env=None):
+    """Runs a command into a file and hands it any signal that ends the Run. Returns its exit status, as
+    a shell gives it, and whether such a signal came. A file and no pipe, because what a stopped check
+    leaves running would hold a pipe open."""
+    child, signals = None, []
+
+    def hand_on(signum, _frame):
+        signals.append(signum)
+        if child:
+            child.send_signal(signum)
+
+    for each in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(each, hand_on)
+    child = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, env=env)
+    if signals:
+        child.send_signal(signals[0])
+    status = child.wait()
+    if signals:
+        return 128 + signals[0], True
+    return (128 - status if status < 0 else status), False
+
+
+def text_of(output):
+    output.seek(0)
+    return output.read().decode("utf8", errors="replace").rstrip("\n")
+
+
+def run_here(label, command, tree):
+    """Any check but the full one: its exit status, whether it was stopped, and what to show of it."""
     clamp = ["/usr/sbin/taskpolicy", "-c", "utility"] if shutil.which("/usr/sbin/taskpolicy") else []
-    done = subprocess.run([*clamp, "sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    shown = "\n".join(done.stdout.splitlines()[-40:])
-    if ARTIFACTS:
-        saved = os.path.join(ARTIFACTS, f"{step}-output")
-        with open(saved, "w", encoding="utf8") as handle:
-            handle.write(done.stdout)
+    saved = os.path.join(ARTIFACTS, f"{label.replace(' ', '-')}-output") if ARTIFACTS else ""
+    with open(saved, "w+b") if saved else tempfile.TemporaryFile() as output:
+        installed = dependencies.install(clamp)
+        if installed:
+            output.write(f"run-check: {installed}\n".encode())
+            output.flush()
+        status, stopped = run([*clamp, "sh", "-c", command], output)
+        shown = "\n".join(text_of(output).splitlines()[-40:])
+    if saved:
         shown += f"\nThe whole output is saved at {saved}"
-        if done.returncode == 0 and tree:
-            with open(os.path.join(ARTIFACTS, "scoped-passes"), "a", encoding="utf8") as handle:
+        # A check that changed a file passed on more than the tree it began with.
+        if status == 0 and tree and tree_now() == tree:
+            with open(PASSES, "a", encoding="utf8") as handle:
                 handle.write(json.dumps({"tree": tree, "command": command}) + "\n")
-    return done.returncode, shown
+    return status, stopped, shown
 
 
 def run_full(step, command):
-    """The project's whole check, through bin/full-check, which also takes a signal that ends the
-    Run: it records the check as stopped, so a review can tell that from a failing one."""
-    done = subprocess.run(
-        [os.path.join(BIN, "full-check"), step, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-        env={**os.environ, "FULL_CHECK_NODE": step},
-    )
-    return done.returncode, done.stdout.rstrip("\n")
+    """The same for the project's full check. bin/full-check says itself, in its last line, that it was stopped."""
+    # A landing's caller has named the Workflow's step already.
+    node = os.environ.get("FULL_CHECK_NODE", "") if step == "squash" else LABELS[step]
+    with tempfile.TemporaryFile() as output:
+        status, _stopped = run([os.path.join(BIN, "full-check"), LABELS[step], command], output, {**os.environ, "FULL_CHECK_NODE": node})
+        shown = text_of(output)
+    return status, shown.rpartition("\n")[2].startswith("full-check: stopped"), shown
 
 
 def main(argv):
-    if len(argv) != 1 or argv[0] not in ("checks", "recheck", "flow", "command"):
-        sys.exit("usage: run-check checks|recheck|flow|command")
-    step = argv[0]
+    step = argv[0] if argv else ""
+    if len(argv) != (2 if step == "squash" else 1) or step not in (*LABELS, "command"):
+        sys.exit("usage: run-check checks|flow|task|recheck|command, or run-check squash <command>")
     if step == "command":
         # The work agent's own process has none of the Run's variables, so the command names them.
         name_the_base()
-        carried = ("ARTIFACTS_DIR", "WORKFLOW_ID", "INPUTS_CHECK_COMMAND", "FACTORY_CHECK", "FACTORY_BASE_BRANCH", "FACTORY_BASE_COMMIT")
+        carried = ("ARTIFACTS_DIR", "WORKFLOW_ID", "INPUTS_CHECK_COMMAND", "FACTORY_BEAD_CHECK", "FACTORY_CHECK", "FACTORY_BASE_BRANCH", "FACTORY_BASE_COMMIT")
         named = " ".join(f"{name}={shlex.quote(os.environ[name])}" for name in carried if os.environ.get(name))
         print(f"{named} {shlex.quote(os.path.join(BIN, 'run-check'))} flow".strip())
         return 0
-    scoped = "" if step == "recheck" else os.environ.get("INPUTS_CHECK_COMMAND", "")
-    command = scoped or os.environ.get("FACTORY_CHECK", "")
+    full = os.environ.get("FACTORY_CHECK", "")
+    given = argv[1] if step == "squash" else "" if step == "recheck" else os.environ.get("INPUTS_CHECK_COMMAND", "")
+    command = given or os.environ.get("FACTORY_BEAD_CHECK", "") or full
     if not command:
-        given = "" if step == "recheck" else " and the Run was given no check_command"
-        print(f"CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env{given}", file=sys.stderr)
+        missing = "" if step == "recheck" else " and the Run was given no check_command"
+        print(f"CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env{missing}", file=sys.stderr)
         return 1
     name_the_base()
     tree = tree_now()
-    if passed_already(tree, command, full=not scoped):
+    if passed_already(tree, command, command == full):
         print("CHECKS PASSED\nskipped: this tree and this command already passed in this Run")
         return 0
-    status, shown = run_scoped(step, command, tree) if scoped else run_full(step, command)
-    stopped = shown.splitlines()[-1:] and shown.splitlines()[-1].startswith("full-check: stopped")
-    print(f"CHECKS {'PASSED' if status == 0 else 'STOPPED' if stopped else 'FAILED'}\n{shown}")
+    status, stopped, shown = run_full(step, command) if command == full else run_here(LABELS[step], command, tree)
+    print(f"CHECKS {'STOPPED' if stopped else 'PASSED' if status == 0 else 'FAILED'}\n{shown}")
     return 0 if step == "checks" else status
 
 

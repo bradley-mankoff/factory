@@ -6,9 +6,10 @@ import os
 import subprocess
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from factory_core import settings
-from factory_core.projects import is_root_bead, listed_repos, project_name
-from factory_core.reads import bd_folder, text_or_none
+from factory_core.projects import is_root_bead, listed_repos, main_checkout, project_name
+from factory_core.reads import _deadline_seconds_from_env, bd_folder, text_or_none
 
 
 # How many of the slow outside reads, and of a global go's Notice-leavings, run
@@ -28,7 +29,7 @@ def bd_timeout_seconds():
     running for minutes, and a read that long holds a build, a patch or
     the action that sent it with nothing answering. The limit is cut
     short in tests through the environment, as the cache length is.
-    This server bounds only the bd calls it makes itself. The reads
+    This server bounds only the bd calls it makes itself through run_json. The reads
     bin/factory makes for it carry bin/factory's own asks limits — one
     read at most 120 seconds, the whole command at most 120 seconds
     naming one project or 300 seconds over every project — and this
@@ -39,6 +40,21 @@ def bd_timeout_seconds():
     except ValueError:
         return BD_TIMEOUT_DEFAULT_SECONDS
     return seconds if seconds > 0 else BD_TIMEOUT_DEFAULT_SECONDS
+
+
+ARCHON_TIMEOUT_DEFAULT_SECONDS = 60.0
+
+
+def archon_timeout_seconds():
+    """How long one Archon listing for how many Runs build now, and for which Runs are going, may run, from
+    HUB_ARCHON_TIMEOUT_SECONDS or 60 seconds.
+
+    Sixty, as bin/run-slots gives the same listing (factory_core/runs.py, building()): a listing that has not
+    answered in that time would hold the build it rides on, so what that listing would have said is not
+    known, shown as nothing, rather than late. The limit is cut short in tests through the environment, as
+    the bd timeout above is.
+    """
+    return _deadline_seconds_from_env("HUB_ARCHON_TIMEOUT_SECONDS", ARCHON_TIMEOUT_DEFAULT_SECONDS)
 
 
 def run_json(argv, cwd=None):
@@ -102,23 +118,11 @@ def beads_folder(repo):
     """The .beads folder holding this repo's Beads store.
 
     A linked worktree's own .beads holds no store — bd reads and writes
-    the main checkout's — so a worktree resolves through its .git file
-    (which names its gitdir under the main checkout's .git/worktrees) to
-    the main checkout's folder, by file reading alone. Anything else is
-    the repo's own folder.
+    the main checkout's — so a folder whose .git is a file resolves to its
+    main checkout's. Anything else is the repo's own folder.
     """
-    dotgit = os.path.join(repo, ".git")
-    if os.path.isfile(dotgit):
-        try:
-            with open(dotgit, encoding="utf-8") as handle:
-                for line in handle:
-                    if line.startswith("gitdir:"):
-                        worktree_gitdir = line[len("gitdir:") :].strip()
-                        main = os.path.dirname(os.path.dirname(os.path.dirname(worktree_gitdir)))
-                        return os.path.join(main, ".beads")
-        except OSError:
-            pass
-    return os.path.join(repo, ".beads")
+    main = main_checkout(repo) if os.path.isfile(os.path.join(repo, ".git")) else repo
+    return os.path.join(main, ".beads")
 
 
 def beads_signature(folder):
@@ -149,10 +153,10 @@ def beads_signature(folder):
 # The last Beads read per store folder, by the signature taken before it:
 # a build re-reads only the projects whose store changed since their last
 # read, which is what lets a build under load finish in seconds — the
-# reads that remain are the changed projects', the gates', and the open
-# Asks' comments (fac-as77.24.14). Holds brief Beads rows only, never a
-# failed read, each with the signature it was read at and the moment that
-# signature was taken — the two facts a finishing rebuild compares a patch
+# reads that remain are the changed projects' and the gates'
+# (fac-as77.24.14). Holds brief Beads rows only, never a failed read, each
+# with the signature it was read at and the moment that signature was
+# taken — the two facts a finishing rebuild compares a patch
 # against to tell whether its own read of the project came before or after
 # the patch's read (see _rebuild).
 _BEADS_CACHE = {}
@@ -195,6 +199,45 @@ def project_beads_with_signature(repo):
     return beads, signature, taken_at
 
 
+# The reads of one Bead, running or done, by store folder: the signature they were asked at, and each by its
+# words. A changed store starts its folder's reads anew, so none outlives the Beads it was read from. A read
+# is put here as it starts, not when it ends: a full build and a changed project's patch often ask the same
+# at once, and a read of the old store that ends late then has nowhere to push a newer one out.
+_BEAD_READS = {}
+
+
+def read_of_a_bead(repo, *args):
+    """What `bd <args> --json` lists about one Bead, or None when bd could not answer.
+
+    It is read again only once the store's signature moved, because a picture of the page asks for every
+    open question's comments and every Spec to review, and nearly always nothing changed. Whoever asks while
+    that read runs waits for its answer, or its failure. A failed read is not kept. Callers never change
+    what they are given: bd's own answer, each comment's id included.
+    """
+    folder = beads_folder(repo)
+    signature = beads_signature(folder)
+    own = Future()
+    with _BEADS_CACHE_LOCK:
+        read_at, reads = _BEAD_READS.get(folder, (None, {}))
+        if signature is None or read_at != signature:
+            reads = {}
+            if signature is not None:
+                _BEAD_READS[folder] = (signature, reads)
+        read = reads.setdefault(args, own)
+    if read is not own:
+        return read.result()
+    answer = None
+    try:
+        listed = run_json(["bd", "-C", repo, *args, "--json"])
+        answer = listed if isinstance(listed, list) else None
+    finally:
+        if answer is None:
+            with _BEADS_CACHE_LOCK:
+                del reads[args]
+        own.set_result(answer)
+    return answer
+
+
 def project_beads(repo):
     """A project's Beads as data, or None when bd cannot read them (project_beads_with_signature)."""
     beads, _signature, _taken_at = project_beads_with_signature(repo)
@@ -216,6 +259,32 @@ def last_successful_beads(repo):
     with _BEADS_CACHE_LOCK:
         cached = _BEADS_CACHE.get(beads_folder(repo))
     return cached[2] if cached is not None else []
+
+
+# Kept for as long as the server runs, because a read outlives the answer that stopped waiting for it.
+_READERS = ThreadPoolExecutor(max_workers=PARALLEL_LIMIT)
+
+
+# The read last started for each project by beads_of_projects, by the project's folder.
+# _BEADS_CACHE_LOCK guards it too.
+_READS_STARTED = {}
+
+
+def beads_of_projects(projects, wait_seconds=2.0):
+    """Each listed project's Beads by its name, waiting so long at most, for a screen that must open while bd hangs.
+
+    A read that takes longer goes on, and later calls wait on that one instead of starting another. Until
+    it ends, as after one that failed, the project has the Beads of its last read that finished, or none.
+    """
+    repos = {project: repo for project in projects if (repo := repo_named(project))}
+    with _BEADS_CACHE_LOCK:
+        for repo in repos.values():
+            if repo not in _READS_STARTED or _READS_STARTED[repo].done():
+                _READS_STARTED[repo] = _READERS.submit(project_beads, repo)
+        reads = {project: _READS_STARTED[repo] for project, repo in repos.items()}
+    wait(reads.values(), timeout=wait_seconds)
+    found = {project: read.result() if read.done() else None for project, read in reads.items()}
+    return {project: last_successful_beads(repos[project]) if beads is None else beads for project, beads in found.items()}
 
 
 def earliest_root_bead(beads):

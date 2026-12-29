@@ -50,8 +50,8 @@ CHAINS=$HOME/.config/factory/chains.json
 
 # Whether Claude is used. Whether Claude is used on this Mac, through the Claude bridge. While a
 # Factory pi folder still holds the bridge, install returns CLAUDE to yes at its next run, so
-# hand-removing yes here undoes nothing by itself. It takes yes or no or none.
-CLAUDE=
+# hand-removing yes here undoes nothing by itself. It takes yes or no.
+CLAUDE=no
 
 # --- Folders ---
 
@@ -61,15 +61,25 @@ PROJECTS_DIR=$HOME/Projects
 
 # --- Add-ons and packages ---
 
-# Factory add-ons ticked. The Factory's own add-ons this Mac has ticked, as a space-separated list
-# of names. install acts on the ticked ones at the next install, and on none of them until one is
-# named. It takes a space-separated list of words, or none.
-FACTORY_ADDONS=
+# What install does beside packages. What install does on this Mac beside installing packages:
+# commands links the Factory's commands into ~/.local/bin, login-jobs starts the herdr server and
+# the Beads board at login, refreshes the model catalogs hourly and runs the watchdog, archon-web
+# starts Archon's web page at login, and hub starts the status page at login. usage-app and
+# memory-app open the usage and memory menu bar apps at login on a Mac that has them, and usage-page
+# and memory-page show their pages on the status page, where a change counts at once. It takes a
+# space-separated list of any of commands, login-jobs, archon-web, hub, usage-app, usage-page,
+# memory-app, memory-page, or none.
+PARTS=
 
-# Vetted extensions ticked. The vetted extra extensions and plugins this Mac has ticked, beside the
-# Factory's own add-ons, as a space-separated list of names install acts on at the next install. It
-# takes a space-separated list of words, or none.
-VETTED_EXTENSIONS=
+# Add-ons each pi loads. pi packages and extension files beyond what the Factory ships, shown here
+# as one list with the shipped add-ons: each add-on with a mark for the Managers, the Runs and the
+# person's own pi, and one line for each add-on his pi loads that this list does not mark for it,
+# and for each one the list marks that his pi does not load. A source is as pi install takes it, or
+# the path of a package folder or an extension file. install installs and links each of this Mac's
+# own lines into the pi folders it names at the next install, and writes nothing into the person's
+# own pi; a line naming a shipped add-on adds its pis to the shipped ones. It takes one add-on on
+# each line: its source, then its pis (managers, runs, person), or none.
+ADDONS=
 
 # --- Phone and peer ---
 
@@ -79,25 +89,6 @@ VETTED_EXTENSIONS=
 PHONE=none
 
 # --- Add-ons and packages ---
-
-# Extra Run extensions. Extra pi extension files the Factory's Run pi folder loads, as a
-# space-separated list of absolute paths. install links each into that folder alone. It takes a
-# space-separated list of words, or none.
-#RUN_EXTENSIONS=
-
-# Extra Run packages. Extra pi packages the Factory's Run pi folder loads, as a space-separated list
-# of sources the way pi install takes them. install installs each into that folder alone, never into
-# ~/.pi/agent. It takes a space-separated list of words, or none.
-#RUN_PACKAGES=
-
-# Extra Manager packages. Extra pi packages the Project Managers' pi folder loads, in the same form
-# as RUN_PACKAGES and into that folder alone. It takes a space-separated list of words, or none.
-PM_PACKAGES=
-
-# Extra Manager extensions. Extra pi extension files the Project Managers' pi folder loads, as a
-# space-separated list of absolute paths, each linked into that folder alone by install. It takes a
-# space-separated list of words, or none.
-#PM_EXTENSIONS=
 
 # This Mac's own Manager skills folder. A folder of this Mac's own Factory skills, as directories
 # holding SKILL.md. install links each into the Project Managers' pi folder alone, so a Manager
@@ -109,8 +100,8 @@ PM_PACKAGES=
 # How finished work lands. How a Run lands its work: pull-request opens a pull request into the base
 # branch and merges it, and squash squashes the Run's commits onto the Project Manager's branch
 # locally, runs the check again, and pushes that branch. A project chooses for itself with
-# FACTORY_LANDING in its .archon/.env, and that value wins over this Mac's. It takes pull-request,
-# squash.
+# FACTORY_LANDING in its .archon/.env, and that value wins over this Mac's; a landing reads it from
+# the project's file when it starts, so a change counts at once. It takes pull-request, squash.
 LANDING=pull-request
 
 # --- Runs and checks ---
@@ -122,19 +113,23 @@ FULL_CHECKS=2
 
 # Runs building at once. How many Runs may build at the same moment on this Mac, machine-wide across
 # every project, research Runs and epic reviews included, so the Mac stays responsive. A start that
-# finds every slot held queues in priority order and starts by itself when a slot frees. It takes a
-# whole number of at least 1.
+# finds every slot held queues in the build order and starts by itself when a slot frees. 0 lets no
+# new start begin while the Runs already building finish, and raising it again lets the waiting
+# starts go at once. It takes a whole number of at least 0.
 MAX_RUNS=4
 
 # Projects going at once. How many projects the Factory keeps going at the same time through its own
-# waking. Projects are set going in roadmap order as places come free. Lowering it stops nothing
-# that is going, and a project the person names is set going whatever it says. It takes a whole
-# number of at least 1, or none.
+# waking. Projects are set going in roadmap order as places come free, counting one with an open
+# Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set
+# going whatever it says. 0 sets no project going by itself while those already going carry on, and
+# one the person names still starts. An empty line means no limit, and a missing one the default. It
+# takes a whole number of at least 0, or none.
 MAX_PROJECTS=4
 
 # Priority floor. The lowest project priority this Mac wakes and sets to work: only projects at or
-# above the floor are woken, and `factory roadmap` draws a line at the floor. Changed with `factory
-# floor` or through this list. It takes P0 to P4 or none.
+# above the floor are woken, and `factory roadmap` draws a line at the floor. A project with an open
+# Epic at P0 counts as P0, however low its own priority stands. Changed with `factory floor` or
+# through this list. It takes P0 to P4 or none.
 PRIORITY_FLOOR=
 
 # Whether the watchdog acts. Whether the watchdog sets right a Manager or a Run that stopped with
@@ -147,16 +142,18 @@ WATCHDOG=on
 # The other Mac. The other Mac, for the two-computer GM link: its ssh host, or user@host over the
 # ssh access this Mac already has. Each Mac's GM can then leave a line as a Notice for the other
 # Mac's GM with `factory gm-send`; `factory live` reads the same setting to ask that Mac's version
-# record over ssh. It takes an address with no spaces, or none.
+# record over ssh. A release cut when the Factory's develop moves onto main is sent to that Mac too,
+# into the folder its install names as its source, and that Mac is told to update. It takes an
+# address with no spaces, or none.
 GM_PEER=
 
 # --- Landing and review ---
 
 # Whether a Spec waits for review. Whether a Spec waits for the person's review before the planner
-# splits it into Beads: ask puts every Spec to the person, auto lets the planner write the Spec and
-# go straight on, and self approves a Spec in its own pane, asking only when it wants the person's
-# judgment. A project chooses for itself with SPEC_REVIEW in its .archon/.env, and that value wins
-# over this Mac's. It takes ask, auto, self.
+# splits it into Beads: ask puts every Spec to the person, and self approves a Spec in its own pane,
+# asking only when it wants the person's judgment. A project chooses for itself with SPEC_REVIEW in
+# its .archon/.env, and that value wins over this Mac's. A change counts at once, because who
+# approves is read from the project's file each time it is asked. It takes ask, self.
 SPEC_REVIEW=ask
 
 # Branches no landing may move. The branches no landing may move, per repo: entries of
@@ -167,16 +164,15 @@ PROTECTED_TARGETS=
 
 # --- Pages and demos ---
 
-# Where demo videos are reached. Where a Human gate's demo video is reached: the base address
-# `tailscale serve` publishes, so a gate's Ask carries <DEMOS_URL>/<run id>.mp4 and any screen that
-# shows text can play it, while the video stays on this Mac. It takes an address with no spaces, or
-# none.
+# Where gate demos are reached. Where a Human gate's demo is reached: the base address `tailscale
+# serve` publishes, so a gate's Ask carries <DEMOS_URL>/<run id>.html for a slideshow, or
+# <DEMOS_URL>/<run id>.mp4 for a video, and any screen that shows text can reach it, while the demo
+# stays on this Mac. It takes an address with no spaces, or none.
 #DEMOS_URL=
 
-# Whether install serves demo videos. Whether install serves the demo folder from a small local web
-# server at login and forwards it on this Mac's Tailscale address, so demo links work from a phone.
-# Without it, install starts no server and publishes nothing to the tailnet. It takes tailscale or
-# none.
+# Whether install serves demos. Whether install serves the demo folder from a small local web server
+# at login and forwards it on this Mac's Tailscale address, so demo links work from a phone. Without
+# it, install starts no server and publishes nothing to the tailnet. It takes tailscale or none.
 #DEMOS_SERVE=
 
 # Who may answer on the status page. The person's Tailscale login, recorded by install from

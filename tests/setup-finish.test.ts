@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, repoRoot, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, preparedMac, profileValue, repoRoot, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The Chains a test writes, with models and levels that are not any Mac's shipped example's. */
@@ -21,14 +21,16 @@ const testChains = {
 	eo: [{ model: "test-provider/eo-model", thinking: "low" }],
 	gm: [{ model: "test-provider/gm-model", thinking: "low" }],
 	work: [{ model: "test-provider/work-model", thinking: "max" }],
-	"spec-review": [{ model: "test-provider/spec-model", thinking: "medium" }],
-	"standards-review": [{ model: "test-provider/standards-model", thinking: "medium" }],
+	"work-advisor": [{ model: "test-provider/work-advisor-model", thinking: "high" }],
+	landing: [{ model: "test-provider/landing-model", thinking: "medium" }],
+	review: [{ model: "test-provider/review-model", thinking: "medium" }],
+	"spec-check": [{ model: "test-provider/spec-check-model", thinking: "low" }],
 	demo: [{ model: "test-provider/demo-model", thinking: "low" }],
 	scout: [{ model: "test-provider/scout-model", thinking: "low" }],
 };
 
 /** Every Factory role, in the order bin/archon-roles names them and setup asks them. */
-const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 /** The only models the stand-in pi-chains-config offers, as a signed-in Mac's program would. */
 const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
@@ -67,13 +69,12 @@ const setupWithYes = (mac: Mac, step: string, ...rest: Array<string>): string =>
 	return result.stdout;
 };
 
-/** A fresh Mac after the Factory's core is installed, as the guided run leaves it before its choices. */
-const installFactory = (mac: Mac): void => {
-	setupWithYes(mac, "factory");
-};
-
-/** The Profile's value for a key, read the way the scripts read it. */
+/** The Profile's value for a key, read by sourcing the file, as a shell would leave it. */
 const profile = (mac: Mac, key: string): string => profileValue(mac.home, mac.profile, key);
+
+/** A Mac after the guided run's factory step, as setup leaves it before the person's choices:
+ * a copy of the one template this file built with that step. */
+const setupMac = (): Mac => preparedMac("factory-step", (template) => {setupWithYes(template, "factory");}, () => makeMac({ bare: true }));
 
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
 const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
@@ -101,39 +102,42 @@ const makeChainsConfigStandin = (mac: Mac, initial: ChainsConfigState): ChainsCo
 	const calls = join(mac.home, "pi-chains-config-calls.log");
 	writeFileSync(statePath, JSON.stringify(initial));
 
-	const body = [
-		`const fs = require("node:fs");`,
-		`const statePath = ${JSON.stringify(statePath)};`,
-		`const logPath = ${JSON.stringify(log)};`,
-		`const callsPath = ${JSON.stringify(calls)};`,
-		`fs.appendFileSync(callsPath, process.argv.slice(2).join(" ") + " PI_CHAINS_FILE=" + (process.env.PI_CHAINS_FILE || "") + "\\n");`,
-		`const choices = ${JSON.stringify(offeredModels)};`,
-		`const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];`,
-		`const state = JSON.parse(fs.readFileSync(statePath, "utf8"));`,
-		`const doc = (s) => {`,
-		`  const fields = [{ id: "roles", name: "Roles", kind: "entries", group: "Chains", entryFields: [{ id: "name", name: "Name", kind: "text" }], value: s.roles.map((name) => ({ name })) }];`,
-		`  for (const role of s.roles) {`,
-		`    fields.push({ id: "chain." + role, name: role, kind: "entries", group: "Chains", entryFields: [`,
-		`      { id: "model", name: "Model", kind: "choice", choices: choices.map((id) => ({ id, text: id })) },`,
-		`      { id: "thinking", name: "Thinking", kind: "choice", choices: levels.map((id) => ({ id, text: id })) },`,
-		`      { id: "seats", name: "Seats", kind: "choices", choices: [] },`,
-		`      { id: "fast", name: "Fast", kind: "toggle" }], value: s.chains[role] || [] });`,
-		`  }`,
-		`  return { schema: "bar-config/1", source: "pi-chains", title: "Chains", fields };`,
-		`};`,
-		`const command = process.argv.slice(2).find((a) => a === "get" || a === "set");`,
-		`if (command === "set") {`,
-		`  const input = fs.readFileSync(0, "utf8");`,
-		`  fs.appendFileSync(logPath, input + "\\n---\\n");`,
-		`  const values = JSON.parse(input).values || {};`,
-		`  if (Array.isArray(values.roles)) { state.roles = values.roles.map((r) => r.name); for (const role of state.roles) { if (!state.chains[role]) state.chains[role] = []; } }`,
-		`  for (const key of Object.keys(values)) { if (key.startsWith("chain.")) state.chains[key.slice(6)] = values[key]; }`,
-		`  fs.writeFileSync(statePath, JSON.stringify(state));`,
-		`}`,
-		`process.stdout.write(JSON.stringify(doc(state), null, 2) + "\\n");`,
-	].join("\n");
+	const body = `import json, os, sys
 
-	stub(program, body, "/usr/bin/env node");
+state_path = ${JSON.stringify(statePath)}
+with open(${JSON.stringify(calls)}, "a") as calls:
+    calls.write(" ".join(sys.argv[1:]) + " PI_CHAINS_FILE=" + os.environ.get("PI_CHAINS_FILE", "") + "\\n")
+state = json.load(open(state_path))
+roles, chains = state["roles"], state["chains"]
+if next((each for each in sys.argv[1:] if each in ("get", "set")), "") == "set":
+    given = sys.stdin.read()
+    with open(${JSON.stringify(log)}, "a") as log:
+        log.write(given + "\\n---\\n")
+    values = json.loads(given).get("values", {})
+    if isinstance(values.get("roles"), list):
+        roles = [role["name"] for role in values["roles"]]
+        for role in roles:
+            chains.setdefault(role, [])
+    chains.update({key[6:]: value for key, value in values.items() if key.startswith("chain.")})
+    with open(state_path, "w") as kept:
+        json.dump({"roles": roles, "chains": chains}, kept)
+
+
+def choices(names):
+    return [{"id": name, "text": name} for name in names]
+
+
+entry_fields = [
+    {"id": "model", "name": "Model", "kind": "choice", "choices": choices(${JSON.stringify(offeredModels)})},
+    {"id": "thinking", "name": "Thinking", "kind": "choice", "choices": choices(["off", "minimal", "low", "medium", "high", "xhigh", "max"])},
+    {"id": "seats", "name": "Seats", "kind": "choices", "choices": []},
+    {"id": "fast", "name": "Fast", "kind": "toggle"},
+]
+fields = [{"id": "roles", "name": "Roles", "kind": "entries", "group": "Chains", "entryFields": [{"id": "name", "name": "Name", "kind": "text"}], "value": [{"name": role} for role in roles]}]
+fields += [{"id": "chain." + role, "name": role, "kind": "entries", "group": "Chains", "entryFields": entry_fields, "value": chains.get(role, [])} for role in roles]
+print(json.dumps({"schema": "bar-config/1", "source": "pi-chains", "title": "Chains", "fields": fields}, indent=2, ensure_ascii=False))`;
+
+	stub(program, body, "/usr/bin/env -S python3 -E -S");
 
 	// The installed model catalog refresh, where install puts it on a Mac whose Factory is
 	// installed: the stand-in only records that the walk ran it after writing the Chains file.
@@ -273,12 +277,20 @@ void test("the models step without a yes explains each role with its model, name
 			"the work agent's role and model are one line",
 		);
 		assert.ok(
-			printed.includes("spec-review: checks that a Run did what its Bead asked (test-provider/spec-model at medium)"),
-			"the spec review's role and model are one line",
+			printed.includes("work-advisor: advises a builder that knows it is stuck, and changes nothing (test-provider/work-advisor-model at high)"),
+			"the work advisor's role and model are one line",
 		);
 		assert.ok(
-			printed.includes("standards-review: checks a Run against the coding standards, and fixes what it finds (test-provider/standards-model at medium)"),
-			"the standards review's role and model are one line",
+			printed.includes("landing: settles a clash between a finished Epic and newer work, so the Epic can land (test-provider/landing-model at medium)"),
+			"the landing agent's role and model are one line",
+		);
+		assert.ok(
+			printed.includes("review: reviews a Run against its Bead and the project's written rules (test-provider/review-model at medium)"),
+			"the review role and its model are one line",
+		);
+		assert.ok(
+			printed.includes("spec-check: checks a Spec against the person's answers and the project's other plans (test-provider/spec-check-model at low)"),
+			"the Spec checker's role and model are one line",
 		);
 		assert.ok(
 			printed.includes("demo: records a demo of the change working (test-provider/demo-model at low)"),
@@ -328,11 +340,12 @@ void test("the models step asks for each role's models, offers only the models t
 			"1 low",
 			"2 low",
 			"test-provider/alpha-model max",
-			"1 medium",
 			"2 high",
+			"2 medium",
+			"1 medium",
+			"1 high",
 			"1 low",
 			"2 xhigh",
-			"2 max",
 		].join("\n") + "\n";
 
 		const printed = runModelsAsking(mac, standin, answers);
@@ -341,6 +354,10 @@ void test("the models step asks for each role's models, offers only the models t
 			assert.ok(printed.includes(`${role}:`), `the person is asked for the ${role} role`);
 		}
 
+		assert.ok(printed.includes("work-advisor: advises a builder that knows it is stuck, and changes nothing"), "the walk says what the work advisor role does");
+		assert.ok(printed.includes("landing: settles a clash between a finished Epic and newer work, so the Epic can land"), "the walk says what the landing role does");
+		assert.ok(printed.includes("review: reviews a Run against its Bead and the project's written rules"), "the walk says what the review role does");
+		assert.ok(printed.includes("spec-check: checks a Spec against the person's answers and the project's other plans"), "the walk says what the spec-check role does");
 		assert.ok(printed.includes("test-provider/alpha-model"), "the first signed-in model is offered");
 		assert.ok(printed.includes("test-provider/beta-model"), "the second signed-in model is offered");
 		assert.deepEqual(setDocuments(standin), [
@@ -350,8 +367,10 @@ void test("the models step asks for each role's models, offers only the models t
 			{ schema: "bar-config/1", values: { "chain.eo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.gm": [{ model: "test-provider/beta-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.work": [{ model: "test-provider/alpha-model", thinking: "max", seats: [], fast: false }] } },
-			{ schema: "bar-config/1", values: { "chain.spec-review": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
-			{ schema: "bar-config/1", values: { "chain.standards-review": [{ model: "test-provider/beta-model", thinking: "high", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.work-advisor": [{ model: "test-provider/beta-model", thinking: "high", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.landing": [{ model: "test-provider/beta-model", thinking: "medium", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.review": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.spec-check": [{ model: "test-provider/alpha-model", thinking: "high", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.demo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.scout": [{ model: "test-provider/beta-model", thinking: "xhigh", seats: [], fast: false }] } },
 		], "one set adds the roles, then one set writes each role's answer");
@@ -473,15 +492,13 @@ void test("the models step says Claude is used only on a Mac installed with --cl
 });
 
 void test("a fresh setup's install ships no models, so the Chains file it leaves is blank", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "the Chains file a fresh Mac gets has no roles");
 	});
 });
 
 void test("a sign-in made after the Factory installed reaches its Managers and Runs", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		signIn(mac);
 		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
 		runModelsAsking(mac, standin, Array(factoryRoles.length).fill("1 high").join("\n") + "\n");
@@ -497,8 +514,7 @@ void test("a sign-in made after the Factory installed reaches its Managers and R
 });
 
 void test("a sign-in made inside the Factory's own pi reaches its Runs", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const factory = join(mac.home, ".local", "share", "factory");
 		const pmAuth = join(factory, "pm-agent", "auth.json");
 		mkdirSync(dirname(pmAuth), { recursive: true });
@@ -582,36 +598,148 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 	onMac(makeMac({ bare: true }), (mac) => {
 		const result = setup(mac, "addons");
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
-		assert.match(result.stdout, /\[x\] archon-bar — a menu bar item that lists the Runs in flight/);
 		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
 		assert.match(result.stdout, /\[x\] hub — starts the hub page at login/);
 		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes/);
 		assert.match(result.stdout, /\[ \] pi-herdr-ding — a sound when a pane waits for you/);
 		assert.match(result.stdout, /\[ \] pi-soft-delete — keeps what a destructive command would destroy/);
-		assert.match(result.stdout, /\[ \] herdr-click-open — control-click a link in a pane/);
+		assert.doesNotMatch(result.stdout, /archon-bar|herdr-click-open/, "a name install does nothing for is not offered");
 	});
 });
 
-void test("the add-ons step records every Factory add-on and no vetted extension by default", () => {
+void test("the add-ons step records every Factory add-on and no vetted package by default", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-bar archon-web commands hub login-jobs", "the Factory's add-ons are ticked");
-		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "", "no vetted extension is ticked");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs archon-web hub", "the Factory's add-ons are ticked");
+		assert.equal(profile(mac, "ADDONS"), "", "no vetted package is ticked");
 	});
 });
 
 void test("the add-ons step records the ticks and unticks the person asks for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "archon-bar");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-web commands hub login-jobs", "the Factory add-on the person unticked is off");
-		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "pi-soft-delete", "the vetted extension the person ticked is on");
+		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "hub");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs archon-web", "the Factory add-on the person unticked is off");
+		assert.equal(profile(mac, "ADDONS"), "git:github.com/bradley-mankoff/pi-soft-delete managers runs person", "the vetted package the person ticked is an add-on");
+	});
+});
+
+/** Puts one PARTS line on a Mac before setup runs. */
+const withParts = (mac: Mac, line: string): void => {
+	mkdirSync(dirname(mac.profile), { recursive: true });
+	writeFileSync(mac.profile, `${line}\n`);
+};
+
+void test("the add-ons step starts from the parts this Mac has saved, and changing a vetted package leaves them", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, "PARTS='commands login-jobs'");
+
+		const listed = setup(mac, "addons").stdout;
+		assert.match(listed, /\[x\] commands/);
+		assert.match(listed, /\[x\] login-jobs/);
+		assert.match(listed, /\[ \] archon-web/, "a part this Mac left out is not ticked");
+		assert.match(listed, /\[ \] hub/);
+
+		setupWithYes(mac, "addons");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs", "a run that changes nothing leaves PARTS as it was");
+		setupWithYes(mac, "addons", "--on", "pi-soft-delete");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs", "and so does a change to a vetted package");
+		setupWithYes(mac, "addons", "--on", "hub", "--off", "commands");
+		assert.equal(profile(mac, "PARTS"), "login-jobs hub", "a change to a part changes that part alone");
+	});
+});
+
+void test("the add-ons step keeps a name in PARTS that it does not offer", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, "PARTS='commands of-a-later-factory'");
+		setupWithYes(mac, "addons", "--on", "hub");
+		assert.equal(profile(mac, "PARTS"), "commands of-a-later-factory hub");
+	});
+});
+
+void test("the add-ons step reads a PARTS value that runs over lines, and leaves it as it was until a part changes", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, 'PARTS="commands\nlogin-jobs"\nPHONE=heeler');
+		assert.match(setupWithYes(mac, "addons"), /\[x\] login-jobs/);
+		assert.equal(profile(mac, "PARTS"), "commands\nlogin-jobs");
+		setupWithYes(mac, "addons", "--on", "hub");
+		assert.equal(readFileSync(mac.profile, "utf8"), "PARTS='commands login-jobs hub'\nPHONE=heeler\n", "the whole value is replaced, and nothing else");
+	});
+});
+
+void test("a Mac whose person unticked every part is not offered them ticked again", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		setupWithYes(mac, "addons", "--off", "commands", "--off", "login-jobs", "--off", "archon-web", "--off", "hub");
+		assert.doesNotMatch(setup(mac, "addons").stdout, /\[x\]/, "no part is ticked");
+		setupWithYes(mac, "addons", "--on", "hub");
+		assert.equal(profile(mac, "PARTS"), "hub", "one ticked later is the only one on");
+	});
+});
+
+void test("the add-ons step neither offers the switches for the usage and memory apps nor changes them", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, "PARTS='commands usage-app'");
+		assert.doesNotMatch(setup(mac, "addons").stdout, /usage|memory/, "none is offered");
+		assert.notEqual(setup(mac, "addons", "--yes", "--on", "memory-page").status, 0, "nor taken");
+		setupWithYes(mac, "addons", "--on", "hub");
+		assert.equal(profile(mac, "PARTS"), "commands usage-app hub");
+	});
+});
+
+void test("unticking every part the add-ons step offers leaves the usage app's switch alone in PARTS", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, "PARTS='commands login-jobs archon-web hub usage-app'");
+		setupWithYes(mac, "addons", "--off", "commands", "--off", "login-jobs", "--off", "archon-web", "--off", "hub");
+		assert.equal(profile(mac, "PARTS"), "usage-app");
+		assert.doesNotMatch(setup(mac, "addons").stdout, /\[x\]/, "and the next run still has every part unticked");
+	});
+});
+
+void test("the add-ons step refuses a Profile the shell cannot read, in one plain line and no traceback", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		mkdirSync(dirname(mac.profile), { recursive: true });
+		writeFileSync(mac.profile, 'GIT_NAME="Someone\n');
+
+		const result = setup(mac, "addons");
+
+		assert.notEqual(result.status, 0, "the step stops on a Profile it cannot read");
+		assert.doesNotMatch(result.stderr, /Traceback/, "no Python traceback reaches the person");
+		assert.match(result.stderr, /error: the Profile at .* is not a shell file the shell can read/, "the one refusal the settings list words stands alone");
+	});
+});
+
+void test("the add-ons step keeps what ADDONS already holds, and a tick adds only the pis a package's own line lacks", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		const own = "git:github.com/example/pi-mine managers\ngit:github.com/bradley-mankoff/pi-soft-delete@v1 runs";
+		mkdirSync(dirname(mac.profile), { recursive: true });
+		writeFileSync(mac.profile, `ADDONS='${own}'\n`);
+
+		assert.match(setupWithYes(mac, "addons"), /\[x\] pi-soft-delete/, "the list shows the package this Mac has");
+		assert.equal(profile(mac, "ADDONS"), own, "a run that ticks and unticks nothing leaves the lines alone");
+
+		setupWithYes(mac, "addons", "--on", "pi-soft-delete");
+		assert.equal(
+			profile(mac, "ADDONS"),
+			"git:github.com/example/pi-mine managers\ngit:github.com/bradley-mankoff/pi-soft-delete@v1 managers runs person",
+			"the version the person chose stays, for every pi",
+		);
+
+		setupWithYes(mac, "addons", "--off", "pi-soft-delete");
+		assert.equal(profile(mac, "ADDONS"), "git:github.com/example/pi-mine managers", "only the unticked package goes");
+	});
+});
+
+void test("the add-ons step refuses a name it no longer offers and saves nothing", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		const result = setup(mac, "addons", "--yes", "--on", "archon-bar");
+		assert.notEqual(result.status, 0);
+		assert.match(result.stderr, /archon-bar is not an add-on this step offers/);
+		assert.equal(existsSync(mac.profile), false, "no Profile is written");
 	});
 });
 
 void test("a fresh setup's install ships a Profile with no phone, so none is inherited from the example", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile the install shipped says no phone");
 		assert.ok(
 			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("OUTER_LAYER=")),
@@ -625,8 +753,7 @@ void test("a fresh setup's install ships a Profile with no phone, so none is inh
 });
 
 void test("the phone step after a fresh setup leaves the phone off by default and names the command for later", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const printed = setupWithYes(mac, "phone");
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile says no phone");
 		assert.ok(
@@ -639,8 +766,7 @@ void test("the phone step after a fresh setup leaves the phone off by default an
 });
 
 void test("the phone step without a yes offers Heeler with its reason and changes nothing", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const result = setup(mac, "phone");
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
 		assert.match(result.stdout, /Heeler shows each Project Manager on your phone/, "Heeler is offered with its reason");
@@ -701,8 +827,7 @@ void test("the phone step prints the Heeler guide for Heeler", () => {
 });
 
 void test("the phone step refuses --telegram with the usage line", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const result = setup(mac, "phone", "--yes", "--telegram");
 		assert.notEqual(result.status, 0, "Telegram is gone, so the step refuses it");
 		assert.match(result.stderr, /scripts\/setup phone --yes \[--heeler\|--none\]/, "the usage line names the remaining choices");
@@ -710,8 +835,7 @@ void test("the phone step refuses --telegram with the usage line", () => {
 });
 
 void test("the phone step refuses --both with the usage line", () => {
-	onMac(makeMac({ bare: true }), (mac) => {
-		installFactory(mac);
+	onMac(setupMac(), (mac) => {
 		const result = setup(mac, "phone", "--yes", "--both");
 		assert.notEqual(result.status, 0, "Telegram is gone, so the step refuses both too");
 		assert.match(result.stderr, /scripts\/setup phone --yes \[--heeler\|--none\]/, "the usage line names the remaining choices");
@@ -742,17 +866,13 @@ void test("SETUP.md asks for the projects folder, Projects suggested, and the tw
 	assert.match(guide, /`~\/Projects`/, "SETUP.md suggests Projects");
 	assert.ok(guide.includes("scripts/setup addons"), "SETUP.md shows the add-on lists");
 	assert.match(guide, /all ticked/, "SETUP.md says the Factory add-ons start ticked");
-	assert.match(guide, /all unticked/, "SETUP.md says the vetted extensions start unticked");
+	assert.match(guide, /all unticked/, "SETUP.md says the vetted packages start unticked");
 });
 
-void test("SETUP.md runs install again after the add-ons, and says archon-bar waits for its own installer", () => {
+void test("SETUP.md runs install again after the add-ons, and offers only what install acts on", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.match(guide, /scripts\/install\.sh\n/, "SETUP.md runs install again so the ticked commands and login jobs take effect");
-	assert.match(
-		guide,
-		/archon-bar is recorded for its own installer/,
-		"SETUP.md says archon-bar waits for its own installer",
-	);
+	assert.doesNotMatch(guide, /archon-bar|herdr-click-open/, "SETUP.md names no add-on the step does not offer");
 });
 
 void test("SETUP.md says the core is already installed and names no herdr install", () => {

@@ -1,6 +1,7 @@
 /**
- * The Factory's files and commits name nothing of anybody's employer (fac-qpv.6.7). The repo is public,
- * so a work name must stay on the Mac whose Profile holds it. The seam is what a stranger reads: every
+ * The Factory's files and commits name nothing of anybody's employer (fac-qpv.6.7), and its files hold no
+ * person's home path. The repo is public, so a work name must stay on the Mac whose Profile holds it, and
+ * a path that names one person's Mac works on no other. The seam is what a stranger reads: every
  * tracked file outside the Beads database, and every commit a branch adds, because pushing a branch
  * publishes the versions a later commit corrected too.
  */
@@ -12,7 +13,7 @@ import { test } from "node:test";
 
 const root = join(import.meta.dirname, "..");
 
-/** One work name, written in pieces so this file holds nothing the search below matches. */
+/** One such name, written in pieces so this file holds nothing the searches below match. */
 const hidden = (...pieces: Array<string>): string => pieces.join("");
 
 /** The names one Mac keeps to itself: its login's folders, provider logins and repos. */
@@ -45,6 +46,11 @@ void test("no file names anything of an employer's", () => {
 	assert.equal(existsSync(join(root, "config", "profile")), true, "the one shipped example Profile is config/profile");
 	assert.equal(existsSync(join(root, "config", hidden("profile", "personal"))), false, "no separate personal Profile ships");
 	assert.equal(existsSync(join(root, "config", hidden("profile", "work"))), false, "no work Profile ships in this repo");
+});
+
+void test("no file contains one person's home path", () => {
+	const found = git("grep", "-n", hidden("Users/", "bradley_mankoff"), "--", ".", ":(exclude).beads/*");
+	assert.equal(found.status, 1, `the search failed or a file names one person's home (status ${found.status}):\n${found.stdout}${found.stderr}`);
 });
 
 void test("no commit this branch adds to main names it either, in what it changes or in what it says", () => {

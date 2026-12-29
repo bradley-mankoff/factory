@@ -21,7 +21,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, piCalls, pinnedValue } from "./fixtures/install-mac.ts";
+import { logOf, piCalls, pinnedValue, preparedMac } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 
@@ -73,28 +74,32 @@ const seedNpmBridge = (home: string, agent: "pi-agent" | "pm-agent"): void => {
 };
 
 /** Runs install on the stand-in Mac and fails the test when install itself fails. */
-const installOk = (mac: ReturnType<typeof makeMac>): void => {
+const installOk = (mac: Mac): void => {
 	const result = mac.install();
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 };
 
 /** Removes the stand-in Mac's scratch folder. */
-const removeMac = (mac: ReturnType<typeof makeMac>): void => {
+const removeMac = (mac: Mac): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
 };
 
+/** A Mac whose install met the old npm bridge in both Factory pi folders. */
+const npmBridgeMac = (): Mac =>
+	preparedMac("npm-bridge-seeded", (template) => {
+		seedNpmBridge(template.home, "pi-agent");
+		seedNpmBridge(template.home, "pm-agent");
+		installOk(template);
+	});
+
 void test("install pins the Factory's fork of the bridge at v0.13.4-factory.3", () => {
-	assert.equal(pinnedValue("bridge"), forkBridge);
+	assert.equal(pinnedValue("CLAUDE_BRIDGE"), forkBridge);
 });
 
 void test("on the stand-in Mac, install takes the fork into both Factory pi folders and leaves no npm bridge in either", () => {
-	const mac = makeMac();
-	seedNpmBridge(mac.home, "pi-agent");
-	seedNpmBridge(mac.home, "pm-agent");
+	const mac = npmBridgeMac();
 
 	try {
-		installOk(mac);
-
 		const calls = piCalls(logOf(mac.logs.pi));
 
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
@@ -121,12 +126,9 @@ void test("on the stand-in Mac, install takes the fork into both Factory pi fold
 });
 
 void test("a second install asks pi for the fork in no folder again", () => {
-	const mac = makeMac();
-	seedNpmBridge(mac.home, "pi-agent");
-	seedNpmBridge(mac.home, "pm-agent");
+	const mac = npmBridgeMac();
 
 	try {
-		installOk(mac);
 		const afterFirst = logOf(mac.logs.pi).split("\n").length;
 		installOk(mac);
 		const secondRunCalls = piCalls(logOf(mac.logs.pi).split("\n").slice(afterFirst).join("\n"));

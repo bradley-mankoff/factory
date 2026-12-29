@@ -1,28 +1,44 @@
 """What the person may do from the page, and who counts as the person. An action needs the key the page
 was served with, and comes from this Mac itself or over Tailscale from the person's own login.
 """
+import functools
 import json
 import os
 import secrets
 import subprocess
+from factory_core import settings, upkeep as upkeep_module
 from factory_core.page.freshness import invalidate_cache
-from factory_core.page.main_screen import entry_below_floor, roadmap_entry
-from factory_core.page.questions import open_asks
+from factory_core.page.main_screen import roadmap_entry
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
-from factory_core.place import BIN
-from factory_core.projects import priority_floor
+from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.projects import below_priority_floor, priority_floor
 from factory_core.reads import text_or_none
 
 
-# The key the page carries, made fresh each time this server starts. The page sends
-# it with every action it posts, and an action without it is refused: another
-# website open in the Mac's browser can reach this loopback address but cannot
-# read the page, so it cannot carry the key or answer for the person. The key is
-# required on every path (authorized), and the name the request arrives under
-# must still be this server's own — the loopback address at its port, or this
-# Mac's recorded Tailscale name — which is what refuses a rebound website that
-# read the key off the page through its own name.
-ACTION_KEY = secrets.token_urlsafe(32)
+@functools.lru_cache(maxsize=None)
+def action_key():
+    """The key the page carries, read once by each server from a file its owner alone can read.
+
+    The page sends it with every action it posts, and an action without it is refused:
+    another website open in the Mac's browser can reach this loopback address but cannot
+    read the page, so it cannot carry the key or answer for the person. The key is
+    required on every path (refusal), and the name the request arrives under
+    must still be this server's own — the loopback address at its port, or this
+    Mac's recorded Tailscale name — which is what refuses a rebound website that
+    read the key off the page through its own name.
+
+    It is kept in a file, not made at each start, because every Factory update starts the
+    server again and a page already open has to go on working.
+    """
+    descriptor = os.open(os.path.join(FACTORY_ROOT, "page-key"), os.O_RDWR | os.O_CREAT, 0o600)
+    with os.fdopen(descriptor, "r+") as kept:
+        os.fchmod(descriptor, 0o600)
+        key = kept.read().strip()
+        if not key:
+            key = secrets.token_urlsafe(32)
+            kept.seek(0)
+            kept.write(key)
+        return key
 
 
 # The port this server serves on, set by main from its argument: the port a
@@ -92,8 +108,10 @@ def at_recorded_tailscale_name(host, recorded_name):
     return name is not None and name == recorded_name.strip().lower().rstrip(".")
 
 
-def authorized(handler):
-    """Whether a request acting on the page — answering an Ask, changing a priority — comes from the person.
+def refusal(handler, not_the_person):
+    """Why a request acting on the page — answering an Ask, changing a priority — is refused, or None
+    when it comes from the person. `not_the_person` is what a request with the right key hears when
+    its address or login is not the person's.
 
     Every answer carries the key the page was served with, with no exception:
     a Tailscale login is an email address, not a secret, and any website open
@@ -115,8 +133,8 @@ def authorized(handler):
     same-origin, and only the name it arrived under refuses it.
     """
     key = handler.headers.get("X-Hub-Key")
-    if key is None or not secrets.compare_digest(key.encode("utf-8", "ignore"), ACTION_KEY.encode()):
-        return False
+    if key is None or not secrets.compare_digest(key.encode("utf-8", "ignore"), action_key().encode()):
+        return "This page is out of date, so nothing was changed. Reload the page, then try again."
     recorded_login, recorded_name = recorded_tailscale_identity()
     login = handler.headers.get("Tailscale-User-Login")
     host = handler.headers.get("Host")
@@ -127,7 +145,7 @@ def authorized(handler):
     # loopback request from the Mac's own browser carries none of the three. The
     # Host alone cannot tell the two apart: Serve copies the client's Host header
     # unchanged and routes HTTPS by the TLS server name, so a tagged tailnet device
-    # — sent no identity headers at all — can arrive through Serve reading ACTION_KEY
+    # — sent no identity headers at all — can arrive through Serve reading the key
     # off the page and naming the loopback address at this server's port as its Host.
     # Only a request with none of the three headers counts as the Mac itself.
     forwarded = any(
@@ -135,55 +153,44 @@ def authorized(handler):
         for name in ("X-Forwarded-For", "X-Forwarded-Host", "Tailscale-User-Login")
     )
     if forwarded:
-        return (
+        from_the_person = (
             login is not None
             and recorded_login is not None
             and secrets.compare_digest(login.strip().encode("utf-8", "ignore"), recorded_login.encode())
             and at_recorded_tailscale_name(host, recorded_name)
         )
-    return loopback_at_hub_port(host)
+    else:
+        from_the_person = loopback_at_hub_port(host)
+    return None if from_the_person else not_the_person
 
 
 def answer_ask(payload):
     """Records one answer the way answering in the asking Manager's pane would.
 
-    The payload names the project, the Bead and Run the Ask concerns, and the
-    person's words — or, for a grilling round, `answers`: its cards' answers by
-    number, each with `yes` true or with typed `words`, which go to
-    `factory answer --answers` on standard input so the words are recorded by
-    number exactly as the command records a pane answer. The Ask is looked
-    up among the project's open Asks as factory asks reads them now, so an Ask that is no longer open — already
-    answered in a pane, or never there — is refused and nothing is written;
-    when this Ask's own read could not finish, the lookup runs over only
-    what it freshly read, and a miss there says the questions could not be
-    read instead — while a miss this read proves absent, a Bead whose
-    label these Beads no longer carry among them, says no longer open
-    even though another read in the project is still unfinished
-    (open_asks).
-    The words then go to `factory answer` in the project's folder, with this
-    server's own FACTORY_PM_AGENT taken out of its environment: the page is
-    not the asking pane, so the asking Manager gets its Notice, as it does
-    when the person answers anywhere but its own pane. A gate reads the words
-    the way factory answer reads a landing's (landing_answer_truthiness):
-    words that read as yes approve it in Archon, and only words that read as a
-    plain no — an opening no word, a negation directly governing the approval
-    itself, or a plain rework request opening the answer — reject it with those words
-    as the reason. A rework mention in any other shape reads as neither, so it
-    cannot reject a gate by mistake, and a symbol after a sentence of approval
-    reads as neither, so it neither approves nor rejects on such a sentence.
-    Words that read as neither, a held-back or conditional approval included,
-    are refused here, asking for a
-    yes or a no with what to change, exactly as a pane answer holds such words
-    back from a landing.
-    Returns
-    (status, message): the status the page is answered with, and factory
-    answer's own line when it refuses.
+    The payload names the project, the Bead and Run the Ask concerns, the id of the
+    question the page showed as `ask`, and the person's words — or, for a grilling
+    round, `answers`: its cards' answers by number, each with `yes` true or with typed
+    `words`, which go to `factory answer --answers` on standard input so the words are
+    recorded by number exactly as the command records a pane answer.
+
+    `factory answer --ask` reads the question afresh and records nothing unless it is
+    the one that id names, so nothing is looked up here first. It runs in the project's
+    folder, with this server's own FACTORY_PM_AGENT taken out of its environment: the
+    page is not the asking pane, so the asking Manager gets its Notice, as it does when
+    the person answers anywhere but its own pane. An answer that names a Run is a
+    gate's, and a tap says which it is: yes approves it, no sends it back with the
+    words. Words alone never decide a gate, because whether "looks good, ship it"
+    approves is a reading, and nothing here reads.
+
+    Returns (status, message): the status the page is answered with, and what factory
+    answer says went wrong, with a recorded answer too. All went well when that is empty.
     """
     if not isinstance(payload, dict):
         return 400, "the answer must name a project, an Ask and the person's words"
     project = payload.get("project")
     bead = payload.get("bead")
     run = payload.get("run")
+    ask_id = payload.get("ask")
     words = payload.get("answer")
     answers = payload.get("answers")
     decision = payload.get("decision") or ""
@@ -191,6 +198,8 @@ def answer_ask(payload):
         return 400, "the answer must name a project and the Bead its Ask concerns"
     if run is not None and not isinstance(run, str):
         return 400, "the answer's Run must be named as text or left out"
+    if not isinstance(ask_id, str) or not ask_id:
+        return 400, "The answer does not say which question it is for. Reload the page and answer again."
     if decision not in ("", "yes", "no"):
         return 400, "an answer's decision is yes or no, or left out"
     if answers is not None:
@@ -204,53 +213,32 @@ def answer_ask(payload):
     repo = repo_named(project)
     if repo is None:
         return 404, f"no project named {project} is on this Mac's project list"
-    asks, absent_proven = open_asks(repo, bead, run or None)
-    match = None
-    for ask in asks:
-        if run:
-            if ask["run"] == run and ask["bead"] == bead:
-                match = ask
-                break
-        elif ask["bead"] == bead and ask["run"] is None:
-            match = ask
-            break
-    if match is None:
-        if not absent_proven:
-            # This Ask's own read could not finish, so its absence from
-            # the fresh read proves nothing about it: say the questions
-            # could not be read rather than calling a shown question
-            # closed. Another Ask's unfinished read proves nothing here
-            # and never turns this refusal into that one.
-            return 502, "the project's questions could not be read completely, so nothing was answered"
-        return 404, "that Ask is no longer open, so nothing was answered"
     given = None
-    if match["kind"] == "gate":
-        # A tap says which it is. Words alone never decide a gate: whether "looks good, ship it"
-        # approves is a reading, and nothing here reads.
+    if run:
         if decision == "yes":
-            arguments = [match["run"], "approve"]
+            arguments = [run, "approve"]
         elif decision == "no":
-            arguments = [match["run"], "reject", words]
+            arguments = [run, "reject", words]
         else:
             return 400, "tap Yes to approve it, or Send back with what to change"
     elif answers is not None:
-        arguments, given = [match["bead"], "--answers"], json.dumps(answers)
+        arguments, given = [bead, "--answers"], json.dumps(answers)
     else:
-        arguments = [*([f"--{decision}"] if decision else []), match["bead"], words]
+        arguments = [*([f"--{decision}"] if decision else []), bead, words]
     env = _as_the_person()
     try:
         result = subprocess.run(
-            [os.path.join(BIN, "factory"), "answer", *arguments],
+            [os.path.join(BIN, "factory"), "answer", "--ask", ask_id, *arguments],
             cwd=repo, env=env, input=given, capture_output=True, text=True,
         )
     except OSError as error:
         return 502, f"factory answer could not be run: {error}"
+    # The answered Ask is gone, or another stands where the page showed this one, so
+    # the next poll must rebuild rather than serve the build that still shows it.
+    invalidate_cache()
     if result.returncode != 0:
         return 409, (result.stderr or result.stdout).strip() or "factory answer refused the answer"
-    # The answered Ask is gone, so the next poll must rebuild rather than serve
-    # the build that still shows it waiting.
-    invalidate_cache()
-    return 200, result.stdout.strip()
+    return 200, result.stderr.strip()
 
 
 def _as_the_person():
@@ -283,7 +271,10 @@ def set_priority(payload):
     whose Beads could not be read at all — bd refused, or its list was cut
     off at this server's limit — is refused as unreadable, never as having
     no root Bead: slowness alone must not answer a fact the read never
-    reached. Returns (status, message) as answer_ask does.
+    reached.
+
+    Returns (status, message): the status the page is answered with, and the
+    project's new priority in a sentence, or why it was not changed.
     """
     if not isinstance(payload, dict):
         return 400, "the change must name a project and its new priority"
@@ -346,7 +337,7 @@ def set_project_going(payload):
     if floor is not None and (entry is None or entry.get("state") == "unreadable"):
         # Where the project stands is not known, and a guess once set one below the floor going.
         return 502, f"{project}'s Beads could not be read, so it was not set going"
-    if entry_below_floor(entry, floor):
+    if below_priority_floor(entry, floor):
         return 409, f"{project} is below the priority floor P{floor}, so it was not set going"
     return _woken([project])
 
@@ -366,8 +357,10 @@ def change_priority_floor(payload):
     PRIORITY_FLOOR line through the settings list, as `factory settings` does
     and changing no other line, so the page holds no second rule for writing
     the floor, as it holds none for reading it (fac-ook.14). A floor that is
-    neither a priority nor null is refused and changes nothing. Returns
-    (status, message) as answer_ask does.
+    neither a priority nor null is refused and changes nothing.
+
+    Returns (status, message): the status the page is answered with, and what
+    `factory floor` says the floor is now, or why it was not changed.
     """
     if not isinstance(payload, dict) or "floor" not in payload:
         return 400, "the floor change must name the new priority floor"
@@ -387,3 +380,126 @@ def change_priority_floor(payload):
     # serve the data built before the change.
     invalidate_cache()
     return 200, (result.stdout.strip() or f"priority floor is now {'no floor' if floor is None else f'P{floor}'}")
+
+
+def _apply_setting(key, value, resetting, confirmed):
+    """The one save path for a setting changed from the page: the limits on the main page and the
+    Settings screen both come here, and factory_core/settings.py alone decides what is allowed.
+
+    An entry holding confirmation words is not changed unless `confirmed` stands: the caller is
+    answered with those words and nothing is changed, and a second change carrying `confirmed` is
+    the person's yes to them. A value the list refuses changes nothing, and its refusal — in the
+    list's own sentence, naming the setting in plain words — is the answer. Returns (status,
+    message, result): the result is (old, new, moved) as the list hands it back, or None where
+    nothing was changed. A save forgets the served build, so the next poll rebuilds rather than
+    serving data from before the change."""
+    entry = settings.entry(key)
+    if entry["confirmation"] and not confirmed:
+        return 409, entry["confirmation"], None
+    try:
+        result = settings.reset_value(key) if resetting else settings.set_value(key, value)
+    except settings.Refused as error:
+        return 409, str(error), None
+    invalidate_cache()
+    _old, new, moved = result
+    shown = settings.shown_value(entry, new)
+    message = f"{entry['name']} is back to its default ({shown})" if resetting else f"{entry['name']} is now {shown}"
+    for other, before, after in moved:
+        message += f"; {other['name']} moved from {settings.shown_value(other, before)} to {settings.shown_value(other, after)} with it"
+    return 200, message, result
+
+
+def _change_limit(payload, field, key):
+    """Changes one of this Mac's two limits from the page's global controls, through the settings list.
+
+    The payload names the new limit under `field`, or null for no limit, which the list writes as
+    the word none. Any other value is first turned into a string here with str(value), so true,
+    1.5 and [5] reach the list as 'True', '1.5' and '[5]' and are refused in that form; for the
+    string it receives, factory_core/settings.py alone decides what is allowed: a value it refuses
+    changes nothing, and its refusal stands beside the control. Returns (status, message) as
+    answer_ask does.
+    """
+    if not isinstance(payload, dict) or field not in payload:
+        return 400, "the limit change must name the new limit"
+    value = payload[field]
+    status, message, result = _apply_setting(key, "none" if value is None else str(value), False, False)
+    if result is None:
+        return status, message
+    _old, new, _moved = result
+    return 200, f"{settings.entry(key)['name']} is now {'no limit' if new == 'none' else new}"
+
+
+def change_setting(payload):
+    """Changes one setting, or returns it to its default, from the Settings screen.
+
+    The payload names the setting by its key and either its new value or `default` true, and
+    `confirmed` true where the entry asks first (see `_apply_setting`, the one save path the
+    limits use too). A value that is not a string is turned into one with str(value) first, as
+    the limits do, so the list refuses it in that form; null stands for the word none. Returns
+    (status, message): the saved setting in plain words, the question an unconfirmed risky
+    change is answered with, or why nothing was changed.
+    """
+    if not isinstance(payload, dict):
+        return 400, "the setting change must name a setting"
+    key = payload.get("key")
+    if not isinstance(key, str) or not key:
+        return 400, "the setting change must name a setting"
+    try:
+        entry = settings.entry(key)
+    except settings.Refused as error:
+        return 404, str(error)
+    confirmed = payload.get("confirmed", False)
+    if not isinstance(confirmed, bool):
+        return 400, "the setting change's confirmation must be true or false"
+    resetting = payload.get("default", False)
+    if not isinstance(resetting, bool):
+        return 400, "the setting change's return to the default must be true or false"
+    if resetting and "value" in payload:
+        return 400, "the setting change names a value or a return to the default, not both"
+    if not resetting and "value" not in payload:
+        return 400, "the setting change must name a value or a return to the default"
+    value = payload.get("value")
+    raw = "none" if value is None else value if isinstance(value, str) else str(value)
+    status, message, _result = _apply_setting(entry["key"], raw, resetting, confirmed)
+    return status, message
+
+
+def change_run_limit(payload):
+    """Changes how many Runs may build at once (MAX_RUNS), from the page's global control."""
+    return _change_limit(payload, "runs", "MAX_RUNS")
+
+
+def change_project_limit(payload):
+    """Changes how many projects may be going at once (MAX_PROJECTS), or none for no limit."""
+    return _change_limit(payload, "projects", "MAX_PROJECTS")
+
+
+def apply_upkeep(payload):
+    """Asks for one upkeep turn to apply the saved settings, from the Settings screen.
+
+    The payload names nothing. An apply already waiting or running is left alone — a
+    second asking while either stands starts nothing, where asking the upkeep module
+    itself while one runs would join another run behind it — and what stands is said.
+    Otherwise the apply job is asked for in the upkeep module, which starts its turn
+    apart from this server, so a restart of this server stops nothing. Returns
+    (status, message) as the other actions do."""
+    if payload is not None and not isinstance(payload, dict):
+        return 400, "the Apply must name nothing beside it"
+    turn = upkeep_module.snapshot()
+    if "apply" in turn["waiting"]:
+        return 200, "Apply is already waiting."
+    if turn["running"] == "apply":
+        return 200, "Apply is already running."
+    upkeep_module.ask_for("apply")
+    return 200, "Apply asked for."
+
+
+def cancel_upkeep(payload):
+    """Drops a waiting apply, from the Settings screen, leaving every other waiting job
+    and a running apply standing. The payload names nothing. Returns (status, message):
+    the apply dropped, or why nothing was dropped where no apply waits."""
+    if payload is not None and not isinstance(payload, dict):
+        return 400, "the cancel must name nothing beside it"
+    if upkeep_module.drop_waiting("apply"):
+        return 200, "Apply dropped."
+    return 409, "Apply is not waiting, so nothing was dropped."

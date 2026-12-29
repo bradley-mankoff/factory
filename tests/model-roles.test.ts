@@ -20,7 +20,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { MANAGER_LAUNCH_ENV } from "./fixtures/manager-launch-env.ts";
+import { populateLauncherFactory } from "./fixtures/launcher-factory.ts";
+import { managerPiSpawn } from "./fixtures/manager-pi.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -31,10 +32,10 @@ const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provid
 const chainsTemplate = path.join(repoRoot, "project-manager", "chains.md");
 
 /** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2). */
-const allRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+const allRoles = ["pm", "em", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 /** The warning's own naming of every role, as one text a blank Chains file earns. */
-const missingEveryRole = "Missing: pm, em, eo, gm, work, spec-review, standards-review, demo, scout";
+const missingEveryRole = "Missing: pm, em, eo, gm, work, work-advisor, landing, review, spec-check, demo, scout";
 
 /** The command the warning tells the person to run in a terminal to set every role's models. */
 const setupModelsCommand = "~/.local/share/factory/release/scripts/setup models --yes";
@@ -256,13 +257,16 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 		REPLY_TEST_LOG: machine.log,
 	};
 
-	// The session is a Manager's, never a Run node inheriting a Run's folder, and its
-	// Chains file is the scratch folder's: whatever this test process inherited goes.
-	delete env.WORKFLOW_ID;
-	delete env.ARTIFACTS_DIR;
+	// The session's Chains file is the scratch folder's: whatever this test process
+	// inherited goes.
 	delete env.PI_CHAINS_FILE;
 	delete env.NODE_OPTIONS;
 	delete env.FACTORY_NOTICES_FILE;
+	// The runner's own Run and Manager marks go too: every session here is a Manager's,
+	// naming its process number the way the launchers do (below) or through its launcher.
+	delete env.WORKFLOW_ID;
+	delete env.FACTORY_RUN_PID;
+	delete env.FACTORY_MANAGER_PID;
 	Object.assign(env, extraEnv);
 
 	// A session with the Notices extension reads the machine's Notice file, as a Manager's
@@ -276,7 +280,7 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	// Run and pane settings this test process inherited never reach the launcher, whose own
 	// files (the scratch Profile) choose instead.
 	if (launch) {
-		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", ...MANAGER_LAUNCH_ENV, "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
+		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
 
 		// The calling shell's live Archon home never reaches the launcher either:
 		// it carries the scratch home inside the machine's temporary HOME, the one
@@ -302,13 +306,13 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 		args.push("--prompt-template", chainsTemplate);
 	}
 
+	// Started as a Manager's own pi, naming its process number as the launchers do; through
+	// a launcher, the launcher names it instead.
+	const spawned = managerPiSpawn(requirePiCommand(), args);
+
 	const child: ChildProcess = launch
 		? spawn(launch.file, args, { cwd: launch.cwd, stdio: ["pipe", "pipe", "pipe"], env })
-		: spawn(
-			requirePiCommand(),
-			args,
-			{ cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env },
-		);
+		: spawn(spawned.command, spawned.argv, { cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env });
 
 	child.stdin?.on("error", () => {});
 
@@ -606,14 +610,18 @@ void test("a Notice that arrives while a role has no model reaches no model, sta
 		await pi.ready();
 		await pi.waitForWarning("Missing: demo");
 		const line = "2026-12-14 10:00 Run 50ae54e5 (factory-build) for Bead fac-1 ended merged.";
+		const now = "2026-12-14 10:01 [now] Stop.";
 		writeNotice(machine, line);
+		writeNotice(machine, now);
 		// Several of the Notices reader's one-second reads pass while the role is missing.
 		await sleep(2500);
 		assert.deepEqual(readRequests(machine.log), [], "the Notice reached no model while a role has no model");
 		assert.equal(noticeStatus(machine, line), undefined, "the Notice held while blocked is still pending: no status is recorded for it, neither delivered nor acted on");
 		writeChains(machine, []);
 		const [request] = await pi.waitForRequests(1);
-		assert.ok(request.messages.join("\n").includes(line), "once every role has a model the held Notice is delivered to the model, so it is not lost");
+		assert.ok(request.messages.join("\n").includes(now), "once every role has a model the Notice left with --now is delivered first");
+		const later = (await pi.waitForRequests(2)).at(-1);
+		assert.ok(later?.messages.join("\n").includes(line), "the other held Notice is delivered to the model too, so it is not lost");
 		await pi.idle();
 	} finally {
 		await pi.stop();
@@ -836,11 +844,7 @@ function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
 	const pmAgent = path.join(factory, "pm-agent");
 	const homeChains = path.join(home, ".config", "factory", "chains.json");
 
-	fs.cpSync(path.join(repoRoot, "bin", "factory_core"), path.join(factory, "bin", "factory_core"), { recursive: true });
-
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/herdr-default-guard", "bin/pm-find-manager", "bin/record", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/who.ts", "project-manager/skill-args.sh", "project-manager/start", "project-manager/status-check.md"]) {
-		copyInto(path.join(repoRoot, file), path.join(factory, file));
-	}
+	populateLauncherFactory(repoRoot, factory, ["bin/archon-roles", "bin/missing-model-roles", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/status-check.md"]);
 
 	// Install links the block into the Managers' folder from `project-manager/`, and the
 	// extension finds the Factory root (and bin/missing-model-roles beside it) through that

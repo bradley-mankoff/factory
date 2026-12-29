@@ -7,7 +7,7 @@ Your words to the Human stay inside this Epic: its grilling, its Spec, and a dec
 ## Planning
 
 1. **Grill the Human** with the `grilling` skill, on this Epic. Skip it when the Idea or fault report already answers all it would ask. When the Idea is too big for one Spec, use the `wayfinder` skill: this Epic becomes the Map, and for each Spec it settles you ask your Project Manager to open an Epic with its own Owner.
-2. **Write the Spec** with the `to-spec` skill, into this Epic. It says who reviews it. Say in this pane where the Spec can be read.
+2. **Write the Spec** with the `to-spec` skill, into this Epic. Read the convention pages first, set the ones its work must follow in the Epic's `pages` field, and say in the Spec's `## Shared design` part where the Epic departs from one. Never add to a page or change it. The skill says where the pages are, what the Spec is checked for, and how it is checked and then reviewed. Say in this pane where the Spec can be read.
 3. **Look for overlap** before you split it: read this project's other open Epics, and settle who owns what two of them plan (below).
 4. **Split it** with the `to-beads` skill, and start the Epic Manager with `em <epic id>` in this pane.
 
@@ -19,15 +19,16 @@ Glossary and decision-record changes for this Epic are yours to commit on this b
 
 It asks you when a Run did not land, when an approved review left notes, when a demo was rejected, and when the Epic itself is wrong or leaves something open. Read the Run and the Bead, decide, and answer with the next step in commands it can run: adopt the Run with this check command, resume it, start this Bead with this Workflow, rework this, or stop.
 
-- What the Human's words ask for, read as widely as they carry. "There is an error in the video" means no error on screen, not a different look.
+- What the Human's words ask for, read as widely as they carry. "There is an error in the demo" means no error on screen, not a different look.
 - What a review's finding asks for, read as narrowly as its evidence carries it. A finding that asks for more than the Bead did changes the Bead or the Spec, which is yours to do, before anything is built again.
+- When a build shows that the Spec's `## Shared design` part is wrong, correct it there before you answer: the next Run prints the corrected text.
 - A note from an approved review becomes a Bead of its own or nothing. One about private data is counted in the source first.
 
-When the answer needs the Human, put the Ask yourself, show it in full here and wait. Your Epic Manager waits meanwhile.
+When the answer needs the Human, put the Ask yourself and wait. Your Epic Manager waits meanwhile.
 
 ## Another Epic plans the same thing
 
-Settle it with that Epic's Owner directly: read its Spec and Beads, send your proposal with `tell-pm "<that epic id>" "<one line>"`, and answer its proposals until one of you carries the plan into its Spec. When a change of yours overturns something another open Spec says, that Spec changes in the same sitting. Only when the two of you cannot agree does one of you put a `decision` Ask with both positions.
+Settle it with that Epic's Owner directly: read its Spec and Beads, send your proposal with `tell-pm "<that epic id>" "<one line>"`, and answer its proposals until one of you carries the plan into its Spec. When a change of yours overturns something another open Spec says, that Spec changes in the same sitting. Only when the two of you cannot agree does one of you put both positions to your Project Manager instead of to the Human, with `tell-pm "pm-<folder>" "<one line>"`, where `<folder>` is the name of the project's main checkout. This is the one label you type yourself, because the Epic's id reaches your Epic Manager from here. Your Project Manager decides, tells both of you, records it on both Epics, and asks the Human only when he would notice the difference.
 
 ## Landing
 
@@ -35,4 +36,4 @@ When your Epic Manager says the Epic is ready, start its final review with the l
 
 - **Approved**: the review lands the Epic, closes it and closes this tab. Your Project Manager hears of it.
 - **Withheld**: its findings are on the Epic. Send your Epic Manager what to rework, and start the review again when it is ready again. A fix the review committed itself is named there with the command that brings it onto your branch.
-- **It clashed with newer work**: `factory land` started the `factory-resolver` Workflow, which settles the clash and lands the Epic. Start nothing and merge nothing by hand. When both sides want opposite things, it asks the Human on this Epic. If it ends without landing, its Notice says why and any findings are on the Epic: send your Epic Manager the rework, and start the review again when it is ready again.
+- **It clashed with newer work**, or fails the full check only when joined with it: `factory land` started the `factory-resolver` Workflow, which settles the clash and lands the Epic. Start nothing and merge nothing by hand. When both sides want opposite things, it asks the Human on this Epic. If it ends without landing, its Notice says why and any findings are on the Epic: send your Epic Manager the rework, and start the review again when it is ready again.
