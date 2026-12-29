@@ -405,8 +405,10 @@ void test("a Manager that ends its turn with a question and no Ask is sent one r
 		const sent = conversation(reminded);
 
 		assert.ok(sent.includes("put it in with factory ask"), `the reminder says to put the question in with factory ask: ${sent}`);
-		assert.ok(sent.includes("show it in full"), "the reminder says to show the question in full");
-		assert.ok(sent.includes("otherwise go on"), "the reminder says to go on when the question does not wait on the person");
+		assert.ok(sent.includes("does not wait on the person, go on"), "the reminder says to go on when the question does not wait on the person");
+		assert.ok(sent.includes("where it shows the question in full, do not print the question again"), "the reminder says not to print the question again where the last message shows it in full");
+		assert.ok(sent.includes("end with one short line that says it waits for an answer"), "the reminder says to end with one short line that says the question waits");
+		assert.ok(sent.includes("Only where it does not, show the question in full now"), "the reminder says to show the question in full only where the last message did not");
 		await sleep(QUIET_MS);
 		assert.equal(readRequests(machine.log).length, 2, "exactly one reminder follow-up was sent");
 	} finally {
@@ -460,7 +462,7 @@ void test("a Manager that put an Ask in during its turn is sent no reminder", as
 			fs.readFileSync(machine.factoryLog, "utf8").includes("ask fac-1 decision Should I delete the 351 GB on the T7?"),
 			"the turn ran factory ask",
 		);
-		assert.ok(!conversation(after).includes("show it in full"), "no reminder was sent");
+		assert.ok(!conversation(after).includes("do not print the question again"), "no reminder was sent");
 		await sleep(QUIET_MS);
 		assert.equal(readRequests(machine.log).length, 2, "no follow-up starts after the Ask turn");
 	} finally {

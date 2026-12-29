@@ -7,7 +7,7 @@
  * 351 GB of official files already on the T7, with no `factory ask` behind it: no Ask
  * existed, the pane showed done, and the phone was never alerted. The Manager's
  * instructions already require every question that waits on the person to go in with
- * `factory ask` and be shown in full (project-manager/shared.md); this extension is the
+ * `factory ask` first and be shown in full once (project-manager/shared.md); this extension is the
  * mechanical backstop for the turn that forgets.
  *
  * The check runs when a run settles (`agent_settled`), the point pi has finished the
@@ -18,8 +18,11 @@
  * that runs `factory ask` puts the turn in the clear, whatever its final message says.
  * When the final message's last paragraph contains a question mark and no such call
  * ran, the extension sends one follow-up message of its own, shown in the pane, telling
- * the Manager to put the question in with `factory ask` and show it in full if it waits
- * on the person, and otherwise to go on. The last paragraph is read for a question mark
+ * the Manager to put the question in with `factory ask` if it waits on the person and
+ * otherwise to go on. Where the last message already shows the question in full, the
+ * reminder says not to print it again but to end with one short line that says it waits
+ * for an answer; only where the last message did not show it in full does it say to
+ * show the question in full now. The last paragraph is read for a question mark
  * anywhere in it, not only as its final character: the pm-alexandria incident ended
  * "Should I delete the 351 GB ...? ... Suggested: yes.", which a final-character test
  * would have missed.
@@ -58,7 +61,7 @@ import { whoAmI } from "./who.ts";
 
 /** The one follow-up a question-ending turn with no Ask earns. */
 const REMINDER =
-	"Your last message asked the person a question, and that turn put in no Ask. If that question waits on the person, put it in with factory ask and show it in full in this pane; otherwise go on.";
+	"Your last message asked the person a question, and that turn put in no Ask. If the question does not wait on the person, go on. If it does, put it in with factory ask. The person has already read your last message: where it shows the question in full, do not print the question again, and end with one short line that says it waits for an answer. Only where it does not, show the question in full now.";
 
 /** A guard that checks a value is an object with readable fields before the reminder reads them. */
 function isObject(value: unknown): value is object {
