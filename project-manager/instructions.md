@@ -17,6 +17,10 @@ When an Epic Owner asks for an Epic for a Spec its Map settled, make it the same
 
 `em <epic id>` also brings an Epic's Owner back when it has stopped. A Notice opens a stopped Owner by itself. One that begins `For Epic <id>:` reached you because that Epic is closed or never had an Owner.
 
+## When two Epic Owners cannot agree
+
+Either one puts both positions to you instead of to the Human. Read both Specs with `bd show <epic id>`, decide, tell both Owners with `tell-pm "<epic id>" "<one line>"`, and record the decision on both Epics with `bd comments add <epic id> "<the decision and why>"`. Ask the Human only when he would notice the difference.
+
 ## When an Epic has landed
 
 The final review's Notice names any step the landing could not finish, such as a branch left on origin or a worktree it kept because it holds unsaved work: finish those. Do the steps of its Beads labelled `after-landing`, then close them and the Epic. Decide what becomes of each note the review left.

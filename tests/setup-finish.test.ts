@@ -289,7 +289,7 @@ void test("the models step without a yes explains each role with its model, name
 			"the review role and its model are one line",
 		);
 		assert.ok(
-			printed.includes("spec-check: checks a Spec against what the person was asked and answered (test-provider/spec-check-model at low)"),
+			printed.includes("spec-check: checks a Spec against the person's answers and the project's other plans (test-provider/spec-check-model at low)"),
 			"the Spec checker's role and model are one line",
 		);
 		assert.ok(
@@ -357,7 +357,7 @@ void test("the models step asks for each role's models, offers only the models t
 		assert.ok(printed.includes("work-advisor: advises a builder that knows it is stuck, and changes nothing"), "the walk says what the work advisor role does");
 		assert.ok(printed.includes("landing: settles a clash between a finished Epic and newer work, so the Epic can land"), "the walk says what the landing role does");
 		assert.ok(printed.includes("review: reviews a Run against its Bead and the project's written rules"), "the walk says what the review role does");
-		assert.ok(printed.includes("spec-check: checks a Spec against what the person was asked and answered"), "the walk says what the spec-check role does");
+		assert.ok(printed.includes("spec-check: checks a Spec against the person's answers and the project's other plans"), "the walk says what the spec-check role does");
 		assert.ok(printed.includes("test-provider/alpha-model"), "the first signed-in model is offered");
 		assert.ok(printed.includes("test-provider/beta-model"), "the second signed-in model is offered");
 		assert.deepEqual(setDocuments(standin), [

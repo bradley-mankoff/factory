@@ -19,6 +19,15 @@ ADDONS, whose value is one add-on on each line (factory_core/addons.py reads its
 Install's one-time move of old lines into ADDONS and PARTS is written here too
 (`replace_old_keys`), so factory_core/addons.py never writes the Profile itself.
 
+Two settings a project chooses for itself (SPEC_REVIEW and LANDING, under their project
+keys) are also read and written here in the project's one settings file, `.archon/.env`
+in its main checkout: a reading takes the project's own allowed value where it names one,
+else this Mac's, and a writing changes only that key's assignment there, leaving every
+other line as it was, or removes every assignment for the key when the project's own value
+is taken away. The settings list names, under each of those two, every listed project whose
+own value differs from this Mac's, as data beside the setting for the status page's Settings
+page to show.
+
 Reading keeps the last good value of every setting. This module notes each allowed
 value as it is read or saved, in its own record at
 `~/.local/share/factory/settings-last-good.json`, never edited by hand. A value in
@@ -60,7 +69,8 @@ import subprocess
 import textwrap
 
 from factory_core import addons as addons_module
-from factory_core.place import file_value
+from factory_core.place import file_value, value_in_text
+from factory_core.reads import git_at
 
 
 class Refused(Exception):
@@ -91,7 +101,7 @@ def _entry(key, name, description, kind, default, group, effect, **extra):
 # One entry for every key the shipped Profile (config/profile) documents, commented
 # examples included, in the order that file documents them. A project chooses for
 # itself only SPEC_REVIEW (its .archon/.env key of the same name) and LANDING (the
-# project's FACTORY_LANDING), which bin/land reads first.
+# project's FACTORY_LANDING), which a landing reads from that file when it starts.
 SETTINGS = [
     _entry(
         "GIT_NAME", "Name commits carry",
@@ -182,7 +192,7 @@ SETTINGS = [
     ),
     _entry(
         "LANDING", "How finished work lands",
-        "How a Run lands its work: pull-request opens a pull request into the base branch and merges it, and squash squashes the Run's commits onto the Project Manager's branch locally, runs the check again, and pushes that branch. A project chooses for itself with FACTORY_LANDING in its .archon/.env, and that value wins over this Mac's.",
+        "How a Run lands its work: pull-request opens a pull request into the base branch and merges it, and squash squashes the Run's commits onto the Project Manager's branch locally, runs the check again, and pushes that branch. A project chooses for itself with FACTORY_LANDING in its .archon/.env, and that value wins over this Mac's; a landing reads it from the project's file when it starts, so a change counts at once.",
         "choice", "pull-request", "Landing and review", "at once",
         choices=["pull-request", "squash"],
         confirmation="This changes how finished work reaches the base branch in every project with no landing of its own.",
@@ -230,9 +240,9 @@ SETTINGS = [
     ),
     _entry(
         "SPEC_REVIEW", "Whether a Spec waits for review",
-        "Whether a Spec waits for the person's review before the planner splits it into Beads: ask puts every Spec to the person, auto lets the planner write the Spec and go straight on, and self approves a Spec in its own pane, asking only when it wants the person's judgment. A project chooses for itself with SPEC_REVIEW in its .archon/.env, and that value wins over this Mac's.",
-        "choice", "ask", "Landing and review", "when a Manager next starts",
-        choices=["ask", "auto", "self"],
+        "Whether a Spec waits for the person's review before the planner splits it into Beads: ask puts every Spec to the person, and self approves a Spec in its own pane, asking only when it wants the person's judgment. A project chooses for itself with SPEC_REVIEW in its .archon/.env, and that value wins over this Mac's. A change counts at once, because who approves is read from the project's file each time it is asked.",
+        "choice", "ask", "Landing and review", "at once",
+        choices=["ask", "self"],
         project_key="SPEC_REVIEW",
     ),
     _entry(
@@ -757,6 +767,7 @@ def list_settings():
             "effect": setting["effect"],
             "confirmation": setting["confirmation"],
             "project_key": setting["project_key"],
+            "projects": _differing_projects(setting, value),
         }
         if setting["key"] == "ADDONS":
             shown.update(addons_module.shown_addons(value, person_dir))
@@ -786,12 +797,137 @@ def get_value(key):
     return get_with_warning(key)[0]
 
 
-def value_here(key, folder):
-    """The value in force in one project: its own, where the setting is one a project may choose
-    and its .archon/.env names an allowed value, else this Mac's."""
+def _factory_projects():
+    """The module that answers which projects there are and where each one's main checkout is,
+    loaded where it is used because it reads settings itself, so importing it at the top of
+    this module would circle."""
+    from factory_core import projects
+
+    return projects
+
+
+_PROJECT_FILE = "project's settings file"
+
+
+def _project_settings_file(main):
+    """A project's one settings file: `.archon/.env` in its main checkout."""
+    return os.path.join(main, ".archon", ".env")
+
+
+def _project_main_checkout(folder):
+    """The main checkout of the project `folder` stands in, from any of its folders: a linked
+    worktree and a subfolder of either checkout name the same project. A folder in no git
+    repo, or in a repo with no Beads project, is refused in one sentence naming it.
+    """
+    projects = _factory_projects()
+    main = projects.main_checkout(folder)
+    # Beads alone make no project here: bd keeps a `.beads` folder of its own in the home
+    # folder, and a value written there would land in Archon's own ~/.archon.
+    if not (os.path.exists(os.path.join(main, ".git")) and projects.has_beads_project(main)):
+        raise Refused(f"{folder} is not in a project, so --here names no project's own value")
+    return main
+
+
+def own_project_value(key, main):
+    """A project's own allowed value for one setting, or None where it names none.
+
+    `main` is the project's main checkout, whose `.archon/.env` is the one settings file
+    every checkout of the project shares. An absent, empty or not-allowed value names none,
+    so this Mac's value stands in its place.
+    """
     setting = entry(key)
-    own = file_value(os.path.join(folder, ".archon", ".env"), setting["project_key"]) if setting["project_key"] else None
-    return own if own and _allowed_on_read(setting, own) else get_value(key)
+    if not setting["project_key"]:
+        return None
+    value = file_value(_project_settings_file(main), setting["project_key"])
+    return value if value and _allowed_on_read(setting, value) else None
+
+
+def _differing_projects(setting, mac_value):
+    """Every listed project whose own value for `setting` differs from this Mac's, in the
+    order the projects file names them: the project and its value, as data for the status
+    page's Settings page. A setting no project chooses names none, and a project named twice
+    through its checkouts is named once, through its main checkout's file."""
+    if not setting["project_key"]:
+        return []
+    projects = _factory_projects()
+    differing = []
+    seen = set()
+    for repo in projects.listed_repos():
+        main = projects.main_checkout(repo)
+        if main in seen:
+            continue
+        seen.add(main)
+        own = own_project_value(setting["key"], main)
+        if own is not None and own != mac_value:
+            differing.append({"project": projects.project_name(main), "value": own})
+    return differing
+
+
+def _in_force(key, main):
+    """The project's own value where its main checkout names an allowed one, else this Mac's."""
+    own = own_project_value(key, main)
+    return own if own is not None else get_value(key)
+
+
+def value_here(key, folder):
+    """The value in force in the project `folder` stands in: its own, where the setting is one
+    a project may choose and its main checkout's `.archon/.env` names an allowed value, else
+    this Mac's. A setting no project chooses has this Mac's value everywhere."""
+    setting = entry(key)
+    if not setting["project_key"]:
+        return get_value(key)
+    return _in_force(key, _project_main_checkout(folder))
+
+
+def _require_project_choice(setting):
+    """Refuses a `--here` change to a setting no project chooses for itself, naming the two
+    a project may choose."""
+    if setting["project_key"]:
+        return
+    choices = [one["key"] for one in SETTINGS if one["project_key"]]
+    raise Refused(f"a project chooses only {' and '.join(choices)} for itself, so {setting['key']} cannot be changed --here")
+
+
+def set_value_here(key, value, folder):
+    """Writes a project's own value for one setting, in the project `folder` stands in.
+
+    Returns the value in force before and after: this Mac's where the project named none
+    before, and the value written after. A value that is not allowed, a setting no project
+    chooses, and a folder in no project change nothing and are refused with the reason.
+    """
+    setting = entry(key)
+    _require_project_choice(setting)
+    canonical = _canonical(setting, value)
+    main = _project_main_checkout(folder)
+    old = _in_force(key, main)
+    _write_project_value(main, setting, canonical)
+    return old, canonical
+
+
+def check_value_here(key, value, folder):
+    """Whether a project's own value can be written in the project `folder` stands in,
+    changing nothing: the same reading, resolution and read-back check the writing makes
+    (see `_write_project_value`), without the write. A caller that must know before it
+    acts elsewhere — `factory publish`, before anything on GitHub is made — asks here
+    first, so a refusal lands before anything is changed anywhere."""
+    setting = entry(key)
+    _require_project_choice(setting)
+    canonical = _canonical(setting, value)
+    _check_project_rewrite(_project_main_checkout(folder), setting, canonical)
+
+
+def reset_value_here(key, folder):
+    """Takes a project's own value for one setting away, in the project `folder` stands in.
+
+    Returns the value in force before and after, this Mac's after. A setting no project
+    chooses and a folder in no project change nothing and are refused with the reason.
+    """
+    setting = entry(key)
+    _require_project_choice(setting)
+    main = _project_main_checkout(folder)
+    old = _in_force(key, main)
+    _write_project_value(main, setting, None)
+    return old, get_value(key)
 
 
 def _shell_word(value):
@@ -803,8 +939,12 @@ def _shell_word(value):
     return "'" + value.replace("'", "'\\''") + "'"
 
 
-def _read_profile(profile):
-    """The Profile's text, whether it existed, and its mode, or a refusal to read it."""
+def _read_profile(profile, named="Profile"):
+    """A shell file's text, whether it existed, and its mode, or a refusal to read it.
+
+    `named` says what the file is in a refusal, the Profile by default and a project's
+    settings file where that is the file being changed.
+    """
     try:
         with open(profile, "rb") as handle:
             raw = handle.read()
@@ -812,11 +952,11 @@ def _read_profile(profile):
     except FileNotFoundError:
         return "", False, 0o644
     except OSError as error:
-        raise Refused(f"could not read the Profile at {profile} ({error.strerror or error})")
+        raise Refused(f"could not read the {named} at {profile} ({error.strerror or error})")
     try:
         return raw.decode("utf-8"), True, mode
     except UnicodeDecodeError:
-        raise Refused(f"the Profile at {profile} is not UTF-8 text")
+        raise Refused(f"the {named} at {profile} is not UTF-8 text")
 
 
 # The only Profile text a change may touch, matched whole from the top: a run of
@@ -908,6 +1048,24 @@ def _splice(content, splices):
     return "".join(pieces)
 
 
+def _changed_assignment(key, canonical, prefix, suffix, ending):
+    """One assignment holding a new value, with its prefix and trailing comment kept.
+
+    A CRLF ending with no comment after the value becomes a plain newline, because a
+    shell sourcing the file would otherwise read the carriage return as part of the new
+    value; a line with a comment keeps its ending, since the comment runs to the end of
+    the line either way.
+    """
+    if ending == "\r\n" and "#" not in suffix:
+        ending = "\n"
+    return f"{prefix}{key}={_shell_word(canonical)}{suffix}{ending}"
+
+
+def _added_assignment(content, key, canonical):
+    """What a file with no assignment for the key gains at its end, on its own line."""
+    return ("" if not content or content.endswith("\n") else "\n") + f"{key}={_shell_word(canonical)}\n"
+
+
 def _rewritten(content, entry, canonical, profile):
     """The Profile's text with one setting's assignment changed, and its spans.
 
@@ -917,11 +1075,7 @@ def _rewritten(content, entry, canonical, profile):
     whole, on one line that keeps its prefix and a trailing comment; a change
     to the default removes every assignment for the key; a key with no
     assignment gains one at the end, on its own line. The line ending is part
-    of the changed assignment: a CRLF ending with no comment after the value
-    is written with a plain newline, because a shell sourcing the file would
-    otherwise read the carriage return as part of the new value; a CRLF line
-    with a comment keeps its ending, since the comment runs to the end of the
-    line either way.
+    of the changed assignment (see `_changed_assignment`).
     """
     key = entry["key"]
     assignments = [one for one in _plain_assignments(content, key, profile) if one["key"] == key]
@@ -929,27 +1083,24 @@ def _rewritten(content, entry, canonical, profile):
         splices = [(one["start"], one["end"], "") for one in assignments]
     elif assignments:
         last = assignments[-1]
-        ending = last["ending"]
-        if ending == "\r\n" and "#" not in last["suffix"]:
-            ending = "\n"
-        replacement = f"{last['prefix']}{key}={_shell_word(canonical)}{last['suffix']}{ending}"
+        replacement = _changed_assignment(key, canonical, last["prefix"], last["suffix"], last["ending"])
         splices = [(last["start"], last["end"], replacement)]
     else:
-        added = ("" if not content or content.endswith("\n") else "\n") + f"{key}={_shell_word(canonical)}\n"
-        splices = [(len(content), len(content), added)]
+        splices = [(len(content), len(content), _added_assignment(content, key, canonical))]
     return _splice(content, splices), splices
 
 
-def _write_atomic(profile, content, mode, existed):
-    """Replaces the Profile by rename. `profile` is the resolved path `_change` passes,
-    so a symlinked Profile is written through to the file it points at."""
+def _write_atomic(profile, content, mode, existed, named="Profile"):
+    """Replaces a shell file by rename. `profile` is the resolved path the caller passes,
+    so a symlinked file is written through to the file it points at. `named` says what the
+    file is in a refusal."""
     import tempfile
 
     directory = os.path.dirname(profile)
-    # Replacing the file by rename would not notice a Profile nobody may write, so a
-    # read-only Profile is refused here instead of silently rewritten past its mode.
+    # Replacing the file by rename would not notice a file nobody may write, so a
+    # read-only file is refused here instead of silently rewritten past its mode.
     if existed and not os.access(profile, os.W_OK):
-        raise Refused(f"could not write the Profile at {profile} ({os.strerror(errno.EACCES)})")
+        raise Refused(f"could not write the {named} at {profile} ({os.strerror(errno.EACCES)})")
     try:
         descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".profile.", suffix=".tmp")
         try:
@@ -966,7 +1117,109 @@ def _write_atomic(profile, content, mode, existed):
                 pass
             raise
     except OSError as error:
-        raise Refused(f"could not write the Profile at {profile} ({error.strerror or error})")
+        raise Refused(f"could not write the {named} at {profile} ({error.strerror or error})")
+
+
+def _project_value_rewrite(content, target, canonical):
+    """A project's settings file text with one key's own value written, or taken away.
+
+    Only this key's own plain assignment lines are touched, one physical line at a time:
+    the project's file holds other keys in whatever form setup and hand edits left them,
+    and every such line stands as it was whether or not it is a plain assignment — the
+    file is never sourced or executed to change one line in it. A target line in any
+    stranger form is left standing and the new line goes at the end, where a shell
+    sourcing the file keeps it last. A canonical value of None removes every plain
+    assignment for the key.
+    """
+    lines = content.splitlines(keepends=True)
+    assignments = []
+    for index, line in enumerate(lines):
+        matched = _PLAIN_ASSIGNMENT.match(line)
+        if matched and matched.group("key") == target:
+            assignments.append((index, matched))
+    if canonical is None:
+        removed = {index for index, _matched in assignments}
+        return "".join(line for index, line in enumerate(lines) if index not in removed)
+    if assignments:
+        index, last = assignments[-1]
+        lines[index] = _changed_assignment(
+            target, canonical, last.group("prefix"), last.group("suffix").rstrip(" \t"), last.group("ending")
+        )
+        return "".join(lines)
+    return content + _added_assignment(content, target, canonical)
+
+
+def _check_project_rewrite(main, setting, canonical):
+    """The rewritten settings-file text for one project's own value, checked by reading
+    it back: the reader the settings list and a landing's own value use must leave the
+    intended value, or the change is refused with nothing written. Reading the text back
+    — never sourcing the file — keeps a hand-written line elsewhere in it, however
+    unparsable as shell, from refusing or running under a change to this one key.
+    Returns (resolved path, old text, new text, existed, mode)."""
+    target = setting["project_key"]
+    path = _project_settings_file(main)
+    resolved = os.path.realpath(path)
+    if os.path.exists(resolved) and not os.access(resolved, os.W_OK):
+        raise Refused(f"could not write the {_PROJECT_FILE} at {resolved} ({os.strerror(errno.EACCES)})")
+    content, existed, mode = _read_profile(resolved, _PROJECT_FILE)
+    updated = _project_value_rewrite(content, target, canonical)
+    expected = canonical or ""
+    if (value_in_text(updated, target) or "") != expected:
+        raise Refused(f"changing {target} in the {_PROJECT_FILE} at {resolved} would not leave it at the new value")
+    return resolved, content, updated, existed, mode
+
+
+def _keep_out_of_git(main):
+    """Keeps a project's settings file out of git, as `setup_project` in scripts/install.sh does:
+    one line, added once, in the exclude file of the git folder every worktree shares, so that
+    no `.gitignore` changes and the checkout stays clean."""
+    status, common = git_at(main, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=10)
+    if status != 0 or not common:
+        raise Refused(f"could not find the git folder of {main}, so its settings file cannot be kept out of git")
+    exclude = os.path.join(common, "info", "exclude")
+    try:
+        os.makedirs(os.path.dirname(exclude), exist_ok=True)
+        with open(exclude, "a+", encoding="utf-8", errors="surrogateescape") as handle:
+            handle.seek(0)
+            held = handle.read()
+            if ".archon/.env" not in held.splitlines():
+                handle.write(("\n" if held and not held.endswith("\n") else "") + ".archon/.env\n")
+    except OSError as error:
+        raise Refused(f"could not write {exclude} ({error.strerror or error})")
+
+
+def _write_project_value(main, setting, canonical):
+    """Writes a project's own value, or takes it away, in its main checkout's settings file.
+
+    A canonical value of None removes every assignment for the project's key. Only that
+    key's assignment changes: every other line and comment stays as it was, the rewritten
+    text is read back and checked against the intended value before it replaces the file,
+    and the write is a rename through any link the file stands behind. The folder itself is
+    locked meanwhile, so two changes at once do not lose each other and no lock file is left
+    in the project. Taking a value away
+    from a project with no settings file changes nothing and makes none; writing one makes
+    the `.archon` folder when it is missing, so a project never set up for the Factory gains
+    its first settings file here, kept out of git. The one writer of a project's own values: `factory
+    settings ... --here` and the landing `factory publish` writes both come through it.
+    """
+    path = _project_settings_file(main)
+    folder = os.path.dirname(path)
+    if canonical is None and not (os.path.exists(path) or os.path.islink(path)):
+        return
+    try:
+        os.makedirs(folder, exist_ok=True)
+        lock = os.open(folder, os.O_RDONLY)
+    except OSError as error:
+        raise Refused(f"could not write the {_PROJECT_FILE} at {path} ({error.strerror or error})")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        resolved, content, updated, existed, mode = _check_project_rewrite(main, setting, canonical)
+        if canonical is not None:
+            _keep_out_of_git(main)
+        if updated != content:
+            _write_atomic(resolved, updated, mode, existed, _PROJECT_FILE)
+    finally:
+        os.close(lock)
 
 
 def _sourced_from_text(text, profile):
