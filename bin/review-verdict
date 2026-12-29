@@ -49,7 +49,9 @@ runs no required check, so its brief never names one.
 
 This program exists so a build and the final review of a whole Epic settle a round in
 one place: the decision, the comment's wording, the briefs and the artifact notes are
-stated once here, so neither Workflow keeps a copy that can drift.
+stated once here, so neither Workflow keeps a copy that can drift. The final review
+keeps no copy of its Epic comment of its own: this program writes that comment when a
+round is refused, in every round it settles.
 `ARTIFACTS_DIR` names the Run's artifacts folder and `WORKFLOW_ID` the Run the comments
 name; an answer that never arrives from a program this one runs is reported as missing
 and fails the round, never read as an empty verdict.
@@ -241,7 +243,12 @@ def main():
             rework_brief += f"\n\nBefore you finish, run the narrow check for this Bead: {narrow_check}"
         if check_failed:
             rework_brief += f"\n\nThe whole output of the failed full check is saved at {failed_check_output}. Open it and settle every failure it names."
-        rework_brief += "\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Owner judges your reasons from the last message."
+        # When the failed full check is the only reason and the review listed no finding, the
+        # brief ends with that order above: it asks for a repair of the saved output's failures
+        # and speaks of no finding. The sentence below belongs to a brief that has findings to
+        # change a file for (fac-as77.206.3).
+        if not (check_is_reason and not lines.strip()):
+            rework_brief += "\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Owner judges your reasons from the last message."
         earlier_findings = f"This is a later round. {earlier_opening}\n\n"
         if check_failed:
             # The next reviewer only judges: it is told where the output is saved and asked

@@ -842,13 +842,16 @@ for (const workflow of ["factory-build"]) {
  * Every step that runs a Run's full check through bin/full-check: the builds' checks
  * (given no scoped check) and recheck, factory-epic-review's recheck,
  * factory-task's checks, and factory-resolver's checks. The checks step of a build
- * reports a failure and still succeeds, so the review reads it; a recheck,
- * factory-task's checks and the resolver's checks fail their node.
+ * reports a failure and still succeeds, so the review reads it; factory-epic-review's
+ * recheck likewise succeeds on a failed check, because the verdict step after it
+ * settles that failure as a refusal (fac-as77.206.3) -- a stopped check alone fails
+ * its node there. A build's recheck, factory-task's checks and the resolver's checks
+ * fail their node.
  */
 const fullCheckOutputSites = [
 	{ workflow: "factory-build", node: "checks", output: "checks-output", nodeFails: false },
 	{ workflow: "factory-build", node: "recheck", output: "recheck-output", nodeFails: true },
-	{ workflow: "factory-epic-review", node: "recheck", output: "recheck-output", nodeFails: true },
+	{ workflow: "factory-epic-review", node: "recheck", output: "recheck-output", nodeFails: false },
 	{ workflow: "factory-task", node: "checks", output: "checks-output", nodeFails: true },
 	{ workflow: "factory-resolver", node: "checks", output: "checks-output", nodeFails: true },
 ];
@@ -865,7 +868,10 @@ for (const site of fullCheckOutputSites) {
 				assert.notEqual(result.status, 0, `${where} fails when the check fails`);
 			} else {
 				assert.equal(result.status, 0, `${where}: ${result.stderr}`);
-				assert.match(result.stdout, /CHECKS FAILED/, `${where} says the check failed`);
+
+				if (site.workflow === "factory-build") {
+					assert.match(result.stdout, /CHECKS FAILED/, `${where} says the check failed`);
+				}
 			}
 
 			assertStepShowsOnlyTheLastLines(run, site.output, result.stdout, where);
@@ -892,7 +898,7 @@ void test("factory-epic-review's recheck stopped with SIGTERM while its full che
 		assert.equal(settled, true, "the recheck ends once its full check is stopped");
 		const result = await running.done;
 
-		assert.notEqual(result.status, 0, "the recheck fails its node on a stopped check, as it does on a failed one");
+		assert.notEqual(result.status, 0, "the recheck fails its node on a stopped check, though a failed check ends no node there");
 		assert.match(result.stdout, /stopped/, "the recheck says the check was stopped, not that it failed");
 		assert.equal(readFileSync(join(run.artifacts, "check-result"), "utf8"), "STOPPED\n", "the saved check result says the check was stopped, not that it failed");
 		assert.equal(readFileSync(join(run.artifacts, "recheck-result"), "utf8"), "STOPPED\n", "the saved recheck result says the check was stopped");

@@ -109,6 +109,7 @@ void test("install replaces the core Workflows and leaves the person's own group
 			"factory-research/flows/combine",
 			"factory-task/flows/task",
 			"factory-epic-review/flows/mend",
+			"factory-epic-review/flows/repair",
 		]) {
 			assert.equal(existsSync(join(home, "workflows", "factory", flow)), true, `${flow} is installed`);
 		}

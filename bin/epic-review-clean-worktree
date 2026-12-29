@@ -1,0 +1,34 @@
+#!/bin/sh
+# epic-review-clean-worktree: makes this worktree clean, keeping what it held.
+#
+# factory-epic-review calls this directly before either of its builders starts,
+# and before its full check, so whatever is uncommitted afterwards is that
+# builder's or that check's. Everything the worktree holds against HEAD that
+# git does not ignore is appended as one patch to left-uncommitted.patch in the
+# Run's artifacts -- a patch only ever appended to, across every cleaning in
+# the Run -- and then removed from the worktree, so the next builder starts
+# from the last commit. Files a stopped builder, reviewer or check left go the
+# same way on a resume, which repeats its round from the round's first step.
+# The code map node's own .code-review-graph folder is the Run's tooling, not
+# work, so it is never cleaned and never counts as uncommitted work. It is
+# taken out of the index after staging, never named to git add: naming an
+# ignored path there makes git refuse the whole add, which would strand every
+# other file staged behind it.
+# It exits 2 outside a Run whose ARTIFACTS_DIR is set, and otherwise with the
+# failing git command's status, so a cleaning that did not finish fails its node.
+set -eu
+
+[ -n "${ARTIFACTS_DIR:-}" ] || {
+	echo "epic-review-clean-worktree: ARTIFACTS_DIR is not set" >&2
+	exit 2
+}
+
+if [ -n "$(git status --porcelain)" ]; then
+	git add -A
+	git reset -q -- .code-review-graph
+	if [ -n "$(git diff --cached --name-only)" ]; then
+		git diff --cached --binary >>"$ARTIFACTS_DIR/left-uncommitted.patch"
+		git reset -q --hard
+		printf 'Files left uncommitted in this worktree were moved to %s/left-uncommitted.patch\n' "$ARTIFACTS_DIR"
+	fi
+fi

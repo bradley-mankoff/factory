@@ -1,14 +1,17 @@
 name: factory-epic-review
 description: |
-  Reviews a whole Epic as one change and lands it. The Epic branch is joined with the base named by
-  --base; one review, which only reads, judges the joined tree against the Epic's Spec and every Bead
-  under it. No check runs before that review. When it approves and lists small things (names, comments,
-  sentences in documents), a fresh builder mends only those and commits them on the joined commit. Then
-  the full check runs once, on exactly the commit that would land. On an approval and a passed full check
-  the approval is recorded on the Epic and `factory land` lands it on that base, unless this Mac's
-  Profile protects the base: then the Run ends with its verdict. A refusal ends the Run with its findings
-  on the Epic, as a failed full check does. The Epic's Owner starts it when the Epic Manager says the
-  Epic is ready to land:
+  Reviews a whole Epic as one change and lands it, in up to three rounds inside this one Run. The Epic
+  branch is joined with the base named by --base; one review, which only reads, judges the joined tree
+  against the Epic's Spec and every Bead under it. No check runs before that review. When it refuses --
+  or the full check fails after it approved -- a fresh builder repairs what it found or what the check
+  named, commits the repair on the joined commit, and a fresh reviewer judges the whole Epic again. When
+  a review approves and lists small things (names, comments, sentences in documents), a fresh builder
+  mends only those and commits them on the joined commit, and then the full check runs on exactly the
+  commit that would land. On an approval and a passed full check the approval is recorded on the Epic and
+  `factory land` lands it on that base, unless this Mac's Profile protects the base: then the Run ends
+  with its verdict. Three rounds without an approval and a passed check, or a finding the Epic Owner
+  must decide, end the Run with nothing landed and every refusal on the Epic. The Epic's Owner starts
+  it when the Epic Manager says the Epic is ready to land:
   archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"
   The person is asked nothing here: what he judges by looking, he judged at each piece's demo.
 provider: pi
@@ -24,6 +27,7 @@ inputs:
     description: The check for this Run in place of the project's FACTORY_CHECK.
 nodes:
   # A Run shares the main checkout's git config, so it is noted here and put back after the builder's work.
+
   - id: bead
     bash: |
       "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
@@ -36,6 +40,7 @@ nodes:
   # that were never pushed, an origin that cannot be fetched and a join with conflicts each end the Run
   # here, in one sentence that is also left on the Epic. The branch this worktree stood on is saved so
   # that restore-worktree can go back to it.
+
   - id: epic-target
     depends_on: [bead]
     bash: |
@@ -99,23 +104,22 @@ nodes:
       printf 'Epic: %s\nEpic branch: %s\nBase branch: %s\nBase commit: %s\nEpic branch head: %s\nJoined tree: %s\n' "$epic_id" "$epic_branch" "$base_branch" "$base_commit" "$epic_head" "$joined_tree"
 
   # No check runs before the review, in a project that names a Bead check and in one that does not:
-  # each Bead passed its own tests before it landed, and the full check runs once, after the review
+  # each Bead passed its own tests before it landed, and the full check runs after a review
   # approves, on the commit that would land (docs/adr/006). stand-on-joined leaves that note and the
-  # not-run check result for the verdict comment and the reviewer, and a resumed pass keeps the
-  # passed check result the recheck saved. What the change touches, for the review, comes from the
-  # code map; it never fails the Run.
-  - id: code-map
-    depends_on: [stand-on-joined]
-    bash: '"$HOME/.local/share/factory/bin/code-map"'
+  # not-run check result for the verdict comment and the reviewer.
 
-  # Runs on every pass: restore-worktree left a resumed Run on its starting branch, and no review may
-  # judge that. A commit the builder made before the Run died is kept.
+  # Runs on every pass before the loop: restore-worktree left a resumed Run on its
+  # starting branch, and no review may judge that. A commit a builder made in an
+  # earlier round or pass -- saved in fix-commit by repair-config, mend-config or
+  # restore-worktree -- is the commit the resumed round goes on from. The not-run
+  # check note stands for the first round's verdict comment; round-open resets the
+  # check result itself at every round's start.
   - id: stand-on-joined
     depends_on: [epic-target]
     always_run: true
     bash: |
       if [ ! -e "$ARTIFACTS_DIR/no-check-note" ]; then
-        printf '%s\n' "No check ran before the review. The full check runs once, after the review approves, on the commit that would land." >"$ARTIFACTS_DIR/no-check-note"
+        printf '%s\n' "No check ran before the review. The full check runs after an approval, on the commit that would land." >"$ARTIFACTS_DIR/no-check-note"
       fi
       if [ ! -e "$ARTIFACTS_DIR/check-result" ]; then
         printf '%s\n' "not run" >"$ARTIFACTS_DIR/check-result"
@@ -130,280 +134,475 @@ nodes:
         exit 1
       fi
 
-  # The one review of the Epic. It only reads and changes nothing, on the same instructions as the
-  # review of a single piece, plus what differs for a whole Epic below.
-  - id: spec
-    depends_on: [epic-target, code-map, stand-on-joined]
-    context: fresh
-    model: ["@review", large]
-    idle_timeout: 300000
-    allowed_tools: [read, bash]
-    prompt: |
-      $prompts.output.review_spec
+  # One round is one pass of the repair (from the second round on), the one review that
+  # only reads, the mending of its small things, the full check after that approval and
+  # the verdict that settles the round -- a build's loop one level up, beginning at the
+  # review because the Epic is already built. A refusal, or a failed full check, is
+  # settled by bin/review-verdict into the next round's repair brief, and this Run
+  # repairs it itself: at most three rounds run, and the loop ends when a round
+  # approves with its check passed, or when a finding needs the Spec or a Bead changed
+  # and goes to the Epic Owner at once. Running out of rounds approves nothing: the
+  # loop completes with the last verdict's refusal standing, which bin/review-verdict
+  # already commented on the Epic in the round it happened. Steps after the loop
+  # cannot read a step inside it, so they read the verdict the loop's last step
+  # declares, as $rounds.output. No check runs before a review in any round.
+  - id: rounds
+    depends_on: [bead, prompts, epic-target, stand-on-joined]
+    loop_group:
+      max_iterations: 3
+      on_exhausted: complete
+      until_bash: 'next=$verdict.output.next; [ "$next" != rework ]'
+      nodes:
+        - id: round-open
+          bash: |
+            # The step that always succeeds at a round's opening: the repair step below is
+            # skipped in the first round, and a step that runs only when its forerunner was
+            # skipped never runs, so each round begins here and the review chain hangs from
+            # this success instead. It clears what only this round may leave standing --
+            # the finished-review and mend-config-reached notes, the refused reason, the
+            # mends-next note, the last check's result (the verdict's prefix reads
+            # check-result, which a new round starts again at not run), the flows start
+            # tree the repair step's own checks are judged from and the failed checks
+            # pi-flows only ever appends to, so no round reads an earlier round's
+            # failures as its own. A resumed Run starts its failed round again from
+            # this step, so whatever a stopped builder, reviewer or check left in
+            # the worktree is dealt with where a builder next starts: the cleaning
+            # directly before either builder takes it into the patch and starts
+            # that builder from the last commit, so what is uncommitted when the
+            # builder ends is the builder's. Whether a repair changed anything is
+            # judged against reviewed-commit -- the commit the last settled review
+            # judged, which the verdict program wrote when it settled that round
+            # and a repeated round does not rewrite -- never against where HEAD
+            # happens to stand when this step reruns.
+            rm -f "$ARTIFACTS_DIR/review-finished" "$ARTIFACTS_DIR/mend-config-reached" "$ARTIFACTS_DIR/refused" "$ARTIFACTS_DIR/mend-left-changes" "$ARTIFACTS_DIR/mend-next" "$ARTIFACTS_DIR/recheck-result" "$ARTIFACTS_DIR/recheck-passed-commit" "$ARTIFACTS_DIR/spec-notes" "$ARTIFACTS_DIR/flows-start-tree" "$ARTIFACTS_DIR/flows-failed.txt"
+            printf '%s\n' "not run" >"$ARTIFACTS_DIR/check-result"
+        - id: code-map
+          depends_on: [round-open]
+          bash: '"$HOME/.local/share/factory/bin/code-map"'
 
-      This Run reviews a whole Epic as one change, not one Bead. The Bead below is the
-      Epic: its description is the Spec, and every Bead under it is part of the change.
-      Read each one (`bd list --parent <the Epic's id>`, then `bd show <child id>`) and
-      judge the diff criterion by criterion against the Spec and every child's
-      acceptance criteria together: no less than the Spec asks, no more than it asks,
-      and nothing left half-done in one Bead that another was to finish.
+        # Directly before the repair builder (and, in the first round where the
+        # builder is skipped, before the review): the worktree is made clean
+        # through the one cleaning program, so nothing a stopped builder,
+        # reviewer or check left is judged as standing, and whatever is
+        # uncommitted when a builder ends is that builder's.
+        - id: clean-before-repair
+          depends_on: [code-map]
+          bash: |
+            "$HOME/.local/share/factory/bin/epic-review-clean-worktree" || exit $?
 
-      You are the only reviewer of this Epic, and you change nothing: approve or refuse
-      the Epic as it stands, broken written rules included. A fault you find is listed,
-      never repaired here.
+        - id: repair
+          depends_on: [code-map, clean-before-repair]
+          when: "$LOOP_PREV.verdict.output.next == 'rework'"
+          context: fresh
+          model: ["@work", medium]
+          pi:
+            interactive: true
+          idle_timeout: 1200000
+          prompt: |
+            $prompts.output.marker_repair
+            $prompts.output.work
 
-      No check ran before this review, in any project, and the missing check is no
-      finding. The full check runs once, after an approval. Tests you run yourself to
-      see for yourself are your own, as your convention says.
+            $LOOP_PREV.verdict.output.rework_brief
 
-      The Epic branch, its base branch, the base commit, the Epic head and the joined
-      tree are:
+            You repair a finished Epic in a fresh session: the review of the round before
+            refused it, or the full check after its approval failed, and the brief above
+            names everything to settle. Stand on the local commit that joins the Epic
+            branch with its base, or on the repair commit a round before yours made.
+            Settle every finding or failure the brief names, change a file for each that
+            holds, and commit all your repairs as one commit whose message names the Epic
+            and says it holds the builder's repairs of the final review. Make no other
+            change, and look for no fault beyond them. If you can change no file because
+            every finding or failure is wrong, say so in your last message and change
+            nothing; that ends the Run with your reasons on the Epic. If settling a finding
+            would change something the person approved at a demo, change nothing for it and
+            say so in your last message; that too goes to the Epic Owner.
 
-      $epic-target.output
+            For this pass that replaces the work page's test-first loop and its instruction
+            to read the whole diff and mend what you find: settle only what the brief
+            names. Run no check required by a flows file; the full check after the next
+            approval judges the repair, and a fresh reviewer then reads it.
 
-      The change under review is the diff from the base commit to the joined tree
-      named above; the commits are `git log --oneline` over that same span. This Run
-      stands detached on a local commit of the joined tree, so the tree in this folder
-      is the joined tree the Epic makes when joined with its base, not the Epic branch
-      alone.
+            $epic-target.output
 
-      The code map report for the diff is below: what the change touches, read against
-      the base branch. When the Run could build no report, the line below says so
-      instead; judge from the diff alone then.
+            $bead.output
+        - id: repair-config
+          depends_on: [round-open, code-map, clean-before-repair, repair]
+          trigger_rule: none_failed_min_one_success
+          bash: |
+            # Puts back any shared git config the repair builder changed and saves the commit
+            # it made, through the one saver restore-worktree also calls, so a resumed round
+            # goes on from its own last commit. It runs in the first round too, when the
+            # repair step was skipped and there is nothing to save. A repair that ran but
+            # committed nothing beyond the commit the last settled review judged, or
+            # committed part of its repair and left the rest uncommitted in the worktree,
+            # ends the Run here: its reasons, from the builder's last message, go on the
+            # Epic, and this node fails so no review of an unrepaired tree runs and
+            # nothing is landed (fac-as77.206.3). Whether the repair ran is read from the
+            # flows start tree its checks kept and from the failed checks they left,
+            # never from the builder's words alone; whether it repaired is judged by the
+            # commit and the worktree alone, so a failure a repeated repair session
+            # wrote on a resume -- finding everything already repaired -- never reads as
+            # no repair. Whatever is uncommitted now is this builder's, because
+            # clean-before-repair made the worktree clean directly before it started.
+            # A builder that amends the saved fix commit instead of adding one on it
+            # ends the round the same way: the saver takes only a commit that contains
+            # the saved fix, so HEAD standing anywhere else than on the saved fix
+            # means the commit the review would judge is not the commit that would
+            # land. The amended commit is named on the Epic, so it is not lost.
+            "$HOME/.local/share/factory/bin/git-config-guard" restore
+            "$HOME/.local/share/factory/bin/epic-review-save-fix" || exit $?
+            repair_output=$repair.output
+            repaired=
+            [ -e "$ARTIFACTS_DIR/flows-start-tree" ] && repaired=1
+            failures="$ARTIFACTS_DIR/flows-failed.txt"
+            if [ -s "$failures" ] && grep -Eq '^repair: ' "$failures"; then repaired=1; fi
+            if [ -n "$repaired" ]; then
+              judged_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" reviewed-commit)
+              saved_fix=$("$HOME/.local/share/factory/bin/epic-review-artifact" fix-commit)
+              head_commit=$(git rev-parse HEAD)
+              amended=
+              if [ -n "$saved_fix" ] && [ "$head_commit" != "$saved_fix" ]; then amended=1; fi
+              not_saved=
+              joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
+              if [ -z "$saved_fix" ] && [ -n "$joined_commit" ] && [ "$head_commit" != "$joined_commit" ]; then not_saved=1; fi
+              changed_no_file=
+              if [ -n "$judged_commit" ] && [ "$head_commit" != "$judged_commit" ]; then
+                judged_tree=$(git rev-parse -q --verify "$judged_commit^{tree}" 2>/dev/null || true)
+                if [ -n "$judged_tree" ] && [ "$judged_tree" = "$(git rev-parse 'HEAD^{tree}')" ]; then changed_no_file=1; fi
+              fi
+              # Edits the repair left uncommitted: whatever stands against HEAD now,
+              # the code map folder aside as the Run's tooling, is this builder's,
+              # because the cleaning directly before it started from a clean tree.
+              left_changes=
+              if [ -n "$(git status --porcelain -- . ':(exclude).code-review-graph' ':(exclude).code-review-graph/**')" ]; then left_changes=1; fi
+              no_repair=
+              if [ -n "$judged_commit" ] && [ "$head_commit" = "$judged_commit" ]; then no_repair=1; fi
+              if [ -n "$left_changes" ]; then no_repair=1; fi
+              if [ -n "$amended" ]; then no_repair=1; fi
+              if [ -n "$not_saved" ]; then no_repair=1; fi
+              if [ -n "$changed_no_file" ]; then no_repair=1; fi
+              if [ -n "$no_repair" ]; then
+                if [ -n "$amended" ]; then
+                  sentence="Final review repair in Run $WORKFLOW_ID amended the earlier repair commit $saved_fix instead of adding a commit on it (HEAD is $head_commit, which stays in this repo's shared git store), so the Run ends and nothing was landed."
+                elif [ -n "$not_saved" ]; then
+                  sentence="Final review repair in Run $WORKFLOW_ID made the commit $head_commit, which the saver did not save because it does not descend from the joined commit $joined_commit (amending the joined commit does that), so the Run ends and nothing was landed; the commit stays in this repo's shared git store."
+                elif [ -n "$left_changes" ]; then
+                  sentence="Final review repair in Run $WORKFLOW_ID left uncommitted edits in the worktree, so the Run ends and nothing was landed."
+                elif [ -n "$changed_no_file" ]; then
+                  sentence="Final review repair in Run $WORKFLOW_ID made a commit that changed no file, so the Run ends and nothing was landed."
+                else
+                  sentence="Final review repair in Run $WORKFLOW_ID committed no repair, so the Run ends and nothing was landed."
+                fi
+                epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+                bd comments add "$epic_id" "$sentence The builder's reasons, from its last message:
+            $repair_output" || true
+                echo "factory-epic-review: the repair builder committed no complete repair, so the Run ends with its reasons on the Epic" >&2
+                exit 1
+              fi
+            fi
+        - id: spec
+          depends_on: [round-open, code-map, repair-config]
+          context: fresh
+          model: ["@review", large]
+          idle_timeout: 300000
+          allowed_tools: [read, bash]
+          prompt: |
+            $prompts.output.review_spec
 
-      $code-map.output
+            $LOOP_PREV.verdict.output.earlier_findings
 
-      $bead.output
-    output_format:
-      type: object
-      properties:
-        approved: {type: boolean}
-        feedback: {type: string}
-        findings:
-          type: array
-          items:
+            This Run reviews a whole Epic as one change, not one Bead. The Bead below is the
+            Epic: its description is the Spec, and every Bead under it is part of the change.
+            Read each one (`bd list --parent <the Epic's id>`, then `bd show <child id>`) and
+            judge the diff criterion by criterion against the Spec and every child's
+            acceptance criteria together: no less than the Spec asks, no more than it asks,
+            and nothing left half-done in one Bead that another was to finish.
+
+            You are the only reviewer of this Epic, and you change nothing: approve or refuse
+            the Epic as it stands, broken written rules included. A fault you find is listed,
+            never repaired here. A finding whose repair would change something the person
+            approved at a demo -- a Bead he judged by looking at it and approved -- goes to
+            the Epic Owner at once: give it needs_manager=true, because his yes was to what
+            he saw.
+
+            No check ran before this review, in any project, and the missing check is no
+            finding. The full check runs once, after an approval. Tests you run yourself to
+            see for yourself are your own, as your convention says.
+
+            The Epic branch, its base branch, the base commit, the Epic head and the joined
+            tree are:
+
+            $epic-target.output
+
+            The change under review is the diff from the base commit to HEAD; the commits
+            are `git log --oneline` over that same span. This Run stands detached on the
+            joined commit named above, or on a repair commit a round before yours made on
+            it, so the tree in this folder is the Epic joined with its base -- and, in a
+            later round, that join with the repairs -- not the Epic branch alone.
+
+            The code map report for the diff is below: what the change touches, read against
+            the base branch. When the Run could build no report, the line below says so
+            instead; judge from the diff alone then.
+
+            $code-map.output
+
+            $bead.output
+          output_format:
             type: object
             properties:
-              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, broken_rule, small, note]}
-              needs_manager: {type: boolean}
-              text: {type: string}
-            required: [class, needs_manager, text]
-      required: [approved, feedback, findings]
+              approved: {type: boolean}
+              feedback: {type: string}
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    class: {type: string, enum: [unmet_criterion, reachable_error, false_test, broken_rule, small, note]}
+                    needs_manager: {type: boolean}
+                    text: {type: string}
+                  required: [class, needs_manager, text]
+            required: [approved, feedback, findings]
 
-  # Settles the review's round through the one program a build's verdict step also calls: an
-  # approval that lists a finding of a class that sends work back is a refusal here too, and a
-  # refusal goes on the Epic with its findings as it happens.
-  - id: verdict
-    depends_on: [spec]
-    bash: |
-      findings=$spec.output.findings
-      approved=$spec.output.approved
-      feedback=$spec.output.feedback
-      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-verdict" --epic --approved "$approved" --feedback "$feedback"
-    output_format:
-      type: object
-      properties:
-        next: {type: string, enum: [rework, done, withheld]}
-        approved: {type: boolean}
-        feedback: {type: string}
-        findings: {type: array}
-        rework_brief: {type: string}
-        earlier_findings: {type: string}
-      required: [next, approved, feedback, findings, rework_brief, earlier_findings]
+        # Whether the review approved in effect, through the same bin/review-findings next
+        # the verdict program settles from: a review that approves while listing a finding
+        # that withholds approval is a refusal, so the steps below hang from this answer,
+        # not from the review's own word. The verdict step after the full check still
+        # settles the round whole -- its comment, briefs and counts -- in one place.
+        - id: round-next
+          depends_on: [spec]
+          bash: |
+            findings=$spec.output.findings
+            approved=$spec.output.approved
+            printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" next "$approved"
 
-  # The review finished when the verdict approves: this note stands from here on, whichever of
-  # the steps after the verdict finish or fail, so record-verdict never reads a failed mend as
-  # an unfinished review.
-  - id: review-approved-note
-    depends_on: [verdict]
-    when: "$verdict.output.approved == true"
-    bash: |
-      printf '%s\n' "the review finished" >"$ARTIFACTS_DIR/review-finished"
+        # The small things the review found, for the builder's mending pass to mend.
+        - id: handed-findings
+          depends_on: [spec, round-next]
+          when: "$round-next.output == 'done'"
+          bash: |
+            findings=$spec.output.findings
+            printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" small
 
-  # A refusal ends this Run. The verdict program left its comment on the Epic; this node leaves
-  # bin/finish the withheld note it writes only when no further round follows, which in this
-  # Workflow is every refusal, so the Notice names the review that withheld approval.
-  - id: review-withheld
-    depends_on: [verdict]
-    when: "$verdict.output.next != 'done'"
-    bash: |
-      printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
+        # The rest an approved review noticed goes on the Epic, for its Owner to decide on.
+        - id: spec-notes
+          depends_on: [spec, round-next]
+          when: "$round-next.output == 'done'"
+          bash: |
+            findings=$spec.output.findings
+            lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" note) || exit $?
+            if [ -z "$lines" ]; then
+              rm -f "$ARTIFACTS_DIR/spec-notes"
+              exit 0
+            fi
+            bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review notes in Run $WORKFLOW_ID; the spec review approved the Run, and these notes do not withhold approval:
+            $lines" >&2 || exit $?
+            count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count note) || exit $?
+            printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
 
-  # The small things the review found, for the builder's mending pass to mend.
-  - id: handed-findings
-    depends_on: [verdict]
-    when: "$verdict.output.approved == true"
-    bash: |
-      findings=$verdict.output.findings
-      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" small
+        # The review finished when its review approves: this note stands from here on, whichever of
+        # the steps after the review finish or fail, so record-verdict never reads a failed mend as
+        # an unfinished review. round-open clears it at the next round's start.
+        - id: review-approved-note
+          depends_on: [spec, round-next]
+          when: "$round-next.output == 'done'"
+          bash: |
+            printf '%s\n' "the review finished" >"$ARTIFACTS_DIR/review-finished"
 
-  # The rest an approved review noticed goes on the Epic, for its Owner to decide on.
-  - id: spec-notes
-    depends_on: [verdict]
-    when: "$verdict.output.approved == true"
-    bash: |
-      findings=$verdict.output.findings
-      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" note) || exit $?
-      if [ -z "$lines" ]; then
-        rm -f "$ARTIFACTS_DIR/spec-notes"
-        exit 0
-      fi
-      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review notes in Run $WORKFLOW_ID; the spec review approved the Run, and these notes do not withhold approval:
-      $lines" >&2 || exit $?
-      count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count note) || exit $?
-      printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
+        # Directly before the mending builder: the worktree is made clean through
+        # the one cleaning program, so what the review left lying there -- or what
+        # a stopped builder left on a resumed round repeating its steps -- goes
+        # into the patch instead of being judged as standing, and whatever is
+        # uncommitted when the builder ends is that builder's.
+        - id: clean-before-mend
+          depends_on: [handed-findings, spec-notes, round-next]
+          when: "$round-next.output == 'done'"
+          bash: |
+            "$HOME/.local/share/factory/bin/epic-review-clean-worktree" || exit $?
+            # The mending pass is next: this note is how record-verdict tells a builder whose mends
+            # did not finish from a step before the builder that failed instead (fac-as77.206.3).
+            printf '%s\n' "the builder's mends are next" >"$ARTIFACTS_DIR/mend-next"
 
-  # What the review left lying in this worktree, so that mend-config below can tell it from what
-  # the builder leaves. A resumed Run keeps the first list.
-  - id: save-worktree-before-mend
-    depends_on: [verdict]
-    when: "$verdict.output.approved == true"
-    bash: |
-      "$HOME/.local/share/factory/bin/epic-review-worktree-state" >"$ARTIFACTS_DIR/worktree-before-mend" || exit $?
+        # Mends only the small things an approving review listed, in a fresh session on the builder's
+        # role. Its commit stays on the joined commit; approve-epic brings that commit to the Epic branch
+        # once the full check has passed on it. Its flows file asks for no check and no changed
+        # file, because the builder may rightly leave a small thing standing; the full check
+        # at the end judges the mends.
+        - id: mend
+          depends_on: [spec, handed-findings, clean-before-mend, round-next]
+          when: "$round-next.output == 'done' && $handed-findings.output != ''"
+          context: fresh
+          model: ["@work", medium]
+          pi:
+            interactive: true
+          idle_timeout: 1200000
+          prompt: |
+            $prompts.output.marker_mend
+            $prompts.output.work
 
-  # Mends only the small things an approving review listed, in a fresh session on the builder's
-  # role. Its commit stays on the joined commit; approve-epic brings that commit to the Epic branch
-  # once the full check has passed on it. Its flows file asks for a commit and runs no check,
-  # because the full check at the end judges the mends.
-  - id: mend
-    depends_on: [verdict, handed-findings, save-worktree-before-mend]
-    when: "$verdict.output.approved == true && $handed-findings.output != ''"
-    context: fresh
-    model: ["@work", medium]
-    pi:
-      interactive: true
-    idle_timeout: 1200000
-    prompt: |
-      $prompts.output.marker_mend
-      $prompts.output.work
+            The review approved this Epic and listed the small things below. Mend each one in
+            this pass on the commit the review judged -- the local commit that joins the Epic
+            branch with its base, or a repair commit built on it: change
+            only names, comments and documents, never what the program does. Commit what you
+            change as one commit whose message names the Epic and says it holds the builder's
+            mends of the review's small findings. Make no other change, and look for no fault
+            beyond them. If one of the small things is wrong, say so in your last message and
+            leave it standing; a pass that leaves every one standing changes no file and ends
+            nothing.
 
-      The review approved this Epic and listed the small things below. Mend each one in
-      this pass on the local commit that joins the Epic branch with its base: change
-      only names, comments and documents, never what the program does. Commit all your
-      mends as one commit whose message names the Epic and says it holds the builder's
-      mends of the review's small findings. Make no other change, and look for no fault
-      beyond them. If one of the small things is wrong, say so in your last message and
-      leave it standing.
+            For this pass that replaces the work page's test-first loop and its instruction to
+            read the whole diff and mend what you find: settle only the listed small things.
+            Run no check required by a flows file; the full check after this pass judges the
+            mends.
 
-      For this pass that replaces the work page's test-first loop and its instruction to
-      read the whole diff and mend what you find: settle only the listed small things.
-      Run no check required by a flows file; the full check after this pass judges the
-      mends.
+            $handed-findings.output
 
-      $handed-findings.output
+            $epic-target.output
 
-      $epic-target.output
+            $bead.output
 
-      $bead.output
+        # Puts back any shared git config the builder changed. It also saves, while this worktree still
+        # stands where the builder worked: that it was reached (mend-config-reached), the commit the
+        # builder made (bin/epic-review-save-fix), and whether it left changes it did not commit
+        # (mend-left-changes). It runs also when no small thing was listed and the mend was skipped, so
+        # a resumed Run keeps the same notes. A builder that amended the saved fix commit
+        # instead of adding one on it is refused here, naming both commits: the saver takes
+        # only a commit that contains the saved fix, so without this the full check would
+        # run on the saved fix and land it instead of the amended mends.
+        - id: mend-config
+          depends_on: [spec, round-next, review-approved-note, mend, handed-findings, spec-notes, clean-before-mend]
+          trigger_rule: none_failed_min_one_success
+          when: "$round-next.output == 'done'"
+          bash: |
+            printf '%s\n' "mend-config reached" >"$ARTIFACTS_DIR/mend-config-reached"
+            rm -f "$ARTIFACTS_DIR/mend-left-changes"
+            # refuse <sentence>: leave the reason for record-verdict and fail this node, as approve-epic does.
+            refuse() {
+              printf '%s\n' "$1" >"$ARTIFACTS_DIR/refused"
+              echo "factory-epic-review: $1" >&2
+              exit 1
+            }
+            joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
+            head_commit=$(git rev-parse HEAD)
+            if [ -z "$joined_commit" ] || ! git merge-base --is-ancestor "$joined_commit" "$head_commit" 2>/dev/null; then
+              refuse "This Run's worktree does not stand on the joined commit or a commit built on it (HEAD is $head_commit and the joined commit is $joined_commit), so nothing was pushed, labelled or landed."
+            fi
+            "$HOME/.local/share/factory/bin/epic-review-save-fix" || exit $?
+            saved_fix=$("$HOME/.local/share/factory/bin/epic-review-artifact" fix-commit)
+            if [ -n "$saved_fix" ] && [ "$head_commit" != "$saved_fix" ]; then
+              refuse "The builder mending the small things amended the earlier fix commit $saved_fix instead of adding a commit on it (HEAD is $head_commit, which stays in this repo's shared git store), so nothing was pushed, labelled or landed."
+            fi
+            # Whatever stands against HEAD now, the code map folder aside as the
+            # Run's tooling, is this builder's: clean-before-mend made the worktree
+            # clean directly before it started.
+            if [ -n "$(git status --porcelain -- . ':(exclude).code-review-graph' ':(exclude).code-review-graph/**')" ]; then printf '%s\n' "uncommitted changes" >"$ARTIFACTS_DIR/mend-left-changes"; fi
+            "$HOME/.local/share/factory/bin/git-config-guard" restore
 
-  # Puts back any shared git config the builder changed. It also saves, while this worktree still
-  # stands where the builder worked: that it was reached (mend-config-reached), the commit the
-  # builder made (bin/epic-review-save-fix), and whether it left changes it did not commit
-  # (mend-left-changes). It runs also when no small thing was listed and the mend was skipped, so
-  # a resumed Run keeps the same notes.
-  - id: mend-config
-    depends_on: [verdict, review-approved-note, mend, handed-findings, spec-notes, save-worktree-before-mend]
-    trigger_rule: none_failed_min_one_success
-    when: "$verdict.output.approved == true"
-    bash: |
-      printf '%s\n' "mend-config reached" >"$ARTIFACTS_DIR/mend-config-reached"
-      rm -f "$ARTIFACTS_DIR/mend-left-changes"
-      # refuse <sentence>: leave the reason for record-verdict and fail this node, as approve-epic does.
-      refuse() {
-        printf '%s\n' "$1" >"$ARTIFACTS_DIR/refused"
-        echo "factory-epic-review: $1" >&2
-        exit 1
-      }
-      joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
-      head_commit=$(git rev-parse HEAD)
-      if [ -z "$joined_commit" ] || ! git merge-base --is-ancestor "$joined_commit" "$head_commit" 2>/dev/null; then
-        refuse "This Run's worktree does not stand on the joined commit or a commit built on it (HEAD is $head_commit and the joined commit is $joined_commit), so nothing was pushed, labelled or landed."
-      fi
-      "$HOME/.local/share/factory/bin/epic-review-save-fix" || exit $?
-      current_state=$(mktemp "${TMPDIR:-/tmp}/epic-review-worktree-state.XXXXXX") || exit $?
-      state_status=0
-      "$HOME/.local/share/factory/bin/epic-review-worktree-state" >"$current_state" || state_status=$?
-      if [ "$state_status" -ne 0 ]; then rm -f "$current_state"; exit "$state_status"; fi
-      left_changes=
-      if [ -f "$ARTIFACTS_DIR/worktree-before-mend" ]; then
-        while IFS= read -r entry; do
-          [ -n "$entry" ] || continue
-          grep -Fxq -- "$entry" "$ARTIFACTS_DIR/worktree-before-mend" || { left_changes=1; break; }
-        done <"$current_state"
-      elif [ -s "$current_state" ]; then
-        left_changes=1
-      fi
-      rm -f "$current_state"
-      if [ -n "$left_changes" ]; then printf '%s\n' "uncommitted changes" >"$ARTIFACTS_DIR/mend-left-changes"; fi
-      "$HOME/.local/share/factory/bin/git-config-guard" restore
+        # The full check on the commit the builder's mends made, or on the joined commit when it made none:
+        # the full check this round runs after its approval, on exactly the commit that would land.
+        # It stands on that commit itself, because a resumed Run may be anywhere, and saves which
+        # commit passed: approve-epic approves no other. Changes the builder left uncommitted stop
+        # it. What else lies in the worktree is first cleaned into the patch through
+        # the one cleaning program, in a project with a Bead check and in one without:
+        # beside such files bin/full-check records no pass, and the landing would run
+        # the whole check again. A tree
+        # that already passed this check in this Run is not checked again -- at the landing included,
+        # and when the verdict sends this round's failure to a repair, the next round's check runs
+        # on the repair commit and on no other.
+        - id: recheck
+          depends_on: [mend-config, round-next]
+          when: "$round-next.output == 'done'"
+          bash: |
+            rm -f "$ARTIFACTS_DIR/refused"
+            rm -f "$ARTIFACTS_DIR/recheck-result"
+            rm -f "$ARTIFACTS_DIR/recheck-passed-commit"
+            # refuse <sentence>: leave the reason for record-verdict and fail this node, as approve-epic does.
+            refuse() {
+              printf '%s\n' "$1" >"$ARTIFACTS_DIR/refused"
+              echo "factory-epic-review: $1" >&2
+              exit 1
+            }
+            FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+            if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
+            if [ -s "$ARTIFACTS_DIR/mend-left-changes" ]; then
+              refuse "The builder mending the small things left uncommitted changes in this Run's worktree, so the full check after the review did not run on a committed version and nothing was pushed, labelled or landed."
+            fi
+            "$HOME/.local/share/factory/bin/epic-review-clean-worktree" || exit $?
+            fix_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" fix-commit)
+            joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
+            target_commit=${fix_commit:-$joined_commit}
+            if [ -n "$target_commit" ]; then
+              if ! git checkout -q "$target_commit" 2>/dev/null; then
+                refuse "The full check after the review could not check out commit $target_commit, so nothing was pushed, labelled or landed."
+              fi
+            fi
+            stood_commit=$(git rev-parse HEAD)
+            tree=$(git rev-parse 'HEAD^{tree}')
+            if "$HOME/.local/share/factory/bin/full-check-record" matches "$ARTIFACTS_DIR" "$tree" "$FACTORY_CHECK"; then
+              echo "CHECKS SKIPPED: skipping the full check because this tree and check command already passed in this Run"
+              printf '%s\n' PASSED >"$ARTIFACTS_DIR/check-result"
+              printf '%s\n' PASSED >"$ARTIFACTS_DIR/recheck-result"
+              printf '%s\n' "$stood_commit" >"$ARTIFACTS_DIR/recheck-passed-commit"
+              exit 0
+            fi
+            FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
+            FACTORY_BASE_COMMIT=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-base-commit)
+            export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
+            trap '' TERM INT HUP
+            out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
+            trap - TERM INT HUP
+            if [ $status -eq 0 ]; then r=PASSED; elif printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then r=STOPPED; else r=FAILED; fi
+            printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
+            printf '%s\n' "$r" >"$ARTIFACTS_DIR/recheck-result"
+            if [ $status -eq 0 ]; then printf '%s\n' "$stood_commit" >"$ARTIFACTS_DIR/recheck-passed-commit"; fi
+            printf '%s\n' "$out"
+            # A failed check ends no node here: the verdict step right after this one settles the
+            # round from the FAILED result and sends the repair to the next round's builder. A
+            # stopped check is no refusal and no verdict can settle it, so it alone fails this
+            # node and ends the Run unfinished (fac-as77.206.3).
+            if [ "$r" = STOPPED ]; then exit 1; fi
+            exit 0
 
-  # The full check on the commit the builder's mends made, or on the joined commit when it made none:
-  # the one full check of this Run. It stands on that commit itself, because a resumed Run may be
-  # anywhere, and saves which commit passed: approve-epic approves no other. Changes the builder
-  # left uncommitted stop it. What else lies in the worktree, left by the review, is first moved
-  # into a patch in the artifacts, in a project with a Bead check and in one without: beside such
-  # files bin/full-check records no pass, and the landing would run the whole check again, although
-  # this recheck is the only full check of the Run. A tree that already passed this check in this
-  # Run is not checked again.
-  - id: recheck
-    depends_on: [mend-config]
-    when: "$verdict.output.approved == true"
-    bash: |
-      rm -f "$ARTIFACTS_DIR/refused"
-      rm -f "$ARTIFACTS_DIR/recheck-result"
-      rm -f "$ARTIFACTS_DIR/recheck-passed-commit"
-      # refuse <sentence>: leave the reason for record-verdict and fail this node, as approve-epic does.
-      refuse() {
-        printf '%s\n' "$1" >"$ARTIFACTS_DIR/refused"
-        echo "factory-epic-review: $1" >&2
-        exit 1
-      }
-      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
-      if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-      if [ -s "$ARTIFACTS_DIR/mend-left-changes" ]; then
-        refuse "The builder mending the small things left uncommitted changes in this Run's worktree, so the full check after the review did not run on a committed version and nothing was pushed, labelled or landed."
-      fi
-      if [ -n "$(git status --porcelain)" ]; then
-        git add -A && git diff --cached --binary >>"$ARTIFACTS_DIR/left-by-review.patch" && git reset -q --hard &&
-          echo "Files left uncommitted in this worktree were moved to $ARTIFACTS_DIR/left-by-review.patch"
-      fi
-      fix_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" fix-commit)
-      joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
-      target_commit=${fix_commit:-$joined_commit}
-      if [ -n "$target_commit" ]; then
-        if ! git checkout -q "$target_commit" 2>/dev/null; then
-          refuse "The full check after the review could not check out commit $target_commit, so nothing was pushed, labelled or landed."
-        fi
-      fi
-      stood_commit=$(git rev-parse HEAD)
-      tree=$(git rev-parse 'HEAD^{tree}')
-      if "$HOME/.local/share/factory/bin/full-check-record" matches "$ARTIFACTS_DIR" "$tree" "$FACTORY_CHECK"; then
-        echo "CHECKS SKIPPED: skipping the full check because this tree and check command already passed in this Run"
-        printf '%s\n' PASSED >"$ARTIFACTS_DIR/check-result"
-        printf '%s\n' PASSED >"$ARTIFACTS_DIR/recheck-result"
-        printf '%s\n' "$stood_commit" >"$ARTIFACTS_DIR/recheck-passed-commit"
-        exit 0
-      fi
-      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
-      FACTORY_BASE_COMMIT=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-base-commit)
-      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
-      trap '' TERM INT HUP
-      out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
-      trap - TERM INT HUP
-      if [ $status -eq 0 ]; then r=PASSED; elif printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then r=STOPPED; else r=FAILED; fi
-      printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
-      printf '%s\n' "$r" >"$ARTIFACTS_DIR/recheck-result"
-      if [ $status -eq 0 ]; then printf '%s\n' "$stood_commit" >"$ARTIFACTS_DIR/recheck-passed-commit"; fi
-      printf '%s\n' "$out"
-      exit $status
+        # Settles the review's round through the one program a build's verdict step also calls: an
+        # approval that lists a finding of a class that sends work back is a refusal here too, and a
+        # refusal goes on the Epic with its findings as it happens.
+        - id: verdict
+          depends_on: [spec, round-next, mend-config, recheck]
+          trigger_rule: none_failed_min_one_success
+          bash: |
+            findings=$spec.output.findings
+            approved=$spec.output.approved
+            feedback=$spec.output.feedback
+            # The full check ran before this step, after the review approved: when it failed, that
+            # failure is a refusal reason of its own, so the program is handed where its whole
+            # output is saved and briefs the next round's repair builder from it (fac-as77.206.3).
+            # round-open cleared the result at the round's start, so a refusal in a later round
+            # never reads an earlier round's failure here.
+            recheck_result=$("$HOME/.local/share/factory/bin/epic-review-artifact" recheck-result)
+            if [ "$recheck_result" = FAILED ]; then
+              printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-verdict" --epic --approved "$approved" --feedback "$feedback" --failed-check-output "$ARTIFACTS_DIR/recheck-output"
+            else
+              printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-verdict" --epic --approved "$approved" --feedback "$feedback"
+            fi
+          output_format:
+            type: object
+            properties:
+              next: {type: string, enum: [rework, done, withheld]}
+              approved: {type: boolean}
+              feedback: {type: string}
+              findings: {type: array}
+              rework_brief: {type: string}
+              earlier_findings: {type: string}
+            required: [next, approved, feedback, findings, rework_brief, earlier_findings]
 
   # The approval `factory land` reads: labels on the Epic naming the head and the base. The head is the one
-  # the review read, or the builder's mend commit, to which bin/epic-branch-move first moves the
-  # Epic branch on origin and in the Epic Manager's worktree. A branch that moved since the review began
-  # is not approved. The `approved` note says this Run did it, which a label cannot, because an earlier
+  # the review read, or a repair or mend commit built on the joined commit, to which
+  # bin/epic-branch-move first moves the Epic branch on origin and in the Epic
+  # Manager's worktree. A branch that moved since the review began is not approved.
+  # The `approved` note says this Run did it, which a label cannot, because an earlier
   # Run may have left one.
   - id: approve-epic
-    depends_on: [recheck]
+    depends_on: [rounds]
+    when: "$rounds.output.approved == true"
     bash: |
       rm -f "$ARTIFACTS_DIR/refused"
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
@@ -438,10 +637,11 @@ nodes:
       printf 'epic-review-approved:%s\n' "$approved_head"
 
   # Back to the branch this worktree began on, on every ending: Archon keeps a worktree whose commit no
-  # branch holds, and it would be left behind after every review. It saves the builder's mend commit
-  # first. A checkout git refuses is said and left, because nothing after this needs it.
+  # branch holds, and it would be left behind after every review. It saves a
+  # builder's repair or mend commit first. A checkout git refuses is said and left,
+  # because nothing after this needs it.
   - id: restore-worktree
-    depends_on: [approve-epic, recheck, review-withheld]
+    depends_on: [approve-epic, rounds]
     trigger_rule: all_done
     always_run: true
     bash: |
@@ -453,24 +653,26 @@ nodes:
       printf '%s\n' "$restore_out"
       exit 0
 
-  # One comment on the Epic for each ending the refusal has not commented on: approved, the review
-  # never finished, the branch moved, or the full check after the review failed, was stopped or
-  # never ran. It reads the saved artifacts alone. It runs on every pass and writes a comment only
-  # when it differs from the last one, and none after an approval, whose landing may have deleted
-  # the branch. A refusal's comment is the verdict program's, and the withheld note stands it down.
+  # One comment on the Epic for the endings the verdict program has not commented on:
+  # approved, the review never finished, the branch moved, or a step between an
+  # approval and its full check failed or was stopped. It reads the saved artifacts
+  # alone. It runs on every pass and writes a comment only when it differs from the
+  # last one, and none after an approval, whose landing may have deleted the branch.
+  # Every refusal's comment is the verdict program's, written in its round; a Run
+  # that ends without approval still has its repairs named here with the command
+  # that brings them onto the Epic branch, in one short comment of its own.
   - id: record-verdict
-    depends_on: [restore-worktree, approve-epic, recheck, review-withheld]
+    depends_on: [restore-worktree, approve-epic, rounds]
     trigger_rule: all_done
     always_run: true
     bash: |
       if [ -s "$ARTIFACTS_DIR/verdict-comment" ] && grep -q "the Epic is approved" "$ARTIFACTS_DIR/verdict-comment"; then exit 0; fi
-      if [ -s "$ARTIFACTS_DIR/withheld" ]; then exit 0; fi
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       artifact=$HOME/.local/share/factory/bin/epic-review-artifact
       saved=$("$artifact" epic-branch epic-head recheck-result fix-commit epic-joined-commit)
       { IFS= read -r epic_branch; IFS= read -r reviewed_head; IFS= read -r recheck_result; IFS= read -r fix_commit; IFS= read -r joined_commit; } <<<"$saved"
       refused=$("$artifact" refused)
-      # A commit of the builder's mends that is not on the Epic branch yet is named in every ending, with
+      # A commit a builder made -- a repair or the mends -- that is not on the Epic branch yet is named in every ending, with
       # the command that brings it there, so a commit this Run made is never lost.
       kept_fix=
       if [ -n "$fix_commit" ] && [ "$fix_commit" != "$reviewed_head" ]; then kept_fix=$fix_commit; fi
@@ -489,6 +691,20 @@ nodes:
         else
           fix_note=" $("$HOME/.local/share/factory/bin/epic-review-fix-note" "$fix_commit" "$epic_branch")"
         fi
+      fi
+      # A withheld ending's refusals already stand on the Epic from bin/review-verdict, in the
+      # round each happened. What it has not named is a repair a builder committed in an
+      # earlier round: a Run that ends without approval names its repairs here, with the
+      # command that brings them onto the Epic branch, and with no fix to name it stands
+      # down as it always did.
+      if [ -s "$ARTIFACTS_DIR/withheld" ]; then
+        if [ -z "$fix_note" ]; then exit 0; fi
+        prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" withheld)
+        comment="$prefix The Run ended without approval, so nothing was landed.$fix_note"
+        if [ -f "$ARTIFACTS_DIR/verdict-comment" ] && [ "$(cat "$ARTIFACTS_DIR/verdict-comment")" = "$comment" ]; then exit 0; fi
+        bd comments add "$epic_id" "$comment" || exit $?
+        printf '%s\n' "$comment" >"$ARTIFACTS_DIR/verdict-comment"
+        exit 0
       fi
       if [ ! -s "$ARTIFACTS_DIR/review-finished" ] && [ -z "$fix_note" ]; then exit 0; fi
       moved_info=$("$HOME/.local/share/factory/bin/epic-review-moved-head" "$epic_branch" "$reviewed_head")
@@ -512,7 +728,7 @@ nodes:
               if [ -n "$fix_detail" ]; then printf -v fix_detail -- '%s\n%s' "$fix_detail" "$commit_detail"; else fix_detail=$commit_detail; fi
             done
           fi
-          if [ -n "$fix_detail" ]; then printf -v conclusion -- '%s The builder'\''s mends were:\n%s' "$conclusion" "$fix_detail"; fi
+          if [ -n "$fix_detail" ]; then printf -v conclusion -- '%s The builder'\''s commits were:\n%s' "$conclusion" "$fix_detail"; fi
         else
           conclusion="The review approved the joined tree and the check passed, so the Epic is approved at this head against this base."
         fi
@@ -528,8 +744,10 @@ nodes:
         conclusion="The review approved the joined tree, but the full check after the review failed, so the Epic is not approved at this head against this base and nothing was landed. The whole output of the full check after the review is saved at $ARTIFACTS_DIR/recheck-output."
       elif [ "$recheck_result" = "PASSED" ]; then
         conclusion="The review approved the joined tree and the full check after the review passed, but the approval was not fully recorded, so the Epic is not approved at this head against this base and nothing was landed."
-      elif [ ! -s "$ARTIFACTS_DIR/mend-config-reached" ]; then
+      elif [ ! -s "$ARTIFACTS_DIR/mend-config-reached" ] && [ -s "$ARTIFACTS_DIR/mend-next" ]; then
         conclusion="The review approved the joined tree, but the builder's mends did not finish, so the full check after the review never ran and the Epic is not approved at this head against this base and nothing was landed."
+      elif [ ! -s "$ARTIFACTS_DIR/mend-config-reached" ]; then
+        conclusion="The review approved the joined tree, but a step between the approval and the full check failed, so the full check after the review never ran and the Epic is not approved at this head against this base and nothing was landed."
       else
         conclusion="The review approved the joined tree, but the mend-config node failed, so the full check after the review never ran and the Epic is not approved at this head against this base and nothing was landed."
       fi
@@ -547,6 +765,7 @@ nodes:
   # Lands on the base the review judged, and closes the Epic and its tab (factory_core/landing.py). When
   # the Profile protects that base, the Run ends with its verdict and lands nothing. A refusal is left in
   # the `landing` note by bin/land, for the Notice to carry.
+
   - id: land-epic
     depends_on: [approve-epic, record-verdict]
     bash: |
@@ -581,7 +800,7 @@ nodes:
 
   # Every ending of every pass sends its own Notice.
   - id: tell-project-manager
-    depends_on: [land-epic, record-verdict, review-withheld]
+    depends_on: [land-epic, record-verdict]
     trigger_rule: all_done
     always_run: true
     bash: '"$HOME/.local/share/factory/bin/finish" factory-epic-review'

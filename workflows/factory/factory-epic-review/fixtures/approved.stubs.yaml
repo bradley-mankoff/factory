@@ -1,16 +1,26 @@
+exec-code: true
 bead: "fac-9 · Build the Epic work [P1 · OPEN]"
-prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "marker_mend": "FLOWS {}"}'
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "marker_mend": "FLOWS {}", "marker_repair": "FLOWS {}"}'
 epic-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nLanding target: develop\nEpic branch head: 0123abc"
 stand-on-joined: ""
-code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
-spec: {approved: true, feedback: "Does what the Epic's Spec and every Bead under it asked.", findings: []}
-verdict: {next: done, approved: true, feedback: "Does what the Epic's Spec and every Bead under it asked.", findings: [], rework_brief: "", earlier_findings: ""}
-review-approved-note: ""
-handed-findings: ""
-spec-notes: ""
-save-worktree-before-mend: ""
-mend-config: "git-config-guard: no guarded shared git config key changed."
-recheck: "check passed"
+fixture:
+  reached: [rounds, approve-epic, land-epic, tell-project-manager]
+  iteration-stubs:
+    round-open: [""]
+    code-map: ["Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"]
+    clean-before-repair: [""]
+    repair-config: ["git-config-guard: no guarded shared git config key changed."]
+    spec: [{approved: true, feedback: "Does what the Epic's Spec and every Bead under it asked.", findings: []}]
+    round-next: ["done"]
+    handed-findings: [""]
+    spec-notes: [""]
+    review-approved-note: [""]
+    clean-before-mend: [""]
+    mend-config: ["git-config-guard: no guarded shared git config key changed."]
+    recheck: ["check passed"]
+    verdict: [{next: done, approved: true, feedback: "Does what the Epic's Spec and every Bead under it asked.", findings: [], rework_brief: "", earlier_findings: ""}]
 approve-epic: "epic-review-approved:0123abc"
+restore-worktree: ""
+record-verdict: ""
 land-epic: "factory: landed fac-9 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree."
 tell-project-manager: ""

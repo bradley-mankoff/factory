@@ -1,9 +1,31 @@
+exec-code: true
 bead: "fac-9 · Build the Epic work [P1 · OPEN]"
-prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "marker_mend": "FLOWS {}"}'
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "marker_mend": "FLOWS {}", "marker_repair": "FLOWS {}"}'
 epic-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nLanding target: develop\nEpic branch head: 0123abc"
 stand-on-joined: ""
-code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
-spec: {approved: true, feedback: "Approves, but a broken written rule stands.", findings: [{class: broken_rule, needs_manager: false, text: "AGENTS.md:12 asks for one reader; the change adds a second."}]}
-verdict: {next: rework, approved: false, feedback: "Approves, but a broken written rule stands.", findings: [{class: broken_rule, needs_manager: false, text: "AGENTS.md:12 asks for one reader; the change adds a second."}], rework_brief: "rework", earlier_findings: ""}
-review-withheld: ""
+fixture:
+  reached: [rounds, repair, approve-epic, land-epic, tell-project-manager]
+  iteration-stubs:
+    round-open: ["", ""]
+    code-map: ["Analyzed 2 changed file(s):\n  - Overall risk score: 0.10", "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"]
+    clean-before-repair: ["", ""]
+    repair: ["Removed the second reader and committed it on the joined commit."]
+    repair-config: ["git-config-guard: no guarded shared git config key changed.", "git-config-guard: no guarded shared git config key changed."]
+    spec:
+      - {approved: true, feedback: "Approves, but a broken written rule stands.", findings: [{class: broken_rule, needs_manager: false, text: "AGENTS.md:12 asks for one reader; the change adds a second."}]}
+      - {approved: true, feedback: "Does what the Epic's Spec and every Bead under it asked.", findings: []}
+    round-next: ["rework", "done"]
+    handed-findings: [""]
+    spec-notes: [""]
+    review-approved-note: [""]
+    clean-before-mend: [""]
+    mend-config: ["git-config-guard: no guarded shared git config key changed."]
+    recheck: ["check passed"]
+    verdict:
+      - {next: rework, approved: false, feedback: "Approves, but a broken written rule stands.", findings: [{class: broken_rule, needs_manager: false, text: "AGENTS.md:12 asks for one reader; the change adds a second."}], rework_brief: "The spec review withheld approval of your last round: Approves, but a broken written rule stands.\n\n- broken_rule (needs_manager=false): AGENTS.md:12 asks for one reader; the change adds a second.", earlier_findings: "This is a later round. The spec review said: Approves, but a broken written rule stands.\n\n- broken_rule (needs_manager=false): AGENTS.md:12 asks for one reader; the change adds a second."}
+      - {next: done, approved: true, feedback: "Does what the Epic's Spec and every Bead under it asked.", findings: [], rework_brief: "", earlier_findings: ""}
+approve-epic: "epic-review-approved:7890abc"
+restore-worktree: ""
+record-verdict: ""
+land-epic: "factory: landed fac-9 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree."
 tell-project-manager: ""

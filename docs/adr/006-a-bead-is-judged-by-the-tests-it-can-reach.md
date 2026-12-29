@@ -9,7 +9,7 @@ In the seven days to 2026-12-26 this repo's whole suite ran about 340 times, for
 ## Decision
 
 1. **A project may name a Bead check** beside its full check. It judges a Bead that lands on its Epic's branch, at every step of that Bead's Run.
-2. **The full check judges the Epic**, once, in its final review, after the review approved and on the commit that would land. Every Bead belongs to an Epic, and a build of one that does not is refused at its start, so nothing reaches develop or main without the full check.
+2. **The full check judges the Epic**, in its final review, after the review approved and on the commit that would land -- once in each round that approves, and a round whose check fails is repaired and checked again on the repair commit, three rounds at most (fac-as77.206.3). Every Bead belongs to an Epic, and a build of one that does not is refused at its start, so nothing reaches develop or main without the full check.
 3. **A project that names no Bead check changes nothing.** Most whole checks here take seconds.
 4. **This repo's Bead check picks tests by the names they use.** A test here starts programs and imports nothing from them, so a list made from imports, the code map's included, misses it. The programs it starts stand in its text by name.
 

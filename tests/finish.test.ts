@@ -20,7 +20,7 @@ import { putProgram, putStandInBd } from "./fixtures/copy-template.ts";
 import { herdrStandIn, recordManagers, stopManager } from "./fixtures/factory-home.ts";
 import type { Bead } from "./fixtures/factory-home.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
-import { commitHome, nodeBlock } from "./fixtures/workflow.ts";
+import { commitHome } from "./fixtures/workflow.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 const finish = join(repoRoot, "bin", "finish");
@@ -252,19 +252,6 @@ function noticeText(h: Harness, pane = "pm-factory"): string {
 	assert.equal(lines.length, 1, "a Run leaves one Notice line");
 
 	return lines[0].replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "");
-}
-
-/**
- * The `withheld` note the final review's review-withheld node leaves bin/finish: the review that
- * withheld approval. The note the node writes holds the review's name and nothing else, so a case
- * here reads that name from the Workflow's text rather than running the node.
- */
-function withheldNote(workflow: string, id: string): string {
-	const node = nodeBlock(join(repoRoot, "workflows", "factory", workflow, `${workflow}.yaml`), id);
-	const written = node.match(/"([^"]+)" >"\$ARTIFACTS_DIR\/withheld"/);
-	assert.ok(written, `${workflow}'s ${id} leaves the withheld note bin/finish reads`);
-
-	return written[1];
 }
 
 /**
@@ -631,13 +618,6 @@ void test("the final review's withholding names that review", () => {
 		noticeText(h),
 		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the spec review, which withheld approval; the findings are on Bead fac-1.",
 	);
-});
-
-// The note is the interface: bin/finish can report a review stop only when the node that
-// ended the Run leaves `withheld`, and the Notice names whichever review the note names.
-// A node that stops writing it reports the stop as a broken Run (fac-8yb).
-void test("the final review's review-withheld node leaves bin/finish the spec review's name", () => {
-	assert.equal(withheldNote("factory-epic-review", "review-withheld"), "the spec review");
 });
 
 void test("a Bead refused twice in one Run and once in an earlier one gives a withheld Notice that says attempt 3 (fac-as77.45.2)", () => {

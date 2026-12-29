@@ -274,3 +274,17 @@ void test("for a whole Epic, a third round refused by the full check leaves bin/
 	assert.equal(readFileSync(join(run.artifacts, "spec-refusal-count"), "utf8"), "3\n", "the third refusal is counted");
 	assert.equal(readFileSync(join(run.artifacts, "withheld"), "utf8"), "the full check\n", "the withheld note names the full check, which is what failed");
 });
+
+void test("when only the full check failed and the review listed no finding, the builder's brief ends asking to repair the saved output's failures and speaks of no finding (fac-as77.206.3)", () => {
+	const run = makeRun();
+	const checkOutput = join(run.artifacts, "recheck-output");
+	writeFileSync(checkOutput, "not ok 7 - the broken test\n");
+
+	const result = run.run(["--epic", "--approved", "true", "--feedback", "Approved: every criterion holds.", "--failed-check-output", checkOutput], []);
+
+	assert.equal(result.status, 0, result.stderr);
+	const verdict = verdictOf(result.stdout);
+	assert.equal(verdict.next, "rework", "a failed full check with no finding still sends the round back");
+	assert.ok(verdict.rework_brief.endsWith(`The whole output of the failed full check is saved at ${checkOutput}. Open it and settle every failure it names.`), "the brief ends by asking for a repair of the failures in the saved output");
+	assert.doesNotMatch(verdict.rework_brief, /finding/i, "the brief speaks of no finding");
+});

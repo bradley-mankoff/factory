@@ -1,0 +1,34 @@
+exec-code: true
+bead: "fac-9 · Build the Epic work [P1 · OPEN]"
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "marker_mend": "FLOWS {}", "marker_repair": "FLOWS {}"}'
+epic-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nLanding target: develop\nEpic branch head: 0123abc"
+stand-on-joined: ""
+fixture:
+  reached: [rounds, repair, approve-epic, land-epic, tell-project-manager]
+  resolved-text-contains:
+    repair: "fix1-marker"
+    spec: "fix1-marker"
+  iteration-stubs:
+    round-open: ["", ""]
+    code-map: ["Analyzed 2 changed file(s):\n  - Overall risk score: 0.10", "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"]
+    clean-before-repair: ["", ""]
+    repair: ["Repaired the half-done Bead and committed it on the joined commit."]
+    repair-config: ["git-config-guard: no guarded shared git config key changed.", "git-config-guard: no guarded shared git config key changed."]
+    spec:
+      - {approved: false, feedback: "One Bead under the Epic is only partly done against the Spec.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix1-marker: one Bead only partly done"}]}
+      - {approved: true, feedback: "Does what the Epic's Spec and every Bead under it asked.", findings: []}
+    round-next: ["rework", "done"]
+    handed-findings: [""]
+    spec-notes: [""]
+    review-approved-note: [""]
+    clean-before-mend: [""]
+    mend-config: ["git-config-guard: no guarded shared git config key changed."]
+    recheck: ["check passed"]
+    verdict:
+      - {next: rework, approved: false, feedback: "One Bead under the Epic is only partly done against the Spec.", findings: [{class: unmet_criterion, needs_manager: false, text: "fix1-marker: one Bead only partly done"}], rework_brief: "The spec review withheld approval of your last round: One Bead under the Epic is only partly done against the Spec.\n\n- unmet_criterion (needs_manager=false): fix1-marker: one Bead only partly done\nChange a file for at least one finding that holds.", earlier_findings: "This is a later round. The spec review said: One Bead under the Epic is only partly done against the Spec.\n\n- unmet_criterion (needs_manager=false): fix1-marker: one Bead only partly done"}
+      - {next: done, approved: true, feedback: "Does what the Epic's Spec and every Bead under it asked.", findings: [], rework_brief: "", earlier_findings: ""}
+approve-epic: "epic-review-approved:7890abc"
+restore-worktree: ""
+record-verdict: ""
+land-epic: "factory: landed fac-9 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree."
+tell-project-manager: ""
