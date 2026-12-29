@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Brings the Manager of this herdr pane back on its own conversation, role, Epic and branch.
 
-    manager-resume
+    manager-resume [label]
 
 herdr runs it in a pane after its server restarts, in place of the plain pi it would start: each
-Manager reports this command at its start (project-manager/factory-manager.ts). It takes the newest
-Manager the Factory's record names for the pane, and becomes that Manager's launcher.
+Manager reports this command at its start, with its label as its argument, because herdr starts
+only one of two panes in one folder that report the same command. The label is ignored here: it
+takes the newest Manager the Factory's record names for the pane, and becomes that Manager's
+launcher.
 """
 import os
 import sys

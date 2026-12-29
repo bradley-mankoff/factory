@@ -22,7 +22,10 @@
  * an hour, and is told to carry on, because a fresh process reads the models and logins again.
  *
  * **Coming back after herdr restarts.** herdr brings a pane back by running the command its agent
- * reported, so a Manager reports bin/manager-resume at each session start. The report goes out
+ * reported, so a Manager reports bin/manager-resume at each session start, with its own label as
+ * the command's argument. herdr starts only one of two panes in one folder that report the same
+ * command, so the label keeps two Managers' commands apart; manager-resume ignores it and finds
+ * the Manager by its pane in the record. The report goes out
  * under herdr's own pi integration's name with the process's start as its number, which is lower
  * than any the integration uses; a higher one would make herdr ignore the integration and freeze
  * the pane's status. pi runs these handlers in the order it loads files, awaiting each, and this
@@ -155,7 +158,7 @@ export default function manager(pi: ExtensionAPI): void {
 			const start = String(Math.floor(performance.timeOrigin * 1000));
 			await attempt(
 				"herdr",
-				["pane", "report-agent", pane, "--source", "herdr:pi", "--agent", "pi", "--state", "idle", "--seq", start, "--", "env", join(factoryRoot, "bin", "manager-resume")],
+				["pane", "report-agent", pane, "--source", "herdr:pi", "--agent", "pi", "--state", "idle", "--seq", start, "--", "env", join(factoryRoot, "bin", "manager-resume"), who.label],
 				2000,
 			);
 			void attempt("herdr", ["pane", "rename", pane, who.label], 5000);

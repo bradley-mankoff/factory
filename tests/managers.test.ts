@@ -210,6 +210,19 @@ void test("herdr brings a pane back as the Manager it held last, on its own conv
 	assert.match(unknown.stderr, /names no Manager for pane p9/);
 });
 
+void test("a label given to manager-resume does not choose the Manager: the record's Manager for its pane comes back", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle" });
+	mac.manager("gm", { role: "gm", folder, pane: "p1", state: "idle" });
+
+	// The launcher it becomes stops at once where no Profile stands, and says which launcher it is:
+	// the GM's, though the label given is the Project Manager's.
+	rmSync(join(mac.home, ".config", "factory", "profile"));
+	const back = mac.run("manager-resume", ["pm-app"], { env: { HERDR_PANE_ID: "p1" } });
+	assert.match(back.stderr, /gm: no Profile at/);
+});
+
 void test("a space is closed only when nothing in it has work, and how to bring its Manager back is printed", () => {
 	const mac = factoryHome();
 	const app = mac.project("app");
