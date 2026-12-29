@@ -46,7 +46,7 @@ import sys
 from typing import NamedTuple
 
 from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch, is_ancestor, run_bounded
-from factory_core.place import BIN, USAGE
+from factory_core.place import BIN, verb_usage
 from factory_core.projects import (
     is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
 )
@@ -963,48 +963,48 @@ def land(argv):
             promote = True
         elif arg == "--release" or arg.startswith("--release="):
             if release_version is not None:
-                sys.exit(f"factory: land names one --release version at most\n{USAGE}")
+                sys.exit(f"factory: land names one --release version at most\n{verb_usage('land')}")
             if arg == "--release":
                 if index + 1 >= len(argv) or not argv[index + 1]:
-                    sys.exit(f"factory: land --release needs a version\n{USAGE}")
+                    sys.exit(f"factory: land --release needs a version\n{verb_usage('land')}")
                 release_version = argv[index + 1]
                 index += 1
             else:
                 release_version = arg[len("--release="):]
                 if not release_version:
-                    sys.exit(f"factory: land --release needs a version\n{USAGE}")
+                    sys.exit(f"factory: land --release needs a version\n{verb_usage('land')}")
             # The version names a tag and a release file, so it is one word like 0.16.0
             # and never a flag: a leading dash is refused here, before anything moves.
             if not valid_release_version(release_version):
-                sys.exit(f"factory: land --release '{release_version}' is not a version\n{USAGE}")
+                sys.exit(f"factory: land --release '{release_version}' is not a version\n{verb_usage('land')}")
         elif arg == "--onto" or arg.startswith("--onto="):
             if onto is not None:
-                sys.exit(f"factory: land names one --onto branch at most\n{USAGE}")
+                sys.exit(f"factory: land names one --onto branch at most\n{verb_usage('land')}")
             if arg == "--onto":
                 if index + 1 >= len(argv) or not argv[index + 1]:
-                    sys.exit(f"factory: land --onto needs a branch\n{USAGE}")
+                    sys.exit(f"factory: land --onto needs a branch\n{verb_usage('land')}")
                 onto = argv[index + 1]
                 index += 1
             else:
                 onto = arg[len("--onto=") :]
                 if not onto:
-                    sys.exit(f"factory: land --onto needs a branch\n{USAGE}")
+                    sys.exit(f"factory: land --onto needs a branch\n{verb_usage('land')}")
         elif arg.startswith("-"):
-            sys.exit(f"factory: land does not take '{arg}'\n{USAGE}")
+            sys.exit(f"factory: land does not take '{arg}'\n{verb_usage('land')}")
         elif epic is None:
             epic = arg
         else:
-            sys.exit(f"factory: land names one Epic at most\n{USAGE}")
+            sys.exit(f"factory: land names one Epic at most\n{verb_usage('land')}")
         index += 1
     if promote and onto is not None:
-        sys.exit(f"factory: land --promote takes no --onto branch\n{USAGE}")
+        sys.exit(f"factory: land --promote takes no --onto branch\n{verb_usage('land')}")
     if promote and epic is not None:
-        sys.exit(f"factory: land --promote takes no Epic id\n{USAGE}")
+        sys.exit(f"factory: land --promote takes no Epic id\n{verb_usage('land')}")
     if release_version is not None and not promote:
-        sys.exit(f"factory: land --release goes with --promote, where the release is cut\n{USAGE}")
+        sys.exit(f"factory: land --release goes with --promote, where the release is cut\n{verb_usage('land')}")
     if promote:
         land_promote(release_version or "")
     elif epic is not None:
         land_epic(epic, onto)
     else:
-        sys.exit(f"factory: land needs an Epic id, or --promote\n{USAGE}")
+        sys.exit(f"factory: land needs an Epic id, or --promote\n{verb_usage('land')}")

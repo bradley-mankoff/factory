@@ -28,7 +28,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Decided without asking**: the title of a comment on an Epic that lists what its Owner settled alone, so that the Human can object.
 - **Decision**: a question only the Human can answer.
 - **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. A Bead holds one open Ask at a time. An Ask is open until he answers, and done when the Manager that owns it has acted on the answer.
-- **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written.
+- **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written. It starts an idle Manager's turn, and reaches a busy one when its turn ends, or before its next step when the sender chose `--now`.
 
 ## Building
 

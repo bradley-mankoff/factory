@@ -29,7 +29,7 @@ profile=$HOME/.config/factory/profile
 [ -f "$profile" ] || { echo "gm: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
 # PM_MODEL, GM_MODEL, CHAINS and PROJECTS_DIR belong to the Mac, so nothing inherited
 # chooses any of them.
-unset PM_MODEL GM_MODEL CHAINS PROJECTS_DIR
+unset PM_MODEL GM_MODEL CHAINS PROJECTS_DIR FACTORY_MANAGER_STARTED_MODEL
 # shellcheck source=/dev/null
 . "$profile"
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
@@ -113,6 +113,9 @@ skill_role=gm
 # pi's extensions tell this Manager from an agent it sends (project-manager/who.ts).
 FACTORY_MANAGER_PID=$$
 export FACTORY_MANAGER_PID
+# The model this start is on, for factory-manager.ts.
+FACTORY_MANAGER_STARTED_MODEL=$GM_MODEL
+export FACTORY_MANAGER_STARTED_MODEL
 "$factory/bin/record" manager-started "$pane" gm "" "" "$PWD" "$$" || true
 
 exec "$pi" \

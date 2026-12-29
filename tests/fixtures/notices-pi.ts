@@ -111,6 +111,8 @@ export function startPi(
 		deadChangeNotification?: boolean;
 		log?: string;
 		replyFail?: string;
+		/** The replies the model gives, as tests/fixtures/reply-test-provider.ts reads them. */
+		replyScript?: string;
 		noticesMax?: number;
 		noticesTtlMs?: number;
 		noticesRetryCapMs?: number;
@@ -136,6 +138,7 @@ export function startPi(
 		DEAD_CHANGE_LOG: machine.deadWatchLog,
 		REPLY_TEST_HOLD: machine.replyHold,
 		REPLY_TEST_FAIL: options.replyFail ?? "",
+		REPLY_TEST_SCRIPT: options.replyScript ?? "",
 		PREPARE_FAILURE_FILE: options.prepareFailure ?? "",
 		PREPARE_FAILURE_LOG: options.prepareFailureLog ?? "",
 		FACTORY_NOTICES_MAX_PER_READ: options.noticesMax === undefined ? "" : String(options.noticesMax),

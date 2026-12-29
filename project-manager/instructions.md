@@ -15,7 +15,7 @@ Give a new Epic a priority, and record which Epic waits for which with `bd dep a
 
 When an Epic Owner asks for an Epic for a Spec its Map settled, make it the same way, send the Spec's words to its Owner and the new id to the one that asked.
 
-`em <epic id>` also brings an Epic's Owner back when it has stopped. A Notice meant for an Owner reaches you when none runs: bring it back, send the Notice on, and decide nothing on that Epic yourself.
+`em <epic id>` also brings an Epic's Owner back when it has stopped. A Notice opens a stopped Owner by itself. One that begins `For Epic <id>:` reached you because that Epic is closed or never had an Owner.
 
 ## When two Epic Owners cannot agree
 

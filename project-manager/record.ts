@@ -243,8 +243,8 @@ export default function record(pi: ExtensionAPI): void {
 		});
 	};
 
-	/** Writes this conversation's row, replaced in place. */
-	const writeSession = (ctx: ExtensionContext, endedAt = ""): void => {
+	/** The fields of this conversation's row, replaced in place, as `session` and `answer` take them. */
+	const sessionFields = (ctx: ExtensionContext, endedAt = ""): Array<string> => {
 		const identity = identityOf(ctx);
 		const sessionId = ctx.sessionManager.getSessionId();
 
@@ -253,32 +253,38 @@ export default function record(pi: ExtensionAPI): void {
 			startedAt = new Date().toISOString();
 		}
 
-		stdoutOf(
-			recordCommand,
-			[
-				"session", sessionId, who.kind, "label" in who ? who.label : "", ctx.cwd, identity.role,
-				process.env.FACTORY_EO_EPIC ?? process.env.FACTORY_EM_EPIC ?? "", work.bead, "run" in who ? who.run : "", work.workflow, "node" in who ? who.node : "",
-				identity.login, identity.model, identity.thinking, String(process.pid), pidStarted(), startedAt, new Date().toISOString(), lastAnswerAt, endedAt,
-			],
-			ctx.cwd,
-		);
+		return [
+			sessionId, who.kind, "label" in who ? who.label : "", ctx.cwd, identity.role,
+			process.env.FACTORY_EO_EPIC ?? process.env.FACTORY_EM_EPIC ?? "", work.bead, "run" in who ? who.run : "", work.workflow, "node" in who ? who.node : "",
+			identity.login, identity.model, identity.thinking, String(process.pid), pidStarted(), startedAt, new Date().toISOString(), lastAnswerAt, endedAt,
+		];
 	};
 
-	/** Writes one model call's history row, never to be changed: its time, the login,
+	/** Writes this conversation's row, replaced in place. */
+	const writeSession = (ctx: ExtensionContext, endedAt = ""): void => {
+		stdoutOf(recordCommand, ["session", ...sessionFields(ctx, endedAt)], ctx.cwd);
+	};
+
+	/** The fields of one model call's history row, never to be changed: its time, the login,
 	 * model and thinking level it ran on, each token count pi reported as its own
 	 * field beside the total and the cost pi reported. A count pi did not report is
 	 * passed empty. The entry id keys the row inside its session, so a call recorded
 	 * twice is kept once. */
+	const callFields = (ctx: ExtensionContext, kind: string, at: string, entryId: string, identity: Identity, usage: Reply["usage"]): Array<string> => [
+		ctx.sessionManager.getSessionId(), kind, at, entryId, identity.login, identity.model, identity.thinking,
+		countOf(usage?.input), countOf(usage?.output), countOf(usage?.cacheRead), countOf(usage?.cacheWrite), countOf(usage?.cacheWrite1h), countOf(usage?.reasoning),
+		countOf(usage?.totalTokens), countOf(usage?.cost?.total),
+	];
+
+	/** Writes one model call's history row on its own. */
 	const writeCall = (ctx: ExtensionContext, kind: string, at: string, entryId: string, identity: Identity, usage: Reply["usage"]): void => {
-		stdoutOf(
-			recordCommand,
-			[
-				"call", ctx.sessionManager.getSessionId(), kind, at, entryId, identity.login, identity.model, identity.thinking,
-				countOf(usage?.input), countOf(usage?.output), countOf(usage?.cacheRead), countOf(usage?.cacheWrite), countOf(usage?.cacheWrite1h), countOf(usage?.reasoning),
-				countOf(usage?.totalTokens), countOf(usage?.cost?.total),
-			],
-			ctx.cwd,
-		);
+		stdoutOf(recordCommand, ["call", ...callFields(ctx, kind, at, entryId, identity, usage)], ctx.cwd);
+	};
+
+	/** Writes one model answer's call row and its session row in one start of bin/record.
+	 * The session fields are read here, after the seat this answer may have set. */
+	const writeAnswer = (ctx: ExtensionContext, at: string, entryId: string, identity: Identity, usage: Reply["usage"]): void => {
+		stdoutOf(recordCommand, ["answer", ...sessionFields(ctx), ...callFields(ctx, "answer", at, entryId, identity, usage)], ctx.cwd);
 	};
 
 	/** Writes one guide opening's row, or — with an empty guide — the note that this conversation's
@@ -600,8 +606,8 @@ export default function record(pi: ExtensionAPI): void {
 
 	// Every answer pi reports gets its call row, the failed and stopped ones included:
 	// `message_end` fires for each assistant message however it ended, while a turn
-	// can hold several answers. The session row is written with it, so its time of
-	// last answer moves only here, never for a call that is not an answer.
+	// can hold several answers. The session row is written with it in the same write,
+	// so its time of last answer moves only here, never for a call that is not an answer.
 	pi.on("message_end", (event, ctx) => {
 		lastCtx = ctx;
 		// SAFETY: Reply's every field is optional, so branding the message never claims a field is present; the role check keeps only assistant messages.
@@ -634,8 +640,7 @@ export default function record(pi: ExtensionAPI): void {
 			seat = { role: ctx.model?.id ?? "", login: identity.login, model: identity.model, thinking };
 		}
 
-		writeCall(ctx, "answer", at, `message-${String(reply.timestamp ?? Date.now())}-${answerCount}`, identity, reply.usage);
-		writeSession(ctx);
+		writeAnswer(ctx, at, `message-${String(reply.timestamp ?? Date.now())}-${answerCount}`, identity, reply.usage);
 		scanUsage(ctx, true);
 	});
 }
