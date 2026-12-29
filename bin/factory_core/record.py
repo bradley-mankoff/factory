@@ -168,8 +168,18 @@ def manager_started(fields):
         "started_at": moment, "state": "starting", "state_at": moment, "session_id": "", "session_file": "", "ended_at": "",
     }
     # A Manager that restarted itself keeps its process, so its row is started afresh in place.
+    # The fresher row names no conversation yet, so its session columns are left out of the
+    # update and the row keeps the conversation it had, until the Manager reports its own
+    # with manager-state: if pi then ends before it can, that conversation still stands in
+    # the record for last_known.
+    updated = ", ".join(
+        f"{column} = excluded.{column}"
+        for column in MANAGER_COLUMNS
+        if column not in ("pid", "pid_started", "session_id", "session_file")
+    )
     _write(
-        f"INSERT OR REPLACE INTO managers ({', '.join(MANAGER_COLUMNS)}) VALUES ({', '.join('?' * len(MANAGER_COLUMNS))})",
+        f"INSERT INTO managers ({', '.join(MANAGER_COLUMNS)}) VALUES ({', '.join('?' * len(MANAGER_COLUMNS))}) "
+        f"ON CONFLICT(pid, pid_started) DO UPDATE SET {updated}",
         [row[column] for column in MANAGER_COLUMNS],
     )
 

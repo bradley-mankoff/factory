@@ -82,6 +82,33 @@ void test("a Manager that died with work left is brought back in its own pane, o
 	assert.equal(typed(mac).length, 1, "not again within ten minutes");
 });
 
+void test("a stopped Epic Owner whose newest dead record names no conversation is brought back in its pane on its older conversation, and a line after that start names the same file", async () => {
+	// pi ended in its first seconds after a restart in the pane, so the newest record names no
+	// conversation while the older record's file still stands. The watchdog must start it on
+	// that file, not on an empty conversation that would become the newest from then on.
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
+	const session = join(mac.home, "the-owners.jsonl");
+	writeFileSync(session, "{}\n");
+	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session }));
+	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle" }));
+	mac.stand("process-info.json", atAShellPrompt);
+
+	mac.run("watchdog");
+
+	assert.equal(typed(mac).length, 1);
+	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run p7 cd ${folder} && FACTORY_EO_EPIC=app-1 FACTORY_PM_BRANCH=work \\S+/project-manager/start --session ${session}$`), "the watchdog started it in its own pane on the older conversation");
+
+	// The start the watchdog typed records itself with no conversation and ends at once, in
+	// the same pane: a line for the stopped Owner afterwards still names the same file.
+	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle" }));
+	const told = mac.run("tell-pm", ["app-1", "after the watchdog start"], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.equal(typed(mac).length, 2, "tell-pm opened the stopped Owner again");
+	assert.match(typed(mac)[1] ?? "", new RegExp(`--session ${session}$`), "tell-pm names the same conversation file");
+});
+
 void test("a Manager that died is left alone when nothing is left to do, its pane is used, or its project is paused", async () => {
 	for (const [why, options, pane] of [
 		["its Epic is closed", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] }, atAShellPrompt],

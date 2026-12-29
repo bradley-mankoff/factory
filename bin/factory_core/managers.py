@@ -156,7 +156,9 @@ def last_known(label):
     A launcher writes its record before pi opens its conversation, so a Manager that ends in
     those seconds leaves a newest record naming no conversation while an older one still
     stands. Callers ask here and choose no record themselves, so em, bin/tell-pm and
-    factory answer bring a Manager back on the same conversation. Every row of the label
+    factory answer bring a Manager back on the same conversation, and command_to_bring_back
+    asks here for the conversation, so the watchdog restarting a Manager in its own pane and
+    bin/manager-resume open that same one. Every row of the label
     is read, pane or no pane -- `every` keeps one row per pane, and a Manager restarted in
     the pane it died in (the watchdog's way back) writes its empty record there, over the
     older record this needs. The returned Manager's session_file is that newest existing
@@ -311,13 +313,20 @@ def at_a_shell_prompt(pane_id):
 def command_to_bring_back(manager, first_message=""):
     """The command that starts this Manager again on its own conversation, Epic and branch.
 
-    With `first_message`, the command also starts it on that message, after the --session
-    where a conversation file stands: an Epic Manager brought back by its Owner resumes its
-    conversation and is told to get to work on it, where a Manager with no conversation file
-    stands starts on the message alone."""
+    The conversation is last_known's for the Manager's label -- its newest record with the
+    newest conversation file that still exists -- so every way back (the watchdog in the
+    pane it died in, bin/manager-resume, bring_back and the line `factory spaces` prints)
+    opens the same one, though the pane, folder, Epic and branch stay those of the Manager
+    given. A Manager with no record at all keeps the conversation it was given, if its file
+    stands. With `first_message`, the command also starts it on that message, after the
+    --session where a conversation file stands: an Epic Manager brought back by its Owner
+    resumes its conversation and is told to get to work on it, where a Manager with no
+    conversation file stands starts on the message alone."""
+    known = last_known(manager.label)
+    session_file = known.session_file if known is not None else manager.session_file
     opening = ""
-    if manager.session_file and os.path.exists(manager.session_file):
-        opening += f" --session {shlex.quote(manager.session_file)}"
+    if session_file and os.path.exists(session_file):
+        opening += f" --session {shlex.quote(session_file)}"
     if first_message:
         opening += f" {shlex.quote(first_message)}"
     if manager.role == "gm":

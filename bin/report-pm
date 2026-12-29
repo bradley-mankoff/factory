@@ -30,6 +30,10 @@ def leave(folder, label, line, *how):
     """Leaves the line through bin/tell-pm, in the target project, and relays what it says."""
     told = leave_line("tell-pm", "--known", "--open-new", *how, label, line, cwd=folder)
     if not told.left:
+        if "did not answer within" in told.trouble:
+            # No answer came, so whether the line stands in its file cannot be told from
+            # the answer: say may, rather than that it was not left.
+            sys.exit(f"report-pm: {told.trouble}, so the line may already stand in {label}'s Notice file")
         sys.exit(f"report-pm: the line was not left for {label}: {told.trouble}")
     if told.said:
         print(told.said)

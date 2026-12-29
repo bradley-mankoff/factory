@@ -229,6 +229,44 @@ void test("a stopped Epic Owner whose newest record names no conversation is ope
 	assert.match(mac.log("herdr"), new RegExp(`^pane run split-pane FACTORY_EO_EPIC=app-1 FACTORY_PM_BRANCH=work \\S+ --session ${conversation}$`, "m"), "the Owner was started on its older conversation, not on an empty one");
 });
 
+void test("a Manager that restarted itself under the same process number and ended before it reported a conversation is opened by tell-pm on the conversation it had", async () => {
+	// A Manager that restarts itself keeps its process number, and its launcher records it started
+	// again under that number with no conversation yet. That second record must keep the
+	// conversation the row had, until the Manager reports its own: if pi then ends in its first
+	// seconds, the old conversation stands in no other record for last_known to find.
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const conversation = join(mac.home, "the-pms.jsonl");
+	writeFileSync(conversation, "{}\n");
+	const stands = mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle", session: conversation });
+	const restarted = mac.run("record", ["manager-started", "pm-app", "pm", "", "", folder, String(stands.pid)], { env: { HERDR_PANE_ID: "p5" } });
+	assert.equal(restarted.status, 0, restarted.stderr);
+	await stopManager(stands);
+
+	const told = mac.run("tell-pm", ["pm-app", "hi"], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(mac.log("herdr"), new RegExp(`^pane run new-pane \\S+ --session ${conversation}$`, "m"), "tell-pm opened it on the first conversation");
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["hi"]);
+});
+
+void test("a Manager that ran two conversations is opened by tell-pm on the later one", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const older = join(mac.home, "older.jsonl");
+	const newer = join(mac.home, "newer.jsonl");
+	writeFileSync(older, "{}\n");
+	writeFileSync(newer, "{}\n");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle", session: older }));
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle", session: newer }));
+
+	const told = mac.run("tell-pm", ["pm-app", "hi"], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(mac.log("herdr"), new RegExp(`^pane run new-pane \\S+ --session ${newer}$`, "m"), "tell-pm opened it on the later conversation");
+	assert.doesNotMatch(mac.log("herdr"), new RegExp(`--session ${older}`), "not the older conversation");
+});
+
 void test("two lines close together open a stopped Owner once, not twice", async () => {
 	// The start command is typed and bring_back returns before the Manager's record exists,
 	// so a second line in that window must find the start noted, not open another pane.
@@ -426,6 +464,68 @@ void test("when bd cannot be read, tell-pm by an Epic id says Beads could not be
 	assert.match(told.stderr, /Beads could not be read/);
 	assert.match(told.stderr, /Try again/);
 	assert.equal(existsSync(join(mac.factory, "notices")), false, "nothing was left");
+});
+
+void test("with a record that cannot be read, tell-pm --known leaves the line and says in one sentence that nobody could be opened", () => {
+	// --known names the Manager, so its Notice file is known without reading the record: the
+	// line is left there first, and the unreadable record is told as why nobody was opened.
+	const mac = factoryHome();
+	mac.project("app");
+	writeFileSync(join(mac.factory, "record.db"), "not a database\n");
+
+	const told = mac.run("tell-pm", ["--known", "pm-app", "hi"], { cwd: mac.home });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /^tell-pm: the line is in pm-app's Notice file, but nobody reads it yet: nobody could be opened: .+\.\n$/, "one sentence says nobody could be opened and why");
+	assert.equal(told.stdout.trim().split("\n").length, 1, "the sentence stands alone");
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["hi"], "the line was left in its Notice file");
+});
+
+void test("with a record that cannot be read, tell-pm for a closed Epic leaves the line for its Project Manager and says nobody could be opened", () => {
+	// Beads has said the Epic is closed, so the line belongs to the Project Manager naming the
+	// Epic: that file is known once its label is worked out, before its record is read for
+	// the Manager, so an unreadable record leaves the line there and is told as the reason.
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] });
+	writeFileSync(join(mac.factory, "record.db"), "not a database\n");
+
+	const told = mac.run("tell-pm", ["app-1", "hi"], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /^tell-pm: the line is in pm-app's Notice file, but nobody reads it yet: nobody could be opened: .+\.\n$/);
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["For Epic app-1: hi"], "the line was left in the Project Manager's Notice file");
+});
+
+void test("with a record that cannot be read, tell-pm from an Owner to its Epic Manager leaves the line and says nobody could be opened", () => {
+	// From the Owner's own pane a line for its Epic belongs to the Epic Manager, whose label
+	// is worked out from the Epic alone: the line is written there before that Manager's
+	// record is read, so an unreadable record leaves it and is told as the reason.
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }] });
+	writeFileSync(join(mac.factory, "record.db"), "not a database\n");
+
+	const told = mac.run("tell-pm", ["app-1", "hi"], { cwd: folder, env: { FACTORY_PM_AGENT: "eo-app-app-1" } });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /^tell-pm: the line is in em-app-app-1's Notice file, but nobody reads it yet: nobody could be opened: .+\.\n$/);
+	assert.deepEqual(lines(mac, "em-app-app-1").map((line) => line.slice(17)), ["hi"], "the line was left in the Epic Manager's Notice file");
+});
+
+void test("with a record that cannot be read, tell-pm for a typed label with a status file leaves the line and says nobody could be opened", () => {
+	// A status file with no readable record still names whose file it is: the line is left
+	// there before any folder is searched for, and the unreadable record is told as why
+	// nobody was opened.
+	const mac = factoryHome();
+	mac.project("app");
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "pm-app.status"), "an earlier session's\n");
+	writeFileSync(join(mac.factory, "record.db"), "not a database\n");
+
+	const told = mac.run("tell-pm", ["pm-app", "hi"], { cwd: mac.home });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /^tell-pm: the line is in pm-app's Notice file, but nobody reads it yet: nobody could be opened: .+\.\n$/);
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["hi"]);
 });
 
 void test("for an id bd does not know, tell-pm still says it names no Epic and leaves nothing", () => {

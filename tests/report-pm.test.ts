@@ -6,10 +6,11 @@
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { text } from "node:stream/consumers";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, root, stopManager } from "./fixtures/factory-home.ts";
 import type { Answer, Home } from "./fixtures/factory-home.ts";
 
@@ -269,6 +270,24 @@ void test("a moved project is opened in the folder given although the list names
 	assert.equal(left.status, 0, left.stderr);
 	assert.match(left.stdout, /started pm-app in pane/);
 	assert.ok(mac.log("herdr").split("\n").includes(`workspace create --cwd ${moved} --label app --no-focus`), "the space opens in the folder given, not in the gone folder the list names");
+});
+
+void test("with a bd that hangs and the time limit shortened, report-pm for a stopped Project Manager leaves the line in its Notice file once", async () => {
+	// tell-pm asks Beads, through why_it_waits, whether the stopped Manager's project may be
+	// opened. That read hangs here past the shortened limit that report-pm gives tell-pm, so
+	// tell-pm is cut off there -- but the line stands in the Notice file, written before the
+	// slow read, once and not again.
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle" }));
+	putProgram(join(dirname(mac.home), "bin", "bd"), "#!/bin/sh\nsleep 30\n");
+
+	const left = mac.run("report-pm", [folder, "hi"], { env: { FACTORY_TELL_TIMEOUT_SECONDS: "2" } });
+
+	assert.notEqual(left.status, 0, "the shortened limit cut tell-pm off while bd hung");
+	assert.match(left.stderr, /did not answer within 2 seconds/, "report-pm says no answer came within the limit");
+	assert.match(left.stderr, /may already stand in pm-app's Notice file/, "report-pm does not say the line was not left when no answer came");
+	assert.deepEqual(linesOf(mac, "pm-app.md"), ["hi"], "the line was left once before anything slow");
 });
 
 void test("a folder that is no project is refused", () => {
