@@ -5,7 +5,10 @@ import copy
 import os
 import threading
 import time
-from factory_core.page.main_screen import _BUILD_READS, build_data, page_order, project_manager_pane, project_state
+from factory_core.page.main_screen import (
+    _BUILD_READS, build_data, counts_of, group_into_epics, managers_of_epics_up, page_order, project_manager_pane,
+    project_state,
+)
 from factory_core.page.manager_facts import latest_manager_turns, manager_fact
 from factory_core.page.questions import _remember_shown_in
 from factory_core.page.reading import beads_folder, beads_signature, project_beads_with_signature
@@ -87,61 +90,97 @@ def _store_signatures():
 
 
 def _asks_shown_in(projects, repo):
-    """Every Ask `projects` shows for `repo`, Epic Managers' sections included, or None when no entry stands for it."""
+    """Every Ask `projects` shows for `repo`, its Epics' sections included, or None when no entry stands for it."""
     entry = next((each for each in projects if each.get("project") == project_name(repo)), None)
     if entry is None:
         return None
     shown = list(entry.get("asks") or [])
-    for manager in entry.get("epic_managers") or []:
-        shown += list(manager.get("asks") or [])
+    for epic in entry.get("epics") or []:
+        shown += list(epic.get("asks") or [])
     return shown
 
 
 def _patch_project_entry(projects, repo, state):
     """One project's entry in `projects` brought to `state`, its gates and Runs kept.
 
-    An entry that stands keeps its Run lines and Epic Manager sections from
-    the build that made it, and takes the re-read project's priority, due,
-    open Epics and Bead Asks under the Human gates it already showed, its
-    Asks re-sorted among the Epic Managers by who asked; a project left
-    with nothing open, up or running leaves the page. A project the re-read
-    puts in motion for the first time joins it, with no Run lines until the
-    next full build reads them.
+    An entry that stands keeps its Run lines from the build that made it
+    and takes the re-read project's priority, due, open Epics and Bead
+    Asks under the Human gates it already showed, with its questions
+    and Runs re-sorted between the project and its Epics by the
+    Epic that holds each Bead — the same sorting the full build makes
+    (`group_into_epics`), so a new question on an Epic with no section yet
+    gives it one here, before the next full build reads its Runs and its
+    Owner's facts whole; a project left with nothing open, up or running
+    leaves the page. A project the re-read puts in motion for the first
+    time joins it, with no Run lines until the next full build reads them.
     """
     name = project_name(repo)
+    owners = dict(state.get("epic_owners") or {})
     entry = next((each for each in projects if each.get("project") == name), None)
     if entry is None:
         if not state["open_epics"] and not state["open_asks"]:
             return
+        project_asks, _project_runs, epics = group_into_epics(
+            state["beads"], state["asks"], [], set(state.get("manager_epics") or ()), owners
+        )
         projects.append(
             {
                 "project": name,
                 "priority": state["priority"],
                 "due": state["due"],
-                "em_count": 0,
                 "run_count": 0,
                 "runs": [],
                 "open_epics": state["open_epics"],
                 "open_asks": state["open_asks"],
-                "asks": state["asks"],
+                "asks": project_asks,
                 "manager": manager_fact(project_manager_pane(repo), latest_manager_turns(), None),
-                "epic_managers": [],
+                "epics": epics,
             }
         )
         return
     shown = list(entry.get("asks") or [])
-    for manager in entry.get("epic_managers") or []:
-        shown += manager.get("asks") or []
+    for epic in entry.get("epics") or []:
+        shown += list(epic.get("asks") or [])
     asks = [ask for ask in shown if ask.get("kind") == "gate"] + state["asks"]
+    # The Runs the build sorted stand where it put them until the next full
+    # build reads them again; held over whole, so re-sorting the questions
+    # through `group_into_epics` puts each back under its Epic. Which Epics
+    # have a section beyond those its Runs and questions hold is the Managers
+    # running now (`manager_epics`, read with this re-read), exactly as the
+    # full build decides it: a section a question alone made goes when the
+    # question is answered, and one a Manager alone makes stands. Where the
+    # record could not be read those Managers are not known — never read as
+    # none running — so the sections already standing stay held, as a full
+    # build that cannot read the record is thrown away and the last one
+    # served instead.
+    managers_known = state.get("manager_epics") is not None
+    held_epics = (
+        set(state["manager_epics"])
+        if managers_known
+        else {epic.get("id") for epic in entry.get("epics") or [] if epic.get("id")}
+    )
+    # A section the build made keeps the Owner facts it was made with, usage
+    # bars and all — where its Owner still runs among the Managers just read,
+    # so a row whose Owner has ended goes at this re-read, not the next full
+    # build; and where the Managers are not known, as the section itself
+    # stays. The re-read's fresher facts fill every other section.
+    for epic in entry.get("epics") or []:
+        if epic.get("id") and epic.get("manager") and (not managers_known or epic["id"] in owners):
+            owners[epic["id"]] = epic["manager"]
+    runs = list(entry.get("runs") or [])
+    for epic in entry.get("epics") or []:
+        runs += list(epic.get("runs") or [])
+    project_asks, project_runs, epics = group_into_epics(
+        state["beads"], asks, runs, held_epics, owners
+    )
     entry["priority"] = state["priority"]
     entry["due"] = state["due"]
     entry["open_epics"] = state["open_epics"]
     entry["open_asks"] = len(asks)
-    labels = {manager.get("label") for manager in entry.get("epic_managers") or []}
-    for manager in entry.get("epic_managers") or []:
-        manager["asks"] = [ask for ask in asks if ask.get("asking_pane") == manager.get("label")]
-    entry["asks"] = [ask for ask in asks if ask.get("asking_pane") not in labels]
-    if not entry["open_epics"] and not entry.get("em_count") and not entry.get("run_count") and not asks:
+    entry["asks"] = project_asks
+    entry["runs"] = project_runs
+    entry["epics"] = epics
+    if not entry["open_epics"] and not epics and not entry.get("run_count") and not asks:
         projects.remove(entry)
 
 
@@ -218,6 +257,7 @@ def _publish_bead_patch(repo, folder, signature, generation, state, read_taken_a
             patched = copy.deepcopy(data)
             _patch_and_remember(patched["projects"], repo, folder, state)
             patched["projects"].sort(key=lambda entry: page_order(entry["priority"], entry["project"]))
+            patched["counts"] = counts_of(patched["projects"])
             _cache["data"] = patched
         _cache["patch_sequence"] += 1
         _cache["patches"][(repo, folder)] = {
@@ -249,7 +289,37 @@ def _refresh_changed_project(repo, folder, signature, generation):
     read_signature, read_taken_at = signature, None
     try:
         beads, read_signature, read_taken_at = project_beads_with_signature(repo)
-        state = None if beads is None else project_state(repo, [], None, beads)
+        state = None if beads is None else project_state(repo, None, beads)
+        if state is not None:
+            # This project's Managers of Epics now: their Epics hold a section
+            # in this re-read as in a build, and an Owner among them gives a
+            # section this re-read is the first to show its facts — the build's
+            # sections keep the facts they were made with
+            # (`_patch_project_entry`), and the next full build reads every
+            # section's whole. Where the record cannot be read the Managers
+            # are not known: `manager_epics` stays None, apart from the empty
+            # set a readable record answering "none running" gives, and the
+            # patch holds the sections already standing. The turns failing
+            # alone takes no Manager with it: their Epics hold as read, with
+            # no Owner facts filled in.
+            try:
+                panes = managers_of_epics_up([repo]).get(project_name(repo), [])
+            except Exception:
+                panes = None
+            if panes is None:
+                state["manager_epics"] = None
+                state["epic_owners"] = {}
+            else:
+                state["manager_epics"] = {pane["epic"] for pane in panes if pane["epic"]}
+                try:
+                    turns = latest_manager_turns()
+                except Exception:
+                    turns = {}
+                state["epic_owners"] = {
+                    pane["epic"]: manager_fact(pane["label"], turns, None)
+                    for pane in panes
+                    if pane["role"] == "eo"
+                }
     except Exception:
         state = None
     try:
@@ -369,6 +439,7 @@ def _rebuild(generation, signatures, patch_sequence):
                     signatures[patch["folder"]] = patch["signature"]
                 if applied:
                     data["projects"].sort(key=lambda entry: page_order(entry["priority"], entry["project"]))
+                    data["counts"] = counts_of(data["projects"])
             _cache["data"] = data
             _cache["at"] = time.monotonic()
             _cache["signatures"] = signatures

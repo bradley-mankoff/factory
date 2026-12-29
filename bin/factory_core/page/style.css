@@ -169,7 +169,7 @@ details details details { margin-left: var(--size-4); }
 .run-lines { margin: var(--size-1) 0; min-width: 0; }
 .run-line { display: flex; flex-wrap: wrap; column-gap: var(--size-3); font-size: var(--font-size-fluid-0); min-width: 0; }
 .run-line-title { overflow-wrap: anywhere; min-width: 0; }
-.run-line-detail, .run-line-epic, .run-line-note { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.run-line-detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
 .run-line-waiting .run-line-title { color: var(--waiting); font-weight: var(--font-weight-6); }
 .ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
 .ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--size-1) 0; }
@@ -190,8 +190,8 @@ details details details { margin-left: var(--size-4); }
 #global { margin: var(--size-2) 0 var(--size-3); }
 #global button, #global select { font-size: var(--font-size-1); margin-left: var(--size-2); }
 summary select, summary button { font-size: var(--font-size-1); margin-left: var(--size-2); }
-/* The information icon that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: a tap target beside the heading's words, set off by a thumb's gap. */
-.runs-info-icon { margin-left: var(--size-2); text-decoration: none; }
+/* The control that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: a tap target beside the heading's words, set off by a thumb's gap, looking like something to tap — a border and the page's drop shadow — and at least a thumb's tap across and down, so a tap that just misses it does not fold the section instead. The section heading itself stays bare: its fold mark is the tap that opens the section. */
+.runs-info-icon { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: var(--size-2); text-decoration: none; background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); padding: var(--size-2) var(--size-3); }
 #global .runs-info-icon { margin-left: var(--size-3); }
 /* The filter a filtered Runs page shows (fac-as77.24.2): what it keeps only, and the tap that removes it, on one line under the heading. */
 .runs-filter { margin: var(--size-2) 0 var(--size-3); }

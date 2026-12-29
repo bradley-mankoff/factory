@@ -35,7 +35,7 @@ const epic = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Epic
 const task = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Bead ${id}`, issue_type: "task", ...more });
 
 /** A Run line as the main page is given it. */
-const line = (each: Run): Array<string> => [each.title, each.epic, each.detail, each.note];
+const line = (each: Run): Array<string> => [each.title, each.detail];
 
 /** Puts an Ask as a Manager does. */
 const ask = (mac: Home, folder: string, id: string, kind: string, question: string, pane = ""): void => {
@@ -76,42 +76,154 @@ const shownOn = async (page: PageServer, project: string, id: string): Promise<{
 	return { project, bead: id, run: shown.run, ask: shown.id };
 };
 
-void test("each project with something open or going has a section, in the person's order, each Run under the Epic that holds its Bead and each question under its Manager", async () => {
+void test("each project with something open or going has a section, in the person's order, each Run and question under the Epic that holds its Bead, and one section for an Epic whose Owner and Manager both run", async () => {
 	const mac = factoryHome();
-	const alpha = mac.project("alpha", { priority: 2, beads: [epic("alpha-1", { title: "The mobile page", metadata: { short_name: "mobile page" } }), task("alpha-1.1", { parent: "alpha-1" }), epic("alpha-2"), task("alpha-2.1", { parent: "alpha-2" })] });
+
+	const alpha = mac.project("alpha", { priority: 2, beads: [
+		epic("alpha-1", { title: "The mobile page", priority: 1, metadata: { short_name: "mobile page" } }), task("alpha-1.1", { parent: "alpha-1" }),
+		epic("alpha-2", { priority: 2 }), task("alpha-2.1", { parent: "alpha-2" }),
+		epic("alpha-3", { priority: 2, metadata: { short_name: "aardvark list" } }), task("alpha-3.1", { parent: "alpha-3" }),
+	] });
+
 	mac.project("Zulu", { priority: 0, beads: [epic("Zulu-1")] });
 	mac.project("beta", { priority: 0, due: "2099-01-01", beads: [epic("beta-1"), epic("beta-2", { status: "closed" })] });
 	const gamma = mac.project("gamma", { priority: 1, beads: [task("gamma-1")] });
 	mac.project("quiet", { priority: 0, beads: [epic("quiet-1", { status: "closed" })] });
 	mac.manager("pm-alpha", { role: "pm", folder: alpha, state: "idle", session: "/a/session" });
 	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder: alpha, state: "working" });
+	const owner = mac.manager("eo-alpha-alpha-1", { role: "eo", epic: "alpha-1", folder: alpha, state: "idle" });
 	mac.runs([
 		run("run-build", "alpha", { user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["work"] }),
 		run("run-question", "alpha", { user_message: "pm-alpha · Which feed is best?", workflow_name: "factory-research" }),
 		run("run-review", "alpha", { user_message: "eo-alpha-alpha-1 · alpha-1", workflow_name: "factory-epic-review" }),
 		run("run-other-epic", "alpha", { user_message: "em-alpha-alpha-1 · alpha-2.1" }),
+		run("run-third-epic", "alpha", { user_message: "pm-alpha · alpha-3.1" }),
 		run("run-elsewhere", "not-listed", { user_message: "pm-not-listed · other-1" }),
 		run("run-gate", "gamma", { status: "paused", user_message: "pm-gamma · gamma-1", working_path: gamma, question: "Does it look right?" }),
 	]);
 	const session = ["s-1", "run-step", "", "alpha", "work", "alpha-1", "alpha-1.1", "run-build", "factory-build", "work", "codex-a", "gpt-6.1-lumen", "high", "1", "x", "2026-12-25T10:00:00Z", "", "", ""];
 	assert.equal(mac.run("record", ["session", ...session]).status, 0);
-	ask(mac, alpha, "alpha-1", "decision", "Should the second Bead start today?", "em-alpha-alpha-1");
+	const at = new Date().toISOString();
+	assert.equal(mac.run("record", ["session", "a-session", "manager", "eo-alpha-alpha-1", alpha, "eo", "alpha-1", "", "", "", "", "owner-login", "owner-model", "high", String(owner.pid), "x", at, at, at, ""]).status, 0);
+	ask(mac, alpha, "alpha-1.1", "decision", "Should the second Bead start today?", "pm-alpha");
+	ask(mac, alpha, "alpha-root", "decision", "A question on the project itself?");
 
 	const page = await servePage(mac);
 	const data = await page.data();
-	assert.deepEqual(data.counts, { projects: 2, ems: 1, runs: 5 }, "a Run of a project this Mac does not list counts nowhere");
+	assert.deepEqual(data.counts, { projects: 2, epics: 3, runs: 6 }, "a Run of a project this Mac does not list counts nowhere");
 	assert.deepEqual(
-		data.projects.map((each) => [each.project, each.priority, each.due ?? null, each.open_epics, each.em_count, each.run_count]),
-		[["beta", 0, "2099-01-01", 1, 0, 0], ["Zulu", 0, null, 1, 0, 0], ["gamma", 1, null, 0, 0, 1], ["alpha", 2, null, 2, 1, 4]],
+		data.projects.map((each) => [each.project, each.priority, each.due ?? null, each.open_epics, each.run_count]),
+		[["beta", 0, "2099-01-01", 1, 0], ["Zulu", 0, null, 1, 0], ["gamma", 1, null, 0, 1], ["alpha", 2, null, 3, 5]],
 	);
+	const beta = data.projects.find((each) => each.project === "beta");
+	assert.deepEqual([beta?.open_epics, beta?.epics], [1, []], "a resting Epic has no section and stands in its project's count");
 
 	const [first] = data.projects.slice(-1);
-	assert.deepEqual(first.runs?.map(line), [["Which feed is best?", "", "", "factory-research"], ["Bead alpha-2.1", "Epic alpha-2", "", "alpha-2.1 · factory-build"]], "a Run of no Epic, or of one with no section, stands at the project's own level");
-	const [manager] = first.epic_managers;
-	assert.deepEqual([manager.epic_title, manager.run_count, manager.asks.map((each) => each.question)], ["The mobile page", 2, ["Should the second Bead start today?"]]);
-	assert.deepEqual(manager.runs?.map(line), [["Bead alpha-1.1", "", "work · codex-a/gpt-6.1-lumen/high", "alpha-1.1 · factory-build"], ["Epic review", "", "", "alpha-1 · factory-epic-review"]], "each of an Epic's Runs stands under it, whichever pane started it");
-	assert.doesNotMatch(JSON.stringify([first.runs, manager.runs]), /(em|eo|pm)-alpha/);
+	assert.deepEqual(first.runs?.map(line), [["Which feed is best?", ""]], "a research Run, asking on no Bead, stands at the project's own level");
+	assert.deepEqual(first.asks.map((each) => each.question), ["A question on the project itself?"], "a question on the root Bead stands at the project's own level");
+	assert.deepEqual(first.epics.map((each) => each.id), ["alpha-1", "alpha-3", "alpha-2"], "Epic sections stand by the Epic's priority, then by name");
+	const [held, third, second] = first.epics;
+	assert.deepEqual([held.name, held.run_count, held.asks.map((each) => each.question)], ["mobile page", 2, ["Should the second Bead start today?"]], "one section for the Epic, named by its short name, its question under it whoever asked it");
+	assert.deepEqual([held.manager?.pane, held.manager?.model], ["eo-alpha-alpha-1", "owner-login/owner-model"], "the section carries its Epic Owner's facts, never its Epic Manager's");
+	assert.deepEqual(held.runs?.map(line), [["Bead alpha-1.1", "work · codex-a/gpt-6.1-lumen/high"], ["Epic review", ""]], "each of an Epic's Runs stands under it, whichever pane started it");
+	assert.deepEqual([third.name, third.manager ?? null, third.runs?.map(line)], ["aardvark list", null, [["Bead alpha-3.1", ""]]], "an Epic with only a Run going has a section, with nothing when no Owner runs");
+	assert.deepEqual([second.name, second.runs?.map(line)], ["Epic alpha-2", [["Bead alpha-2.1", ""]]]);
+	assert.doesNotMatch(JSON.stringify([first.runs, ...first.epics.flatMap((each) => each.runs ?? [])]), /(em|eo|pm)-alpha|factory-(build|research|epic-review)/, "a Run's line on the main page names no pane and no Workflow");
 	assert.deepEqual(asksOf(data, "gamma").map((each) => [each.kind, each.run, each.question]), [["gate", "run-gate", "Does it look right?"]]);
+});
+
+void test("a new question on an Epic without a section gives it one through the re-read of that one project, before the next full build, and its answer takes the section away again", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1", { title: "Quiet epic" }), task("alpha-1.1", { parent: "alpha-1" })] });
+	// A cache longer than this test runs in: no full build can supply or remove
+	// the section here, so only the quick re-read of this one project can.
+	const page = await servePage(mac, { HUB_CACHE_SECONDS: "600" });
+	assert.deepEqual((await page.data()).projects[0].epics, [], "the resting Epic has no section yet");
+	ask(mac, folder, "alpha-1.1", "decision", "Now?");
+
+	const held = await page.until("the Epic's section through the quick re-read", (data) => {
+		const found = data.projects[0]?.epics?.find((each) => each.id === "alpha-1");
+
+		return found?.asks.some((each) => each.question === "Now?") ? found : false;
+	});
+
+	assert.deepEqual([held.name, held.asks.map((each) => each.question)], ["Quiet epic", ["Now?"]]);
+	assert.deepEqual((await page.data()).projects[0].asks, [], "its question stands in the Epic's section, not at the project's level");
+	assert.deepEqual((await page.data()).counts, { projects: 1, epics: 1, runs: 0 }, "the line at the top counts the section the re-read made");
+	assert.equal(mac.run("factory", ["answer", "--yes", "alpha-1.1", "Yes"], { cwd: folder }).status, 0);
+	await page.until("the Epic's section gone through the quick re-read", (data) => (data.projects[0]?.epics?.length === 0 && data.counts.epics === 0 ? data : false));
+	assert.deepEqual((await page.data()).counts, { projects: 0, epics: 0, runs: 0 }, "and stops counting it when the question is answered");
+});
+
+void test("an Epic section a Manager alone holds stands through a quick re-read, whether the record can be read or not", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2"), task("alpha-2.1", { parent: "alpha-2" })] });
+	const owner = mac.manager("eo-alpha-alpha-1", { role: "eo", epic: "alpha-1", folder, state: "idle" });
+	const at = new Date().toISOString();
+	assert.equal(mac.run("record", ["session", "a-session", "manager", "eo-alpha-alpha-1", folder, "eo", "alpha-1", "", "", "", "", "owner-login", "owner-model", "high", String(owner.pid), "x", at, at, at, ""]).status, 0);
+	// A cache longer than this test runs in, as in the re-read test above: only
+	// the quick re-read of this one project can change the sections here.
+	const page = await servePage(mac, { HUB_CACHE_SECONDS: "600" });
+	assert.deepEqual((await page.data()).projects[0].epics.map((each) => [each.id, each.manager?.pane]), [["alpha-1", "eo-alpha-alpha-1"]], "the Owner's section stands alone at first");
+	ask(mac, folder, "alpha-2.1", "decision", "Now?");
+
+	const held = await page.until("both Epics through the quick re-read", (data) => {
+		const epics = data.projects[0]?.epics ?? [];
+
+		return epics.some((each) => each.id === "alpha-1") && epics.some((each) => each.id === "alpha-2" && each.asks.some((one) => one.question === "Now?")) ? data : false;
+	});
+
+	assert.deepEqual(held.projects[0].epics.map((each) => each.id), ["alpha-1", "alpha-2"], "the section a Manager alone holds stands through the re-read");
+	const store = join(mac.factory, "record.db");
+	chmodSync(store, 0o000);
+
+	try {
+		assert.equal(mac.run("factory", ["ask", "alpha-2.1", "decision", "--replace", "And now?"], { cwd: folder }).status, 0);
+
+		const kept = await page.until("the Owner's section through a re-read that cannot read the record", (data) => {
+			const epics = data.projects[0]?.epics ?? [];
+
+			return epics.some((each) => each.id === "alpha-1") && epics.some((each) => each.id === "alpha-2" && each.asks.some((one) => one.question === "And now?")) ? data : false;
+		});
+
+		assert.deepEqual(kept.projects[0].epics.map((each) => each.id), ["alpha-1", "alpha-2"], "an unreadable record is not read as no Manager running");
+		assert.equal(kept.projects[0].epics.find((each) => each.id === "alpha-1")?.manager?.pane, "eo-alpha-alpha-1", "and its row stands as the build left it");
+	} finally {
+		chmodSync(store, 0o644);
+	}
+});
+
+void test("an Epic section whose Owner has ended shows no Manager row after the quick re-read", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" })] });
+	const owner = mac.manager("eo-alpha-alpha-1", { role: "eo", epic: "alpha-1", folder, state: "idle" });
+	const at = new Date().toISOString();
+	assert.equal(mac.run("record", ["session", "a-session", "manager", "eo-alpha-alpha-1", folder, "eo", "alpha-1", "", "", "", "", "owner-login", "owner-model", "high", String(owner.pid), "x", at, at, at, ""]).status, 0);
+	const page = await servePage(mac, { HUB_CACHE_SECONDS: "600" });
+	assert.equal((await page.data()).projects[0].epics[0]?.manager?.pane, "eo-alpha-alpha-1");
+	owner.kill();
+	ask(mac, folder, "alpha-1.1", "decision", "Now?");
+
+	const held = await page.until("the section through the quick re-read", (data) => {
+		const found = data.projects[0]?.epics?.find((each) => each.id === "alpha-1");
+
+		return found?.asks.some((each) => each.question === "Now?") ? found : false;
+	});
+
+	assert.equal(held.manager ?? null, null, "no Owner runs, so the section shows nothing where its row stood");
+});
+
+void test("a project's open Epics are not known until a Beads read of it has finished, and are said to be not known rather than none", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	mac.manager("eo-alpha-alpha-1", { role: "eo", epic: "alpha-1", folder, state: "idle" });
+	slow(folder, { list: 4 });
+	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "1" });
+	const data = await page.data();
+	assert.deepEqual([data.projects[0]?.open_epics, data.projects[0]?.epics?.map((each) => each.id)], [null, ["alpha-1"]], "bd answered nothing in time, so the count is unknown while its Owner's section stands");
+	slow(folder, {});
+	const read = await page.until("the project's Beads read finished", (each) => (each.projects[0]?.open_epics === 2 ? each : false));
+	assert.equal(read.projects[0].open_epics, 2, "and the count the finished read answers");
 });
 
 void test("while Archon cannot be read the page still shows the Managers and the questions, and the Runs page says so", async () => {
@@ -122,7 +234,7 @@ void test("while Archon cannot be read the page still shows the Managers and the
 	mac.stand("archon-broken", "");
 	const page = await servePage(mac);
 	const data = await page.data();
-	assert.deepEqual([data.counts, asksOf(data, "alpha").length], [{ projects: 1, ems: 1, runs: 0 }, 1]);
+	assert.deepEqual([data.counts, asksOf(data, "alpha").length], [{ projects: 1, epics: 1, runs: 0 }, 1]);
 	assert.match((await page.ask("/runs/data.json")).body, /Archon could not be read/);
 });
 
@@ -768,4 +880,17 @@ void test("the page is served on this Mac alone, each screen with the one styles
 
 	rmSync(join(mac.home, ".config", "factory", "projects"));
 	assert.equal((await page.ask("/")).status, 200);
+});
+
+void test("the control that opens the Runs page looks like something to tap and is sized for a thumb", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac);
+	const home = await page.ask("/");
+	const sheetPath = /<link rel="stylesheet" href="([^"]+)"/.exec(home.body)?.[1] ?? "";
+	const css = (await page.ask(new URL(sheetPath, "http://x/").pathname)).body;
+	const rule = /\.runs-info-icon[^{}]*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+	assert.ok(rule.includes("border:"), "it has a border");
+	assert.ok(rule.includes("box-shadow: var(--shadow-2)"), "and the page's drop shadow");
+	assert.ok(rule.includes("min-height: 2.75rem") && rule.includes("min-width: 2.75rem"), "sized at least a thumb's tap across and down");
 });

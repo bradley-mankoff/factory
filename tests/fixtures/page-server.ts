@@ -11,14 +11,11 @@ import { promised } from "./factory-home.ts";
 import type { Home, Json } from "./factory-home.ts";
 
 export type Run = {
-	id: string;
 	waiting: boolean;
-	/** What it builds, by name, and the short name of the Epic that holds it where no heading above it says so. */
+	/** What it builds, by name. */
 	title: string;
-	epic: string;
+	/** Its step and what that step runs on. */
 	detail: string;
-	/** Its Bead's id and its Workflow. */
-	note: string;
 };
 
 export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
@@ -47,24 +44,23 @@ export type Window = { left: number; resets_at: string | null };
 
 export type ManagerFacts = { pane: string; model: string; at: string; usage?: { five_hour?: Window; weekly?: Window } };
 
-export type EpicManager = { epic: string; epic_title: string | null; label: string; run_count: number; asks: Array<Ask>; runs?: Array<Run>; manager?: ManagerFacts | null };
+export type Epic = { id: string; name: string; run_count: number; asks: Array<Ask>; runs?: Array<Run>; manager?: ManagerFacts | null };
 
 export type Project = {
 	project: string;
 	priority: number | null;
 	due?: string | null;
-	open_epics?: number;
+	open_epics?: number | null;
 	open_asks?: number;
-	em_count: number;
 	run_count: number;
 	asks: Array<Ask>;
 	runs?: Array<Run>;
 	manager?: ManagerFacts | null;
-	epic_managers: Array<EpicManager>;
+	epics: Array<Epic>;
 };
 
 export type PageData = {
-	counts: { projects: number; ems: number; runs: number };
+	counts: { projects: number; epics: number; runs: number };
 	pages?: Array<{ title: string; href: string; current: boolean }>;
 	priority_floor?: number | null;
 	projects: Array<Project>;
@@ -111,11 +107,11 @@ export type PageServer = {
 	stop: () => Promise<void>;
 };
 
-/** Every Ask a project's section shows, at its own level and under its Epic Managers. */
+/** Every Ask a project's section shows, at its own level and under its Epics. */
 export const asksOf = (data: PageData, project: string): Array<Ask> => {
 	const entry = data.projects.find((each) => each.project === project);
 
-	return [...(entry?.asks ?? []), ...(entry?.epic_managers.flatMap((manager) => manager.asks) ?? [])];
+	return [...(entry?.asks ?? []), ...(entry?.epics.flatMap((epic) => epic.asks) ?? [])];
 };
 
 function isAddress(value: AddressInfo | string | null): value is AddressInfo {

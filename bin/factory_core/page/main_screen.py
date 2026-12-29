@@ -15,22 +15,79 @@ from factory_core.page.questions import (
     merged_gates_with_last_shown, remember_shown_asks,
 )
 from factory_core.page.reading import (
-    PARALLEL_LIMIT, beads_folder, earliest_root_bead, last_successful_beads, name_order,
+    PARALLEL_LIMIT, beads_by_id, beads_folder, earliest_root_bead, last_successful_beads, name_order,
     project_beads_with_signature,
 )
-from factory_core.page.runs_facts import run_lines_by_project
+from factory_core.page.runs_facts import _epic_named, run_lines_by_project
 from factory_core.projects import listed_repos, priority_floor, project_name, project_roadmap
 
 
-def epic_managers_up(repos):
-    """How many Epic Managers run on this Mac, and each listed project's, as {label, epic}."""
+def managers_of_epics_up(repos):
+    """Each listed project's Managers of Epics that run, as {label, epic, role} each, whatever their role.
+
+    An Epic Manager and an Epic Owner alike: either running is something going on in its Epic,
+    and the page's Epic sections are for Epics, never for the Manager that happens to run there.
+    """
     names = {project_name(repo) for repo in repos}
-    up = [manager for manager in managers.running() if manager.role == "em"]
     by_project = {}
-    for manager in up:
-        if manager.project in names:
-            by_project.setdefault(manager.project, []).append({"label": manager.label, "epic": manager.epic})
-    return len(up), by_project
+    for manager in managers.running():
+        if manager.epic and manager.project in names:
+            by_project.setdefault(manager.project, []).append(
+                {"label": manager.label, "epic": manager.epic, "role": manager.role}
+            )
+    return by_project
+
+
+def group_into_epics(beads, asks, runs, held_epics, owners):
+    """One project's questions and Runs sorted between the project itself and its Epics.
+
+    Which Epic a question or a Run belongs to is the nearest Epic up from its Bead, the Epic
+    itself included and the project's root Bead never (`_epic_named`), never the pane that
+    asked or started it. An Epic has a section where a Manager of it runs (`held_epics`), a Run
+    of it goes, or a question of it is open; an open Epic with none of those has none, and is
+    only counted in its project's heading. A Run or a question belonging to no Epic stands at
+    the project's own level. Sections stand by the Epic's priority, then by name, each named by
+    its short name else its title, with its Epic Owner's facts (`owners`, by Epic id) or nothing
+    where no Owner runs. Returns (the project's own questions, its own Runs, its Epic sections).
+    The full build and the quick re-read of one changed project (freshness.py) both sort through
+    this one function, so a question lands in the same place either way.
+    """
+    by_id = beads_by_id(beads)
+    project_asks, asks_by_epic = [], {}
+    for ask in asks:
+        epic_id, _name = _epic_named(ask.get("bead"), by_id)
+        if epic_id:
+            asks_by_epic.setdefault(epic_id, []).append(ask)
+        else:
+            project_asks.append(ask)
+    project_runs, runs_by_epic = [], {}
+    for run in runs:
+        if run.get("epic_id"):
+            runs_by_epic.setdefault(run["epic_id"], []).append(run)
+        else:
+            project_runs.append(run)
+
+    def order_of(epic_id):
+        _id, name = _epic_named(epic_id, by_id)
+        name = name or epic_id
+        priority = (by_id.get(epic_id) or {}).get("priority")
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            priority = None
+        return (*page_order(priority, name), epic_id), name
+
+    sections = []
+    for epic_id in set(held_epics) | set(asks_by_epic) | set(runs_by_epic):
+        order, name = order_of(epic_id)
+        sections.append((order, {
+            "id": epic_id,
+            "name": name,
+            "manager": owners.get(epic_id),
+            "run_count": len(runs_by_epic.get(epic_id, [])),
+            "runs": runs_by_epic.get(epic_id, []),
+            "asks": asks_by_epic.get(epic_id, []),
+        }))
+    sections.sort(key=lambda pair: pair[0])
+    return project_asks, project_runs, [section for _order, section in sections]
 
 
 def roadmap_entry(repo):
@@ -50,10 +107,9 @@ def roadmap_entry(repo):
     return entry if isinstance(entry, dict) else None
 
 
-def project_state(repo, em_panes, gates_read=None, beads_read=None):
-    """One project's roadmap entry, open Epics, open Asks and Epic Managers.
+def project_state(repo, gates_read=None, beads_read=None):
+    """One project's roadmap entry, open Epics and open Asks.
 
-    `em_panes` is the Epic Manager panes up in this project ({label, epic} each).
     `beads_read`, when handed in, is this project's Beads already read by
     the caller, taken instead of a fresh read.
     `gates_read` is the build's one bulk gates read (gate_asks_by_repo),
@@ -77,6 +133,11 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
         beads, read_signature, read_taken_at = project_beads_with_signature(repo)
     else:
         beads, read_signature, read_taken_at = beads_read, None, None
+    # Whether the Beads this state stands on were ever read: the read above
+    # answered, handed-in Beads were read by the caller, and below a failed
+    # read stands in for the last finished one — or for none ever, when
+    # there is no last finished read to stand in.
+    beads_known = beads is not None
     if beads is None:
         # No Beads read, so no Bead Asks can be named from them: bin/factory
         # reads the project's open Asks whole, gates included, as before.
@@ -86,7 +147,7 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
         asks = fallback_asks(repo)
         # The last Beads read that finished stands below for everything
         # except which questions are open — the project's priority, due
-        # date and open-Epic count, an Epic Manager section's title, and
+        # date and open-Epic count, an Epic section's name, and
         # a landing Ask's closed Beads and branch (a spec-review Ask's
         # Spec comes from that read's Epic by a bd show — tried even
         # when that read does not name the Epic — or from the last
@@ -97,7 +158,9 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
         # from the fallback read alone: bead_asks is never run on this
         # stale read, so no answered question is kept back by it
         # (fac-as77.24.14).
-        beads = last_successful_beads(repo)
+        finished_beads = last_successful_beads(repo)
+        beads_known = finished_beads is not None
+        beads = finished_beads or []
     else:
         bead_now = bead_asks(repo, beads)
         gates = []
@@ -142,7 +205,9 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
             priority = 2
         due = root.get("due_at") if isinstance(root.get("due_at"), str) else None
     root_id = root.get("id") if root else None
-    epics = sum(
+    # None, not 0, where no Beads read ever finished: an answer that never
+    # arrived is missing, and the heading says so instead of counting none.
+    epics = None if not beads_known else sum(
         1
         for bead in beads
         if isinstance(bead, dict)
@@ -163,7 +228,6 @@ def project_state(repo, em_panes, gates_read=None, beads_read=None):
         "open_epics": epics,
         "open_asks": len(asks),
         "asks": asks,
-        "em_panes": em_panes,
         "_read_signature": read_signature,
         "_read_taken_at": read_taken_at,
     }
@@ -175,8 +239,25 @@ _BUILD_READS = contextvars.ContextVar("hub_build_reads", default=None)
 
 
 def page_order(priority, name):
-    """A project's place on the page: priority, a project with none counting at P2, then name A to Z."""
+    """A project's or an Epic section's place on the page: priority, one with none counting at P2,
+    then name A to Z.
+    """
     return (priority if priority is not None else 2, *name_order(name))
+
+
+def counts_of(projects):
+    """The line at the top, counted from the project entries themselves: the projects in motion
+    (one with an Epic section or a Run), the Epics that have a section, and the Runs.
+
+    The one counting for the full build and for a quick re-read alike, so a
+    patch that gives an Epic a section — or takes one away — is counted the
+    same way the build that made the entries counted it.
+    """
+    return {
+        "projects": sum(1 for project in projects if project.get("epics") or project.get("run_count")),
+        "epics": sum(len(project.get("epics") or []) for project in projects),
+        "runs": sum(project.get("run_count") or 0 for project in projects),
+    }
 
 
 def build_data():
@@ -186,13 +267,13 @@ def build_data():
     slow commands (bd, factory), not work this server does — so one
     build over every project takes a few seconds, not a few seconds a project.
     The Runs come from one read for the build (factory_core/runs.py). A project is
-    listed when it has an open Epic, an EM up, a Run in motion or
+    listed when it has an open Epic, an Epic with a section, a Run in motion or
     an open Ask, by priority then name A to Z (a project with no root Bead
     counts at the P2 default). The data also carries this Mac's priority
     floor for the global section's control.
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
-    em_total, em_by_project = epic_managers_up(repos)
+    managers_by_project = managers_of_epics_up(repos)
     # The Runs going, from one read of Archon, each Manager section's latest
     # turn and account usage (fac-as77.24.6), and the gates are read beside
     # the project states below, not before them: a stale usage snapshot is
@@ -208,7 +289,7 @@ def build_data():
         gates_read = side_reads.submit(gate_asks_by_repo)
 
         def state_for(repo):
-            return project_state(repo, em_by_project.get(project_name(repo), []), gates_read)
+            return project_state(repo, gates_read)
 
         with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos)) or 1) as pool:
             states = list(pool.map(state_for, repos))
@@ -220,53 +301,24 @@ def build_data():
 
     ordered = []
     bead_reads = {}
-    run_total = 0
-    projects_in_motion = 0
     for repo, state in zip(repos, states):
         bead_reads[beads_folder(repo)] = (state.get("_read_signature"), state.get("_read_taken_at"))
         name = project_name(repo)
-        em_panes_up = state["em_panes"]
-        ems = len(em_panes_up)
         runs = runs_by_project.get(name, [])
-        run_total += len(runs)
-        if ems or runs:
-            projects_in_motion += 1
-        if state["open_epics"] or ems or runs or state["open_asks"]:
-            # Each live Run sits under the Epic that holds its Bead, whichever
-            # pane started it, when that Epic has a section, whose heading names
-            # the Epic. Every other Run stands at the project's own level and
-            # names its Epic itself.
-            epics_up = {pane["epic"] for pane in em_panes_up if pane["epic"]}
-            runs_by_epic = {epic: [{**run, "epic": ""} for run in runs if run["epic_id"] == epic] for epic in epics_up}
-            project_runs = [run for run in runs if run["epic_id"] not in epics_up]
-            # The Epic a pane leads is headed by that Epic Bead's title, read
-            # from this project's Beads by the id its folder names; a folder
-            # naming no Bead here leaves the title to fall back to the id.
-            titles_by_id = {
-                bead.get("id"): bead.get("title")
-                for bead in state["beads"]
-                if isinstance(bead, dict) and isinstance(bead.get("title"), str) and bead.get("title")
-            }
-            # An Ask sits under the Epic Manager that asked it when that pane is
-            # up, and at the project's level otherwise — a stopped Epic Manager
-            # has no section, and its Ask still waits where the person will see it.
-            em_asks = {
-                pane["label"]: [ask for ask in state["asks"] if ask["asking_pane"] == pane["label"]]
-                for pane in em_panes_up
-            }
-            project_asks = [ask for ask in state["asks"] if ask["asking_pane"] not in em_asks]
-            epic_managers = [
-                {
-                    "epic": pane["epic"],
-                    "epic_title": titles_by_id.get(pane["epic"]),
-                    "label": pane["label"],
-                    "manager": manager_fact(pane["label"], turns, usage_snapshot),
-                    "run_count": len(runs_by_epic.get(pane["epic"], [])),
-                    "runs": runs_by_epic.get(pane["epic"], []),
-                    "asks": em_asks.get(pane["label"], []),
-                }
-                for pane in sorted(em_panes_up, key=lambda pane: (pane["epic"] or "", pane["label"]))
-            ]
+        # An Epic section's Manager row comes from its Epic Owner alone: an Epic
+        # Manager up gives the Epic a section but no row, as the page has no
+        # Epic Manager section to put one in any more.
+        panes = managers_by_project.get(name, [])
+        held_epics = {pane["epic"] for pane in panes if pane["epic"]}
+        owners = {
+            pane["epic"]: manager_fact(pane["label"], turns, usage_snapshot)
+            for pane in panes
+            if pane["role"] == "eo"
+        }
+        project_asks, project_runs, epics = group_into_epics(
+            state["beads"], state["asks"], runs, held_epics, owners
+        )
+        if state["open_epics"] or epics or runs or state["open_asks"]:
             # The page's order (fac-ook.14): priority, then name A to Z, so
             # the sections read the same way every time — no due date and no
             # projects-file place breaks a tie any more. A to Z ignores case:
@@ -280,14 +332,13 @@ def build_data():
                         "project": name,
                         "priority": state["priority"],
                         "due": state["due"],
-                        "em_count": ems,
                         "run_count": len(runs),
                         "runs": project_runs,
                         "open_epics": state["open_epics"],
                         "open_asks": state["open_asks"],
                         "asks": project_asks,
                         "manager": manager_fact(project_manager_pane(repo), turns, usage_snapshot),
-                        "epic_managers": epic_managers,
+                        "epics": epics,
                     },
                 )
             )
@@ -300,7 +351,7 @@ def build_data():
     # build's own answer keeps its shape for every other caller.
     _BUILD_READS.set(bead_reads)
     return {
-        "counts": {"projects": projects_in_motion, "ems": em_total, "runs": run_total},
+        "counts": counts_of(projects),
         "priority_floor": priority_floor(),
         "projects": projects,
     }

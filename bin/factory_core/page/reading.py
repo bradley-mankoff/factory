@@ -230,20 +230,23 @@ def project_beads(repo):
 
 
 def last_successful_beads(repo):
-    """The Beads of a project's last read that finished, or [] when none ever did.
+    """The Beads of a project's last read that finished, or None when none ever did.
+
+    None, not [], is no read finished: a store a finished read answered
+    with no Beads holds [], and the two must not be read as one another.
 
     The cache above holds only finished reads, signature and all, and a
     failed read never replaces the entry it could not match, so this is
     the last successful read however old its signature now is. A build
     whose own read of the project could not finish stands its priority,
-    due date, open-Epic count, an Epic Manager section's title and a
+    due date, open-Epic count, an Epic section's name and a
     landing Ask's closed Beads and branch from this read, instead of
     from no Beads at all (fac-as77.24.14). Which questions are open is
     never taken from it: that still comes from the fallback read alone.
     """
     with _BEADS_CACHE_LOCK:
         cached = _BEADS_CACHE.get(beads_folder(repo))
-    return cached[2] if cached is not None else []
+    return cached[2] if cached is not None else None
 
 
 # Kept for as long as the server runs, because a read outlives the answer that stopped waiting for it.
@@ -269,7 +272,7 @@ def beads_of_projects(projects, wait_seconds=2.0):
         reads = {project: _READS_STARTED[repo] for project, repo in repos.items()}
     wait(reads.values(), timeout=wait_seconds)
     found = {project: read.result() if read.done() else None for project, read in reads.items()}
-    return {project: last_successful_beads(repos[project]) if beads is None else beads for project, beads in found.items()}
+    return {project: (last_successful_beads(repos[project]) or []) if beads is None else beads for project, beads in found.items()}
 
 
 def earliest_root_bead(beads):
@@ -298,8 +301,8 @@ def closed_beads_under(beads, epic_id):
     counts here exactly when its parent is the Epic the Ask sits on: an open
     sibling is work not done, a closed Bead elsewhere is another Epic's work,
     and a Bead under one of these Beads is that Bead's own work, not the Epic's.
-    A Bead with no title rides along under its id, the way an Epic Manager whose
-    Epic cannot be read is headed by its id. Earliest made first — the order
+    A Bead with no title rides along under its id, the way an Epic section
+    whose Epic cannot be read is headed by its id. Earliest made first — the order
     the Beads were built in — rather than bd's list order, which closing a
     Bead can shuffle between builds.
     """

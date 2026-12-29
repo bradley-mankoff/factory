@@ -97,7 +97,7 @@ function keyForAsk(projectName, ask) {
 // so the element itself — and the open or closed state the person chose for
 // it — survives each poll. position is the section's wanted place among its
 // parent's children in this refresh's data — its priority order at the top
-// level, and likewise for Epic Manager sections inside their
+// level, and likewise for Epic sections inside their
 // parent — so sections follow that order however often data arrives, a
 // section that becomes active landing at its place rather than at the
 // bottom, moved only when its place really changed (placeAt above).
@@ -323,12 +323,12 @@ async function sendFloor(entry, floor) {
 }
 
 // The information icon that opens the Runs page (fac-as77.24.2): one on an
-// Epic Manager section, one on each project section and one at the top of
+// Epic section, one on each project section and one at the top of
 // the page (in the global section), each a tap rather than a hover, a phone
 // having no hover. It stands only where this Mac can serve the Runs page —
 // the sidebar's Runs entry, whose address it opens — and names what it
 // filters by, the project and the Epic that holds the Runs:
-// an Epic Manager icon its project and Epic, a project icon its project
+// an Epic icon its project and Epic, a project icon its project
 // alone, and the top icon neither, so every Run stands. The icon is kept
 // across refreshes like a header's other controls, so a poll neither
 // duplicates it nor drops it; its click stops there, as a header control's
@@ -589,7 +589,7 @@ function grillingRoundView(entry, round, sameAsk) {
 // the player, kept for a screen that cannot play it, and a plain line when the
 // video is gone), and a yes button beside a box for typed words.
 // A plain block, never a collapsible section: what waits on the person is
-// never shut away, at the project or Epic Manager level it belongs to.
+// never shut away, at the project or Epic level it belongs to.
 //
 // The block is kept across refreshes by its Ask's key, the way section()
 // keeps a section's element, so the words typed into its boxes — and the
@@ -598,7 +598,7 @@ function grillingRoundView(entry, round, sameAsk) {
 // id, kind, question or context changed, keeping what grillingRoundView above says it keeps.
 // position is the Ask's place
 // among its section's Asks this refresh: Asks sit directly under the
-// section's summary, ahead of the Epic Manager sections inside it,
+// section's summary, ahead of the Epic sections inside it,
 // on the first load and after every refresh alike, and a block already
 // sitting in its place is left where it is rather than moved.
 const askEntries = new Map();
@@ -1123,9 +1123,11 @@ function managerBlock(key, parent, manager, position) {
 
 // An Epic's or a project's live Runs as lines under its section
 // (fac-as77.24.7), from the page's facts: each line is what the Run builds,
-// its Epic where no heading above names it, the node it is on and that
-// node's model, then its Bead's id and Workflow, with a Run waiting on the
-// person marked. The block and the signature of the lines it was built from
+// the node it is on and what that node runs on, with a Run waiting on the
+// person marked — no Bead's id and no Workflow name, which the Runs page
+// keeps. Where an Epic heading stands above the line, the Epic is named
+// there and not again on the line.
+// The block and the signature of the lines it was built from
 // are kept by the section's key like the Manager row, so the lines are
 // rebuilt only when they change; a section with no Run leaves no block
 // behind. Returns whether a block stands there, which the sections below it
@@ -1148,7 +1150,7 @@ function runLinesBlock(key, parent, runs, position) {
     runLineBlocks.set(key, block);
   }
 
-  const lines = runs.map(({title, epic, detail, note, waiting}) => ({title, epic, detail, note, waiting}));
+  const lines = runs.map(({title, detail, waiting}) => ({title, detail, waiting}));
   const signature = JSON.stringify(lines);
 
   if (block.signature !== signature) {
@@ -1159,9 +1161,7 @@ function runLinesBlock(key, parent, runs, position) {
       row.className = line.waiting ? 'run-line run-line-waiting' : 'run-line';
       row.append(makeElement('span', 'run-line-title', line.title));
 
-      for (const part of ['epic', 'detail', 'note']) {
-        if (line[part]) {row.append(makeElement('span', 'run-line-' + part, line[part]));}
-      }
+      if (line.detail) {row.append(makeElement('span', 'run-line-detail', line.detail));}
 
       block.entry.append(row);
     }
@@ -1178,7 +1178,7 @@ function render(data) {
   renderSidebar(data.pages);
   renderGlobal(data, document.getElementById('global'));
   document.getElementById('counts').textContent =
-    counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.ems, 'Epic Manager') + ' · ' +
+    counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.epics, 'Epic') + ' · ' +
     counted(data.counts.runs, 'Run') + ' in motion';
   const main = document.getElementById('projects');
   const runsHref = runsPageHref(data);
@@ -1190,7 +1190,7 @@ function render(data) {
   for (const project of data.projects || []) {
     shown.add(project.project);
     // A project section holding an Ask, at its own level or under one of its
-    // Epic Managers, is opened by openForNewAsks below (on first load every
+    // Epics, is opened by openForNewAsks below (on first load every
     // Ask is new to it, so the question is seen); a section already on the
     // page keeps the person's own choice until an Ask new to it arrives.
     // The header's words stop where its priority control stands, and the
@@ -1198,19 +1198,22 @@ function render(data) {
     const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++);
     const controls = projectControls(project.project, projectEntry.header, project.priority);
     // The project's information icon (fac-as77.24.2): every Run of this
-    // project, under all its Manager panes, and no other project's.
+    // project, and no other project's.
     runsInfoIcon(project.project + '\0runs', projectEntry.header, runsHref, project.project, null);
-    controls.counts.textContent = ' · ' + counted(project.em_count, 'EM') + ' · ' + counted(project.run_count, 'Run');
-    // New to the project means new at its own level or under any of its Epic
-    // Managers: opening only the Epic Manager section would leave its Ask
+    // An Epic count no finished Beads read has answered is None in the facts
+    // and is said in words here, never as 0.
+    const epicsCount = project.open_epics === null || project.open_epics === undefined ? 'Epics not known' : counted(project.open_epics, 'Epic');
+    controls.counts.textContent = ' · ' + epicsCount + ' · ' + counted(project.run_count, 'Run');
+    // New to the project means new at its own level or under any of its
+    // Epics: opening only the Epic section would leave its Ask
     // hidden inside this closed one.
     openForNewAsks(project.project, projectEntry, project.project,
-      (project.asks || []).concat(...(project.epic_managers || []).map((em) => em.asks || [])));
+      (project.asks || []).concat(...(project.epics || []).map((epic) => epic.asks || [])));
     // The project's own Asks first, at its level and never collapsed, before
-    // the Epic Manager sections inside it: each block is placed by its
+    // the Epic sections inside it: each block is placed by its
     // position among them, so they stay first however often data arrives.
     // The Project Manager's own row stands under the summary, ahead of the
-    // project's Asks: the Asks and Epic Manager sections below it count it
+    // project's Asks: the Asks and Epic sections below it count it
     // in their wanted places.
     const projectManagerShown = managerBlock(project.project, projectEntry.section, project.manager, 1);
     let askPosition = projectManagerShown ? 1 : 0;
@@ -1220,30 +1223,32 @@ function render(data) {
       askBlock(project.project, ask, projectEntry.section, askPosition++);
     }
 
-    // The Runs of no Epic, and any whose Epic has no section here, stand
-    // under the project's Asks, ahead of the Epic Manager sections.
+    // The Runs of no Epic stand under the project's Asks, ahead of the
+    // Epic sections.
     const projectRunsShown = runLinesBlock(project.project, projectEntry.section, project.runs, 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length);
-    let emPosition = 0;
+    let epicPosition = 0;
 
-    for (const em of project.epic_managers || []) {
-      const emKey = project.project + '\0' + em.label;
-      shown.add(emKey);
-      // The Epic Manager sections sit under the summary, the Project
+    for (const epic of project.epics || []) {
+      const epicKey = project.project + '\0' + epic.id;
+      shown.add(epicKey);
+      // The Epic sections sit under the summary, the Project
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
-      const emEntry = section(emKey, projectEntry.section, (em.epic_title || em.epic || em.label) + ' · ' + counted(em.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + emPosition++);
+      const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++);
       // That section's information icon (fac-as77.24.2): only its Epic's Runs.
-      runsInfoIcon(emKey + '\0runs', emEntry.header, runsHref, project.project, em.epic);
-      openForNewAsks(emKey, emEntry, project.project, em.asks || []);
-      const emManagerShown = managerBlock(emKey, emEntry.section, em.manager, 1);
-      let emAskPosition = emManagerShown ? 1 : 0;
+      runsInfoIcon(epicKey + '\0runs', epicEntry.header, runsHref, project.project, epic.id);
+      openForNewAsks(epicKey, epicEntry, project.project, epic.asks || []);
+      // The Epic Owner's own row, where one runs: under the summary, ahead
+      // of the Epic's Asks, as a Manager's row stands in its own section.
+      const epicManagerShown = managerBlock(epicKey, epicEntry.section, epic.manager, 1);
+      let epicAskPosition = epicManagerShown ? 1 : 0;
 
-      for (const ask of em.asks || []) {
+      for (const ask of epic.asks || []) {
         shownAsks.set(keyForAsk(project.project, ask), ask.id);
-        askBlock(project.project, ask, emEntry.section, emAskPosition++);
+        askBlock(project.project, ask, epicEntry.section, epicAskPosition++);
       }
 
-      runLinesBlock(emKey, emEntry.section, em.runs, 1 + (emManagerShown ? 1 : 0) + (em.asks || []).length);
+      runLinesBlock(epicKey, epicEntry.section, epic.runs, 1 + (epicManagerShown ? 1 : 0) + (epic.asks || []).length);
     }
   }
 

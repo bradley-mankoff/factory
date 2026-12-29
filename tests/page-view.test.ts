@@ -7,17 +7,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { all, box, button, keyIn, openScreen, section, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
 import type { PageElement, Screen } from "./fixtures/page-browser.ts";
-import type { Ask, EpicManager, ManagerFacts, PageData, Project, Run } from "./fixtures/page-server.ts";
+import type { Ask, Epic, ManagerFacts, PageData, Project, Run } from "./fixtures/page-server.ts";
 
 const ask = (more: Partial<Ask> = {}): Ask => ({ id: "q-1", bead: "alpha-1", run: null, kind: "decision", question: "Which one?", video: null, asking_pane: "pm-alpha", ...more });
-const manager = (epic: string, title: string, more: Partial<EpicManager> = {}): EpicManager => ({ epic, epic_title: title, label: `em-alpha-${epic}`, run_count: 0, asks: [], runs: [], ...more });
-const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, em_count: 0, run_count: 0, asks: [], runs: [], epic_managers: [], ...more });
-const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, ems: 0, runs: 0 }, projects, ...more });
-const run = (id: string, title: string, detail: string, more: Partial<Run> = {}): Run => ({ id, waiting: false, title, epic: "", detail, note: "", ...more });
+const epic = (id: string, name: string, more: Partial<Epic> = {}): Epic => ({ id, name, run_count: 0, asks: [], runs: [], manager: null, ...more });
+const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, open_epics: 0, run_count: 0, asks: [], runs: [], epics: [], ...more });
+const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, epics: 0, runs: 0 }, projects, ...more });
+const run = (title: string, detail: string, more: Partial<Run> = {}): Run => ({ waiting: false, title, detail, ...more });
 
-/** One project with an Epic Manager up, holding these questions, and those at the Manager's own level. */
-const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([project("alpha", { asks, epic_managers: [manager("alpha-1", "The page", { asks: below })] })]);
-const withRuns = (runs: Array<Run>): PageData => facts([project("alpha", { epic_managers: [manager("alpha-1", "The page", { runs })] })]);
+/** One project with an Epic section, holding these questions, and those at the project's own level. */
+const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([project("alpha", { asks, epics: [epic("alpha-1", "The page", { asks: below })] })]);
+const withRuns = (runs: Array<Run>): PageData => facts([project("alpha", { epics: [epic("alpha-1", "The page", { runs })] })]);
 const answeredNow = (more: Partial<ManagerFacts>): ManagerFacts => ({ pane: "pm-alpha", model: "claude-bridge/claude-opus-5-6", at: new Date().toISOString(), ...more });
 
 /** The main screen on facts the test can change, with what the server answers to an act. */
@@ -64,30 +64,34 @@ const turns = async (): Promise<void> => {
 };
 
 void test("the page counts what is going and gives each project and Epic a heading, one or many in words that agree", async () => {
-	const one = manager("alpha-1", "The page", { run_count: 1, runs: [run("r1", "Every Run is named", "work · gpt high")] });
-	const screen = await open(facts([project("alpha", { em_count: 1, run_count: 1, epic_managers: [one] })], { counts: { projects: 1, ems: 1, runs: 1 } }));
-	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic Manager · 1 Run in motion");
-	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /1 EM · 1 Run$/);
+	const one = epic("alpha-1", "The page", { run_count: 1, runs: [run("Every Run is named", "work · gpt high")] });
+	const screen = await open(facts([project("alpha", { open_epics: 2, run_count: 1, epics: [one] })], { counts: { projects: 1, epics: 1, runs: 1 } }));
+	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic · 1 Run in motion");
+	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /2 Epics · 1 Run$/, "the project's heading counts its resting Epics too, though only one has a section");
 	assert.match(section(screen.body, "The page").kids[0].textContent, /^The page · 1 Run$/);
-	const two = [one, manager("alpha-2", "Two", { run_count: 1 })];
-	await screen.show(facts([project("alpha", { em_count: 2, run_count: 2, epic_managers: two })], { counts: { projects: 2, ems: 2, runs: 2 } }));
-	assert.equal(screen.document.getElementById("counts")?.textContent, "2 projects · 2 Epic Managers · 2 Runs in motion");
-	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /2 EMs · 2 Runs$/);
+	const two = [one, epic("alpha-2", "Two", { run_count: 1 })];
+	await screen.show(facts([project("alpha", { open_epics: 3, run_count: 2, epics: two })], { counts: { projects: 2, epics: 2, runs: 2 } }));
+	assert.equal(screen.document.getElementById("counts")?.textContent, "2 projects · 2 Epics · 2 Runs in motion");
+	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /3 Epics · 2 Runs$/);
+	await screen.show(facts([project("alpha", { open_epics: null, run_count: 0, epics: two })]));
+	const unknown = section(screen.body, "alpha ·").kids[0].textContent;
+	assert.match(unknown, /Epics not known · 0 Runs$/, "an Epic count that is not known is said in words");
+	assert.doesNotMatch(unknown, /0 Epics|null|undefined/);
 });
 
 void test("each Run is a line under its Epic, one that waits marked, and the lines follow the facts", async () => {
-	const note = "alpha-1.1 · factory-build";
-	const screen = await open(withRuns([run("r1", "Every Run is named", "ask · gpt high", { waiting: true, note }), run("r2", "Which feed?", "")]));
+	const carrying = { ...run("Every Run is named", "ask · gpt high", { waiting: true }), epic: "mobile page", note: "alpha-1.1 · factory-build" };
+	const screen = await open(withRuns([carrying, run("Which feed?", "")]));
 	const lines = () => withClass(section(screen.body, "The page"), "run-line").map((line) => line.kids.map((part) => part.textContent));
-	assert.deepEqual(lines(), [["Every Run is named", "ask · gpt high", note], ["Which feed?"]]);
+	assert.deepEqual(lines(), [["Every Run is named", "ask · gpt high"], ["Which feed?"]], "a line shows its name, its step and what that runs on, and no Bead's id or Workflow beside them");
 	assert.equal(withClass(screen.body, "run-line-waiting").length, 1);
 	section(screen.body, "The page").open = true;
-	await screen.show(withRuns([run("r2", "Which feed?", "write")]));
+	await screen.show(withRuns([run("Which feed?", "write")]));
 	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["Which feed?", "write"]], true]);
 	await screen.show(withRuns([]));
 	assert.equal(withClass(screen.body, "run-lines").length, 0);
-	await screen.show(facts([project("alpha", { runs: [run("r3", "Epic review", "", { epic: "runs page" })] })]));
-	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "runs page"]], "one with no Epic heading above it says its Epic");
+	await screen.show(facts([project("alpha", { runs: [run("Epic review", "work · gpt high")] })]));
+	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "work · gpt high"]], "one at the project's own level shows the same, and nothing else");
 });
 
 void test("a Manager's row says what it last answered on, when, and what is left of its login, and is redrawn when that changes", async () => {
@@ -124,12 +128,12 @@ void test("a section stays as the person left it, and opens by itself for a ques
 });
 
 void test("sections follow the facts' order, and a box being typed in keeps its words and the keyboard", async () => {
-	const two = [manager("a-1", "First"), manager("a-2", "Second")];
-	const screen = await open(facts([project("alpha", { asks: [ask()], epic_managers: two }), project("beta")]));
+	const two = [epic("a-1", "First"), epic("a-2", "Second")];
+	const screen = await open(facts([project("alpha", { asks: [ask()], epics: two }), project("beta")]));
 	const typed = box(askOn(screen, "Which one?"));
 	typed.value = "half an answer";
 	typed.focus();
-	await screen.show(facts([project("gamma"), project("beta"), project("alpha", { asks: [ask()], epic_managers: two.toReversed() })]));
+	await screen.show(facts([project("gamma"), project("beta"), project("alpha", { asks: [ask()], epics: two.toReversed() })]));
 	const projects = screen.document.getElementById("projects");
 	assert.ok(projects);
 	assert.deepEqual([headings(projects), headings(section(screen.body, "alpha ·"))], [["gamma", "beta", "alpha"], ["Second", "First"]]);
@@ -396,7 +400,7 @@ void test("a tap goes at once after the first showing, and after a refresh that 
 	const screen = await open(withAsks([ask()]));
 	await tap(button(askOn(screen, "Which one?"), "Yes"));
 	assert.equal(screen.sent.length, 1);
-	await screen.show(facts([project("alpha", { asks: [ask()], epic_managers: [manager("alpha-1", "Another title")] })]));
+	await screen.show(facts([project("alpha", { asks: [ask()], epics: [epic("alpha-1", "Another title")] })]));
 	await tap(button(askOn(screen, "Which one?"), "Yes"));
 	assert.equal(screen.sent.length, 2);
 });

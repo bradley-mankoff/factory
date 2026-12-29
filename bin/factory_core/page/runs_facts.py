@@ -113,11 +113,12 @@ def _facts(going, by_project):
 
 def run_lines_by_project(going, beads):
     """The main page's Run lines, by project, named from each project's `beads`, the paused ones first.
-    None show while Archon cannot say which Runs are `going`."""
+    None show while Archon cannot say which Runs are `going`. A line shows what the Run builds and
+    what its step runs on only — no Bead id and no Workflow name, which the Runs page keeps."""
     lines = {}
     for run in sorted(_facts(going or [], _by_project_and_id(beads)), key=lambda run: not run["paused"]):
         lines.setdefault(run["project"], []).append({
-            **{name: run[name] for name in ("id", "epic_id", "epic", "title", "note")},
+            "epic_id": run["epic_id"], "title": run["title"],
             "waiting": run["paused"], "detail": " · ".join(part for part in (run["step"], run["on"]) if part),
         })
     return lines
