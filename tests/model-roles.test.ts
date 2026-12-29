@@ -20,6 +20,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { populateLauncherFactory } from "./fixtures/launcher-factory.ts";
+import { managerPiSpawn } from "./fixtures/manager-pi.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -260,6 +262,11 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	delete env.PI_CHAINS_FILE;
 	delete env.NODE_OPTIONS;
 	delete env.FACTORY_NOTICES_FILE;
+	// The runner's own Run and Manager marks go too: every session here is a Manager's,
+	// naming its process number the way the launchers do (below) or through its launcher.
+	delete env.WORKFLOW_ID;
+	delete env.FACTORY_RUN_PID;
+	delete env.FACTORY_MANAGER_PID;
 	Object.assign(env, extraEnv);
 
 	// A session with the Notices extension reads the machine's Notice file, as a Manager's
@@ -299,13 +306,13 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 		args.push("--prompt-template", chainsTemplate);
 	}
 
+	// Started as a Manager's own pi, naming its process number as the launchers do; through
+	// a launcher, the launcher names it instead.
+	const spawned = managerPiSpawn(requirePiCommand(), args);
+
 	const child: ChildProcess = launch
 		? spawn(launch.file, args, { cwd: launch.cwd, stdio: ["pipe", "pipe", "pipe"], env })
-		: spawn(
-			requirePiCommand(),
-			args,
-			{ cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env },
-		);
+		: spawn(spawned.command, spawned.argv, { cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env });
 
 	child.stdin?.on("error", () => {});
 
@@ -837,11 +844,7 @@ function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
 	const pmAgent = path.join(factory, "pm-agent");
 	const homeChains = path.join(home, ".config", "factory", "chains.json");
 
-	fs.cpSync(path.join(repoRoot, "bin", "factory_core"), path.join(factory, "bin", "factory_core"), { recursive: true });
-
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/herdr-default-guard", "bin/pm-find-manager", "bin/record", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/who.ts", "project-manager/skill-args.sh", "project-manager/start", "project-manager/status-check.md"]) {
-		copyInto(path.join(repoRoot, file), path.join(factory, file));
-	}
+	populateLauncherFactory(repoRoot, factory, ["bin/archon-roles", "bin/missing-model-roles", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/status-check.md"]);
 
 	// Install links the block into the Managers' folder from `project-manager/`, and the
 	// extension finds the Factory root (and bin/missing-model-roles beside it) through that

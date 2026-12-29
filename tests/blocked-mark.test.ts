@@ -16,12 +16,13 @@
  * stand-in factory's process (fac-as77.141.5).
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
+import { managerPiSpawn } from "./fixtures/manager-pi.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -67,6 +68,8 @@ type Fixtures = {
 	outsideHerdr?: boolean;
 	/** The pane this session is, as FACTORY_PM_AGENT names it: the pane that asked an Ask is read against it. Unset, the session names no pane. */
 	paneName?: string;
+	/** The Epic this session leads, as FACTORY_EO_EPIC or FACTORY_EM_EPIC names it for its role, with its pane name. */
+	epic?: string;
 	/** The herdr tab this session is in, as HERDR_TAB_ID names it. Unset, the session names no tab to rename. */
 	tabId?: string;
 	/** The tab's own label, as the stand-in herdr holds it. Unset, the tab is named pm-calc. */
@@ -75,8 +78,8 @@ type Fixtures = {
 	herdrFails?: boolean;
 	/** Make the stand-in herdr never answer its first call (it sleeps until stopped), the way a hung herdr would meet the tab update. */
 	herdrHangsFirst?: boolean;
-	/** The milliseconds each `herdr` call may run before the extension stops it, as FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS names it; unset, the production 5 seconds stand. */
-	herdrTimeoutMs?: string;
+	/** The milliseconds each short call may run before the extension stops it, as FACTORY_BLOCKED_MARK_SHORT_CALL_TIMEOUT_MS names it; unset, the production 5 seconds stand. */
+	shortCallTimeoutMs?: string;
 };
 
 type Machine = {
@@ -140,10 +143,14 @@ function writeAsks(file: string, asks: Array<unknown>): void {
 function makeMachine(fixtures: Fixtures): Machine {
 	const root = scratchDir("factory-blocked-mark-");
 	const home = path.join(root, "home");
-	const repo = path.join(root, "repo");
+	// The project folder is named calc, for the pane names the fixtures carry (pm-calc and
+	// its Epic pair), and is a git repo, so bin/pm-pane can name a Manager from its main
+	// checkout as a launcher's session does.
+	const repo = path.join(root, "calc");
 	const bin = path.join(root, "bin");
 	fs.mkdirSync(home, { recursive: true });
 	fs.mkdirSync(repo, { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
 	fs.mkdirSync(bin, { recursive: true });
 	fs.mkdirSync(path.join(root, "pi-agent"), { recursive: true });
 	const factoryLog = path.join(root, "factory.log");
@@ -291,6 +298,11 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 
 	for (const key of Object.keys(env)) {if (key.startsWith("HERDR_")) {delete env[key];}}
 
+	// The check can run inside a Run or a Manager; the sessions it starts are a plain Mac's, so
+	// the runner's own Factory marks never reach them. FACTORY_MANAGER_PID is named by startPi
+	// itself, the way a launcher names it (see there).
+	for (const key of ["WORKFLOW_ID", "ARCHON_NODE_EXECUTION", "FACTORY_RUN_PID", "FACTORY_MANAGER_PID", "FACTORY_EO_EPIC", "FACTORY_EM_EPIC"]) {delete env[key];}
+
 	const child: NodeJS.ProcessEnv = {
 		...env,
 		HOME: machine.home,
@@ -324,6 +336,10 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	if (machine.fixtures.paneName) {child.FACTORY_PM_AGENT = machine.fixtures.paneName;}
 	else {delete child.FACTORY_PM_AGENT;}
 
+	// The Epic this session leads, when the fixture names one, under the variable its role carries.
+	if (machine.fixtures.epic && machine.fixtures.paneName?.startsWith("eo-")) {child.FACTORY_EO_EPIC = machine.fixtures.epic;}
+	else if (machine.fixtures.epic && machine.fixtures.paneName?.startsWith("em-")) {child.FACTORY_EM_EPIC = machine.fixtures.epic;}
+
 	// The tab the session is in, when the fixture names one: the inherited HERDR_TAB_ID was
 	// cleared above, so a session names no tab unless the test chose one.
 	if (machine.fixtures.tabId) {child.HERDR_TAB_ID = machine.fixtures.tabId;}
@@ -333,9 +349,9 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	if (machine.fixtures.herdrHangsFirst) {child.HERDR_STUB_HANG_FIRST = "1";}
 	else {delete child.HERDR_STUB_HANG_FIRST;}
 
-	// The herdr-call limit the test names, when it names one, so the inherited environment's never reaches the session.
-	if (machine.fixtures.herdrTimeoutMs) {child.FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS = machine.fixtures.herdrTimeoutMs;}
-	else {delete child.FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS;}
+	// The short-call limit the test names, when it names one, so the inherited environment's never reaches the session.
+	if (machine.fixtures.shortCallTimeoutMs) {child.FACTORY_BLOCKED_MARK_SHORT_CALL_TIMEOUT_MS = machine.fixtures.shortCallTimeoutMs;}
+	else {delete child.FACTORY_BLOCKED_MARK_SHORT_CALL_TIMEOUT_MS;}
 
 	// The inherited lookup limit never reaches the session: a test that needs a short one
 	// writes it for the timeout fixture.
@@ -398,11 +414,9 @@ function startPi(machine: Machine, options: { continueSession?: boolean; turnDel
 	// answer with room for a loaded Mac.
 	if (options.turnDelay) { env.TURN_DELAY_MS = "1000"; }
 
-	const child: ChildProcess = spawn(
-		piOnPath(),
-		piArgs(["--mode", "rpc", ...(options.continueSession ? ["--continue"] : [])], extensions),
-		{ cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env },
-	);
+	// Started as a Manager's own pi, naming its process number as the launchers do.
+	const spawned = managerPiSpawn(piOnPath(), piArgs(["--mode", "rpc", ...(options.continueSession ? ["--continue"] : [])], extensions));
+	const child: ChildProcess = spawn(spawned.command, spawned.argv, { cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env });
 
 	let buffer = "";
 	let stderr = "";
@@ -1118,6 +1132,258 @@ void test("when the Ask is answered the waiting mark comes off the tab label, le
 	}
 });
 
+void test("an Epic Manager's open Ask leaves the raised hand on the shared tab when the Epic Owner checks", async () => {
+	// An Epic Owner and its Epic Manager share one tab (bin/pm-pane), and the Manager's check
+	// raised the hand on it. The Owner has no Ask of its own, so its pane stays unmarked, but
+	// its check must not take the hand off while the Manager in the same tab still waits
+	// (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.1", asking_pane: "em-calc-fac-9" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+
+		assert.deepEqual(await quietEvents(machine), [], "the Owner's own pane is not marked for the Manager's Ask");
+		assert.equal(tabLabelOf(machine), "\u270b fac-9", "the shared tab keeps its raised hand while the Epic Manager waits");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an Epic Owner's open Ask leaves the raised hand on the shared tab when the Epic Manager checks", async () => {
+	// The same shared tab with the roles exchanged: the Owner's Ask waits, the Manager has
+	// none of its own, and the Manager's check leaves the hand standing (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "em-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9", asking_pane: "eo-calc-fac-9" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("build the next Bead");
+
+		assert.deepEqual(await quietEvents(machine), [], "the Manager's own pane is not marked for the Owner's Ask");
+		assert.equal(tabLabelOf(machine), "\u270b fac-9", "the shared tab keeps its raised hand while the Epic Owner waits");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("when neither Manager of an Epic has an open Ask, a session restarted since the hand went up takes it off the shared tab", async () => {
+	// The hand stands on the tab from before this session -- the Manager it belongs to ran
+	// before a restart, and this fresh session never raised its own pane mark. With no open
+	// Ask from either Manager sharing the tab, this session's first check takes the hand off
+	// anyway, leaving the tab's own name (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "no Ask of either Manager is open, so no pane is marked");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask from another Epic's Manager does not keep the raised hand on this shared tab", async () => {
+	// A different Epic has its own tab: its Manager's Ask leaves this tab's hand to be taken
+	// off by a check here that finds neither of this Epic's Managers waiting (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-10.1", asking_pane: "em-calc-fac-10" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "another Epic's Ask marks no pane here");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask from the Project Manager does not keep the raised hand on an Epic's shared tab", async () => {
+	// The Project Manager sits in its own tab (its label reads PM): its Ask is not a question
+	// from either Manager sharing this Epic's tab, so it does not hold this tab's hand up
+	// (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9", asking_pane: "pm-calc" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "the Project Manager's Ask marks no pane here");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an Epic Manager's Ask leaves the hand on the shared tab when their pane names took pm-pane's hashed long form", async () => {
+	// For a long Epic id bin/pm-pane names the pair in its hashed form, which shares no
+	// suffix between eo- and em- (these are the names it prints for this Epic id and project):
+	// the other Manager's Ask, on a Bead of this session's Epic, still holds this tab's hand
+	// up (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-as77-179-long-d16f36",
+		epic: "fac-as77.179-long-epic-identifier-42",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-42long",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-as77.179-long-epic-identifier-42.1", asking_pane: "em-calc-fac-as77-179-long-2d6bf5" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+
+		assert.deepEqual(await quietEvents(machine), [], "the Owner's own pane is not marked for the Manager's Ask");
+		assert.equal(tabLabelOf(machine), "\u270b fac-42long", "the shared tab keeps its raised hand while the Epic Manager waits");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("when neither Manager of an Epic has an open Ask, the Epic Manager's check takes the hand off their shared tab too", async () => {
+	// Criterion 2 with the roles exchanged: a fresh Epic Manager session, a hand left on the
+	// tab from before its restart and no open Ask from either Manager sharing it, takes the
+	// hand off (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "em-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("build the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "no Ask of either Manager is open, so no pane is marked");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask from an Epic nested under this one does not keep the raised hand on this shared tab", async () => {
+	// fac-9.51 is an Epic of its own, nested under fac-9: its Beads' ids start with fac-9.,
+	// but its Manager is not the Manager sharing this tab. The hand already on this tab comes
+	// off at this check, which finds neither of this Epic's Managers waiting (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.51.2", asking_pane: "em-calc-fac-9-51" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForTabLabel(machine, "fac-9");
+
+		assert.deepEqual(await quietEvents(machine), [], "the nested Epic's Ask marks no pane here");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask from an Epic nested under this one puts no hand on this shared tab", async () => {
+	// The same nested Epic's Ask, on the nested Epic itself, with this tab unmarked: this
+	// check raises nothing here (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.51", asking_pane: "em-calc-fac-9-51" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+
+		assert.deepEqual(await quietEvents(machine), [], "the nested Epic's Ask marks no pane here");
+		assert.equal(tabLabelOf(machine), "fac-9", "no hand goes up on this tab for another Epic's question");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("when the other Manager's name cannot be read, a check with no Ask of its own leaves the shared tab as it stands", async () => {
+	// Naming the counterpart reads the session's folder (its main checkout, then bin/pm-pane),
+	// and that naming can fail or run past its limit, as on a Mac too busy to start the
+	// programs in time. That is not word that nobody waits in this tab: with no Ask of this
+	// pane's own, the check leaves the hand on it rather than clearing the mark on a guess.
+	// The folder goes away while the first lookup is held, before any check has named the
+	// counterpart, so naming fails while herdr still answers (fac-as77.179.7).
+	const machine = makeMachine({
+		paneName: "eo-calc-fac-9",
+		epic: "fac-9",
+		tabId: "w1:t1",
+		tabLabel: "\u270b fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.1", asking_pane: "em-calc-fac-9" }],
+		factoryHolds: "every",
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		fs.writeFileSync(machine.replyHold, "");
+		pi.send("plan the next Bead");
+		await waitForLines(machine.factoryRead, 1);
+		fs.rmSync(machine.repo, { recursive: true, force: true });
+		release(machine.factoryHold);
+		release(machine.replyHold);
+		await pi.waitForSettled(1);
+
+		assert.deepEqual(await quietEvents(machine), [], "the Owner's own pane is not marked for the Manager's Ask");
+		assert.equal(tabLabelOf(machine), "\u270b fac-9", "an unread name never takes the hand off a tab whose other Manager may still wait");
+	} finally {
+		release(machine.replyHold);
+		release(machine.factoryHold);
+		await pi.stop();
+	}
+});
+
 void test("a Manager that cannot reach herdr still runs and marks its pane blocked", async () => {
 	// Every herdr call fails here, the way a Manager on a Mac herdr cannot be reached would
 	// meet it: the turn still settles, the pane mark still rises, and the tab is left alone.
@@ -1362,7 +1628,7 @@ void test("a herdr call that hangs is stopped at its limit, and an Ask answered 
 	// answers must be stopped at its limit (here shortened to 300ms): the pane
 	// mark still rises, the loop is freed, and the follow-up lookup for the Ask
 	// answered meanwhile clears it in moments instead of never (fac-as77.141).
-	const machine = makeMachine({ asks: OPEN_ASK, tabId: "w1:t1", tabLabel: "pm-calc", herdrHangsFirst: true, herdrTimeoutMs: "300" });
+	const machine = makeMachine({ asks: OPEN_ASK, tabId: "w1:t1", tabLabel: "pm-calc", herdrHangsFirst: true, shortCallTimeoutMs: "300" });
 	const pi = startPi(machine);
 
 	try {
@@ -1510,6 +1776,86 @@ void test("a helper agent in print mode hands back its answer and never looks up
 		assert.deepEqual(lines(machine.factoryLog), [], "the stand-in factory was never started for the helper");
 		assert.deepEqual(lines(machine.herdrLog), [], "the stand-in herdr was never started for the helper");
 		assert.deepEqual(events(machine.blockedLog), [], "no mark is raised in the helper");
+	} finally {
+		release(machine.replyHold);
+		release(machine.factoryHold);
+		stopProgram(child);
+	}
+});
+
+void test("an agent carrying a Manager's name and no Manager process number touches neither mark nor tab", async () => {
+	// An agent a Manager starts without FACTORY_MANAGER_PID -- the variable its launcher sets
+	// to its own process number -- carries the Manager's pane name but is not the Manager:
+	// who.ts counts it a helper, so this extension stands down here exactly as it does for a
+	// helper sent with the number inherited (fac-as77.179.7). Driven the way the subagent tool
+	// drives pi, with its reply held while the test watches, as in the helper test above.
+	const machine = makeMachine({
+		asks: [{ ...OPEN_ASK[0], asking_pane: "pm-calc" }],
+		factoryHolds: "every",
+		tabId: "w1:t1",
+		tabLabel: "pm-calc",
+	});
+
+	const env = childEnv(machine);
+	env.FACTORY_PM_AGENT = "pm-calc";
+	delete env.FACTORY_MANAGER_PID;
+	delete env.WORKFLOW_ID;
+	delete env.FACTORY_RUN_PID;
+
+	const child: ChildProcess = spawn(
+		piOnPath(),
+		[...piArgs(["--mode", "json", "-p", "--no-session"], [blockedMark, testProvider, herdrIntegration]), "say what you found"],
+		{ cwd: machine.repo, detached: true, stdio: ["ignore", "pipe", "pipe"], env },
+	);
+
+	fs.writeFileSync(machine.replyHold, "");
+
+	let stdout = "";
+	let stderr = "";
+	child.stdout!.setEncoding("utf8");
+	child.stdout!.on("data", (chunk: string) => {
+		stdout += chunk;
+	});
+	child.stderr!.setEncoding("utf8");
+	child.stderr!.on("data", (chunk: string) => {
+		stderr += chunk;
+	});
+
+	try {
+		const exited = (): boolean => child.exitCode !== null || child.signalCode !== null;
+		const hang = hangLimit();
+
+		while (lines(machine.providerLog).length === 0 && !exited()) {
+			hang.failIfHung(`the agent's request never reached the test provider\nstderr: ${stderr}`);
+
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
+		}
+
+		const requestedAt = Date.now();
+
+		while (lines(machine.factoryLog).length === 0 && Date.now() - requestedAt < QUIET_MS) {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
+		}
+
+		release(machine.replyHold);
+
+		const exitedPromise = new Promise<number | null>((resolve) => {
+			if (exited()) {resolve(child.exitCode);}
+			else {child.once("exit", (exitCode) => {resolve(exitCode);});}
+		});
+
+		const code = await hang.untilEnded(exitedPromise, "the agent never exited after its reply was let go");
+
+		assert.equal(code, 0, `the agent exits 0, not crashed on its Manager's waiting mark\nstderr: ${stderr}\nstdout: ${stdout}`);
+		assert.ok(stdout.includes("answered"), `the agent's answer is printed\nstdout: ${stdout}`);
+		assert.deepEqual(lines(machine.factoryLog), [], "the stand-in factory was never started for the agent");
+		assert.deepEqual(lines(machine.herdrLog), [], "the stand-in herdr was never started for the agent");
+		assert.deepEqual(events(machine.blockedLog), [], "no pane mark is raised for the agent");
+		assert.equal(tabLabelOf(machine), "pm-calc", "the tab is left exactly as it stood");
 	} finally {
 		release(machine.replyHold);
 		release(machine.factoryHold);

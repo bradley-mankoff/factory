@@ -14,6 +14,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { factoryHome } from "./fixtures/factory-home.ts";
+import { populateLauncherFactory } from "./fixtures/launcher-factory.ts";
+import { managerPiSpawn } from "./fixtures/manager-pi.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -178,14 +181,25 @@ function isRecordList(value: unknown): value is Array<JsonRecord> {
 }
 
 /** One pi session in RPC mode, loading the extension files it is given and the test
- * provider. No skills, prompt templates, context files or MCP load. */
-function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: Array<string>, model: string = "reply-test/reply", sessionFlags: Array<string> = []): Session {
+ * provider. No skills, prompt templates, context files or MCP load. A start through a
+ * launcher (`launch`, as in tests/model-roles.test.ts) is given the launcher's own file
+ * and arguments instead of pi's: the launcher chooses the model, the Managers' folder
+ * and the Manager's process number, and pi inherits the pipes this session drives. */
+function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: Array<string>, model: string = "reply-test/reply", sessionFlags: Array<string> = [], launch?: { file: string; args: Array<string>; cwd: string; env: Record<string, string> }): Session {
 	const flags = ["--mode", "rpc", ...sessionFlags, "-ns", "-np", "-nc", "--no-mcp", ...extensionFlags, "-e", testProvider, "--model", model];
 
-	const child: ChildProcess = spawn(requirePiCommand(), flags, {
-		cwd: machine.dir,
+	// A session this test starts as a Manager is started as a Manager's own pi. A session the
+	// test names a number for, and a Run step's session, start pi as they stand. Through a
+	// launcher, the launcher names it instead.
+	const asManager = launch === undefined && extra.FACTORY_MANAGER_PID === undefined && extra.WORKFLOW_ID === undefined;
+	const spawned = asManager ? managerPiSpawn(requirePiCommand(), flags) : { command: requirePiCommand(), argv: flags };
+	const command = launch ? launch.file : spawned.command;
+	const argv = launch ? launch.args : spawned.argv;
+
+	const child: ChildProcess = spawn(command, argv, {
+		cwd: launch?.cwd ?? machine.dir,
 		stdio: ["pipe", "pipe", "pipe"],
-		env: environment(machine, extra),
+		env: launch ? { ...environment(machine, extra), ...launch.env } : environment(machine, extra),
 	});
 
 	const pending = new Map<string, (response: JsonRecord) => void>();
@@ -616,6 +630,76 @@ void test("a sub-agent on a Chain role takes the Chain's role, not its sending M
 		assert.equal(subAgent.model, "claude-opus-served");
 		assert.equal(subAgent.thinking_level, "high");
 	} finally {
+		removeMachine(machine);
+	}
+});
+
+void test("a pi carrying a Manager's name and no Manager process number is recorded as a helper, not the Manager", async () => {
+	// An agent a Manager starts without FACTORY_MANAGER_PID -- the variable its launcher sets
+	// to its own process number -- still carries the Manager's pane name, but has no Manager
+	// number: who.ts counts it a helper, so its row is kind helper under that pane and never
+	// the Manager's own row (fac-as77.179.7). A print session, as a Manager's agent runs one;
+	// environment() names no Manager number for it.
+	const machine = makeMachine();
+
+	try {
+		const print = spawnSync(requirePiCommand(), ["-p", "-ne", "-e", extension, "-e", testProvider, "--model", "reply-test/reply", "--no-session", "answer for a Manager"], {
+			cwd: machine.dir,
+			encoding: "utf8",
+			env: environment(machine, { FACTORY_PM_AGENT: "pm-factory" }),
+			timeout: 15_000,
+		});
+
+		assert.equal(print.status, 0, print.stderr);
+		assert.match(print.stdout, /answered/);
+
+		const agent = await waitForRow(() => sessionRecords(machine, ["--all"]), (row) => row.pane === "pm-factory", "the agent's own row");
+		assert.equal(agent.kind, "helper", "a name with no Manager number is an agent, not the Manager");
+		assert.equal(agent.role, "", "a hand-picked agent's pane is its Manager's, so its role is empty");
+	} finally {
+		removeMachine(machine);
+	}
+});
+
+void test("a Manager started by its launcher is still recorded as kind manager", async () => {
+	// The launcher is the one start that names the Manager's process number for pi:
+	// project-manager/start exports its own number as FACTORY_MANAGER_PID and execs pi in its
+	// place, so the pi it becomes is a Manager by who.ts's rule and its recorder writes kind
+	// manager. The pretend Mac is factoryHome's, with its stand-in herdr; the Factory folder
+	// inside it holds copies of the files start reads, with the recorder and the test
+	// provider linked into its Managers' folder as install links them, and a Profile naming
+	// the test model directly (fac-as77.179.7).
+	const machine = makeMachine();
+	const mac = factoryHome();
+	const folder = mac.project("launcher-repo");
+	const factory = mac.factory;
+	const pmAgent = path.join(factory, "pm-agent");
+
+	populateLauncherFactory(root, factory, ["project-manager/record.ts"]);
+
+	fs.mkdirSync(path.join(pmAgent, "extensions"), { recursive: true });
+	fs.symlinkSync(path.join(factory, "project-manager", "record.ts"), path.join(pmAgent, "extensions", "record.ts"));
+	fs.copyFileSync(testProvider, path.join(pmAgent, "extensions", "reply-test-provider.ts"));
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), "{}\n");
+	mac.profile(["PM_MODEL=reply-test/reply", "LIBRARY=$HOME/.local/share/factory/archon/workflows", "ARCHON_HOME=$HOME/.local/share/factory/archon"].join("\n") + "\n");
+
+	const pi = startPi(machine, {}, [], "reply-test/reply", [], {
+		file: path.join(factory, "project-manager", "start"),
+		args: ["--mode", "rpc"],
+		cwd: folder,
+		env: { ...mac.env, PATH: `${mac.env.PATH ?? ""}:${path.dirname(requirePiCommand())}` },
+	});
+
+	try {
+		await pi.ready();
+		await pi.prompt("plan the next Bead");
+		await pi.idle();
+
+		const started = await waitForRow(() => mac.record("SELECT kind, pane, pid FROM sessions").map((row) => ({ kind: String(row.kind ?? ""), pane: String(row.pane ?? ""), pid: String(row.pid ?? "") })), (row) => row.kind === "manager", "the launcher-started Manager's session row");
+		assert.equal(started.pane, "pm-launcher-repo");
+		assert.equal(String(started.pid), String(pi.pid), "the row names the launcher's own process, which pi kept through the exec");
+	} finally {
+		await pi.stop();
 		removeMachine(machine);
 	}
 });
