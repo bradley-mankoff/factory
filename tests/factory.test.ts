@@ -2,9 +2,9 @@
  * The factory command (fac-3mz.1 to fac-3mz.4). An Ask is one thing waiting on the Human,
  * held on the Bead or Epic it concerns as a comment plus the `waiting-on-human` label,
  * turned into `answered` by `factory answer`, and `factory asks` is the Mac's one list of
- * them. factory ask records the Ask, prints that the question must be shown in full in
- * its pane whatever the Profile holds, and leaves the GM its one-line real-time event.
- * The seam is the command:
+ * them. factory ask records the Ask, prints that the question is to be shown in full in
+ * its pane once and not again where it already stands there, whatever the Profile holds,
+ * and leaves the GM its one-line real-time event. The seam is the command:
  * it runs in a temporary HOME whose projects file names
  * temporary repos, with a stand-in for the Beads CLI on PATH that answers `list`,
  * `export`, `comments` and `label list` from fixtures and writes down every call, and that a test
@@ -3703,8 +3703,9 @@ void test("factory ask records a gate's question on the Bead without the waiting
 
 void test("factory ask records the Ask and shows it in the pane whatever the Profile holds", () => {
 	// The connector hook is gone: factory ask records the Ask with its waiting label and
-	// prints that the question must be shown in full in the pane, reading no connector
-	// list and starting no outside program, even when the Profile still names one
+	// prints that the question is to be shown in full in the pane once and not again where
+	// it already stands there, reading no connector list and starting no outside program,
+	// even when the Profile still names one
 	// (fac-38p.1); the GM's one-line event goes through the Factory's own bin/tell-pm,
 	// which writes no Bead and is not among the bd calls below (fac-as77.31.4).
 	const mac = makeMac();
@@ -3723,7 +3724,7 @@ void test("factory ask records the Ask and shows it in the pane whatever the Pro
 			[["comments", "add"], ["label", "add"]],
 			"the Ask is one comment and one label, and no outside program is started",
 		);
-		assert.match(result.stdout, /show the question in full in the pane/, "the line says the pane must carry the question");
+		assert.match(result.stdout, /show the question in full in the pane, once: not again where it already stands there\./, "the line says to show the question in full in the pane once and not again where it already stands there");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

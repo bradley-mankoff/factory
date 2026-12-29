@@ -24,7 +24,7 @@ It asks you when a Run did not land, when an approved review left notes, when a 
 - When a build shows that the Spec's `## Shared design` part is wrong, correct it there before you answer: the next Run prints the corrected text.
 - A note from an approved review becomes a Bead of its own or nothing. One about private data is counted in the source first.
 
-When the answer needs the Human, put the Ask yourself, show it in full here and wait. Your Epic Manager waits meanwhile.
+When the answer needs the Human, put the Ask yourself, show it in full here, once, and wait. Your Epic Manager waits meanwhile.
 
 ## Another Epic plans the same thing
 
