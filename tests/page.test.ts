@@ -10,7 +10,7 @@ import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { factoryHome, root } from "./fixtures/factory-home.ts";
+import { PROFILE_ENDING_DEMOS_LINK, factoryHome, root } from "./fixtures/factory-home.ts";
 import type { ArchonRun, Bead, Home } from "./fixtures/factory-home.ts";
 import { asksOf, pause, servePage } from "./fixtures/page-server.ts";
 import type { Ask, PageData, PageServer, Run } from "./fixtures/page-server.ts";
@@ -844,8 +844,7 @@ void test("a demo slideshow is addressed from the demos folder beside the video,
 void test("a demo that could not be read is said to be unread, never gone", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
-	// The Profile ends the shell of bin/demos-link that reads it, so the real helper dies without an answer.
-	mac.profile("case $0 in */demos-link) kill -9 $$ ;; esac\n");
+	mac.profile(`${PROFILE_ENDING_DEMOS_LINK}\n`);
 	mac.runs([run("gate-1", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Right?" })]);
 	const page = await servePage(mac);
 	const shown = askOn(await page.data(), "alpha", "alpha-1");
