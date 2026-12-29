@@ -42,7 +42,7 @@ With no grilling round, the Human's words on the Epic count as his answers.
 
    After a pass, as `factory settings SPEC_REVIEW --here` says:
 
-   - `ask`: put it to the Human with `factory ask <epic id> spec-review "<the question>"`, shown in full in this pane and framed so one word answers it. Make each change he asks for in the Epic, and ask again.
+   - `ask`: put it to the Human with `factory ask <epic id> spec-review "<the question>"`, shown in full in this pane, once, and framed so one word answers it. Make each change he asks for in the Epic, and ask again.
    - `self`: approve it yourself, and ask him only where you want his judgment. Without a question, say in this pane that the Spec is written and where it can be read.
 
    No program enforces this order; it is how you work.

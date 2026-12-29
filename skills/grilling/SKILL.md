@@ -59,7 +59,7 @@ Never ask what you could look up: read the code, the Beads or the docs, or run a
 
 ## Reaching the Human
 
-Put each round in as above and show it in full in this pane. His answers come back by number, his words as he typed them; record a sentence he gives in the pane with `factory answer <epic id> "<his words>"` before you settle the round, and `factory acted <epic id>` once you have. The next round is a new Ask. Name a landing's change with `--change "<address or branch>"` before its question; leave it out when the Bead's branch is the one to show.
+Put each round in as above and show it in full in this pane, once. His answers come back by number, his words as he typed them; record a sentence he gives in the pane with `factory answer <epic id> "<his words>"` before you settle the round, and `factory acted <epic id>` once you have. The next round is a new Ask. Name a landing's change with `--change "<address or branch>"` before its question; leave it out when the Bead's branch is the one to show.
 
 ## When it ends
 

@@ -86,8 +86,9 @@ round's parts or a landing's change stands one line ahead of the `Question:` lin
 that start `Asked: ` or `Parts: ` is read back whole. `factory asks --json` gives the
 parts as `round` and the change as `change`, beside the readable `question`.
 
-Once the Ask is written, `factory ask` prints one line saying the question must be shown
-in full in the pane: the pane is the only way the Human sees it in full. The question also goes
+Once the Ask is written, `factory ask` prints one line saying the question is to be shown
+in full in the pane, once: not again where it already stands there. The status page keeps
+the question from then on, so no later message need print it again. The question also goes
 into the news (factory_core/news.py), which wakes nobody. The Ask's comment also records the pane that asked it, from the caller's
 `FACTORY_PM_AGENT` when the caller names one, so the answer can go back to that pane
 (fac-as77.1.1). A caller naming no pane records none, as every caller did before this was
@@ -448,8 +449,7 @@ def ask(argv, asked=None, pane=None):
             # history, and this Ask's answer must be asked for again (fac-as77.1.5).
             bd_write(bead, "label", "remove", bead, LANDING_USED)
     news.happened(news.QUESTION, record["project"], f"New question waiting in {record['project']} ({bead}, {kind}): {question}")
-    # The pane is the only way the Human sees this Ask in full, and the line says so plainly.
-    delivery = "show the question in full in the pane."
+    delivery = "show the question in full in the pane, once: not again where it already stands there."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
         # `factory asks` read a second, stale copy of the same gate.
