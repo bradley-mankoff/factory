@@ -5,5 +5,5 @@ Find the cause, not only the place it shows; where the Bead states the cause, co
 Look for every other way to reach the same fault.
 Mend it at the cause.
 Show that what failed now passes.
-A fault that will not show itself: ask the work-advisor: `~/.local/share/factory/bin/work-advisor <Bead id> "<question>"`, with what you tried, and try what it says.
+When a fault will not show itself, ask the work-advisor with what you tried, and try what it says: `~/.local/share/factory/bin/work-advisor <Bead id> "<question>"`.
 If it still will not show, change nothing, finish with that criterion unmet, and list what you tried.

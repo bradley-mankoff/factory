@@ -288,13 +288,16 @@ void test("the builder, the agent of a small task and the reviewers get the same
 	assert.ok(!(prompts.resolve ?? "").includes("# What good work is"), "the agent that settles a clash is no builder and no reviewer");
 });
 
-void test("the printed work prompt names the fault and tidy-up playbooks in one line each, saying when to open which, and holds neither playbook's text (fac-as77.195.1)", () => {
+void test("the printed work prompt names all four playbooks in one line each, saying when to open which, and holds none of their text (fac-as77.195.1, fac-as77.195.2)", () => {
 	const prompts = buildPrompts("");
 	const work = prompts.work ?? "";
+	const kinds = ["fault", "tidy", "instructions", "data"];
 
-	for (const [file, kind, other] of [
-		["playbook-fault.md", "fault", "tidy"],
-		["playbook-tidy-up.md", "tidy", "fault"],
+	for (const [file, kind] of [
+		["playbook-fault.md", "fault"],
+		["playbook-tidy-up.md", "tidy"],
+		["playbook-agent-instructions.md", "instructions"],
+		["playbook-data.md", "data"],
 	] as const) {
 		const naming = work.split("\n").filter((line) => line.includes(`~/.local/share/factory/prompts/guides/${file}`));
 		assert.equal(naming.length, 1, `${file} is named in one line of the work prompt`);
@@ -302,11 +305,17 @@ void test("the printed work prompt names the fault and tidy-up playbooks in one 
 		// The path itself holds the file's name, so take it out before looking for the kind the line names.
 		const rest = (naming[0] ?? "").replace(`~/.local/share/factory/prompts/guides/${file}`, "").toLowerCase();
 		assert.ok(rest.includes(kind), `${file}'s line says when to open it: it names a ${kind}`);
-		assert.ok(!rest.includes(other), `${file}'s line does not name the other kind`);
 
-		for (const line of readFileSync(join(root, "prompts", "guides", file), "utf8").split("\n").filter((text) => text.trim() !== "")) {
-			assert.ok(!work.includes(line), `the work prompt holds none of ${file}'s text`);
+		for (const other of kinds.filter((otherKind) => otherKind !== kind)) {
+			assert.ok(!rest.includes(other), `${file}'s line does not name the other kind ${other}`);
 		}
+
+		// A single line may rightly stand in both a playbook and the work prompt, such as "Delete before adding.",
+		// so look for the playbook's heading and its whole text, not for each of its lines (fac-as77.195.2).
+		const playbook = readFileSync(join(root, "prompts", "guides", file), "utf8").trim();
+		const heading = playbook.split("\n")[0] ?? "";
+		assert.ok(!work.includes(heading), `the work prompt holds none of ${file}'s text`);
+		assert.ok(!work.includes(playbook), `the work prompt holds none of ${file}'s text`);
 	}
 
 	for (const kind of ["task", "review_spec", "review_standards", "resolve"]) {

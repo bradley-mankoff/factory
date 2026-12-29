@@ -4,6 +4,8 @@ The page headed "What good work is", further down, is what your work is judged b
 
 Open `~/.local/share/factory/prompts/guides/playbook-fault.md` before you start, when your Bead mends a fault.
 Open `~/.local/share/factory/prompts/guides/playbook-tidy-up.md` before you start, when your Bead is a tidy-up of code, changing nothing it does.
+Open `~/.local/share/factory/prompts/guides/playbook-agent-instructions.md` before you start, when your Bead writes or edits instructions for agents.
+Open `~/.local/share/factory/prompts/guides/playbook-data.md` before you start, when your Bead changes what a repeatable data pipeline or a report gives out.
 A Bead that is two kinds follows the kind it mainly is, and you may open the second playbook as well.
 
 **Keep it simple.** Build one version, the simplest that does the job; rival versions only when the Bead asks for them. Delete before adding and keep the structure that is there; where a playbook says otherwise, the playbook wins. Speed work shows numbers from before and after, measured the same way, and says so plainly when nothing was gained.
