@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { root, epic, epicBranch, git, ref, fileAt, lastLandingLine, countingCheck, checkRuns, concurrentWriter, runBd, makeMac } from "./fixtures/land-mac.ts";
 import type { Mac } from "./fixtures/land-mac.ts";
+import { recordManager } from "./fixtures/factory-home.ts";
 
 /** Another Epic's work lands on develop, as one file with this content. */
 const landOnDevelop = (mac: Mac, file: string, content: string): void => {
@@ -663,6 +664,7 @@ void test("a resolver that judges the two changes opposite puts one decision Ask
 	try {
 		clashOnDevelop(mac);
 		mac.approveEpicReview(undefined, "develop");
+		recordManager(mac.home, `eo-repo-${epic}`, { role: "eo", folder: mac.repo, epic });
 		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
 		const developBefore = ref(mac, "develop");
 		const epicBranchBefore = ref(mac, epicBranch);
@@ -677,15 +679,17 @@ void test("a resolver that judges the two changes opposite puts one decision Ask
 		git(worktree, "merge", "--abort");
 
 		const question = "If the Epic wins, you won't see a prompt when saving. If the destination wins, every save asks first. Which should you see?";
-		const result = runResolverNode(mac, worktree, artifacts, "opposite", { splice: { "$resolve.output.question": question } });
+		const result = runResolverNode(mac, worktree, artifacts, "opposite", { env: { FACTORY_PM_AGENT: `em-repo-${epic}` }, splice: { "$resolve.output.question": question } });
 
 		assert.equal(result.status, 0, result.stderr);
 		const asks = mac.comments(epic).filter((comment) => comment.startsWith("Ask: "));
 		assert.equal(asks.length, 1, "exactly one Ask stands on the Epic");
 		assert.match(asks[0], /^Ask: decision$/m, "the Ask is a decision Ask");
+		assert.match(asks[0], /^Asked by: eo-repo-fac-9$/m, "the Ask is recorded in the Epic Owner's name, the Manager bin/finish will tell, not in the step's own pane");
 		assert.equal(asks[0].split("\n").at(-1), `Question: ${question}`, "the Ask holds the resolver's question exactly as worded, apostrophe and all");
 		assert.ok(mac.bead(epic).labels.includes("waiting-on-human"), "the Epic waits on the Human");
 		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /put one decision Ask/, "the ending note bin/finish reports");
+		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /the question is to be shown in full in the Manager's pane/, "the ending note says the question is to be shown in full in the Manager's pane");
 
 		assert.equal(ref(mac, epicBranch), epicBranchBefore, "the Epic branch did not move");
 		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
@@ -912,13 +916,15 @@ void test("a landing-follows resolver that judges the two sides opposite puts on
 		git(worktree, "merge", "--abort");
 
 		const question = "If the landing branch wins, you won't see the followed work's prompt. If the followed branch wins, every save asks first. Which should you see?";
-		const result = runResolverNode(mac, worktree, artifacts, "opposite", { env, splice: { "$resolve.output.question": question } });
+		const result = runResolverNode(mac, worktree, artifacts, "opposite", { env: { ...env, FACTORY_PM_AGENT: `em-repo-${epic}` }, splice: { "$resolve.output.question": question } });
 
 		assert.equal(result.status, 0, result.stderr);
 		const asks = mac.comments(epic).filter((comment) => comment.startsWith("Ask: "));
 		assert.equal(asks.length, 1, "exactly one Ask stands on the Epic");
 		assert.equal(asks[0].split("\n").at(-1), `Question: ${question}`, "the Ask holds the resolver's question exactly as worded");
+		assert.match(asks[0], /^Asked by: pm-repo$/m, "with no Epic Owner that has run, the Ask is recorded in the Project Manager's name, the Manager bin/finish will tell");
 		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /put one decision Ask on Bead fac-9 and landed nothing, with the landing branch base and the followed branch develop as they were/, "the ending note bin/finish reports");
+		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /the question is to be shown in full in the Manager's pane/, "the landing-follows ending note says the question is to be shown in full in the Manager's pane");
 		assert.equal(ref(mac, "base"), baseBefore, "the landing branch did not move");
 		assert.equal(ref(mac, "develop"), developBefore, "the followed branch did not move");
 		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");

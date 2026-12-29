@@ -679,6 +679,35 @@ void test("a Bead's Epic Owner is named with whether it runs, has run and stoppe
 	assert.match(stopped.run("epic-owner-pane", ["app-1.1"], { cwd: stoppedFolder }).stdout, /state=stopped\nstatus=closed\n/);
 });
 
+void test("the Manager that hears of an Epic is its Owner where he qualifies and otherwise its Project Manager, in the one answer bin/finish and a Workflow both ask", async () => {
+	const mac = factoryHome();
+	const cwd = epic(mac);
+
+	assert.equal(mac.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd }).stdout, "eo-app-app-1\n", "a running Owner is the Owner that qualifies");
+	assert.equal(mac.run("epic-owner-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd }).stdout, "eo-app-app-1\n", "a running Owner hears of its Epic");
+
+	const alone = factoryHome();
+	const aloneFolder = epic(alone, false);
+
+	assert.equal(alone.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd: aloneFolder }).stdout, "", "an Owner this Mac has no record of does not qualify");
+	assert.equal(alone.run("epic-owner-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd: aloneFolder }).stdout, "pm-app\n", "where no Owner qualifies, the Project Manager hears of the Epic");
+
+	const stoppedOpen = factoryHome();
+	const openFolder = stoppedOpen.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
+	await stopManager(stoppedOpen.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: openFolder, pane: "p1", state: "idle" }));
+
+	assert.equal(stoppedOpen.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd: openFolder }).stdout, "eo-app-app-1\n", "a stopped Owner on an Epic that is not closed qualifies");
+	assert.equal(stoppedOpen.run("epic-owner-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd: openFolder }).stdout, "eo-app-app-1\n", "a stopped Owner on an open Epic hears of it");
+
+	const stopped = factoryHome();
+	const stoppedFolder = stopped.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }, { id: "app-1.1", parent: "app-1" }] });
+	await stopManager(stopped.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: stoppedFolder, pane: "p1", state: "idle" }));
+
+	assert.equal(stopped.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd: stoppedFolder }).stdout, "", "a stopped Owner on a closed Epic does not qualify");
+	assert.equal(stopped.run("epic-owner-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd: stoppedFolder }).stdout, "pm-app\n", "where the Epic is closed, the Project Manager hears of it");
+	assert.equal(stopped.run("epic-owner-pane", ["--hears", "app-9", "em-app-app-1"], { cwd: stoppedFolder }).stdout, "pm-app\n", "where bd names no Epic, the Project Manager hears of it");
+});
+
 /** Calls factory_core.managers.bring_back for a label's newest record, as a caller that opens a stopped Manager does. */
 const bringBackCall = `import sys
 sys.path.insert(0, ${JSON.stringify(join(root, "bin"))})

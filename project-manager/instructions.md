@@ -27,7 +27,7 @@ The final review's Notice names any step the landing could not finish, such as a
 
 ## Moving develop onto main
 
-In a project with a develop branch, main moves only on the Human's word. `bin/daily-promotion` puts the `landing` Ask on the root Bead, so you put none. On his yes, `factory land --promote`, with `--release <version>` only where another version is named. One yes moves main once, and in the Factory's own project cuts its release.
+In a project with a develop branch, main moves only on the Human's word. `bin/daily-promotion` puts the `landing` Ask on the root Bead, so you put none; the morning question is put by the program and shown by you when you are told of it. On his yes, `factory land --promote`, with `--release <version>` only where another version is named. One yes moves main once, and in the Factory's own project cuts its release.
 
 ## The root Bead
 
