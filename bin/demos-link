@@ -1,34 +1,56 @@
 #!/bin/sh
-# Prints the private link a Human gate's demo video is reached at, or nothing.
+# Prints the address a Human gate's demo is reached at, or nothing.
 #
-#   demos-link <run id> <demos folder>
+#   demos-link <run id> <demos folder> [slideshow|video]
 #
-# A Run records its video as <run id>.mp4 in the demo folder install makes,
-# ~/.local/share/factory/demos, and the Mac's Profile DEMOS_URL is the base address that
-# folder is reached at, so the link is <DEMOS_URL>/<run id>.mp4 (fac-3mz.7). When the
-# Profile asks for it with DEMOS_SERVE=tailscale, install serves the folder from a local web
-# server on the loopback address and forwards the Mac's /demos path to it, and only the
-# Mac's own tailnet can reach that, so the video never leaves the Human's devices
-# (fac-3mz.10).
+# A Run makes its demo as <run id>.html (a slideshow, the usual form) in the demo folder
+# install makes, ~/.local/share/factory/demos, or as <run id>.mp4 where its Bead asked
+# for a video. This one helper answers which demo a Run left and its address, so the
+# Workflow, `factory asks` and the status page ask here and look for no file name of
+# their own (fac-as77.170.2): with no kind named, the slideshow is answered when it is
+# there and otherwise the video; with a kind named, only that kind is answered.
 #
-# Nothing is printed when the Profile names no DEMOS_URL, or when the folder holds no
-# video for the Run: a link to a missing file would fail the Human's tap. The Project
-# Manager deletes the video once the gate is answered, so a gate's link stops working
-# after its answer, as it should. The exit status is 0 either way, so a caller that only
-# wants the link reads empty output as "none".
+# The Mac's Profile DEMOS_URL is the base address that folder is reached at, so the
+# link is <DEMOS_URL>/<run id>.html or .mp4 (fac-3mz.7). When the Profile asks for it
+# with DEMOS_SERVE=tailscale, install serves the folder from a local web server on the
+# loopback address and forwards the Mac's /demos path to it, and only the Mac's own
+# tailnet can reach that, so the demo never leaves the Human's devices (fac-3mz.10).
+# When the Profile names no DEMOS_URL, the file's path in the demo folder is printed
+# instead, so a gate's message can still name where the demo is.
+#
+# Nothing is printed when the folder holds no such demo for the Run: an address to a
+# missing file would fail the Human's tap. The Epic Manager deletes the demo once the
+# gate's answer has been acted on, so a gate's link stops working after its answer, as
+# it should. The exit status is 0 with a demo or without, so a caller that only wants the
+# address reads empty output as "none".
 set -u
-run=${1:?usage: demos-link <run id> <demos folder>}
-demos=${2:?usage: demos-link <run id> <demos folder>}
+run=${1:?usage: demos-link <run id> <demos folder> [slideshow|video]}
+demos=${2:?usage: demos-link <run id> <demos folder> [slideshow|video]}
+# The endings this call answers for, the usual form first.
+case ${3:-} in
+	"") endings="html mp4" ;;
+	slideshow) endings=html ;;
+	video) endings=mp4 ;;
+	*)
+		printf 'usage: demos-link <run id> <demos folder> [slideshow|video]\n' >&2
+		exit 2
+		;;
+esac
+base=
 profile=$HOME/.config/factory/profile
-[ -f "$profile" ] || exit 0
-# The Profile is a plain shell file, so it is sourced as install and start do; a DEMOS_URL
-# the caller's shell inherited must not stand in for one the Profile does not name.
-url=$(
-	unset DEMOS_URL
-	# shellcheck source=/dev/null
-	. "$profile" >/dev/null 2>&1
-	printf '%s' "${DEMOS_URL-}"
-)
-[ -n "$url" ] || exit 0
-[ -s "$demos/$run.mp4" ] || exit 0
-printf '%s/%s.mp4\n' "${url%/}" "$run"
+if [ -f "$profile" ]; then
+	# The Profile is a plain shell file, so it is sourced as install and start do; a DEMOS_URL
+	# the caller's shell inherited must not stand in for one the Profile does not name.
+	base=$(
+		unset DEMOS_URL
+		# shellcheck source=/dev/null
+		. "$profile" >/dev/null 2>&1
+		printf '%s' "${DEMOS_URL-}"
+	)
+fi
+base=${base:-$demos}
+for ending in $endings; do
+	[ -s "$demos/$run.$ending" ] || continue
+	printf '%s/%s.%s\n' "${base%/}" "$run" "$ending"
+	exit 0
+done
