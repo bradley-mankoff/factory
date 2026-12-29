@@ -15,6 +15,7 @@
   --font-system-ui: system-ui, sans-serif;
   --font-sans: var(--font-system-ui);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --font-weight-5: 500;
   --font-weight-6: 600;
   --font-weight-7: 700;
   --font-lineheight-2: 1.375;
@@ -440,8 +441,8 @@ summary button::after, #global button::after, #menu-button::after, .control-reac
 .chain-message-refused { color: var(--failed); }
 .settings-window input, .settings-window select, .settings-window button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-sizing: border-box; }
 @media (max-width: 720px) {
-#sidebar { display: none; }
-#sidebar.open { display: block; }
+/* The opened pages lie over the page below Menu, so Menu stays under the thumb that opened them and a second tap closes them. */
+#sidebar.open { position: absolute; top: calc(var(--size-2) + var(--control-height) + var(--size-1)); left: var(--size-2); z-index: 3; min-width: 11rem; padding: var(--size-1) var(--size-2); background: var(--bg); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); }
 #menu-button { display: block; }
 }
 @media (min-width: 721px) {

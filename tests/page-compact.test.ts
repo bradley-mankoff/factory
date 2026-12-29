@@ -267,6 +267,10 @@ void test("at 375 by 812 the top is compact: Menu shares the title's line, the G
 	const shiftedMenu = reopened.menu;
 
 	assert.ok(shiftedMenu, "Menu still stands with the pages open");
+	assert.deepEqual(shiftedMenu, menuBox, "and has not moved, so a second tap in the same place closes them");
+	const pages = await page.locator("#sidebar").boundingBox();
+
+	assert.ok(pages && pages.y >= menuBox.y + menuBox.height, `the pages open below Menu: ${JSON.stringify(pages)}`);
 	await click(shiftedMenu.x - 2, shiftedMenu.y + shiftedMenu.height / 2);
 	assert.equal(await page.evaluate((_where: string) => document.querySelector("#sidebar")?.className ?? "", ""), "", "a click just left of Menu reaches it and closes the pages again");
 	const settled = await compact(page);
