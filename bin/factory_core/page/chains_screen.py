@@ -2,8 +2,8 @@
 pi-chains-config, the settings program the installed pi-chains package ships.
 
 The program is asked about both of the Factory's pi folders, the Managers' and the Runs', so
-it offers only models every agent can run, and it is never handed PI_CHAINS_FILE: a Manager's
-pane may set that name to its own Chains, and this screen changes the whole Mac's. Its get
+it offers only models every agent can run, and it is never handed a pane's PI_CHAINS_FILE: a
+Manager's pane may set that name to its own Chains, and this screen changes the whole Mac's. Its get
 document repeats the whole list of offered models for every role, several hundred models
 over several roles, so this module sends that list once and keeps none of the move-at
 percents, which stay with /chains --holistic. A save sends one role only, with what that
@@ -20,6 +20,7 @@ never reaches the person.
 import json
 import os
 import subprocess
+import tempfile
 import threading
 from factory_core.page.bar_config import parse_bar_config, refusal_sentence
 from factory_core.place import BIN, FACTORY_ROOT
@@ -85,20 +86,46 @@ def chains_argv(program, command):
     return argv
 
 
-def get_document(program):
+def ask_document(program, chains_file=None):
     """The settings program's get document as data, or None when it cannot be read whole.
 
-    Read through run_bounded, started as `env -u PI_CHAINS_FILE` because run_bounded passes
-    the environment on as it is: a Manager's pane may set that name to its own Chains, and
-    this screen reads the whole Mac's.
+    Read through run_bounded, started through `env` because run_bounded passes the
+    environment on as it is: a Manager's pane may set PI_CHAINS_FILE to its own Chains, and
+    this screen reads the whole Mac's, or the file named here.
     """
+    named = [f"PI_CHAINS_FILE={chains_file}"] if chains_file else ["-u", "PI_CHAINS_FILE"]
     try:
-        result = run_bounded(["env", "-u", "PI_CHAINS_FILE", *chains_argv(program, "get")], default_timeout=30)
+        result = run_bounded(["env", *named, *chains_argv(program, "get")], default_timeout=30)
     except OSError:
         return None
     if result is None:
         return None
     return parse_bar_config(result.stdout)
+
+
+def get_document(program):
+    """This Mac's get document, always with the offered models in it, or None when either
+    cannot be read.
+
+    The program names the offered models only beside a role the file holds, and a fresh Mac's
+    file holds none, which says nothing about what the Mac can use. So the program is then
+    asked about a scratch file with one empty role, and this Mac's own file is not written
+    by a read. The scratch role is in no list of roles, so it is never shown.
+    """
+    document = ask_document(program)
+    if document is None or file_roles(document):
+        return document
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            scratch = os.path.join(folder, "chains.json")
+            with open(scratch, "w") as handle:
+                json.dump({"scratch": []}, handle)
+            offered = ask_document(program, scratch)
+    except OSError:
+        return None
+    if offered is None:
+        return None
+    return {**document, "fields": [*document["fields"], *(field for field in offered["fields"] if isinstance(field, dict) and field.get("id") == "chain.scratch")]}
 
 
 def set_document(program, given):

@@ -77,7 +77,8 @@ const scratchChains = (mac: Home, roles: Array<string>, offered: Array<string> =
 
 	const body = String.raw`#!/usr/bin/env python3
 import json, os, sys
-CHAINS = __FILE__
+PANE = os.environ.get("PI_CHAINS_FILE", "")
+CHAINS = PANE if os.path.isfile(PANE) else __FILE__
 OFFERED = __OFFERED__
 LEVELS = __LEVELS__
 with open(__CALLS__, "a") as log:
@@ -473,6 +474,22 @@ void test("a Factory role the file does not hold is listed with no models and ca
 		roles: [roles[0], roles[1], "extra-role", missing].map((name) => ({ name })),
 		[`chain.${missing}`]: [{ model: "test-provider/beta", thinking: "low", seats: [], fast: false }],
 	}, "the same save names every role the file holds, which is how the program accepts a new one");
+});
+
+void test("on a fresh Mac, whose Chains file holds no role, the models are offered and a role can be given one", async () => {
+	const mac = factoryHome();
+	const roles = factoryRoles();
+	const scratch = scratchChains(mac, roles);
+	writeFileSync(scratch.file, "{}\n");
+	const { page } = await serveChains(mac, scratch.program);
+	const data = await chainsAt(page);
+	assert.deepEqual(data.chains?.models, offeredModels, "the models this Mac can use are offered");
+	assert.deepEqual(data.chains?.thinking, thinkingLevels);
+	assert.deepEqual(data.chains?.roles.map((each) => [each.name, each.entries]), roles.map((name) => [name, []]), "the Factory's roles alone, each with no models");
+	assert.equal(readFileSync(scratch.file, "utf8"), "{}\n", "looking at the page writes nothing");
+	const saved = await save(page, { role: roles[0], expected: [], entries: [{ model: "test-provider/beta", thinking: "low", seats: [], fast: false }] });
+	assert.equal(saved.status, 200, saved.body.message);
+	assert.deepEqual(promised<unknown>(readFileSync(scratch.file, "utf8")), { [roles[0]]: [{ model: "test-provider/beta", thinking: "low" }] });
 });
 
 // The screen in a stand-in browser.
