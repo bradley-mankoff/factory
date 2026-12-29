@@ -507,10 +507,8 @@ export default function record(pi: ExtensionAPI): void {
 		writeSession(lastCtx);
 	});
 
-	// An opening, by the reading tool or a shell command alike: the result names a file in an
-	// installed guides folder and holds that file's first line, so a result that only lists or
-	// searches for the file's name, and a failed read (whose result holds no first line), do not
-	// count — but a shell command that printed the guide and then ended in error does.
+	// The event's error mark is not read: a shell command can print a guide and then end in error,
+	// and the guide was opened all the same.
 	pi.on("tool_result", (event, ctx) => {
 		lastCtx = ctx;
 
