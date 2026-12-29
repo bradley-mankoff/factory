@@ -154,7 +154,8 @@ def limit_number(value):
 
 def project_limit():
     """The most projects that may be going at once on this Mac, or None for no limit:
-    the empty value, which is how the settings list reads a hand-typed none."""
+    the empty value, which is how the settings list reads a hand-typed none and
+    an empty line."""
     named = settings.get_value("MAX_PROJECTS")
     return None if named == "" else limit_number(named)
 

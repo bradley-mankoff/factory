@@ -160,6 +160,21 @@ void test("with no limit every project that has work goes, and the settings list
 	assert.equal(motion(mac).limit, 4);
 });
 
+void test("an empty project limit line means no limit, and a missing line gives the default", () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=6\n");
+	assert.equal(motion(mac).limit, 6, "the good project limit counts before the line is emptied");
+
+	mac.profile("MAX_PROJECTS=\n");
+	assert.equal(motion(mac).limit, null, "an emptied project limit line is no limit, though 6 was read before");
+
+	mac.profile('MAX_PROJECTS=""\n');
+	assert.equal(motion(mac).limit, null, "a quoted emptied project limit line is no limit too");
+
+	mac.profile("MAX_RUNS=4\n");
+	assert.equal(motion(mac).limit, 4, "a missing project limit line still gives the default");
+});
+
 void test("a project with an answer nobody acted on goes though no Bead is ready", () => {
 	const mac = factoryHome();
 	withManager(mac, "answered", { beads: [{ id: "a-1", status: "in_progress", labels: ["answered"] }] });

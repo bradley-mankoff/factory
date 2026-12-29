@@ -813,6 +813,63 @@ void test("a missing or empty key gives the default with no warning", () => {
 	});
 });
 
+void test("an empty project limit line means no limit with no warning, and a missing line still gives the default", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_PROJECTS=6\n");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "6", "the good project limit reads as itself before the line is emptied");
+
+		harness.setProfile("MAX_RUNS=\nMAX_PROJECTS=\n");
+		const emptied = listedEntry(harness, "MAX_PROJECTS");
+		assert.equal(emptied["value"], "", "an emptied project limit line is no limit, in the empty form every other reader takes for none");
+		assert.equal(emptied["warning"], null, "an emptied project limit line warns about nothing");
+		assert.match(blockFor(harness.run(["settings", "MAX_PROJECTS"]).stdout, "MAX_PROJECTS"), /Value: none/, "the terminal shows the emptied project limit as no limit");
+		const runs = listedEntry(harness, "MAX_RUNS");
+		assert.equal(runs["value"], "4", "an emptied Run limit still reads as its default");
+		assert.equal(runs["warning"], null, "an emptied Run limit warns about nothing");
+
+		harness.setProfile('MAX_PROJECTS=""\n');
+		const quoted = listedEntry(harness, "MAX_PROJECTS");
+		assert.equal(quoted["value"], "", "a quoted empty project limit line is no limit too");
+		assert.equal(quoted["warning"], null, "a quoted empty project limit line warns about nothing");
+
+		harness.setProfile("MAX_RUNS=4\n");
+		const missing = listedEntry(harness, "MAX_PROJECTS");
+		assert.equal(missing["value"], "4", "a missing project limit line still reads as its default");
+		assert.equal(missing["warning"], null, "a missing project limit line warns about nothing");
+	});
+});
+
+void test("a mistyped project limit falls back to no limit when its last good reading was the empty line", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_PROJECTS=\n");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "", "the empty line reads as no limit");
+		const record: unknown = JSON.parse(readFileSync(join(harness.home, ".local", "share", "factory", "settings-last-good.json"), "utf8"));
+		assert.ok(isRecord(record), "the last good record parses");
+		assert.equal(record["MAX_PROJECTS"], "none", "the empty line notes the word none as its last good value, as a typed none does");
+
+		harness.setProfile("MAX_PROJECTS=bogus\n");
+		const mistyped = listedEntry(harness, "MAX_PROJECTS");
+		assert.equal(mistyped["value"], "", "behind a mistyped line the noted no limit is in use again");
+		assert.match(String(mistyped["warning"] ?? ""), /last good value 'none'/, "the warning names the noted no limit in use meanwhile");
+	});
+});
+
+void test("changing another setting leaves an empty project limit line as it stands", () => {
+	onMac((harness) => {
+		harness.setProfile("MAX_RUNS=4\nMAX_PROJECTS=\n");
+		const changed = harness.run(["settings", "MAX_RUNS", "5"]);
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		assert.equal(harness.readProfile(), "MAX_RUNS=5\nMAX_PROJECTS=\n", "only the Run limit line changed");
+		assert.doesNotMatch(changed.stdout, /MAX_PROJECTS changed/, "the emptied project limit did not move with the change");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "", "the emptied line still reads as no limit afterwards");
+
+		harness.setProfile('MAX_RUNS=5\nMAX_PROJECTS=""\n');
+		const again = harness.run(["settings", "MAX_RUNS", "6"]);
+		assert.equal(again.status, 0, again.stderr || again.stdout);
+		assert.equal(harness.readProfile(), 'MAX_RUNS=6\nMAX_PROJECTS=""\n', "a quoted emptied project limit line stands as it was too");
+	});
+});
+
 void test("a Profile the shell cannot read gives every setting its last good value with a warning, and no reading changes its text", () => {
 	onMac((harness) => {
 		harness.setProfile("MAX_RUNS=5\nPRIORITY_FLOOR=P3\n");

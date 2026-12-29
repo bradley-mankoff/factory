@@ -6,7 +6,9 @@ included (fac-as77.145.1, fac-as77.145.2), so no program acts on a wrong value a
 program ignored. The
 Profile (`~/.config/factory/profile`) is a shell file: a value in use is what a shell
 sourcing it would leave — the last line for a key wins, and a value may refer to the
-home folder or another line — and a missing or empty key gives the entry's default.
+home folder or another line — and a missing key gives the entry's default, and an empty
+one gives it too, except where the entry has a default and allows none, where an empty
+line reads as the word none.
 Writing changes only that key's assignment — every physical line of it, with an
 `export` prefix and a trailing comment kept — (or adds one, or removes it when the new
 value is the default), leaves every other line and comment byte for byte, is atomic,
@@ -68,8 +70,8 @@ the file that is not allowed leaves the record alone: the noted value is used, o
 the entry's default when none was noted, and the reading carries a warning naming
 what the file holds, what is allowed and the value in use. One trailing carriage
 return is dropped before a value is checked, so a Profile with Windows line endings
-reads as it was meant and warns about nothing. A missing or empty key is no
-mistake and gives the default, with no warning. A hand-typed none, in any case,
+reads as it was meant and warns about nothing. A missing key and an empty one
+are no mistake and give no warning. A hand-typed none, in any case,
 where none is allowed and no choice bears that name, is no value either: it reads
 as empty, never as the word none a program could take for an address or a name;
 where none means no it reads as no, and where none is itself a choice it stands.
@@ -255,7 +257,7 @@ SETTINGS = [
     ),
     _entry(
         "MAX_PROJECTS", "Projects going at once",
-        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free, counting one with an open Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set going whatever it says. 0 sets no project going by itself while those already going carry on, and one the person names still starts.",
+        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free, counting one with an open Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set going whatever it says. 0 sets no project going by itself while those already going carry on, and one the person names still starts. An empty line means no limit, and a missing one the default.",
         "whole number", "4", "Runs and checks", "at once",
         minimum=0,
         allows_none=True,
@@ -397,6 +399,13 @@ def _none_means_no(setting):
     return setting["kind"] == "yes or no" and setting["allows_none"]
 
 
+def _empty_line_is_none(setting):
+    """Whether an empty line reads as the word none: where a setting has a default
+    of its own and allows none, an empty line is none, and a missing line alone
+    gives the default. Every other empty line gives the default as before."""
+    return setting["allows_none"] and bool(setting["default"])
+
+
 def allowed_words(entry):
     """What values an entry takes, in plain words, for showing and for a refusal."""
     kind = entry["kind"]
@@ -490,8 +499,9 @@ def _canonical(entry, value):
         _refuse_value(entry, "a value with a line break")
     # Where an entry allows none, the word none stands for no value in every kind,
     # so a name, address, folder or list is never saved holding the literal word. A setting with
-    # a default keeps the word, because an empty line there reads as the default; where none
-    # means no, it saves as no instead.
+    # a default keeps the word in the Profile, because saving none as empty there would
+    # take its line away and read as the default, not as none; where none means no, it
+    # saves as no instead.
     if entry["allows_none"] and value.lower() == "none":
         return "no" if _none_means_no(entry) else ("none" if entry["default"] else "")
     kind = entry["kind"]
@@ -610,7 +620,8 @@ def _sourced_values(profile, shown_as=None):
 def profile_values(profile, keys):
     """What a Profile holds for `keys`, as a shell sourcing it would leave them, or a
     refusal: for a reader of a setting's lines as written, with no last good value in
-    their place, and of keys the list no longer holds."""
+    their place, and of keys the list no longer holds. A key no line sets is absent,
+    as a shell leaves it unset, where a key set empty stands as ""."""
     return _source(profile, None, keys)
 
 
@@ -623,13 +634,16 @@ def _source(profile, shown_as, keys=None):
     values at all. A Profile the shell cannot parse (`sh -n` with the same shell) is
     refused rather than guessed at: sourcing a broken file under `sh -c` reports the
     error and carries on, which would read a swallowed line as an empty value and
-    could lose it on the next rewrite.
+    could lose it on the next rewrite. A key no line sets is left out of the values,
+    and a key set empty stands as "": each printed line carries an `x` before the
+    value exactly where the shell found the key set (`${KEY+x}`), so the two are
+    told apart here, once, and every reading follows.
     """
     if not os.path.isfile(profile):
         return {}
     _require_parses(profile, shown_as)
     keys = keys or [entry["key"] for entry in SETTINGS]
-    prints = "; ".join(f'printf "__{key}__=%s\\n" "${{{key}-}}"' for key in keys)
+    prints = "; ".join(f'printf "__{key}__=%s%s\\n" "${{{key}+x}}" "${{{key}-}}"' for key in keys)
     script = "unset " + " ".join(keys) + '; . "$1"; ' + prints
     try:
         sourced = subprocess.run(
@@ -649,14 +663,17 @@ def _source(profile, shown_as, keys=None):
         if output.endswith("\n"):
             output = output[:-1]
         current = None
+        seen = set()
         for line in output.split("\n") if output else []:
             match = re.fullmatch(r"__(%s)__=(.*)" % "|".join(keys), line)
             if match:
                 current = match.group(1)
-                values[current] = match.group(2)
-            elif current is not None:
+                seen.add(current)
+                if match.group(2).startswith("x"):
+                    values[current] = match.group(2)[1:]
+            elif current is not None and current in values:
                 values[current] += "\n" + line
-        if len(values) == len(keys):
+        if seen == set(keys):
             return values
     raise Refused(f"the Profile at {_shown_path(shown_as or profile)} could not be read as a shell file")
 
@@ -671,9 +688,18 @@ def _in_use_value(entry, values):
     capitals in a yes-or-no value, read here as the saved form they would be
     handed over in on any reading (`_as_a_saved_value`); the values a change
     writes already stand in that form, so the check against them is unchanged.
+    A key no line set is absent from `values` and gives the default, where a key
+    set empty gives the default too — or the word none, read as no where none
+    means no, where `_empty_line_is_none` says so, as `_resolve_setting` reads it.
     """
-    value = values.get(entry["key"], "")
-    return _as_a_saved_value(entry, _default(entry) if value == "" else value)
+    value = values.get(entry["key"])
+    if value is None:
+        raw = _default(entry)
+    elif value == "":
+        raw = _with_none_as_no(entry, "none") if _empty_line_is_none(entry) else _default(entry)
+    else:
+        raw = value
+    return _as_a_saved_value(entry, raw)
 
 
 def _last_good_path():
@@ -893,10 +919,12 @@ def _with_none_as_empty(setting, value):
 
     The settings command saves none as empty for such a setting with no default of
     its own; where such a setting has a default and none does not mean no, it keeps
-    the word none in the Profile, because an empty line there reads as that default
-    (see `_canonical`). For those settings a hand-typed none is read here as empty,
-    so read back as the word it reached a program as a library's address or a part's
-    name. Applied after `_with_none_as_no`, so a setting whose none means no reads
+    the word none in the Profile, because saving it as empty would take its line
+    away and read as the default, not as none (see `_canonical`). For those settings
+    a hand-typed none is read here as empty, never as the word a program could take
+    for a library's address or a part's name; an empty line where
+    `_empty_line_is_none` says so reaches here as the word none first, and is read
+    the same way. Applied after `_with_none_as_no`, so a setting whose none means no reads
     as no and never reaches here as the word. Where none is itself a choice, as for
     the phone, it stands."""
     if setting["allows_none"] and value.lower() == "none" and "none" not in (setting["choices"] or []):
@@ -929,8 +957,9 @@ def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
     """One setting's reading: the value in use, its warning or None, and the
     value to note in the record or None to leave the record alone.
 
-    `raw` is the value a shell sourcing the Profile left, with one trailing
-    carriage return dropped before it is checked. `unreadable` is why the
+    `raw` is the value a shell sourcing the Profile left, or None where no
+    line names the key, with one trailing carriage return dropped before it
+    is checked. `unreadable` is why the
     Profile could not be read at all, in the refusal's own words after the
     file's name, and counts as wrong for this setting as for every other.
     """
@@ -944,7 +973,11 @@ def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
             value = default
             warning = f"the Profile at {shown_profile} {unreadable}, so no good value was ever noted and the default '{shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
         return value, warning, None
+    if raw is None:
+        return default, None, default
     value = raw[:-1] if raw.endswith("\r") else raw
+    if value == "" and _empty_line_is_none(setting):
+        value = "none"
     if value == "":
         return default, None, default
     if _allowed_on_read(setting, value):
@@ -1014,7 +1047,7 @@ def _resolved_settings():
     resolved = []
     notes = {}
     for setting in SETTINGS:
-        value, warning, note = _resolve_setting(setting, sourced.get(setting["key"], ""), recorded, profile, unreadable)
+        value, warning, note = _resolve_setting(setting, sourced.get(setting["key"]), recorded, profile, unreadable)
         if note is not None:
             notes[setting["key"]] = note
         resolved.append((setting, value, warning))
@@ -1147,8 +1180,9 @@ def get_with_warning(key):
 
     The value is what the Profile names while it is allowed, its last good
     value while the file holds a value that is not allowed or cannot be read,
-    and its default when no good value was ever noted or the key is missing
-    or empty. A key the list does not hold is refused by name.
+    and its default when no good value was ever noted or the key is missing —
+    or empty, where an empty line gives the default rather than none.
+    A key the list does not hold is refused by name.
     """
     setting = entry(key)
     for one, value, warning in _read_settings():
@@ -1974,7 +2008,7 @@ def _change(key, canonical):
         # reports its last good value (or its default), as a reading would.
         # `_sourced_values` above still refuses a Profile the shell cannot
         # parse, so no change is ever made to one.
-        old, _, _ = _resolve_setting(setting, old_values.get(setting["key"], ""), _read_last_good(), profile)
+        old, _, _ = _resolve_setting(setting, old_values.get(setting["key"]), _read_last_good(), profile)
         updated, splices = _rewritten(content, setting, canonical, profile)
         moved = []
         # The check also runs when the rewrite left the text as it was but the

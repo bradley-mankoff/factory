@@ -122,7 +122,8 @@ MAX_RUNS=4
 # waking. Projects are set going in roadmap order as places come free, counting one with an open
 # Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set
 # going whatever it says. 0 sets no project going by itself while those already going carry on, and
-# one the person names still starts. It takes a whole number of at least 0, or none.
+# one the person names still starts. An empty line means no limit, and a missing one the default. It
+# takes a whole number of at least 0, or none.
 MAX_PROJECTS=4
 
 # Priority floor. The lowest project priority this Mac wakes and sets to work: only projects at or

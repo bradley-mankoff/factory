@@ -627,8 +627,12 @@ def carry_over(profile, person_dir):
         return "\n".join(_line(entry) for entry in _one_per_source(_addons_in(values) + carried + shipped))
 
     def parts_value(values):
-        old = [word for key in _OLD_PART_KEYS for word in settings_module.words_in(values[key])]
-        now = settings_module.words_in(values["PARTS"])
+        old = [
+            word
+            for key in _OLD_PART_KEYS
+            for word in settings_module.words_in(values.get(key, ""))
+        ]
+        now = settings_module.words_in(values.get("PARTS", ""))
         left_out = dict.fromkeys(word for word in old if word not in parts["choices"])
         if left_out:
             notes.append(f"note: not carried into PARTS, because install did nothing for them: {_listed(left_out)}")
