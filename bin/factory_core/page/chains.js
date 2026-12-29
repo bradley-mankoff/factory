@@ -251,8 +251,12 @@ function refreshRole(role) {
   if (role.gone) {words = 'No longer in the Chains file';}
   else if (first && !first.model) {words = 'No model chosen yet';}
   else if (first) {
-    parts.summary.append(makeElement('span', 'chain-summary-model', first.model));
-    words = ' · ' + first.thinking + (role.entries.length > 1 ? ` · ${role.entries.length - 1} more` : '');
+    // The model's own name stays whole beside its level, so a narrow row breaks after the provider.
+    const own = first.model.lastIndexOf('/') + 1;
+    const name = makeElement('span', 'chain-summary-name');
+    name.append(makeElement('span', 'chain-summary-model', first.model.slice(own)), makeElement('span', '', ' · ' + first.thinking));
+    parts.summary.append(makeElement('span', 'chain-summary-model', first.model.slice(0, own)), name);
+    words = role.entries.length > 1 ? ` · ${role.entries.length - 1} more` : '';
   }
 
   parts.summary.append(makeElement('span', '', words));

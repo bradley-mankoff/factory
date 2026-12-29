@@ -366,15 +366,16 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .setting-confirmation { border: var(--border-size-1) solid var(--caution); border-radius: var(--radius-2); background: var(--surface); padding: var(--size-2) var(--size-3); margin: var(--size-2) 0; }
 .setting-confirmation-words { margin: var(--size-1) 0; overflow-wrap: anywhere; }
 /* The Chains screen: a folded list to read first — each role one row under a hairline, its plain name beside its first model in mono, so eleven roles stand on one phone screen — and one role open at a time below its row. A long model name wraps inside the screen instead of widening it. Its hues mean one thing each, as the Runs page's do: green for the model in use and for a save that landed, yellow for the ones standing by to take over, red for a refusal, for a model this Mac can no longer use, and for changes not yet saved waiting on him, grey for a model nobody has chosen yet and while a save is on its way. An unavailable or empty entry wears its own state's colour wherever it stands, first included, never the in-use green. The model's name is a button — the tap that shows its finder — bordered and shadowed as everything tappable here is; the fold row keeps the Runs page's bare fold mark, with neither. */
-.chain-role { border-top: var(--border-size-1) solid var(--line); padding: var(--size-1) 0; }
-.chain-fold { position: sticky; top: 0; z-index: 1; background: var(--bg); border-radius: 0; padding: var(--size-1) 0; font-size: var(--font-size-1); }
+.chain-role { border-top: var(--border-size-1) solid var(--line); padding: 0; }
+.chain-fold { flex-wrap: wrap; row-gap: 0; position: sticky; top: 0; z-index: 1; background: var(--bg); border-radius: 0; padding: var(--size-1) 0; font-size: var(--font-size-1); }
 .chain-fold:hover { background: var(--bg); }
 .chain-role-body[hidden] { display: none; }
-.chain-role-name { font-weight: var(--font-weight-6); }
+.chain-role-name { flex: 0 0 8.25rem; font-weight: var(--font-weight-6); }
 .chain-summary { flex: 1; min-width: 0; color: var(--muted); font-family: var(--font-mono); font-size: var(--font-size-fluid-0); overflow-wrap: anywhere; }
 .chain-summary-model { color: var(--ink); }
+.chain-summary-name { display: inline-block; max-width: 100%; }
 .chain-summary-unavailable { color: var(--failed); font-weight: var(--font-weight-6); }
-.chain-dirty { flex: none; color: var(--failed); font-weight: var(--font-weight-6); font-size: var(--font-size-fluid-0); }
+.chain-dirty { flex: 0 0 100%; box-sizing: border-box; padding-left: calc(.75em + var(--size-2)); color: var(--failed); font-weight: var(--font-weight-6); font-size: var(--font-size-fluid-0); }
 .chain-dirty[hidden] { display: none; }
 .chain-role-body { padding: var(--size-1) 0 var(--size-2); }
 .chain-entry { border-top: var(--border-size-1) solid var(--line-soft); border-left: 4px solid var(--chain-state, var(--line-soft)); padding: var(--size-2) 0 var(--size-2) var(--size-2); min-width: 0; }

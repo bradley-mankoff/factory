@@ -1204,7 +1204,7 @@ void test("folded, the page is a list to read: each role's name, first model and
 	};
 
 	const screen = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/");
-	const workWords = seen(roleSection(screen, "work")).join(" ");
+	const workWords = seen(roleSection(screen, "work")).join("");
 	assert.match(workWords, /Work/);
 	assert.match(workWords, /test-provider\/alpha/);
 	assert.match(workWords, /high/);
@@ -1213,7 +1213,7 @@ void test("folded, the page is a list to read: each role's name, first model and
 	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-summary-unavailable").map((each) => each.textContent), [" · 1 unavailable"], "in the mark's own span, where the refused colour stands");
 	assert.doesNotMatch(workWords, /test-provider\/beta/, "the models after the first are not shown folded");
 	assert.equal(isOpen(roleSection(screen, "work")), false, "every role starts folded");
-	const eoWords = seen(roleSection(screen, "eo")).join(" ");
+	const eoWords = seen(roleSection(screen, "eo")).join("");
 	assert.match(eoWords, /Epic Owner/);
 	assert.match(eoWords, /gone-provider\/old/);
 	assert.match(eoWords, /max/);
@@ -1344,10 +1344,11 @@ void test("in Chrome at 375 by 812, eleven folded roles fit one screen, each sho
 	const chromePage = opened.page;
 	await until("the eleven folded roles", async () => (await chromePage.locator(".chain-role").count()) === 11);
 
-	type Measured = { height: number; sections: Array<{ bottom: number; text: string }>; visibleSaves: number };
+	type Measured = { height: number; modelsAt: Array<number>; sections: Array<{ bottom: number; text: string }>; visibleSaves: number };
 
 	const measured: Measured = await chromePage.evaluate((_before: string) => ({
 		height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+		modelsAt: [...new Set([...document.querySelectorAll(".chain-summary")].map((summary) => Math.round(summary.getBoundingClientRect().left)))],
 		sections: [...document.querySelectorAll(".chain-role")].map((section) => {
 			const box = section.getBoundingClientRect();
 
@@ -1357,6 +1358,7 @@ void test("in Chrome at 375 by 812, eleven folded roles fit one screen, each sho
 	}), "");
 
 	assert.ok(measured.height <= 812, `the folded page is no higher than one phone screen: ${measured.height}px`);
+	assert.equal(measured.modelsAt.length, 1, "the models of all roles begin at one line down the page, to be read as a column");
 	assert.ok(measured.sections.every((section) => section.bottom <= 812), "every role stands within the one screen, nothing below the fold");
 	roles.forEach((role, place) => {
 		assert.ok(measured.sections[place]?.text.includes(headingOf(role)), `${role} is named in its folded row`);
