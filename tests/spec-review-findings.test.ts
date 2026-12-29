@@ -1,7 +1,7 @@
 /**
  * A withheld spec review's findings reach the Bead, and the builder's mending pass receives
  * the spec review's small findings (fac-as77.47.1, fac-as77.193.1, fac-as77.193.2), and in
- * the final review its standards review receives the broken written rules as well; an approved spec review's notes reach the Bead as one
+ * the final review its builder receives only the small findings to mend; an approved spec review's notes reach the Bead as one
  * comment and leave the count bin/finish names in the landed Notice (fac-as77.47.2). The
  * final review's nodes do the same on the Epic, its withheld comments holding each verdict
  * intact and every finding with its class (fac-as77.47.4). In a build, the verdict step
@@ -50,9 +50,13 @@ const nodeBash = (workflow: string, id: string): string => nodeBody(join(root, "
  * apostrophe in either arrives as `'\''` at the splice and as a plain apostrophe in the
  * shell variable the node assigns. A build's steps after the loop read the same result as
  * $rounds.output, so both spellings are spliced. */
-const spliceSpecReview = (script: string, feedback: string, findings: Array<Finding>): string => script
+const spliceSpecReview = (script: string, feedback: string, findings: Array<Finding>, approved = true): string => script
 	.replaceAll("$spec.output.feedback", shellQuote(feedback))
 	.replaceAll("$spec.output.findings", shellQuote(JSON.stringify(findings)))
+	.replaceAll("$spec.output.approved", shellQuote(String(approved)))
+	.replaceAll("$verdict.output.feedback", shellQuote(feedback))
+	.replaceAll("$verdict.output.findings", shellQuote(JSON.stringify(findings)))
+	.replaceAll("$verdict.output.approved", shellQuote(String(approved)))
 	.replaceAll("$rounds.output.feedback", shellQuote(feedback))
 	.replaceAll("$rounds.output.findings", shellQuote(JSON.stringify(findings)));
 
@@ -442,54 +446,14 @@ void test("an approved spec review with no notes leaves no comment on the Bead a
 	}
 });
 
-void test("a withheld spec review's comment on the Epic holds the verdict and every finding with its class, backticks, dollar signs, quotes and line breaks intact, and no shell quoting", () => {
-	const run = makeRun();
-	const script = spliceSpecReview(nodeBash("factory-epic-review", "spec-withheld"), feedback, findings);
-
-	const result = run.node(script);
-
-	assert.equal(result.status, 0, `factory-epic-review's spec-withheld node: ${result.stderr}`);
-	assert.equal(run.comments().length, 1, "the withheld final spec review leaves one comment on the Epic");
-	const comment = run.comments()[0];
-	assert.ok(comment.includes("Spec review withheld approval in Run run-123; the Epic branch stays unlanded:"), "the comment names the withheld final spec review");
-	assert.ok(comment.includes(feedback.trim()), "the comment holds the verdict text exact, with no shell quoting around its apostrophe or double quotes");
-	assert.ok(!comment.includes(String.raw`'\''`), "the comment holds no shell-quote escape from the verdict");
-
-	for (const finding of findings) {
-		assert.ok(comment.includes(findingLine(finding)), `the comment holds the ${finding.class} finding with its class and needs_manager value: ${findingLine(finding)}`);
-	}
-
-	assert.ok(comment.includes(`saved at ${join(run.artifacts, "checks-output")}`), "the comment points to the saved whole checks output");
-	assert.equal(readFileSync(join(run.artifacts, "withheld"), "utf8"), "the spec review\n", "the withheld node leaves bin/finish the spec review's name");
-});
-
-void test("a withheld standards review's comment on the Epic holds its verdict intact in the same way and names the kept fix commit from the one helper sentence", () => {
-	const run = makeRun();
-	const fix = "0123456789abcdef0123456789abcdef01234567";
-	writeFileSync(join(run.artifacts, "fix-commit"), `${fix}\n`);
-	writeFileSync(join(run.artifacts, "epic-branch"), "fac-9-epic-work\n");
-	const script = nodeBash("factory-epic-review", "standards-withheld").replaceAll("$standards.output.feedback", shellQuote(feedback));
-
-	const result = run.node(script);
-
-	assert.equal(result.status, 0, `factory-epic-review's standards-withheld node: ${result.stderr}`);
-	assert.equal(run.comments().length, 1, "the withheld final standards review leaves one comment on the Epic");
-	const comment = run.comments()[0];
-	assert.ok(comment.includes("Standards review withheld approval in Run run-123; the Epic branch stays unlanded:"), "the comment names the withheld final standards review");
-	assert.ok(comment.includes(feedback.trim()), "the comment holds the verdict text exact, with no shell quoting around its apostrophe or double quotes");
-	assert.ok(!comment.includes(String.raw`'\''`), "the comment holds no shell-quote escape from the verdict");
-	assert.ok(comment.includes(`The fix commit ${fix} stays in this repo's shared git store; bring it onto Epic branch fac-9-epic-work by running 'git merge --ff-only ${fix}' in the Epic Manager's worktree.`), "the comment names the kept fix commit and the command that brings it onto the Epic branch");
-	assert.equal(readFileSync(join(run.artifacts, "withheld"), "utf8"), "the standards review\n", "the withheld node leaves bin/finish the standards review's name");
-});
-
-void test("the final review's handed-findings node gives its standards review every broken written rule and small finding and no other finding", () => {
+void test("the final review's handed-findings node gives its builder only the small findings, and no broken written rule, which is a refusal", () => {
 	const run = makeRun();
 	const script = spliceSpecReview(nodeBash("factory-epic-review", "handed-findings"), feedback, [brokenRule, ...findings]);
 
 	const result = run.node(script);
 
 	assert.equal(result.status, 0, `factory-epic-review's handed-findings node: ${result.stderr}`);
-	assert.equal(result.stdout.trim(), `${findingLine(brokenRule)}\n- small (needs_manager=false): README.md:4 says the old flag still works.`, "the final standards review receives what it is to settle, in order");
+	assert.equal(result.stdout.trim(), "- small (needs_manager=false): README.md:4 says the old flag still works.", "the builder receives only what it is to mend, in order");
 });
 
 void test("an approved final spec review's notes leave one comment on the Epic holding every note and no other finding, and leave bin/finish the note count", () => {

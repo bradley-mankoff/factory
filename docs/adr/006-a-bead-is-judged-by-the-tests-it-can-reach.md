@@ -9,7 +9,7 @@ In the seven days to 2026-12-26 this repo's whole suite ran about 340 times, for
 ## Decision
 
 1. **A project may name a Bead check** beside its full check. It judges a Bead that lands on its Epic's branch, at every step of that Bead's Run.
-2. **The full check judges the Epic**, once, in its final review, after both reviews approved and on the commit that would land. Every Bead belongs to an Epic, and a build of one that does not is refused at its start, so nothing reaches develop or main without the full check.
+2. **The full check judges the Epic**, in its final review, after the review approved and on the commit that would land -- once in each round that approves, and a round whose check fails is repaired and checked again on the repair commit, three rounds at most (fac-as77.206.3). Every Bead belongs to an Epic, and a build of one that does not is refused at its start, so nothing reaches develop or main without the full check.
 3. **A project that names no Bead check changes nothing.** Most whole checks here take seconds.
 4. **This repo's Bead check picks tests by the names they use.** A test here starts programs and imports nothing from them, so a list made from imports, the code map's included, misses it. The programs it starts stand in its text by name.
 
@@ -17,7 +17,7 @@ In the seven days to 2026-12-26 this repo's whole suite ran about 340 times, for
 
 - **A command the Epic Manager writes for each Bead.** 47 of 165 builds got none, so theirs ran the whole suite twice.
 - **Following names a second step**, to tests that use a program that uses the changed one. On 126 landed Beads that picked 73 percent of the suite's processor time on average, against 35 percent for one step.
-- **The whole suite before the Epic's two reviews**, where it ran until now. It finds a failing test before the reviews are spent, but it ran in vain for the 22 of 49 Epics a review then refused, and a second time whenever the second review changed a file, which it did for all 4 Factory Epics approved from 25 to 26 December. The two reviews together take less time than one run of the suite.
+- **The whole suite before the Epic's two reviews**, where it ran at the time. It found a failing test before the reviews were spent, but it ran in vain for the 22 of 49 Epics a review then refused, and a second time whenever the second review changed a file, which it did for all 4 Factory Epics approved from 25 to 26 December. The two reviews together took less time than one run of the suite.
 
 ## What it costs
 

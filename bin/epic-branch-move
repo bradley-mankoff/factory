@@ -2,8 +2,8 @@
 # epic-branch-move <epic branch> <reviewed head> <fix commit>: moves an Epic branch
 # to a review's fix commit, on origin and in the worktree holding the branch.
 #
-# The one move factory-epic-review's approve-epic node makes when its standards
-# review committed fixes on the joined commit and the recheck passed on them.
+# The one move factory-epic-review's approve-epic node makes when its builder
+# committed mends on the joined commit and the full check passed on them.
 # After the Profile's protection and origin's head are checked, it fast-forwards
 # the worktree the Epic branch is checked out in (the Epic Manager's) to the fix
 # commit first, and only then pushes with a lease insisting origin still stands
@@ -92,7 +92,7 @@ if git remote get-url origin >/dev/null 2>&1; then
 		refuse "Epic branch $epic_branch is no longer on origin, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed; a fresh epic review must approve the new head."
 	fi
 	if [ "$origin_head" != "$reviewed_head" ] && [ "$origin_head" != "$fix_commit" ]; then
-		refuse "Epic branch $epic_branch moved on origin to $origin_head since the reviews approved head $reviewed_head, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed; a fresh epic review must approve the new head."
+		refuse "Epic branch $epic_branch moved on origin to $origin_head since the review approved head $reviewed_head, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed; a fresh epic review must approve the new head."
 	fi
 fi
 
@@ -114,9 +114,9 @@ if [ -n "$holder_path" ]; then
 else
 	if [ -n "$local_head" ] && [ "$local_head" != "$fix_commit" ] && ! git merge-base --is-ancestor "$local_head" "$fix_commit" 2>/dev/null; then
 		if [ -n "$has_origin" ]; then
-			refuse "Epic branch $epic_branch moved locally to $local_head since the reviews approved head $reviewed_head, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed; origin's Epic branch still stands at $origin_head."
+			refuse "Epic branch $epic_branch moved locally to $local_head since the review approved head $reviewed_head, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed; origin's Epic branch still stands at $origin_head."
 		else
-			refuse "Epic branch $epic_branch moved locally to $local_head since the reviews approved head $reviewed_head, so it was not moved to fix commit $fix_commit and nothing was labelled or landed."
+			refuse "Epic branch $epic_branch moved locally to $local_head since the review approved head $reviewed_head, so it was not moved to fix commit $fix_commit and nothing was labelled or landed."
 		fi
 	fi
 	if [ "$local_head" != "$fix_commit" ]; then
