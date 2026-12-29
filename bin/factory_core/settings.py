@@ -284,6 +284,13 @@ SETTINGS = [
         none_means="this Mac has no peer, so there is no GM link, `factory live` says nothing of another Mac, and a promotion's release stops on this Mac",
     ),
     _entry(
+        "MAIL_ADDRESS", "Address files are mailed to",
+        "The one address finished files are mailed to by `factory mail`, the verb the GM uses for a file the person asks for. The verb takes no address, so no request can name another recipient; with none set it sends nothing.",
+        "mail address", "", "Phone and peer", "at once",
+        allows_none=True,
+        none_means="no finished file can be mailed, because `factory mail` sends nothing",
+    ),
+    _entry(
         "SPEC_REVIEW", "Whether a Spec waits for review",
         "Whether a Spec waits for the person's review before the planner splits it into Beads: ask puts every Spec to the person, and self approves a Spec in its own pane, asking only when it wants the person's judgment. A project chooses for itself with SPEC_REVIEW in its .archon/.env, and that value wins over this Mac's. A change counts at once, because who approves is read from the project's file each time it is asked.",
         "choice", "ask", "Landing and review", "at once",
@@ -358,6 +365,14 @@ _BY_PROJECT_KEY = {one["project_key"]: one for one in SETTINGS if one["project_k
 _SAFE_WORD = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")
 
 
+# One mail address: a local part, one @, and a domain of labels with a dot in it.
+# No spaces, no commas and no second @, so one value can never name two people.
+_MAIL_ADDRESS = re.compile(
+    r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
+)
+
+
 def profile_path():
     """The Profile this module reads and writes: `~/.config/factory/profile`."""
     return os.path.join(os.path.expanduser("~"), ".config", "factory", "profile")
@@ -427,6 +442,8 @@ def allowed_words(entry):
         return "any text on one line" + (", or none" if entry["allows_none"] else "")
     if kind == "address":
         return "an address with no spaces" + (", or none" if entry["allows_none"] else "")
+    if kind == "mail address":
+        return "one mail address" + (", or none" if entry["allows_none"] else "")
     if kind == "folder or file":
         return "a folder or file path on one line" + (", or none" if entry["allows_none"] else "")
     if kind == "add-ons":
@@ -547,6 +564,8 @@ def _canonical(entry, value):
             return ""
         _refuse_value(entry, value)
     if kind == "address" and any(character.isspace() for character in value):
+        _refuse_value(entry, value)
+    if kind == "mail address" and _MAIL_ADDRESS.fullmatch(value) is None:
         _refuse_value(entry, value)
     if kind == "folder or file" and value.startswith("~"):
         value = os.path.expanduser(value)
@@ -870,6 +889,8 @@ def _allowed_on_read(setting, value):
         return value.lower() in ("yes", "no")
     if kind == "address":
         return not any(character.isspace() for character in value)
+    if kind == "mail address":
+        return _MAIL_ADDRESS.fullmatch(value) is not None
     if kind == "add-ons":
         return addons_module.syntax_ok(value)
     if kind == "list of words":

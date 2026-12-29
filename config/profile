@@ -147,6 +147,11 @@ WATCHDOG=on
 # address with no spaces, or none.
 GM_PEER=
 
+# Address files are mailed to. The one address finished files are mailed to by `factory mail`, the
+# verb the GM uses for a file the person asks for. The verb takes no address, so no request can name
+# another recipient; with none set it sends nothing. It takes one mail address, or none.
+#MAIL_ADDRESS=
+
 # --- Landing and review ---
 
 # Whether a Spec waits for review. Whether a Spec waits for the person's review before the planner
