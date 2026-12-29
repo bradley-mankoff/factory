@@ -50,8 +50,8 @@ type ChainsData = {
 	message: string | null;
 };
 
-/** A scratch Chains file and the stand-in settings program that works on it, exactly as the installed pi-chains-config works on this Mac's: get repeats the offered models for every role, set refuses a model it does not offer and a role it does not hold in its own words, and writes nothing else in the file. */
-const scratchChains = (mac: Home, roles: Array<string>): Scratch => {
+/** A scratch Chains file and the stand-in settings program that works on it, exactly as the installed pi-chains-config works on this Mac's: get repeats the offered models for every role, set refuses a model it does not offer and a role it does not hold in its own words, and writes nothing else in the file. `offered` is the models the program offers, empty when this Mac can use none. */
+const scratchChains = (mac: Home, roles: Array<string>, offered: Array<string> = offeredModels): Scratch => {
 	const file = join(mac.home, ".config", "factory", "chains.json");
 	mkdirSync(dirname(file), { recursive: true });
 	mkdirSync(join(mac.home, "bin"), { recursive: true });
@@ -166,7 +166,7 @@ with open(CHAINS, "w") as handle:
 print(json.dumps(getdoc(result), indent=2))
 `;
 
-	writeFileSync(program, body.replace("__FILE__", JSON.stringify(file)).replace("__OFFERED__", JSON.stringify(offeredModels)).replace("__LEVELS__", JSON.stringify(thinkingLevels)).replace("__CALLS__", JSON.stringify(calls)).replace("__SETS__", JSON.stringify(sets)), { mode: 0o755 });
+	writeFileSync(program, body.replace("__FILE__", JSON.stringify(file)).replace("__OFFERED__", JSON.stringify(offered)).replace("__LEVELS__", JSON.stringify(thinkingLevels)).replace("__CALLS__", JSON.stringify(calls)).replace("__SETS__", JSON.stringify(sets)), { mode: 0o755 });
 
 	return { file, program, calls, sets, before };
 };
@@ -878,4 +878,240 @@ void test("a role no longer in the file is shown as gone, and every other role's
 			entries: [{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false }],
 		},
 	], "the other role saves its shown edits, with what it held when the page opened");
+});
+
+void test("when the settings program offers no model at all, every model already in a Chain is marked as one this Mac can no longer use", async () => {
+	const mac = factoryHome();
+	const roles = factoryRoles();
+	const scratch = scratchChains(mac, roles, []);
+	const { page } = await serveChains(mac, scratch.program);
+	const data = await chainsAt(page);
+	assert.deepEqual(data.chains?.models, [], "the program offers no model at all");
+	const first = data.chains?.roles.find((each) => each.name === roles[0]);
+	assert.deepEqual(first?.entries.map((each) => each.model), ["test-provider/alpha", "gone-provider/old", "test-provider/seat-model"], "the Chain's models still stand as the file holds them");
+	const held = data.chains?.roles.flatMap((each) => each.entries) ?? [];
+	assert.equal(held.length, 4, "every role's models are there to be marked");
+	assert.ok(held.every((each) => each.unavailable === true), "every one is marked as a model this Mac can no longer use, the first included, so none takes the colour of the model in use");
+});
+
+void test("a role's sentence goes at its next edit and another role's sentence stays", async () => {
+	const alphaHigh: ShownEntry = { model: "test-provider/alpha", thinking: "high", seats: [], fast: false };
+	const alphaLow: ShownEntry = { model: "test-provider/alpha", thinking: "low", seats: [], fast: false };
+	const seatEntry: ShownEntry = { model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true };
+	const goneEntry: ShownEntry = { model: "gone-provider/old", thinking: "low", seats: [], fast: false, unavailable: true };
+	const gammaEntry: ShownEntry = { model: "test-provider/gamma", thinking: "medium", seats: [], fast: false };
+	const betaEntry: ShownEntry = { model: "test-provider/beta", thinking: "high", seats: [], fast: false };
+
+	const asSaved = (workEntries: Array<ShownEntry>, pmEntries: Array<ShownEntry>): ScreenChains => ({
+		models: offeredModels,
+		thinking: thinkingLevels,
+		roles: [{ name: "work", label: "Work", entries: workEntries }, { name: "pm", label: "Project Manager", entries: pmEntries }],
+	});
+
+	const answers = [
+		{ status: 200, message: "Work saved.", chains: asSaved([alphaHigh, seatEntry, goneEntry], []) },
+		{ status: 200, message: "Project Manager saved.", chains: asSaved([alphaHigh, seatEntry, goneEntry], [betaEntry]) },
+		{ status: 200, message: "Work saved.", chains: asSaved([alphaLow, seatEntry, goneEntry], [betaEntry]) },
+		{ status: 200, message: "Work saved.", chains: asSaved([seatEntry, alphaLow, goneEntry], [betaEntry]) },
+		{ status: 200, message: "Work saved.", chains: asSaved([gammaEntry, alphaLow, goneEntry], [betaEntry]) },
+		{ status: 200, message: "Work saved.", chains: asSaved([gammaEntry, alphaLow], [betaEntry]) },
+		{ status: 400, message: "Each model in a Chain needs its name and a thinking level." },
+	];
+
+	const screen = await openScreen("chains", {
+		"data.json": () => screenFacts(workFacts()),
+		"save": () => answers.shift() ?? { message: "Work saved." },
+	}, "http://mac.test/chains/");
+
+	const workWords = () => seen(roleSection(screen, "work")).join(" ");
+	const pmWords = () => seen(roleSection(screen, "pm")).join(" ");
+	const saveWork = async () => { await tap(button(roleSection(screen, "work"), "Save")); };
+
+	const savedWork = () => {
+		assert.match(workWords(), /Work saved\./, "the work role's save is said beside it");
+		assert.ok(withClass(roleSection(screen, "work"), "chain-message")[0]?.className.split(" ").includes("chain-message-saved"), "in the saved colour, as a save answered with the Chains shows it");
+	};
+
+	const editedWork = (what: string) => {
+		assert.doesNotMatch(workWords(), /Work saved\./, what);
+		assert.ok(!withClass(roleSection(screen, "work"), "chain-message")[0]?.className.split(" ").includes("chain-message-saved"), what + ", and not in the saved colour");
+		assert.match(pmWords(), /Project Manager saved\./, "the other role's sentence stays");
+	};
+
+	await saveWork();
+	savedWork();
+	await tap(button(roleSection(screen, "pm"), "Add model"));
+	await pickModel(withClass(roleSection(screen, "pm"), "chain-entry")[0], "bet", "test-provider/beta");
+	await tap(button(roleSection(screen, "pm"), "Save"));
+	assert.match(pmWords(), /Project Manager saved\./, "and the other role's save is said beside it");
+	assert.ok(withClass(roleSection(screen, "pm"), "chain-message")[0]?.className.split(" ").includes("chain-message-saved"), "in the saved colour beside it too");
+
+	const alphaThinking = the(entryOf(screen, "work", "test-provider/alpha"), "its thinking choice", (part) => part.tagName === "SELECT");
+	alphaThinking.value = "low";
+	await alphaThinking.onchange?.();
+	editedWork("changing a thinking level takes the edited role's sentence away");
+	await saveWork();
+	savedWork();
+
+	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
+	editedWork("moving a model takes the edited role's sentence away");
+	await saveWork();
+	savedWork();
+
+	await pickModel(entryOf(screen, "work", "test-provider/seat-model"), "gamma", "test-provider/gamma");
+	editedWork("choosing another model takes the edited role's sentence away");
+	await saveWork();
+	savedWork();
+
+	await tap(button(entryOf(screen, "work", "gone-provider/old"), "Remove"));
+	editedWork("removing a model takes the edited role's sentence away");
+	await saveWork();
+	savedWork();
+
+	await tap(button(roleSection(screen, "work"), "Add model"));
+	editedWork("adding a model takes the edited role's sentence away");
+	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/gamma", "test-provider/alpha", "No model chosen yet."]);
+	await saveWork();
+	assert.match(workWords(), /needs its name and a thinking level/, "the refusal is said beside the role");
+	assert.ok(withClass(roleSection(screen, "work"), "chain-message")[0]?.className.split(" ").includes("chain-message-refused"), "in the refused colour");
+	assert.match(pmWords(), /Project Manager saved\./, "the other role's sentence stays");
+	await pickModel(withClass(roleSection(screen, "work"), "chain-entry")[2], "bet", "test-provider/beta");
+	assert.doesNotMatch(workWords(), /needs its name/, "choosing a model takes a refusal away too, as it takes a save away");
+	assert.ok(!withClass(roleSection(screen, "work"), "chain-message")[0]?.className.split(" ").includes("chain-message-refused"), "and not in the refused colour");
+	assert.match(pmWords(), /Project Manager saved\./, "the other role's sentence still stays");
+	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/gamma", "test-provider/alpha", "test-provider/beta"]);
+});
+
+void test("choosing the model an entry already holds keeps its logins and its fast switch, and choosing another model clears both and the mark on the old one", async () => {
+	const savedWithSeats: ScreenChains = { ...workFacts(), roles: [workFacts().roles[0], { name: "pm", label: "Project Manager", entries: [] }] };
+
+	const savedCleared: ScreenChains = { ...workFacts(), roles: [{ name: "work", label: "Work", entries: [
+		{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+		{ model: "test-provider/gamma", thinking: "medium", seats: [], fast: false },
+		{ model: "test-provider/beta", thinking: "low", seats: [], fast: false },
+	] }, { name: "pm", label: "Project Manager", entries: [] }] };
+
+	const answers = [
+		{ status: 200, message: "Work saved.", chains: savedWithSeats },
+		{ status: 200, message: "Work saved.", chains: savedCleared },
+	];
+
+	const screen = await openScreen("chains", {
+		"data.json": () => screenFacts(workFacts()),
+		"save": () => answers.shift() ?? { message: "Work saved." },
+	}, "http://mac.test/chains/");
+
+	await pickModel(entryOf(screen, "work", "test-provider/seat-model"), "seat", "test-provider/seat-model");
+	assert.match(seen(entryOf(screen, "work", "test-provider/seat-model")).join(" "), /several logins/, "choosing the model it already holds keeps the logins it takes turns between");
+	assert.match(seen(entryOf(screen, "work", "test-provider/seat-model")).join(" "), /[Ff]ast switch on/, "and its fast switch");
+	await tap(button(roleSection(screen, "work"), "Save"));
+	assert.deepEqual(screen.sent[0]?.body, {
+		role: "work",
+		expected: [
+			{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+			{ model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true },
+			{ model: "gone-provider/old", thinking: "low", seats: [], fast: false },
+		],
+		entries: [
+			{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+			{ model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true },
+			{ model: "gone-provider/old", thinking: "low", seats: [], fast: false },
+		],
+	}, "the save the screen sends keeps the logins and the fast switch, exactly as they stood");
+
+	await pickModel(entryOf(screen, "work", "test-provider/seat-model"), "gamma", "test-provider/gamma");
+	await pickModel(entryOf(screen, "work", "gone-provider/old"), "bet", "test-provider/beta");
+	assert.doesNotMatch(seen(entryOf(screen, "work", "test-provider/gamma")).join(" "), /several logins|[Ff]ast switch on/, "choosing another model clears the logins and the fast switch");
+	assert.doesNotMatch(seen(entryOf(screen, "work", "test-provider/beta")).join(" "), /can no longer be used/, "and choosing another model for an unusable one clears its mark");
+	assert.ok(!entryOf(screen, "work", "test-provider/beta").className.split(" ").includes("chain-entry-unavailable"), "in none of its colours");
+	await tap(button(roleSection(screen, "work"), "Save"));
+	assert.deepEqual(screen.sent[1]?.body, {
+		role: "work",
+		expected: [
+			{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+			{ model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true },
+			{ model: "gone-provider/old", thinking: "low", seats: [], fast: false },
+		],
+		entries: [
+			{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+			{ model: "test-provider/gamma", thinking: "medium", seats: [], fast: false },
+			{ model: "test-provider/beta", thinking: "low", seats: [], fast: false },
+		],
+	}, "the save the screen sends for the other choices has neither logins nor fast switch on either");
+});
+
+void test("Move down puts a model one place lower, and the save sends it there", async () => {
+	const screen = await openScreen("chains", {
+		"data.json": () => screenFacts(workFacts()),
+		"save": () => ({ message: "Work saved." }),
+	}, "http://mac.test/chains/");
+
+	await tap(button(entryOf(screen, "work", "test-provider/alpha"), "Move down"));
+	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/seat-model", "test-provider/alpha", "gone-provider/old"], "the first model falls one place, and the one below it rises into its place");
+	await tap(button(entryOf(screen, "work", "test-provider/alpha"), "Move down"));
+	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/seat-model", "gone-provider/old", "test-provider/alpha"], "and again, one place lower");
+	await tap(button(roleSection(screen, "work"), "Save"));
+	assert.deepEqual(screen.sent.map((each) => each.body), [{
+		role: "work",
+		expected: [
+			{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+			{ model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true },
+			{ model: "gone-provider/old", thinking: "low", seats: [], fast: false },
+		],
+		entries: [
+			{ model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true },
+			{ model: "gone-provider/old", thinking: "low", seats: [], fast: false },
+			{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+		],
+	}], "the save sends the models in the order the moves left them");
+});
+
+void test("a save that gets no answer keeps the edits, says so, and gives the controls back", async () => {
+	const savedEdited: ScreenChains = { ...workFacts(), roles: [{ name: "work", label: "Work", entries: [
+		{ model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true },
+		{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+		{ model: "gone-provider/old", thinking: "low", seats: [], fast: false, unavailable: true },
+	] }, { name: "pm", label: "Project Manager", entries: [] }] };
+
+	let calls = 0;
+
+	const screen = await openScreen("chains", {
+		"data.json": () => screenFacts(workFacts()),
+		"save": () => {
+			if (calls++ === 0) {throw new Error("the save got no answer");}
+
+			return { status: 200, message: "Work saved.", chains: savedEdited };
+		},
+	}, "http://mac.test/chains/");
+
+	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
+	await tap(button(roleSection(screen, "work"), "Save"));
+	assert.match(seen(roleSection(screen, "work")).join(" "), /Chains could not be saved right now\./, "the unanswered save is said beside the role");
+	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/seat-model", "test-provider/alpha", "gone-provider/old"], "the edits stand");
+	const controls = all(roleSection(screen, "work")).filter((each) => ["BUTTON", "SELECT", "INPUT"].includes(each.tagName));
+	assert.ok(controls.length > 0 && controls.every((each) => !each.disabled), "every control of the role works again");
+	await tap(button(roleSection(screen, "work"), "Save"));
+	assert.equal(screen.sent.length, 2, "saving again sends again");
+	assert.deepEqual(screen.sent[1]?.body, {
+		role: "work",
+		expected: [
+			{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+			{ model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true },
+			{ model: "gone-provider/old", thinking: "low", seats: [], fast: false },
+		],
+		entries: [
+			{ model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true },
+			{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+			{ model: "gone-provider/old", thinking: "low", seats: [], fast: false },
+		],
+	}, "the second save sends the kept edits against what the role held when the page opened");
+	assert.match(seen(roleSection(screen, "work")).join(" "), /Work saved\./);
+});
+
+void test("when the server sends no Chains, the screen shows the server's sentence", async () => {
+	const screen = await openScreen("chains", {
+		"data.json": () => ({ title: "Chains", pages: [{ title: "Main", href: "../", current: false }, { title: "Chains", href: "../chains/", current: true }], chains: null, message: "The list of the Factory's roles could not be read, so the Chains are not shown." }),
+	}, "http://mac.test/chains/");
+
+	assert.match(seen(screen.body).join(" "), /The list of the Factory's roles could not be read, so the Chains are not shown\./, "the server's own sentence stands where the Chains would, not a plainer one of the screen's");
 });

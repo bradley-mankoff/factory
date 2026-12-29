@@ -176,7 +176,7 @@ def chains_as_shown(document, roles):
         entries = []
         for raw in value if isinstance(value, list) else []:
             entry = shown_entry(raw)
-            entry["unavailable"] = entry["model"] not in offered if models else False
+            entry["unavailable"] = entry["model"] not in offered
             entries.append(entry)
         shown[name] = entries
     ordered = [{"name": name, "label": plain_role_name(name), "entries": shown.get(name, [])} for name in roles]

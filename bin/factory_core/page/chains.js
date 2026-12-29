@@ -118,11 +118,19 @@ function drawMatches(entry, roleName, matches, queries) {
     matches.append(makeButton(model, () => {
       // Choosing another model clears the logins it took turns between and its fast
       // switch: both belonged to the model replaced, and changing them stays with
-      // /chains --holistic. Moving the entry or its thinking level keeps them.
+      // /chains --holistic. Choosing the model it already holds changes nothing, so
+      // its logins and its fast switch stand. Moving the entry or changing its thinking
+      // level keeps them either way.
+      const replaced = entry.model !== model;
       entry.model = model;
-      entry.seats = [];
-      entry.fast = false;
-      entry.unavailable = false;
+
+      if (replaced) {
+        entry.seats = [];
+        entry.fast = false;
+        entry.unavailable = false;
+      }
+
+      clearRoleMessage(roleName);
       queries.set(entry, '');
       rerenderRole(roleName);
     }));
@@ -197,6 +205,7 @@ function drawRoleEntries(roleName, parts) {
     select.value = entry.thinking;
     select.onchange = () => {
       entry.thinking = select.value;
+      clearRoleMessage(roleName);
     };
 
     thinkingLabel.append(makeElement('span', 'chain-thinking-name', 'Thinking'));
@@ -231,6 +240,7 @@ function drawRoleEntries(roleName, parts) {
 
       entriesNow.splice(at, 1);
       entriesNow.splice(to, 0, entry);
+      clearRoleMessage(roleName);
       drawRoleEntries(roleName, parts);
     };
 
@@ -246,6 +256,7 @@ function drawRoleEntries(roleName, parts) {
 
       if (at >= 0) {entriesNow.splice(at, 1);}
 
+      clearRoleMessage(roleName);
       drawRoleEntries(roleName, parts);
     }));
     row.append(actions);
@@ -278,6 +289,7 @@ function drawChains() {
       const entries = editedByRole.get(roleName) || [];
       entries.push({model: '', thinking: defaultThinking(roleName), seats: [], fast: false, unavailable: false});
       editedByRole.set(roleName, entries);
+      clearRoleMessage(roleName);
       drawRoleEntries(roleName, roleParts.get(roleName));
     }));
     actions.append(makeButton('Save', () => saveRole(roleName)));
@@ -311,6 +323,13 @@ function setRoleSaving(roleName, saving) {
     parts.message.className = 'chain-message chain-message-saving';
     parts.message.textContent = 'Saving\u2026';
   }
+}
+
+// A role's own server sentence goes when he edits that role again, whether it reported a
+// save or a refusal: after the edit it no longer describes what stands, and a saved sentence
+// left standing would let him leave believing unsaved edits were saved.
+function clearRoleMessage(roleName) {
+  setRoleMessage(roleName, '', '');
 }
 
 // One role's server sentence, in its kind's colour: saved, refused, or none standing.
