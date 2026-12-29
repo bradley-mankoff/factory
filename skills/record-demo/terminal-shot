@@ -59,25 +59,15 @@ import tempfile
 import termios
 import time
 
-USAGE = """usage: terminal-shot [--size COLSxROWS] [--timeout SECONDS]
-                  (--shot PATH | --keys KEYS | --wait SECONDS) ...
-                  -- COMMAND...
-
-Each --shot writes a .png picture, or the page it is drawn on at a .html
-path. Keys: \\r Enter, \\n newline, \\t Tab, \\e Escape, \\xNN a byte.
-A shot waits for the program to write, then for 300ms of quiet, at most
---timeout seconds; keys sent before it has written wait for its first
-output, once only. Output is kept to its first 8 MiB: a program that
-writes more, or keys the terminal has not taken within --timeout
-seconds, ends the tool with an error and no picture from that moment on.
-A program that ends while keys are being sent is no error. The program
-sees no HERDR_ variable and has ended when this tool returns.
-FACTORY_GHOSTTY_BIN names the Ghostty to ask, or, empty, says there is none."""
-
 
 def fail(message, code=1):
     sys.stderr.write(f"terminal-shot: {message}\n")
     raise SystemExit(code)
+
+
+def misused(message):
+    """Refuses a call this tool does not take, naming where its use is told."""
+    fail(f"{message}; terminal-shot --help says how to call it", 2)
 
 
 # The shared bounded read, from the Factory's own bin folder beside this tool's
@@ -596,7 +586,7 @@ def parse_args(argv):
     while index < len(argv):
         arg = argv[index]
         if arg in ("-h", "--help"):
-            print(USAGE)
+            print(__doc__.strip())
             raise SystemExit(0)
         if arg == "--":
             command = argv[index + 1:]
@@ -608,7 +598,7 @@ def parse_args(argv):
             else:
                 index += 1
                 if index >= len(argv):
-                    fail(f"{name} needs a value\n{USAGE}", 2)
+                    misused(f"{name} needs a value")
                 value = argv[index]
             if name == "--size":
                 parts = value.lower().split("x")
@@ -640,14 +630,14 @@ def parse_args(argv):
                     fail(f"a shot is a .png picture or a .html page, not {value!r}", 2)
                 actions.append(("shot", value))
         else:
-            fail(f"unknown option {arg!r}\n{USAGE}", 2)
+            misused(f"unknown option {arg!r}")
         index += 1
     else:
         command = []
     if not command:
-        fail(f"no command was given after --\n{USAGE}", 2)
+        misused("no command was given after --")
     if not any(kind == "shot" for kind, _ in actions):
-        fail(f"no --shot was given\n{USAGE}", 2)
+        misused("no --shot was given")
     return cols, rows, timeout, actions, command
 
 

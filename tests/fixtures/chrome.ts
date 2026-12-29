@@ -1,6 +1,6 @@
 /**
  * The installed Chrome, driven without a window through the playwright-core install puts in the
- * demo folder, for what only a real browser can show, and the PNG pictures such a test looks for.
+ * demo folder, for what only a real browser can show, and the PNG pictures such a test makes and reads.
  * A test is skipped, saying why, where either is missing. What the stand-in browser can show is
  * tested in page-browser.ts.
  */
@@ -157,4 +157,38 @@ export const launch = async (t: TestContext): Promise<Browser | null> => {
 
 		return null;
 	}
+};
+
+/** A picture as its pixels, each as red, green and blue: what the browser drew, not the boxes it drew it in. */
+export type Drawn = { width: number; height: number; at: (x: number, y: number) => Array<number> };
+
+/** The pixels of one PNG file's bytes, decoded by the browser `page` is open in. */
+export const drawnPixels = async (page: Page, picture: Buffer): Promise<Drawn> => {
+	const { width, height, pixels } = await page.evaluate(async (encoded) => {
+		const image = new Image();
+
+		image.src = `data:image/png;base64,${encoded}`;
+		await image.decode();
+		const size = { width: image.width, height: image.height };
+		const context = Object.assign(document.createElement("canvas"), size).getContext("2d");
+
+		if (context === null) {throw new Error("Chrome gave no canvas to read the picture with");}
+
+		context.drawImage(image, 0, 0);
+
+		// As one string, because an array of this many numbers takes seconds to hand over.
+		return { ...size, pixels: Array.from(context.getImageData(0, 0, size.width, size.height).data, (byte) => String.fromCharCode(byte)).join("") };
+	}, picture.toString("base64"));
+
+	const data = Buffer.from(pixels, "latin1");
+
+	return {
+		width,
+		height,
+		at: (x, y) => {
+			const offset = (y * width + x) * 4;
+
+			return [...data.subarray(offset, offset + 3)];
+		},
+	};
 };

@@ -16,8 +16,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 import type { TestContext } from "node:test";
-import { launch, png } from "./fixtures/chrome.ts";
-import type { Box, BrowserContext, Colour, Page, TouchPoint, Viewport } from "./fixtures/chrome.ts";
+import { drawnPixels, launch, png } from "./fixtures/chrome.ts";
+import type { Box, BrowserContext, Colour, Drawn, Page, TouchPoint, Viewport } from "./fixtures/chrome.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -80,39 +80,8 @@ after(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-/** A screenshot as its pixels, four bytes each: what the browser drew, not the boxes it drew it in. */
-type Drawn = { width: number; height: number; data: Buffer };
-
-/** What the page shows inside `clip`, its screenshot decoded by the browser itself. */
-const drawnIn = async (page: Page, clip: Box): Promise<Drawn> => {
-	const shot = await page.screenshot({ clip });
-
-	const { pixels, ...size } = await page.evaluate(async (encoded) => {
-		const image = new Image();
-
-		image.src = `data:image/png;base64,${encoded}`;
-		await image.decode();
-		const { width, height } = image;
-		const canvas = Object.assign(document.createElement("canvas"), { width, height });
-		const context = canvas.getContext("2d");
-
-		if (context === null) {throw new Error("Chrome gave no canvas to read the screenshot with");}
-
-		context.drawImage(image, 0, 0);
-
-		// As one string, because an array of this many numbers takes seconds to hand over.
-		return { width, height, pixels: Array.from(context.getImageData(0, 0, width, height).data, (byte) => String.fromCharCode(byte)).join("") };
-	}, shot.toString("base64"));
-
-	return { ...size, data: Buffer.from(pixels, "latin1") };
-};
-
-/** One drawn pixel as red, green and blue. */
-const pixelAt = (image: Drawn, x: number, y: number): Array<number> => {
-	const at = (y * image.width + x) * 4;
-
-	return [...image.data.subarray(at, at + 3)];
-};
+/** What the page shows inside `clip`. */
+const drawnIn = async (page: Page, clip: Box): Promise<Drawn> => drawnPixels(page, await page.screenshot({ clip }));
 
 type DrawnBounds = { minX: number; minY: number; maxX: number; maxY: number };
 
@@ -128,7 +97,7 @@ const drawnBounds = (image: Drawn): DrawnBounds => {
 
 	for (let y = 0; y < image.height; y++) {
 		for (let x = 0; x < image.width; x++) {
-			const [r, g, b] = pixelAt(image, x, y);
+			const [r, g, b] = image.at(x, y);
 
 			if (r !== 255 || g !== 255 || b !== 255) {
 				if (x < minX) {minX = x;}
@@ -322,9 +291,9 @@ void test("a wide terminal picture is seen whole at phone size and can be enlarg
 	const drawn = await drawnIn(page, frame);
 	const midY = Math.floor(drawn.height / 2);
 
-	assert.deepEqual(pixelAt(drawn, 3, midY), [255, 0, 255], "the picture's left edge is drawn, not cropped away");
-	assert.deepEqual(pixelAt(drawn, drawn.width - 4, midY), [0, 200, 255], "the picture's right edge is drawn, not cropped away");
-	assert.deepEqual(pixelAt(drawn, 3, 3), [255, 255, 255], "above the drawn picture the frame's white ground shows, so it was fitted whole, not cropped to fill");
+	assert.deepEqual(drawn.at(3, midY), [255, 0, 255], "the picture's left edge is drawn, not cropped away");
+	assert.deepEqual(drawn.at(drawn.width - 4, midY), [0, 200, 255], "the picture's right edge is drawn, not cropped away");
+	assert.deepEqual(drawn.at(3, 3), [255, 255, 255], "above the drawn picture the frame's white ground shows, so it was fitted whole, not cropped to fill");
 
 	await page.locator(".controls .enlarge").click();
 
@@ -347,7 +316,7 @@ void test("a wide terminal picture is seen whole at phone size and can be enlarg
 	const shrunkDrawn = await drawnIn(page, frame);
 
 	assert.deepEqual(
-		pixelAt(shrunkDrawn, 3, Math.floor(shrunkDrawn.height / 2)),
+		shrunkDrawn.at(3, Math.floor(shrunkDrawn.height / 2)),
 		[255, 0, 255],
 		"shrunk again, the picture is drawn whole, left edge included",
 	);

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { launch } from "./fixtures/chrome.ts";
+import { drawnPixels, launch } from "./fixtures/chrome.ts";
 import type { BrowserContext, Page } from "./fixtures/chrome.ts";
 import { pause } from "./fixtures/page-server.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -145,39 +145,6 @@ const screenOf = async (page: Page) => page.evaluate(async () => {
 	return { cols: window.term.cols, rows: window.term.rows, lines, spans, box: { width: box?.width ?? 0, height: box?.height ?? 0 } };
 });
 
-/** A PNG as its pixels, four bytes each: what the browser drew, decoded by the browser itself. */
-const drawnPixels = async (page: Page, file: string) => {
-	const bytes = readFileSync(file);
-
-	const drawn = await page.evaluate(async (encoded) => {
-		const image = new Image();
-
-		image.src = `data:image/png;base64,${encoded}`;
-		await image.decode();
-		const { width, height } = image;
-		const canvas = Object.assign(document.createElement("canvas"), { width, height });
-		const context = canvas.getContext("2d");
-
-		if (context === null) {throw new Error("the browser gave no canvas to read the picture with");}
-
-		context.drawImage(image, 0, 0);
-
-		return { width, height, pixels: Array.from(context.getImageData(0, 0, width, height).data, (byte) => String.fromCharCode(byte)).join("") };
-	}, bytes.toString("base64"));
-
-	const data = Buffer.from(drawn.pixels, "latin1");
-
-	return {
-		width: drawn.width,
-		height: drawn.height,
-		at: (x: number, y: number): Array<number> => {
-			const offset = (y * drawn.width + x) * 4;
-
-			return [...data.subarray(offset, offset + 3)];
-		},
-	};
-};
-
 void test("known coloured text at 160 by 45 is drawn whole, nothing wrapped or cut, in the page and the picture", async (t) => {
 	if (!(await partsReady(t, true))) {return;}
 
@@ -219,7 +186,7 @@ void test("known coloured text at 160 by 45 is drawn whole, nothing wrapped or c
 	assert.ok(runs.some((run) => run.text === "C196" && run.foreground === "rgb(255, 0, 0)"), "256-colour text in colour 196");
 	assert.ok(runs.some((run) => run.text === "BG21" && run.background === "rgb(0, 0, 255)"), "a 256-colour ground in colour 21");
 
-	const pictureDrawn = await drawnPixels(open.page, picture);
+	const pictureDrawn = await drawnPixels(open.page, readFileSync(picture));
 
 	assert.deepEqual([pictureDrawn.width, pictureDrawn.height], [Math.round(screen.box.width), Math.round(screen.box.height)], "the picture is the terminal at the size xterm.js drew it");
 	const cellWidth = screen.box.width / 160;
@@ -499,7 +466,7 @@ void test("font, size and colours are those Ghostty's +show-config prints, and G
 	assert.ok(namedSpans.some((run) => run.text === "BOLDBLUE" && run.foreground === "rgb(17, 34, 51)"), "bold blue is drawn in palette colour 4 itself, not brightened");
 	assert.ok(namedSpans.some((run) => run.text === "PLAINBLUE" && run.foreground === "rgb(17, 34, 51)"), "plain blue is drawn in palette colour 4");
 
-	const namedDrawn = await drawnPixels(page, namedPng);
+	const namedDrawn = await drawnPixels(page, readFileSync(namedPng));
 	const cellWidth = look.width / 40;
 	const rowHeight = look.height / 6;
 

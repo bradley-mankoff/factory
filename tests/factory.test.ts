@@ -3269,6 +3269,24 @@ void test("a gate's Ask carries no video link when the video is not in the demo 
 	}
 });
 
+void test("factory asks says which gate's demo could not be read, and still lists the gate", () => {
+	const mac = makeMac();
+
+	try {
+		projectWithPausedGate(mac);
+		// The Profile ends the shell of bin/demos-link that reads it, so the real helper dies without an answer.
+		mac.profile(["case $0 in */demos-link) kill -9 $$ ;; esac"]);
+
+		const result = mac.run(["asks", "--json"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(JSON.parse(result.stdout)[0].run, "f0a1");
+		assert.match(result.stderr, /slideshow of gate f0a1 could not be read/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a gate's Ask in factory asks carries the private link to its slideshow in its own field when the Mac names DEMOS_URL and the slideshow is there", () => {
 	const mac = makeMac();
 

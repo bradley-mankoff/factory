@@ -99,45 +99,28 @@ const slideshowFrame = async (page: Page): Promise<FrameLocator> => {
 const counter = async (frame: FrameLocator): Promise<string> => (await frame.locator(".counter").textContent()) ?? "";
 
 /**
- * Turns one slide by tapping the current slide in a frame, tapping again if the tap was
- * lost while the machine was busy turning other frames: this is only the setting-up of
- * the two-slideshow test, whose strict assertion is what the remaining slideshow shows
- * after a refresh, never how it was turned.
+ * Makes `tap` on the slideshow in `frame` until it shows `place`, the slide after the one it shows.
+ * Chrome drops a touch on a frame that appeared or moved within about the last half second, and a
+ * busy Mac can lose a click, so a tap that turned nothing is made again.
  */
-const turnSlide = async (frame: FrameLocator): Promise<void> => {
-	const before = await counter(frame);
-
-	for (let attempt = 0; attempt < 5; attempt++) {
-		await frame.locator(".slide.current").click();
-
-		for (let waited = 0; waited < 15; waited++) {
-			await pause(0.2);
-
-			if ((await counter(frame)) !== before) {return;}
-		}
-	}
-
-	assert.notEqual(await counter(frame), before, "the slide turned");
-};
-
-/**
- * Taps the middle of the slideshow as it stands on the page, as a thumb lands, until it shows
- * `place`. Chrome drops a touch on a frame that appeared or moved within about the last half second,
- * so a tap that turned nothing is made again.
- */
-const tapSlideshowTo = async (page: Page, frame: FrameLocator, place: string): Promise<void> => {
-	const box = await page.locator("iframe").boundingBox();
-
-	assert.ok(box, "the slideshow frame has a box");
+const turnTo = async (frame: FrameLocator, place: string, tap: () => Promise<void>): Promise<void> => {
 	const before = await counter(frame);
 
 	for (let attempt = 0; attempt < 5 && (await counter(frame)) === before; attempt++) {
-		await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+		await tap();
 
 		for (let waited = 0; waited < 15 && (await counter(frame)) === before; waited++) {await pause(0.2);}
 	}
 
 	assert.equal(await counter(frame), place, "the tap turned one slide");
+};
+
+/** Turns the page's one slideshow by tapping the middle of it as it stands on the page, as a thumb lands. */
+const tapSlideshowTo = async (page: Page, frame: FrameLocator, place: string): Promise<void> => {
+	const box = await page.locator("iframe").boundingBox();
+
+	assert.ok(box, "the slideshow frame has a box");
+	await turnTo(frame, place, () => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2));
 };
 
 void test("a waiting slideshow is turned with taps under its question at phone size, its link opens it alone at full size, and the answer controls stay in reach", async (t) => {
@@ -236,10 +219,7 @@ void test("answering an earlier question does not send the next question's slide
 	for (const frame of frames) { await until("a slideshow open on its first slide", async () => (await counter(frame)) === "1 of 4"); }
 
 	for (const frame of frames) {
-		await turnSlide(frame);
-		assert.equal(await counter(frame), "2 of 4");
-		await turnSlide(frame);
-		assert.equal(await counter(frame), "3 of 4");
+		for (const place of ["2 of 4", "3 of 4"]) {await turnTo(frame, place, () => frame.locator(".slide.current").click());}
 	}
 
 	// The first gate ends, as answering it does; the next poll is the refresh that used to move the second block and reload its frame.

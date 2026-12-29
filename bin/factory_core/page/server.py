@@ -188,11 +188,11 @@ class Hub(BaseHTTPRequestHandler):
         if self.command == "HEAD":
             return
         try:
-            with open(target, "rb") as video:
-                video.seek(start)
+            with open(target, "rb") as demo:
+                demo.seek(start)
                 remaining = length
                 while remaining:
-                    chunk = video.read(min(remaining, 64 * 1024))
+                    chunk = demo.read(min(remaining, 64 * 1024))
                     if not chunk:
                         break
                     self.wfile.write(chunk)

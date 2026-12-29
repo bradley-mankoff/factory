@@ -582,6 +582,8 @@ def gate_ask_id(run, paused_at):
 def demo_link(repo, run, kind, limits=None):
     """The private link to a gate's demo of one kind, or None when the Mac names none or it is gone.
 
+    A link that could not be read is said on standard error, so it never passes for a demo that is gone.
+
     bin/demos-link owns which demo a Run left and its address. Where the Profile names no
     DEMOS_URL it answers with the file's path, which no other screen can open, so only an
     address with a scheme is carried. A project's .archon/.env names the demo
@@ -592,12 +594,12 @@ def demo_link(repo, run, kind, limits=None):
     try:
         result = run_bounded([os.path.join(BIN, "demos-link"), run, demos, kind], limits=limits)
     except OSError:
-        # A Mac whose install predates the helper still lists its Asks, with no demo link.
-        return None
-    if result is None:
+        result = None
+    if result is None or result.returncode != 0:
+        print(f"factory: the {kind} of gate {run} could not be read", file=sys.stderr)
         return None
     link = result.stdout.strip()
-    return link if result.returncode == 0 and "://" in link else None
+    return link if "://" in link else None
 
 
 def project_gates(repo, limits=None):
