@@ -13,6 +13,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
+import { captureApplied, noteApplied, recordApplied } from "./fixtures/applied-capture.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -400,6 +401,20 @@ void test("factory settings refuses a yes-or-no setting value that is neither", 
 	});
 });
 
+void test("a hand-typed quoted ~ in a folder setting and capitals in a yes-or-no value read as a saved value would, and reading leaves the Profile's text alone", () => {
+	onMac((harness) => {
+		const profile = 'CHAINS="~/x.json"\nCLAUDE=YES\n';
+
+		harness.setProfile(profile);
+		assert.equal(listedValue(harness, "CHAINS"), join(harness.home, "x.json"), "a quoted ~ names the home folder when read, as it would when saved, never a folder named ~");
+		assert.equal(listedValue(harness, "CLAUDE"), "yes", "capitals in a yes-or-no value read in lowercase, as a saved value stands");
+		assert.equal(harness.readProfile(), profile, "reading changed no text in the Profile");
+
+		harness.setProfile("CLAUDE=maybe\n");
+		assert.equal(listedValue(harness, "CLAUDE"), "yes", "behind a mistyped line the last good value is the yes the good reading noted, in its saved form");
+	});
+});
+
 void test("a hand-typed none reads as empty where none is allowed and is no choice, and stands where none is itself a choice", () => {
 	onMac((harness) => {
 		harness.setProfile("DEMOS_URL=NONE\nGIT_NAME=None\n");
@@ -681,9 +696,7 @@ void test("a setting that counts only after Apply is marked saved, not applied y
 		// A successful install, as scripts/install.sh calls it at their end: the values its reading
 		// captured are handed back and noted, so a later change stands out against them.
 		const installed = (): void => {
-			const recorded = spawnSync("python3", ["-I", "-S", "-c", 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import record_applied, shell_values; record_applied(shell_values([], capture_applied=True)[2])', join(root, "bin")], { encoding: "utf8", env: { ...process.env, HOME: harness.home } });
-
-			assert.equal(recorded.status, 0, recorded.stderr || recorded.stdout);
+			noteApplied({ ...process.env, HOME: harness.home });
 		};
 
 		installed();
@@ -719,35 +732,22 @@ void test("a first capture, noted after a second capture took a value saved betw
 	onMac((harness) => {
 		harness.setProfile("PARTS=commands\n");
 
-		// A capture and a noting, through the functions the installer's shell face itself calls:
-		// the capture a reading hands back is the value a successful install ends by noting.
-		const capture = (): Record<string, JsonValue> => {
-			const taken = spawnSync("python3", ["-I", "-S", "-c", 'import json, sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import shell_values; print(json.dumps(shell_values([], capture_applied=True)[2]))', join(root, "bin")], { encoding: "utf8", env: { ...process.env, HOME: harness.home } });
+		// A capture and a noting, through the shell face the installer itself uses:
+		// --capture-applied hands the capture over as one assignment's JSON text, and
+		// --record-applied notes that text handed back whole.
+		const env = { ...process.env, HOME: harness.home };
 
-			assert.equal(taken.status, 0, taken.stderr || taken.stdout);
-
-			const parsed: unknown = JSON.parse(taken.stdout);
-			assert.ok(isRecord(parsed), "the capture a reading hands back is a mapping by key");
-
-			return parsed;
-		};
-
-		const record = (captured: Record<string, JsonValue>): void => {
-			const noted = spawnSync("python3", ["-I", "-S", "-c", 'import json, sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import record_applied; record_applied(json.loads(sys.argv[2]))', join(root, "bin"), JSON.stringify(captured)], { encoding: "utf8", env: { ...process.env, HOME: harness.home } });
-
-			assert.equal(noted.status, 0, noted.stderr || noted.stdout);
-		};
-
-		record(capture());
-		const first = capture();
+		recordApplied(env, captureApplied(env));
+		const first = captureApplied(env);
 
 		assert.equal(harness.run(["settings", "PARTS", "commands hub"]).status, 0);
 
-		const second = capture();
+		const second: unknown = JSON.parse(captureApplied(env));
 
+		assert.ok(isRecord(second), "the capture a reading hands back is a mapping by key");
 		assert.equal(second["PARTS"], "commands hub", "the second capture took the value saved between the captures");
 
-		record(first);
+		recordApplied(env, first);
 
 		assert.equal(listedEntry(harness, "PARTS")["not_applied"], true, "the first capture notes its own values only, so the part saved after it stands marked");
 		const recordFile: unknown = JSON.parse(readFileSync(join(harness.home, ".local", "share", "factory", "settings-last-good.json"), "utf8"));

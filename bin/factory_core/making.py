@@ -59,9 +59,11 @@ def projects_folder():
     """The folder new projects go in: the Profile's PROJECTS_DIR, or ~/Projects when it names none.
 
     Read through the settings list, so a mistyped folder keeps its last good
-    value and the default above is the setting's own (fac-as77.145.2)."""
-    value = settings.get_value("PROJECTS_DIR") or "~/Projects"
-    return os.path.expandvars(os.path.expanduser(value))
+    value and the default above is the setting's own (fac-as77.145.2). The list
+    hands a leading ~ over with the home folder filled in, quoted or not; a
+    $VAR a quoted value kept from the shell is still expanded here, as before."""
+    value = settings.get_value("PROJECTS_DIR") or os.path.expanduser("~/Projects")
+    return os.path.expandvars(value)
 
 
 def remotes_folder():

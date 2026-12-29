@@ -5,10 +5,10 @@
  * page and the Settings page each show in their own words.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { noteApplied } from "./fixtures/applied-capture.ts";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
 import { installerDoes } from "./fixtures/stand-in-installer.ts";
 import { asksOf, pause, servePage } from "./fixtures/page-server.ts";
@@ -80,11 +80,12 @@ void test("the Settings facts list every setting in the list, in its group, with
 	assert.deepEqual([bare.status, bare.headers.location], [301, "settings/"], "the bare address goes to the page's own, as Runs does");
 	assert.equal((await page.ask("/settings/")).status, 200);
 
-	// The values a successful install ran with, noted through the settings module as the
-	// installer notes them at its end; a change saved by hand afterwards then stands marked
-	// in the facts this server serves, which is what the screen draws the mark from.
-	const noted = spawnSync("python3", ["-I", "-S", "-c", 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import record_applied, shell_values; record_applied(shell_values([], capture_applied=True)[2])', join(import.meta.dirname, "..", "bin")], { encoding: "utf8", env: { ...mac.env } });
-	assert.equal(noted.status, 0, noted.stderr || noted.stdout);
+	// The values a successful install ran with, taken and noted through the settings
+	// module's shell face as the installer does (--capture-applied, then
+	// --record-applied with that text handed back whole); a change saved by hand
+	// afterwards then stands marked in the facts this server serves, which is what
+	// the screen draws the mark from.
+	noteApplied({ ...mac.env });
 	mac.profile("MAX_RUNS=2\nLANDING=pull-request\nSPEC_REVIEW=ask\nPARTS=commands\n");
 	assert.equal((await settingsData(page)).settings.find((each) => each.key === "PARTS")?.not_applied, true, "the page's server hands the saved, not applied yet mark to the screen");
 });

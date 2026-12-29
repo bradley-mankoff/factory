@@ -8,8 +8,8 @@ allowed and the value in use, under the setting's plain name, linking to it on t
 project's warning is taken from that setting's project_warnings list, whether or not the project stands
 among those that differ. Where the Profile itself cannot be read at all, every setting's warning repeats
 that one trouble, so the main page takes the settings module's one sentence covering every setting
-instead, linking to the Settings page, beside any project's own warning; the Settings screen goes on
-showing each setting's warning beside it.
+instead, linking to the Settings page, beside any project's own warning, from the same one reading
+as the list it walks; the Settings screen goes on showing each setting's warning beside it.
 
 Beside the settings stands the Apply turn, as the upkeep module states it
 (`factory_core/upkeep.py`): whether an apply waits — with how many Runs it waits for, null
@@ -79,21 +79,21 @@ def setting_warnings():
     Each entry names the setting in plain words, where its link on the Settings page stands, and the
     warning without its key. A Profile that cannot be read at all warns once instead, in the one
     sentence covering every setting that the settings module words, linking to the Settings page,
-    at the first setting's place and beside each project's warning as it stood. A setting whose
-    file value is allowed or absent has no warning here, so a corrected value takes its warning
-    away by itself on the next poll. Reading these notes each project's choice as every reading
-    does, in the settings module alone."""
+    at the first setting's place and beside each project's warning as it stood: every setting
+    warns for that trouble, so the first setting is the first warned one. The list walked and the
+    warnings taken from it come from the one reading `listed_with_collapsed_warnings` made, so a
+    Profile changed mid-poll cannot split the two. A setting whose file value is allowed or absent
+    has no warning here, so a corrected value takes its warning away by itself on the next poll.
+    Reading these notes each project's choice as every reading does, in the settings module alone."""
+    listed, warnings_by_key, unreadable_sentence = settings.listed_with_collapsed_warnings()
     warnings = []
-    unreadable = settings.profile_unreadable_warning()
-    unreadable_said = False
-    for setting in settings.list_settings():
+    for position, setting in enumerate(listed):
         href = f"settings/#{setting['key']}"
-        if setting["warning"] and unreadable is not None:
-            if not unreadable_said:
-                unreadable_said = True
-                warnings.append({"name": "Settings", "key": "", "href": "settings/", "warning": unreadable})
-        elif setting["warning"]:
-            warnings.append({"name": setting["name"], "key": setting["key"], "href": href, "warning": _without_key(setting["warning"], setting["key"])})
+        if unreadable_sentence is not None:
+            if position == 0:
+                warnings.append({"name": "Settings", "key": "", "href": "settings/", "warning": unreadable_sentence})
+        elif warnings_by_key[setting["key"]]:
+            warnings.append({"name": setting["name"], "key": setting["key"], "href": href, "warning": _without_key(warnings_by_key[setting["key"]], setting["key"])})
         for project_warning in setting["project_warnings"]:
             warnings.append(
                 {

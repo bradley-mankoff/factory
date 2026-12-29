@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { promised } from "./fixtures/factory-home.ts";
@@ -74,6 +74,45 @@ const envValue = (repo: string, key: string): string | undefined =>
 		.find((line) => line.startsWith(`${key}=`))
 		?.slice(key.length + 1);
 
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks one Factory pi folder's settings before the test reads its package list. */
+function isFolderSettings(value: unknown): value is { packages: Array<string> } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	return "packages" in value && Array.isArray(value.packages) && value.packages.every(isString);
+}
+
+/** The packages one Factory pi folder's settings name. */
+const packagesOf = (home: string, agent: string): Array<string> => {
+	const settings: unknown = JSON.parse(readFileSync(join(home, ".local", "share", "factory", agent, "settings.json"), "utf8"));
+
+	assert.ok(isFolderSettings(settings), `the ${agent} folder's settings name a package list`);
+
+	return settings.packages;
+};
+
+/** The package lists a bare Mac's install leaves in both Factory pi folders, for the one CLAUDE line written into its shipped Profile. */
+const installedPackages = (claudeLine: string): Array<Array<string>> => {
+	const mac = makeMac({ bare: true });
+
+	try {
+		writeFileSync(mac.profile, shippedProfile().replace(/^CLAUDE=no$/m, claudeLine));
+		const result = mac.install();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		return ["pi-agent", "pm-agent"].map((agent) => packagesOf(mac.home, agent));
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+};
+
 void test("install copies the one example Profile when none exists", () => {
 	const mac = installedMac();
 
@@ -112,247 +151,48 @@ void test("install still runs when the Profile returns ARCHON_HOME, LIBRARY and 
 	}
 });
 
-/** Every file and link under a stand-in Mac's home, sorted, with the home written ~ and an
- * installed version folder's content name written V, compiled Python and the insides of git
- * folders left out. */
-const homeListing = (home: string): Array<string> => {
-	const out: Array<string> = [];
+void test("install with a quoted ~ in CHAINS puts the Chains file in the home folder, where the settings list reads it, and makes no folder named ~", () => {
+	const mac = makeMac({ profile: squashProfile.replace("CHAINS=$HOME/.config/factory/chains.json", 'CHAINS="~/x.json"') });
 
-	const visit = (prefix: string): void => {
-		for (const name of readdirSync(join(home, prefix)).sort()) {
-			if (name === "__pycache__" || name === "library.git") {
-				continue;
-			}
+	try {
+		const result = mac.install();
 
-			const rel = prefix ? `${prefix}/${name}` : name;
-			const abs = join(home, rel);
-			const link = lstatSync(abs).isSymbolicLink();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const chains = join(mac.home, "x.json");
 
-			out.push(link ? `${rel} -> ${readlinkSync(abs)}` : rel);
+		assert.ok(existsSync(chains), "the Chains file stands in the home folder the quoted ~ names");
+		assert.equal(existsSync(join(mac.home, "~")), false, "no folder named ~ stands where install runs");
 
-			if (!link && lstatSync(abs).isDirectory() && name !== ".git") {
-				visit(rel);
-			}
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			assert.equal(realpathSync(join(mac.home, ".local", "share", "factory", agent, "chains.json")), realpathSync(chains), `the ${agent} folder links the Chains file in the home folder`);
 		}
-	};
 
-	visit("");
+		const listed = promised<{ key: string; value?: string }>(spawnSync(join(root, "bin", "factory"), ["settings", "CHAINS", "--json"], { encoding: "utf8", env: mac.env }).stdout);
 
-	return out.map((each) => each.split(home).join("~").split(dirname(home)).join("~").replaceAll(/versions\/[0-9a-f]{12}(?=\/|$| ->)/g, "versions/V").replaceAll(/in-use -> [0-9a-f]{12}/g, "in-use -> V")).sort();
-};
+		assert.equal(listed.value, chains, "the settings list hands CHAINS over in the home folder, where its own reader looks");
+		const reader = spawnSync("python3", ["-I", "-S", "-c", 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.release import chains_file; print(chains_file())', join(root, "bin")], { encoding: "utf8", env: mac.env });
 
-/** This repo's files and links as a release copy of it holds them: the tree install syncs,
- * minus the folders a release never ships. */
-const repoListing = (): Array<string> => {
-	const skipped = new Set(["__pycache__", ".git", ".beads", ".archon", "node_modules", ".code-review-graph"]);
-	const out: Array<string> = [];
+		assert.equal(reader.status, 0, reader.stderr || reader.stdout);
+		assert.equal(reader.stdout.trim(), chains, "chains_file in release.py, the reader install disagreed with, looks in the home folder too");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
 
-	const visit = (prefix: string): void => {
-		for (const name of readdirSync(join(root, prefix)).sort()) {
-			if (skipped.has(name)) {
-				continue;
-			}
+void test("install with CLAUDE=YES finds the same result as with CLAUDE=yes", () => {
+	const bridge = pinnedValue("CLAUDE_BRIDGE");
 
-			const rel = prefix ? `${prefix}/${name}` : name;
-			const abs = join(root, rel);
-			const link = lstatSync(abs).isSymbolicLink();
+	const capitals = installedPackages("CLAUDE=YES");
+	const lower = installedPackages("CLAUDE=yes");
 
-			out.push(link ? `${rel} -> ${readlinkSync(abs)}` : rel);
+	assert.deepEqual(capitals, lower, "capitals install the same packages in both folders as lowercase does");
 
-			if (!link && lstatSync(abs).isDirectory()) {
-				visit(rel);
-			}
-		}
-	};
+	for (const packages of capitals) {
+		assert.ok(packages.includes(bridge), "the Claude bridge is among the packages capitals installed");
+	}
+});
 
-	visit("");
-
-	return out;
-};
-
-/** What a neutral install from no Profile leaves outside the trees it copies from this repo
- * and besides the settings record: the listing a Mac had here before install read its
- * settings through the list. */
-const neutralInstallRest = `
-.agents
-.agents/skills
-.config
-.config/factory
-.config/factory/chains.json
-.config/factory/profile
-.config/factory/profile.lock
-.config/factory/projects
-.launchctl-loaded
-.local
-.local/share
-.local/share/factory
-.local/share/factory/GLOSSARY.md -> versions/in-use/GLOSSARY.md
-.local/share/factory/archon
-.local/share/factory/archon/bin
-.local/share/factory/archon/bin/archon
-.local/share/factory/archon/config.yaml
-.local/share/factory/archon/plugins
-.local/share/factory/archon/plugins/installed
-.local/share/factory/archon/plugins/installed/coleam00
-.local/share/factory/archon/plugins/installed/coleam00/Archon
-.local/share/factory/archon/plugins/installed/coleam00/Archon/plugins
-.local/share/factory/archon/plugins/installed/coleam00/Archon/plugins/provider-pi
-.local/share/factory/archon/plugins/installed/coleam00/Archon/plugins/provider-pi/receipt.json
-.local/share/factory/archon/update-check.json
-.local/share/factory/archon/workflows
-.local/share/factory/archon/workflows/.git
-.local/share/factory/archon/workflows/other
-.local/share/factory/archon/workflows/other/mine
-.local/share/factory/archon/workflows/other/mine/mine.yaml
-.local/share/factory/bin -> versions/in-use/bin
-.local/share/factory/commands
-.local/share/factory/commands/archon
-.local/share/factory/commands/pi
-.local/share/factory/demo
-.local/share/factory/demo/node_modules
-.local/share/factory/demo/node_modules/.bin
-.local/share/factory/demo/node_modules/.bin/pi
-.local/share/factory/demo/node_modules/@earendil-works
-.local/share/factory/demo/node_modules/@earendil-works/pi-coding-agent
-.local/share/factory/demo/node_modules/@earendil-works/pi-coding-agent/examples
-.local/share/factory/demo/node_modules/@earendil-works/pi-coding-agent/examples/extensions
-.local/share/factory/demo/node_modules/@earendil-works/pi-coding-agent/examples/extensions/subagent
-.local/share/factory/demo/node_modules/playwright-core
-.local/share/factory/demos
-.local/share/factory/managers-stamp
-.local/share/factory/pi
-.local/share/factory/pi-agent
-.local/share/factory/pi-agent/agents
-.local/share/factory/pi-agent/agents/scout.md
-.local/share/factory/pi-agent/agents/spec-checker.md
-.local/share/factory/pi-agent/chains.json -> ~/.config/factory/chains.json
-.local/share/factory/pi-agent/claude-bridge.json
-.local/share/factory/pi-agent/extensions
-.local/share/factory/pi-agent/extensions/end-leftovers.ts -> ~/.local/share/factory/project-manager/end-leftovers.ts
-.local/share/factory/pi-agent/extensions/flow-check-heartbeat.ts -> ~/.local/share/factory/project-manager/flow-check-heartbeat.ts
-.local/share/factory/pi-agent/extensions/record.ts -> ~/.local/share/factory/project-manager/record.ts
-.local/share/factory/pi-agent/extensions/tool-less-ember.ts -> ~/.local/share/factory/project-manager/tool-less-ember.ts
-.local/share/factory/pi-agent/git -> ../run-packages/in-use/git
-.local/share/factory/pi-agent/npm -> ../run-packages/in-use/npm
-.local/share/factory/pi-agent/settings.json
-.local/share/factory/pi-agent/trust.json
-.local/share/factory/pi/node_modules
-.local/share/factory/pi/node_modules/.bin
-.local/share/factory/pi/node_modules/.bin/pi -> ~/pi-factory
-.local/share/factory/pi/node_modules/@earendil-works
-.local/share/factory/pi/node_modules/@earendil-works/pi-coding-agent
-.local/share/factory/pi/node_modules/@earendil-works/pi-coding-agent/examples
-.local/share/factory/pi/node_modules/@earendil-works/pi-coding-agent/examples/extensions
-.local/share/factory/pi/node_modules/@earendil-works/pi-coding-agent/examples/extensions/subagent
-.local/share/factory/pm-agent
-.local/share/factory/pm-agent/agents
-.local/share/factory/pm-agent/agents/scout.md
-.local/share/factory/pm-agent/agents/spec-checker.md
-.local/share/factory/pm-agent/chains
-.local/share/factory/pm-agent/chains.json -> ~/.config/factory/chains.json
-.local/share/factory/pm-agent/claude-bridge.json
-.local/share/factory/pm-agent/extensions
-.local/share/factory/pm-agent/extensions/ask-reminder.ts -> ~/.local/share/factory/project-manager/ask-reminder.ts
-.local/share/factory/pm-agent/extensions/blocked-mark.ts -> ~/.local/share/factory/project-manager/blocked-mark.ts
-.local/share/factory/pm-agent/extensions/factory-manager.ts -> ~/.local/share/factory/project-manager/factory-manager.ts
-.local/share/factory/pm-agent/extensions/herdr-agent-state.ts
-.local/share/factory/pm-agent/extensions/model-roles.ts -> ~/.local/share/factory/project-manager/model-roles.ts
-.local/share/factory/pm-agent/extensions/notices.ts -> ~/.local/share/factory/project-manager/notices.ts
-.local/share/factory/pm-agent/extensions/out-of-work.ts -> ~/.local/share/factory/project-manager/out-of-work.ts
-.local/share/factory/pm-agent/extensions/record.ts -> ~/.local/share/factory/project-manager/record.ts
-.local/share/factory/pm-agent/extensions/scout-lookups.ts -> ~/.local/share/factory/project-manager/scout-lookups.ts
-.local/share/factory/pm-agent/extensions/status-check.md -> ~/.local/share/factory/project-manager/status-check.md
-.local/share/factory/pm-agent/extensions/status-check.ts -> ~/.local/share/factory/project-manager/status-check.ts
-.local/share/factory/pm-agent/extensions/subagent -> ~/.local/share/factory/pi/node_modules/@earendil-works/pi-coding-agent/examples/extensions/subagent
-.local/share/factory/pm-agent/extensions/tool-less-ember.ts -> ~/.local/share/factory/project-manager/tool-less-ember.ts
-.local/share/factory/pm-agent/git
-.local/share/factory/pm-agent/git/github.com
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-bash-timeout
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-beads
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-chains
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-claude-bridge
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-claude-bridge/node_modules
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-claude-bridge/node_modules/@anthropic-ai
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-claude-bridge/node_modules/@anthropic-ai/claude-agent-sdk
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-claude-bridge/node_modules/@anthropic-ai/claude-agent-sdk/package.json
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-flows
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-links
-.local/share/factory/pm-agent/git/github.com/bradley-mankoff/pi-tool-result-cap
-.local/share/factory/pm-agent/npm
-.local/share/factory/pm-agent/npm/node_modules
-.local/share/factory/pm-agent/npm/node_modules/pi-web-access
-.local/share/factory/pm-agent/prompts
-.local/share/factory/pm-agent/prompts/chains.md -> ~/.local/share/factory/project-manager/chains.md
-.local/share/factory/pm-agent/prompts/worktree-check.md -> ~/.local/share/factory/project-manager/worktree-check.md
-.local/share/factory/pm-agent/settings.json
-.local/share/factory/pm-agent/skills
-.local/share/factory/pm-agent/skills/archon-cli
-.local/share/factory/pm-agent/skills/archon-cli/SKILL.md
-.local/share/factory/pm-agent/skills/archon-cli/operate
-.local/share/factory/pm-agent/skills/archon-cli/operate/managing-runs.md
-.local/share/factory/pm-agent/skills/codebase-design -> ~/.local/share/factory/skills/codebase-design
-.local/share/factory/pm-agent/skills/gm-council -> ~/.local/share/factory/skills/gm-council
-.local/share/factory/pm-agent/skills/grilling -> ~/.local/share/factory/skills/grilling
-.local/share/factory/pm-agent/skills/record-demo -> ~/.local/share/factory/skills/record-demo
-.local/share/factory/pm-agent/skills/report-factory-fault -> ~/.local/share/factory/skills/report-factory-fault
-.local/share/factory/pm-agent/skills/setup -> ~/.local/share/factory/skills/setup
-.local/share/factory/pm-agent/skills/tdd -> ~/.local/share/factory/skills/tdd
-.local/share/factory/pm-agent/skills/to-beads -> ~/.local/share/factory/skills/to-beads
-.local/share/factory/pm-agent/skills/to-spec -> ~/.local/share/factory/skills/to-spec
-.local/share/factory/pm-agent/skills/wayfinder -> ~/.local/share/factory/skills/wayfinder
-.local/share/factory/pm-agent/skills/write-workflow -> ~/.local/share/factory/skills/write-workflow
-.local/share/factory/pm-agent/trust.json
-.local/share/factory/project-manager -> versions/in-use/project-manager
-.local/share/factory/prompts -> versions/in-use/prompts
-.local/share/factory/release
-.local/share/factory/run-packages
-.local/share/factory/run-packages/1
-.local/share/factory/run-packages/1/git
-.local/share/factory/run-packages/1/git/github.com
-.local/share/factory/run-packages/1/git/github.com/bradley-mankoff
-.local/share/factory/run-packages/1/git/github.com/bradley-mankoff/pi-claude-bridge
-.local/share/factory/run-packages/1/npm
-.local/share/factory/run-packages/2
-.local/share/factory/run-packages/2/git
-.local/share/factory/run-packages/2/git/github.com
-.local/share/factory/run-packages/2/git/github.com/bradley-mankoff
-.local/share/factory/run-packages/2/git/github.com/bradley-mankoff/pi-bash-timeout
-.local/share/factory/run-packages/2/git/github.com/bradley-mankoff/pi-chains
-.local/share/factory/run-packages/2/git/github.com/bradley-mankoff/pi-claude-bridge
-.local/share/factory/run-packages/2/git/github.com/bradley-mankoff/pi-flows
-.local/share/factory/run-packages/2/git/github.com/bradley-mankoff/pi-tool-result-cap
-.local/share/factory/run-packages/2/npm
-.local/share/factory/run-packages/2/npm/node_modules
-.local/share/factory/run-packages/2/npm/node_modules/pi-web-access
-.local/share/factory/run-packages/in-use -> 2
-.local/share/factory/run-packages/lock
-.local/share/factory/run-packages/replaced.json
-.local/share/factory/scripts -> versions/in-use/scripts
-.local/share/factory/skills -> versions/in-use/skills
-.local/share/factory/tools
-.local/share/factory/tools/bin
-.local/share/factory/version.json
-.local/share/factory/versions
-.local/share/factory/versions/in-use -> V
-.local/share/factory/versions/lock
-.pi
-.pi/agent
-Developer
-Developer/projects
-Developer/projects/pi-plain-voice
-Developer/projects/pi-plain-voice/skills
-Developer/projects/pi-plain-voice/skills/plain-voice
-Developer/projects/pi-plain-voice/skills/plain-voice/SKILL.md
-Library
-Library/LaunchAgents
-Library/LaunchAgents/factory.daily-promotion.plist
-Library/LaunchAgents/factory.gm.plist
-Library/LaunchAgents/factory.run-look.plist
-Library/LaunchAgents/factory.tmp-sweep.plist
-`.trim().split("\n");
-
-void test("install on a Mac with no Profile and nothing noted leaves the same files as before, and the settings record besides", () => {
+void test("install on a Mac with no Profile gives an install with the defaults, and notes them besides", () => {
 	const mac = makeMac();
 
 	try {
@@ -363,40 +203,97 @@ void test("install on a Mac with no Profile and nothing noted leaves the same fi
 			shippedProfile().replace(/^CLAUDE=no$/m, "CLAUDE=yes"),
 			"the shipped Profile stands there, with the Claude choice this Mac already held recorded in it",
 		);
-		const listing = homeListing(mac.home);
+		// What a missing Profile gives install is the defaults, and this test asks only
+		// for what the settings decide, at the install seam itself: every listed
+		// default and value stands as the defaults written in this test (not read
+		// from config/profile, which is the program's own input, so a default
+		// changed in both still fails here), and what those defaults do at install
+		// stands checked — the Chains file at its default path, and nothing the
+		// empty PARTS default leaves undone done anyway. Files install copies or
+		// links from this repo — each skill, extension and prompt — are not named
+		// here, so adding one changes nothing this test asks.
+		const chainsAtDefault = join(mac.home, ".config", "factory", "chains.json");
 
-		// The settings module notes each good value it reads in its own record, so the record
-		// and its lock are the one addition an install reading through the list makes here.
-		const record = [".local/share/factory/settings-last-good.json", ".local/share/factory/settings-last-good.json.lock"];
+		assert.ok(existsSync(chainsAtDefault), "the Chains file stands at the default path the shipped Profile names");
 
-		for (const path of record) {
-			assert.ok(listing.includes(path), `the settings record install now writes stands there: ${path}`);
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			assert.equal(realpathSync(join(mac.home, ".local", "share", "factory", agent, "chains.json")), realpathSync(chainsAtDefault), `the ${agent} folder links the Chains file at that default path`);
 		}
 
-		const repo = repoListing();
-		const versionParts = ["GLOSSARY.md", "bin", "project-manager", "prompts", "scripts", "skills", "workflows"];
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "archon", "workflows", "factory")), "the Workflow library's factory group stands under the default Archon home and library");
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "settings-last-good.json")), "the settings record install writes stands there");
 
-		const mirrors = [
-			...repo.map((each) => `.local/share/factory/release/${each}`),
-			".local/share/factory/versions/V",
-			...repo.filter((each) => versionParts.some((part) => each === part || each.startsWith(`${part}/`))).map((each) => `.local/share/factory/versions/V/${each}`),
-			...repo.filter((each) => each === "workflows/factory" || each.startsWith("workflows/factory/")).map((each) => `.local/share/factory/archon/${each}`),
-		];
+		// What the empty PARTS default decides at install: no Factory command linked
+		// into ~/.local/bin, no marked line putting it on the login PATH, and none
+		// of the launchd jobs PARTS turns on written. Jobs belonging to no part
+		// (the GM, tmp-sweep, run-look, daily-promotion) are not asked for here.
+		for (const command of ["archon", "factory", "gm", "pm", "em"]) {
+			assert.equal(existsSync(join(mac.home, ".local", "bin", command)), false, `no ${command} command link stands in ~/.local/bin`);
+		}
 
-		assert.deepEqual(
-			listing.filter((each) => !record.includes(each)),
-			[...neutralInstallRest, ...mirrors].sort(),
-			"every other file and link install leaves on a Mac with no Profile is the same as before install read its settings through the list",
-		);
+		const zprofile = join(mac.home, ".zprofile");
+
+		assert.ok(!existsSync(zprofile) || !readFileSync(zprofile, "utf8").includes("# factory-commands"), "no marked line in ~/.zprofile puts ~/.local/bin on the login PATH");
+
+		for (const job of ["factory.archon-web", "factory.bdui", "factory.demos", "factory.herdr", "factory.hub", "factory.models", "factory.watchdog"]) {
+			assert.equal(existsSync(join(mac.home, "Library", "LaunchAgents", `${job}.plist`)), false, `no ${job} launchd job stands there`);
+		}
+
 		assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /not allowed/, "nothing in the shipped Profile warns");
+
+		const expectedDefaults = new Map<string, string>([
+			["ADDONS", ""],
+			["ARCHON_HOME", "$HOME/.local/share/factory/archon"],
+			["BOARD_PORT", "3917"],
+			["CHAINS", "$HOME/.config/factory/chains.json"],
+			["CLAUDE", "no"],
+			["DEMOS_SERVE", ""],
+			["DEMOS_URL", ""],
+			["EM_MODEL", "chain/em"],
+			["EO_MODEL", "chain/eo"],
+			["FULL_CHECKS", "2"],
+			["GIT_EMAIL", ""],
+			["GIT_NAME", ""],
+			["GM_MODEL", "chain/gm"],
+			["GM_PEER", ""],
+			["HUB_TAILSCALE_LOGIN", ""],
+			["HUB_TAILSCALE_NAME", ""],
+			["LANDING", "pull-request"],
+			["LIBRARY", "$HOME/.local/share/factory/archon/workflows"],
+			["LIBRARY_REPO", ""],
+			["MAX_PROJECTS", "4"],
+			["MAX_RUNS", "4"],
+			["PARTS", ""],
+			["PHONE", "none"],
+			["PM_MODEL", "chain/pm"],
+			["PM_SKILLS_DIR", ""],
+			["PRIORITY_FLOOR", ""],
+			["PROJECTS_DIR", "$HOME/Projects"],
+			["PROTECTED_TARGETS", ""],
+			["SPEC_REVIEW", "ask"],
+			["WATCHDOG", "on"],
+		]);
+
+		const atHome = (value: string): string => (value.startsWith("~/") ? join(mac.home, value.slice(2)) : value.replaceAll("$HOME", mac.home));
+		const listed = spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env });
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		const listedSettings = promised<Array<{ key: string; value?: string; default?: string; not_applied?: boolean }>>(listed.stdout);
+
+		assert.deepEqual(listedSettings.map((each) => each.key).sort(), [...expectedDefaults.keys()].sort(), "every setting in the list has its default written here, and no other key stands beside them");
+
+		for (const entry of listedSettings) {
+			const expected = expectedDefaults.get(entry.key);
+
+			assert.ok(expected !== undefined, `${entry.key}: a default is written here for it`);
+			assert.equal(entry.default, atHome(expected), `${entry.key}: the listed default is the default written here`);
+			assert.equal(entry.value, entry.key === "CLAUDE" ? "yes" : atHome(expected), `${entry.key}: an install with no Profile ran with the default written here`);
+		}
 
 		// The install that just ran noted the values it ran with, so nothing it applied
 		// stands marked saved, not applied yet afterwards — not even CLAUDE, which this
 		// install itself recorded as yes from the bridge this Mac already held.
-		const listed = spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env });
-
-		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
-		const marked = promised<Array<{ key: string; not_applied?: boolean }>>(listed.stdout).filter((each) => each.not_applied).map((each) => each.key);
+		const marked = listedSettings.filter((each) => each.not_applied).map((each) => each.key);
 
 		assert.deepEqual(marked, [], "no setting the install just ran with is marked saved, not applied yet");
 
