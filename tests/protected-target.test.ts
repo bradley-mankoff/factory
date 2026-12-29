@@ -83,16 +83,18 @@ void test("a Profile the shell cannot read keeps the last good value, protects a
 
 	assert.equal(broken.status, 0, "main stays protected by the last good value when the Profile cannot be read as a shell file");
 	assert.equal(broken.stdout, "");
-	assert.match(broken.stderr, /last good value 'repo:main'/, "the warning names the value in use");
-	assert.equal(broken.stderr.split("is in use meanwhile").length - 1, 1, "the warning is said once");
+	assert.match(broken.stderr, /every setting stands on its last good value, or its default where none was noted, until the file is right/, "the one warning covers every setting, not this branch alone");
+	assert.equal(broken.stderr.split("every setting stands on its last good value").length - 1, 1, "the warning is said once");
+	assert.doesNotMatch(broken.stderr, /is in use meanwhile/, "no one setting's warning is printed in its place");
 });
 
 void test("a Profile the shell cannot read with no last good value protects nothing and warns once", () => {
 	const broken = runProtectedTarget("PROTECTED_TARGETS='repo:main\n", "repo", "main");
 
 	assert.equal(broken.status, 1, "with nothing noted, the default protects no branch");
-	assert.match(broken.stderr, /no good value was ever noted/, "the warning says the default is in use because none was noted");
-	assert.equal(broken.stderr.split("is in use meanwhile").length - 1, 1, "the warning is said once");
+	assert.match(broken.stderr, /every setting stands on its last good value, or its default where none was noted, until the file is right/, "the one warning covers every setting, a default standing where none was noted");
+	assert.equal(broken.stderr.split("every setting stands on its last good value").length - 1, 1, "the warning is said once");
+	assert.doesNotMatch(broken.stderr, /is in use meanwhile/, "no one setting's warning is printed in its place");
 });
 
 void test("a value holding a command to run is taken in as words and runs nothing", () => {

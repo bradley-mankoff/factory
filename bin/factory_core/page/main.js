@@ -1248,7 +1248,9 @@ function runLinesBlock(key, parent, runs, position) {
 
 // The warnings about mistyped settings at the top of the main page: each in the caution colour
 // and the size of the text around it (style.css), under its plain name as a link to that setting
-// on the Settings page, with no other setting shown here. The section stands empty while no
+// on the Settings page, with no other setting shown here — except a Profile that cannot be read
+// at all, which stands once under the name "Settings" as a link to the Settings page itself
+// (settings/), since no one setting carries it. The section stands empty while no
 // value is mistyped, so a corrected value takes its warning away on the next refresh by itself.
 const warningLines = new Map();
 

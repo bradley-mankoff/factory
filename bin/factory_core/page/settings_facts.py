@@ -6,7 +6,10 @@ the screens page's no-codes rule, agreed for this Epic), because he looks for th
 the file by hand. The main page takes only the warnings, each without its key: what the file holds, what is
 allowed and the value in use, under the setting's plain name, linking to it on the Settings page. Each
 project's warning is taken from that setting's project_warnings list, whether or not the project stands
-among those that differ.
+among those that differ. Where the Profile itself cannot be read at all, every setting's warning repeats
+that one trouble, so the main page takes the settings module's one sentence covering every setting
+instead, linking to the Settings page, beside any project's own warning; the Settings screen goes on
+showing each setting's warning beside it.
 
 Beside the settings stands the Apply turn, as the upkeep module states it
 (`factory_core/upkeep.py`): whether an apply waits — with how many Runs it waits for, null
@@ -74,13 +77,22 @@ def setting_warnings():
     first for a setting, then each project's.
 
     Each entry names the setting in plain words, where its link on the Settings page stands, and the
-    warning without its key. A setting whose file value is allowed or absent has no warning here, so
-    a corrected value takes its warning away by itself on the next poll. Reading these notes each
-    project's choice as every reading does, in the settings module alone."""
+    warning without its key. A Profile that cannot be read at all warns once instead, in the one
+    sentence covering every setting that the settings module words, linking to the Settings page,
+    at the first setting's place and beside each project's warning as it stood. A setting whose
+    file value is allowed or absent has no warning here, so a corrected value takes its warning
+    away by itself on the next poll. Reading these notes each project's choice as every reading
+    does, in the settings module alone."""
     warnings = []
+    unreadable = settings.profile_unreadable_warning()
+    unreadable_said = False
     for setting in settings.list_settings():
         href = f"settings/#{setting['key']}"
-        if setting["warning"]:
+        if setting["warning"] and unreadable is not None:
+            if not unreadable_said:
+                unreadable_said = True
+                warnings.append({"name": "Settings", "key": "", "href": "settings/", "warning": unreadable})
+        elif setting["warning"]:
             warnings.append({"name": setting["name"], "key": setting["key"], "href": href, "warning": _without_key(setting["warning"], setting["key"])})
         for project_warning in setting["project_warnings"]:
             warnings.append(

@@ -575,6 +575,35 @@ void test("where the Profile cannot be read as a shell file, every project is st
 	assert.equal(landingQuestions(mac, "afterbroken").length, 1, "the other project is still asked");
 });
 
+void test("where bin/protected-target cannot answer for one project, that project is named as skipped and the other projects are still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "brokenprot", [carriedEpic("brokenprot-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "afterbroken", [carriedEpic("afterbroken-epic-a", "Ship the release notes")]);
+	// bin/protected-target asks the settings list through python3, so a stand-in python3 at
+	// the edge that cannot answer that list the first time it is asked — as a broken
+	// interpreter on the Mac would leave it — stands in for protected-target being unable to
+	// answer, and delegates every other call to the real python3. Projects are asked in the
+	// order the projects file names them, so the first ask is brokenprot's, and the next
+	// project's ask answers as it did.
+	const realPython = execFileSync("which", ["python3"], { encoding: "utf8" }).trim();
+	const pythonStandIn = join(mac.home, "..", "bin", "python3");
+	const settingsCalls = join(mac.home, "..", "settings-calls");
+
+	writeFileSync(
+		pythonStandIn,
+		`#!/bin/sh\ncase "$*" in\n\t*"factory_core.settings"*PROTECTED_TARGETS*)\n\t\tn=$(cat ${settingsCalls} 2>/dev/null || echo 0)\n\t\tn=$((n + 1))\n\t\tprintf %s "$n" > ${settingsCalls}\n\t\tif [ "$n" = "1" ]; then echo "the settings list could not be asked for" >&2; exit 3; fi\n\t\t;;\nesac\nexec ${realPython} "$@"\n`,
+	);
+	chmodSync(pythonStandIn, 0o755);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /skipped brokenprot/, "the project protected-target cannot answer about is named as skipped");
+	assert.deepEqual(landingQuestions(mac, "brokenprot"), [], "that project is not asked");
+	assert.equal(landingQuestions(mac, "afterbroken").length, 1, "the other project is still asked");
+});
+
 void test("after a yes whose move was refused and which was marked acted on, the next morning puts no question while develop holds the same files and puts one once something new has landed on develop", () => {
 	const mac = factoryHome();
 

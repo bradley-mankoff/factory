@@ -789,6 +789,34 @@ void test("a mistyped LANDING in the Profile lands by the last good value and wa
 	}
 });
 
+void test("a Profile that cannot be read at all lands by the last good values and warns once that every setting stands on its last good value or its default", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		assert.equal(mac.land(["--hold"]).status, 0, "the good landing holds for the gate");
+		// An unclosed quote mark: the shell cannot read the file at all, so the landing
+		// and the protected branches alike stand on the values the good landing noted.
+		const broken = squashProfile + 'GIT_NAME="Ann\n';
+
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), broken);
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "pm/branch"), before, "the last good squash landing reached the branch");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n", "the Run's work landed by squash, not by pull request");
+		assert.equal(ghCalls(mac), "", "no pull request is opened");
+		assert.match(result.stderr, /the Profile at ~\/.config\/factory\/profile is not a shell file the shell can read/, "the warning names the file and the shell's own trouble");
+		assert.match(result.stderr, /every setting stands on its last good value, or its default where none was noted, until the file is right/, "the one warning covers every setting, not the landing alone");
+		assert.equal(result.stderr.split("every setting stands on its last good value").length - 1, 1, "the warning is said once");
+		assert.doesNotMatch(result.stderr, /is in use meanwhile/, "no one setting's warning is printed in its place");
+		assert.equal(readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8"), broken, "the landing leaves the broken Profile as it stands");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a mistyped FACTORY_LANDING in the project's file lands by its last good choice and warns naming the file", () => {
 	const mac = makeMac({
 		profile: shippedProfile() + 'PROTECTED_TARGETS="myrepo"\n',

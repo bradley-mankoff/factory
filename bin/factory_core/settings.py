@@ -73,7 +73,10 @@ A Profile the shell cannot read at
 all — it does not parse under `sh -n`, it is not UTF-8 text, or sourcing it ends
 before every value can be taken — counts as wrong for every setting: each reading
 gives the setting's last good value, or its default, with a warning naming the
-file and the trouble (the shell's own error where it has one). No reading ever
+file and the trouble (the shell's own error where it has one). A reading for one
+setting warns for that setting, as the list does beside it; `shell_values` and
+the status page's main page say the one trouble in one sentence covering every
+setting instead, beside any project's own warning. No reading ever
 changes the Profile's text because a value is wrong. Changing a setting is
 stricter: the Profile is parsed with the same shell that sources it before a
 change, the rewritten text is parsed the same way before it is written, and a
@@ -938,11 +941,28 @@ def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
     return default, warning, None
 
 
+def _every_setting_sentence(profile, unreadable):
+    """The one sentence for a Profile that cannot be read at all: the file and the
+    trouble, and that every setting stands on its last good value, or its default
+    where none was noted, until the file is right. `unreadable` is why, in the
+    refusal's own words after the file's name, as `_resolved_settings` keeps it."""
+    return f"the Profile at {_shown_path(profile)} {unreadable}, so every setting stands on its last good value, or its default where none was noted, until the file is right"
+
+
+def profile_unreadable_warning():
+    """That one sentence where the Profile cannot be read at all, or None where it
+    can: the status page's main page takes it whole, so the sentence stands in
+    this module alone and no screen rewrites it."""
+    _resolved, unreadable = _resolved_settings()
+    return _every_setting_sentence(profile_path(), unreadable) if unreadable is not None else None
+
+
 def _resolved_settings():
     """Every setting resolved against the file and the record, noting each
-    allowed value read, and whether the Profile could not be read at all. A Profile
-    that cannot be read resolves every setting the same way, from the record or its
-    default, instead of refusing."""
+    allowed value read, and why the Profile could not be read at all where it
+    could not (`None` where it could). A Profile that cannot be read resolves
+    every setting the same way, from the record or its default, instead of
+    refusing."""
     profile = profile_path()
     recorded = _read_last_good()
     try:
@@ -961,7 +981,7 @@ def _resolved_settings():
             notes[setting["key"]] = note
         resolved.append((setting, value, warning))
     _note_last_good(notes)
-    return resolved, unreadable is not None
+    return resolved, unreadable
 
 
 def _read_settings():
@@ -1275,7 +1295,8 @@ def shell_values(keys, here_keys=(), folder=None, capture_applied=False):
     run as a command when a shell takes the text in. The warnings are each distinct
     warning once, in the order of the keys that carry them, or none where every value
     is allowed or absent; a Profile that cannot be read at all is one trouble, said
-    once however many keys were asked for. Reading is `_read_settings`' reading, noting
+    in one sentence covering every setting however many keys were asked for, beside
+    any project's own warning, which stands as it stood. Reading is `_read_settings`' reading, noting
     every setting's allowed value as it does. Where `capture_applied` stands, the
     assignments also hold one `applied_capture=` line holding, as JSON text, this Mac's
     value for every setting that counts only after Apply from this same reading, and
@@ -1314,10 +1335,12 @@ def shell_values(keys, here_keys=(), folder=None, capture_applied=False):
             if _counts_after_apply(setting)
         }
         assignments += f"applied_capture={_shell_word(json.dumps(captured, sort_keys=True))}\n"
-    # Each warning once, and one unreadable Profile said once: every key's warning for
-    # that trouble repeats the file and its trouble, differing only in the value that
-    # stands in for that key, so after the first the rest are dropped here, where the
-    # settings list shows each beside its setting.
+    # Each warning once, and an unreadable Profile in one sentence covering every
+    # setting: every key's warning for that trouble repeats the file and its
+    # trouble, differing only in the value that stands in for that key, so the
+    # first is replaced by that sentence and the rest dropped here, where the
+    # settings list shows each beside its setting. A project's own warning names
+    # its file, not the Profile, and stands beside the sentence as it stood.
     profile_prefix = f"the Profile at {_shown_path(profile_path())} "
     unreadable_said = False
     warnings = []
@@ -1328,10 +1351,12 @@ def shell_values(keys, here_keys=(), folder=None, capture_applied=False):
         for line in warning.split("\n"):
             if not line or line in warnings:
                 continue
-            if unreadable and line.startswith(profile_prefix):
+            if unreadable is not None and line.startswith(profile_prefix):
                 if unreadable_said:
                     continue
                 unreadable_said = True
+                warnings.append(_every_setting_sentence(profile_path(), unreadable))
+                continue
             warnings.append(line)
     return assignments, warnings, captured
 

@@ -215,6 +215,38 @@ void test("two mistyped values, one in the Profile and one in a project's own fi
 	assert.deepEqual((await settingsData(page)).settings.find((each) => each.key === "SPEC_REVIEW")?.projects, [{ project: "alpha", value: "self" }], "the corrected project choice then stands among those that differ");
 });
 
+void test("a Profile that cannot be read at all warns once at the top of the main page covering every setting, beside a mistyped project choice, and goes once the file is right", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac, { HUB_CACHE_SECONDS: "5" });
+	assert.deepEqual((await page.data()).setting_warnings, [], "the page stands built with nothing mistyped");
+
+	// An unclosed quote mark: the shell cannot read the Profile at all, so every
+	// setting stands on its last good value or its default, and the main page says
+	// so once instead of once per setting, as the Settings page still does beside each.
+	mac.profile('MAX_RUNS=3\nGIT_NAME="Ann\n');
+	projectEnv(alpha, "SPEC_REVIEW=slf\nFACTORY_CHECK=true\n");
+	const warnings = (await page.data()).setting_warnings ?? [];
+	assert.equal(warnings.length, 2, "one warning for this Mac's file and one for the project's choice");
+	const [profileWarning, projectWarning] = warnings;
+	assert.match(profileWarning.warning, /^the Profile at ~\/.config\/factory\/profile is not a shell file the shell can read \(.*, so every setting stands on its last good value, or its default where none was noted, until the file is right$/, "the one warning names the file and the trouble and covers every setting");
+	assert.deepEqual([profileWarning.name, profileWarning.href], ["Settings", "settings/"], "the warning links to the Settings page");
+	assert.doesNotMatch(profileWarning.warning, /is in use meanwhile/, "no one setting's warning stands in its place");
+	assert.doesNotMatch(profileWarning.warning, /MAX_RUNS/, "the main page's warning names no key");
+	assert.match(projectWarning.warning, /^alpha \(~\/projects\/alpha\/.archon\/.env\) names 'slf', which is not allowed \(it takes ask, self\)/, "the mistyped project choice is still named beside that sentence");
+	assert.doesNotMatch(projectWarning.warning, /SPEC_REVIEW/, "nor does a project's warning on the main page name its key");
+
+	const settings = await settingsData(page);
+	const byKey = new Map(settings.settings.map((each) => [each.key, each]));
+	assert.match(byKey.get("MAX_RUNS")?.warning ?? "", /is not a shell file the shell can read/, "the Settings page still warns beside the setting");
+	assert.match(byKey.get("MAX_RUNS")?.warning ?? "", /is in use meanwhile/, "with that setting's own value in use");
+	assert.match(byKey.get("GIT_NAME")?.warning ?? "", /is in use meanwhile/, "and so does every other setting there");
+
+	mac.profile("MAX_RUNS=3\n");
+	projectEnv(alpha, "SPEC_REVIEW=self\nFACTORY_CHECK=true\n");
+	assert.deepEqual((await page.data()).setting_warnings, [], "once the file and the project's file are right, no warning stands");
+});
+
 void test("a warning names a folder value under ~ in the value it holds, the last good value and the default", async () => {
 	const mac = factoryHome();
 	const page = await servePage(mac);

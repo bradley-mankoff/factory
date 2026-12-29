@@ -1291,6 +1291,52 @@ void test("a mistyped SPEC_REVIEW in the project's file warns once naming the fi
 	assert.equal(fs.readFileSync(envPath, "utf8"), "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n", "the project's file is unchanged");
 });
 
+void test("a Profile that cannot be read at all warns once at a Manager's start that every setting stands on its last good value or its default", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nBOARD_PORT=4400\n" });
+	const profilePath = path.join(h.home, ".config", "factory", "profile");
+
+	const first = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(first.status, 0, first.stderr);
+
+	// An unclosed quote mark: the shell cannot read the file at all, so no setting's
+	// own line stands, and each keeps the value the good start noted.
+	fs.writeFileSync(profilePath, 'PM_MODEL=test-provider/chosen-model\nBOARD_PORT=4400\nGIT_NAME="Ann\n');
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(result.status, 0, result.stderr);
+
+	const launch = h.readLaunch(result.capture);
+	assert.equal(launch.env.BEADS_BOARD_PORT, "4400", "the last good port stands while the file cannot be read");
+	assert.equal(launch.args[1], "test-provider/chosen-model", "the Manager still starts on its last good chain");
+	assert.match(result.stderr, /the Profile at ~\/.config\/factory\/profile is not a shell file the shell can read/, "the warning names the file and the shell's own trouble");
+	assert.match(result.stderr, /every setting stands on its last good value, or its default where none was noted, until the file is right/, "the one warning covers every setting, not the one setting first asked for");
+	assert.equal(result.stderr.split("every setting stands on its last good value").length - 1, 1, "the warning is said once");
+	assert.doesNotMatch(result.stderr, /is in use meanwhile/, "no one setting's warning is printed in its place");
+});
+
+void test("a mistyped project choice is still warned about beside the one warning for a Profile that cannot be read", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=self\n" });
+	const profilePath = path.join(h.home, ".config", "factory", "profile");
+	fs.mkdirSync(path.join(h.repo, ".archon"), { recursive: true });
+	const envPath = path.join(h.repo, ".archon", ".env");
+
+	fs.writeFileSync(envPath, "SPEC_REVIEW=ask\nFACTORY_CHECK=true\n");
+	const first = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(first.status, 0, first.stderr);
+	assert.equal(first.stderr, "", "the good choice warns about nothing");
+
+	fs.writeFileSync(envPath, "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n");
+	fs.writeFileSync(profilePath, 'PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=self\nGIT_NAME="Ann\n');
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(result.status, 0, result.stderr);
+
+	assert.match(result.stderr, /every setting stands on its last good value, or its default where none was noted, until the file is right/, "the one warning for this Mac's file stands first");
+	assert.equal(result.stderr.split("every setting stands on its last good value").length - 1, 1, "that warning is said once");
+	assert.match(result.stderr, /SPEC_REVIEW='akk'/, "the project's mistyped choice is still named");
+	assert.match(result.stderr, /\.archon[/\\]\.env/, "the project's warning still names its file");
+	assert.match(result.stderr, /the last good value 'ask' is in use meanwhile/, "the project's warning still names the value in use there");
+	assert.equal(result.stderr.split("is in use meanwhile").length - 1, 1, "only the project's own warning says so, beside the one sentence");
+});
+
 /** The name bin/pm-pane prints for a folder, read back exactly as the command prints it. */
 function paneName(folder: string): string {
 	return execFileSync(path.join(repoRoot, "bin", "pm-pane"), [folder], { encoding: "utf8" });
