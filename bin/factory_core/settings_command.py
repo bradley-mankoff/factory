@@ -60,7 +60,7 @@ import sys
 
 from factory_core import settings as settings_module
 from factory_core.addons import PIS
-from factory_core.place import USAGE
+from factory_core.place import verb_usage
 
 
 def _shown_setting_value(setting, value):
@@ -152,7 +152,7 @@ def settings(argv):
     as_json = "--json" in argv
     args = [word for word in argv if word != "--json"]
     if len(args) > 3 or (len(args) == 3 and args[2] != "--here"):
-        sys.exit(f"factory: settings takes no argument, --json, a setting key, a key and a value, a key and --default, a key and --here, or a key, a value or --default and --here\n{USAGE}")
+        sys.exit(f"factory: settings takes no argument, --json, a setting key, a key and a value, a key and --default, a key and --here, or a key, a value or --default and --here\n{verb_usage('settings')}")
     try:
         if not args:
             if as_json:

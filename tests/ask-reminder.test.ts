@@ -23,6 +23,7 @@ import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { managerPiSpawn } from "./fixtures/manager-pi.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 import {
 	answeredAsksNamed,
@@ -290,24 +291,35 @@ function startPi(machine: Machine) {
 	else {delete env.WORKFLOW_ID;}
 
 	delete env.NODE_OPTIONS;
+	// The runner's own Manager and Run numbers never reach the session: a Manager session here
+	// names its number the way the launchers do (below), and a Run session marks itself.
+	delete env.FACTORY_MANAGER_PID;
+	delete env.FACTORY_RUN_PID;
+
+	const piFlags = [
+		"--mode",
+		"rpc",
+		"-ne",
+		"-ns",
+		"-np",
+		"-nc",
+		"--no-mcp",
+		"-e",
+		askReminder,
+		"-e",
+		testProvider,
+		"--model",
+		"reply-test/reply",
+	];
+
+	// A Manager session is started as a Manager's own pi; the person's session and a Run
+	// step's start pi as they stand.
+	const asManager = machine.agent !== null && machine.workflowId === null;
+	const spawned = asManager ? managerPiSpawn(piOnPath(), piFlags) : { command: piOnPath(), argv: piFlags };
 
 	const child: ChildProcess = spawn(
-		piOnPath(),
-		[
-			"--mode",
-			"rpc",
-			"-ne",
-			"-ns",
-			"-np",
-			"-nc",
-			"--no-mcp",
-			"-e",
-			askReminder,
-			"-e",
-			testProvider,
-			"--model",
-			"reply-test/reply",
-		],
+		spawned.command,
+		spawned.argv,
 		{ cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env },
 	);
 

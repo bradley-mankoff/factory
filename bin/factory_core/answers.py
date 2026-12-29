@@ -32,16 +32,25 @@ goes on in the background; the Bead's comment is the record. The Run inherits th
 answered it, and a screen started by launchd has only the bare one, so the person's login PATH is
 put on first. Without it a landing once died for want of npm.
 
-The Notice goes to the Manager that asked. When that Manager has stopped, the answer brings it back
-on its own conversation and waits until it is ready, so the answer is acted on rather than left in
-a file nobody reads; an Ask from a Manager whose Epic has closed, or that names none, goes to the
-project's Project Manager. A rejected gate goes to the Epic's Owner, who decides the rework. A
-command run in the very pane the Notice would go to leaves none.
+The answer also goes into the news (factory_core/news.py), naming the project the folder
+belongs to rather than an Epic's own folder, so the GM's catch-up can say where each answer
+belongs; like a question, an answer whose news cannot be kept is still recorded and told, and
+the feed warns instead. A gate's answer is news too.
 
-A Manager that was not brought up never undoes the answer. herdr may refuse it, a Run may not start
-it, or its session may take longer than the wait, a minute unless FACTORY_ANSWER_START_SECONDS names
-another. The Notice then goes into the kept file its next session takes up (bin/tell-pm --held). The
-command exits 0 all the same, except inside a Run, where it exits nonzero with the refusal.
+The Notice goes to the Manager that asked, through bin/tell-pm with --now, because it is the
+person's own word: tell-pm writes the line first -- `[now]` after its date, so a busy Manager
+takes it in before its next step -- and then opens a stopped Manager on its own conversation,
+beside its project's other Managers, without waiting for it to be ready. An Ask from a Manager
+whose Epic has closed, or that names none, goes to the project's Project Manager. A rejected
+gate goes to the Epic's Owner, who decides the rework. A command run in the very pane the
+Notice would go to leaves none. It also passes --woken, because the answer is his word about
+that very project.
+
+A Manager that was not brought up never undoes the answer. herdr may refuse it, a Run may not
+start it, or a Manager that never ran may take longer than bin/tell-pm waits after asking to
+open it as new. The line is already in its Notice file for its next session, and standard error
+says the answer waits for it. The command exits 0 all the same, except inside a Run, where it
+exits nonzero with the refusal naming factory answer.
 
 A gate's answer that Beads cannot record still sends its Notice, because Archon has already taken it
 and a second try finds no gate. The command then says the record is missing and exits nonzero.
@@ -56,18 +65,17 @@ import os
 import subprocess
 import sys
 
-from factory_core import managers
+from factory_core import managers, news
 from factory_core.asks import (
     APPROVE, LANDING, REJECT, answer_comment, ask_and_its_answer, gate_ask_id,
     is_human_gate, one_at_a_time, open_question, record_answer,
 )
 from factory_core.epics import epic_of_bead
-from factory_core.place import BIN, adopt_person_path
-from factory_core.projects import main_checkout, project_name
-from factory_core.reads import _deadline_seconds_from_env, archon_json, bd_json, run_bd
+from factory_core.place import adopt_person_path, verb_usage
+from factory_core.projects import main_checkout
+from factory_core.reads import archon_json, bd_json, run_bd
 from factory_core.runs import run_details
 
-USAGE = "usage: factory answer [--ask <ask id>] [--yes|--no] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers | factory answer [--ask <ask id>] <run id> approve|reject <words>"
 
 # What an answer given with --ask is refused with when its question is not the one waiting.
 QUESTION_GONE = "factory: the question has changed or is no longer open, so nothing was recorded"
@@ -96,71 +104,81 @@ def landing_state(repo, bead):
 
 
 def _manager_for(bead, label, repo):
-    """The Manager an answer goes to: the one that asked, running or stopped, or the project's
-    Project Manager. A stopped one comes with everything needed to bring it back."""
-    known = [each for each in managers.every() if each.label == label]
-    if known:
-        newest = max(known, key=lambda each: (each.running, each.started_at))
+    """The Manager an answer goes to, and whether the caller asks bin/tell-pm to open it as
+    new: the one that asked, running or stopped, or the project's Project Manager. Only the
+    fallback Project Manager, when none runs now, carries the ask; bin/tell-pm opens as new
+    only a Manager with no record, and opens a stopped one on its conversation either way."""
+    newest = managers.last_known(label)
+    if newest is not None:
         if newest.running or newest.role not in ("em", "eo"):
-            return newest
+            return newest, False
         epic = epic_of_bead(repo, bead)
         if epic and epic.get("status") != "closed" and os.path.isdir(newest.folder):
-            return newest
+            return newest, False
     main = main_checkout(repo)
     label = managers.label_for(main)
     running = managers.find(label)
-    return running or managers.Manager(
-        label=label, role="pm", project=project_name(main), folder=main, epic="", branch="", pane="", pid=0, state="gone",
-        state_at="", started_at="", session_id="", session_file="", running=False, ended=True,
-    )
+    return (running, False) if running else (managers.never_run(label, "pm", main), True)
 
 
-def _leave_notice(label, notice, done, held=False):
-    """Leaves the Notice through bin/tell-pm, for the running session or `held` for the next one."""
-    command = [os.path.join(BIN, "tell-pm"), "--known", *(["--held"] if held else []), label, notice]
-    told = subprocess.run(command, capture_output=True, text=True)
-    if told.returncode != 0:
-        sys.stderr.write(told.stderr)
+def _leave_notice(label, notice, done, open_new=False):
+    """Leaves the Notice through bin/tell-pm, which writes the line first and then opens a
+    stopped Manager. Hands back tell-pm's Telling, for the telling; ends the command where
+    tell-pm could not leave the line, or gave no answer in time."""
+    told = managers.leave_line("tell-pm", "--known", "--now", "--woken", *(["--open-new"] if open_new else []), label, notice)
+    if not told.left:
+        if told.trouble:
+            sys.stderr.write(told.trouble + "\n")
         sys.exit(f"factory: {done}, but bin/tell-pm could not tell {label}")
+    return told
 
 
 def _tell(bead, notice, done, label, repo):
-    """Leaves the Notice, bringing its Manager back first when it has stopped, or keeps it for the
-    Manager's next session when that Manager was not brought up. `done` says what became of the answer."""
+    """Leaves the Notice through bin/tell-pm, which writes the line first and then opens its
+    Manager when it has stopped, so a slow start loses nothing. Where nobody can be opened
+    or herdr refuses, the line stays in the Notice file for the Manager's next session:
+    standard error says the answer waits for it, and the command ends well, except inside a
+    Run, where the refusal naming factory answer ends it nonzero, as it did when this command
+    opened the Manager itself. `done` says what became of the answer."""
     here = os.environ.get("FACTORY_PM_AGENT")
     if label and here == label:
         print(f"factory: {done}; {label} is the pane this command runs in, so no Notice was left.")
         return
-    manager = _manager_for(bead, label, repo)
+    manager, open_new = _manager_for(bead, label, repo)
     if here and manager.label == here:
         print(f"factory: {done}; {here} is the pane this command runs in, so no Notice was left.")
         return
-    started = ""
-    if not manager.running:
-        try:
-            managers.open_in_new_space(
-                manager.folder, manager.label, managers.command_to_bring_back(manager), "factory answer",
-                _deadline_seconds_from_env("FACTORY_ANSWER_START_SECONDS", managers.SESSION_TIMEOUT),
-            )
-            started = f"; started {manager.label}"
-        except managers.ManagerNotStarted as failure:
-            _leave_notice(manager.label, notice, done, held=True)
-            print(f"factory: {done}.")
-            waits = f"the answer waits for {manager.label}, whose next session takes it up."
-            if isinstance(failure, managers.ManagerStartRefused):
-                sys.exit(f"{failure}\nfactory: {waits}")
-            print(f"factory: no Manager runs yet to act on it ({failure}); {waits}", file=sys.stderr)
-            return
-    _leave_notice(manager.label, notice, done)
+    told = _leave_notice(manager.label, notice, done, open_new=open_new)
+    sent = told.said
+    waits = f"the answer waits for {manager.label}, whose next session takes it up."
+    if "look at that pane" in sent:
+        # It was started, so say in which pane, never that no Manager runs yet: the sentence
+        # the status page showed before this telling went through bin/tell-pm, with only
+        # tell-pm's closing words about the Notice file taken off it.
+        print(f"factory: {done}.")
+        failure = sent.removeprefix("tell-pm: ").removesuffix(f"; the line is in {manager.label}'s Notice file.")
+        print(f"factory: {waits} {failure}", file=sys.stderr)
+        return
+    reason = told.reason
+    if reason is not None:
+        # The line is safe in the Notice file and is left unread. Standard error keeps the
+        # words the status page showed before, with only the reason taken from tell-pm.
+        print(f"factory: {done}.")
+        refusal = managers.refusal_inside_a_run("factory answer")
+        if refusal:
+            sys.exit(f"{refusal}\nfactory: {waits}")
+        print(f"factory: no Manager runs yet to act on it ({reason}); {waits}", file=sys.stderr)
+        return
+    started = f"; started {manager.label}" if f"started {manager.label}" in sent else ""
     print(f"factory: {done} and told {manager.label}{started}.")
 
 
 def _answer_gate(run, decision, words):
     """Gives Archon the answer and records it; hands back the telling."""
     if decision == APPROVE and words:
-        sys.exit(f"factory: approve takes no words after it; reject with the Human's words\n{USAGE}")
+        sys.exit(f"factory: approve takes no words after it; reject with the Human's words\n{verb_usage('answer')}")
     if decision == REJECT and not words:
-        sys.exit(f"factory: reject needs the Human's words for the rework\n{USAGE}")
+        sys.exit(f"factory: reject needs the Human's words for the rework\n{verb_usage('answer')}")
     repo = os.getcwd()
     bead, starter, _answered = run_details(repo, run)
     if not bead:
@@ -192,7 +210,10 @@ def _answer_gate(run, decision, words):
 def _tell_answered(bead, said, label, repo, done=""):
     """Tells the Manager named what the Human answered; `done` is given where the Bead has no record of it."""
     done = done or f"recorded the Human's answer on {bead}"
-    _tell(bead, f"The Human answered Ask {bead} in {project_name(repo)}: {said}", done, label, repo)
+    project = managers.project_of_folder(repo)
+    text = f"The Human answered Ask {bead} in {project}: {said}"
+    news.happened(news.ANSWERED, project, text)
+    _tell(bead, text, done, label, repo)
 
 
 def _open_ask_fields(ask, ask_id):
@@ -266,7 +287,7 @@ def _answer_waiting_gate(ask, ask_id, decision, words):
     if ask_id and (not isinstance(item, dict) or gate_ask_id(ask, item.get("pausedAt")) != ask_id):
         sys.exit(QUESTION_GONE)
     if not isinstance(item, dict):
-        sys.exit(f"factory: gate {ask} no longer waits in {project_name(os.getcwd())}'s Archon queue, so nothing was answered")
+        sys.exit(f"factory: gate {ask} no longer waits in {managers.project_of_folder(os.getcwd())}'s Archon queue, so nothing was answered")
     if not is_human_gate(item):
         sys.exit(f"factory: Run {ask} waits on something other than a Human gate, so nothing was answered")
     return _answer_gate(ask, decision, words)
@@ -292,25 +313,25 @@ def answer(argv):
             mark = flag[2:]
         elif flag == "--ask":
             if not argv or not argv[0]:
-                sys.exit(f"factory: --ask needs the question's id after it\n{USAGE}")
+                sys.exit(f"factory: --ask needs the question's id after it\n{verb_usage('answer')}")
             ask_id, argv = argv[0], argv[1:]
         else:
-            sys.exit(f"factory: '{flag}' is not a form of factory answer\n{USAGE}")
+            sys.exit(f"factory: '{flag}' is not a form of factory answer\n{verb_usage('answer')}")
     if argv[1:2] == ["--answers"]:
         if mark:
-            sys.exit(f"factory: --answers takes no --yes or --no, because each answer carries its own yes or words\n{USAGE}")
+            sys.exit(f"factory: --answers takes no --yes or --no, because each answer carries its own yes or words\n{verb_usage('answer')}")
         if len(argv) != 2:
-            sys.exit(f"factory: answer --answers needs a Bead id and the answers on standard input\n{USAGE}")
+            sys.exit(f"factory: answer --answers needs a Bead id and the answers on standard input\n{verb_usage('answer')}")
         by_number = _answers_from_stdin()
         with one_at_a_time(argv[0]):
             tell = _answer_by_number(argv[0], ask_id, by_number)
         tell()
         return
     if len(argv) < 2 and not (argv and mark):
-        sys.exit(f"factory: answer needs an Ask and the Human's answer\n{USAGE}")
+        sys.exit(f"factory: answer needs an Ask and the Human's answer\n{verb_usage('answer')}")
     ask, words = argv[0], " ".join(argv[1:]).strip() or mark
     if not words:
-        sys.exit(f"factory: answer needs the Human's words for {ask}\n{USAGE}")
+        sys.exit(f"factory: answer needs the Human's words for {ask}\n{verb_usage('answer')}")
     # An id says whether its question is this Run's gate, so an answer to a Bead's never waits for Archon.
     at_a_gate = len(argv) > 1 and argv[1] in (APPROVE, REJECT) and (not ask_id or ask_id.startswith(gate_ask_id(ask, "")))
     if at_a_gate:

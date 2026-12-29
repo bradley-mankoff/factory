@@ -31,7 +31,7 @@ profile=$HOME/.config/factory/profile
 # PM_MODEL, GM_MODEL, CHAINS and PROJECTS_DIR belong to the Mac, so nothing inherited
 # chooses any of them. PM_MODEL and CHAINS are cleared as before though the GM asks for
 # neither: neither may reach it from the calling shell.
-unset PM_MODEL GM_MODEL CHAINS PROJECTS_DIR
+unset PM_MODEL GM_MODEL CHAINS PROJECTS_DIR FACTORY_MANAGER_STARTED_MODEL
 gm_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$factory/bin" GM_MODEL PROJECTS_DIR LIBRARY ARCHON_HOME BOARD_PORT) || {
 	echo "gm: the settings could not be read from the settings list, so no GM was started" >&2
 	exit 2
@@ -118,6 +118,9 @@ skill_role=gm
 # pi's extensions tell this Manager from an agent it sends (project-manager/who.ts).
 FACTORY_MANAGER_PID=$$
 export FACTORY_MANAGER_PID
+# The model this start is on, for factory-manager.ts.
+FACTORY_MANAGER_STARTED_MODEL=$GM_MODEL
+export FACTORY_MANAGER_STARTED_MODEL
 "$factory/bin/record" manager-started "$pane" gm "" "" "$PWD" "$$" || true
 
 exec "$pi" \

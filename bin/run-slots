@@ -324,16 +324,16 @@ def look(archon, spacing, own=None):
     if not requests:
         return Looked()
 
-    def tell(request, line):
+    def tell(request, line, *options):
         if own is None or request["id"] != own["id"]:
-            runs.tell_pane(request["pane"], line)
+            runs.tell_pane(request["pane"], line, *options)
 
     def accepted(request, run_id):
         # The request goes first: a look cut off after this must not find it again.
         start_requests.remove(request)
         Path(LAST_START).touch()
         os.utime(LAST_START, (began, began))
-        tell(request, runs.begun_notice(request, run_id))
+        tell(request, runs.begun_notice(request, run_id), "--no-open")
         return Looked(request, run_id=run_id)
 
     def refresh_stale():

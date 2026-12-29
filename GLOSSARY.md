@@ -28,7 +28,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Decided without asking**: the title of a comment on an Epic that lists what its Owner settled alone, so that the Human can object.
 - **Decision**: a question only the Human can answer.
 - **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. A Bead holds one open Ask at a time. An Ask is open until he answers, and done when the Manager that owns it has acted on the answer.
-- **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written.
+- **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written. It starts an idle Manager's turn, and reaches a busy one when its turn ends, or before its next step when the sender chose `--now`.
 
 ## Building
 
@@ -36,6 +36,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Run**: one Workflow at work on one Bead, in a worktree of its own.
 - **Node**: one step of a Workflow. An agent does it, or a shell command.
 - **Round**: one pass of the work, the checks and the spec review inside a build Run. When the review refuses, the work agent reworks its findings in the next one, and a Run has three at most.
+- **Playbook**: a short way of working for one kind of Bead: a fault, a tidy-up, instructions for agents, or data and reports. The work agent opens the one that fits before it starts, and no review judges whether it did.
 - **Flow**: the checks an agent's work must pass before that agent may finish its node.
 - **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a broken written rule, a small thing, or a note. The first four withhold approval, except that in the final review of an Epic the first reviewer leaves broken written rules to the second.
 - **Full check**: everything a project checks, the command `FACTORY_CHECK` in its `.archon/.env`. It judges an Epic before it lands.
@@ -56,7 +57,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it, or while it has an open Epic at P0.
 - **Waking**: setting a project's Manager to work. When a project runs out of work, the next in the Human's order is woken, counting one with an open Epic at P0 as P0.
 - **Upkeep**: a new version of the Factory, or an install that applies a changed setting. It goes in beside the version that going Runs finish on, and no Run starts while the installer works.
-- **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, and what it cost. Each agent writes its own part.
+- **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, what it cost, and which playbooks and guides the agents in Runs opened. Each agent writes its own part.
 - **News**: what happened across the projects, kept until somebody asks. Each reader has a bookmark.
 - **Status page**: the web page that shows what is going and what waits on the Human, and takes his answers.
 - **Watchdog**: the script that looks every two minutes for a Manager or a Run that stopped with work left.

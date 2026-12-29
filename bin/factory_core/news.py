@@ -1,7 +1,7 @@
 """What happened across the projects, kept for whoever asks later.
 
 Every event worth telling goes into one feed, ~/.local/share/factory/news.jsonl: a question now
-waiting on the person, a project stuck on something outside itself, work that reached main, a
+waiting on the person, an answer the person gave, a project stuck on something outside itself, work that reached main, a
 request one Project Manager sent another, and a project with nothing left to do. Nothing here
 wakes an agent or writes into a pane. Each reader keeps its own bookmark, so the person's
 catch-up and an always-on agent each see every event once, whatever the other has read.
@@ -20,10 +20,10 @@ import os
 import re
 import sys
 
-from factory_core.place import FACTORY_ROOT
+from factory_core.place import FACTORY_ROOT, verb_usage
 
 FEED = os.path.join(FACTORY_ROOT, "news.jsonl")
-QUESTION, STUCK, LANDED, REQUEST, OUT_OF_WORK = "question", "stuck", "landed", "request", "out-of-work"
+QUESTION, ANSWERED, STUCK, LANDED, REQUEST, OUT_OF_WORK = "question", "answered", "stuck", "landed", "request", "out-of-work"
 KEPT_FOR = datetime.timedelta(days=60)
 TRIM_ABOVE_BYTES = 4 * 1024 * 1024
 
@@ -97,7 +97,7 @@ def news(argv):
         elif flag == "--reader" and rest and re.fullmatch(r"[a-z][a-z0-9-]*", rest[0]):
             reader = rest.pop(0)
         else:
-            sys.exit(f"factory: news does not take '{flag}'\nusage: factory news [--reader <name>] [--peek] [--json]")
+            sys.exit(f"factory: news does not take '{flag}'\n{verb_usage('news')}")
     events = since_last(reader, peek)
     if as_json:
         print(json.dumps(events, indent=2))

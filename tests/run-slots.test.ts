@@ -9,7 +9,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised, root } from "./fixtures/factory-home.ts";
+import { factoryHome, promised, root, stopManager } from "./fixtures/factory-home.ts";
 import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
 import type { Answer, ArchonRun, Home } from "./fixtures/factory-home.ts";
 
@@ -425,6 +425,21 @@ void test("a request that starts gives the pane that asked the Run's id", () => 
 	const told = notices(mac, "pm-appa");
 	assert.equal(told.length, 1, told.join("\n"));
 	assert.match(told[0], /factory-build Run for Bead appa-epic1\.1 you queued is now Run 00000000-1111-1111-1111-111111111111/);
+});
+
+void test("a request that starts tells its pane without opening its stopped Manager, and one Archon refuses opens it", async () => {
+	for (const refused of [false, true]) {
+		const { mac, appa } = fullMac();
+		await stopManager(mac.manager("pm-appa", { role: "pm", folder: appa, pane: "p1", state: "idle" }));
+		build(mac, appa, "appa-epic1.1");
+
+		if (refused) {mac.stand("archon-refuses", "appa-epic1.1");}
+
+		mac.runs([]);
+		look(mac);
+		assert.equal(notices(mac, "pm-appa").length, 1);
+		assert.equal(/workspace create/.test(mac.log("herdr")), refused, mac.log("herdr"));
+	}
 });
 
 void test("a call whose look starts a request ahead of its own says that its own waits", () => {

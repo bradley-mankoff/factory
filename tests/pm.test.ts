@@ -105,6 +105,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
 	printf 'env.FACTORY_EO_EPIC=%s\\n' "\${FACTORY_EO_EPIC-<unset>}"
 	printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
+	printf 'env.FACTORY_MANAGER_STARTED_MODEL=%s\\n' "\${FACTORY_MANAGER_STARTED_MODEL-<unset>}"
 	printf 'env.FACTORY_PM_BRANCH=%s\\n' "\${FACTORY_PM_BRANCH-<unset>}"
 	printf 'env.FACTORY_DEMOS=%s\\n' "\${FACTORY_DEMOS-<unset>}"
 	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
@@ -823,6 +824,7 @@ void test("the Factory's settings start a Project Manager on the PM Chain, and t
 	assert.equal(result.status, 0, result.stderr);
 	const launch = h.readLaunch(result.capture);
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/pm"]);
+	assert.equal(launch.env.FACTORY_MANAGER_STARTED_MODEL, "chain/pm", "the start names the model it started this Manager on");
 	assert.ok(!launch.args.includes("--thinking"), "a thinking flag would override the Chain's level");
 });
 
@@ -833,6 +835,7 @@ void test("a Project Manager takes its model and Workflow library from the Profi
 	assert.equal(result.status, 0, result.stderr);
 	const launch = h.readLaunch(result.capture);
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/from-the-profile"]);
+	assert.equal(launch.env.FACTORY_MANAGER_STARTED_MODEL, "test-provider/from-the-profile", "and the model from the Profile, when the Profile names one");
 	assert.equal(launch.env.LIBRARY, "/elsewhere/workflows", "the Profile names the library, not a fixed path");
 });
 
@@ -988,6 +991,7 @@ void test("an Epic Manager's start does not rename its tab PM", () => {
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_AGENT, "em-repo-fac-123");
+	assert.equal(h.readLaunch(result.capture).env.FACTORY_MANAGER_STARTED_MODEL, "chain/em", "an Epic Manager's start names its Chain as the model it started on");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
 		"pane rename w1:p1 em-repo-fac-123",
 	]);
@@ -1012,6 +1016,7 @@ void test("an Epic Owner's start names its pane eo-<project>-<epic id>, starts o
 	assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "an Owner is no Epic Manager: no EM Epic reaches its shell");
 	assert.equal(launch.env.FACTORY_PM_BRANCH, "main", "the branch of the checkout it stands in reaches its shell, as an EM's does");
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/eo"], "the Owner starts on the eo role's Chain");
+	assert.equal(launch.env.FACTORY_MANAGER_STARTED_MODEL, "chain/eo", "the Owner's start names its Chain as the model it started on");
 	const sharedAt = launch.args.indexOf(path.join(repoRoot, "project-manager", "shared.md"));
 	assert.ok(sharedAt >= 0, "the shared rules file is appended first");
 	const told = fs.readFileSync(result.capture, "utf8").slice(fs.readFileSync(result.capture, "utf8").indexOf("arg=# The Epic Owner"));

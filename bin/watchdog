@@ -29,14 +29,15 @@ failing, or whose Notice came while it was busy needs nothing from here: it sees
 
 Every repair is one line in ~/Library/Logs/factory/watchdog.log and one in watchdog/faults.jsonl. A
 kind of fault that comes three times in a day is a fault in the Factory, so its Project Manager gets
-one report naming each time, at most once a week for a kind.
+one report naming each time, at most once a week for a kind. A report that lies in its Notice file
+counts as made for that week, read or not, and the log and the fault note keep the sentence saying
+it is left unread. Only a report that could not be left at all is tried again.
 
 The Profile's WATCHDOG line: `on`, `record` (writes what it would do, and does nothing) or `off`.
 """
 import datetime
 import json
 import os
-import shlex
 import signal
 import subprocess
 import sys
@@ -45,7 +46,7 @@ import time
 from factory_core import managers, runs, settings
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import below_priority_floor, listed_repos, priority_floor, project_name, project_roadmap
-from factory_core.reads import bd_json, find_herdr
+from factory_core.reads import bd_json
 
 FOLDER = os.path.join(FACTORY_ROOT, "watchdog")
 FAULTS = os.path.join(FOLDER, "faults.jsonl")
@@ -100,6 +101,9 @@ class Look:
         self.repos = {project_name(repo): repo for repo in listed_repos()}
         self.floor = priority_floor()
         self.held = {}
+        # Where this look's fault notes begin in self.faults, so a report tried in this look
+        # is found there however it ended.
+        self.faults_at_look_start = len(self.faults)
 
     def left_alone(self, project):
         """Why this project is not to be touched, or ""."""
@@ -132,6 +136,21 @@ class Look:
     def lately(self, kind, what, seconds):
         return any(each.get("kind") == kind and each.get("what") == what and time.time() - each["at"] < seconds for each in self.faults)
 
+    def reported_lately(self, kind):
+        """Whether this kind was reported within REPORT_AGAIN_AFTER and its line was left. A report
+        left unread was left all the same, so it counts here, and its sentence stays in the log
+        and its fault note; a report that could not be left at all does not count, so it is tried
+        again at the next look that meets the fault. A fault note written before the `left` field
+        was kept counts only when it holds no trouble, which is how a told report was then told
+        apart; once every such note is past the week, that fallback goes."""
+        return any(each.get("kind") == "reported" and each.get("what") == kind and each.get("left", not each.get("trouble")) and time.time() - each["at"] < REPORT_AGAIN_AFTER for each in self.faults)
+
+    def attempted_this_look(self, kind):
+        """Whether a report of this kind was already tried in this look, left or not: the fault
+        notes written since the look began are its record, so a report that could not be left
+        waits for the next look instead of being tried at every fault of its kind in this one."""
+        return any(each.get("kind") == "reported" and each.get("what") == kind for each in self.faults[self.faults_at_look_start:])
+
     def brought_back_lately(self, manager):
         return any(self.lately(kind, manager.label, NOT_AGAIN_FOR) for kind in ("manager-died", "manager-hung", "prompt-unseen"))
 
@@ -152,18 +171,28 @@ class Look:
             log(f"would have: {said}")
         self.note({"kind": kind, "what": what, "said": said, "acted": self.acting, "trouble": trouble or ""})
         same = [each for each in self.faults if each.get("kind") == kind and time.time() - each["at"] < CHRONIC_WITHIN]
-        if self.acting and len(same) >= CHRONIC_COUNT and not self.lately("reported", kind, REPORT_AGAIN_AFTER) and "factory" in self.repos:
-            line = f"The watchdog met the same fault {len(same)} times in a day: {kind}. " + "; ".join(each["said"] for each in same[-5:])
-            if subprocess.run([os.path.join(BIN, "report-pm"), self.repos["factory"], line], capture_output=True).returncode == 0:
-                self.note({"kind": "reported", "what": kind})
+        if self.acting and len(same) >= CHRONIC_COUNT and not self.reported_lately(kind) and not self.attempted_this_look(kind) and "factory" in self.repos:
+            # One try in a look, left or not: the note below lands in self.faults at once, so a
+            # later fault of this kind in this look finds it tried here, and a report that could
+            # not be left at all is tried again at the next look that meets the fault.
+            line = f"The watchdog met the same fault {len(same)} times in a day: {kind}. " + "; ".join(f"{each['said']} ({each['trouble']})" if each.get("trouble") else each["said"] for each in same[-5:])
+            told = managers.leave_line("report-pm", self.repos["factory"], line)
+            if told.trouble and not told.left:
+                log(f"could not report {kind} to the factory Project Manager: {told.trouble}")
+            elif told.trouble:
+                log(f"reported {kind} to the factory Project Manager, left unread: {told.trouble}")
+            self.note({"kind": "reported", "what": kind, "trouble": told.trouble, "left": told.left})
 
 
 def bring_back(manager):
-    typed = subprocess.run(
-        [find_herdr() or "herdr", "pane", "run", manager.pane, f"cd {shlex.quote(manager.folder)} && {managers.command_to_bring_back(manager)}"],
-        capture_output=True, text=True,
-    )
-    return "" if typed.returncode == 0 else (typed.stderr or typed.stdout).strip() or "herdr refused"
+    """Starts a dead Manager in its own pane, under the same lock and start note as every other
+    start (factory_core.managers.restart_in_own_pane), so a line left right after this repair
+    finds the start under way instead of opening the Manager again."""
+    try:
+        managers.restart_in_own_pane(manager)
+    except managers.ManagerNotStarted as failure:
+        return str(failure)
+    return ""
 
 
 def end(manager):
@@ -204,14 +233,20 @@ def end_and_bring_back(manager):
     return trouble or bring_back(manager)
 
 
-def tell(pane, line):
-    told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", pane, line], capture_output=True, text=True)
-    return "" if told.returncode == 0 else (told.stderr or told.stdout).strip()
+def tell(pane, line, *options):
+    """Leaves a line through bin/tell-pm, which opens a closed Manager itself unless told not to.
+
+    Only close_the_prompt passes --no-open: it restarted the Manager in its own pane itself,
+    so the line waits in its Notice file for that session, and opening it would type a second
+    start. The Run lines pass nothing, so a closed starter is opened for them. What went wrong, if
+    anything, is the Telling's trouble from managers.leave_line, which runs tell-pm under the
+    one time limit: the log line begins with what was said, then goes on to say it failed and why."""
+    return managers.leave_line("tell-pm", "--known", *options, pane, line).trouble
 
 
 def close_the_prompt(manager):
     trouble = end_and_bring_back(manager)
-    return trouble or tell(manager.label, "A prompt stood open in your pane that nobody was shown, so it was closed and you were started again on this conversation. Carry on from your last instructions.")
+    return trouble or tell(manager.label, "A prompt stood open in your pane that nobody was shown, so it was closed and you were started again on this conversation. Carry on from your last instructions.", "--no-open")
 
 
 def look_at_managers(look):

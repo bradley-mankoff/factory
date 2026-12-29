@@ -52,7 +52,7 @@ import sys
 import threading
 
 from factory_core.reads import ReadBudget, _PROCESS_STARTED_AT, run_bounded, stop_reads_when_signalled
-from factory_core.place import FACTORY_ROOT, USAGE, file_value
+from factory_core.place import FACTORY_ROOT, file_value, verb_usage
 from factory_core.projects import has_beads_project, project_name
 from factory_core.asks import bead_ask_keys, gate_ask_keys
 
@@ -222,13 +222,13 @@ def quiet(argv):
     while argv:
         if argv[0] == "--project":
             if len(argv) < 2:
-                sys.exit(f"factory: --project needs the repo to ask about\n{USAGE}")
+                sys.exit(f"factory: --project needs the repo to ask about\n{verb_usage('quiet')}")
             project = argv[1]
             argv = argv[2:]
         else:
-            sys.exit(f"factory: quiet does not take '{argv[0]}'\n{USAGE}")
+            sys.exit(f"factory: quiet does not take '{argv[0]}'\n{verb_usage('quiet')}")
     if project is None:
-        sys.exit(f"factory: quiet needs --project <repo>\n{USAGE}")
+        sys.exit(f"factory: quiet needs --project <repo>\n{verb_usage('quiet')}")
     pane = (os.environ.get("FACTORY_PM_AGENT") or "").strip() or None
     repo = os.path.realpath(os.path.expanduser(project))
     if pane is None or not has_beads_project(repo):

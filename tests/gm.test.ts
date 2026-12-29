@@ -90,6 +90,7 @@ function makeHarness(options: { gmModel?: string | null; omitFolderLines?: boole
   printf 'env.PI_CHAINS_FILE=%s\\n' "\${PI_CHAINS_FILE-<unset>}"
   printf 'env.PI_SKIP_VERSION_CHECK=%s\\n' "\${PI_SKIP_VERSION_CHECK-<unset>}"
   printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
+  printf 'env.FACTORY_MANAGER_STARTED_MODEL=%s\\n' "\${FACTORY_MANAGER_STARTED_MODEL-<unset>}"
   printf 'env.LIBRARY=%s\\n' "\${LIBRARY-<unset>}"
   printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
   printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
@@ -374,6 +375,7 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
     "the GM loads the Managers' pi folder, never the person's ~/.pi/agent",
   );
   assert.equal(launch.env.FACTORY_PM_AGENT, "gm");
+  assert.equal(launch.env.FACTORY_MANAGER_STARTED_MODEL, "test-provider/gm-model", "the GM's start names the model it started on");
   assert.equal(
     launch.env.FACTORY_NOTICES_FILE,
     path.join(h.home, ".local", "share", "factory", "notices", "gm.md"),

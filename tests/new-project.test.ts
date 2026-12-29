@@ -339,6 +339,19 @@ void test("a pane that refuses the Manager start fails factory new with the star
 	});
 });
 
+void test("a Project Manager started but not ready in time is named with its pane, never as not opened or to start by hand", () => {
+	// The stand-in herdr types the start and answers, but no session ever takes its Notices
+	// (the status file is never touched), so the wait runs out: the Manager was started in
+	// that pane, and factory new says to look there (fac-as77.179.5).
+	onMac(connectedMac(), (mac) => {
+		const result = newProject(mac, [name], herdrStub(mac), { HERDR_STATUS_FILE: "", FACTORY_NEW_START_SECONDS: "1" });
+		assert.notEqual(result.status, 0, "the command reports that the Manager is not ready");
+		assert.match(result.stderr, /was started in pane w1-1, but its session did not take its Notices within 1 seconds; look at that pane/);
+		assert.doesNotMatch(result.stderr, /did not open|Start it by hand/);
+		assert.ok(existsSync(join(folderOf(mac, name), ".beads")), "the project itself is made");
+	});
+});
+
 void test("factory new inside a Run refuses the person's default herdr server before making anything", () => {
 	// A Run's agent running factory new would open its Manager's space in the person's own
 	// herdr server, and the guard in project-manager/start never reaches it: a new pane takes

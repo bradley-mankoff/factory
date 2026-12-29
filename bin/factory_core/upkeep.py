@@ -45,7 +45,7 @@ import time
 from typing import NamedTuple, Optional
 
 from factory_core import news, release, runs as runs_module, start_requests
-from factory_core.place import BIN, FACTORY_ROOT, UPDATE_USAGE
+from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.reads import run_bounded
 from factory_core.waking import PAUSED, hand_on, paused
 
@@ -62,7 +62,6 @@ LOOK_EVERY_WHILE_PAUSED = 6 * LOOK_EVERY
 ASK_SECONDS = 60
 # Why a job waits whose release is not known, so neither is whether Runs are in its way.
 NOT_READ = "its newest release could not be read yet"
-USAGE = "usage: factory upkeep [update|apply|cancel]"
 
 
 def _state(change=None):
@@ -423,7 +422,7 @@ def update(argv):
         release.update_extensions()
         return
     if rest:
-        sys.exit(f"factory: update takes no arguments, or --extensions alone\n{UPDATE_USAGE}")
+        sys.exit(f"factory: update takes no arguments, or --extensions alone\n{verb_usage('update')}")
     if "--now" in argv:
         _now()
         return
@@ -486,7 +485,7 @@ def upkeep(argv):
             _tell_ends(state)
         return
     if argv not in ([], ["--json"]):
-        sys.exit(USAGE)
+        sys.exit(verb_usage('upkeep'))
     go_on()
     state = _state()
     if argv:
@@ -521,7 +520,7 @@ def pause(argv):
 def resume(argv):
     """`factory resume`."""
     if argv:
-        sys.exit("usage: factory resume")
+        sys.exit(verb_usage('resume'))
     try:
         os.unlink(PAUSED)
     except OSError:

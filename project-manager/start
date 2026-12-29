@@ -74,7 +74,7 @@ unset FACTORY_BEAD_CHECK
 # a Profile when one is missing.
 profile=$HOME/.config/factory/profile
 [ -f "$profile" ] || { echo "start: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
-unset PM_MODEL EM_MODEL EO_MODEL CHAINS
+unset PM_MODEL EM_MODEL EO_MODEL CHAINS FACTORY_MANAGER_STARTED_MODEL
 start_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$factory/bin" --here SPEC_REVIEW --folder "$PWD" PM_MODEL EM_MODEL EO_MODEL CHAINS LIBRARY ARCHON_HOME BOARD_PORT SPEC_REVIEW) || {
 	echo "start: the settings could not be read from the settings list, so no Manager was started" >&2
 	exit 2
@@ -314,6 +314,9 @@ set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/shar
 # pi's extensions tell this Manager from an agent it sends (project-manager/who.ts).
 FACTORY_MANAGER_PID=$$
 export FACTORY_MANAGER_PID
+# The model this start is on (PM_MODEL above, each role's own by then), for factory-manager.ts.
+FACTORY_MANAGER_STARTED_MODEL=$PM_MODEL
+export FACTORY_MANAGER_STARTED_MODEL
 "$factory/bin/record" manager-started "$pane" "${lead_role:-pm}" "${lead_epic:-}" "${FACTORY_PM_BRANCH:-}" "$PWD" "$$" || true
 
 exec "$pi" "$@"
