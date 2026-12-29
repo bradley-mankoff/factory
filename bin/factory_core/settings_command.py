@@ -1,7 +1,7 @@
 """Showing and changing this Mac's settings from a terminal.
 
 `factory settings` shows every setting of this Mac from the one settings list
-(bin/factory-settings, fac-as77.145.1): each setting's plain name and Profile key,
+(bin/factory_core/settings.py, fac-as77.145.1): each setting's plain name and Profile key,
 what it does, the value in use, its allowed values, its default and when a change
 takes effect. `--json` prints the same list as data, for other programs. The ADDONS
 entry also shows every add-on and where the person's own pi differs, as `shown_addons`
@@ -27,13 +27,11 @@ value — the most recent allowed value read or saved, noted in the settings
 module's own record — or its default when none was noted, and `factory
 settings` warns beside the setting with what the file holds, what is
 allowed and the value in use, until the value is right; no reading changes
-the Profile's text because a value is wrong (fac-as77.145.2). A project's own choice is kept
-in the same way, in the same record, with its warning beside the setting naming the project
-until its file is right (fac-as77.145.12; the rule is stated at the top of
-bin/factory_core/settings.py). A setting that counts only after Apply whose value in
-use differs from the one the last successful install ran with is marked "Saved, not
-applied yet" here and as `not_applied` in the data, until a successful install runs
-with it. The words `--json` and
+the Profile's text because a value is wrong (fac-as77.145.2). A project's
+own choice is kept in the same way, with its warning beside the setting. A setting
+saved but not applied yet is marked so here, and as `not_applied` in the data; the
+top of bin/factory_core/settings.py says when either is so.
+The words `--json` and
 `--default` are this command's own, so a setting value never spells either of
 them. `factory settings <KEY>` shows that one setting. The Profile is read as
 a shell sourcing it would leave it — the last line for a key wins — and a

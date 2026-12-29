@@ -23,11 +23,8 @@ release cannot be read, it holds back nothing either, because there is nothing t
     factory resume                         let them go again, and set the next projects going
 
 `update` brings the newest release, and `apply` runs the installed release's own installer again,
-which is what a changed setting needs. The installer itself notes the settings it ran with at
-its successful end, captured when it read the Profile, which is what "saved, not applied yet"
-is worked out against; a failed install notes nothing. A refresh of the Runs' extensions holds
-back nothing, so it is no job here (factory_core/run_packages.py). The turn runs apart from
-whatever asked for it, so
+which is what a changed setting needs. A refresh of the Runs' extensions holds back nothing, so it
+is no job here (factory_core/run_packages.py). The turn runs apart from whatever asked for it, so
 closing that pane stops nothing. One turn runs at a time; a job asked for while it runs joins it.
 A job that fails says why here and in the news, and the queue goes on.
 

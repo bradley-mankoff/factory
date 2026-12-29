@@ -68,10 +68,8 @@
 # ~/.local/share/factory/version.json: the release's version and its source when the
 # installer passes FACTORY_VERSION and FACTORY_SOURCE, or "a clone at commit <sha>"
 # when it runs from a git checkout. `factory version` prints that record. A full
-# install also notes, through the settings list at its end, the values it captured when
-# it read the Profile (with the values it rewrites itself put in their place), so a
-# setting that counts only after Apply is marked saved, not applied yet from its next
-# change until the next successful install (factory_core/settings.py).
+# install also notes the settings it ran with, which is what "saved, not applied yet" is
+# worked out against (bin/factory_core/settings.py says how).
 set -eu
 
 src=$(cd "$(dirname "$0")/.." && pwd)
@@ -247,28 +245,14 @@ ship_profile() {
 	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
 }
 
-# Every setting install needs, asked of the one settings list in one call (fac-as77.145.11):
-# a mistyped value keeps its last good one with its warning said once on standard error, as
-# every other program reads it, and the Profile's text is never changed by reading it. The
-# list is the one in the tree this install runs from: after sync_release that is the release
-# being installed, and a project's setup through the installed copy runs in that installed
-# tree, so it asks its list — never another tree's, whose reading could differ from the
-# tree doing the installing. A step that needs the
-# settings stops rather than run with none. One install reads it here more than once —
-# once whole, then once per project it sets up — so after the first reading the rest ask
-# quietly, and its warning is still said only once. Where a full install asked for it
-# (want_applied_capture, set in install_factory alone), that first reading also captures
-# the settings that count only after Apply, from the same reading, handing them over in
-# one applied_capture variable this shell keeps in its own hands — never in the settings
-# record — and a full install hands that text back whole at its successful end to be
-# noted, never reading the Profile again then, so a change saved while the installer
-# runs — through the status page or by hand — is not noted as applied, because this
-# install never ran with it, and two installs running at once cannot mix their captures.
-# Where this install rewrites such a value itself (CLAUDE below, and the hub page's
-# Tailscale login and name in record_hub_tailscale), it keeps the written value in its
-# own variable (applied_CLAUDE, applied_HUB_TAILSCALE_LOGIN, applied_HUB_TAILSCALE_NAME)
-# and passes only those beside the capture at the end, put in their place. Later
-# readings capture nothing and leave the capture and those written values standing.
+# Every setting install needs, asked of the one settings list in one call (fac-as77.145.11).
+# The list is the one in the tree this install runs from, never another tree's, whose reading
+# could differ from the tree doing the installing: after sync_release that is the release
+# being installed. A step that needs the settings stops rather than run with none. One
+# install reads here again for each project it sets up, so only the first reading says the
+# warnings. In a full install (want_applied_capture) that first reading also hands over
+# applied_capture, which note_applied_capture hands back at the end; why it is kept in this
+# shell meanwhile is said at the top of bin/factory_core/settings.py.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
 	# Cleared first, so only the Profile, through the list, never the calling shell, says
@@ -287,14 +271,10 @@ read_profile() {
 	export ARCHON_HOME
 }
 
-# This install's own capture, handed back whole at its successful end through the settings
-# list in the tree this install runs from, with only the values this install rewrote itself
-# (in applied_CLAUDE and applied_HUB_TAILSCALE_LOGIN / applied_HUB_TAILSCALE_NAME, set only
-# where it rewrote them) passed beside it to put in their place, so a setting that counts
-# only after Apply stands marked saved, not applied yet from its next change until the next
-# successful install — including a change saved while this install ran, which it never ran
-# with. Best effort, as the noting itself is: an install that did everything but keep this
-# note still succeeded.
+# Hands the capture back at a successful end, with the values this install rewrote itself
+# beside it: applied_CLAUDE and the two applied_HUB_TAILSCALE names are set only where it
+# rewrote them. An install that did everything but keep this note still succeeded, so a
+# failure here is passed over.
 note_applied_capture() {
 	set -- --record-applied "${applied_capture-}"
 	if [ -n "${applied_CLAUDE+x}" ]; then set -- "$@" "CLAUDE=$applied_CLAUDE"; fi

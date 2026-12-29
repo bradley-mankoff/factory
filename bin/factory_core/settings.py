@@ -1085,17 +1085,10 @@ def record_applied(captured, values=None):
     place for the settings that count only after Apply among them, in the form a saved
     value is kept in.
 
-    Only the installer asks for this, at its successful end, handing back whole the
-    capture its reading handed it (the `--capture-applied` text from that same
-    reading) beside the values it rewrote itself and no other key named: every
-    setting the list holds that counts only after Apply is in the capture, so a
-    new such setting is noted with
-    no other code knowing its name. The capture stands in the installer's own hands
-    until then, never in this record, so two installs running at once cannot mix theirs
-    and a failed one notes nothing. A change saved or edited by hand afterwards —
-    including one saved while the installer ran — stands out against the noted values
-    until the next successful install. A captured or given key that is no such
-    setting's, or holding no text, is not noted."""
+    Only the installer asks for this, at its successful end; why it hands its own capture
+    back is at the top of this module. The capture holds every setting that counts only
+    after Apply, so a new one is noted with no other code knowing its name. A captured or
+    given key that is no such setting's, or holding no text, is not noted."""
     captured = captured or {}
     values = values or {}
     applied = {}
@@ -1401,12 +1394,8 @@ def shell_values(keys, here_keys=(), folder=None, capture_applied=False):
     warnings say once). Reading is `_resolved_settings`' reading, noting
     every setting's allowed value as it does. Where `capture_applied` stands, the
     assignments also hold one `applied_capture=` line holding, as JSON text, this Mac's
-    value for every setting that counts only after Apply from this same reading. A
-    shell program keeps the one variable in its own hands and hands its text back
-    whole at its successful end (`--record-applied` through `main`). The capture is
-    exactly what this reading read, with no second reading a later save could slip
-    into, it never stands in the record for another program to mix into, and no
-    caller names a key to hand it back."""
+    value for every setting that counts only after Apply from this same reading. It
+    is handed back through `--record-applied` (`main`), as the top of this module says."""
     wanted = []
     seen = set()
     for key in list(keys) + list(here_keys):
