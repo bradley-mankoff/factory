@@ -28,7 +28,7 @@ import tarfile
 import tempfile
 
 from factory_core import settings
-from factory_core.place import USAGE
+from factory_core.place import verb_usage
 
 
 def sending_mac():
@@ -79,7 +79,7 @@ def gm_send(argv):
     """
     line = " ".join((argv[0] if argv else "").splitlines()).strip()
     if not line:
-        sys.exit(f"factory: gm-send needs the line to send\n{USAGE}")
+        sys.exit(f"factory: gm-send needs the line to send\n{verb_usage('gm-send')}")
     items = []
     for named in argv[1:]:
         shown = " ".join(named.splitlines())

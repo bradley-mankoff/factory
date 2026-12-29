@@ -58,13 +58,13 @@ from factory_core.asks import LANDING, ask, ask_and_its_answer, open_ask_beads, 
 from factory_core.epics import epics_carried
 from factory_core.landing import protected_for
 from factory_core.live import fetch_origin
-from factory_core.managers import label_for
-from factory_core.place import BIN, FACTORY_ROOT, file_value
+from factory_core.managers import label_for, leave_line
+from factory_core.place import FACTORY_ROOT, file_value
 from factory_core.projects import (
     listed_repos, main_checkout, named_landing_branch, priority_floor, project_name,
     project_roadmap, repo_groups,
 )
-from factory_core.reads import bd_json, git_at, object_id, run_bounded
+from factory_core.reads import bd_json, git_at, object_id
 
 # What this program keeps for each project, keyed by its main checkout: "tree", develop's
 # tree when it last asked, and "clash", the main and develop tips it last left a Notice for.
@@ -183,32 +183,35 @@ def manager_pane(main):
 
 
 def tell_manager(pane, line):
-    """Leaves one Notice line for a Manager through bin/tell-pm, or says why it could not.
+    """Leaves one Notice line for a Manager through bin/tell-pm. Hands back (left, trouble):
+    `left` says the line is in the Manager's Notice file, told, started for or left unread
+    alike, and `trouble` is tell-pm's sentence when it is left unread, or why it could not
+    be left at all, or "" when it was told or kept write-only for a Manager with no record
+    on this Mac, where tell-pm --known prints nothing.
 
     tell-pm --known is the way answers.py and bin/watchdog leave a Notice for a named pane:
-    the line is dated and kept where that Manager's session takes it up. The Manager is not
-    started for it: a clash Notice waits for the Manager's next session, as a watchdog line
-    does, rather than waking a Manager for each clashing project.
+    the line is dated and kept where that Manager's session takes it up, and tell-pm opens
+    a closed Manager for it itself unless why_it_waits holds it. Opening it is right here:
+    somebody has to settle the clash, and closed Managers are ordinary now, so the Notice
+    does not simply wait for a next session that may never be started for it.
     """
     if not pane:
-        return "no Manager pane could be worked out for it"
-    try:
-        # track=False, because this writes: a signal ends only reads.
-        told = run_bounded([os.path.join(BIN, "tell-pm"), "--known", pane, line], default_timeout=30, track=False)
-    except OSError as failure:
-        return str(failure)
-    if told is None:
-        return "bin/tell-pm did not answer within 30 seconds"
-    if told.returncode != 0:
-        return (told.stderr or told.stdout).strip() or "bin/tell-pm could not leave the Notice"
-    return ""
+        return False, "no Manager pane could be worked out for it"
+    # A slow herdr opening the closed Manager must not be cut off here: an answer that
+    # never arrived counts as not told, and the same clash line would be written again
+    # the next morning.
+    answer = leave_line("tell-pm", "--known", pane, line)
+    if not answer.left:
+        return False, answer.trouble or "bin/tell-pm could not leave the Notice"
+    return True, answer.trouble
 
 
 def clash_notice(main, project, held, main_tip, develop_tip, files):
     """Tells a clashing project's Manager once, until develop or main changes.
 
-    A Notice that could not be left is not kept, so the next morning tries again rather
-    than the clash standing silent for good.
+    A Notice left unread was left all the same, so it counts as told here and its sentence
+    goes to standard error. A Notice that could not be left at all is not kept, so the next
+    morning tries again rather than the clash standing silent for good.
     """
     record = held.setdefault(os.path.realpath(main), {})
     tips = [main_tip, develop_tip]
@@ -219,14 +222,16 @@ def clash_notice(main, project, held, main_tip, develop_tip, files):
         f"Moving develop onto main in {project} would clash in {named}, so no question was put "
         "to the Human: a yes could not be carried out. Joining develop and main is work for an Epic."
     )
-    failure = tell_manager(manager_pane(main), line)
-    if failure:
+    left, trouble = tell_manager(manager_pane(main), line)
+    if not left:
         print(
             f"daily-promotion: clash in {project} ({named}), so no question was put, and its "
-            f"Manager's Notice could not be left ({failure})",
+            f"Manager's Notice could not be left ({trouble})",
             file=sys.stderr,
         )
         return
+    if trouble:
+        print(trouble, file=sys.stderr)
     record["clash"] = tips
     try:
         keep(held)
@@ -238,7 +243,10 @@ def clash_notice(main, project, held, main_tip, develop_tip, files):
             file=sys.stderr,
         )
         return
-    print(f"daily-promotion: clash in {project} ({named}), so no question was put; its Manager was told")
+    if trouble:
+        print(f"daily-promotion: clash in {project} ({named}), so no question was put; its Manager's Notice was left unread")
+    else:
+        print(f"daily-promotion: clash in {project} ({named}), so no question was put; its Manager was told")
 
 
 def one_project(main, floor, stamp, held):

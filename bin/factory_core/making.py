@@ -23,15 +23,14 @@ import re
 import shutil
 import sys
 
-from factory_core.reads import git_at, is_ancestor, object_id, run_bounded, run_command, run_or_stop
-from factory_core import settings
-from factory_core.place import (
-    DEVELOP_USAGE, FACTORY_ROOT, NEW_USAGE, PUBLISH_USAGE, SETUP_COMMAND,
-    file_value,
+from factory_core.reads import (
+    _deadline_seconds_from_env, git_at, is_ancestor, object_id, run_bounded, run_command, run_or_stop,
 )
+from factory_core import settings
+from factory_core.place import FACTORY_ROOT, SETUP_COMMAND, file_value, verb_usage
 from factory_core.projects import main_checkout, project_name
 from factory_core.managers import (
-    FIRST_SESSION_TIMEOUT, ManagerNotStarted, label_for, open_in_new_space, refusal_inside_a_run,
+    FIRST_SESSION_TIMEOUT, ManagerNotStarted, ManagerStartedNotReady, label_for, open_in_new_space, refusal_inside_a_run,
 )
 from factory_core.landing import protected_for
 
@@ -182,7 +181,11 @@ def open_manager(folder, name):
     try:
         if not label:
             raise ManagerNotStarted("bin/pm-pane named no pane for it")
-        open_in_new_space(folder, label, start, "factory new", FIRST_SESSION_TIMEOUT)
+        open_in_new_space(folder, label, start, "factory new", _deadline_seconds_from_env("FACTORY_NEW_START_SECONDS", FIRST_SESSION_TIMEOUT))
+    except ManagerStartedNotReady as failure:
+        # The Manager was started in its pane and has not come up yet, so starting it by
+        # hand would start a second one there: say where it stands and to look there.
+        sys.exit(f"factory: the project is made, and its Project Manager was started but is not ready ({failure}).")
     except ManagerNotStarted as failure:
         sys.exit(f"factory: the project is made, but its Project Manager did not open: {failure}\nStart it by hand: cd {folder} && {start}")
 
@@ -241,7 +244,7 @@ def new(argv):
     if refusal:
         sys.exit(refusal)
     if len(argv) != 1 or not NAME_PATTERN.fullmatch(argv[0]):
-        sys.exit(f"factory: a project's name is one word of letters, digits, dots, dashes and underscores\n{NEW_USAGE}")
+        sys.exit(f"factory: a project's name is one word of letters, digits, dots, dashes and underscores\n{verb_usage('new')}")
     name = argv[0]
     connected = github_connected()
     # Through the settings list, as a shell sourcing the Profile would leave
@@ -317,7 +320,7 @@ def publish(argv):
     no word.
     """
     if len(argv) > 1:
-        sys.exit(f"factory: publish names one project at most\n{PUBLISH_USAGE}")
+        sys.exit(f"factory: publish names one project at most\n{verb_usage('publish')}")
     if argv:
         candidate = argv[0]
         folder = candidate if os.path.isdir(candidate) else os.path.join(projects_folder(), candidate)
@@ -326,7 +329,7 @@ def publish(argv):
         folder = os.getcwd()
         name = os.path.basename(os.path.normpath(folder))
     if not NAME_PATTERN.fullmatch(name):
-        sys.exit(f"factory: a project's name is one word of letters, digits, dots, dashes and underscores\n{PUBLISH_USAGE}")
+        sys.exit(f"factory: a project's name is one word of letters, digits, dots, dashes and underscores\n{verb_usage('publish')}")
     if not (os.path.isdir(os.path.join(folder, ".git")) and os.path.isdir(os.path.join(folder, ".beads"))):
         sys.exit(f"factory: {folder} is not a project, so nothing was published")
     if not github_connected():
@@ -473,7 +476,7 @@ def develop(argv):
     FACTORY_LANDING_BRANCH, because that project has chosen its own branch (fac-as77.92.4).
     """
     if len(argv) > 1:
-        sys.exit(f"factory: develop names one project at most\n{DEVELOP_USAGE}")
+        sys.exit(f"factory: develop names one project at most\n{verb_usage('develop')}")
     if argv:
         candidate = argv[0]
         folder = candidate if os.path.isdir(candidate) else os.path.join(projects_folder(), candidate)

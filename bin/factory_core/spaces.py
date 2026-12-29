@@ -18,6 +18,7 @@ import sys
 from factory_core import managers, runs as runs_module
 from factory_core.asks import ANSWERED, LABEL, labelled_beads
 from factory_core.epics import bead_record
+from factory_core.place import verb_usage
 from factory_core.projects import main_checkout
 from factory_core.reads import find_herdr
 
@@ -93,7 +94,7 @@ def _verdict(space, panes, known, going, asked):
 def spaces(argv):
     """`factory spaces [--close]`: see the top of this module."""
     if argv not in ([], ["--close"]):
-        sys.exit("usage: factory spaces [--close]")
+        sys.exit(verb_usage('spaces'))
     listed, panes = managers.herdr_list("workspaces", "workspace", "list"), managers.herdr_list("panes", "pane", "list")
     if listed is None or panes is None:
         sys.exit("factory: could not read herdr spaces, so nothing was listed or closed")

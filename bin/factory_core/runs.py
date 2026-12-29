@@ -44,13 +44,12 @@ import os
 import re
 import sys
 import time
-from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
 from factory_core import managers, start_requests
 from factory_core.build_order import why as build_order_why
-from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.projects import listed_repos, main_checkout, project_name
 from factory_core.reads import archon_json, run_bounded, text_or_none
 
@@ -540,7 +539,7 @@ def run_message(pane, bead_id):
 def runs(argv):
     """`factory runs [--json]`: see the top of this module."""
     if argv not in ([], ["--json"]):
-        sys.exit("usage: factory runs [--json]")
+        sys.exit(verb_usage('runs'))
     found = going()
     if found is None:
         sys.exit("factory: Archon could not be read, so which Runs are going is not known")
@@ -558,12 +557,12 @@ def runs(argv):
         print("nothing is building and nothing waits")
 
 
-def tell_pane(pane, line):
+def tell_pane(pane, line, *options):
     """Leaves a Notice for the Manager pane that asked for a start, through bin/tell-pm, best
-    effort: the pane may be closed, and the start it is told of has already happened either way."""
+    effort: what it is told of has already happened either way. `--no-open` goes with a start that
+    began, which nobody has to act on, so it opens no closed Manager."""
     if pane:
-        with suppress(OSError):
-            run_bounded([os.path.join(BIN, "tell-pm"), "--known", pane, line], default_timeout=30, track=False)
+        managers.leave_line("tell-pm", "--known", *options, pane, line)
 
 
 def begun_notice(request, run_id):
@@ -574,7 +573,7 @@ def begun_notice(request, run_id):
 def unqueue(argv):
     """`factory unqueue <bead id>`: see the top of this module."""
     if len(argv) != 1:
-        sys.exit("usage: factory unqueue <bead id>")
+        sys.exit(verb_usage('unqueue'))
     bead = argv[0]
     # A look still running holds this lock until Archon has answered its start, so no request is
     # taken out from under it. A marked request a cut-off look left behind holds no lock, so it is
@@ -595,7 +594,7 @@ def unqueue(argv):
     if begun:
         # Told here, whoever ran this command, because no later look will find the request.
         for each, run_id in begun:
-            tell_pane(each["pane"], begun_notice(each, run_id))
+            tell_pane(each["pane"], begun_notice(each, run_id), "--no-open")
         said = [f"{each['description']} has started as Run {run_id}; stop it with: archon workflow cancel {run_id}" for each, run_id in begun]
         sys.exit("factory: " + "; ".join([took, *said] if taken else said))
     if taken:
