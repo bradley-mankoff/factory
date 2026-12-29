@@ -149,9 +149,9 @@ const answers = (port: number): Promise<boolean> =>
 
 export const pause = (seconds: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, seconds * 1000); });
 
-export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}): Promise<PageServer> => {
+export const servePage = async (mac: Home, env: NodeJS.ProcessEnv = {}, binFolder = join(import.meta.dirname, "..", "..", "bin")): Promise<PageServer> => {
 	const port = await freePort();
-	const server = spawn("python3", [join(import.meta.dirname, "page-server.py"), String(port)], { env: { ...mac.env, HUB_CACHE_SECONDS: "0.5", ...env }, stdio: ["pipe", "ignore", "pipe"] });
+	const server = spawn("python3", [join(import.meta.dirname, "page-server.py"), String(port), binFolder], { env: { ...mac.env, HUB_CACHE_SECONDS: "0.5", ...env }, stdio: ["pipe", "ignore", "pipe"] });
 	let said = "";
 	server.stderr.on("data", (chunk: Buffer) => { said = `${said}${chunk.toString()}`.slice(-4000); });
 	after(() => { server.kill("SIGKILL"); });

@@ -7,8 +7,9 @@ import os
 import subprocess
 import threading
 import time
-
 from factory_core import settings as settings_module
+from factory_core.page.bar_config import parse_bar_config, parse_bar_document, refusal_sentence
+from factory_core.page.chains_screen import chains_program
 
 
 # The bar pages: the app each is drawn from, the path it answers under, and its name; then the app's
@@ -84,28 +85,16 @@ def sidebar_pages(prefix, current):
     /hub/ mount alike. `current` names the page open ("main", or a bar
     page's path segment), and a bar page that is switched off, or has neither
     file nor program on this Mac, is left out. The Runs are the Factory's own,
-    so every Mac has their page and nothing switches it off.
+    so every Mac has their page and nothing switches it off. The Chains page
+    stands last, on a Mac that has the pi-chains settings program to serve it
+    (chains_screen.py).
     """
     pages = [{"title": "Main", "href": prefix or "./", "current": current == "main"}]
     for page in [*filter(bar_page_available, pages_on()), {"path": "runs", "title": "Runs"}]:
         pages.append({"title": page["title"], "href": f"{prefix}{page['path']}/", "current": current == page["path"]})
+    if chains_program() is not None:
+        pages.append({"title": "Chains", "href": f"{prefix}chains/", "current": current == "chains"})
     return pages
-
-
-def parse_bar_document(text, schema, list_key):
-    """One bar document as data, or None when it is not a document of the schema
-    named holding a list under the key named.
-
-    A document the server cannot read as one — not JSON, another schema, no
-    such list — is no document of that kind, never a guess at one.
-    """
-    try:
-        document = json.loads(text)
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(document, dict) or document.get("schema") != schema or not isinstance(document.get(list_key), list):
-        return None
-    return document
 
 
 def parse_bar_snapshot(text):
@@ -269,11 +258,6 @@ def bar_snapshot(page, wanted=True):
     return None, f"{page['title']} is not available right now."
 
 
-def parse_bar_config(text):
-    """One settings document as data, or None when it is not a bar-config/1 document."""
-    return parse_bar_document(text, "bar-config/1", "fields")
-
-
 def run_bar_config_get(source):
     """Runs one bar's settings program's `get` once, handing back its settings document or None.
 
@@ -299,7 +283,7 @@ def save_bar_settings(page, payload):
     `set` as one bar-config/1 document on its standard input, and this server
     writes no settings file of its own: the program checks every value, and
     either saves them and prints its new settings document, handed back here
-    as (200, its saved line, that document), or refuses them changing nothing
+    as (200, its saved line, {"settings": that document}), or refuses them changing nothing
     and prints its one refusal sentence, handed back as (409, that sentence,
     None). A program that cannot be run or cannot be understood is (502, one
     plain line, None).
@@ -318,14 +302,5 @@ def save_bar_settings(page, payload):
         settings = parse_bar_config(result.stdout)
         if settings is None:
             return 502, "The settings could not be saved right now.", None
-        return 200, "Settings saved.", settings
-    refusal = None
-    try:
-        refusal_document = json.loads(result.stdout)
-    except (ValueError, TypeError):
-        refusal_document = None
-    if isinstance(refusal_document, dict) and isinstance(refusal_document.get("error"), dict):
-        text = refusal_document["error"].get("text")
-        if isinstance(text, str) and text:
-            refusal = text
-    return 409, refusal or "The settings program refused the change.", None
+        return 200, "Settings saved.", {"settings": settings}
+    return 409, refusal_sentence(result.stdout), None
