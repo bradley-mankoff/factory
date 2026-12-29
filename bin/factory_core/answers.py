@@ -71,7 +71,7 @@ from factory_core.asks import (
     is_human_gate, one_at_a_time, open_question, record_answer,
 )
 from factory_core.epics import epic_of_bead
-from factory_core.place import BIN, adopt_person_path, verb_usage
+from factory_core.place import adopt_person_path, verb_usage
 from factory_core.projects import main_checkout
 from factory_core.reads import archon_json, bd_json, run_bd
 from factory_core.runs import run_details
@@ -123,12 +123,12 @@ def _manager_for(bead, label, repo):
 
 def _leave_notice(label, notice, done, open_new=False):
     """Leaves the Notice through bin/tell-pm, which writes the line first and then opens a
-    stopped Manager. Hands back what tell-pm said, for the telling; ends the command where
-    tell-pm could not leave the line."""
-    command = [os.path.join(BIN, "tell-pm"), "--known", "--now", "--woken", *(["--open-new"] if open_new else []), label, notice]
-    told = subprocess.run(command, capture_output=True, text=True)
-    if told.returncode != 0:
-        sys.stderr.write(told.stderr)
+    stopped Manager. Hands back tell-pm's Telling, for the telling; ends the command where
+    tell-pm could not leave the line, or gave no answer in time."""
+    told = managers.leave_line("tell-pm", "--known", "--now", "--woken", *(["--open-new"] if open_new else []), label, notice)
+    if not told.left:
+        if told.trouble:
+            sys.stderr.write(told.trouble + "\n")
         sys.exit(f"factory: {done}, but bin/tell-pm could not tell {label}")
     return told
 
@@ -149,7 +149,7 @@ def _tell(bead, notice, done, label, repo):
         print(f"factory: {done}; {here} is the pane this command runs in, so no Notice was left.")
         return
     told = _leave_notice(manager.label, notice, done, open_new=open_new)
-    sent = told.stdout.strip()
+    sent = told.said
     waits = f"the answer waits for {manager.label}, whose next session takes it up."
     if "look at that pane" in sent:
         # It was started, so say in which pane, never that no Manager runs yet: the sentence
@@ -159,7 +159,7 @@ def _tell(bead, notice, done, label, repo):
         failure = sent.removeprefix("tell-pm: ").removesuffix(f"; the line is in {manager.label}'s Notice file.")
         print(f"factory: {waits} {failure}", file=sys.stderr)
         return
-    reason = managers.telling(told).reason
+    reason = told.reason
     if reason is not None:
         # The line is safe in the Notice file and is left unread. Standard error keeps the
         # words the status page showed before, with only the reason taken from tell-pm.

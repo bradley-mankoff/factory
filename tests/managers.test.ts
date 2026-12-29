@@ -181,6 +181,18 @@ void test("a line sent to an Epic reaches its Owner, from the Owner its Epic Man
 	assert.match(alone.log("herdr"), /^tab create --workspace w2/m, "the Project Manager that never ran is opened in its project's space to read it");
 });
 
+void test("the limit on leaving a line is longer than the wait bin/tell-pm allows itself for a new Manager", () => {
+	// bin/tell-pm waits SESSION_TIMEOUT by default (FACTORY_TELL_PM_START_SECONDS) for a
+	// Manager it opens as new; the one limit every caller of tell-pm or report-pm shares
+	// must exceed it, so a start that goes well is never cut off by its caller.
+	const mac = factoryHome();
+	const asked = spawnSync("python3", ["-c", `import sys; sys.path.insert(0, ${JSON.stringify(join(root, "bin"))}); from factory_core.managers import SESSION_TIMEOUT, TELL_TIMEOUT_SECONDS; print(SESSION_TIMEOUT, TELL_TIMEOUT_SECONDS)`], { cwd: mac.home, env: mac.env, encoding: "utf8" });
+
+	assert.equal(asked.status, 0, asked.stderr);
+	const [session, limit] = asked.stdout.trim().split(" ").map(Number);
+	assert.ok(session !== undefined && limit !== undefined && limit > session, `the limit ${String(limit)} exceeds tell-pm's wait ${String(session)}`);
+});
+
 void test("a line for a stopped Epic Owner is in its Notice file before herdr is asked, and the Owner is opened on its conversation in one sentence", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });

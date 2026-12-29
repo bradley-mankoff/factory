@@ -237,8 +237,7 @@ def send_to(repo, line):
     file: its sentence is the trouble, so the wake says the project was not set going and
     the next wake tries it again, rather than marking it woken for hours. A report that
     could not be left at all and said nothing is trouble too, in the words below."""
-    sent = subprocess.run([os.path.join(BIN, "report-pm"), "--woken", repo, line], capture_output=True, text=True)
-    told = managers_module.telling(sent)
+    told = managers_module.leave_line("report-pm", "--woken", repo, line)
     if told.trouble:
         return told.trouble
     return "" if told.left else "report-pm left nothing"

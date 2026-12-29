@@ -116,6 +116,37 @@ void test("the Owner starts its Epic Manager below it in the same worktree, once
 	assert.equal(herdrMade(mac).length, made, "nothing more was opened");
 });
 
+void test("an Epic Manager that stopped, brought back by its Owner, comes back on its conversation with the get-to-work message", async () => {
+	const { mac, worktree, em } = epic();
+	const conversation = join(mac.home, "..", "stand-ins", "em-app-app-1.jsonl");
+	em();
+	em(["app-1"], inTheOwnersPane);
+
+	const pid = Number(mac.record("SELECT max(pid) AS pid FROM managers WHERE label = 'em-app-app-1'")[0]?.pid);
+	process.kill(pid, "SIGKILL");
+
+	for (let tries = 0; tries < 100; tries += 1) {
+		try {process.kill(pid, 0);} catch {break;}
+
+		await new Promise((resolve) => {setTimeout(resolve, 100);});
+	}
+
+	const runsBefore = mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length;
+
+	const back = em(["app-1"], inTheOwnersPane);
+
+	assert.equal(back.stdout, "em-app-app-1\n", back.stderr);
+
+	const runs = mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run "));
+	assert.equal(runs.length, runsBefore + 1, "one start command was typed");
+	assert.match(runs.at(-1) ?? "", new RegExp(`--session ${conversation}`), "the one start command names its conversation file");
+	assert.match(runs.at(-1) ?? "", /\*Epic app-1: get to work\. Read the Epic with bd show app-1, then build its Beads in this worktree\./, "and the message to get to work");
+	const { args, folder } = mac.started("em-app-app-1");
+	assert.equal(folder, worktree);
+	assert.equal(args[args.indexOf("--session") + 1], conversation);
+	assert.match(args.at(-1) ?? "", /^\*Epic app-1: get to work\..*build its Beads in this worktree\./);
+});
+
 void test("an Owner that stopped comes back above its Epic Manager, on its own conversation", async () => {
 	const { mac, folder, em } = epic();
 	const conversation = join(mac.home, "the-owners.jsonl");

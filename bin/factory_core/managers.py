@@ -32,7 +32,7 @@ from factory_core import record
 from factory_core.epics import bead_record
 from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, verb_usage
 from factory_core.projects import below_priority_floor, listed_repos, main_checkout, priority_floor, project_name, project_roadmap, same_repo
-from factory_core.reads import find_herdr, run_bounded, run_command
+from factory_core.reads import _deadline_seconds_from_env, find_herdr, run_bounded, run_command
 
 NOTICES = os.path.join(FACTORY_ROOT, "notices")
 RESTART_REQUESTS = os.path.join(FACTORY_ROOT, "restart")
@@ -311,13 +311,15 @@ def at_a_shell_prompt(pane_id):
 def command_to_bring_back(manager, first_message=""):
     """The command that starts this Manager again on its own conversation, Epic and branch.
 
-    With `first_message` — a Manager that never ran, or whose conversation file is gone — the
-    command starts it on that message instead of a session, so no --session stands in it."""
+    With `first_message`, the command also starts it on that message, after the --session
+    where a conversation file stands: an Epic Manager brought back by its Owner resumes its
+    conversation and is told to get to work on it, where a Manager with no conversation file
+    stands starts on the message alone."""
     opening = ""
+    if manager.session_file and os.path.exists(manager.session_file):
+        opening += f" --session {shlex.quote(manager.session_file)}"
     if first_message:
-        opening = f" {shlex.quote(first_message)}"
-    elif manager.session_file and os.path.exists(manager.session_file):
-        opening = f" --session {shlex.quote(manager.session_file)}"
+        opening += f" {shlex.quote(first_message)}"
     if manager.role == "gm":
         return f"{shlex.quote(START_GM)}{opening}"
     if manager.role == "pm":
@@ -380,11 +382,15 @@ class Telling(NamedTuple):
     with no record on this Mac (tell-pm --known prints nothing then), or left unread.
     `trouble` is tell-pm's whole sentence when the line is left unread, the failing program's
     own words when the line could not be left at all, and '' in every other ending-well case.
-    `reason` is why the line is unread, in the words after that sentence's colon, or None."""
+    `reason` is why the line is unread, in the words after that sentence's colon, or None.
+    `said` is what the program printed, stripped: '' when it printed nothing, and where no
+    answer came in time. A caller that relays the program's sentence (bin/report-pm, factory
+    answer) reads it there, at this seam, rather than past it."""
 
     trouble: str
     reason: Optional[str]
     left: bool
+    said: str = ""
 
 
 def telling(answer):
@@ -392,13 +398,45 @@ def telling(answer):
     that looks for the words saying a left line is not read yet, so a rewording there changes
     every reader at once. A Manager started but not ready in time is no trouble here, as it
     was not in the watchdog: its line is left and its Manager runs."""
-    if answer.returncode != 0:
-        return Telling((answer.stderr or answer.stdout or "").strip(), None, False)
     words = (answer.stdout or "").strip()
+    if answer.returncode != 0:
+        return Telling((answer.stderr or answer.stdout or "").strip(), None, False, words)
     marker = "nobody reads it yet: "
     if marker in words:
-        return Telling(words, words.split(marker, 1)[1].removesuffix("."), True)
-    return Telling("", None, True)
+        return Telling(words, words.split(marker, 1)[1].removesuffix("."), True, words)
+    return Telling("", None, True, words)
+
+
+# How long a caller waits for bin/tell-pm or bin/report-pm to answer `leave_line` below. It
+# stands beyond the longest way home through tell-pm: SESSION_TIMEOUT, the wait it allows
+# itself for a Manager it opens as new (its FACTORY_TELL_PM_START_SECONDS default), plus the
+# three herdr calls of a first start (workspace create, tab rename, pane run) at their own
+# 20-second limit, and the pane list its failure path reads — 140 seconds of bounded calls.
+# That failure path also runs `herdr workspace close` through `run_command`, which has no
+# time limit at all, so that call stands outside the 140 seconds; it is older code this
+# change does not touch. A start that goes well never reaches the failure path, so it is
+# never cut off by its caller, even a slow one. The environment can shorten it for tests,
+# as the other deadlines allow, through FACTORY_TELL_TIMEOUT_SECONDS.
+TELL_TIMEOUT_SECONDS = 180
+
+
+def leave_line(program, *arguments, cwd=None):
+    """Runs bin/tell-pm or bin/report-pm (`program` by that name, with `arguments`) under the
+    one time limit above, and hands back its Telling: the one way a shipped program leaves a
+    line for its answer, so a hung herdr behind tell-pm cannot hold up its caller without end.
+
+    No answer in time is trouble that says so, with the limit named, and never counts as told:
+    `left` is False however far the program got before the limit cut it off, because its answer
+    is what says the line stands where the Manager will read it. A program that cannot be
+    started is trouble in its own words, likewise not left."""
+    timeout = _deadline_seconds_from_env("FACTORY_TELL_TIMEOUT_SECONDS", TELL_TIMEOUT_SECONDS)
+    try:
+        done = run_bounded([os.path.join(BIN, program), *arguments], cwd=cwd, default_timeout=timeout, track=False)
+    except OSError as failure:
+        return Telling(str(failure), None, False, "")
+    if done is None:
+        return Telling(f"bin/{program} did not answer within {timeout:g} seconds", None, False, "")
+    return telling(done)
 
 
 def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):
@@ -678,9 +716,8 @@ def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT, wait=True, 
     `<label> is being started` when a fresh note says its start was typed moments ago and
     its record may not be written yet.
 
-    `first_message` opens a Manager that never ran, or whose conversation file is gone, by
-    starting it on that message in place of a session, under the same lock, note, place and
-    wait as any other opening.
+    `first_message` also starts the Manager on that message, after its --session where a
+    conversation file stands, under the same lock, note, place and wait as any other opening.
     What stops it raises ManagerNotStarted with the reason in words -- the guard's one
     sentence where bin/herdr-default-guard refuses it inside a Run -- and ManagerStartedNotReady,
     naming the pane, when the Manager was started but is not ready within `timeout`.

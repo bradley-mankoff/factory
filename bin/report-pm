@@ -23,20 +23,16 @@ import subprocess
 import sys
 
 from factory_core import news
-from factory_core.managers import folder_it_stands_for, label_for, project_of_folder
-from factory_core.place import BIN
+from factory_core.managers import folder_it_stands_for, label_for, leave_line, project_of_folder
 
 
 def leave(folder, label, line, *how):
     """Leaves the line through bin/tell-pm, in the target project, and relays what it says."""
-    told = subprocess.run(
-        [os.path.join(BIN, "tell-pm"), "--known", "--open-new", *how, label, line],
-        cwd=folder, capture_output=True, text=True,
-    )
-    if told.returncode != 0:
-        sys.exit(f"report-pm: the line was not left for {label}: {(told.stderr or told.stdout).strip()}")
-    if told.stdout.strip():
-        print(told.stdout.strip())
+    told = leave_line("tell-pm", "--known", "--open-new", *how, label, line, cwd=folder)
+    if not told.left:
+        sys.exit(f"report-pm: the line was not left for {label}: {told.trouble}")
+    if told.said:
+        print(told.said)
 
 
 def main(argv):

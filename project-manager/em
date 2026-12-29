@@ -5,8 +5,10 @@ It starts the Epic's Owner in a new tab named for the Epic, in a worktree of its
 branch. Run by that Owner in its own pane, it starts the Epic Manager in a pane below it instead. An
 Owner that already runs is jumped to. Every other opening is factory_core.managers.bring_back:
 on its newest conversation where one stands, and on the first message where none does — an
-Owner or Epic Manager that never ran, or whose conversation file is gone. It prints the label of
-the Manager it started or found, and on stderr what became of the opening.
+Owner or Epic Manager that never ran, or whose conversation file is gone. An Epic Manager
+brought back by its Owner is the exception: it gets its first message on its old conversation
+too, so it resumes and is told to get to work, where an Owner brought back gets none. It prints
+the label of the Manager it started or found, and on stderr what became of the opening.
 
 The worktree is ~/.local/share/factory/epics/<project>/<epic id>. One that stands is used as it
 stands. Otherwise the Epic's branch is taken: the one --branch names, else the one the Epic already
@@ -224,7 +226,10 @@ def main(argv):
     message = f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then {work}."
     known = managers.last_known(labels[role])
     if known is not None and known.session_file:
-        manager, first_message = replace(known, folder=folder, branch=branch), ""
+        # An Epic Manager its Owner opens again is told to get to work on its old conversation;
+        # an Owner brought back gets no message and waits at its prompt, as now.
+        manager = replace(known, folder=folder, branch=branch)
+        first_message = message if role == "em" else ""
     else:
         base = known or managers.never_run(labels[role], role, folder, epic)
         manager, first_message = replace(base, folder=folder, branch=branch, epic=epic), message
@@ -233,7 +238,7 @@ def main(argv):
     except managers.ManagerStartedNotReady as failure:
         stop(failure)
     except managers.ManagerNotStarted as failure:
-        stop(f"{labels[role]} could not be {'started' if first_message else 'brought back'}: {failure}")
+        stop(f"{labels[role]} could not be {'started' if first_message and not manager.session_file else 'brought back'}: {failure}")
     print(said, file=sys.stderr)
     print(labels[role])
 

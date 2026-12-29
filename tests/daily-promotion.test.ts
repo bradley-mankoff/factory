@@ -12,8 +12,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, promised, stopManager } from "./fixtures/factory-home.ts";
 import type { Bead, Home } from "./fixtures/factory-home.ts";
 
@@ -32,8 +33,8 @@ const landingQuestions = (mac: Home, name: string): Array<string> => {
 };
 
 /** One daily run standing under the date named, as the 09:00 login job runs it. */
-const runDaily = (mac: Home, date: string): { status: number | null; stdout: string; stderr: string } =>
-	mac.run("daily-promotion", [], { env: { FACTORY_PROMOTION_DATE: date } });
+const runDaily = (mac: Home, date: string, env: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; stderr: string } =>
+	mac.run("daily-promotion", [], { env: { ...env, FACTORY_PROMOTION_DATE: date } });
 
 /** An Epic develop carries onto main, as `factory land` left it labelled when it landed there. */
 const carriedEpic = (id: string, title: string): Bead => ({
@@ -534,6 +535,57 @@ void test("where herdr refuses to open a closed Manager for a clash, the line st
 
 	assert.equal(second.status, 0, second.stderr || second.stdout);
 	assert.equal(notices().length, 1, "the clash counted as told, so the line is not written again the next morning");
+});
+
+void test("a clash whose Manager's herdr is slow to answer is told once over two mornings", async () => {
+	// In the world: herdr takes 40 seconds in all to answer tell-pm, past the 30 seconds
+	// daily-promotion once allowed it, so it wrote the same clash line again each
+	// morning. Scaled down here: each of the three herdr calls opening the closed
+	// Manager sleeps a second (three seconds in all), and the one shared limit on
+	// leaving a line is set to ten seconds, far below its default. The first morning's
+	// answer comes inside it, the clash counts as told, and the second morning writes
+	// no second line.
+	const mac = factoryHome();
+	const { notices, stands } = clashingProject(mac);
+	putProgram(join(dirname(mac.home), "bin", "herdr"), `#!/bin/sh\nsleep 1\necho "$*" >> "$STAND_INS/herdr.log"\ncase "$1 $2" in\n\t"pane list") echo '{"result":{"panes":[]}}' ;;\n\t"workspace create"|"tab create") echo '{"result":{"root_pane":{"pane_id":"new-pane"},"tab":{"tab_id":"new-tab"}}}' ;;\nesac\n`);
+	await stopManager(stands);
+
+	const first = runDaily(mac, DAY_ONE, { FACTORY_TELL_TIMEOUT_SECONDS: "10" });
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.equal(notices().length, 1, "the clash line was left for the closed Manager");
+	assert.match(mac.log("herdr"), /pane run \S+ .*project-manager\/start/, "the slow herdr opened the Manager");
+
+	const second = runDaily(mac, DAY_TWO, { FACTORY_TELL_TIMEOUT_SECONDS: "10" });
+
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	assert.equal(notices().length, 1, "the clash counted as told, so the line is not written again the next morning");
+});
+
+void test("a clash whose herdr outlasts the shared limit is not counted as told, and the line is written again the next morning", async () => {
+	// The other half of the slow-herdr case, and the half that judges the limit: each
+	// herdr call sleeps two seconds (six in all), and the one shared limit on leaving a
+	// line is set to three seconds, below that total. daily-promotion must obey it and
+	// say no answer came within it, and because a clash not counted as told is told
+	// again the next morning, the line stands twice after two mornings. A program
+	// keeping a limit of its own — daily-promotion's old 30 seconds, which never read
+	// the shared limit's environment — would hear the answer inside its limit, count
+	// the clash told and write no second line, failing every assertion here.
+	const mac = factoryHome();
+	const { notices, stands } = clashingProject(mac);
+	putProgram(join(dirname(mac.home), "bin", "herdr"), `#!/bin/sh\nsleep 2\necho "$*" >> "$STAND_INS/herdr.log"\ncase "$1 $2" in\n\t"pane list") echo '{"result":{"panes":[]}}' ;;\n\t"workspace create"|"tab create") echo '{"result":{"root_pane":{"pane_id":"new-pane"},"tab":{"tab_id":"new-tab"}}}' ;;\nesac\n`);
+	await stopManager(stands);
+
+	const first = runDaily(mac, DAY_ONE, { FACTORY_TELL_TIMEOUT_SECONDS: "3" });
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.match(first.stderr, /Manager's Notice could not be left \(bin\/tell-pm did not answer within 3 seconds\)/, "standard error says no answer came within the shared limit");
+	assert.equal(notices().length, 1, "tell-pm wrote the line before herdr was asked");
+
+	const second = runDaily(mac, DAY_TWO, { FACTORY_TELL_TIMEOUT_SECONDS: "3" });
+
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	assert.equal(notices().length, 2, "the clash was not counted as told, so the line is written again the next morning");
 });
 
 void test("a project whose origin does not answer within the set time is named as skipped and the projects after it are still asked", () => {

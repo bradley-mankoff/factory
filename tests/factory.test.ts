@@ -2604,6 +2604,31 @@ void test("factory answer whose tell-pm refuses is reported as its failure, not 
 	}
 });
 
+void test("factory answer whose tell-pm never answers ends within the limit and says no answer came", () => {
+	// herdr behind tell-pm sleeps half a minute on every call, so tell-pm never ends.
+	// The shortened limit ends the answer's telling within it: the answer stands on the
+	// Bead, but nobody is said to have been told, and the trouble names the limit.
+	const mac = makeMac();
+
+	try {
+		const repo = askWithNoManager(mac);
+		putProgram(join(mac.dir, "bin", "herdr"), "#!/bin/sh\nsleep 30\n");
+		mac.setEnv({ FACTORY_TELL_TIMEOUT_SECONDS: "2" });
+
+		const at = Date.now();
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.ok(Date.now() - at < 15_000, "the answer ended within the limit, not for herdr's half minute");
+		assert.notEqual(result.status, 0, "no answer in time is not told");
+		assert.match(result.stderr, /bin\/tell-pm did not answer within 2 seconds/, "standard error says no answer came within the limit");
+		assert.match(result.stderr, /bin\/tell-pm could not tell pm-calc/, "and that tell-pm could not tell the Manager");
+		assert.doesNotMatch(result.stdout, /told pm-calc/, "nobody is said to have been told");
+		assert.ok(bdWrites(mac).some((call) => call[0] === "comments" && call[1] === "add"), "the answer is on the Bead");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory asks lists an answered Ask with its status after the open ones", () => {
 	// An answered Ask whose Notice was lost still shows here until its Project Manager acts
 	// and removes the label, so no answer waits on a Notice (fac-3mz.2). The export holds the

@@ -58,13 +58,13 @@ from factory_core.asks import LANDING, ask, ask_and_its_answer, open_ask_beads, 
 from factory_core.epics import epics_carried
 from factory_core.landing import protected_for
 from factory_core.live import fetch_origin
-from factory_core.managers import label_for, telling
-from factory_core.place import BIN, FACTORY_ROOT, file_value
+from factory_core.managers import label_for, leave_line
+from factory_core.place import FACTORY_ROOT, file_value
 from factory_core.projects import (
     listed_repos, main_checkout, named_landing_branch, priority_floor, project_name,
     project_roadmap, repo_groups,
 )
-from factory_core.reads import bd_json, git_at, object_id, run_bounded
+from factory_core.reads import bd_json, git_at, object_id
 
 # What this program keeps for each project, keyed by its main checkout: "tree", develop's
 # tree when it last asked, and "clash", the main and develop tips it last left a Notice for.
@@ -197,14 +197,10 @@ def tell_manager(pane, line):
     """
     if not pane:
         return False, "no Manager pane could be worked out for it"
-    try:
-        # track=False, because this writes: a signal ends only reads.
-        told = run_bounded([os.path.join(BIN, "tell-pm"), "--known", pane, line], default_timeout=30, track=False)
-    except OSError as failure:
-        return False, str(failure)
-    if told is None:
-        return False, "bin/tell-pm did not answer within 30 seconds"
-    answer = telling(told)
+    # A slow herdr opening the closed Manager must not be cut off here: an answer that
+    # never arrived counts as not told, and the same clash line would be written again
+    # the next morning.
+    answer = leave_line("tell-pm", "--known", pane, line)
     if not answer.left:
         return False, answer.trouble or "bin/tell-pm could not leave the Notice"
     return True, answer.trouble

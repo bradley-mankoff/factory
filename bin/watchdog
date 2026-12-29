@@ -176,7 +176,7 @@ class Look:
             # later fault of this kind in this look finds it tried here, and a report that could
             # not be left at all is tried again at the next look that meets the fault.
             line = f"The watchdog met the same fault {len(same)} times in a day: {kind}. " + "; ".join(f"{each['said']} ({each['trouble']})" if each.get("trouble") else each["said"] for each in same[-5:])
-            told = managers.telling(subprocess.run([os.path.join(BIN, "report-pm"), self.repos["factory"], line], capture_output=True, text=True))
+            told = managers.leave_line("report-pm", self.repos["factory"], line)
             if told.trouble and not told.left:
                 log(f"could not report {kind} to the factory Project Manager: {told.trouble}")
             elif told.trouble:
@@ -239,10 +239,9 @@ def tell(pane, line, *options):
     Only close_the_prompt passes --no-open: it restarted the Manager in its own pane itself,
     so the line waits in its Notice file for that session, and opening it would type a second
     start. The Run lines pass nothing, so a closed starter is opened for them. What went wrong, if
-    anything, is factory_core.managers.telling's reading of tell-pm's answer: the log line begins
-    with what was said, then goes on to say it failed and why."""
-    told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", *options, pane, line], capture_output=True, text=True)
-    return managers.telling(told).trouble
+    anything, is the Telling's trouble from managers.leave_line, which runs tell-pm under the
+    one time limit: the log line begins with what was said, then goes on to say it failed and why."""
+    return managers.leave_line("tell-pm", "--known", *options, pane, line).trouble
 
 
 def close_the_prompt(manager):

@@ -6,9 +6,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, test } from "node:test";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, promised, root } from './fixtures/factory-home.ts';
 import type { Bead, Home } from './fixtures/factory-home.ts';
 
@@ -215,6 +216,22 @@ void test("a wake whose read of ready work is cut off says so, and not that noth
 	const answer = mac.run("factory", ["wake"], { env: { FACTORY_WAKE_READ_TIMEOUT_SECONDS: "3" } });
 
 	assert.match(answer.stdout, /a read did not answer in time/);
+});
+
+void test("a wake whose report-pm never answers ends within the limit, says no answer came, and sets nobody going", () => {
+	// herdr behind report-pm's tell-pm sleeps half a minute on every call, so no answer
+	// comes back. The shortened limit ends the wake within it rather than holding it.
+	const mac = factoryHome();
+	mac.project("one", { beads: ready });
+	putProgram(join(dirname(mac.home), "bin", "herdr"), "#!/bin/sh\nsleep 30\n");
+
+	const at = Date.now();
+	const woken = mac.run("factory", ["wake", "one"], { env: { FACTORY_TELL_TIMEOUT_SECONDS: "2" } });
+
+	assert.ok(Date.now() - at < 15_000, "the wake ended within the limit, not for herdr's half minute");
+	assert.notEqual(woken.status, 0, woken.stdout);
+	assert.match(woken.stderr, /one was not set going: .*did not answer within 2 seconds/, "standard error says no answer came within the limit");
+	assert.doesNotMatch(woken.stdout, /was set going/, "the project was never said to be set going");
 });
 
 void test("when Archon cannot be read nothing is set going, and no count is given", () => {

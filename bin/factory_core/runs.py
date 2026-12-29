@@ -44,7 +44,6 @@ import os
 import re
 import sys
 import time
-from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
@@ -563,8 +562,7 @@ def tell_pane(pane, line, *options):
     effort: what it is told of has already happened either way. `--no-open` goes with a start that
     began, which nobody has to act on, so it opens no closed Manager."""
     if pane:
-        with suppress(OSError):
-            run_bounded([os.path.join(BIN, "tell-pm"), "--known", *options, pane, line], default_timeout=30, track=False)
+        managers.leave_line("tell-pm", "--known", *options, pane, line)
 
 
 def begun_notice(request, run_id):

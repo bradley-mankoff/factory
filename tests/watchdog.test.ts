@@ -6,9 +6,10 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
 
@@ -28,7 +29,7 @@ const watchdogLog = (mac: Home): string => {
 };
 
 /** The watchdog's fault notes, one per repair it recorded. */
-const faultsOf = (mac: Home): Array<{ kind?: string; trouble?: string }> => {
+const faultsOf = (mac: Home): Array<{ kind?: string; trouble?: string; left?: boolean }> => {
 	const file = join(mac.factory, "watchdog", "faults.jsonl");
 
 	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised<{ kind?: string; trouble?: string }>(line)) : [];
@@ -205,6 +206,31 @@ void test("when herdr refuses to open a closed Manager for a Run line, the watch
 	assert.equal(fault?.trouble, sentence, "the fault note holds tell-pm's sentence as what went wrong");
 });
 
+void test("a tell-pm that never answers does not hold up the look, and the log and fault note say no answer came within the limit", async () => {
+	// herdr behind tell-pm sleeps half a minute on every call, so tell-pm never ends in
+	// the look's own time. The shortened limit ends the tell within it, the trouble says
+	// so with the limit named, and the line tell-pm wrote first still stands in the file.
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] });
+	const session = join(mac.home, "conversation.jsonl");
+	writeFileSync(session, "{}\n");
+	const stands = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session });
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.2", codebase_name: "p/app", completed_at: hoursAgo(1) },
+	]);
+	putProgram(join(dirname(mac.home), "bin", "herdr"), "#!/bin/sh\nsleep 30\n");
+	await died(stands);
+
+	const at = Date.now();
+	mac.run("watchdog", [], { env: { FACTORY_TELL_TIMEOUT_SECONDS: "2" } });
+
+	assert.ok(Date.now() - at < 15_000, "the look went on within the limit, not for tell-pm's half minute");
+	assert.match(noticesOf(mac, "em-app-app-1"), /Run 22222222-bbbb \(factory-build\).*ended failed and its own Notice never came/, "tell-pm wrote the line before herdr was asked");
+	assert.ok(watchdogLog(mac).includes("but it failed: bin/tell-pm did not answer within 2 seconds"), "the log says no answer came within the limit");
+	const fault = faultsOf(mac).find((each) => each.kind === "run-unheard");
+	assert.equal(fault?.trouble, "bin/tell-pm did not answer within 2 seconds", "the fault note holds the same trouble");
+});
+
 void test("a dead Manager brought back in its own pane is not opened again for a Run line in the same look", async () => {
 	// The Epic is open and has an open piece, so the watchdog brings its dead Epic Manager back
 	// in p7 itself; the Run line that follows in the same look must find that start noted and
@@ -354,6 +380,35 @@ void test("when herdr refuses to open the factory Project Manager for a repeated
 	mac.runs(unheard(1, 9));
 	mac.run("watchdog");
 	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "the report left unread counts as made, so the next look leaves no second one");
+});
+
+void test("a repeated-fault report that report-pm never answers does not hold up the look, and no report counts as made", async () => {
+	// The report leaves through report-pm, as the Run lines leave through tell-pm: with
+	// herdr behind it sleeping half a minute on every call, the shortened shared limit
+	// ends the look's report within it, the log and the fault note say no answer came
+	// within the limit, and the report is not left.
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory");
+	const stands = mac.manager("pm-factory", { role: "pm", folder: factory, pane: "p9", state: "idle" });
+
+	mac.runs(unheard(1, 3));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory"), "");
+
+	putProgram(join(dirname(mac.home), "bin", "herdr"), "#!/bin/sh\nsleep 30\n");
+	await died(stands);
+	mac.runs(unheard(1, 6));
+
+	const at = Date.now();
+	mac.run("watchdog", [], { env: { FACTORY_TELL_TIMEOUT_SECONDS: "2" } });
+
+	assert.ok(Date.now() - at < 15_000, "the look went on within the limit, not for herdr's half minute");
+	assert.match(watchdogLog(mac), /could not report run-unheard to the factory Project Manager: .*did not answer within 2 seconds/, "the log says the report could not be made because no answer came within the limit");
+	const reported = faultsOf(mac).filter((each) => each.kind === "reported");
+	assert.equal(reported.length, 1, "one report was tried in the look");
+	assert.match(reported[0]?.trouble ?? "", /did not answer within 2 seconds/, "the fault note holds the same trouble");
+	assert.equal(reported[0]?.left, false, "no answer in time was not left");
 });
 
 void test("a repeated-fault report that report-pm could not leave at all is tried again at the next look that meets the fault, and once in a look", async () => {
