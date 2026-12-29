@@ -6,8 +6,8 @@
  * folder so nothing touches the person's own pi or plan.
  *
  * The tarball is the exact npm artifact install pins (GEMINI_BRIDGE in
- * bin/factory_core/addons.py), unpacked here per test instead of fetched; its README
- * records where it came from and its hash. The bridge's three dependencies are
+ * bin/factory_core/addons.py), unpacked once for a test file instead of fetched; its
+ * README records where it came from and its hash. The bridge's three dependencies are
  * outside services to these tests, so deps/ holds the small stand-ins for them:
  * the tests never open a dialog, bridge a pi tool to agy, or delegate through
  * AskAntigravity, so those pieces only have to load.
@@ -26,9 +26,10 @@
  * the bridge is Managers-only, so a Run test would prove the wrong seam.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { once } from "./once.ts";
 import { scratchDir } from "./scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..", "..");
@@ -148,24 +149,30 @@ export const recordOf = (path: string): JsonRecord => {
 // this Mac has none, rather than running a stranger's pi.
 export const managerPi = join(homedir(), ".local", "share", "factory", "commands", "pi");
 
+/** The bridge unpacked once for a test file; each stand-in Mac links to it instead of
+ * unpacking its own copy. */
+const sharedBridge = once((): string => {
+	const shared = scratchDir("factory-antigravity-bridge-");
+	execFileSync("tar", ["-xzf", bridgeTarball, "-C", shared, "--strip-components=1"]);
+	cpSync(join(import.meta.dirname, "antigravity", "deps"), join(shared, "node_modules"), { recursive: true });
+
+	return shared;
+});
+
 /**
- * Make one stand-in Mac and unpack the bridge onto it. The caller's scratch
+ * Make one stand-in Mac and put the bridge on it. The caller's scratch
  * folder is removed when the test file ends, like every scratchDir.
  */
 export const antigravityMac = (): AntigravityMac => {
 	const dir = scratchDir("factory-antigravity-");
 	const home = join(dir, "home");
 	const agentDir = join(dir, "agent");
-	const bridgeDir = join(dir, "bridge");
 	const binDir = join(dir, "bin");
 	const stubLog = join(dir, "agy.log");
 	mkdirSync(home, { recursive: true });
 	mkdirSync(agentDir, { recursive: true });
-	mkdirSync(bridgeDir, { recursive: true });
 	mkdirSync(binDir, { recursive: true });
 
-	execFileSync("tar", ["-xzf", bridgeTarball, "-C", bridgeDir, "--strip-components=1"]);
-	cpSync(join(import.meta.dirname, "antigravity", "deps"), join(bridgeDir, "node_modules"), { recursive: true });
 	const softDeleteDir = join(dir, "soft-delete");
 	mkdirSync(softDeleteDir, { recursive: true });
 	execFileSync("tar", ["-xzf", softDeleteTarball, "-C", softDeleteDir, "--strip-components=1"]);
@@ -174,8 +181,8 @@ export const antigravityMac = (): AntigravityMac => {
 	// npm/node_modules/@estebanforge/pi-antigravity-bridge, named in settings.json's
 	// package list, so pi loads it as a Manager loads it, with no -e.
 	const bridgePackage = join(agentDir, "npm", "node_modules", "@estebanforge", "pi-antigravity-bridge");
-	mkdirSync(bridgePackage, { recursive: true });
-	cpSync(bridgeDir, bridgePackage, { recursive: true });
+	mkdirSync(join(bridgePackage, ".."), { recursive: true });
+	symlinkSync(sharedBridge(), bridgePackage);
 	writeFileSync(join(agentDir, "settings.json"), `${JSON.stringify({ packages: [bridgeSource] })}\n`);
 
 	const stub = join(import.meta.dirname, "antigravity", "stub-agy.mjs");
