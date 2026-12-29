@@ -48,11 +48,6 @@ unset DEMOS_URL
 demos_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$here" DEMOS_URL) || demos_settings=
 eval "$demos_settings"
 base=${DEMOS_URL:-}
-# A hand-typed `none` means no address, as the list saves it empty: the path, never a link
-# to none/<run id>.html.
-case $base in
-[nN][oO][nN][eE]) base= ;;
-esac
 base=${base:-$demos}
 for ending in $endings; do
 	[ -s "$demos/$run.$ending" ] || continue

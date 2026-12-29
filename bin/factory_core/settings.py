@@ -37,9 +37,9 @@ page to show, and each mistyped project's warning stands apart beside the settin
 A shell program asks `shell_values` for every key it needs in one call, and for a
 project choice it names that key as one resolved here: it hands back assignments a
 shell can take in safely, each value quoted wherever it needs it so nothing it holds
-can run as a command, beside each warning said once. No other program in bin/ or
-project-manager/ reads the Profile; the installer still sources it until
-fac-as77.145.11 moves it.
+can run as a command, beside each warning said once. No other program reads the
+Profile itself; the installer and the guided setup ask this module too, from the
+tree each runs in (fac-as77.145.11).
 
 Reading keeps the last good value of every setting. This module notes each allowed
 value as it is read or saved — this Mac's from the Profile, and each project's own value
@@ -50,7 +50,11 @@ the entry's default when none was noted, and the reading carries a warning namin
 what the file holds, what is allowed and the value in use. One trailing carriage
 return is dropped before a value is checked, so a Profile with Windows line endings
 reads as it was meant and warns about nothing. A missing or empty key is no
-mistake and gives the default, with no warning. A Profile the shell cannot read at
+mistake and gives the default, with no warning. A hand-typed none, in any case,
+where none is allowed and no choice bears that name, is no value either: it reads
+as empty, never as the word none a program could take for an address or a name;
+where none means no it reads as no, and where none is itself a choice it stands.
+A Profile the shell cannot read at
 all — it does not parse under `sh -n`, it is not UTF-8 text, or sourcing it ends
 before every value can be taken — counts as wrong for every setting: each reading
 gives the setting's last good value, or its default, with a warning naming the
@@ -834,6 +838,30 @@ def _with_none_as_no(setting, value):
     return "no" if _none_means_no(setting) and value.lower() in ("", "none") else value
 
 
+def _with_none_as_empty(setting, value):
+    """A value in use with a hand-typed none read as empty, where none is allowed and
+    no choice bears that name.
+
+    The settings command saves none as empty for such a setting with no default of
+    its own; where such a setting has a default and none does not mean no, it keeps
+    the word none in the Profile, because an empty line there reads as that default
+    (see `_canonical`). For those settings a hand-typed none is read here as empty,
+    so read back as the word it reached a program as a library's address or a part's
+    name. Applied after `_with_none_as_no`, so a setting whose none means no reads
+    as no and never reaches here as the word. Where none is itself a choice, as for
+    the phone, it stands."""
+    if setting["allows_none"] and value.lower() == "none" and "none" not in (setting["choices"] or []):
+        return ""
+    return value
+
+
+def _value_in_use(setting, value):
+    """A value in use from a value as read or noted: none read as no where none means
+    no, else a hand-typed none read as empty where none is allowed and no choice bears
+    that name."""
+    return _with_none_as_empty(setting, _with_none_as_no(setting, value))
+
+
 def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
     """One setting's reading: the value in use, its warning or None, and the
     value to note in the record or None to leave the record alone.
@@ -847,7 +875,7 @@ def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
     shown_profile = _shown_path(profile)
     if unreadable is not None:
         if setting["key"] in recorded:
-            value = _with_none_as_no(setting, recorded[setting["key"]])
+            value = _value_in_use(setting, recorded[setting["key"]])
             warning = f"the Profile at {shown_profile} {unreadable}, so the last good value '{shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
         else:
             value = default
@@ -858,10 +886,16 @@ def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
         return default, None, default
     if _allowed_on_read(setting, value):
         shown = _with_none_as_no(setting, value)
-        return shown, None, shown
+        in_use = _with_none_as_empty(setting, shown)
+        # The record keeps the word none where the value in use reads it as empty: the
+        # record is shared with the version before, which reads the word as no limit and
+        # would misread the empty form as its zero. This version reads the noted word
+        # back through the same empty reading, above.
+        noted = "none" if in_use == "" and shown != "" else shown
+        return in_use, None, noted
     held = shown_value(setting, value)
     if setting["key"] in recorded:
-        fallback = _with_none_as_no(setting, recorded[setting["key"]])
+        fallback = _value_in_use(setting, recorded[setting["key"]])
         warning = f"the Profile at {shown_profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); the last good value '{shown_value(setting, fallback)}' is in use meanwhile"
         return fallback, warning, None
     warning = f"the Profile at {shown_profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); no good value was ever noted, so the default '{shown_value(setting, default)}' is in use meanwhile"

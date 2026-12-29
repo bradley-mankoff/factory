@@ -771,6 +771,16 @@ def _profile_entries(profile):
     return _addons_in(settings_module.profile_values(profile, ["ADDONS"]))
 
 
+def saved_parts(profile):
+    """PARTS as the Profile writes it, for the guided setup step that edits the list.
+
+    That step keeps names it does not offer and its own saved `none` apart from the empty
+    line nobody has chosen from, so it reads the lines as written through the settings
+    module, which sources the Profile and words any refusal, rather than the resolved
+    value install acts on."""
+    return settings_module.profile_values(profile, ["PARTS"]).get("PARTS", "")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="factory_core.addons")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -803,6 +813,9 @@ def main(argv):
     commands.add_parser("parts")
     commands.add_parser("apps")
 
+    saved = commands.add_parser("saved-parts")
+    saved.add_argument("--profile", required=True)
+
     vetted = commands.add_parser("vetted")
     vetted.add_argument("--named", action="store_true")
 
@@ -833,6 +846,8 @@ def main(argv):
             print(*offered_parts())
         elif args.command == "apps":
             print(*(f"{page['app_part']}={page['job']}" for page in bars.app_pages()))
+        elif args.command == "saved-parts":
+            print(saved_parts(args.profile), end="")
         elif args.command == "vetted":
             print(*(vetted_named() if args.named else VETTED))
         elif args.command == "choose":

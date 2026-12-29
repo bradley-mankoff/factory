@@ -31,9 +31,8 @@ def lead_link(link, target):
     os.replace(new, link)
 
 
-# Every Profile value in bin/ and project-manager/ comes through
-# factory_core/settings.py, which also names the Profile's path (fac-as77.145.2,
-# fac-as77.145.3); the installer still sources the Profile until fac-as77.145.11.
+# Every Profile value comes through factory_core/settings.py, which also names the
+# Profile's path (fac-as77.145.2, fac-as77.145.3, fac-as77.145.11).
 
 
 

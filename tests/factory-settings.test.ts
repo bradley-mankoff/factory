@@ -400,6 +400,25 @@ void test("factory settings refuses a yes-or-no setting value that is neither", 
 	});
 });
 
+void test("a hand-typed none reads as empty where none is allowed and is no choice, and stands where none is itself a choice", () => {
+	onMac((harness) => {
+		harness.setProfile("DEMOS_URL=NONE\nGIT_NAME=None\n");
+		assert.equal(listedValue(harness, "DEMOS_URL"), "", "DEMOS_URL=NONE names no address, in capitals too, never a link through the word none");
+		assert.equal(listedValue(harness, "GIT_NAME"), "", "GIT_NAME=None names no commit name an install could take for a person's name");
+		harness.setProfile("PHONE=none\nMAX_PROJECTS=NONE\nPRIORITY_FLOOR=none\n");
+		assert.equal(listedValue(harness, "PHONE"), "none", "none is a choice for the phone, so it stands as it is");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "", "MAX_PROJECTS=NONE names no limit, in the empty form every other reader takes for none");
+		assert.match(harness.run(["settings", "MAX_PROJECTS"]).stdout, /Value: none/, "the terminal still shows the project limit's none in words");
+		assert.equal(listedValue(harness, "PRIORITY_FLOOR"), "", "PRIORITY_FLOOR=none names no floor, as the empty line does");
+		harness.setProfile("MAX_PROJECTS=bogus\n");
+		assert.equal(listedValue(harness, "MAX_PROJECTS"), "", "behind a mistyped line the noted none is in use again, as no limit");
+		const record: unknown = JSON.parse(readFileSync(join(harness.home, ".local", "share", "factory", "settings-last-good.json"), "utf8"));
+
+		assert.ok(isRecord(record), "the last good record parses");
+		assert.equal(record["MAX_PROJECTS"], "none", "the record keeps the word none, the form the version before reads as no limit, never the empty form it would misread as zero");
+	});
+});
+
 void test("a warning names a tilde word that is no path and a folder link as they stand in the file, from a folder under home", () => {
 	onMac((harness) => {
 		const work = join(harness.home, "work");
@@ -2336,10 +2355,10 @@ void test("factory settings SPEC_REVIEW auto is refused naming ask and self, and
 	});
 });
 
-void test("no program under bin/ or project-manager/ sources the Profile but the settings module", () => {
+void test("no program under bin/, project-manager/ or scripts/ sources the Profile but the settings module", () => {
 	const sourcing = String.raw`(^|[[:space:]])\.[[:space:]]+["']?(\$profile|\$HOME/\.config/factory/profile|.*\.config/factory/profile)|(^[[:space:]]*source[[:space:]]+.*profile)`;
 
-	const result = spawnSync("git", ["grep", "-n", "-E", sourcing, "--", "bin", "project-manager", ":(exclude)bin/factory_core/settings.py"], {
+	const result = spawnSync("git", ["grep", "-n", "-E", sourcing, "--", "bin", "project-manager", "scripts", ":(exclude)bin/factory_core/settings.py"], {
 		cwd: root,
 		encoding: "utf8",
 	});

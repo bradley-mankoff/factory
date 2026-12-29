@@ -243,21 +243,29 @@ ship_profile() {
 	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
 }
 
-# Read the Profile into this shell. A step that needs it stops rather than run with no
-# settings.
+# Every setting install needs, asked of the one settings list in one call (fac-as77.145.11):
+# a mistyped value keeps its last good one with its warning said once on standard error, as
+# every other program reads it, and the Profile's text is never changed by reading it. The
+# list is the one in the tree this install runs from: after sync_release that is the release
+# being installed, and a project's setup through the installed copy runs in that installed
+# tree, so it asks its list — never another tree's, whose reading could differ from the
+# tree doing the installing. A step that needs the
+# settings stops rather than run with none. One install reads it here more than once —
+# once whole, then once per project it sets up — so after the first reading the rest ask
+# quietly, and its warning is still said only once.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
-	# Cleared first, so only the Profile, never the calling shell, says whether this Mac chose
-	# Claude and which parts it has.
-	unset CLAUDE PARTS
-	# shellcheck source=/dev/null
-	. "$profile"
-	# The folders install cannot run without take the settings list's defaults when the
-	# Profile names none — returning one to its default removes its line, and install
-	# runs under set -u (fac-as77.145.1).
-	ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
-	LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
-	CHAINS=${CHAINS:-$HOME/.config/factory/chains.json}
+	# Cleared first, so only the Profile, through the list, never the calling shell, says
+	# whether this Mac chose Claude, which parts it has, or where anything stands.
+	unset ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE
+	profile_quiet=
+	if [ -n "${install_profile_read-}" ]; then profile_quiet=--quiet; fi
+	install_profile_read=1
+	install_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$src/bin" $profile_quiet ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE) || {
+		echo "error: the settings could not be read from the settings list in $src/bin, so install stopped" >&2
+		exit 1
+	}
+	eval "$install_settings"
 	# bin/archon-roles reads Archon's home from the environment.
 	export ARCHON_HOME
 }
