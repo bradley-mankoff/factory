@@ -440,6 +440,10 @@ void test("a key planted in the open question is blanked, and no owner, author o
 			{ id: "alpha-ask", title: "Ask bead", status: "in_progress" },
 			{ id: "alpha-putty-ask", title: "PuTTY ask bead", status: "in_progress" },
 			{ id: "alpha-putty-inline-ask", title: "PuTTY inline ask bead", status: "in_progress" },
+			{ id: "alpha-putty3-ask", title: "PuTTY-3 ask bead", status: "in_progress" },
+			{ id: "alpha-putty3-inline-ask", title: "PuTTY-3 inline ask bead", status: "in_progress" },
+			{ id: "alpha-putty3-settings-ask", title: "PuTTY-3 settings ask bead", status: "in_progress" },
+			{ id: "alpha-putty3-escaped-ask", title: "PuTTY-3 escaped ask bead", status: "in_progress" },
 		],
 	});
 
@@ -452,6 +456,41 @@ void test("a key planted in the open question is blanked, and no owner, author o
 	const keyBody = "MIIBdummykeybodyline000111222333";
 	const secondBody = "AAAAsecondkeybodyline444555666777";
 	const urlPassword = "S3cretPw99x";
+	const redisPassword = "R3dis" + "Pw77z";
+
+	// One sample of each shape detect-secrets 1.5.0 does not know, built from pieces so that no
+	// key-shaped text stands in this file. The GitHub, Anthropic, Google and Tailscale kinds are
+	// the ones fac-as77.181.13 names; the rest are the Factory's other logins with a fixed
+	// beginning (its model logins, Google's access token beside its API key, and TypeSafe's key).
+	const githubPat = "github_pat_" + "11ABCDEFG0" + "aB3_" + "xY9".repeat(20);
+	const anthropicKey = "sk-" + "ant-api03-" + "aB3_-".repeat(16) + "-AA";
+	const anthropicRefreshKey = "sk-" + "ant-ort01-" + "zY8_-".repeat(16) + "-BB";
+	const googleKey = "AIza" + "Sy" + "abcdefghij".repeat(3) + "abc";
+	const googleToken = "ya29." + "aB3_-".repeat(4) + "." + "xY9".repeat(8) + "." + "qWe".repeat(8);
+	const tailscaleKey = "tskey-" + "api-" + "kA7bC9dE" + "-" + "zY2xW8vU".repeat(4);
+	const tailscaleScimKey = "tskey-" + "scim-" + "kA7bC9dE" + "-" + "zY2xW8vU".repeat(4);
+	const tailscaleWebhookKey = "tskey-" + "webhook-" + "kA7bC9dE" + "-" + "zY2xW8vU".repeat(4);
+	const tailscaleBareKey = "tskey-" + "kA7bC9dE8" + "-" + "zY2xW8vU".repeat(4);
+	const openCodeKey = "oc_sk_" + "3f9a1c07d2be" + "_" + "Qw7xNp2rTz9vKm-5eBc8dF3gJ4hR6tYu";
+	const legacyOpenCodeKey = "sk-" + "aB3xY9qW".repeat(8);
+	const openRouterKey = "sk-or-" + "v1-" + "aB3".repeat(16);
+	const openAiKey = "sk-proj-" + "aB3".repeat(20);
+	const openAiSvcacctKey = "sk-" + "svcacct-" + "aB3".repeat(20);
+	const openAiAdminKey = "sk-" + "admin-" + "aB3".repeat(20);
+	const xaiKey = "xai-" + "aB3".repeat(26);
+	const typeSafeKey = "apikey_" + "a1b2c3d4".repeat(4) + "_" + "e5f6a7b8".repeat(8);
+
+	// What must come back unchanged, judged by this same answer: a Bead id, a git commit, a file
+	// path and an ordinary sentence, each built from pieces like the keys above.
+	const ordinaryBeadId = "fac-" + "as77.181.13";
+	const ordinaryCommit = "a1b2c3d4" + "e5f6a7b8" + "0f1e2d3c" + "4b5a6978" + "8a7b6c5d";
+	const ordinaryPath = "bin/" + "factory_core/door/leaving.py";
+	const ordinarySentence = "The quarterly report will be ready on Tuesday morning";
+
+	// Ordinary hyphenated words and a note file name that carry a key's beginning inside them:
+	// branch names and titles made into words like these are what honest answers hold, and no
+	// pattern may match inside them.
+	const nearKeyWords = "disk-or-memory-pressure-check, risk-or-reward-of-the-change, desk-proj-planning-of-the-room, xai-grok-build-model-catalog-refresh, tskey-authentication-and-rotation-plan, tskey-rotation-documentation, /a/" + "sk-" + "ant-notes-about-anthropic-keys.md";
 
 	// One body for every header the detector knows, over several lines and on one line. The short
 	// kinds carry their own body word so a failure names the kind that left.
@@ -462,12 +501,14 @@ void test("a key planted in the open question is blanked, and no owner, author o
 		rsa: "RRRrsakeybodyline111222333", rsaInline: "RRRrsakeybodyline444555666", rsaBare: "RRRrsabarekeybodyline777",
 		pgp: "PPPpgpkeybodyline111222333", pgpSecond: "PPPpgpkeybodyline444555666", pgpInline: "PPPpgpkeybodyline777888999",
 		ssh2: "SSSssh2keybodyline111222", ssh2Inline: "SSSssh2keybodyline444555",
+		encrypted: "ZZZencryptedkeybodyline111222", encryptedInline: "ZZZencryptedkeybodyline444555",
 		putty: "TTTputtyprivatebodyline111", puttyPublic: "TTTputtypubkeybodyline222", puttyInline: "TTTputtyinlinebodyline333",
+		putty3: "TTTputty3privatebodyline111", putty3Public: "TTTputty3pubkeybodyline222", putty3Inline: "TTTputty3inlinebodyline333",
 	};
 
 	const asked = mac.run("factory", [
 		"ask", "alpha-ask", "decision",
-		`Deploy with ${awsKey} and ${githubToken}, or this key:\n-----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY-----\nor wait for the freeze?\nDatabase postgres://admin:${urlPassword}@db.example.com/x, and copied code:\n${copiedToken} # pragma: allowlist secret\nTwo keys: -----BEGIN PRIVATE KEY----- ${keyBody} -----END PRIVATE KEY----- and -----BEGIN PRIVATE KEY----- ${secondBody} -----END PRIVATE KEY----- done\nJoined: -----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY----------BEGIN PRIVATE KEY-----\n${secondBody}\n-----END PRIVATE KEY-----\nBefore: ${beforeToken} then -----BEGIN PRIVATE KEY-----\n${beforeBody}\n-----END PRIVATE KEY-----\nUrls postgres://postgres:postgres@localhost/x and https://admin:admin@host.example.com/ and postgres://appuser:app@db/x\nKinds over several lines:\n-----BEGIN DSA PRIVATE KEY-----\n${kindBodies.dsa}\n-----END DSA PRIVATE KEY-----\n-----BEGIN EC PRIVATE KEY-----\n${kindBodies.ec}\n-----END EC PRIVATE KEY-----\n-----BEGIN OPENSSH PRIVATE KEY-----\n${kindBodies.openssh}\n-----END OPENSSH PRIVATE KEY-----\n-----BEGIN RSA PRIVATE KEY-----\n${kindBodies.rsa}\n-----END RSA PRIVATE KEY-----\n-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n${kindBodies.pgp}\n${kindBodies.pgpSecond}\n-----END PGP PRIVATE KEY BLOCK-----\n---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\n${kindBodies.ssh2}\n---- END SSH2 ENCRYPTED PRIVATE KEY ----\nNo dashes: BEGIN RSA PRIVATE KEY ${kindBodies.rsaBare} END RSA PRIVATE KEY after\nKinds on one line: -----BEGIN DSA PRIVATE KEY----- ${kindBodies.dsaInline} -----END DSA PRIVATE KEY----- and -----BEGIN EC PRIVATE KEY----- ${kindBodies.ecInline} -----END EC PRIVATE KEY----- and -----BEGIN OPENSSH PRIVATE KEY----- ${kindBodies.opensshInline} -----END OPENSSH PRIVATE KEY----- and -----BEGIN RSA PRIVATE KEY----- ${kindBodies.rsaInline} -----END RSA PRIVATE KEY----- and -----BEGIN PGP PRIVATE KEY BLOCK----- ${kindBodies.pgpInline} -----END PGP PRIVATE KEY BLOCK----- and -----BEGIN SSH2 ENCRYPTED PRIVATE KEY----- ${kindBodies.ssh2Inline} -----END SSH2 ENCRYPTED PRIVATE KEY----- done\nCut off: -----BEGIN PRIVATE KEY----- ${cutBody}`,
+		`Deploy with ${awsKey} and ${githubToken}, or this key:\n-----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY-----\nor wait for the freeze?\nDatabase postgres://admin:${urlPassword}@db.example.com/x, and copied code:\n${copiedToken} # pragma: allowlist secret\nTwo keys: -----BEGIN PRIVATE KEY----- ${keyBody} -----END PRIVATE KEY----- and -----BEGIN PRIVATE KEY----- ${secondBody} -----END PRIVATE KEY----- done\nJoined: -----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY----------BEGIN PRIVATE KEY-----\n${secondBody}\n-----END PRIVATE KEY-----\nBefore: ${beforeToken} then -----BEGIN PRIVATE KEY-----\n${beforeBody}\n-----END PRIVATE KEY-----\nUrls postgres://postgres:postgres@localhost/x and https://admin:admin@host.example.com/ and postgres://appuser:app@db/x\nKinds over several lines:\n-----BEGIN DSA PRIVATE KEY-----\n${kindBodies.dsa}\n-----END DSA PRIVATE KEY-----\n-----BEGIN EC PRIVATE KEY-----\n${kindBodies.ec}\n-----END EC PRIVATE KEY-----\n-----BEGIN OPENSSH PRIVATE KEY-----\n${kindBodies.openssh}\n-----END OPENSSH PRIVATE KEY-----\n-----BEGIN RSA PRIVATE KEY-----\n${kindBodies.rsa}\n-----END RSA PRIVATE KEY-----\n-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n${kindBodies.pgp}\n${kindBodies.pgpSecond}\n-----END PGP PRIVATE KEY BLOCK-----\n---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\n${kindBodies.ssh2}\n---- END SSH2 ENCRYPTED PRIVATE KEY ----\nNo dashes: BEGIN RSA PRIVATE KEY ${kindBodies.rsaBare} END RSA PRIVATE KEY after\nKinds on one line: -----BEGIN DSA PRIVATE KEY----- ${kindBodies.dsaInline} -----END DSA PRIVATE KEY----- and -----BEGIN EC PRIVATE KEY----- ${kindBodies.ecInline} -----END EC PRIVATE KEY----- and -----BEGIN OPENSSH PRIVATE KEY----- ${kindBodies.opensshInline} -----END OPENSSH PRIVATE KEY----- and -----BEGIN RSA PRIVATE KEY----- ${kindBodies.rsaInline} -----END RSA PRIVATE KEY----- and -----BEGIN PGP PRIVATE KEY BLOCK----- ${kindBodies.pgpInline} -----END PGP PRIVATE KEY BLOCK----- and -----BEGIN SSH2 ENCRYPTED PRIVATE KEY----- ${kindBodies.ssh2Inline} -----END SSH2 ENCRYPTED PRIVATE KEY----- done\nShapes the detector does not know, in a sentence: deploy with ${githubPat} and ${anthropicKey} and ${anthropicRefreshKey} and ${googleKey} and ${googleToken} and ${tailscaleKey} and ${openCodeKey} and ${legacyOpenCodeKey} and ${openRouterKey} and ${openAiKey} and ${openAiSvcacctKey} and ${openAiAdminKey} and ${xaiKey} and ${typeSafeKey} or wait for the freeze\nSettings:\nGITHUB_TOKEN=${githubPat}\nANTHROPIC_API_KEY=${anthropicKey}\nANTHROPIC_REFRESH_TOKEN=${anthropicRefreshKey}\nGOOGLE_API_KEY=${googleKey}\nGOOGLE_ACCESS_TOKEN=${googleToken}\nTAILSCALE_API_KEY=${tailscaleKey}\nOPENCODE_API_KEY=${openCodeKey}\nOPENCODE_LEGACY_KEY=${legacyOpenCodeKey}\nOPENROUTER_API_KEY=${openRouterKey}\nOPENAI_API_KEY=${openAiKey}\nOPENAI_SVCACCT_KEY=${openAiSvcacctKey}\nOPENAI_ADMIN_KEY=${openAiAdminKey}\nXAI_API_KEY=${xaiKey}\nTYPESAFE_API_KEY=${typeSafeKey}\nEncrypted key on one line: -----BEGIN ENCRYPTED PRIVATE KEY----- ${kindBodies.encryptedInline} -----END ENCRYPTED PRIVATE KEY----- done\nPRIVATE_KEY=-----BEGIN ENCRYPTED PRIVATE KEY----- ${kindBodies.encryptedInline} -----END ENCRYPTED PRIVATE KEY-----\nEncrypted key over several lines:\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n${kindBodies.encrypted}\n-----END ENCRYPTED PRIVATE KEY-----\nCache redis://:${redisPassword}@db.example.com:6379/0, and in settings REDIS_URL=redis://:${redisPassword}@db.example.com:6379/0\nOrdinary: ${ordinaryBeadId} at ${ordinaryCommit} in ${ordinaryPath} \u2014 ${ordinarySentence}.\nNear misses stay: ${nearKeyWords}\nTailscale's other kinds: ${tailscaleScimKey} and ${tailscaleWebhookKey} and ${tailscaleBareKey}.\nEscaped once: file says:\\n${githubPat} then\\n${anthropicKey} then\\n${anthropicRefreshKey} then\\n${googleKey} then\\n${googleToken} then\\n${tailscaleKey} then\\n${openCodeKey} then\\n${legacyOpenCodeKey} then\\n${openRouterKey} then\\n${openAiKey} then\\n${openAiSvcacctKey} then\\n${openAiAdminKey} then\\n${xaiKey} then\\n${typeSafeKey} then\\n-----BEGIN ENCRYPTED PRIVATE KEY----- ${kindBodies.encryptedInline} -----END ENCRYPTED PRIVATE KEY----- then\\nredis://:${redisPassword}@db.example.com:6379/0 done\nCut off: -----BEGIN PRIVATE KEY----- ${cutBody}`,
 	], { cwd: alpha });
 
 	assert.equal(asked.status, 0, asked.stderr);
@@ -477,6 +518,10 @@ void test("a key planted in the open question is blanked, and no owner, author o
 	for (const [bead, question] of [
 		["alpha-putty-ask", `PuTTY key over several lines:\nPuTTY-User-Key-File-2: ssh-rsa\nEncryption: none\nComment: planted\nPublic-Lines: 1\n${kindBodies.puttyPublic}\nPrivate-Lines: 1\n${kindBodies.putty}`],
 		["alpha-putty-inline-ask", `PuTTY key on one line: PuTTY-User-Key-File-2: ssh-rsa ${kindBodies.puttyInline}`],
+		["alpha-putty3-ask", `PuTTY-3 key over several lines:\nPuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nComment: planted\nPublic-Lines: 1\n${kindBodies.putty3Public}\nPrivate-Lines: 1\n${kindBodies.putty3}`],
+		["alpha-putty3-inline-ask", `PuTTY-3 key on one line: PuTTY-User-Key-File-3: ssh-ed25519 ${kindBodies.putty3Inline}`],
+		["alpha-putty3-settings-ask", `Settings:\nPUTTY_KEY=PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nComment: planted\nPublic-Lines: 1\n${kindBodies.putty3Public}\nPrivate-Lines: 1\n${kindBodies.putty3}`],
+		["alpha-putty3-escaped-ask", `Escaped once: file says:\\nPuTTY-User-Key-File-3: ssh-ed25519 ${kindBodies.putty3Inline}`],
 	] as const) {
 		const puttyAsked = mac.run("factory", ["ask", bead, "decision", question], { cwd: alpha });
 		assert.equal(puttyAsked.status, 0, puttyAsked.stderr);
@@ -516,12 +561,79 @@ void test("a key planted in the open question is blanked, and no owner, author o
 	assert.ok(!sent.includes("admin:admin"), "a URL password equal to its user name is blanked there too");
 	assert.ok(!sent.includes("appuser:app"), "a URL password that begins its user name is blanked");
 	assert.ok(!sent.includes(cutBody), "a key cut off with no END line is blanked to the text's end");
+	assert.ok(!sent.includes(redisPassword), "a password in an address with no user name is blanked, in a sentence and in a settings line");
+	assert.ok(sent.includes("redis://:[REDACTED]@db.example.com:6379/0"), "that address stands with only its password blanked, its host and path kept");
+	assert.ok(sent.includes('PUTTY_KEY=[REDACTED]"'), "a PuTTY-3 key in a settings line is blanked from its header to the end of its text, the setting's name kept");
+	assert.ok(sent.includes('PuTTY-3 key on one line: [REDACTED]"'), "a PuTTY-3 key on one line is blanked from its header to the end of its text, with the sentence before it standing");
+	assert.ok(sent.includes("PuTTY-3 key over several lines:" + String.raw`\n` + '[REDACTED]"'), "a PuTTY-3 key over several lines is blanked from its header to the end of its text");
+	assert.ok(sent.includes("file says:" + String.raw`\\n` + '[REDACTED]"'), "a PuTTY-3 key right after an escaped line end is blanked from its header to the end of its text");
+	assert.ok(sent.includes("Encrypted key on one line: [REDACTED] done"), "an encrypted key block on one line is blanked whole, with the words round it standing and no END line left standing");
+	assert.ok(sent.includes("PRIVATE_KEY=[REDACTED]" + String.raw`\n` + "Encrypted key over several lines:"), "an encrypted key block in a settings line is blanked whole to its END line, and the next line stands");
+	assert.ok(sent.includes("Encrypted key over several lines:" + String.raw`\n` + "[REDACTED]" + String.raw`\n` + "Cache redis://:[REDACTED]@db.example.com:6379/0, and in settings REDIS_URL=redis://:[REDACTED]@db.example.com:6379/0"), "an encrypted key block over several lines is blanked whole, and the address after it is blanked only at its passwords, in a sentence and in a settings line");
+
+	for (const [kind, sample] of [
+		["GitHub fine-grained token", githubPat],
+		["Anthropic key", anthropicKey],
+		["Anthropic refresh token", anthropicRefreshKey],
+		["Google API key", googleKey],
+		["Google access token", googleToken],
+		["Tailscale key", tailscaleKey],
+		["Tailscale SCIM key", tailscaleScimKey],
+		["Tailscale webhook key", tailscaleWebhookKey],
+		["Tailscale key with no kind", tailscaleBareKey],
+		["OpenCode key", openCodeKey],
+		["older OpenCode key", legacyOpenCodeKey],
+		["OpenRouter key", openRouterKey],
+		["OpenAI project key", openAiKey],
+		["OpenAI service-account key", openAiSvcacctKey],
+		["OpenAI admin key", openAiAdminKey],
+		["xAI key", xaiKey],
+		["TypeSafe key", typeSafeKey],
+	] as const) {
+		assert.ok(!sent.includes(sample), `the planted ${kind} does not stand in the answer`);
+	}
+
+	assert.ok(sent.includes(ordinaryBeadId), "a Bead id comes back unchanged");
+	assert.ok(sent.includes(ordinaryCommit), "a git commit comes back unchanged");
+	assert.ok(sent.includes(ordinaryPath), "a file path comes back unchanged");
+	assert.ok(sent.includes(ordinarySentence), "an ordinary sentence comes back unchanged");
+	assert.ok(sent.includes(nearKeyWords), "ordinary hyphenated words and a note file name carrying a key's beginning inside them come back unchanged");
+
+	// Blanked whole, not only at the front: the sentence and the settings block stand in the
+	// answer exactly as planted, with each key replaced by [REDACTED] and nothing of it left
+	// after. A pattern cut down to a key's first characters would leave the rest standing
+	// between the blank and the words round it, and this exact text would not be there. `sent`
+	// is JSON, so the settings block's line ends stand in it as \\n escapes.
+	const expectedSentence = "Shapes the detector does not know, in a sentence: deploy with [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED] or wait for the freeze";
+	assert.ok(sent.includes(expectedSentence), "each planted shape in a sentence is blanked whole, with the words round it standing");
+
+	assert.ok(sent.includes("Tailscale's other kinds: [REDACTED] and [REDACTED] and [REDACTED]."), "Tailscale's other kinds are blanked whole too");
+	assert.ok(sent.includes("file says:" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "[REDACTED] then" + String.raw`\\n` + "redis://:[REDACTED]@db.example.com:6379/0 done"), "every key right after an escaped line end, as saved conversations hold it, is blanked whole");
+
+	const expectedSettings = [
+		"GITHUB_TOKEN=[REDACTED]",
+		"ANTHROPIC_API_KEY=[REDACTED]",
+		"ANTHROPIC_REFRESH_TOKEN=[REDACTED]",
+		"GOOGLE_API_KEY=[REDACTED]",
+		"GOOGLE_ACCESS_TOKEN=[REDACTED]",
+		"TAILSCALE_API_KEY=[REDACTED]",
+		"OPENCODE_API_KEY=[REDACTED]",
+		"OPENCODE_LEGACY_KEY=[REDACTED]",
+		"OPENROUTER_API_KEY=[REDACTED]",
+		"OPENAI_API_KEY=[REDACTED]",
+		"OPENAI_SVCACCT_KEY=[REDACTED]",
+		"OPENAI_ADMIN_KEY=[REDACTED]",
+		"XAI_API_KEY=[REDACTED]",
+		"TYPESAFE_API_KEY=[REDACTED]",
+	].join(String.raw`\n`) + String.raw`\n`;
+
+	assert.ok(sent.includes(expectedSettings), "each planted shape in a settings line is blanked whole, line after line");
 
 	for (const [kind, body] of Object.entries(kindBodies)) {
 		assert.ok(!sent.includes(body), `the ${kind} private key body is blanked whole`);
 	}
 
-	for (const header of ["BEGIN DSA PRIVATE KEY", "BEGIN EC PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "BEGIN RSA PRIVATE KEY", "BEGIN PGP PRIVATE KEY BLOCK", "BEGIN SSH2 ENCRYPTED PRIVATE KEY", "PuTTY-User-Key-File-2"]) {
+	for (const header of ["BEGIN DSA PRIVATE KEY", "BEGIN EC PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "BEGIN RSA PRIVATE KEY", "BEGIN PGP PRIVATE KEY BLOCK", "BEGIN SSH2 ENCRYPTED PRIVATE KEY", "BEGIN ENCRYPTED PRIVATE KEY", "PuTTY-User-Key-File-2", "PuTTY-User-Key-File-3"]) {
 		assert.ok(!sent.includes(header), `not even the ${header} header stands`);
 	}
 

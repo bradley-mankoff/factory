@@ -1,20 +1,26 @@
 """The one place facts leave this Mac through the assistant door.
 
-Every tool's answer passes through `leave` before it is sent: owner, author and assignee fields are
-dropped at any depth, text shaped like a password or key is blanked with the ready-made `detect-secrets`
-detector's shaped-key detectors, and the answer is stamped with the time its facts were read. No tool
-blanks or stamps by itself, so a later tool inherits all three by going through here.
+Every tool's answer passes through `leave` before it is sent: owner, author and assignee fields
+are dropped at any depth, text shaped like a password or key is blanked, and the answer is stamped
+with the time its facts were read. No tool blanks or stamps by itself, so a later tool inherits all
+three by going through here.
 
-The detector finds keys by their shape, and only the shapes detect-secrets 1.5.0 knows — an AWS-shaped
-key, a GitHub-shaped token, a private key block (header, body and END line blanked whole, since the body
-lines alone match no shape), a JWT, a password in a URL. A key of a shape it does not know (a github_pat_
-token, an sk-ant- key, an AIza key, a tskey- key) and a password written as an ordinary word
-(`password = hunter2`) are not found: no keyword or entropy detector runs here, because those blank
-ordinary words and identifiers all over honest answers, and no pattern is added by hand beside the
-detector's own. The person is told so where the door is opened. What is blanked stands as `[REDACTED]`,
-never silently absent.
+Blanking runs the ready-made detector detect-secrets (1.5.0) and, beside it, the shapes it does
+not know but a Mac running the Factory is likely to hold. Each of those is matched by the fixed
+beginning its issuer gives it (the beginnings stand in one plain list, KEY_BEGINNINGS below),
+followed by 16 or more letters, digits, hyphens and underscores holding at least one digit or
+capital letter, blanked to the end of that run. Where a key and a name that starts like one pull
+apart, the key is blanked: a key that passes does harm and a name blanked by mistake does not.
+What has no such beginning keeps a pattern of its own: an older OpenCode key (sk- with 64 letters
+and digits), a password in an address with no user name (redis://:password@host), and private key
+blocks, two kinds of which the detector's header list misses (an encrypted block, and a
+PuTTY-User-Key-File-3 key, which has no END line). A password written as an ordinary word
+(`password = hunter2`) is still not found: no keyword or entropy detector runs here, because those
+blank ordinary words and identifiers all over honest answers. The person is told so where the door
+is opened. What is blanked stands as `[REDACTED]`, never silently absent.
 """
 import datetime
+import re
 import threading
 
 from detect_secrets.core.scan import scan_line
@@ -24,7 +30,7 @@ from detect_secrets.settings import transient_settings
 # Every shaped-key detector detect-secrets ships, each matching a key by the pattern its issuer gives
 # it — password-in-a-URL included. Left out on purpose: the keyword and entropy detectors (they blank
 # ordinary words and identifiers, for the reason at the top) and the public-IP detector (an address is
-# not a secret). A shape detect-secrets does not know is not found here; see the top of this module.
+# not a secret). The shapes it does not know stand beside this list, in EXTRA_SHAPES below.
 DETECTORS = [
     "AWSKeyDetector",
     "ArtifactoryDetector",
@@ -49,6 +55,39 @@ DETECTORS = [
     "StripeDetector",
     "TelegramBotTokenDetector",
     "TwilioKeyDetector",
+]
+
+# KEY_BEGINNINGS: the beginnings in the rule at the top of this file. What is new here is only
+# that no boundary is asked for on their left, so a key right after an escaped line end in saved
+# conversation text (a backslash and an n, as JSON holds a line end) is still matched, and that a
+# ya29. token's later parts also take a full stop. Of the patterns of their own in EXTRA_SHAPES
+# below, the address password alone names its parts, so blanking it leaves the address round the
+# password standing.
+KEY_BEGINNINGS = [
+    "github_pat_",
+    "sk-ant-",
+    "AIza",
+    "ya29.",
+    "tskey-",
+    "oc_sk_",
+    "sk-or-",
+    "sk-proj-",
+    "sk-svcacct-",
+    "sk-admin-",
+    "xai-",
+    "apikey_",
+]
+
+EXTRA_SHAPES = [
+    re.compile(
+        rf"{re.escape(beginning)}(?=[A-Za-z0-9_.-]*[A-Z0-9])[A-Za-z0-9_.-]{{16,}}"
+        if beginning == "ya29."
+        else rf"{re.escape(beginning)}(?=[A-Za-z0-9_-]*[A-Z0-9])[A-Za-z0-9_-]{{16,}}"
+    )
+    for beginning in KEY_BEGINNINGS
+] + [
+    re.compile(r"sk-[A-Za-z0-9]{64}\b"),
+    re.compile(r"(?P<head>[A-Za-z][A-Za-z0-9+.-]{0,20}://:)(?P<password>(?![0-9]+(?:[/\",]|$))[^@\s]+)(?P<tail>@)"),
 ]
 
 # The fields that name who owns a piece of work. They never leave: the assistant needs the work, not
@@ -77,16 +116,23 @@ def unreadable(source, detail):
     return {"source": source, "detail": str(detail)}
 
 
-# Every header that opens a private key block, taken from the detector's own list — the patterns
-# PrivateKeyDetector matches a key by (BEGIN DSA PRIVATE KEY, BEGIN PGP PRIVATE KEY BLOCK, the SSH2
-# header, PuTTY-User-Key-File-2 and the rest) — beside the END marker of the same kind, read off the
-# header by its BEGIN word. A header with no END marker of its kind (PuTTY's file has none) blanks to
-# the end of the text it stands in. No pattern of our own beside these: one kind's block must not open
-# only where a narrower pattern of ours happens to end in PRIVATE KEY-----, which is how the PGP,
-# SSH2 and PuTTY bodies once left while their headers were blanked.
+# Every header that opens a private key block: the patterns PrivateKeyDetector matches a key by
+# (BEGIN DSA PRIVATE KEY, BEGIN PGP PRIVATE KEY BLOCK, the SSH2 header, PuTTY-User-Key-File-2 and
+# the rest), beside the two kinds its list misses — an encrypted block (BEGIN ENCRYPTED PRIVATE
+# KEY, whose END line is read off its header like the others) and PuTTY-User-Key-File-3 (and -1,
+# the same file with no END line). Each header stands beside the END marker of its kind, read off
+# the header by its BEGIN word. A header with no END marker of its kind (PuTTY's file has none)
+# blanks to the end of the text it stands in. Each kind opens on its own whole header: a block
+# must not open only where some narrower pattern of ours happens to end in PRIVATE KEY-----,
+# which is how the PGP, SSH2 and PuTTY bodies once left while their headers were blanked.
+_KEY_HEADERS = [
+    *PrivateKeyDetector.denylist,
+    re.compile(r"BEGIN ENCRYPTED PRIVATE KEY"),
+    re.compile(r"PuTTY-User-Key-File-[13]"),
+]
 _KEY_END_OF = {
     pattern: ("END " + pattern.pattern[len("BEGIN "):]) if pattern.pattern.startswith("BEGIN ") else None
-    for pattern in PrivateKeyDetector.denylist
+    for pattern in _KEY_HEADERS
 }
 
 
@@ -101,6 +147,11 @@ def _blank_line(line):
     the line is rescanned: blanking one secret at a time, in whatever order the detector hands them
     back, can erase a user name and with it the URL shape the next secret's pattern needs — its
     password would then never be found at all.
+
+    The shapes the detector does not know (EXTRA_SHAPES, the address password among them) are
+    blanked after it, on the line it leaves: their patterns match whole tokens where they stand,
+    so they need no position and cannot disturb a URL shape the detector still has to
+    read.
     """
     for _ in range(len(line) + 10):
         spans = []
@@ -126,6 +177,11 @@ def _blank_line(line):
                 merged.append((start_at, end_at))
         for start_at, end_at in reversed(merged):
             line = line[:start_at] + BLANKED + line[end_at:]
+    for shape in EXTRA_SHAPES:
+        if "password" in shape.groupindex:
+            line = shape.sub(lambda match: match.group("head") + BLANKED + match.group("tail"), line)
+        else:
+            line = shape.sub(BLANKED, line)
     return line
 
 
@@ -156,9 +212,9 @@ def _framed_end(text, at):
 
 
 def _blank_private_keys(text):
-    """One text with every private key block blanked whole, on every header the detector knows.
+    """One text with every private key block blanked whole, on every header in _KEY_HEADERS.
 
-    Each block runs from a header in PrivateKeyDetector's own list to that kind's END marker — the
+    Each block runs from its header to that kind's END marker — the
     dashes round either taken with it, so two keys whose END and BEGIN share a line, or two key files
     joined without a final newline, are each blanked whole — or to the end of this text where no END
     marker of its kind stands, which is a PuTTY key file's case and the safe side for a cut-off key.
@@ -167,7 +223,7 @@ def _blank_private_keys(text):
     pieces, pos = [], 0
     while pos < len(text):
         opening = None
-        for pattern in PrivateKeyDetector.denylist:
+        for pattern in _KEY_HEADERS:
             match = pattern.search(text, pos)
             if match is None:
                 continue
@@ -191,9 +247,9 @@ def _blank_private_keys(text):
 def _blank(text):
     """One text with every secret-shaped text in it blanked, private key blocks first and whole.
 
-    A private key's body lines match no shape of their own, so blocks on every header the detector
-    knows are blanked over the whole text before anything else is looked for — every block, wherever
-    its header and END lines fall, two sharing a line included — and a block with no END marker of
+    A private key's body lines match no shape of their own, so blocks on every header in
+    _KEY_HEADERS are blanked over the whole text before anything else is looked for — every block,
+    wherever its header and END lines fall, two sharing a line included — and a block with no END marker of
     its kind blanks the rest of this one text, which is the safe side to err on. Only then is each
     line scanned for the other shapes, so a secret standing before a key header on the same line is
     blanked too, open block or not.
