@@ -183,7 +183,7 @@ def open_manager(folder, name):
     try:
         if not label:
             raise ManagerNotStarted("bin/pm-pane named no pane for it")
-        open_in_new_space(folder, label, start, "factory new", _deadline_seconds_from_env("FACTORY_NEW_START_SECONDS", FIRST_SESSION_TIMEOUT))
+        open_in_new_space(folder, label, start, "factory new", _deadline_seconds_from_env("FACTORY_NEW_START_SECONDS", FIRST_SESSION_TIMEOUT), space_label=name)
     except ManagerStartedNotReady as failure:
         # The Manager was started in its pane and has not come up yet, so starting it by
         # hand would start a second one there: say where it stands and to look there.

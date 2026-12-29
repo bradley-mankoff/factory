@@ -1052,7 +1052,7 @@ const resolverEndings: Array<{ ending: string; notes: Record<string, string>; sa
 	{ ending: "failed", notes: {}, says: /^Run run-123 \(factory-resolver\) for Bead fac-1 ended without a landing;/ },
 	{
 		ending: "asked the person",
-		notes: { "resolver-ending": "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were\n" },
+		notes: { "resolver-ending": "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n" },
 		says: /^Run run-123 \(factory-resolver\) for Bead fac-1 put one decision Ask on Bead fac-1 and landed nothing/,
 	},
 	{
@@ -1081,6 +1081,11 @@ for (const { ending, notes, says, landed } of resolverEndings) {
 			assert.equal(result.status, 0, result.stderr);
 			const hears = ownerRuns && !landed ? owner : projectManager;
 			assert.match(noticeText(h, hears), says);
+
+			if (ending === "asked the person") {
+				assert.match(noticeText(h, hears), /the question is to be shown in full in the Manager's pane/, "the Notice carries the ending note's words saying the question is to be shown in full in the Manager's pane, to the Epic Owner or, where the Epic has no Owner that has run, to the Project Manager");
+			}
+
 			assert.deepEqual([starter, owner, projectManager].filter((pane) => h.hasNotice(pane)), [hears]);
 		}
 	});
@@ -1091,7 +1096,7 @@ void test("a resolver that did not land leaves its Notice for its Epic's stopped
 	// Owner whose record stands, and tell-pm opens him from inside the Run (fac-as77.179.5).
 	const h = makeHarness();
 	h.branch("factory-resolver-1795000000046");
-	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were\n");
+	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n");
 	const [starter, owner, projectManager] = [h.managerPane("fac-1"), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
 	await h.stoppedPanes([owner]);
 
@@ -1103,6 +1108,7 @@ void test("a resolver that did not land leaves its Notice for its Epic's stopped
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(noticeText(h, owner), /^Run run-123 \(factory-resolver\) for Bead fac-1 put one decision Ask on Bead fac-1 and landed nothing/);
+	assert.match(noticeText(h, owner), /the question is to be shown in full in the Manager's pane/, "the Owner's Notice carries the words saying the question is to be shown in full in the Manager's pane");
 	assert.equal(h.hasNotice(projectManager), false, "the Project Manager gets no copy where the Owner stands in the record");
 	assert.match(result.stdout, new RegExp(`started ${owner} in pane`), "the stopped Owner was opened");
 	assert.match(h.herdrLog(), /^pane run /m);
@@ -1111,7 +1117,7 @@ void test("a resolver that did not land leaves its Notice for its Epic's stopped
 void test("a resolver that did not land leaves its Notice for the Project Manager where its Epic is closed, though its Owner has run and stopped", async () => {
 	const h = makeHarness();
 	h.branch("factory-resolver-1795000000047");
-	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were\n");
+	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n");
 	const [starter, owner, projectManager] = [h.managerPane("fac-1"), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
 	await h.stoppedPanes([owner]);
 
@@ -1123,6 +1129,7 @@ void test("a resolver that did not land leaves its Notice for the Project Manage
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(noticeText(h, projectManager), /^Run run-123 \(factory-resolver\) for Bead fac-1 put one decision Ask on Bead fac-1 and landed nothing/);
+	assert.match(noticeText(h, projectManager), /the question is to be shown in full in the Manager's pane/, "the Project Manager's Notice, where its Epic is closed, carries the words saying the question is to be shown in full in the Manager's pane");
 	assert.equal(h.hasNotice(owner), false, "a closed Epic's stopped Owner is not addressed");
 });
 

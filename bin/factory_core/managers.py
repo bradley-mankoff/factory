@@ -319,9 +319,7 @@ def command_to_bring_back(manager, first_message=""):
     opens the same one, though the pane, folder, Epic and branch stay those of the Manager
     given. A Manager with no record at all keeps the conversation it was given, if its file
     stands. With `first_message`, the command also starts it on that message, after the
-    --session where a conversation file stands: an Epic Manager brought back by its Owner
-    resumes its conversation and is told to get to work on it, where a Manager with no
-    conversation file stands starts on the message alone."""
+    --session where a conversation file stands, or on the message alone where none does."""
     known = last_known(manager.label)
     session_file = known.session_file if known is not None else manager.session_file
     opening = ""
@@ -484,7 +482,7 @@ def _close_unstarted_space(label, pane):
     return True
 
 
-def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT, tab_label="", wait=True, allow_in_run=False):
+def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=SESSION_TIMEOUT, tab_label="", space_label="", wait=True, allow_in_run=False):
     """Opens a Manager in a new herdr space that takes no focus, and returns its pane.
 
     With `wait` it returns once the Manager is ready. One that is not ready within `timeout` and
@@ -495,13 +493,16 @@ def open_in_new_space(folder, label, command=START, asked_as="factory", timeout=
     `allow_in_run` says the caller is a fixed program at a Run's end, not an agent in a Run,
     so bin/herdr-default-guard does not refuse it. A tab_label names the new space's tab,
     which herdr otherwise numbers instead of naming; naming it is best effort, because what
-    its tab is called must never stop this Manager starting under it."""
+    its tab is called must never stop this Manager starting under it. A space_label names
+    the new space itself, as every Manager of a project shares one space named after the
+    project whoever opens it first; without it the space takes its folder's name, which is
+    right only for a folder that is no project's, the GM's included."""
     if not allow_in_run:
         refusal = refusal_inside_a_run(asked_as)
         if refusal:
             raise ManagerNotStarted(refusal)
     opened_at = time.time()
-    created = _run_herdr("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus")
+    created = _run_herdr("workspace", "create", "--cwd", folder, "--label", space_label or os.path.basename(folder), "--no-focus")
     try:
         result = json.loads(created)["result"]
         pane = result["root_pane"]["pane_id"]
@@ -810,7 +811,7 @@ def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run, first_mes
     else:
         others = [each for each in running_now if each.project == manager.project and each.label != manager.label]
         if not others:
-            pane = open_in_new_space(manager.folder, manager.label, command, asked_as, timeout, tab_label=_tab_label(manager), wait=wait, allow_in_run=allow_in_run)
+            pane = open_in_new_space(manager.folder, manager.label, command, asked_as, timeout, tab_label=_tab_label(manager), space_label=manager.project, wait=wait, allow_in_run=allow_in_run)
             return f"started {manager.label}" if wait else f"started {manager.label} in pane {pane}"
         # The Project Manager's space first, then the others': a running Manager herdr
         # cannot place (one started in a plain terminal, say) has no space to open in,

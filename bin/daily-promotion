@@ -43,6 +43,17 @@ commits are not asked about again.
 The pane recorded as asking is the project's Project Manager's, from its .archon/.env or
 the name bin/pm-pane gives it, so the answer's Notice goes to that Manager.
 
+Every project's question is put, and every clash found, before any message is left, so a
+Manager slow to open holds up no other project's question. Each message then goes through
+bin/tell-pm, which opens a closed Project Manager as every other message does, the Managers
+a message may not open staying as they are. A landing question's message names the root
+Bead and says the question waits in the Manager's name and is to be shown in full in its
+pane; it never holds the question's words, because the message is drawn in the pane itself
+and the person would read the question twice. A message that could not be left, or was
+left unread, is named on standard error with its project, and the question stands all the
+same; a clash whose message could not be left is not kept as told, so the next morning
+tries again, as before.
+
 A project whose Beads, git or bin/protected-target cannot be read is named in this
 program's output as skipped and stops no other project. factory_core.live.fetch_origin fetches
 under a time limit and never prompts, so an origin that hangs names its project as skipped and
@@ -192,27 +203,63 @@ def tell_manager(pane, line):
     tell-pm --known is the way answers.py and bin/watchdog leave a Notice for a named pane:
     the line is dated and kept where that Manager's session takes it up, and tell-pm opens
     a closed Manager for it itself unless why_it_waits holds it. Opening it is right here:
-    somebody has to settle the clash, and closed Managers are ordinary now, so the Notice
-    does not simply wait for a next session that may never be started for it.
+    somebody has to settle the clash or show the question, and closed Managers are
+    ordinary now, so the Notice does not simply wait for a next session that may never be
+    started for it.
     """
     if not pane:
         return False, "no Manager pane could be worked out for it"
     # A slow herdr opening the closed Manager must not be cut off here: an answer that
     # never arrived counts as not told, and the same clash line would be written again
-    # the next morning.
+    # the next morning. A question's line is never written again while its question waits,
+    # so the one line tell-pm wrote before herdr was asked is the one that stands.
     answer = leave_line("tell-pm", "--known", pane, line)
     if not answer.left:
         return False, answer.trouble or "bin/tell-pm could not leave the Notice"
     return True, answer.trouble
 
 
-def clash_notice(main, project, held, main_tip, develop_tip, files):
-    """Tells a clashing project's Manager once, until develop or main changes.
+def question_line(root_id):
+    """The Notice line for a landing question just put, naming the root Bead and never
+    holding the question's words: the Manager reads the question itself and shows it in
+    full in its pane, so holding the words here would make the person read them twice."""
+    return (
+        f"A landing question waits in your name on {root_id}: read it with factory asks --project . "
+        "and, while it still waits, show it in full in this pane once."
+    )
 
-    A Notice left unread was left all the same, so it counts as told here and its sentence
-    goes to standard error. A Notice that could not be left at all is not kept, so the next
-    morning tries again rather than the clash standing silent for good.
-    """
+
+def leave_question_message(project, root_id, pane):
+    """Leaves the Notice for a landing question this run put. A message that could not be
+    left, or was left unread, is named on standard error with its project; the question
+    stands all the same, and no second line is left for it while it waits."""
+    left, trouble = tell_manager(pane, question_line(root_id))
+    if not left:
+        # No answer in time is the one failure where the line may stand all the same, as
+        # bin/report-pm tells it: there say it could not be confirmed, and elsewhere, where
+        # tell_manager certainly left nothing, say the Notice could not be left.
+        if "did not answer within" in trouble:
+            outcome = "whether its Manager's Notice was left could not be confirmed"
+        else:
+            outcome = "its Manager's Notice could not be left"
+        print(
+            f"daily-promotion: asked {project} ({root_id}) about moving develop onto main, and a "
+            f"question waits in its Manager's name, but {outcome} ({trouble})",
+            file=sys.stderr,
+        )
+        return
+    if trouble:
+        print(
+            f"daily-promotion: asked {project} ({root_id}) about moving develop onto main, and a "
+            f"question waits in its Manager's name, but its Manager's Notice was left unread ({trouble})",
+            file=sys.stderr,
+        )
+
+
+def queue_clash_notice(main, project, held, main_tip, develop_tip, files, pending):
+    """Queues a clashing project's Manager's Notice once, until develop or main changes,
+    to be left after every project's question is put; leave_clash_message leaves it and
+    keeps the clash record."""
     record = held.setdefault(os.path.realpath(main), {})
     tips = [main_tip, develop_tip]
     if record.get("clash") == tips:
@@ -222,7 +269,16 @@ def clash_notice(main, project, held, main_tip, develop_tip, files):
         f"Moving develop onto main in {project} would clash in {named}, so no question was put "
         "to the Human: a yes could not be carried out. Joining develop and main is work for an Epic."
     )
-    left, trouble = tell_manager(manager_pane(main), line)
+    pane = manager_pane(main)
+    pending.append((project, lambda: leave_clash_message(project, held, record, tips, named, line, pane)))
+
+
+def leave_clash_message(project, held, record, tips, named, line, pane):
+    """Leaves a queued clash Notice. A Notice left unread was left all the same, so it
+    counts as told here and its sentence goes to standard error. A Notice that could not
+    be left at all is not kept, so the next morning tries again rather than the clash
+    standing silent for good."""
+    left, trouble = tell_manager(pane, line)
     if not left:
         print(
             f"daily-promotion: clash in {project} ({named}), so no question was put, and its "
@@ -249,9 +305,10 @@ def clash_notice(main, project, held, main_tip, develop_tip, files):
         print(f"daily-promotion: clash in {project} ({named}), so no question was put; its Manager was told")
 
 
-def one_project(main, floor, stamp, held):
-    """Asks one project about moving develop onto main, or leaves it alone with its reason
-    said only where it could not be read."""
+def one_project(main, floor, stamp, held, pending):
+    """Asks one project about moving develop onto main, queueing its message in `pending`
+    to be left after every project is asked, or leaves it alone with its reason said only
+    where it could not be read."""
     project = project_name(main)
     if not os.path.isdir(main):
         skipped(project, "its folder cannot be read")
@@ -296,7 +353,7 @@ def one_project(main, floor, stamp, held):
         skipped(project, problem)
         return
     if clashing is not None:
-        clash_notice(main, project, held, main_tip, develop_tip, clashing)
+        queue_clash_notice(main, project, held, main_tip, develop_tip, clashing, pending)
         return
     main_tree = object_id(main, f"{main_tip}^{{tree}}")
     if not main_tree:
@@ -320,7 +377,9 @@ def one_project(main, floor, stamp, held):
     if held_back(comments, stamp[:10], record.get("tree"), develop_tree, waiting):
         return
     titles = [title for _id, title in epics_carried(main)]
-    put_question(main, root_id, question(titles), manager_pane(main), stamp)
+    pane = manager_pane(main)
+    put_question(main, root_id, question(titles), pane, stamp)
+    pending.append((project, lambda: leave_question_message(project, root_id, pane)))
     record["tree"] = develop_tree
     try:
         keep(held)
@@ -339,14 +398,25 @@ def main(argv):
     stamp = morning().strftime("%Y-%m-%d %H:%M")
     floor = priority_floor()
     held = kept()
+    # Every question is put and every clash found before any message is left, so a Manager
+    # slow to open holds up no other project's question. Pending holds each message to
+    # leave beside its project, named if leaving it fails.
+    pending = []
     for reader, _group in repo_groups(listed_repos()):
         checkout = main_checkout(reader)
         try:
-            one_project(checkout, floor, stamp, held)
+            one_project(checkout, floor, stamp, held, pending)
         except (Exception, SystemExit) as failure:
             # asks.ask ends the command where bd refuses a write; that ends this project,
             # never the day's other questions.
             skipped(project_name(checkout), str(failure) or type(failure).__name__)
+    for project, leave in pending:
+        try:
+            leave()
+        except (Exception, SystemExit) as failure:
+            # One message that cannot be left names its project and stops no other message;
+            # its question, or a clash not kept as told, stands as it stood.
+            skipped(project, f"its Manager's Notice could not be left: {failure or type(failure).__name__}")
 
 
 if __name__ == "__main__":

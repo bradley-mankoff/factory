@@ -47,9 +47,9 @@
 # to decide; where no Owner qualifies it stays with the pane the Run started from. A final review
 # that landed closed its Owner's tab, so it goes to the Project Manager. A resolver was started by a
 # landing, or by em clearing a landing branch's clash before its Epic opens: one that landed goes
-# to the Project Manager, and one that did not goes to the Epic's Owner on the same terms, who lands
-# the Epic. Where no Owner qualifies it goes to the Project Manager, who runs em again once a clash
-# em found has landed.
+# to the Project Manager, and one that did not goes to the Manager bin/epic-owner-pane --hears
+# names for its Epic (the Owner where he qualifies, otherwise the Project Manager), which is also
+# the Manager its decision Ask is recorded for, so the hand and the telling meet in one pane.
 #
 # This node runs again on each pass of a resumed Run, and each pass sends one Notice. On a resumed
 # pass a note older than the resume is an earlier pass's, and is left out; what describes the whole
@@ -405,20 +405,11 @@ fi
 [ -z "$failures" ] || printf 'failed checks:\n%s\n' "$failures"
 
 printf '%s\n' "$notice"
-# Where the Notice goes, as the header says. What cannot be worked out leaves it with the starter.
-# The Owner takes it when he runs, or when he has run and stopped on an Epic still open: tell-pm
-# opens a stopped Owner it is allowed to open, and finish's --allow-in-run below allows it. A
-# closed Epic, or an Owner this Mac has no record of, keeps the routing it always had.
+# Where the Notice goes, as the header says: tell-pm opens a stopped Owner it is allowed to open,
+# and finish's --allow-in-run below allows it.
 epic_owner() {
-	resolved=$("$here/epic-owner-pane" "$bead" 2>/dev/null) || return 0
-	owner_state=$(printf '%s\n' "$resolved" | sed -n 's/^state=//p')
-	epic_status=$(printf '%s\n' "$resolved" | sed -n 's/^status=//p')
-	case $owner_state in
-	running) ;;
-	stopped) [ "$epic_status" != closed ] || return 0 ;;
-	*) return 0 ;;
-	esac
-	printf '%s\n' "$resolved" | sed -n 's/^pane=//p'
+	# The Owner where he qualifies, else nothing: bin/epic-owner-pane holds that rule.
+	"$here/epic-owner-pane" --owner "$bead" 2>/dev/null || true
 }
 project_manager() {
 	main_dir=$("$here/epic-owner-pane" --main-checkout) || main_dir=$PWD
@@ -426,9 +417,12 @@ project_manager() {
 }
 notice_pane=$pane
 if [ "$workflow" = factory-resolver ]; then
-	owner=
-	[ -n "$landed" ] || owner=$(epic_owner)
-	notice_pane=${owner:-$(project_manager)}
+	if [ -n "$landed" ]; then
+		notice_pane=$(project_manager)
+	else
+		notice_pane=$("$here/epic-owner-pane" --hears "$bead" "$pane" 2>/dev/null || true)
+		[ -n "$notice_pane" ] || notice_pane=$pane
+	fi
 elif [ -n "$rejected_ending" ]; then
 	owner=$(epic_owner)
 	notice_pane=${owner:-$pane}

@@ -186,7 +186,7 @@ void test("em says where the Owner stands when herdr would not put it above its 
 	assert.match(back.stderr, /started eo-app-app-1, but it stands below em-app-app-1 because herdr would not put it above: swap refused/);
 });
 
-void test("an Owner that stopped, with no Epic Manager running, comes back on its newest conversation in its project's space, without the first message", async () => {
+void test("an Owner that stopped, with no Epic Manager running, comes back on its newest conversation in its project's space, told to read what is new on its Epic", async () => {
 	const { mac, folder, worktree, em } = epic();
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
@@ -207,7 +207,8 @@ void test("an Owner that stopped, with no Epic Manager running, comes back on it
 	const { args, folder: started } = mac.started("eo-app-app-1");
 	assert.equal(started, worktree);
 	assert.equal(args[args.indexOf("--session") + 1], newest);
-	assert.equal(args.at(-1), newest, "no first message tells it to plan again");
+	assert.match(args.at(-1) ?? "", /^\*Epic app-1:.*bd show app-1.*newest comments.*act on what is new.*go on from where you stopped\./, "a message after its conversation file, telling it to read what is new on its Epic");
+	assert.doesNotMatch(args.at(-1) ?? "", /plan it/, "it is not told to plan the Epic again");
 });
 
 void test("an Owner whose newest record names no conversation comes back on its older conversation", async () => {
@@ -254,12 +255,13 @@ void test("an Owner that stopped while no Manager of its project runs gets a new
 	await stopManager(stopped);
 
 	assert.equal(em().stdout, "eo-app-app-1\n");
-	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app-1 --no-focus`]);
+	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app --no-focus`], "the new space is named after the project, not the Epic");
 	assert.deepEqual(herdrMade(mac), [], "no tab or split was made");
 	assert.match(mac.log("herdr"), /^tab rename new-tab quiet drafts$/m, "its tab is named for the Epic");
 	const { args } = mac.started("eo-app-app-1");
 	assert.equal(args[args.indexOf("--session") + 1], conversation);
-	assert.equal(args.at(-1), conversation, "no first message tells it to plan again");
+	assert.match(args.at(-1) ?? "", /^\*Epic app-1:.*bd show app-1.*newest comments.*act on what is new.*go on from where you stopped\./, "a message after its conversation file, telling it to read what is new on its Epic");
+	assert.doesNotMatch(args.at(-1) ?? "", /plan it/, "it is not told to plan the Epic again");
 });
 
 void test("an Epic is cut from the landing branch its project names, with the branch that one follows merged in first", () => {
@@ -511,9 +513,9 @@ void test("a worktree that stands is used as it stands, even when origin cannot 
 	assert.equal(readFileSync(join(worktree, "unfinished.txt"), "utf8"), "mine\n");
 	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")).length, 2, "one new space for each start: no other Manager of its project runs");
 	assert.deepEqual(herdrMade(mac), [], "no tab or split was made");
-	assert.match(mac.log("herdr"), new RegExp(`^workspace create --cwd ${worktree} --label app-1 --no-focus$`, "m"), "its Owner is started again in a new space");
+	assert.match(mac.log("herdr"), new RegExp(`^workspace create --cwd ${worktree} --label app --no-focus$`, "m"), "its Owner is started again in a new space named after the project");
 	const { args } = mac.started("eo-app-app-1");
-	assert.equal(args.at(-1), join(mac.home, "..", "stand-ins", "eo-app-app-1.jsonl"), "on its conversation");
+	assert.equal(args[args.indexOf("--session") + 1], join(mac.home, "..", "stand-ins", "eo-app-app-1.jsonl"), "on its conversation");
 });
 
 void test("an Epic goes on from the branch it has, and from current work once that branch has landed", () => {
@@ -560,7 +562,7 @@ void test("a first start while no Manager of its project runs gets a new space, 
 	const opened = em();
 	assert.equal(opened.status, 0, opened.stderr);
 	assert.equal(opened.stdout, "eo-app-app-1\n");
-	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app-1 --no-focus`]);
+	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app --no-focus`], "the new space is named after the project, not the Epic");
 	assert.match(mac.log("herdr"), /^tab rename new-tab quiet drafts$/m, "its tab is named for the Epic");
 	assert.match(mac.started("eo-app-app-1").args.at(-1) ?? "", /^\*Epic app-1: get to work\..*plan it/);
 });

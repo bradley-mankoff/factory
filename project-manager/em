@@ -5,9 +5,11 @@ It starts the Epic's Owner in a new tab named for the Epic, in a worktree of its
 branch. Run by that Owner in its own pane, it starts the Epic Manager in a pane below it instead. An
 Owner that already runs is jumped to. Every other opening is factory_core.managers.bring_back:
 on its newest conversation where one stands, and on the first message where none does — an
-Owner or Epic Manager that never ran, or whose conversation file is gone. An Epic Manager
-brought back by its Owner is the exception: it gets its first message on its old conversation
-too, so it resumes and is told to get to work, where an Owner brought back gets none. It prints
+Owner or Epic Manager that never ran, or whose conversation file is gone. An Owner brought back
+on its old conversation gets a message to read the Epic and its newest comments, act on
+what is new there, and otherwise go on from where it stopped, not to plan the Epic again;
+an Epic Manager brought back by its Owner gets its first message on its old conversation
+too, so it resumes and is told to get to work. It prints
 the label of the Manager it started or found, and on stderr what became of the opening.
 
 The worktree is ~/.local/share/factory/epics/<project>/<epic id>. One that stands is used as it
@@ -226,10 +228,11 @@ def main(argv):
     message = f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then {work}."
     known = managers.last_known(labels[role])
     if known is not None and known.session_file:
-        # An Epic Manager its Owner opens again is told to get to work on its old conversation;
-        # an Owner brought back gets no message and waits at its prompt, as now.
+        # An Owner brought back must read what is new on its Epic, or an Idea written there
+        # would lie unread; an Epic Manager its Owner opens again is told to get to work.
         manager = replace(known, folder=folder, branch=branch)
-        first_message = message if role == "em" else ""
+        resumed_message = f"*Epic {epic}: read the Epic with bd show {epic} and its newest comments, act on what is new there, and otherwise go on from where you stopped."
+        first_message = message if role == "em" else resumed_message
     else:
         base = known or managers.never_run(labels[role], role, folder, epic)
         manager, first_message = replace(base, folder=folder, branch=branch, epic=epic), message
