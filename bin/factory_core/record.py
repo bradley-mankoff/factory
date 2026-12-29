@@ -26,6 +26,7 @@ in UTC and the C locale on both sides, so a Mac that changes its time zone still
     record manager-ended <pid>
     record session <one field for each of SESSION_COLUMNS>
     record call <one field for each of CALL_COLUMNS>
+    record answer <session fields> <call fields>
 
 The first three take the herdr pane from HERDR_PANE_ID. Reading is `factory managers`
 (factory_core/managers.py), `factory sessions` and `factory costs`, below. Reading opens the
@@ -41,7 +42,7 @@ import sys
 from factory_core.place import FACTORY_ROOT
 
 STORE = os.path.join(FACTORY_ROOT, "record.db")
-USAGE = "usage: record manager-started|manager-state|manager-ended|session|call <fields>"
+USAGE = "usage: record manager-started|manager-state|manager-ended|session|call|answer <fields>"
 
 MANAGER_COLUMNS = (
     "pid", "pid_started", "label", "role", "epic", "branch", "folder", "herdr_pane", "started_at",
@@ -94,19 +95,27 @@ def started_moments(pids):
     return moments
 
 
-def _write(statement, values):
-    """One write, making the store on the first. Several panes write at once, so a writer waits
-    up to five seconds for another's short write rather than dropping what it came to record.
-    The store keeps SQLite's plain journal: one with a write-ahead log cannot be opened read-only
-    by the older SQLite in macOS's own python3, which a program started at login may run on."""
+def _write_many(writes):
+    """Writes made together, in one transaction committed once at the end, making the store
+    on the first. A write that fails rolls every write of this start back, so none of them
+    stands without the others. Several panes write at once, so a writer waits up to five
+    seconds for another's short write rather than dropping what it came to record. The store
+    keeps SQLite's plain journal: one with a write-ahead log cannot be opened read-only by
+    the older SQLite in macOS's own python3, which a program started at login may run on."""
     os.makedirs(os.path.dirname(STORE), exist_ok=True)
     store = sqlite3.connect(STORE, timeout=5)
     try:
         store.executescript(SCHEMA)
-        store.execute(statement, values)
-        store.commit()
+        with store:
+            for statement, values in writes:
+                store.execute(statement, values)
     finally:
         store.close()
+
+
+def _write(statement, values):
+    """One write on its own, through the one place that writes."""
+    _write_many([(statement, values)])
 
 
 def read(statement, values=()):
@@ -164,13 +173,14 @@ def manager_ended(fields):
     )
 
 
-def session(fields):
-    """One conversation's row, replaced in place. When it first started stays as first written,
-    and a write that names no answer leaves the time of the last one standing."""
+def _session_write(fields):
+    """The statement and values for one conversation's row, replaced in place, worked out
+    before anything is written. When it first started stays as first written, and a write
+    that names no answer leaves the time of the last one standing."""
     row = dict(zip(SESSION_COLUMNS, _fields(fields, SESSION_COLUMNS, "session")))
     row["pid"] = int(row["pid"] or 0)
     replaced = [column for column in SESSION_COLUMNS if column not in ("session_id", "started_at", "last_answer_at")]
-    _write(
+    return (
         f"INSERT INTO sessions ({', '.join(SESSION_COLUMNS)}) VALUES ({', '.join('?' * len(SESSION_COLUMNS))}) "
         f"ON CONFLICT(session_id) DO UPDATE SET {', '.join(f'{column} = excluded.{column}' for column in replaced)}, "
         "last_answer_at = CASE WHEN excluded.last_answer_at <> '' THEN excluded.last_answer_at ELSE sessions.last_answer_at END",
@@ -178,15 +188,38 @@ def session(fields):
     )
 
 
-def call(fields):
-    """One model call's row. A recorder that scans a conversation twice writes it once."""
+def session(fields):
+    _write(*_session_write(fields))
+
+
+def _call_write(fields):
+    """The statement and values for one model call's row, worked out before anything is
+    written. A recorder that scans a conversation twice writes it once."""
     row = dict(zip(CALL_COLUMNS, _fields(fields, CALL_COLUMNS, "call")))
     for column in (*COUNTS, "cost_usd"):
         row[column] = (float if column == "cost_usd" else int)(row[column]) if row[column] else None
-    _write(
+    return (
         f"INSERT OR IGNORE INTO calls ({', '.join(CALL_COLUMNS)}) VALUES ({', '.join('?' * len(CALL_COLUMNS))})",
         [row[column] for column in CALL_COLUMNS],
     )
+
+
+def call(fields):
+    _write(*_call_write(fields))
+
+
+def answer(fields):
+    """One model answer's two rows together: its session row, replaced in place, and its
+    call row, from one start. Both statements are worked out before the store is opened
+    and run in one transaction, committed once at the end, so the two land together or
+    not at all: a session row that cannot be written leaves no call row either. A call
+    that carries no session row of its own (a compaction's summary, a branch summary, a
+    prompt-cache refresh) keeps `call` alone, and a session row written on its own
+    keeps `session`. The fields are SESSION_COLUMNS, then CALL_COLUMNS."""
+    _fields(fields, (*SESSION_COLUMNS, *CALL_COLUMNS), "answer")
+    session_write = _session_write(fields[:len(SESSION_COLUMNS)])
+    call_write = _call_write(fields[len(SESSION_COLUMNS):])
+    _write_many([session_write, call_write])
 
 
 def with_running(rows):
@@ -276,8 +309,11 @@ def costs(argv):
     """`factory costs [--days <n>] [--by epic|role|project|login|model]... [--json]`.
 
     What the model calls of the last days (seven unless named) came to, by login and Epic
-    unless told otherwise. The dollars are the makers' API list prices, which a subscription
-    does not charge; a call nothing prices is counted apart, never as nothing.
+    unless told otherwise. By project names the project a session's folder belongs to
+    (`managers.project_of_folder`), so a main checkout, an Epic's worktree and a Run's
+    worktree count together, also for rows whose folders are gone. The dollars are the
+    makers' API list prices, which a subscription does not charge; a call nothing
+    prices is counted apart, never as nothing.
     """
     days, by, as_json, rest = 7.0, [], False, list(argv)
     allowed = {"epic": "sessions.epic", "role": "sessions.role", "project": "sessions.project", "login": "calls.login", "model": "calls.model"}
@@ -296,9 +332,21 @@ def costs(argv):
     rows = read(
         "SELECT calls.*, sessions.epic, sessions.role, sessions.project FROM calls LEFT JOIN sessions USING (session_id) WHERE calls.at >= ?", (since,)
     )
-    prices, totals = _price_list(), {}
+    # Imported here, not at the top: managers imports this module for the record it answers from.
+    from factory_core.managers import project_of_folder
+
+    prices, totals, projects = _price_list(), {}, {}
     for row in rows:
-        key = tuple((os.path.basename(row[part] or "") if part == "project" else row[part] or "") or "none" for part in by)
+        parts = []
+        for part in by:
+            if part != "project":
+                parts.append(row[part] or "")
+                continue
+            folder = row[part] or ""
+            if folder not in projects:
+                projects[folder] = project_of_folder(folder) if folder else ""
+            parts.append(projects[folder])
+        key = tuple(part or "none" for part in parts)
         total = totals.setdefault(key, {"calls": 0, "dollars": 0.0, "without_price": 0, **{count: 0 for count in COUNTS}})
         total["calls"] += 1
         for count in COUNTS:
@@ -323,7 +371,7 @@ def costs(argv):
 
 WRITERS = {
     "manager-started": manager_started, "manager-state": manager_state, "manager-ended": manager_ended,
-    "session": session, "call": call,
+    "session": session, "call": call, "answer": answer,
 }
 
 

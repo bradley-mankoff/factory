@@ -84,12 +84,22 @@ class Manager:
 
 
 def project_of_folder(folder):
-    """The project a Manager's folder belongs to: its main checkout's name."""
+    """The project a folder belongs to, for a Manager's folder and for a recorded session's alike:
+    its main checkout's name while it stands, and from the shape of its path when it is gone."""
     main = main_checkout(folder) if os.path.isdir(folder) else None
     if main:
         return project_name(main)
-    # An Epic's worktree that is gone still names its project: epics/<project>/<epic id>.
     parts = folder.split(os.sep)
+    # A Run's worktree that is gone: workspaces/<owner>/<repo>/worktrees/..., where Archon names
+    # the workspace after the GitHub repo, which may not be the project's checkout name. The
+    # workspace's `source` link to the main checkout still names the project; where that link
+    # is gone, the workspace's own part stands as the name.
+    if "workspaces" in parts:
+        at = parts.index("workspaces")
+        if len(parts) > at + 3 and parts[at + 3] == "worktrees":
+            source = os.path.join(os.sep.join(parts[:at + 3]), "source")
+            return project_name(main_checkout(source)) if os.path.exists(source) else parts[at + 2]
+    # An Epic's worktree that is gone still names its project: epics/<project>/<epic id>.
     return parts[parts.index("epics") + 1] if "epics" in parts and len(parts) > parts.index("epics") + 1 else os.path.basename(folder)
 
 
