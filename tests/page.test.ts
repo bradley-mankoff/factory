@@ -724,6 +724,20 @@ void test("when Archon's listing for how many build now does not answer in time,
 	assert.deepEqual([data.runs_building, data.projects_going, data.counts.runs], [null, 1, 1], "the count Archon could not answer in time is blank, beside the going count it did answer");
 });
 
+void test("when Archon hangs on every listing, the main page's data answers within the limit, with the projects shown and both counts from Archon blank", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	mac.runs([run("run-live", "alpha")]);
+	// Every Runs listing hangs, the going ones with --verbose and the building ones without; the gates read lists the paused Runs the same way inside `factory asks`, whose own per-read limit is shortened to a second here as the asks tests shorten it, so that read answers in time too.
+	mac.stand("archon-hang-args", "workflow runs --all");
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1", FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1" });
+	const began = Date.now();
+	const data = await page.data();
+	assert.ok(Date.now() - began < 5000, "the data answered within a few seconds of the one-second limit, not after a hanging listing");
+	assert.deepEqual(data.projects.map((each) => each.project), ["alpha"], "the projects are shown though Archon did not answer");
+	assert.deepEqual([data.runs_building, data.projects_going], [null, null], "both counts that come from Archon are blank, never stated as numbers");
+});
+
 void test("a limit change the hand-written Profile refuses names the setting, never its key", async () => {
 	const mac = factoryHome();
 	mac.profile("if true; then CLAUDE=yes; fi\nMAX_RUNS=2\nMAX_PROJECTS=3\n");

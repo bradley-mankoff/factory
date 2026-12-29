@@ -46,12 +46,13 @@ ARCHON_TIMEOUT_DEFAULT_SECONDS = 60.0
 
 
 def archon_timeout_seconds():
-    """How long one Archon listing for how many Runs build now may run, from HUB_ARCHON_TIMEOUT_SECONDS or 60 seconds.
+    """How long one Archon listing for how many Runs build now, and for which Runs are going, may run, from
+    HUB_ARCHON_TIMEOUT_SECONDS or 60 seconds.
 
-    Sixty, as bin/run-slots gives the same listing (factory_core/runs.py, building()): a listing that has
-    not answered in that time would hold the build this count rides on, so the count is not known — shown
-    as nothing beside the Run limit — rather than late. The limit is cut short in tests through the
-    environment, as the bd timeout above is.
+    Sixty, as bin/run-slots gives the same listing (factory_core/runs.py, building()): a listing that has not
+    answered in that time would hold the build it rides on, so what that listing would have said is not
+    known, shown as nothing, rather than late. The limit is cut short in tests through the environment, as
+    the bd timeout above is.
     """
     return _deadline_seconds_from_env("HUB_ARCHON_TIMEOUT_SECONDS", ARCHON_TIMEOUT_DEFAULT_SECONDS)
 

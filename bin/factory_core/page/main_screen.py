@@ -210,7 +210,7 @@ def build_data():
     # Building now is a read of its own, because going() also lists the dead
     # Runs, which hold no slot.
     with ThreadPoolExecutor(max_workers=5) as side_reads:
-        runs_read = side_reads.submit(runs_reader.going)
+        runs_read = side_reads.submit(runs_reader.going, timeout=archon_timeout_seconds())
         building_read = side_reads.submit(runs_reader.building, runs_reader.find_archon(), archon_timeout_seconds())
         turns_read = side_reads.submit(latest_manager_turns)
         usage_read = side_reads.submit(manager_usage_snapshot)
