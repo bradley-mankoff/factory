@@ -2030,8 +2030,8 @@ void test("factory answer for a linked checkout's Project Manager that is not ru
 		assert.equal(result.status, 0, result.stderr);
 		const calls = mac.herdrCalls();
 		assert.ok(
-			calls.includes(`workspace create --cwd ${realpathSync(linked)} --label calc-build --no-focus`),
-			"a new herdr space opens in the linked checkout, without taking focus",
+			calls.includes(`workspace create --cwd ${realpathSync(linked)} --label calc --no-focus`),
+			"a new herdr space opens in the linked checkout and is named after the project, without taking focus",
 		);
 		assert.equal(
 			calls.some((call) => call.startsWith(`workspace create --cwd ${realpathSync(repo)} `)),
@@ -2069,8 +2069,9 @@ void test("factory answer for an Epic Manager that is not running starts that Ep
 				},
 			},
 		});
+		makeGitRepo(repo);
 		const worktree = join(mac.dir, "home", ".local", "share", "factory", "epics", "calc", "fac-epic");
-		mkdirSync(worktree, { recursive: true });
+		addLinkedWorktree(repo, worktree);
 		mac.stoppedManager("em-calc-fac-epic", { role: "em", folder: worktree, epic: "fac-epic", branch: "fac-epic-work" });
 		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
 		mac.setEnv({
@@ -2083,7 +2084,7 @@ void test("factory answer for an Epic Manager that is not running starts that Ep
 
 		assert.equal(result.status, 0, result.stderr);
 		const calls = mac.herdrCalls();
-		assert.ok(calls.includes(`workspace create --cwd ${realpathSync(worktree)} --label fac-epic --no-focus`), "the space opens in the Epic's worktree");
+		assert.ok(calls.includes(`workspace create --cwd ${realpathSync(worktree)} --label calc --no-focus`), "the space opens in the Epic's worktree and is named after the project");
 		assert.ok(
 			calls.some(
 				(call) =>
@@ -2250,7 +2251,7 @@ void test("factory answer for a stopped GM writes the line first, then starts th
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(result.stderr, "", "a plain success warns of nothing");
 		const calls = mac.herdrCalls();
-		assert.ok(calls.some((call) => call.startsWith("workspace create ")), "a new herdr space opens for the GM");
+		assert.ok(calls.includes(`workspace create --cwd ${realpathSync(join(mac.dir, "home"))} --label home --no-focus`), "a new herdr space opens for the GM, named after the folder it opens in");
 		assert.ok(
 			calls.some((call) => call.startsWith("pane run w9-1 ") && call.includes("project-manager/gm") && call.includes(`--session ${conversation}`)),
 			"the GM starts with project-manager/gm on its last conversation",
@@ -2390,8 +2391,9 @@ void test("factory answer for an Epic Owner that is not running starts that Epic
 				},
 			},
 		});
+		makeGitRepo(repo);
 		const worktree = join(mac.dir, "home", ".local", "share", "factory", "epics", "calc", "fac-epic");
-		mkdirSync(worktree, { recursive: true });
+		addLinkedWorktree(repo, worktree);
 		mac.stoppedManager("eo-calc-fac-epic", { role: "eo", folder: worktree, epic: "fac-epic", branch: "fac-epic-work" });
 		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
 		mac.setEnv({
@@ -2404,7 +2406,7 @@ void test("factory answer for an Epic Owner that is not running starts that Epic
 
 		assert.equal(result.status, 0, result.stderr);
 		const calls = mac.herdrCalls();
-		assert.ok(calls.includes(`workspace create --cwd ${realpathSync(worktree)} --label fac-epic --no-focus`), "the space opens in the Epic's worktree");
+		assert.ok(calls.includes(`workspace create --cwd ${realpathSync(worktree)} --label calc --no-focus`), "the space opens in the Epic's worktree and is named after the project");
 		assert.ok(
 			calls.some(
 				(call) =>
