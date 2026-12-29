@@ -115,6 +115,19 @@ function sayBeside(entry) {
   return (words, ok) => { sayMessage(entry.message, words, ok ? 'saved' : 'error'); };
 }
 
+// A button a thumb can tap: the tap, and where one is needed the words a screen reader
+// hears for it, beside the visible short words.
+function makeButton(text, onclick, label) {
+  const button = makeElement('button', '', text);
+  button.setAttribute('type', 'button');
+
+  if (label) {button.setAttribute('aria-label', label);}
+
+  button.onclick = onclick;
+
+  return button;
+}
+
 // The sidebar's pages, drawn fresh with each data arrival so a page this
 // Mac gains or loses appears and goes without a reload: Main itself, and
 // each other page it can serve, each address relative to this page (the

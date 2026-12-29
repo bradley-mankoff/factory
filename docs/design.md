@@ -45,7 +45,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | This Mac's choices | the Profile | `factory settings`, the Settings page |
 | A project's own choices, of who approves its Specs and how it lands | `.archon/.env` in its main checkout | `factory settings <KEY> --here` |
 | Which add-ons each pi loads | the list in `bin/factory_core/addons.py` and this Mac's `ADDONS` | `factory settings ADDONS` |
-| Which models a role runs on | the Chains file | `/chains`, `bin/archon-roles` |
+| Which models a role runs on | the Chains file | `/chains`, the status page's Chains page, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
 | How far landed work has travelled | landing commits, tags, this Mac's `version.json`, the other Mac's over ssh and its last known record | `factory live` |
 
