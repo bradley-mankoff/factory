@@ -28,15 +28,13 @@
 # `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
-# writes nothing outside the Factory's folders but four jobs and a file: factory.gm
+# writes nothing outside the Factory's folders but four jobs: factory.gm
 # (fac-as77.31.4), which starts the GM's pane at login on every Mac with no setting naming
 # it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
 # deletes scratch left in /tmp for two days at login and every six hours; factory.run-look
 # (fac-as77.172.1), which starts the Runs that wait; factory.daily-promotion (fac-as77.92.6),
 # which runs bin/daily-promotion at 09:00, because every Mac's projects have a develop branch
-# to move onto main; and the GM grants file
-# (`~/.local/state/factory/gm/grants`), which every install touches with no setting
-# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). A part
+# to move onto main (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4). A part
 # taken out of PARTS loses its launchd jobs at the next install. `usage-app` and `memory-app`
 # turn the login jobs of two menu bar apps on, and install turns them off without those names;
 # it writes neither app nor its job file, which belong to repos of their own. An install into
@@ -223,8 +221,8 @@ ensure_homebrew_env() {
 
 # Whether the Profile's PARTS names one part. Install writes outside the Factory's folders
 # only for a part PARTS names, except the login jobs of the GM, of the /tmp sweep and of the look
-# that starts waiting Runs, and the GM's grants file, which every install writes with no setting naming them (fac-amz.5,
-# fac-0r6.2, fac-as77.31.4, fac-as77.31.7, fac-as77.76.1). A part PARTS does not name is
+# that starts waiting Runs, which every install writes with no setting naming them (fac-amz.5,
+# fac-0r6.2, fac-as77.31.4, fac-as77.76.1). A part PARTS does not name is
 # switched off: drop_unasked_jobs takes its login jobs away, and switch_app_jobs turns an
 # app's job off. PARTS ships empty and setup records the person's ticks there.
 # install_factory has refused any name the settings list does not know; usage-page and
@@ -988,6 +986,47 @@ link_gm() {
 	ln -sfn "$gm_target" "$gm_link"
 }
 
+# The login jobs as PARTS and DEMOS_SERVE ask for them: those asked for are written and loaded, the others
+# taken away.
+set_login_jobs() {
+	publish_demos
+	# The login jobs that start the herdr server and the board, refresh both pi
+	# folders' model catalogs and run the watchdog every 2 minutes, only where the
+	# Profile names the login-jobs part, so a neutral install writes no LaunchAgent
+	# (fac-amz.5, fac-as77.104.1).
+	if part_on login-jobs; then herdr_job; fi
+	if part_on login-jobs; then board_job; fi
+	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
+	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
+	# model breaks every Run while Managers keep working.
+	if part_on login-jobs; then models_job; fi
+	# The watchdog every 2 minutes is a login job too (fac-as77.104.1): without it a
+	# Manager whose pi has exited sits stopped until the person looks, which is the
+	# clog the watchdog Epic exists to end.
+	if part_on login-jobs; then watchdog_job; fi
+	# Archon's web page at login, only where the Profile names the archon-web part: a
+	# Mac that does not name it gets no such job (fac-mre8.16).
+	if part_on archon-web; then archon_web_job; fi
+	# The hub page's server at login, only where the Profile names the hub part, with
+	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
+	if part_on hub; then publish_hub; fi
+	drop_unasked_jobs
+	switch_app_jobs
+	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
+	# the Mac is on, so unlike the jobs above this one is no part to tick (fac-as77.31.4).
+	gm_job
+	# The sweep of stale /tmp scratch at login and every six hours, on every Mac with no
+	# setting naming it: a full disk breaks every Mac alike, so like the GM's job it is no
+	# part to tick (fac-as77.76.1).
+	tmp_sweep_job
+	# Every Mac's projects have a develop branch, so like the GM's and the sweep's jobs the
+	# daily promotion job is no add-on's to tick (fac-as77.92.6).
+	daily_promotion_job
+	# The look that starts the Runs that wait, on every Mac with no setting naming it: a start
+	# that had to wait would never begin without it (fac-as77.172.1).
+	run_look_job
+}
+
 install_factory() {
 	trap install_exit EXIT
 	capture_version
@@ -1052,13 +1091,6 @@ install_factory() {
 	fi
 	"$src/bin/archon-roles" --seed-chains "$CHAINS"
 	touch "$config/projects"
-	# The GM's grants list (fac-as77.31.7): the kinds of decision the person has granted
-	# the GM, one a line in its state folder beside its councils. A new install's list
-	# is empty, so touch makes the file when it is missing and leaves a list the person
-	# already granted byte for byte as it was; the Decided list beside it is made by
-	# the first GM decision itself.
-	mkdir -p "$HOME/.local/state/factory/gm"
-	touch "$HOME/.local/state/factory/gm/grants"
 	install_versions
 	install_code_review_graph
 	# The wrapper on PATH points Archon at the Profile's Archon home and Workflow library.
@@ -1357,42 +1389,7 @@ WRAPPER
 	# The demos a Run makes for a Human gate, in a folder the Factory owns
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
 	mkdir -p "$factory/demos"
-	publish_demos
-	# The login jobs that start the herdr server and the board, refresh both pi
-	# folders' model catalogs and run the watchdog every 2 minutes, only where the
-	# Profile names the login-jobs part, so a neutral install writes no LaunchAgent
-	# (fac-amz.5, fac-as77.104.1).
-	if part_on login-jobs; then herdr_job; fi
-	if part_on login-jobs; then board_job; fi
-	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
-	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
-	# model breaks every Run while Managers keep working.
-	if part_on login-jobs; then models_job; fi
-	# The watchdog every 2 minutes is a login job too (fac-as77.104.1): without it a
-	# Manager whose pi has exited sits stopped until the person looks, which is the
-	# clog the watchdog Epic exists to end.
-	if part_on login-jobs; then watchdog_job; fi
-	# Archon's web page at login, only where the Profile names the archon-web part: a
-	# Mac that does not name it gets no such job (fac-mre8.16).
-	if part_on archon-web; then archon_web_job; fi
-	# The hub page's server at login, only where the Profile names the hub part, with
-	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
-	if part_on hub; then publish_hub; fi
-	drop_unasked_jobs
-	switch_app_jobs
-	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
-	# the Mac is on, so unlike the jobs above this one is no part to tick (fac-as77.31.4).
-	gm_job
-	# The sweep of stale /tmp scratch at login and every six hours, on every Mac with no
-	# setting naming it: a full disk breaks every Mac alike, so like the GM's job it is no
-	# part to tick (fac-as77.76.1).
-	tmp_sweep_job
-	# Every Mac's projects have a develop branch, so like the GM's and the sweep's jobs the
-	# daily promotion job is no add-on's to tick (fac-as77.92.6).
-	daily_promotion_job
-	# The look that starts the Runs that wait, on every Mac with no setting naming it: a start
-	# that had to wait would never begin without it (fac-as77.172.1).
-	run_look_job
+	set_login_jobs
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written here, at the end of install_factory; project setup runs after it, and
 	# a failure there rolls this record back too (fac-y6zb.1).

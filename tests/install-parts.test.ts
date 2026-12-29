@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { installed, makeMac, profileValue, shippedProfile, squashProfile, withMac } from "./fixtures/install-mac.ts";
+import { carried, installed, installedMac, makeMac, profileValue, squashProfile, withMac } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The names in a folder under the Mac's home, sorted, or none when it is not there. */
@@ -80,7 +80,7 @@ void test("the first install carries the names that did something into PARTS, do
 			assert.ok(profile.split("\n").includes(`#${line}`), `the old line is left as a comment: ${line}`);
 		}
 
-		assert.doesNotMatch(installed(mac), /archon-bar/, "the next install has nothing to say of them");
+		assert.doesNotMatch(carried(mac), /archon-bar/, "the next carry-over has nothing to say of them");
 		assert.equal(readFileSync(mac.profile, "utf8"), profile, "and leaves the Profile as it is");
 	});
 });
@@ -96,11 +96,10 @@ void test("old lines that name nothing carry over to no part, with no word about
 void test("an unknown name in PARTS stops install, which names it and changes nothing", () => {
 	// A Mac with the Factory on it, and one with only its Profile: neither may gain a file.
 	const fresh = makeMac({ bare: true, profile: withLines('PARTS="commands archon-bar"', ...oldLines) });
-	const running = makeMac({ profile: squashProfile });
+	const running = installedMac({ profile: squashProfile });
 
 	withMac(running, () => {
 		withMac(fresh, () => {
-			installed(running);
 			writeFileSync(running.profile, withLines('PARTS="commands archon-bar"', ...oldLines));
 
 			for (const mac of [running, fresh]) {
@@ -132,8 +131,7 @@ const chooseAddons = (mac: Mac, ...flags: Array<string>): string =>
 	});
 
 void test("ticking pi-soft-delete at setup loads it for the Managers and the Runs at the next install, and pi-herdr-ding for the Managers alone", () => {
-	withMac(makeMac({ profile: shippedProfile() }), (mac) => {
-		installed(mac);
+	withMac(installedMac(), (mac) => {
 		chooseAddons(mac, "--on", "pi-soft-delete", "--on", "pi-herdr-ding");
 		installed(mac);
 

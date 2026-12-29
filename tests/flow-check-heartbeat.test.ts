@@ -39,8 +39,9 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { mock, test } from "node:test";
+import { commandsNaming, hangLimit } from "./fixtures/hang-limit.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -613,7 +614,22 @@ function assertTimedOutInsideTheCheck(machine: Machine, run: ProbeRun): void {
 	assert.equal(existsSync(machine.afterLog), true, `the check passes there, so the next node ran:\n${run.output}`);
 }
 
-void test("a check that hangs past the cap is caught by the node's idle timeout", () => {
+/** Lets the timed-out attempt's check go and waits for it to end itself. Archon ends the attempt
+ * while its check is still running and leaves that check running against this machine's folder,
+ * where it writes its output and its record when it ends, so the folder is taken away only once
+ * no process the Run started still names it. */
+async function untilCheckEnded(machine: Machine): Promise<void> {
+	rmSync(machine.checkHold, { force: true });
+
+	const hang = hangLimit();
+
+	while (commandsNaming(dirname(machine.home)).length > 0) {
+		hang.failIfHung("waiting for the timed-out check to end");
+		await sleep(100);
+	}
+}
+
+void test("a check that hangs past the cap is caught by the node's idle timeout", async () => {
 	const machine = makeMachine();
 
 	try {
@@ -622,11 +638,12 @@ void test("a check that hangs past the cap is caught by the node's idle timeout"
 
 		assertTimedOutInsideTheCheck(machine, run);
 	} finally {
+		await untilCheckEnded(machine);
 		rmSync(join(machine.home, ".."), { recursive: true, force: true });
 	}
 });
 
-void test("without the node's interactive opt-in the same check still times out, so the heartbeat is what carries it", () => {
+void test("without the node's interactive opt-in the same check still times out, so the heartbeat is what carries it", async () => {
 	const machine = makeMachine();
 
 	try {
@@ -635,6 +652,7 @@ void test("without the node's interactive opt-in the same check still times out,
 
 		assertTimedOutInsideTheCheck(machine, run);
 	} finally {
+		await untilCheckEnded(machine);
 		rmSync(join(machine.home, ".."), { recursive: true, force: true });
 	}
 });

@@ -13,7 +13,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { installedMac, logOf, preparedMac, profileValue, squashProfile, stub } from "./fixtures/install-mac.ts";
@@ -611,6 +611,45 @@ void test("publishing a local project moves it to a private GitHub repo and swit
 		);
 		const env = readFileSync(join(folder, ".archon", ".env"), "utf8");
 		assert.match(env, /^FACTORY_LANDING=pull-request$/m, "the project now lands by pull request");
+	});
+});
+
+void test("publishing a project whose settings file holds a hand-written line the shell cannot read still finishes and switches its landing", () => {
+	onMac(localProject(), (mac) => {
+		connectGitHub(mac);
+		const standin = githubStandin(mac);
+		const folder = folderOf(mac, name);
+		const envPath = join(folder, ".archon", ".env");
+
+		appendFileSync(envPath, "AFTER_LAND=echo it's done\n");
+		const published = publishProject(mac, [name]);
+
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		assert.match(published.stdout, /private on GitHub at https:\/\/github\.com\/test-newcomer\//, "the command says where the project now is");
+		assert.equal(remoteRef(standin, "refs/heads/main"), git(folder, "rev-parse", "main"), "GitHub holds the project's main");
+		const env = readFileSync(envPath, "utf8");
+
+		assert.match(env, /^FACTORY_LANDING=pull-request$/m, "the project now lands by pull request");
+		assert.ok(env.includes("AFTER_LAND=echo it's done\n"), "the hand-written line stands as it was");
+	});
+});
+
+void test("publishing a project whose settings file cannot be written refuses in one plain sentence before anything on GitHub is made", () => {
+	onMac(localProject(), (mac) => {
+		connectGitHub(mac);
+		githubStandin(mac);
+		const folder = folderOf(mac, name);
+		const envPath = join(folder, ".archon", ".env");
+
+		chmodSync(envPath, 0o444);
+		const published = publishProject(mac, [name]);
+
+		assert.notEqual(published.status, 0, "the publish refuses");
+		assert.match(published.stderr || published.stdout, /could not write/, "the refusal says the settings file could not be written");
+		assert.doesNotMatch(published.stderr || published.stdout, /Traceback/, "no traceback");
+		assert.equal(logOf(mac.logs.gh).includes("repo create"), false, "no GitHub repo was made");
+		assert.equal(git(folder, "remote", "get-url", "origin"), join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`), "origin still points at this Mac's remote");
+		assert.match(readFileSync(envPath, "utf8"), /^FACTORY_LANDING=squash$/m, "the landing is as it was");
 	});
 });
 
