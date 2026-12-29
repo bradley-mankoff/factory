@@ -197,6 +197,36 @@ void test("a demo video plays under its question, is not started again by a refr
 	assert.ok(the(gone.body, "the player", (each) => each.tagName === "VIDEO").hidden);
 });
 
+void test("a demo slideshow plays under its question in a frame held apart from the page, is not started again by a refresh, and says when it is gone", async () => {
+	const gate = ask({ kind: "gate", run: "run-1", question: "Right?" });
+	const screen = await open(withAsks([{ ...gate, slideshow: "demos/run-1.html" }]));
+	const block = askOn(screen, "Right?");
+	const frame = the(block, "its slideshow frame", (each) => each.tagName === "IFRAME");
+	assert.equal(frame.src, "http://mac.test/demos/run-1.html");
+	assert.equal(frame.attributes.get("sandbox"), "allow-scripts", "the frame may run its slides but is held apart from the page that records the answer");
+	assert.equal(the(block, "its link", (each) => each.tagName === "A").href, frame.src);
+	assert.deepEqual(all(block).filter((each) => ["P", "IFRAME", "TEXTAREA"].includes(each.tagName) && !each.className).map((each) => each.tagName), ["P", "IFRAME", "TEXTAREA"], "the question, then the slideshow, then the answer");
+	await screen.refresh();
+	assert.equal(frame.loads, 1, "a refresh does not send the slideshow back to its first slide");
+	const both = await open(withAsks([{ ...gate, slideshow: "demos/run-1.html", video: "demos/run-1.mp4" }]));
+	assert.deepEqual([the(both.body, "its slideshow frame", (each) => each.tagName === "IFRAME").hidden, the(both.body, "its player", (each) => each.tagName === "VIDEO").hidden], [false, true], "where both stand in the facts, the slideshow is the one shown");
+	const gone = await open(withAsks([{ ...gate, slideshow_gone: true }]));
+	assert.match(words(askOn(gone, "Right?")), /This demo is gone\./);
+	assert.ok(the(gone.body, "the slideshow frame", (each) => each.tagName === "IFRAME").hidden);
+});
+
+void test("a demo that could not be read says so, and one already shown stays as it was", async () => {
+	const gate = ask({ kind: "gate", run: "run-1", question: "Right?" });
+	const unread = withAsks([{ ...gate, demo_unread: true }]);
+	const never = await open(unread);
+	assert.match(words(askOn(never, "Right?")), /The demo could not be read\./);
+	const screen = await open(withAsks([{ ...gate, slideshow: "demos/run-1.html" }]));
+	await screen.show(unread);
+	const frame = the(askOn(screen, "Right?"), "its slideshow frame", (each) => each.tagName === "IFRAME");
+	assert.deepEqual([frame.hidden, frame.loads], [false, 1]);
+	assert.doesNotMatch(words(askOn(screen, "Right?")), /could not be read/);
+});
+
 void test("a spec-review question shows its Spec under it, the first part open and the rest a tap away", async () => {
 	const spec = "## Problem\n\nIt needs **one** place, <script>.\n\n```\n## not a heading\n```\n\n## Solution\n\n- Show `it`\n- [Here](https://example.test/x)";
 	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "spec-review", question: "Approve?", spec })] })]));

@@ -10,19 +10,21 @@ from concurrent.futures import ThreadPoolExecutor
 from factory_core.asks import LABEL, latest_ask_in, named_manager_pane, normalize_round
 from factory_core.epics import epic_branch_of
 from factory_core.page.reading import (
-    PARALLEL_LIMIT, beads_by_id, beads_folder, closed_beads_under, read_of_a_bead, run_json_partial,
+    PARALLEL_LIMIT, beads_by_id, beads_folder, closed_beads_under, profile_value, read_of_a_bead, run_json_partial,
 )
 from factory_core.place import BIN, FACTORY_DEMOS
 from factory_core.projects import is_root_bead, same_repo
-from factory_core.reads import text_or_none
+from factory_core.reads import run_bounded, text_or_none
+from urllib.parse import unquote, urlsplit
 
 
 def shaped_asks(asks):
     """Asks as `factory asks` or a Bead's own comment gives them, in the page's own shape.
 
     Each Ask rides along as factory asks gives it: its id, its Bead, its Run when it is a
-    gate, its kind, its question word for word, its demo video link when it has
-    one, when it was asked and the pane that asked it, and — a grilling round's
+    gate, its kind, its question word for word, its demo links when it has
+    them — a slideshow's beside a video's, each only for its kind — when it was
+    asked and the pane that asked it, and — a grilling round's
     parts as `round`, a landing's change as `change` — beside its readable
     question. An Ask list that cannot be read is no Asks here, never a guess at one.
     """
@@ -42,6 +44,7 @@ def shaped_asks(asks):
             "kind": ask.get("kind") if isinstance(ask.get("kind"), str) else "",
             "question": ask.get("question") if isinstance(ask.get("question"), str) else "",
             "video": text_or_none(ask.get("video")),
+            "slideshow": text_or_none(ask.get("slideshow")),
             "asking_pane": text_or_none(ask.get("asking_pane")),
             "asked": text_or_none(ask.get("asked")),
         }
@@ -51,7 +54,7 @@ def shaped_asks(asks):
         change = text_or_none(ask.get("change"))
         if change:
             entry["change"] = change
-        entry["video"], entry["video_gone"] = ask_video_address(entry)
+        entry.update(ask_demo(entry))
         found.append(entry)
     return found
 
@@ -355,66 +358,99 @@ def bead_asks(repo, beads):
     return [entry for entry in read if entry is not None]
 
 
-def video_file_present(path):
-    """Whether path is a video file with bytes in it: an empty file plays nothing."""
-    try:
-        return os.path.isfile(path) and os.path.getsize(path) > 0
-    except OSError:
-        return False
+# The two kinds of demo by their file's ending, the usual form first.
+DEMO_ENDINGS = {"slideshow": ".html", "video": ".mp4"}
 
 
-def named_video_in(question):
-    """The demo video an Ask's question names, as written, or None.
+def named_demo_in(question, ending):
+    """The demo of one ending (.html or .mp4) an Ask's question names, as written, or None.
 
-    A Manager naming a landing or gate video in the question it puts writes the
-    video's private link or its file path there, so the first address or path in
-    the text ending in .mp4 is the video the Ask belongs to.
+    A Manager naming a landing or gate demo in the question it puts writes the
+    demo's private link or its file path there, so the first address or path in
+    the text ending that way is the demo of its kind the Ask belongs to.
     """
-    match = re.search(r"https?://[^\s\"'<>]+\.mp4|/[^\s\"'<>]+\.mp4", question or "")
+    match = re.search(r"(?:https?:/)?/[^\s\"'<>]+" + re.escape(ending), question)
     return match.group(0) if match else None
 
 
-def ask_video_address(ask):
-    """An Ask's playable video address and whether its video is gone: (address, gone).
+def demo_at(named, folder):
+    """(address, gone) of the demo a private link or a file path names, or None when it is none of ours.
 
-    A published address rides along as `factory asks` gives it, and the page plays
-    it directly. A video in the demos folder with no published address — the
-    Profile names no DEMOS_URL, so no link was made — is addressed through this
-    server's own /demos/ route instead, by the Run's file for a gate or by the
-    path the question names for a landing Ask. A named video that is not in the
-    folder, and a gate whose Run's file is not there, is gone: the page says so
-    in a plain line rather than offering a player for nothing. A video with no
-    address and nothing gone is an Ask with no video at all.
+    A link is <DEMOS_URL>/<file> and stands as written; a path is addressed
+    through this server's own /demos/ route. Either is gone when its file is
+    missing or empty, which is looked at here because a frame asked for a
+    missing file shows the server's "not found" and raises no error the page
+    could turn into its plain line. Whatever lies outside the demos folder,
+    such as a web page a question names in passing, is no demo.
     """
-    if ask["video"]:
-        return ask["video"], False
-    # FACTORY_DEMOS, loaded from bin/factory rather than named again here,
-    # is the one folder both halves of this server read: the page data that
-    # addresses a video and the /demos/ route that serves it. Reading it from a
-    # project could let the two halves name different folders, so neither does.
+    path = named
+    published = named.startswith(("http://", "https://"))
+    if published:
+        base = (profile_value("DEMOS_URL") or "").rstrip("/")
+        if not base or not named.startswith(base + "/"):
+            return None
+        path = os.path.join(folder, unquote(urlsplit(named[len(base) + 1 :]).path))
+    try:
+        resolved = os.path.realpath(path)
+    except ValueError:
+        return None
+    if os.path.commonpath([folder, resolved]) != folder:
+        return None
+    try:
+        present = os.path.isfile(resolved) and os.path.getsize(resolved) > 0
+    except OSError:
+        present = False
+    if not present:
+        return None, True
+    return named if published else "demos/" + os.path.relpath(resolved, folder).replace(os.sep, "/"), False
+
+
+def demo_left_by(run):
+    """The link or path of the demo a Run left, "" when it left none, or None when that could not be read.
+
+    bin/demos-link owns which demo a Run left, its slideshow before its video,
+    and where it is, so this page looks for no file name of its own.
+    """
+    try:
+        result = run_bounded([os.path.join(BIN, "demos-link"), run, FACTORY_DEMOS], default_timeout=5)
+    except OSError:
+        return None
+    return result.stdout.strip() if result is not None and result.returncode == 0 else None
+
+
+def ask_demo(ask):
+    """An Ask's demo as its fields: each kind's address, whether each is gone, and whether it could not be read.
+
+    The links `factory asks` gave stand first, then a demo the question names,
+    and only then the demo the Ask's Run left. A gate whose Run left neither
+    kind is gone as both, so the page says so in one plain line; one whose
+    demo could not be read is `demo_unread`, never gone. An Ask with no
+    address and none of these marks has no demo at all.
+    """
+    demo = {"video": None, "video_gone": False, "slideshow": None, "slideshow_gone": False, "demo_unread": False}
+    # FACTORY_DEMOS is the one folder both halves of this server read: the page
+    # data that addresses a demo and the /demos/ route that serves it. Reading it
+    # from a project could let the two halves name different folders.
     folder = os.path.realpath(FACTORY_DEMOS)
-    named = named_video_in(ask["question"])
-    if named is not None and named.startswith(("http://", "https://")):
-        return named, False
-    if named is not None:
-        try:
-            resolved = os.path.realpath(named)
-        except ValueError:
-            return None, True
-        if os.path.commonpath([folder, resolved]) == folder:
-            if video_file_present(resolved):
-                return "demos/" + os.path.relpath(resolved, folder).replace(os.sep, "/"), False
-            return None, True
-    run = ask["run"]
-    if run:
-        name = os.path.basename(run)
-        if not name.endswith(".mp4"):
-            name += ".mp4"
-        if video_file_present(os.path.join(folder, name)):
-            return "demos/" + name, False
-        if ask["kind"] == "gate":
-            return None, True
-    return None, False
+    linked = {kind: ask[kind] for kind in DEMO_ENDINGS}
+    named = {kind: named_demo_in(ask["question"], ending) for kind, ending in DEMO_ENDINGS.items()}
+    for texts in (linked, named):
+        found = {kind: at for kind, text in texts.items() if text and (at := demo_at(text, folder))}
+        if found:
+            for kind, (address, gone) in found.items():
+                demo[kind], demo[f"{kind}_gone"] = address, gone
+            return demo
+    if ask["run"]:
+        left = demo_left_by(os.path.basename(ask["run"]))
+        if left is None:
+            demo["demo_unread"] = True
+        elif left:
+            kind = "slideshow" if left.endswith(DEMO_ENDINGS["slideshow"]) else "video"
+            # A link stands as bin/demos-link gave it: it has looked for the file itself.
+            demo[kind], demo[f"{kind}_gone"] = (left, False) if "://" in left else demo_at(left, folder) or (None, True)
+        elif ask["kind"] == "gate":
+            demo["video_gone"] = demo["slideshow_gone"] = True
+    return demo
 
 
 # What a spec-review Ask carries in place of its Spec when no Spec was
