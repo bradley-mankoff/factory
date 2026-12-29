@@ -1,10 +1,10 @@
 #!/bin/sh
 # epic-review-save-fix: saves this worktree's HEAD as factory-epic-review's fix commit
-# when the standards review built it on the joined commit (fac-as77.43.1).
+# when the builder built it on the joined commit (fac-as77.43.1).
 #
-# The one place a fix commit is saved, called by the git-config node after the standards
-# review and by restore-worktree before it leaves the commit the reviews stood on, so a
-# standards review that committed and then failed or stopped keeps its fix either way.
+# The one place a fix commit is saved, called by the mend-config node after the builder's
+# mends and by restore-worktree before it leaves the commit the review stood on, so a
+# builder that committed and then failed or stopped keeps its fix either way.
 # It saves HEAD only when HEAD differs from the joined commit epic-target saved, descends
 # from that joined commit, and descends from any fix commit already saved: a saved fix
 # commit only ever moves forward to a commit that contains it, never back to the joined

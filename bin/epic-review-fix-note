@@ -2,9 +2,9 @@
 # epic-review-fix-note <fix commit> <Epic branch>: prints the one sentence naming where a
 # kept fix commit stays and the command that brings it onto the Epic branch (fac-as77.47.4).
 #
-# The one place that sentence is stated, called by factory-epic-review's record-verdict and
-# standards-withheld nodes, so every ending that leaves a fix commit unpushed names it and
-# the command that brings it onto the Epic branch the same way, and the two cannot drift.
+# The one place that sentence is stated, called by factory-epic-review's record-verdict
+# node, so every ending that leaves a fix commit unpushed names it and
+# the command that brings it onto the Epic branch the same way.
 set -eu
 
 if [ $# -ne 2 ]; then

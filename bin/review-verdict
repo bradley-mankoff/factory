@@ -31,7 +31,7 @@ comment on the Bead, the notes in the Run's artifacts, the brief for the next bu
 and the earlier findings for the next reviewer are the ones its verdict step wrote.
 With `--epic` the same settling serves a round for a whole Epic: the comment goes on
 the Epic opening with the verdict prefix a final review's refusal opens with today
-(bin/epic-review-verdict-prefix, withheld and not run) and the words that refusal has
+(bin/epic-review-verdict-prefix, withheld) and the words that refusal has
 always carried after it, its last line the no-check note the final review saved or the
 place the checks output is saved. A failed full check passed in with
 `--failed-check-output` is a refusal reason of its own, even when the review approved
@@ -49,9 +49,7 @@ runs no required check, so its brief never names one.
 
 This program exists so a build and the final review of a whole Epic settle a round in
 one place: the decision, the comment's wording, the briefs and the artifact notes are
-stated once here, so the build Workflow keeps no copy that can drift, and the final
-review takes its wording from this same place when it starts calling the program;
-until then its spec-withheld step still holds its own copy of the Epic comment.
+stated once here, so neither Workflow keeps a copy that can drift.
 `ARTIFACTS_DIR` names the Run's artifacts folder and `WORKFLOW_ID` the Run the comments
 name; an answer that never arrives from a program this one runs is reported as missing
 and fails the round, never read as an empty verdict.
@@ -178,7 +176,7 @@ def main():
             last_line = f"The whole output of the checks step is saved at {checks_output}."
         if epic:
             prefix = answered(
-                [str(BIN / "epic-review-verdict-prefix"), "withheld", "not run"],
+                [str(BIN / "epic-review-verdict-prefix"), "withheld"],
                 "bin/epic-review-verdict-prefix",
             )
             opening = f"{prefix} Spec review withheld approval in Run {workflow_id}; the Epic branch stays unlanded:"

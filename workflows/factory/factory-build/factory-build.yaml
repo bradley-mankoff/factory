@@ -113,7 +113,10 @@ nodes:
         - id: verdict
           depends_on: [spec]
           bash: |
-            printf '%s' $spec.output.findings | "$HOME/.local/share/factory/bin/review-verdict" --approved $spec.output.approved --feedback $spec.output.feedback
+            findings=$spec.output.findings
+            approved=$spec.output.approved
+            feedback=$spec.output.feedback
+            printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-verdict" --approved "$approved" --feedback "$feedback"
           output_format:
             type: object
             properties:

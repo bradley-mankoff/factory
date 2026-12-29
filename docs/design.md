@@ -24,7 +24,7 @@ A question goes from the agent that has it to the one that can answer it, once. 
 2. The Epic Owner grills the Human and writes the Spec into the Epic. A fresh agent, the Spec checker, reads every Spec before it is approved, by the Human or by the Owner as `SPEC_REVIEW` says. Then the Owner splits it into Beads and starts its Epic Manager.
 3. The Epic Manager starts one Run for each ready Bead. Each Run has its own worktree, cut from the Epic's branch.
 4. The Run builds, checks and reviews once in a fresh session (does it do what the Bead asked and keep the project's written rules). The builder then mends any small things that review listed, in one more pass with no review after it. The Run then runs the project's Bead check on the finished tree, or its full check where it names none, and lands on the Epic's branch. A Bead labelled `demo` also makes a demo and waits for the Human's yes.
-5. When every Bead is done the Epic Owner starts the final review, which judges the whole Epic as one change, runs the full check and lands it on the project's landing branch.
+5. When every Bead is done the Epic Owner starts the final review: one reviewer, who only reads, judges the whole Epic as one change, a fresh builder mends any small things it lists, the full check runs once on the commit that would land, and the Epic lands on the project's landing branch.
 6. The Project Manager moves develop onto main on the Human's word.
 
 ## Where each fact lives

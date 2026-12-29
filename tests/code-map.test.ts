@@ -74,13 +74,13 @@ void test("without code-review-graph the Run still reaches the review, with a on
 
 	assert.equal(result.status, 0, "a missing tool never fails the Run");
 
-	const note = "code-map: code-review-graph is not installed on this Mac, so the standards review has no code map report; reviewing from the diff alone.\n";
+	const note = "code-map: code-review-graph is not installed on this Mac, so the review has no code map report; reviewing from the diff alone.\n";
 	assert.equal(result.stdout, note, "the note is the node's whole output, so the review prompt holds it");
 	assert.equal(result.stdout.trim().split("\n").length, 1, "the note is one line");
 	assert.equal(mac.report(), note, "the same note is the Run's record in the artifacts");
 });
 
-void test("with code-review-graph the standards review reads the detect-changes report for the Run's diff against its base", () => {
+void test("with code-review-graph the review reads the detect-changes report for the Run's diff against its base", () => {
 	const mac = makeMac();
 	stubTool(mac.bin);
 
@@ -122,7 +122,7 @@ void test("a map the tool cannot rebuild leaves a one-line note, and the Run sti
 
 	assert.equal(result.status, 0, "a failed build never fails the Run");
 
-	const note = "code-map: code-review-graph could not rebuild its map in this Run's worktree, so the standards review has no code map report; reviewing from the diff alone.\n";
+	const note = "code-map: code-review-graph could not rebuild its map in this Run's worktree, so the review has no code map report; reviewing from the diff alone.\n";
 	assert.equal(result.stdout, note, "the note is the node's whole output, so the review prompt holds it");
 	assert.equal(result.stdout.trim().split("\n").length, 1, "the note is one line");
 	assert.equal(mac.report(), note, "the same note is the Run's record in the artifacts");
@@ -136,7 +136,7 @@ void test("a diff the tool cannot read leaves a one-line note, and the Run still
 
 	assert.equal(result.status, 0, "a failed report never fails the Run");
 
-	const note = "code-map: code-review-graph could not read this Run's diff against its base, so the standards review has no code map report; reviewing from the diff alone.\n";
+	const note = "code-map: code-review-graph could not read this Run's diff against its base, so the review has no code map report; reviewing from the diff alone.\n";
 	assert.equal(result.stdout, note, "the note is the node's whole output, so the review prompt holds it");
 	assert.equal(result.stdout.trim().split("\n").length, 1, "the note is one line");
 	assert.equal(mac.report(), note, "the same note is the Run's record in the artifacts");

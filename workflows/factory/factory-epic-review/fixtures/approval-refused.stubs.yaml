@@ -1,0 +1,9 @@
+bead: "fac-9 · Build the Epic work [P1 · OPEN]"
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "marker_mend": "FLOWS {}"}'
+epic-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nLanding target: develop\nEpic branch head: 0123abc"
+stand-on-joined: ""
+code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
+spec: {approved: true, feedback: "Approves, but a broken written rule stands.", findings: [{class: broken_rule, needs_manager: false, text: "AGENTS.md:12 asks for one reader; the change adds a second."}]}
+verdict: {next: rework, approved: false, feedback: "Approves, but a broken written rule stands.", findings: [{class: broken_rule, needs_manager: false, text: "AGENTS.md:12 asks for one reader; the change adds a second."}], rework_brief: "rework", earlier_findings: ""}
+review-withheld: ""
+tell-project-manager: ""

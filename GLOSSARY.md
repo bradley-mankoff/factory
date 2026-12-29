@@ -5,7 +5,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 ## People and agents
 
 - **Human**: the person who owns every project and decides what matters. The Factory asks him only what he alone can answer.
-- **Agent**: a model session with its own instructions, tools and lifetime. The agent in a step of a Run is named by its work: the work agent, the spec review agent, the standards review agent, the demo agent, the Scout.
+- **Agent**: a model session with its own instructions, tools and lifetime. The agent in a step of a Run is named by its work: the work agent, the spec review agent, the demo agent, the Scout.
 - **Manager**: an agent the Human can talk to, in a herdr pane of its own: the GM, a Project Manager, an Epic Owner or an Epic Manager.
 - **GM**: the agent over all of a Mac's Project Managers. It keeps the Human's roadmap, takes an Idea to the right project and catches him up when he asks.
 - **Project Manager**: the agent that leads one project. It takes each new Idea to an Epic, answers other projects, and moves develop onto main on the Human's word.
@@ -38,7 +38,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Round**: one pass of the work, the checks and the spec review inside a build Run. When the review refuses, the work agent reworks its findings in the next one, and a Run has three at most.
 - **Playbook**: a short way of working for one kind of Bead: a fault, a tidy-up, instructions for agents, or data and reports. The work agent opens the one that fits before it starts, and no review judges whether it did.
 - **Flow**: the checks an agent's work must pass before that agent may finish its node.
-- **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a broken written rule, a small thing, or a note. The first four withhold approval, except that in the final review of an Epic the first reviewer leaves broken written rules to the second.
+- **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a broken written rule, a small thing, or a note. The first four withhold approval.
 - **Full check**: everything a project checks, the command `FACTORY_CHECK` in its `.archon/.env`. It judges an Epic before it lands.
 - **Bead check**: the narrower command a project may name for a Bead that lands on its Epic's branch, `FACTORY_BEAD_CHECK` in the same file. Without one the full check judges the Bead too. A **scoped check** is a command given to one Run; in a build it judges the work and the reviews only.
 - **Demo**: what the Human judges a finished piece by: a slideshow of screenshots, before and after, that he turns himself. It opens with where he meets the piece, what is different now and what to judge. A video takes its place only for an animation or a product shown to outsiders.
@@ -80,6 +80,6 @@ They belonged to an earlier Factory, retired on 2026-11-18, or to a tool that sa
 
 - Boss: say Human.
 - Ticket: say Bead.
-- Worker, implementer: say work agent. Reviewer: say spec review agent or standards review agent.
+- Worker, implementer: say work agent. Reviewer: say spec review agent.
 - Step, for a piece of work: say Bead.
 - Dispatcher, Helper, Portfolio Manager: there are none.

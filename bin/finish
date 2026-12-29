@@ -263,15 +263,15 @@ else
 			how="ended at $withheld, $withheld_ending$attempt; the findings are on Bead $bead"
 		fi
 	elif [ -n "$review_only" ]; then
-		# Both reviews approved and the check passed, and the landing node stopped
+		# The review approved and the check passed, and the landing node stopped
 		# there because the Profile protects the base the review judged: the Run
 		# completed as a recorded verdict with nothing landed, which the Notice says
 		# alongside the reason the note carries and the identifiers the verdict
 		# covered (fac-as77.51.3).
 		if [ -n "$what_epic_review_judged" ]; then
-			how="ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed ($review_only: $what_epic_review_judged)"
+			how="ended review-only after the review approved the joined tree and the check passed, but nothing was landed ($review_only: $what_epic_review_judged)"
 		else
-			how="ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed ($review_only)"
+			how="ended review-only after the review approved the joined tree and the check passed, but nothing was landed ($review_only)"
 		fi
 		# An approved final review's notes are named here as a landed one's are below, so
 		# whoever receives this Notice — the Epic's Owner, or its Project Manager — hears

@@ -129,7 +129,7 @@ const makeRun = (extraEnv: Record<string, string> = {}) => {
 };
 
 /** The opening a final review's refusal carries today, from the artifacts seeded above. */
-const epicPrefix = "Epic review verdict in Run run-123 (factory-epic-review): base branch develop at base0000, Epic branch fac-9-epic-work head head1111, joined tree tree2222. Check: PASSED. Spec review: withheld. Standards review: not run.";
+const epicPrefix = "Epic review verdict in Run run-123 (factory-epic-review): base branch develop at base0000, Epic branch fac-9-epic-work head head1111, joined tree tree2222. Check: PASSED. Review: withheld.";
 
 void test("for a whole Epic, a refusal's comment goes on the Epic opening with a final review's refusal words today (fac-as77.206.1)", () => {
 	const run = makeRun();

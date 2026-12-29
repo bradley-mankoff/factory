@@ -266,7 +266,7 @@ const promptFile = (name: string): string => readFileSync(join(root, "prompts", 
 void test("each kind of agent gets its own convention and then what every agent in a Run is told", () => {
 	const prompts = buildPrompts("");
 
-	for (const kind of ["work", "task", "review_spec", "review_standards", "resolve"]) {
+	for (const kind of ["work", "task", "review_spec", "resolve"]) {
 		assert.ok(prompts[kind]?.startsWith(`${promptFile(kind)}\n\n`), `${kind} opens with its own convention`);
 		assert.ok(prompts[kind]?.endsWith(`\n\n${promptFile("every-agent")}\n`), `${kind} closes with what every agent is told`);
 	}
@@ -282,8 +282,8 @@ void test("the builder, the agent of a small task and the reviewers get the same
 	const page = `${promptFile("good-work")}\n\n`;
 
 	assert.deepEqual(
-		["work", "task", "review_spec", "review_standards"].map((kind) => sharedPageIn(prompts[kind] ?? "")),
-		[page, page, page, page],
+		["work", "task", "review_spec"].map((kind) => sharedPageIn(prompts[kind] ?? "")),
+		[page, page, page],
 	);
 	assert.ok(!(prompts.resolve ?? "").includes("# What good work is"), "the agent that settles a clash is no builder and no reviewer");
 });
@@ -318,7 +318,7 @@ void test("the printed work prompt names all four playbooks in one line each, sa
 		assert.ok(!work.includes(playbook), `the work prompt holds none of ${file}'s text`);
 	}
 
-	for (const kind of ["task", "review_spec", "review_standards", "resolve"]) {
+	for (const kind of ["task", "review_spec", "resolve"]) {
 		assert.ok(!(prompts[kind] ?? "").includes("prompts/guides/playbook-"), `${kind} names no playbook`);
 	}
 });

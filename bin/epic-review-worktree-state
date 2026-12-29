@@ -9,9 +9,9 @@
 # prints `deleted` for its hash, and one whose content cannot be read prints
 # `unreadable`, so a path that stood in a saved list still stands there to be
 # compared. The code map node's own .code-review-graph folder never prints, as
-# the map is a Run's tooling, not a review's work. The saving node before the
-# standards review and the git-config node after it both print through here, so
-# the two lists cannot be made two different ways.
+# the map is a Run's tooling, not a review's work. The saving node after the review
+# and the verdict, before the builder, and the mend-config node after the builder both
+# print through here, so the two lists cannot be made two different ways.
 set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
