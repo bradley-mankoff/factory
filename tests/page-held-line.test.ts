@@ -68,7 +68,7 @@ const held = async (page: Page): Promise<Held> => page.evaluate((_before: string
 		const rect = each.getBoundingClientRect();
 		const box = each.parentElement?.getBoundingClientRect();
 
-		return { top: rect.top, height: rect.height, bottom: box?.bottom ?? 0 };
+		return { top: box?.top ?? 0, height: rect.height, bottom: box?.bottom ?? 0 };
 	});
 
 	return {
@@ -201,6 +201,15 @@ void test("while scrolling an open page it holds one line naming the project and
 		assert.ok(shown.box.y >= 0 && shown.box.x >= 0 && shown.box.x + shown.box.width <= 375, `the held line stands inside the phone at scroll ${y}`);
 		furthest = place;
 		previousWords = shown.words;
+	}
+
+	// From one open project into the next the line never goes blank, not even for the few
+	// pixels between the first one's end and the second one's heading.
+	for (let at = 64; at >= 36; at -= 2) {
+		await placeAt(page, "summary", 3, at);
+		const shown = await held(page);
+
+		assert.equal(shown.visible, true, `the held line stands while beta's heading passes ${at} pixels from the top`);
 	}
 
 	// At the project's own level, between its heading passing the top and its first Epic's

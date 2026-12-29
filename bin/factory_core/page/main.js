@@ -222,8 +222,9 @@ function answerHeight() {
 }
 
 // Which section the held line names: the deepest open section whose
-// own box still spans the line — its heading has reached the line's
-// bottom and the bottom of its details element is still below it. That
+// own box spans the line's bottom. The box is measured, not the heading,
+// which stands a few pixels further down: between two open sections the
+// line would otherwise go blank for those pixels. That
 // is the project's own heading while he reads at its level, an Epic's
 // once he has scrolled into it, and the next section's as its heading
 // reaches the line. Counting only sections that stand open, their
@@ -233,7 +234,7 @@ function answerHeight() {
 // — into a folded Epic below it or folded projects after it — its box
 // no longer spans the line and it stops being named: the project
 // alone while its box still spans, and nothing held once it does not.
-// The last pixel on the heading's reach is tolerance: a tap's scroll
+// The last pixel on the box's reach is tolerance: a tap's scroll
 // can stop a fraction of a pixel past the line's bottom
 // (goToHeldSection below aims exactly at it). Before the first heading
 // reaches the line, nothing is held. Where no layout can be read (the
@@ -253,10 +254,9 @@ function updateHeldLine() {
   for (const held of heldSections) {
     if (!held.section.open || (held.parentSection && !held.parentSection.open)) {continue;}
 
-    const rect = rectOf(held.header);
     const box = rectOf(held.section);
 
-    if (rect && box && rect.height && rect.top <= bottom + 1 && box.bottom > bottom) {current = held;}
+    if (box && box.height && box.top <= bottom + 1 && box.bottom > bottom) {current = held;}
   }
 
   heldCurrent = current;
