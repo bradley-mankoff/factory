@@ -27,6 +27,18 @@ Secrets are never copied into view: leave files holding keys, tokens and credent
 
 Take each picture at the size he uses the product at: the Factory's status page and Heeler at 375 by 812, a phone held upright; a terminal, a menu bar item or a desktop product in its own shape, at the size his own window is.
 
+## Terminal programs
+
+pi and herdr are terminal programs: do not squeeze one into a phone's shape, and do not invent a way of filming one. `<this folder>/terminal-shot` stands beside this file: it runs the program in a terminal of a given size with no window, sends it keys between shots, and writes each shot as a PNG drawn by xterm.js in headless Chrome with the font, size and colours of his own Ghostty config, or Ghostty's defaults where there is none:
+
+```bash
+<this folder>/terminal-shot --size <columns>x<rows> --shot <your folder>/before.png --keys 'hello\r' --shot <your folder>/after.png -- <the command>
+```
+
+In `--keys`, `\r` sends Enter, `\e` sends Escape and `\x03` sends Ctrl-C, as the tool's own `--help` lists; `--wait <seconds>` before a shot waits out a screen that is slow to draw. Use the pictures as the slides' pictures, before and after alike. A web page needs no such tool: step 2's Playwright script is already the way.
+
+The tool strikes every `HERDR_*` variable from the filmed program, so a filmed pi cannot report to his running herdr server or pane. Put `env HOME=<your copy> PI_CODING_AGENT_DIR=<your copy>` on the filmed command after `--`, and clear the `PI_*` variables naming the Run's own pi there too, or the picture shows that pi and its paths, not his. To film herdr itself, start a server of your own first (`herdr --session <a name you made> server`, with `HERDR_SOCKET_PATH` at its socket, under a temporary home) and run the client with `env HERDR_SOCKET_PATH=<that socket>`; never film herdr against the live server.
+
 ## How
 
 Create one fresh temporary folder under `/tmp` for this demo and keep its exact path: everything you make goes in it.

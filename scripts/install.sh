@@ -1143,8 +1143,11 @@ WRAPPER
 		printf 'gitdir: %s\n' "$ARCHON_HOME/library.git" > "$LIBRARY/.git"
 	fi
 	# What the record-demo skill takes its pictures with: playwright-core driving the Human's own Chrome
-	# (channel 'chrome'), so no browser is downloaded.
-	[ -d "$factory/demo/node_modules/playwright-core" ] || npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 >/dev/null
+	# (channel 'chrome'), so no browser is downloaded, and xterm.js, which draws a terminal program's
+	# screen for terminal-shot in that same Chrome, with its Unicode add-on so emoji take two columns.
+	if [ ! -d "$factory/demo/node_modules/playwright-core" ] || [ ! -d "$factory/demo/node_modules/@xterm/xterm" ] || [ ! -d "$factory/demo/node_modules/@xterm/addon-unicode11" ]; then
+		npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 @xterm/xterm@6.0.0 @xterm/addon-unicode11@0.9.0 >/dev/null
+	fi
 	# The Runs' packages, in a copy of the set in use, because Runs may be going
 	# (bin/factory_core/run_packages.py). Descriptor 9 holds the lock a refresh takes too, until the
 	# copy is in place, or what one of the two adds would be lost.
