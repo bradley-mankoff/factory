@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, test } from "node:test";
@@ -186,6 +186,25 @@ void test("a project named goes whatever the limit, the floor or a pause says", 
 	const unknown = mac.run("factory", ["wake", "nowhere"]);
 	assert.equal(unknown.status, 1);
 	assert.match(unknown.stderr, /no project named nowhere/);
+});
+
+void test("a named wake of a listed linked checkout opens its Project Manager in that checkout, though it never ran", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const linked = join(mac.home, "projects", "app-two");
+	mac.git(folder, "worktree", "add", "-q", "--detach", linked);
+	mkdirSync(join(linked, ".beads"), { recursive: true });
+	writeFileSync(join(linked, ".beads", "stand-in.json"), JSON.stringify([{ id: "app-two-root", title: "app-two", issue_type: "epic", status: "open", priority: 2, labels: ["project-root"] }]));
+	mac.listed([folder, linked]);
+	mac.panesRun();
+
+	const woken = mac.run("factory", ["wake", "app-two"], { env: { FACTORY_TELL_PM_START_SECONDS: "5" } });
+
+	assert.equal(woken.status, 0, woken.stderr);
+	assert.equal(woken.stdout, "app-two was set going: the person named it\n");
+	assert.match(noticesOf(mac, "app-two"), /Get to work/);
+	assert.equal(mac.started("pm-app-two").folder, realpathSync(linked), "pm-app-two was started in the linked checkout");
+	assert.equal(mac.log("herdr").split("\n").some((line) => /^(?:workspace|tab) focus/.test(line)), false, "herdr was asked for no focus call");
 });
 
 void test("a wake whose read of ready work is cut off says so, and not that nothing is ready", () => {

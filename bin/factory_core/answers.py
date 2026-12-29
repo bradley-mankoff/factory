@@ -108,9 +108,8 @@ def _manager_for(bead, label, repo):
     new: the one that asked, running or stopped, or the project's Project Manager. Only the
     fallback Project Manager, when none runs now, carries the ask; bin/tell-pm opens as new
     only a Manager with no record, and opens a stopped one on its conversation either way."""
-    known = [each for each in managers.every() if each.label == label]
-    if known:
-        newest = max(known, key=lambda each: (each.running, each.started_at))
+    newest = managers.last_known(label)
+    if newest is not None:
         if newest.running or newest.role not in ("em", "eo"):
             return newest, False
         epic = epic_of_bead(repo, bead)

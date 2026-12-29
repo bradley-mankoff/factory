@@ -3,7 +3,10 @@
 
     report-pm [--now] <project folder> "<one line>"
 
-The line reaches it as a Notice, and --now means what it does in bin/tell-pm. That program alone
+The folder it is given stands for itself when it is on this Mac's list of projects, and for
+its main checkout otherwise: a listed linked checkout's line goes to its own Project Manager
+in that checkout, and a line from an Epic's worktree goes to the project's own Project
+Manager. The line reaches it as a Notice, and --now means what it does in bin/tell-pm. That program alone
 writes the line, before anything is opened, and opens the Manager under the one rule in
 factory_core.managers.why_it_waits: a project below this Mac's priority floor, one that is paused
 or retired, and any project when the caller is inside a Run open nothing there, and the line waits
@@ -20,7 +23,7 @@ import subprocess
 import sys
 
 from factory_core import news
-from factory_core.managers import label_for, project_of_folder
+from factory_core.managers import folder_it_stands_for, label_for, project_of_folder
 from factory_core.place import BIN
 
 
@@ -48,7 +51,7 @@ def main(argv):
     top = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True, text=True) if os.path.isdir(folder) else None
     if top is None or top.returncode != 0:
         sys.exit(f"report-pm: {folder} is not a project")
-    folder = top.stdout.strip()
+    folder = folder_it_stands_for(top.stdout.strip())
     label, name = label_for(folder), project_of_folder(folder)
     leave(folder, label, line, *(["--woken"] if woken else []), *now)
     sender = os.environ.get("FACTORY_PM_AGENT") or ""

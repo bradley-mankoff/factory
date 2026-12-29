@@ -220,7 +220,7 @@ type Mac = {
 	) => { status: number | null; stdout: string; stderr: string };
 	/** Starts a factory command without waiting, so a test can signal it while a stand-in bd read is still running. */
 	/** Records a Manager that ran and has stopped, with the folder, Epic and branch it led. */
-	stoppedManager: (label: string, options: { role: string; folder: string; epic?: string; branch?: string; session?: string }) => void;
+	stoppedManager: (label: string, options: { role: string; folder: string; epic?: string; branch?: string; session?: string; pane?: string }) => void;
 	start: (
 		args: Array<string>,
 		cwd?: string,
@@ -652,7 +652,7 @@ else:
 	};
 
 	/** Records a Manager that ran and has stopped, with the folder, Epic and branch it led. */
-	const stoppedManager = (label: string, options: { role: string; folder: string; epic?: string; branch?: string; session?: string }) => {
+	const stoppedManager = (label: string, options: { role: string; folder: string; epic?: string; branch?: string; session?: string; pane?: string }) => {
 		const stands = recordManager(home, label, options.session ? { ...options, state: "idle" } : options);
 		spawnSync(join(root, "bin", "record"), ["manager-ended", String(stands.pid)], { env });
 	};
@@ -2422,6 +2422,54 @@ void test("factory answer for an Epic Owner that is not running starts that Epic
 	}
 });
 
+void test("factory answer for an Epic Owner whose newest record names no conversation starts it on its older conversation", () => {
+	// The Owner's launcher ended before pi opened a conversation, so its newest record names
+	// none and the older conversation file still stands: the answer starts it on that one.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-9": [
+						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "eo-calc-fac-epic") },
+					],
+				},
+				labels: { "fac-9": ["waiting-on-human"] },
+				show: {
+					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
+					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "open", labels: ["epic-branch:fac-epic-work"] }],
+				},
+			},
+		});
+		const worktree = join(mac.dir, "home", ".local", "share", "factory", "epics", "calc", "fac-epic");
+		mkdirSync(worktree, { recursive: true });
+		const conversation = join(mac.dir, "the-owners.jsonl");
+		writeFileSync(conversation, "{}\n");
+		mac.stoppedManager("eo-calc-fac-epic", { role: "eo", folder: worktree, epic: "fac-epic", branch: "fac-epic-work", pane: "p5", session: conversation });
+		mac.stoppedManager("eo-calc-fac-epic", { role: "eo", folder: worktree, epic: "fac-epic", branch: "fac-epic-work", pane: "p5" });
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "eo-calc-fac-epic.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "eo-calc-fac-epic.md"),
+		});
+
+		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.ok(
+			mac.herdrCalls().some((call) => call.startsWith("pane run w9-1 FACTORY_EO_EPIC=fac-epic FACTORY_PM_BRANCH=fac-epic-work ") && call.includes(`--session ${conversation}`)),
+			"the Epic Owner was started on its older conversation, not on an empty one",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 // Starting an Epic Manager or Epic Owner for a closed Epic would resume finished work:
 // the otherwise case, the project's Project Manager, is started and told instead
 // (fac-mre8.35, fac-as77.81.3).
@@ -4097,6 +4145,43 @@ void test("factory answer leaves a rejected gate's Notice in its Epic Manager's 
 			mac.notices().filter((name) => name.endsWith(".md")),
 			["em-calc-fac-9.md"],
 			"no Owner runs, so no Owner pane gets the Notice",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer leaves a rejected gate's Notice for its Epic Owner and opens the Owner, when Owner and Epic Manager have both stopped", () => {
+	// A rejection goes to the Epic's Owner, who decides the rework, also when that Owner is
+	// closed and its Epic is open: it is opened on its conversation, not passed over for the
+	// Epic Manager that started the Run.
+	const mac = makeMac();
+
+	try {
+		const repo = epicGateProject(mac);
+		const conversation = join(mac.dir, "the-owners.jsonl");
+		writeFileSync(conversation, "{}\n");
+		mac.stoppedManager("eo-calc-fac-9", { role: "eo", folder: repo, epic: "fac-9", branch: "fac-9-work", pane: "p10", session: conversation });
+		mac.stoppedManager("em-calc-fac-9", { role: "em", folder: repo, epic: "fac-9", branch: "fac-9-work", pane: "p9" });
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "eo-calc-fac-9.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "eo-calc-fac-9.md"),
+		});
+
+		const result = mac.run(["answer", "run-a", "reject", "Too big"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("eo-calc-fac-9").trim(),
+			/^\d{4}-\d\d-\d\d \d\d:\d\d \[now\] The Human answered Ask fac-9\.1 in calc: rejected gate Run run-a: Too big$/,
+			"the Epic Owner reads the rejection and its words",
+		);
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["eo-calc-fac-9.md"], "the Epic Manager is left alone");
+		assert.ok(
+			mac.herdrCalls().some((call) => call.startsWith("pane run w9-1 FACTORY_EO_EPIC=fac-9 FACTORY_PM_BRANCH=fac-9-work ") && call.includes(`--session ${conversation}`)),
+			"the Epic Owner was opened on its conversation",
 		);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });

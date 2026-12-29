@@ -25,13 +25,13 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import NamedTuple, Optional
 
 from factory_core import record
 from factory_core.epics import bead_record
 from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, verb_usage
-from factory_core.projects import below_priority_floor, main_checkout, priority_floor, project_name, project_roadmap
+from factory_core.projects import below_priority_floor, listed_repos, main_checkout, priority_floor, project_name, project_roadmap, same_repo
 from factory_core.reads import find_herdr, run_bounded, run_command
 
 NOTICES = os.path.join(FACTORY_ROOT, "notices")
@@ -111,30 +111,66 @@ def never_run(label, role, folder, epic=""):
     )
 
 
+def _manager_rows(label=None):
+    """Every record row for a Manager label, or for all Managers, oldest first, each with
+    whether its process still runs."""
+    statement = (
+        "SELECT managers.*, sessions.login, sessions.model, sessions.thinking_level, sessions.last_answer_at "
+        "FROM managers LEFT JOIN sessions USING (session_id)"
+    )
+    values = ()
+    if label:
+        statement += " WHERE managers.label = ?"
+        values = (label,)
+    return record.with_running(record.read(statement + " ORDER BY managers.started_at", values))
+
+
+def _manager_from(row, projects):
+    """The Manager one record row is, its project read once per folder in `projects`."""
+    folder = row["folder"]
+    if folder not in projects:
+        projects[folder] = "" if row["role"] == "gm" else project_of_folder(folder)
+    return Manager(
+        label=row["label"], role=row["role"], project=projects[folder], folder=folder, epic=row["epic"],
+        branch=row["branch"], pane=row["herdr_pane"], pid=row["pid"], state=row["state"] if row["running"] else "gone",
+        state_at=row["state_at"], started_at=row["started_at"], session_id=row["session_id"],
+        session_file=row["session_file"], running=row["running"], ended=bool(row["ended_at"]),
+        login=row["login"] or "", model=row["model"] or "", thinking_level=row["thinking_level"] or "",
+        last_answer_at=row["last_answer_at"] or "",
+    )
+
+
 def every():
     """Each Manager's newest process on this Mac, running or not, one for each label and pane."""
-    rows = record.with_running(record.read(
-        "SELECT managers.*, sessions.login, sessions.model, sessions.thinking_level, sessions.last_answer_at "
-        "FROM managers LEFT JOIN sessions USING (session_id) ORDER BY managers.started_at"
-    ))
     newest = {}
-    for row in rows:
+    for row in _manager_rows():
         newest[(row["label"], row["herdr_pane"])] = row
     projects = {}
-    found = []
-    for row in newest.values():
-        folder = row["folder"]
-        if folder not in projects:
-            projects[folder] = "" if row["role"] == "gm" else project_of_folder(folder)
-        found.append(Manager(
-            label=row["label"], role=row["role"], project=projects[folder], folder=folder, epic=row["epic"],
-            branch=row["branch"], pane=row["herdr_pane"], pid=row["pid"], state=row["state"] if row["running"] else "gone",
-            state_at=row["state_at"], started_at=row["started_at"], session_id=row["session_id"],
-            session_file=row["session_file"], running=row["running"], ended=bool(row["ended_at"]),
-            login=row["login"] or "", model=row["model"] or "", thinking_level=row["thinking_level"] or "",
-            last_answer_at=row["last_answer_at"] or "",
-        ))
-    return found
+    return [_manager_from(row, projects) for row in newest.values()]
+
+
+def last_known(label):
+    """How a Manager was last known: its newest record, a running one first, with the newest
+    conversation file that still exists among all its records, or None when it has no record.
+
+    A launcher writes its record before pi opens its conversation, so a Manager that ends in
+    those seconds leaves a newest record naming no conversation while an older one still
+    stands. Callers ask here and choose no record themselves, so em, bin/tell-pm and
+    factory answer bring a Manager back on the same conversation. Every row of the label
+    is read, pane or no pane -- `every` keeps one row per pane, and a Manager restarted in
+    the pane it died in (the watchdog's way back) writes its empty record there, over the
+    older record this needs. The returned Manager's session_file is that newest existing
+    file, or "" when none of its records names one that still exists."""
+    if not label:
+        return None
+    projects = {}
+    known = [_manager_from(row, projects) for row in _manager_rows(label)]
+    if not known:
+        return None
+    newest = max(known, key=lambda each: (each.running, each.started_at))
+    with_files = [each for each in known if each.session_file and os.path.exists(each.session_file)]
+    session = max(with_files, key=lambda each: (each.running, each.started_at)).session_file if with_files else ""
+    return newest if session == newest.session_file else replace(newest, session_file=session)
 
 
 def running():
@@ -197,9 +233,34 @@ def checkout_for_label(repos, label):
     return next((repo for repo in repos if label and label_for(repo) == label), None)
 
 
+def folder_it_stands_for(folder):
+    """The folder a given folder stands for as a project's folder: itself when it is on this
+    Mac's list of projects, and its main checkout otherwise. A listed linked checkout
+    therefore stands for itself, under its own Project Manager's label, while any other
+    linked worktree, such as an Epic's, stands for its main checkout, whose Project Manager
+    is the project's own."""
+    if any(same_repo(folder, each) for each in listed_repos()):
+        return os.path.realpath(os.path.expanduser(folder))
+    return main_checkout(folder)
+
+
+def folder_for_label(label, folder):
+    """The folder a Manager with this label is opened in, from the folder a caller stands in
+    or was given: the first of the folder it stands for and its main checkout whose Project
+    Manager carries this label, and the folder it stands for when neither does."""
+    standing = folder_it_stands_for(folder)
+    for candidate in dict.fromkeys([standing, main_checkout(folder)]):
+        if label and label_for(candidate) == label:
+            return candidate
+    return standing
+
+
 def owner_of(repo, epic):
-    """The running Epic Owner of an Epic, or None."""
-    return next((each for each in running() if each.role == "eo" and each.epic == epic and each.project == project_name(repo)), None)
+    """The Epic Owner of an Epic as it was last known, running or stopped, or None when this
+    Mac has no record of one: a rejected gate goes to the Owner also when it is closed and
+    its Epic is open, and only an Epic that never had an Owner goes elsewhere."""
+    label = label_for(repo, epic, "eo")
+    return last_known(label) if label else None
 
 
 # --- herdr: where a pane is -------------------------------------------------------------------

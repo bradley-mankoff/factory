@@ -5,7 +5,7 @@
  * between them is the real project-manager/start.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
@@ -143,6 +143,22 @@ void test("a stopped Project Manager is opened without waiting for its session, 
 	assert.match(opened(mac)[1] ?? "", /^pane run new-pane/);
 });
 
+void test("a stopped Project Manager whose newest record names no conversation is opened on its older conversation", async () => {
+	// As for an Epic Owner: a launcher that ends before pi opens its conversation leaves a
+	// newest record with none, while the older conversation file still stands.
+	const mac = factoryHome();
+	const folder = mac.project("radio");
+	const conversation = join(mac.home, "the-pms.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("pm-radio", { role: "pm", folder, pane: "p5", state: "idle", session: conversation }));
+	await stopManager(mac.manager("pm-radio", { role: "pm", folder, pane: "p5", state: "idle" }));
+
+	const left = mac.run("report-pm", [folder, "The archive is out of date."]);
+
+	assert.equal(left.status, 0, left.stderr);
+	assert.match(opened(mac)[1] ?? "", new RegExp(`^pane run new-pane \\S+ --session ${conversation}$`), "the Project Manager was started on its older conversation");
+});
+
 void test("a Project Manager that was ready and has ended again is opened by the next report at once", () => {
 	const mac = factoryHome();
 	const folder = mac.project("radio");
@@ -179,6 +195,80 @@ void test("a Project Manager that never becomes ready was started in a named pan
 	assert.match(left.stdout, /pm-radio was started in pane new-pane, but its session did not take its Notices within 1 seconds; look at that pane/);
 	assert.doesNotMatch(left.stdout + left.stderr, /did not start|is not running|Start it by hand/);
 	assert.deepEqual(linesOf(mac, "pm-radio.md"), ["One"], "the line is in its file for the session when it comes up");
+});
+
+void test("a listed linked checkout whose Project Manager never ran is opened in that checkout, while the main checkout's Project Manager runs", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const linked = join(mac.home, "projects", "app-two");
+	mac.git(folder, "worktree", "add", "-q", "--detach", linked);
+	mac.listed([folder, linked]);
+	mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1" }] } }));
+	mac.panesRun();
+
+	const left = mac.run("report-pm", [linked, "The archive is out of date."], { env: { FACTORY_TELL_PM_START_SECONDS: "5" } });
+
+	assert.equal(left.status, 0, left.stderr);
+	assert.match(left.stdout, /started pm-app-two\./);
+	assert.deepEqual(linesOf(mac, "pm-app-two.md"), ["The archive is out of date."]);
+	assert.deepEqual(linesOf(mac, "pm-app.md"), [], "the main checkout's Project Manager is not the one addressed");
+	assert.match(mac.log("herdr"), new RegExp(`^tab create --workspace w1 --cwd ${linked} --label app --no-focus$`, "m"), "pm-app-two was opened in the linked checkout");
+	assert.equal(mac.started("pm-app-two").folder, realpathSync(linked));
+	assert.equal(mac.log("herdr").split("\n").some((line) => /^(?:workspace|tab) focus/.test(line)), false, "herdr was asked for no focus call");
+});
+
+void test("report-pm . from an Epic's worktree leaves the line for the project's own Project Manager", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }] });
+	mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle" });
+	const worktree = join(mac.factory, "epics", "app", "app-1");
+	mac.git(folder, "worktree", "add", "-q", "--detach", worktree);
+
+	const left = mac.run("report-pm", [".", "The archive is out of date."], { cwd: worktree });
+
+	assert.equal(left.status, 0, left.stderr);
+	assert.deepEqual(linesOf(mac, "pm-app.md"), ["The archive is out of date."]);
+	assert.deepEqual(linesOf(mac, "pm-app-1.md"), [], "no Manager is addressed by the Epic worktree's own name");
+	assert.equal(mac.log("herdr").split("\n").some((line) => /^(?:workspace|tab) focus/.test(line)), false, "herdr was asked for no focus call");
+});
+
+void test("a listed project whose folder was moved since its Project Manager ran is opened in its new folder", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const moved = join(mac.home, "moved", "app");
+	mkdirSync(join(mac.home, "moved"), { recursive: true });
+	renameSync(folder, moved);
+	// The old line stays in the list above the new one until somebody edits it by hand.
+	mac.listed([folder, moved]);
+	const conversation = join(mac.home, "the-pms.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle", session: conversation }));
+
+	const left = mac.run("report-pm", [moved, "The archive is out of date."]);
+
+	assert.equal(left.status, 0, left.stderr);
+	assert.match(left.stdout, /started pm-app in pane/);
+	assert.deepEqual(linesOf(mac, "pm-app.md"), ["The archive is out of date."]);
+	assert.ok(mac.log("herdr").split("\n").includes(`workspace create --cwd ${moved} --label app --no-focus`), "the space opens in the new folder, not the gone one");
+});
+
+void test("a moved project is opened in the folder given although the list names only its old folder", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const moved = join(mac.home, "moved", "app");
+	mkdirSync(join(mac.home, "moved"), { recursive: true });
+	renameSync(folder, moved);
+	mac.listed([folder]);
+	const conversation = join(mac.home, "the-pms.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle", session: conversation }));
+
+	const left = mac.run("report-pm", [moved, "The archive is out of date."]);
+
+	assert.equal(left.status, 0, left.stderr);
+	assert.match(left.stdout, /started pm-app in pane/);
+	assert.ok(mac.log("herdr").split("\n").includes(`workspace create --cwd ${moved} --label app --no-focus`), "the space opens in the folder given, not in the gone folder the list names");
 });
 
 void test("a folder that is no project is refused", () => {

@@ -172,6 +172,20 @@ void test("an Owner that stopped, with no Epic Manager running, comes back on it
 	assert.equal(args.at(-1), newest, "no first message tells it to plan again");
 });
 
+void test("an Owner whose newest record names no conversation comes back on its older conversation", async () => {
+	const { mac, worktree, em } = epic();
+	const conversation = join(mac.home, "the-owners.jsonl");
+	writeFileSync(conversation, "{}\n");
+	const stopped = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: conversation });
+	await stopManager(stopped);
+	const endedEarly = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle" });
+	await stopManager(endedEarly);
+
+	assert.equal(em().stdout, "eo-app-app-1\n");
+	const { args } = mac.started("eo-app-app-1");
+	assert.equal(args[args.indexOf("--session") + 1], conversation, "the older conversation, not an empty one");
+});
+
 void test("an Owner whose conversation file is gone starts again on the first message", async () => {
 	const { mac, worktree, em } = epic();
 	const stopped = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: join(mac.home, "gone.jsonl") });

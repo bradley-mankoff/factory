@@ -30,7 +30,14 @@ An Epic Manager that never ran is not opened, which its Owner starts with em; a 
 Manager that never ran is opened only when its caller asks with --open-new, as
 bin/report-pm does from that project's folder, and then tell-pm waits for its first session, naming its pane when it is not
 ready in time; the Project Manager tell-pm itself names for a closed or ownerless Epic is
-opened without that wait, its line already safe.
+opened without that wait, its line already safe. A label with a status file but no record --
+a Manager that last ran before this Mac's record of Managers began -- is opened the same way
+when it is a listed project's Project Manager, in that project's folder and under
+managers.why_it_waits; for any other such label the line is left and the sender is told that
+nobody reads it yet, and why, so silence never reads as "it was read". Where a Project
+Manager's recorded folder has gone because the project moved, it opens in the folder given
+when that folder carries its label, or in a listed folder carrying its label that still
+exists; a folder that is simply gone still waits unread, with the reason told.
 
 --known, for the Factory's own programs, names a Manager from recorded state and skips the check, so
 a Run's ending lands even for a Manager that has not started yet; a named Manager with no record
@@ -45,25 +52,37 @@ has already chosen to open this Manager.
 import datetime
 import os
 import sys
+from dataclasses import replace
 
 from factory_core import managers
 from factory_core.epics import BeadRecordUnreadable, ancestor_records
 from factory_core.managers import NOTICES
-from factory_core.projects import main_checkout
+from factory_core.projects import listed_repos, main_checkout
 from factory_core.reads import _deadline_seconds_from_env
 
 
-def newest_record(label):
-    """The Manager's newest record, running or stopped, or None when it has never run."""
-    known = [each for each in managers.every() if each.label == label]
-    return max(known, key=lambda each: (each.running, each.started_at)) if known else None
+def given_folder_for(label):
+    """The folder the caller stands in (bin/report-pm calls with the folder it was given)
+    when it carries this Manager's label and stands, or None."""
+    if not label:
+        return None
+    folder = managers.folder_for_label(label, os.getcwd())
+    return folder if managers.label_for(folder) == label and os.path.isdir(folder) else None
+
+
+def listed_folder_for(label):
+    """The first folder on the list of projects carrying this label that still exists, or
+    None. A moved project leaves its old, gone line on the list above its new one, and
+    bin/pm-pane names a missing folder by its basename alike, so gone folders are passed
+    over here."""
+    return managers.checkout_for_label([each for each in listed_repos() if os.path.isdir(each)], label)
 
 
 def project_manager(folder):
     """The label of a folder's Project Manager, its record or what is known of one never run, and
     whether it never ran."""
     label = managers.label_for(folder)
-    recorded = newest_record(label) if label else None
+    recorded = managers.last_known(label) if label else None
     return label, recorded or managers.never_run(label, "pm", folder), recorded is None
 
 
@@ -78,7 +97,7 @@ def main(argv):
         sys.exit('usage: tell-pm [--now] "<epic id or manager label>" "<line>"')
     address, line = argv[0], " ".join(argv[1].split())
     label, target, never_ran = address, None, False
-    fallback, epic_id = None, None
+    fallback, epic_id, unread = None, None, None
     if not known and managers.role_of(address) is None:
         repo = main_checkout(os.getcwd()) or os.getcwd()
         try:
@@ -92,14 +111,14 @@ def main(argv):
         owner = managers.label_for(repo, epic_id, "eo")
         if os.environ.get("FACTORY_PM_AGENT") == owner:
             label = managers.label_for(repo, epic_id, "em")
-            target = newest_record(label)
+            target = managers.last_known(label)
             if target is None:
                 target, never_ran = managers.never_run(label, "em", repo, epic_id), True
         elif epic.get("status") == "closed":
             fallback = f"Epic {epic_id} is closed"
             label, target, never_ran = project_manager(repo)
         else:
-            target = newest_record(owner)
+            target = managers.last_known(owner)
             if target is not None:
                 label = owner
             else:
@@ -108,12 +127,40 @@ def main(argv):
         if not label:
             sys.exit(f"tell-pm: no Manager's label could be worked out for {address}, so nothing was left.")
     else:
-        target = newest_record(label)
+        target = managers.last_known(label)
         if target is None and "--open-new" in options:
-            target, never_ran = managers.never_run(label, "pm", main_checkout(os.getcwd())), True
-        elif target is None and not known and not os.path.exists(os.path.join(NOTICES, f"{label}.status")):
-            there = ", ".join(sorted({each.label for each in managers.running()})) or "none runs now"
-            sys.exit(f"tell-pm: no Manager has had the label {label}, so nothing was left. Name the Epic by its id, or one of: {there}.")
+            target, never_ran = managers.never_run(label, "pm", managers.folder_for_label(label, os.getcwd())), True
+        elif target is None and not known:
+            if not os.path.exists(os.path.join(NOTICES, f"{label}.status")):
+                there = ", ".join(sorted({each.label for each in managers.running()})) or "none runs now"
+                sys.exit(f"tell-pm: no Manager has had the label {label}, so nothing was left. Name the Epic by its id, or one of: {there}.")
+            # A status file with no record: this Manager last ran before this Mac's record
+            # began. It is opened below as one that never ran, in its listed project's folder
+            # -- the first listed folder carrying its label that still exists -- under
+            # why_it_waits. Only where a listed line carries its label but no such folder
+            # stands (the project moved, and the list keeps its old folder) does the folder
+            # given serve, when it carries the label: bin/pm-pane names a folder by its
+            # basename alone, so a same-named folder the sender merely stands in is not
+            # this Manager's project folder, and with no listed folder at all the line is
+            # left unread, with the reason told, so silence never reads as "it was read".
+            folder = listed_folder_for(label)
+            if folder is None and managers.checkout_for_label(listed_repos(), label) is not None:
+                folder = given_folder_for(label)
+            if folder is not None:
+                target, never_ran = managers.never_run(label, "pm", folder), True
+            else:
+                unread = f"{label} has no record on this Mac"
+    if target is not None and target.role == "pm" and not os.path.isdir(target.folder):
+        # The project was moved since this Manager ran: where the folder given carries this
+        # label, as the gone folder in its record did, it opens there; otherwise in the
+        # first listed folder carrying its label that still exists. The list may keep only
+        # the old folder, or neither, so the folder given comes first. A folder that is
+        # simply gone -- its record names a folder that never carried this label, and no
+        # listed folder carrying it stands -- still waits, as managers.why_it_waits says.
+        given = given_folder_for(label)
+        folder = given if given is not None and managers.label_for(target.folder) == label else listed_folder_for(label)
+        if folder is not None:
+            target = replace(target, folder=folder)
     written = f"For Epic {epic_id}: {line}" if fallback else line
 
     def leave_line():
@@ -123,6 +170,8 @@ def main(argv):
 
     if "--no-open" in options or target is None:
         leave_line()
+        if unread:
+            print(f"tell-pm: the line is in {label}'s Notice file, but nobody reads it yet: {unread}.")
         return
     where = f"{fallback}, so the line naming Epic {epic_id} is in {label}'s Notice file" if fallback else f"the line is in {label}'s Notice file"
     if managers.find(label):

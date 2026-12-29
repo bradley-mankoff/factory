@@ -234,9 +234,8 @@ def main(argv):
         return
     folder, branch = worktree_for(repo, epic, bead, asked)
     if role == "eo":
-        past = [each for each in managers.every() if each.label == labels["eo"] and os.path.exists(each.session_file)]
-        if past:
-            stopped = max(past, key=lambda each: each.started_at)
+        stopped = managers.last_known(labels["eo"])
+        if stopped is not None and stopped.session_file:
             try:
                 said = managers.bring_back(replace(stopped, folder=folder, branch=branch), asked_as="em", timeout=START_TIMEOUT)
             except managers.ManagerStartedNotReady as failure:

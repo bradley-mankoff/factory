@@ -198,6 +198,25 @@ void test("a line for a stopped Epic Owner is in its Notice file before herdr is
 	assert.match(mac.log("herdr"), /^pane swap/m, "the Owner was put above its Epic Manager");
 });
 
+void test("a stopped Epic Owner whose newest record names no conversation is opened on its older conversation", async () => {
+	// The launcher writes a record before pi opens its conversation, so a Manager that ends in
+	// those seconds leaves a newest record with no conversation while its older one stands.
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
+	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p2", state: "working" });
+	const conversation = join(mac.home, "the-owners.jsonl");
+	writeFileSync(conversation, "{}\n");
+	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
+	// In the same pane it died in, as the watchdog restarts it there: the older record is
+	// still a record of this label, pane or no pane.
+	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle" }));
+
+	const told = mac.run("tell-pm", ["app-1", "a stopped Owner hears this"], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(mac.log("herdr"), new RegExp(`^pane run split-pane FACTORY_EO_EPIC=app-1 FACTORY_PM_BRANCH=work \\S+ --session ${conversation}$`, "m"), "the Owner was started on its older conversation, not on an empty one");
+});
+
 void test("two lines close together open a stopped Owner once, not twice", async () => {
 	// The start command is typed and bring_back returns before the Manager's record exists,
 	// so a second line in that window must find the start noted, not open another pane.
@@ -422,6 +441,103 @@ void test("--now stands in the line after its date, in any order with the other 
 	assert.equal(now.length, 3);
 
 	for (const line of now) {assert.match(line, /^\d{4}-\d\d-\d\d \d\d:\d\d \[now\] Stop\.$/);}
+});
+
+void test("a line for a Project Manager with a status file and no record, for a project that moved, opens it in the folder given", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const moved = join(mac.home, "moved", "app");
+	mkdirSync(join(mac.home, "moved"), { recursive: true });
+	renameSync(folder, moved);
+	mac.listed([folder, moved]);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "pm-app.status"), "an earlier session's\n");
+
+	const told = mac.run("tell-pm", ["pm-app", "Hello."], { cwd: moved });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /started pm-app in pane/);
+	assert.ok(mac.log("herdr").split("\n").includes(`workspace create --cwd ${moved} --label app --no-focus`), "pm-app was opened in the folder given, not in the gone folder the list names first");
+});
+
+void test("a line for a Project Manager with a status file and no record, for a project that moved and whose list keeps only its old folder, opens it in the folder given", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const moved = join(mac.home, "moved", "app");
+	mkdirSync(join(mac.home, "moved"), { recursive: true });
+	renameSync(folder, moved);
+	mac.listed([folder]);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "pm-app.status"), "an earlier session's\n");
+
+	const told = mac.run("tell-pm", ["pm-app", "Hello."], { cwd: moved });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /started pm-app in pane/);
+	assert.ok(mac.log("herdr").split("\n").includes(`workspace create --cwd ${moved} --label app --no-focus`), "pm-app was opened in the folder given, the list naming only its gone folder");
+});
+
+void test("a line for a Project Manager with a status file and no record opens it in its listed folder, not in a same-named folder the sender stands in", () => {
+	// bin/pm-pane names a folder by its basename alone, so a second clone called app carries
+	// pm-app too: the listed project's folder is the Manager's project folder, the clone's
+	// is not, whatever folder the sender happens to stand in.
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const clone = join(mac.home, "scratch", "app");
+	mkdirSync(clone, { recursive: true });
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "pm-app.status"), "an earlier session's\n");
+
+	const told = mac.run("tell-pm", ["pm-app", "Hello."], { cwd: clone });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /started pm-app in pane/);
+	assert.ok(mac.log("herdr").split("\n").includes(`workspace create --cwd ${folder} --label app --no-focus`), "pm-app was opened in its listed project's folder, not in the sender's clone");
+});
+
+void test("a line for a Project Manager with a status file and no record is left unread when no listed project carries its label, though the sender stands in a same-named folder", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	mac.listed([]);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "pm-app.status"), "an earlier session's\n");
+
+	const told = mac.run("tell-pm", ["pm-app", "Hello."], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /nobody reads it yet: pm-app has no record on this Mac/);
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["Hello."]);
+	assert.equal(mac.log("herdr"), "", "nothing was opened in the sender's folder");
+});
+
+void test("a line for a listed project's Project Manager with a status file and no record opens it as one that never ran", () => {
+	// The record of Managers began after this Manager last ran, so its session left a status
+	// file but no record stands: silence would read as "it was read", so it is opened instead.
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "pm-app.status"), "an earlier session's\n");
+
+	const told = mac.run("tell-pm", ["pm-app", "Hello."], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /^tell-pm: the line is in pm-app's Notice file, and started pm-app in pane \S+\.\n$/);
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["Hello."]);
+	assert.ok(mac.log("herdr").split("\n").includes(`workspace create --cwd ${folder} --label app --no-focus`), "pm-app was opened in its listed project's folder");
+});
+
+void test("a line for an Epic Manager label with a status file and no record is left unread, and the sender is told why", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }] });
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.status"), "an earlier session's\n");
+
+	const told = mac.run("tell-pm", ["em-app-app-1", "Hello."], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /nobody reads it yet: em-app-app-1 has no record on this Mac/);
+	assert.deepEqual(lines(mac, "em-app-app-1").map((line) => line.slice(17)), ["Hello."]);
+	assert.equal(mac.log("herdr"), "", "nothing was opened");
 });
 
 void test("a line for a label no Manager ever had is refused, naming the ones there are", () => {
