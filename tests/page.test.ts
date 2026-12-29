@@ -135,6 +135,8 @@ void test("each project with something open or going has a section, in the perso
 void test("a new question on an Epic without a section gives it one through the re-read of that one project, before the next full build, and its answer takes the section away again", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [epic("alpha-1", { title: "Quiet epic" }), task("alpha-1.1", { parent: "alpha-1" })] });
+	// The answer's Notice needs a Manager to take it, or factory answer waits a minute for one to start.
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
 	// A cache longer than this test runs in: no full build can supply or remove
 	// the section here, so only the quick re-read of this one project can.
 	const page = await servePage(mac, { HUB_CACHE_SECONDS: "600" });
