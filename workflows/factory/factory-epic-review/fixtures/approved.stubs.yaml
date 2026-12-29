@@ -1,6 +1,6 @@
 exec-code: true
 bead: "fac-9 · Build the Epic work [P1 · OPEN]"
-prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "marker_mend": "FLOWS {}", "marker_repair": "FLOWS {}"}'
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "marker_repair": "FLOWS {}"}'
 epic-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nLanding target: develop\nEpic branch head: 0123abc"
 stand-on-joined: ""
 fixture:

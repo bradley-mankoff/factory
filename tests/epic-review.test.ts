@@ -2681,12 +2681,10 @@ void test("a fix moves the Epic branch with no worktree holding it, on the remot
 void test("the final review's mend prompt lets a fresh builder on the work role mend the small things and commit, and runs no check", () => {
 	const prompt = yamlBlock("mend", "prompt");
 
-	assert.match(prompt, /\$prompts\.output\.marker_mend/, "the mend prompt carries its flows marker");
 	assert.match(prompt, /\$prompts\.output\.work/, "the mend prompt opens with the builder's convention");
 	assert.match(prompt, /Mend each one in\s+this pass/, "the mend prompt tells it to mend each listed small thing");
 	assert.match(prompt, /one commit whose message names the Epic/, "the mend prompt keeps the one-commit convention, naming the Epic");
 	assert.match(prompt, /change\s+only names, comments and documents, never what the program does/, "the mend prompt bounds it to small things");
-	assert.match(prompt, /Run no check required by a flows file/, "the mend prompt runs no required check");
 	assert.equal(nodeField(workflowFile, "mend", "model").scalar.includes("@work"), true, "the mend runs on the builder's role");
 	assert.equal(nodeField(workflowFile, "mend", "context").scalar, "fresh", "the mend runs in a fresh session");
 	assert.equal(nodeField(workflowFile, "spec", "context").scalar, "fresh", "the review runs in a fresh session");
@@ -4157,11 +4155,11 @@ void test("when a step between the approval and the full check fails before the 
 	}
 });
 
-void test("the repair step's flows ask for a changed file and the mending pass's ask for none, so a builder may leave every small thing standing (fac-as77.206.3)", () => {
+void test("the repair step's flows ask for a changed file and the mending pass has no flows file, so a builder may leave every small thing standing (fac-as77.206.3, fac-as77.206.4)", () => {
 	const flows = join(root, "workflows", "factory", "factory-epic-review", "flows");
 
 	assert.equal(readFileSync(join(flows, "repair"), "utf8"), "changed-files\n", "a repair must change a file before its builder may finish");
-	assert.doesNotMatch(readFileSync(join(flows, "mend"), "utf8"), /changed-files/, "the mending pass is never sent back for changing nothing");
+	assert.equal(existsSync(join(flows, "mend")), false, "the mending pass has no flows file asking for nothing");
 });
 
 void test("every step's when names only steps it depends on, so Archon has their output when it judges the condition (fac-as77.206.3)", () => {
@@ -4568,6 +4566,35 @@ void test("a mending builder that amends its earlier mend commit is refused by m
 		assert.ok(reason.includes(amended), "the refusal names the amended commit");
 		assert.ok(reason.includes(mendFix), "the refusal names the saved fix commit it superseded");
 		assert.equal(readFileSync(join(run.artifacts, "fix-commit"), "utf8").trim(), mendFix, "the saved fix did not move to the amended commit");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a mending builder that amended an earlier commit and changed the shared git config has that config put back before mend-config refuses (fac-as77.206.4)", () => {
+	const run = joinedRun();
+
+	try {
+		assert.equal(run.node("stand-on-joined").status, 0);
+		assert.equal(run.node("round-open").status, 0);
+		assert.equal(run.node("review-approved-note").status, 0);
+		assert.equal(run.node("clean-before-mend").status, 0);
+		const mendFix = commitMendFix(run);
+		assert.equal(run.node("mend-config").status, 0, "the first mend commit is saved");
+		writeFileSync(join(run.repo, "mend-fix.txt"), "the amended mend\n");
+		git(run.repo, ["add", "mend-fix.txt"]);
+		git(run.repo, ["commit", "-q", "--amend", "-m", "builder's mends for fac-9"]);
+		const amended = git(run.repo, ["rev-parse", "HEAD"]).trim();
+		git(run.repo, ["config", "user.name", "Changed By The Builder"]);
+		assert.equal(git(run.repo, ["config", "user.name"]).trim(), "Changed By The Builder", "the setup leaves the shared config changed");
+
+		const refused = run.node("mend-config");
+
+		assert.notEqual(refused.status, 0, "mend-config refuses a worktree that does not stand on the saved fix commit");
+		const reason = readFileSync(join(run.artifacts, "refused"), "utf8");
+		assert.ok(reason.includes(amended), "the refusal names the amended commit");
+		assert.ok(reason.includes(mendFix), "the refusal names the saved fix commit it superseded");
+		assert.equal(git(run.repo, ["config", "user.name"]).trim(), "A Run", "the shared git config is put back before the step refuses");
 	} finally {
 		run.remove();
 	}

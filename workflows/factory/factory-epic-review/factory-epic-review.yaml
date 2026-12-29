@@ -210,10 +210,11 @@ nodes:
             branch with its base, or on the repair commit a round before yours made.
             Settle every finding or failure the brief names, change a file for each that
             holds, and commit all your repairs as one commit whose message names the Epic
-            and says it holds the builder's repairs of the final review. Make no other
-            change, and look for no fault beyond them. If you can change no file because
-            every finding or failure is wrong, say so in your last message and change
-            nothing; that ends the Run with your reasons on the Epic. If settling a finding
+            and says it holds the builder's repairs of the final review. Add a new commit
+            and never amend one. Make no other change, and look for no fault beyond them.
+            If you can change no file because every finding or failure is wrong, say so in
+            your last message and change nothing; that ends the Run with your reasons on
+            the Epic. If settling a finding
             would change something the person approved at a demo, change nothing for it and
             say so in your last message; that too goes to the Epic Owner.
 
@@ -424,7 +425,7 @@ nodes:
 
         # Mends only the small things an approving review listed, in a fresh session on the builder's
         # role. Its commit stays on the joined commit; approve-epic brings that commit to the Epic branch
-        # once the full check has passed on it. Its flows file asks for no check and no changed
+        # once the full check has passed on it. No flows file asks it for a check or a changed
         # file, because the builder may rightly leave a small thing standing; the full check
         # at the end judges the mends.
         - id: mend
@@ -436,7 +437,6 @@ nodes:
             interactive: true
           idle_timeout: 1200000
           prompt: |
-            $prompts.output.marker_mend
             $prompts.output.work
 
             The review approved this Epic and listed the small things below. Mend each one in
@@ -444,15 +444,14 @@ nodes:
             branch with its base, or a repair commit built on it: change
             only names, comments and documents, never what the program does. Commit what you
             change as one commit whose message names the Epic and says it holds the builder's
-            mends of the review's small findings. Make no other change, and look for no fault
-            beyond them. If one of the small things is wrong, say so in your last message and
-            leave it standing; a pass that leaves every one standing changes no file and ends
-            nothing.
+            mends of the review's small findings. Add a new commit and never amend one. Make
+            no other change, and look for no fault beyond them. If one of the small things is
+            wrong, say so in your last message and leave it standing; a pass that leaves
+            every one standing changes no file and ends nothing.
 
             For this pass that replaces the work page's test-first loop and its instruction to
             read the whole diff and mend what you find: settle only the listed small things.
-            Run no check required by a flows file; the full check after this pass judges the
-            mends.
+            Run no check; the full check after this pass judges the mends.
 
             $handed-findings.output
 
@@ -460,14 +459,15 @@ nodes:
 
             $bead.output
 
-        # Puts back any shared git config the builder changed. It also saves, while this worktree still
-        # stands where the builder worked: that it was reached (mend-config-reached), the commit the
-        # builder made (bin/epic-review-save-fix), and whether it left changes it did not commit
-        # (mend-left-changes). It runs also when no small thing was listed and the mend was skipped, so
-        # a resumed Run keeps the same notes. A builder that amended the saved fix commit
-        # instead of adding one on it is refused here, naming both commits: the saver takes
-        # only a commit that contains the saved fix, so without this the full check would
-        # run on the saved fix and land it instead of the amended mends.
+        # First puts back any shared git config the builder changed, as repair-config does, so refusing
+        # a builder that amended a commit or left the joined commit never leaves that config changed.
+        # It also saves, while this worktree stands where the builder worked: that it was reached
+        # (mend-config-reached), the commit the builder made (bin/epic-review-save-fix), and whether
+        # it left changes it did not commit (mend-left-changes). It runs also when no small thing was
+        # listed and the mend was skipped, so a resumed Run keeps the same notes. A builder that
+        # amended the saved fix commit instead of adding one on it is refused here, naming both
+        # commits: the saver takes only a commit that contains the saved fix, so without this the
+        # full check would run on the saved fix and land it instead of the amended mends.
         - id: mend-config
           depends_on: [spec, round-next, review-approved-note, mend, handed-findings, spec-notes, clean-before-mend]
           trigger_rule: none_failed_min_one_success
@@ -475,6 +475,11 @@ nodes:
           bash: |
             printf '%s\n' "mend-config reached" >"$ARTIFACTS_DIR/mend-config-reached"
             rm -f "$ARTIFACTS_DIR/mend-left-changes"
+            # The restore runs first, so no refusal below can leave the shared config changed. Its own
+            # failure is held until the end, after the saver has saved the builder's commit, so a failed
+            # restore still leaves that commit named on the Epic instead of losing it.
+            config_restore_status=0
+            "$HOME/.local/share/factory/bin/git-config-guard" restore || config_restore_status=$?
             # refuse <sentence>: leave the reason for record-verdict and fail this node, as approve-epic does.
             refuse() {
               printf '%s\n' "$1" >"$ARTIFACTS_DIR/refused"
@@ -495,7 +500,7 @@ nodes:
             # Run's tooling, is this builder's: clean-before-mend made the worktree
             # clean directly before it started.
             if [ -n "$(git status --porcelain -- . ':(exclude).code-review-graph' ':(exclude).code-review-graph/**')" ]; then printf '%s\n' "uncommitted changes" >"$ARTIFACTS_DIR/mend-left-changes"; fi
-            "$HOME/.local/share/factory/bin/git-config-guard" restore
+            if [ "$config_restore_status" -ne 0 ]; then exit "$config_restore_status"; fi
 
         # The full check on the commit the builder's mends made, or on the joined commit when it made none:
         # the full check this round runs after its approval, on exactly the commit that would land.
