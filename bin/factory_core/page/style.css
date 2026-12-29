@@ -121,6 +121,7 @@
   --orange: var(--orange-8);
   --failed: var(--red-8);
   --on-failed: #fff;
+  --held-line-height: 2.5rem;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -157,11 +158,23 @@ h1 { font-size: var(--font-size-3); }
 /* What went wrong with an answer whose question is gone. It stays in view, because he answers far down the page. */
 #answer-message { position: sticky; top: 0; z-index: 1; margin: 0; padding: var(--size-2) 0; background: var(--bg); font-weight: var(--font-weight-6); overflow-wrap: anywhere; }
 #answer-message:empty { display: none; }
+/* The one line held at the top while he scrolls (fac-as77.24.10): fixed, so showing it never pushes the page down, and one line high at --held-line-height, because its words never wrap (they are cut short instead, .held-words below) and its red number never leaves the line. It is a real button with a border and the page's shadow, as something to tap is, and its number is the same red number a heading carries, without the heading's margin beside it. JavaScript sets its top below the answer message when that stands there, so the two never cover each other. At wide widths it aligns with the content column (the body's padding, its 180px sidebar and that sidebar's padding, in a body of at most 1200px), as the media blocks at the foot of this sheet lay that column out. */
+.held-line { position: fixed; left: var(--size-3); right: var(--size-3); top: 0; z-index: 2; display: flex; align-items: center; gap: var(--size-2); box-sizing: border-box; height: var(--held-line-height); margin: 0; padding: var(--size-1) var(--size-2); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); font-size: var(--font-size-1); font-weight: var(--font-weight-6); text-align: left; }
+.held-line[hidden] { display: none; }
+/* Room left for the held line whenever the browser or the page scrolls something into view — a question an address lands on, a field he taps into — so its top is not under the line. Scoped to the page that holds the line, the only page with it. The answer message above the line is left by JavaScript where it stands (main.js showHashTarget). */
+html:has(#held-line) { scroll-padding-top: var(--held-line-height); }
+.held-words { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.held-line .held-count { flex: none; margin-left: 0; }
+@media (min-width: 721px) {
+.held-line { left: clamp(calc(var(--size-3) * 2 + 180px), calc(50% - 600px + var(--size-3) * 2 + 180px), 10000px); right: clamp(var(--size-3), calc(50% - 600px + var(--size-3)), 10000px); }
+}
 #counts { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-3); }
 details { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
 summary { cursor: pointer; font-weight: var(--font-weight-6); padding: var(--size-1) 0; }
 /* How many questions wait in a section, in its heading: a red counter that stands out from the heading's words and reads in either scheme, because --failed and --on-failed are each redefined together in the dark block above (white on the light scheme's dark red, the near-black ground on its light red). Nothing waiting shows no counter (the span is hidden), and it is no button: no border, no shadow, only the number. */
 .waiting-count { margin-left: var(--size-2); padding: 0 var(--size-2); border-radius: var(--radius-round); background: var(--failed); color: var(--on-failed); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-7); font-variant-numeric: tabular-nums; }
+/* A count in a project's heading ("2 Epics", "0 Runs") never breaks between its number and its word, where the heading wraps over two lines on the phone (fac-as77.24.10). */
+.heading-count { white-space: nowrap; }
 details details { margin-left: var(--size-3); }
 details details details { margin-left: var(--size-4); }
 .manager-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--size-3); row-gap: var(--size-1); color: var(--muted); font-size: var(--font-size-fluid-0); margin: var(--size-1) 0; min-width: 0; }

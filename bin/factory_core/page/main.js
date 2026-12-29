@@ -140,6 +140,171 @@ function section(key, parent, headerText, position, waiting) {
   return entry;
 }
 
+// The one line held at the top while he scrolls inside an open section
+// (fac-as77.24.10): it names the project he is in, and the Epic when he is
+// inside one — "factory › main page", or the project alone at its own
+// level — with that section's red number, the heading's .waiting-count
+// number it was handed in render() below. Scrolling into the next section
+// replaces its words, so lines never pile up: there is only this one line
+// (style.css .held-line, fixed and one line high), and before the first
+// project it holds nothing. A tap on it brings its section's heading back
+// into view below the line and folds nothing, because the line is a button
+// of its own, never the heading whose tap folds a section. heldSections is
+// rebuilt by every render, in page order, each heading with the words and
+// number the line shows for it.
+const heldSections = [];
+let heldEntry = null;
+let heldCurrent = null;
+let heldHeight = 0;
+
+function rectOf(element) {
+  return element && typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect() : null;
+}
+
+function heightOf(element) {
+  const rect = rectOf(element);
+
+  return rect && typeof rect.height === 'number' ? rect.height : 0;
+}
+
+// The held line itself, made once: its words and its red number, kept so a
+// poll neither rebuilds them nor takes a tap's target away mid-scroll. Its
+// tap goes to its section's top (goToHeldSection below).
+function heldLine() {
+  const line = document.getElementById('held-line');
+
+  if (!line) {return null;}
+
+  if (heldEntry && heldEntry.line === line) {return heldEntry;}
+
+  const words = document.createElement('span');
+  words.className = 'held-words';
+  const badge = document.createElement('span');
+  badge.className = 'waiting-count held-count';
+  badge.hidden = true;
+  line.append(words, badge);
+  line.onclick = () => { goToHeldSection(); };
+
+  heldEntry = { line, words, badge };
+
+  return heldEntry;
+}
+
+// How high the held line stands when it shows: measured while it shows,
+// and while it does not, the height its stylesheet gives it — the one
+// height it ever takes, because its words are cut short rather than
+// wrapped and its number never leaves the line (style.css .held-line).
+function lineHeight(line) {
+  const measured = heightOf(line);
+
+  if (measured) {
+    heldHeight = measured;
+
+    return measured;
+  }
+
+  if (typeof getComputedStyle === 'function') {
+    const specified = Number.parseFloat(getComputedStyle(line).height);
+
+    if (specified > 0) {return specified;}
+  }
+
+  return heldHeight;
+}
+
+// How high the answer message stands at the top, while it stands there:
+// the held line holds below it, so the message stays readable and the
+// line never covers it (fac-as77.24.10).
+function answerHeight() {
+  const line = document.getElementById('answer-message');
+
+  return line && line.textContent ? heightOf(line) : 0;
+}
+
+// Which section the held line names: the deepest open section whose
+// own box still spans the line — its heading has reached the line's
+// bottom and the bottom of its details element is still below it. That
+// is the project's own heading while he reads at its level, an Epic's
+// once he has scrolled into it, and the next section's as its heading
+// reaches the line. Counting only sections that stand open, their
+// project included: a folded Epic's heading still lays out inside an
+// open project, and inside a folded project nothing stands open at
+// all, so neither is a section he is in. Past an open section's end
+// — into a folded Epic below it or folded projects after it — its box
+// no longer spans the line and it stops being named: the project
+// alone while its box still spans, and nothing held once it does not.
+// The last pixel on the heading's reach is tolerance: a tap's scroll
+// can stop a fraction of a pixel past the line's bottom
+// (goToHeldSection below aims exactly at it). Before the first heading
+// reaches the line, nothing is held. Where no layout can be read (the
+// tests' stand-in browser), nothing is held either.
+function updateHeldLine() {
+  const entry = heldLine();
+
+  if (!entry) {return;}
+
+  const above = answerHeight();
+
+  if (entry.line.style) {entry.line.style.top = above + 'px';}
+
+  const bottom = above + lineHeight(entry.line);
+  let current = null;
+
+  for (const held of heldSections) {
+    if (!held.section.open || (held.parentSection && !held.parentSection.open)) {continue;}
+
+    const rect = rectOf(held.header);
+    const box = rectOf(held.section);
+
+    if (rect && box && rect.height && rect.top <= bottom + 1 && box.bottom > bottom) {current = held;}
+  }
+
+  heldCurrent = current;
+
+  if (!current) {
+    entry.line.hidden = true;
+    entry.words.textContent = '';
+    entry.badge.hidden = true;
+
+    return;
+  }
+
+  entry.words.textContent = current.words;
+  entry.badge.textContent = current.waiting ? String(current.waiting) : '';
+  entry.badge.hidden = !current.waiting;
+  entry.line.hidden = false;
+}
+
+// A tap on the held line: its section's heading comes to stand just below
+// the line, in view, and nothing folds. Where the page cannot scroll by
+// measuring (the tests' stand-in browser), the heading is scrolled to as
+// the page's own address scrolled to its question (showHashTarget below).
+function goToHeldSection() {
+  if (!heldCurrent) {return;}
+
+  const header = heldCurrent.header;
+  const rect = rectOf(header);
+  const entry = heldEntry;
+
+  if (rect && entry && typeof window !== 'undefined' && typeof window.scrollTo === 'function' && typeof window.scrollY === 'number') {
+    window.scrollTo(0, window.scrollY + rect.top - (answerHeight() + lineHeight(entry.line)));
+    updateHeldLine();
+
+    return;
+  }
+
+  if (typeof header.scrollIntoView === 'function') {header.scrollIntoView();}
+}
+
+// Scrolling is when the line's section changes; a resize can move the
+// answer message's height, and folding or opening a section by its
+// heading changes which headings stand at all, with no scroll to say so.
+document.addEventListener('scroll', updateHeldLine, { passive: true });
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {window.addEventListener('resize', updateHeldLine);}
+
+document.addEventListener('toggle', updateHeldLine, true);
+
 // One action sent to the server with the page's key, then the page reloads
 // its data so the action's effect shows. An action that cannot be sent says
 // so through `say`; a refusal says the server's own message there, and so
@@ -237,6 +402,8 @@ async function sendAnswer(entry, said) {
   };
 
   document.getElementById('answer-message').textContent = '';
+  // The held line held below that message while it stood; with it cleared, the line holds at the top again.
+  updateHeldLine();
 
   // What was said before this answer never comes to the top after it.
   for (const other of askEntries.values()) { other.said = ''; }
@@ -267,6 +434,9 @@ function sayAtTop(words) {
   const line = document.getElementById('answer-message');
 
   if (words) { line.textContent = line.textContent ? line.textContent + ' · ' + words : words; }
+
+  // The held line holds below these words while they stand, so they stay readable (fac-as77.24.10).
+  updateHeldLine();
 }
 
 // The question a block showed is gone from it: answered, or another stands in
@@ -1221,6 +1391,8 @@ function render(data) {
   }
 
   clearAsks(shownAsks);
+  // The held line's sections rebuilt below, in page order (fac-as77.24.10).
+  heldSections.length = 0;
 
   for (const [key, entry] of sections) {
     if (!shown.has(key)) { entry.section.remove(); sections.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }
@@ -1234,6 +1406,7 @@ function render(data) {
     // project's counts follow the controls: name, waiting number, priority,
     // go, counts.
     const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++, project.open_asks);
+    heldSections.push({ header: projectEntry.header, words: project.project, waiting: project.open_asks, section: projectEntry.section, parentSection: null });
     const controls = projectControls(project.project, projectEntry.header, project.priority);
     // The project's information icon (fac-as77.24.2): every Run of this
     // project, and no other project's.
@@ -1241,7 +1414,11 @@ function render(data) {
     // An Epic count no finished Beads read has answered is None in the facts
     // and is said in words here, never as 0.
     const epicsCount = project.open_epics === null || project.open_epics === undefined ? 'Epics not known' : counted(project.open_epics, 'Epic');
-    controls.counts.textContent = ' · ' + epicsCount + ' · ' + counted(project.run_count, 'Run');
+    // Each count in its own part (.heading-count in style.css never breaks), so a heading
+    // wrapping over two lines on the phone cannot part a number from its word (fac-as77.24.10).
+    controls.counts.textContent = '';
+    controls.counts.append(makeElement('span', 'heading-count', ' · ' + epicsCount));
+    controls.counts.append(makeElement('span', 'heading-count', ' · ' + counted(project.run_count, 'Run')));
     // The project's own Asks first, at its level, before
     // the Epic sections inside it: each block is placed by its
     // position among them, so they stay first however often data arrives.
@@ -1266,6 +1443,7 @@ function render(data) {
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
       const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++, epic.ask_count);
+      heldSections.push({ header: epicEntry.header, words: project.project + ' \u203a ' + (epic.name || epic.id), waiting: epic.ask_count, section: epicEntry.section, parentSection: projectEntry.section });
       // That section's information icon (fac-as77.24.2): only its Epic's Runs.
       runsInfoIcon(epicKey + '\0runs', epicEntry.header, runsHref, project.project, epic.id);
       // The Epic Owner's own row, where one runs: under the summary, ahead
@@ -1282,6 +1460,9 @@ function render(data) {
   }
 
   noteQuestions(shownAsks);
+  // Wherever he has scrolled to by now, the held line is refreshed for the
+  // headings this render placed (fac-as77.24.10).
+  updateHeldLine();
 }
 
 const parentOf = (element) => element.parentNode || element.parent;
@@ -1323,6 +1504,17 @@ function showHashTarget() {
   }
 
   if (typeof target.scrollIntoView === 'function') {target.scrollIntoView();}
+
+  // The page's scroll padding (style.css) leaves room for the held line;
+  // the answer message stands above that line while it stands there, so
+  // landing leaves its height too and the question's first line is not
+  // under either (fac-as77.24.10).
+  const above = answerHeight();
+
+  if (above && typeof window !== 'undefined' && typeof window.scrollBy === 'function') {
+    window.scrollBy(0, -above);
+    updateHeldLine();
+  }
 }
 
 async function load() {

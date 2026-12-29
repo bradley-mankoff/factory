@@ -13,9 +13,8 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
-import { launch, png } from "./fixtures/chrome.ts";
-import type { BrowserContext, Colour, FrameLocator, Page } from "./fixtures/chrome.ts";
+import { openPage, png, until } from "./fixtures/chrome.ts";
+import type { Colour, FrameLocator, Page } from "./fixtures/chrome.ts";
 import { factoryHome } from "./fixtures/factory-home.ts";
 import type { ArchonRun } from "./fixtures/factory-home.ts";
 import { pause, servePage } from "./fixtures/page-server.ts";
@@ -61,32 +60,6 @@ const gatePage = async (demo: (demos: string) => void): Promise<PageServer> => {
 	mac.runs([gateRun(folder)]);
 
 	return servePage(mac);
-};
-
-/** Chrome open on the page at 375 by 812, closed when the test ends, or null where `launch` skipped it. */
-const openPage = async (t: TestContext, address: string): Promise<{ page: Page; context: BrowserContext } | null> => {
-	const browser = await launch(t);
-
-	if (browser === null) {return null;}
-
-	t.after(() => browser.close());
-	const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true });
-	const page = await context.newPage();
-
-	await page.goto(address);
-
-	return { page, context };
-};
-
-/** Polls `find` until it holds something, failing with what never came. */
-const until = async <Found>(what: string, find: () => Promise<Found | false | null | undefined>, seconds = 30): Promise<Found> => {
-	for (const end = Date.now() + seconds * 1000; ; await pause(0.2)) {
-		const found = await find();
-
-		if (found) {return found;}
-
-		assert.ok(Date.now() < end, `never saw ${what}`);
-	}
 };
 
 /** Taps the folded project's heading, opening the section the question stands in, as he does to reach it: sections stay folded, their red number saying what waits inside. */
