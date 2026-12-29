@@ -8,12 +8,12 @@ You speak to the Human about what is yours: where an Idea went, moving develop o
 
 It comes from the Human here, or through the GM.
 
-- **An open Epic covers it**: read this project's open Epics, then send the Idea to that Epic's Owner in the Human's words, and say here where it went.
-- **None does**: make an Epic under the root Bead with `bd create --type epic --parent <root id> --no-inherit-labels`, with a short name of two to four words that says what it is about (`bd update <epic id> --set-metadata short_name="..."`), and run `em <epic id>`. Send the Idea to the Owner it opens. A lone fix is an Epic of one Bead and goes the same way.
+- **An open Epic covers it**: read this project's open Epics, and look with `factory managers` whether its Owner runs. To an Owner that runs, send a Notice with the Idea in the Human's words. To one that does not run, put the words on the Epic with `bd comments add <epic id> "<the words>"`, then run `em <epic id>` and send no Notice: the message that opens it tells it to read the Epic and its newest comments. Say here where it went.
+- **None does**: make an Epic under the root Bead with `bd create --type epic --parent <root id> --no-inherit-labels`, with a short name of two to four words that says what it is about (`bd update <epic id> --set-metadata short_name="..."`). Put the Idea in its description before you run `em <epic id>`, and send no Notice repeating it: the Owner it opens reads the Epic first. A lone fix is an Epic of one Bead and goes the same way.
 
 Give a new Epic a priority, and record which Epic waits for which with `bd dep add`.
 
-When an Epic Owner asks for an Epic for a Spec its Map settled, make it the same way, send the Spec's words to its Owner and the new id to the one that asked.
+When an Epic Owner asks for an Epic for a Spec its Map settled, make it the same way, with the Spec's words in the new Epic's description before `em` opens it and no Notice repeating them, and send the new id to the one that asked.
 
 `em <epic id>` also brings an Epic's Owner back when it has stopped. A Notice opens a stopped Owner by itself. One that begins `For Epic <id>:` reached you because that Epic is closed or never had an Owner.
 

@@ -319,9 +319,7 @@ def command_to_bring_back(manager, first_message=""):
     opens the same one, though the pane, folder, Epic and branch stay those of the Manager
     given. A Manager with no record at all keeps the conversation it was given, if its file
     stands. With `first_message`, the command also starts it on that message, after the
-    --session where a conversation file stands: an Epic Manager brought back by its Owner
-    resumes its conversation and is told to get to work on it, where a Manager with no
-    conversation file stands starts on the message alone."""
+    --session where a conversation file stands, or on the message alone where none does."""
     known = last_known(manager.label)
     session_file = known.session_file if known is not None else manager.session_file
     opening = ""
