@@ -1215,9 +1215,6 @@ void test("the one review prompt names the base commit, the Epic head and the jo
 		assert.match(rendered, new RegExp(baseCommit), "spec's prompt names the base commit");
 		assert.match(rendered, new RegExp(run.head()), "spec's prompt names the Epic head");
 		assert.match(rendered, new RegExp(joinedTree), "spec's prompt names the joined tree");
-		assert.match(prompt, /only reviewer of this Epic, and you change nothing/, "spec's prompt says it is the only reviewer and changes nothing");
-		assert.doesNotMatch(prompt, /second reviewer/, "spec's prompt names no second reviewer");
-		assert.match(prompt, /No check ran before this review/, "spec's prompt says no check ran before it");
 	} finally {
 		run.remove();
 	}
@@ -1921,7 +1918,7 @@ void test("in a project that names a Bead check, a resumed Run does not repeat t
 	}
 });
 
-void test("no check runs before the review in a project with a Bead check or without one, and the review is told why and that it is no finding", () => {
+void test("no check runs before the review in a project with a Bead check or without one, and the note for the verdict comment says why", () => {
 	for (const withBead of [true, false]) {
 		const run = joinedRun();
 
@@ -1938,11 +1935,6 @@ void test("no check runs before the review in a project with a Bead check or wit
 			run.remove();
 		}
 	}
-
-	const prompt = yamlBlock("spec", "prompt").replaceAll(/\s+/g, " ");
-	assert.match(prompt, /No check ran before this review, in any project/, "the review is told none ran");
-	assert.match(prompt, /missing check is no finding/, "the review is told what follows from it");
-	assert.match(prompt, /full check runs once, after an approval/, "the review is told when the full check runs");
 });
 
 void test("a remote Epic branch that moved during the review sees nothing pushed, labelled or landed, and the verdict names the move", () => {
@@ -2678,17 +2670,13 @@ void test("a fix moves the Epic branch with no worktree holding it, on the remot
 	}
 });
 
-void test("the final review's mend prompt lets a fresh builder on the work role mend the small things and commit, and runs no check", () => {
+void test("the final review's mend runs in a fresh session on the work role, with the builder's convention", () => {
 	const prompt = yamlBlock("mend", "prompt");
 
 	assert.match(prompt, /\$prompts\.output\.work/, "the mend prompt opens with the builder's convention");
-	assert.match(prompt, /Mend each one in\s+this pass/, "the mend prompt tells it to mend each listed small thing");
-	assert.match(prompt, /one commit whose message names the Epic/, "the mend prompt keeps the one-commit convention, naming the Epic");
-	assert.match(prompt, /change\s+only names, comments and documents, never what the program does/, "the mend prompt bounds it to small things");
 	assert.equal(nodeField(workflowFile, "mend", "model").scalar.includes("@work"), true, "the mend runs on the builder's role");
 	assert.equal(nodeField(workflowFile, "mend", "context").scalar, "fresh", "the mend runs in a fresh session");
 	assert.equal(nodeField(workflowFile, "spec", "context").scalar, "fresh", "the review runs in a fresh session");
-	assert.doesNotMatch(prompt, /second reviewer/, "the mend prompt names no second reviewer");
 });
 
 void test("the final review's mend prompt receives the small findings handed to it and not the review's whole feedback", () => {

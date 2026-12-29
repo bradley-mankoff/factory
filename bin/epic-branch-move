@@ -3,7 +3,7 @@
 # to a review's fix commit, on origin and in the worktree holding the branch.
 #
 # The one move factory-epic-review's approve-epic node makes when its builder
-# committed mends on the joined commit and the full check passed on them.
+# committed repairs or mends on the joined commit and the full check passed on them.
 # After the Profile's protection and origin's head are checked, it fast-forwards
 # the worktree the Epic branch is checked out in (the Epic Manager's) to the fix
 # commit first, and only then pushes with a lease insisting origin still stands
