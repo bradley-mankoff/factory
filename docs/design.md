@@ -42,7 +42,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Starts that wait | `run-requests/`, one file for each, written by `bin/run-slots` and taken back with `factory unqueue` | `factory runs` |
 | Managers, sessions, tokens, guides opened | `record.db`, written by each agent about itself | `factory managers`, `factory sessions`, `factory costs`, `factory guides` |
 | What happened | `news.jsonl`, with a bookmark for each reader | `factory news` |
-| This Mac's choices | the Profile | `factory settings` |
+| This Mac's choices | the Profile | `factory settings`, the Settings page |
 | A project's own choices, of who approves its Specs and how it lands | `.archon/.env` in its main checkout | `factory settings <KEY> --here` |
 | Which add-ons each pi loads | the list in `bin/factory_core/addons.py` and this Mac's `ADDONS` | `factory settings ADDONS` |
 | Which models a role runs on | the Chains file | `/chains`, the status page's Chains page, `bin/archon-roles` |
@@ -53,7 +53,7 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 
 ## What runs with nobody asking
 
-- **The status page** (`bin/hub-serve`) shows what is going and what waits on the Human, and takes his answers.
+- **The status page** (`bin/hub-serve`) shows what is going and what waits on the Human, takes his answers, and shows and changes this Mac's settings.
 - **The Run queue** (`bin/run-slots`): a start that has to wait is a written request. Every twenty seconds a look starts the first of them in the build order (`bin/factory_core/build_order.py`), when there is room.
 - **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order, counting one with an open Epic at P0 as P0. It offers the place again at the end of each of its Manager's turns, and `factory resume` hands out the free places after a pause.
 - **Upkeep** (`factory upkeep`): an update, or an install that applies a changed setting, goes in beside the Runs that are going, and no Run starts while the installer works. Only one with another Archon, or with records the version in use cannot share, waits until no Run is going or paused.

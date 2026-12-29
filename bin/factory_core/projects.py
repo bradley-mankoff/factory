@@ -43,7 +43,7 @@ import sys
 from factory_core.build_order import project_level
 from factory_core.reads import bd_json, has_branch, run_bounded
 from factory_core import settings
-from factory_core.place import BIN, USAGE, file_value
+from factory_core.place import BIN, file_value, verb_usage
 
 
 # The label naming a project's root Bead, the Epic standing for the project itself.
@@ -443,7 +443,7 @@ def floor(argv):
     may be, and changes nothing (fac-as77.22.1).
     """
     if len(argv) > 1:
-        sys.exit(f"factory: floor takes a priority (P0 to P4) or none, or no argument to show the floor\n{USAGE}")
+        sys.exit(f"factory: floor takes a priority (P0 to P4) or none, or no argument to show the floor\n{verb_usage('floor')}")
     old = priority_floor()
     if not argv:
         if old is None:
@@ -496,7 +496,7 @@ def roadmap(argv):
             as_json = True
             argv = argv[1:]
         else:
-            sys.exit(f"factory: roadmap does not take '{argv[0]}'\n{USAGE}")
+            sys.exit(f"factory: roadmap does not take '{argv[0]}'\n{verb_usage('roadmap')}")
     repos = listed_repos()
     entries = []
     for repo, _group in repo_groups(repos):

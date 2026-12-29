@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Leaves a line for another project's Project Manager, starting that Manager first when none runs.
+"""Leaves a line for another project's Project Manager, which tell-pm opens when it has stopped.
 
-    report-pm <project folder> "<one line>"
+    report-pm [--now] <project folder> "<one line>"
 
-The line reaches it as a Notice. When no Project Manager runs there, one is opened in a new herdr
-space that takes no focus, and the line is left only once its session has taken its pane's Notices,
-because an earlier one would be recorded as already acted on. Three cases start nothing: a project
-below this Mac's priority floor, one that is paused or retired, and any project when the caller is
-inside a Run, which opens nothing in the person's own herdr. The line is then kept beside the Notice
-file and delivered when that Manager next starts.
+The folder it is given stands for itself when it is on this Mac's list of projects, and for
+its main checkout otherwise: a listed linked checkout's line goes to its own Project Manager
+in that checkout, and a line from an Epic's worktree goes to the project's own Project
+Manager. The line reaches it as a Notice, and --now means what it does in bin/tell-pm. That program alone
+writes the line, before anything is opened, and opens the Manager under the one rule in
+factory_core.managers.why_it_waits: a project below this Mac's priority floor, one that is paused
+or retired, and any project when the caller is inside a Run open nothing there, and the line waits
+unread in the Project Manager's Notice file for its next session, with the reason told in the
+same moment. A Project Manager that has never run is opened too (--open-new), and waited for: in a tab
+beside the project's other Managers where one runs, and otherwise in a new space.
 
 A line one Manager sends another also goes into the news, for the person's catch-up. When the line
 cannot be left the command says why and exits nonzero. --woken marks the Factory's own waking
@@ -19,52 +23,37 @@ import subprocess
 import sys
 
 from factory_core import news
-from factory_core.managers import START, ManagerNotStarted, find, label_for, open_in_new_space, refusal_inside_a_run
-from factory_core.place import BIN
-from factory_core.projects import below_priority_floor, priority_floor, project_name, project_roadmap
+from factory_core.managers import folder_it_stands_for, label_for, leave_line, project_of_folder
 
 
-def why_it_waits(folder):
-    """Why a project is not to be opened for a report, or ""."""
-    if refusal_inside_a_run("report-pm"):
-        return "is not opened from inside a Run"
-    entry = project_roadmap(folder)
-    if entry.get("state") in ("paused", "retired"):
-        return f"is {entry['state']}"
-    floor = priority_floor()
-    return f"is below the priority floor P{floor}" if below_priority_floor(entry, floor) else ""
-
-
-def leave(label, line, *how):
-    told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", *how, label, line], capture_output=True, text=True)
-    if told.returncode != 0:
-        sys.exit(f"report-pm: the line was not left for {label}: {(told.stderr or told.stdout).strip()}")
+def leave(folder, label, line, *how):
+    """Leaves the line through bin/tell-pm, in the target project, and relays what it says."""
+    told = leave_line("tell-pm", "--known", "--open-new", *how, label, line, cwd=folder)
+    if not told.left:
+        if "did not answer within" in told.trouble:
+            # No answer came, so whether the line stands in its file cannot be told from
+            # the answer: say may, rather than that it was not left.
+            sys.exit(f"report-pm: {told.trouble}, so the line may already stand in {label}'s Notice file")
+        sys.exit(f"report-pm: the line was not left for {label}: {told.trouble}")
+    if told.said:
+        print(told.said)
 
 
 def main(argv):
-    woken = argv[:1] == ["--woken"]
-    argv = argv[1:] if woken else argv
+    options = set()
+    while argv[:1] and argv[0] in ("--woken", "--now"):
+        options.add(argv[0])
+        argv = argv[1:]
+    woken, now = "--woken" in options, ["--now"] if "--now" in options else []
     if len(argv) != 2 or not argv[1].strip():
-        sys.exit('usage: report-pm <project folder> "<one line>"')
+        sys.exit('usage: report-pm [--now] <project folder> "<one line>"')
     folder, line = os.path.abspath(os.path.expanduser(argv[0])), argv[1]
     top = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True, text=True) if os.path.isdir(folder) else None
     if top is None or top.returncode != 0:
         sys.exit(f"report-pm: {folder} is not a project")
-    folder = top.stdout.strip()
-    label, name = label_for(folder), project_name(folder)
-    if find(label) is None:
-        waits = "" if woken else why_it_waits(folder)
-        if waits:
-            leave(label, line, "--held")
-            print(f"report-pm: {name} {waits} and no Project Manager runs there, so the line waits until that Manager next starts.")
-        else:
-            try:
-                open_in_new_space(folder, label, START, "report-pm")
-            except ManagerNotStarted as failure:
-                sys.exit(f"report-pm: {label} is not running and did not start ({failure}), so the line was not left.\nStart it by hand: cd {folder} && {START}, then send it again.")
-            leave(label, line)
-    else:
-        leave(label, line)
+    folder = folder_it_stands_for(top.stdout.strip())
+    label, name = label_for(folder), project_of_folder(folder)
+    leave(folder, label, line, *(["--woken"] if woken else []), *now)
     sender = os.environ.get("FACTORY_PM_AGENT") or ""
     if not woken and sender != "gm":
         news.happened(news.REQUEST, name, f"{sender or 'A Project Manager'} asked {name}: {line}")

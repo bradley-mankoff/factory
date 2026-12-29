@@ -36,18 +36,18 @@ case ${3:-} in
 		exit 2
 		;;
 esac
-base=
-profile=$HOME/.config/factory/profile
-if [ -f "$profile" ]; then
-	# The Profile is a plain shell file, so it is sourced as install and start do; a DEMOS_URL
-	# the caller's shell inherited must not stand in for one the Profile does not name.
-	base=$(
-		unset DEMOS_URL
-		# shellcheck source=/dev/null
-		. "$profile" >/dev/null 2>&1
-		printf '%s' "${DEMOS_URL-}"
-	)
-fi
+# readlink -f, as gm and pm resolve their link: the settings list stands beside the real
+# file, not beside a link to it.
+here=$(dirname "$(readlink -f "$0")")
+# DEMOS_URL is asked of the one settings list in one call: a mistyped line there keeps its
+# last good value (none where none was ever noted), with its warning on stderr, so a caller
+# reading only stdout is not troubled by it. A DEMOS_URL the caller's shell inherited never
+# stands in for one the list does not name. Where the list cannot be asked, the file's path
+# is printed, as where no DEMOS_URL is named.
+unset DEMOS_URL
+demos_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$here" DEMOS_URL) || demos_settings=
+eval "$demos_settings"
+base=${DEMOS_URL:-}
 base=${base:-$demos}
 for ending in $endings; do
 	[ -s "$demos/$run.$ending" ] || continue

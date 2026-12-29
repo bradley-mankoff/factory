@@ -5,7 +5,10 @@
 
 herdr runs it in a pane after its server restarts, in place of the plain pi it would start: each
 Manager reports this command at its start (project-manager/factory-manager.ts). It takes the newest
-Manager the Factory's record names for the pane, and becomes that Manager's launcher.
+Manager the Factory's record names for the pane and becomes that Manager's launcher. Which
+conversation that is -- the newest file that still exists among the label's records, where the
+newest record names none -- is factory_core.managers.command_to_bring_back's choice, asked there
+through last_known, so this program chooses no conversation itself.
 """
 import os
 import sys

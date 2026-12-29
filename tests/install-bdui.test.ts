@@ -70,28 +70,24 @@ const listRun = (home: string, env: NodeJS.ProcessEnv) => {
 	return spawnSync("sh", [], { cwd: home, encoding: "utf8", env: { ...env, FACTORY_TTY: tty }, input: readFileSync(command, "utf8") });
 };
 
-void test("the one command names the Beads board where login-jobs is ticked and not where it is unticked", () => {
-	const ticked = makeMac({ profile: profileWithParts("login-jobs") });
-	const unticked = makeMac({ profile: profileWithParts("commands") });
+void test("the one command says the Beads board hangs on login-jobs where a Profile stands, and names it plainly where none does", () => {
+	// The listing is printed before the release is fetched, so it cannot ask the release
+	// being installed what PARTS names; install asking from that release is what acts.
+	for (const profile of [profileWithParts("login-jobs"), profileWithParts("commands"), squashProfile.replace(/^PARTS=/m, "FACTORY_ADDONS=")]) {
+		const mac = makeMac({ profile });
 
-	try {
-		const listed = listRun(ticked.home, ticked.env);
-		assert.match(listed.stdout, /^- beads-ui \(the Beads board, started at login\)$/m, "the list names the Beads board when login-jobs is ticked");
-
-		const plain = listRun(unticked.home, unticked.env);
-		assert.doesNotMatch(`${plain.stdout}${plain.stderr}`, /Beads board/, "the list names no board when login-jobs is unticked");
-	} finally {
-		rmSync(dirname(ticked.home), { recursive: true, force: true });
-		rmSync(dirname(unticked.home), { recursive: true, force: true });
+		try {
+			assert.match(listRun(mac.home, mac.env).stdout, /^- beads-ui \(the Beads board, started at login, if this Mac's Profile names login-jobs\)$/m, "the list says what the board hangs on");
+		} finally {
+			rmSync(dirname(mac.home), { recursive: true, force: true });
+		}
 	}
-});
 
-void test("on a Profile from before PARTS, the one command says the Beads board depends on login-jobs", () => {
-	const mac = makeMac({ profile: squashProfile.replace(/^PARTS=/m, "FACTORY_ADDONS=") });
+	const bare = makeMac();
 
 	try {
-		assert.match(listRun(mac.home, mac.env).stdout, /^- beads-ui .*if this Mac's Profile names login-jobs/m);
+		assert.match(listRun(bare.home, bare.env).stdout, /^- beads-ui \(the Beads board, started at login\)$/m, "with no Profile the board is named plainly, as setup ticks every part by default");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		rmSync(dirname(bare.home), { recursive: true, force: true });
 	}
 });

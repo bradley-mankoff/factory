@@ -5,6 +5,7 @@ import copy
 import os
 import threading
 import time
+from factory_core import managers
 from factory_core.page.main_screen import (
     _BUILD_READS, build_data, counts_of, group_into_epics, managers_of_epics_up, page_order, project_manager_pane,
     project_state,
@@ -303,7 +304,7 @@ def _refresh_changed_project(repo, folder, signature, generation):
             # alone takes no Manager with it: their Epics hold as read, with
             # no Owner facts filled in.
             try:
-                panes = managers_of_epics_up([repo]).get(project_name(repo), [])
+                panes = managers_of_epics_up([repo], managers.running()).get(project_name(repo), [])
             except Exception:
                 panes = None
             if panes is None:

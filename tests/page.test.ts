@@ -10,7 +10,7 @@ import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { factoryHome, root } from "./fixtures/factory-home.ts";
+import { PROFILE_ENDING_DEMOS_LINK, factoryHome, root } from "./fixtures/factory-home.ts";
 import type { ArchonRun, Bead, Home } from "./fixtures/factory-home.ts";
 import { asksOf, pause, servePage } from "./fixtures/page-server.ts";
 import type { Ask, PageData, PageServer, Run } from "./fixtures/page-server.ts";
@@ -259,6 +259,7 @@ void test("while Archon cannot be read the page still shows the Managers and the
 	const page = await servePage(mac);
 	const data = await page.data();
 	assert.deepEqual([data.counts, asksOf(data, "alpha").length], [{ projects: 1, epics: 1, runs: 0 }, 1]);
+	assert.deepEqual([data.runs_building, data.projects_going], [null, null], "what goes now is not known while Archon cannot be read, not stated as a number");
 	assert.match((await page.ask("/runs/data.json")).body, /Archon could not be read/);
 });
 
@@ -427,7 +428,8 @@ void test("a question's comments and Spec are read once while no Bead changes, a
 	ask(mac, folder, "alpha-2", "decision", "Which one?");
 	const page = await servePage(mac, { HUB_CACHE_SECONDS: "0" });
 	const reads = () => ["comments alpha-1 ", "comments alpha-2 ", "show alpha-1 "].map((call) => mac.log("bd").split("\n").filter((line) => line.startsWith(call)).length);
-	const pictures = () => mac.log("archon").split("\n").filter((line) => line.includes('"pending"')).length;
+	// Only the read of the Runs going asks for the pending ones with their steps, and it does once a picture.
+	const pictures = () => mac.log("archon").split("\n").filter((line) => line.includes('"pending"') && line.includes('"--verbose"')).length;
 
 	/** Polls until the server has made this many more whole pictures. */
 	const more = async (count: number): Promise<PageData> => {
@@ -443,10 +445,13 @@ void test("a question's comments and Spec are read once while no Bead changes, a
 	assert.equal(mac.run("factory", ["ask", "alpha-2", "decision", "--replace", "And now?"], { cwd: folder }).status, 0);
 	// Waited for, because a poll that has waited its two seconds for the re-read serves the last build.
 	await page.until("the replaced question", (data) => askOn(data, "alpha", "alpha-2")?.question === "And now?");
+	// A picture under way while the question was replaced may read once more, so the count starts after it.
+	await more(3);
+	const replaced = reads();
+	assert.ok(replaced.every((count, index) => count > before[index] + 1), "all are read again once a Bead changed");
 	const data = await more(3);
 	assert.deepEqual([askOn(data, "alpha", "alpha-2")?.question, askOn(data, "alpha", "alpha-1")?.spec], ["And now?", "The Spec."]);
-	// Counted from before the first picture, because a build already running may read the change before the ask returns.
-	assert.deepEqual(reads(), before.map((count) => count + 2));
+	assert.deepEqual(reads(), replaced, "and not again while none changes");
 });
 
 void test("a read of comments that failed is tried again in the next picture, though no Bead changed", async () => {
@@ -886,17 +891,20 @@ void test("the page's key is kept where its owner alone can read and write it, a
 	assert.ok(third.length >= 32, "an empty file is no key");
 });
 
-void test("the server says nothing about an answer when all went well, and what went wrong when no Manager runs to act on it", async () => {
+void test("the server says nothing about an answer when all went well, and names the pane a started but slow Manager waits in", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
 	ask(mac, folder, "alpha-1", "decision", "Which one?", "em-alpha-alpha-1");
 	ask(mac, folder, "alpha-2", "decision", "When?");
 	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
-	const page = await servePage(mac, { FACTORY_ANSWER_START_SECONDS: "0.5" });
+	// The Epic Manager's pane stands in space w1, where the Project Manager opens beside it.
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "pane-em-alpha-alpha-1", workspace_id: "w1", tab_id: "t1" }] } }));
+	const page = await servePage(mac, { FACTORY_TELL_PM_START_SECONDS: "0.5" });
 	assert.deepEqual(await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "The second." }), { status: 200, message: "" });
 	const kept = await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-2"), answer: "Tonight." });
 	assert.equal(kept.status, 200);
-	assert.match(kept.message, /^factory: no Manager runs yet to act on it .*the answer waits for pm-alpha/);
+	assert.match(kept.message, /^factory: the answer waits for pm-alpha.*was started in pane .*look at that pane/, "a Manager that was started is named in its pane, never said to not run");
+	assert.doesNotMatch(kept.message, /no Manager runs yet|did not start|Start it by hand/);
 	assert.ok(bead(mac, "alpha", "alpha-2").labels?.includes("answered"));
 });
 
@@ -908,7 +916,7 @@ void test("only the person acts: the page's key, at this Mac's own address or ov
 	const page = await servePage(mac);
 	const serve = { Host: "mac.tailnet.ts.net", "X-Forwarded-For": "100.64.0.1", "Tailscale-User-Login": "person@example.com" };
 	const change = { project: "alpha", priority: 0 };
-	const acts = [["/priority", change], ["/floor", { floor: 0 }], ["/go", { project: "alpha" }], ["/go-all", {}], ["/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "Yes" }]] as const;
+	const acts = [["/priority", change], ["/floor", { floor: 0 }], ["/runs-limit", { runs: 9 }], ["/project-limit", { projects: 9 }], ["/go", { project: "alpha" }], ["/go-all", {}], ["/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "Yes" }]] as const;
 
 	for (const [who, headers] of Object.entries<Record<string, string>>({
 		"another name for the loopback address": { Host: "evil.example" },
@@ -933,6 +941,8 @@ void test("only the person acts: the page's key, at this Mac's own address or ov
 	assert.deepEqual(bead(mac, "alpha", "alpha-1").labels, ["waiting-on-human"], "none of them answered it");
 
 	assert.equal(bead(mac, "alpha", "alpha-root").priority, 2);
+	const limits = await page.data();
+	assert.deepEqual([limits.run_limit, limits.project_limit], [4, 4], "neither limit moved for anyone but the person");
 	assert.equal((await page.act("/priority", change, serve)).status, 200, "the person's own phone");
 	assert.equal((await page.ask("/data.json", { method: "POST" })).status, 405);
 });
@@ -990,6 +1000,148 @@ void test("go is not refused for the floor while the project has an open P0 Epic
 	assert.deepEqual([gone.status, /Get to work/.test(notices(mac, "pm-low"))], [200, true]);
 });
 
+void test("both limits stand in the facts with what goes now, and posting each change writes the Profile", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_RUNS=2\nMAX_PROJECTS=3\n");
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const beta = mac.project("beta", { beads: [epic("beta-1")] });
+	const gamma = mac.project("gamma", { beads: [epic("gamma-1")] });
+	mac.manager("pm-gamma", { role: "pm", folder: gamma, state: "working" });
+	mac.runs([
+		run("run-a", "alpha"),
+		run("run-b", "beta", { status: "paused", user_message: "pm-beta · beta-1", working_path: beta, question: "Right?" }),
+		run("run-else", "elsewhere"),
+	]);
+	const page = await servePage(mac);
+	const profile = (): string => readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8");
+	const data = await page.data();
+	// Building now counts every Run building on this Mac, a paused Run building nothing:
+	// alpha's and the unlisted project's, not beta's paused one. Going now holds a
+	// place as `factory motion` counts them: alpha and beta by their Runs, gamma by
+	// its working Project Manager.
+	assert.deepEqual([data.run_limit, data.runs_building, data.project_limit, data.projects_going], [2, 2, 3, 3]);
+	assert.equal((await page.act("/runs-limit", { runs: 6 })).status, 200);
+	assert.match(profile(), /^MAX_RUNS=6$/m);
+	assert.equal((await page.data()).run_limit, 6, "the next poll shows the new Run limit");
+	assert.equal((await page.act("/project-limit", { projects: null })).status, 200);
+	assert.match(profile(), /^MAX_PROJECTS=none$/m);
+	assert.equal((await page.data()).project_limit, null, "and no project limit once none is sent");
+	assert.equal((await page.act("/project-limit", { projects: 5 })).status, 200);
+	assert.match(profile(), /^MAX_PROJECTS=5$/m);
+	assert.equal((await page.data()).project_limit, 5);
+});
+
+void test("building now leaves out a dead Run the limit itself does not count", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_RUNS=2\n");
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const twentyMinutesAgo = new Date(Date.now() - 20 * 60_000).toISOString();
+	mac.runs([
+		run("run-live", "alpha"),
+		run("run-dead", "alpha", { owner: "unreachable", last_activity_at: twentyMinutesAgo }),
+		run("run-paused", "alpha", { status: "paused" }),
+	]);
+	const data = await (await servePage(mac)).data();
+	assert.equal(data.runs_building, 1, "only the live Run builds: a paused Run builds nothing, and a dead one holds no slot either (bin/run-slots, through runs.building())");
+});
+
+void test("when Archon's listing for how many build now does not answer in time, the count is blank and the page still appears", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_RUNS=2\n");
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	mac.runs([run("run-live", "alpha")]);
+	// Only the listing building() makes hangs: pending without --verbose. The Runs going are listed with --verbose, so they answer.
+	mac.stand("archon-hang-args", "--all --status pending");
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1" });
+	const data = await page.data();
+	assert.deepEqual([data.runs_building, data.projects_going, data.counts.runs], [null, 1, 1], "the count Archon could not answer in time is blank, beside the going count it did answer");
+});
+
+void test("when Archon hangs on every listing, the main page's data answers within the limit, with the projects shown and both counts from Archon blank", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	mac.runs([run("run-live", "alpha")]);
+	// Every Runs listing hangs, the going ones with --verbose and the building ones without; the gates read lists the paused Runs the same way inside `factory asks`, whose own per-read limit is shortened to a second here as the asks tests shorten it, so that read answers in time too.
+	mac.stand("archon-hang-args", "workflow runs --all");
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1", FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1" });
+	const began = Date.now();
+	const data = await page.data();
+	assert.ok(Date.now() - began < 5000, "the data answered within a few seconds of the one-second limit, not after a hanging listing");
+	assert.deepEqual(data.projects.map((each) => each.project), ["alpha"], "the projects are shown though Archon did not answer");
+	assert.deepEqual([data.runs_building, data.projects_going], [null, null], "both counts that come from Archon are blank, never stated as numbers");
+});
+
+void test("a limit change the hand-written Profile refuses names the setting, never its key", async () => {
+	const mac = factoryHome();
+	mac.profile("if true; then CLAUDE=yes; fi\nMAX_RUNS=2\nMAX_PROJECTS=3\n");
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac);
+	const profile = (): string => readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8");
+	const refused = await page.act("/runs-limit", { runs: 3 });
+	assert.deepEqual([refused.status, /change Runs building at once in the file by hand/.test(refused.message), refused.message.includes("MAX_RUNS")], [409, true, false], refused.message);
+	assert.equal(profile(), "if true; then CLAUDE=yes; fi\nMAX_RUNS=2\nMAX_PROJECTS=3\n", "nothing was written");
+});
+
+void test("a limit that is not allowed changes nothing, and the refusal says what is allowed", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_RUNS=2\nMAX_PROJECTS=3\n");
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac);
+	const profile = (): string => readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8");
+
+	for (const [path, payload, status, allowed] of [
+		["/runs-limit", { runs: -1 }, 409, /'-1' is not allowed for Runs building at once: it takes a whole number of at least 0/],
+		["/runs-limit", { runs: "many" }, 409, /it takes a whole number of at least 0/],
+		["/runs-limit", { runs: null }, 409, /it takes a whole number of at least 0/],
+		["/project-limit", { projects: -1 }, 409, /'-1' is not allowed for Projects going at once: it takes a whole number of at least 0, or none/],
+		["/project-limit", { projects: "many" }, 409, /it takes a whole number of at least 0, or none/],
+		["/project-limit", { projects: "5-" }, 409, /'5-' is not allowed for Projects going at once: it takes a whole number of at least 0, or none/],
+		["/runs-limit", { runs: "5-" }, 409, /'5-' is not allowed for Runs building at once: it takes a whole number of at least 0/],
+		["/runs-limit", { runs: true }, 409, /it takes a whole number of at least 0/],
+		["/project-limit", { projects: 1.5 }, 409, /'1.5' is not allowed/],
+		["/project-limit", { projects: [5] }, 409, /it takes a whole number of at least 0, or none/],
+		["/runs-limit", {}, 400, /must name/],
+		["/project-limit", {}, 400, /must name/],
+	] as const) {
+		const refused = await page.act(path, payload);
+		assert.deepEqual([refused.status, allowed.test(refused.message)], [status, true], `${path} ${JSON.stringify(payload)}: ${refused.message}`);
+	}
+
+	assert.equal(profile(), "MAX_RUNS=2\nMAX_PROJECTS=3\n", "nothing was written");
+	const data = await page.data();
+	assert.deepEqual([data.run_limit, data.project_limit], [2, 3], "the standing limits are unchanged");
+});
+
+void test("posting 0 to either limit saves 0, shows as 0, and an emptied project limit still means no limit", async () => {
+	const mac = factoryHome();
+	mac.profile("MAX_RUNS=2\nMAX_PROJECTS=3\n");
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const page = await servePage(mac);
+	const profile = (): string => readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8");
+
+	const runs = await page.act("/runs-limit", { runs: 0 });
+	assert.equal(runs.status, 200, runs.message);
+	assert.match(profile(), /^MAX_RUNS=0$/m);
+	assert.equal((await page.data()).run_limit, 0, "0 Runs building at once shows as 0, not as a missing limit");
+	const projects = await page.act("/project-limit", { projects: 0 });
+	assert.equal(projects.status, 200, projects.message);
+	assert.match(profile(), /^MAX_PROJECTS=0$/m);
+	assert.equal((await page.data()).project_limit, 0, "0 projects going at once shows as 0, not as no limit");
+	assert.equal((await page.act("/project-limit", { projects: null })).status, 200);
+	assert.match(profile(), /^MAX_PROJECTS=none$/m, "an emptied project box still saves as no limit");
+	assert.equal((await page.data()).project_limit, null);
+	assert.equal((await page.act("/runs-limit", { runs: 1 })).status, 200, "raising it again from 0 works as any other number does");
+	assert.equal((await page.data()).run_limit, 1);
+});
+
+void test("a limit written with thousands of digits, or a one followed by eighteen zeros, stands at the cap the slot holders enforce, not at nothing", async () => {
+	const mac = factoryHome();
+	mac.profile(`MAX_RUNS=${"9".repeat(5000)}\nMAX_PROJECTS=1000000000000000000\n`);
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	const data = await (await servePage(mac)).data();
+	assert.deepEqual([data.run_limit, data.project_limit], [1_000_000_000, 1_000_000_000]);
+});
+
 void test("a demo video plays from the demos folder, with the part a player asks for, and nothing outside it is served", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2"), epic("alpha-3"), epic("alpha-4")] });
@@ -1039,8 +1191,7 @@ void test("a demo slideshow is addressed from the demos folder beside the video,
 void test("a demo that could not be read is said to be unread, never gone", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
-	// The Profile ends the shell of bin/demos-link that reads it, so the real helper dies without an answer.
-	mac.profile("case $0 in */demos-link) kill -9 $$ ;; esac\n");
+	mac.profile(`${PROFILE_ENDING_DEMOS_LINK}\n`);
 	mac.runs([run("gate-1", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Right?" })]);
 	const page = await servePage(mac);
 	const shown = askOn(await page.data(), "alpha", "alpha-1");

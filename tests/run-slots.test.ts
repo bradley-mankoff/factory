@@ -9,7 +9,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised, root } from "./fixtures/factory-home.ts";
+import { factoryHome, promised, root, stopManager } from "./fixtures/factory-home.ts";
 import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
 import type { Answer, ArchonRun, Home } from "./fixtures/factory-home.ts";
 
@@ -268,6 +268,37 @@ void test("a start with a free place answers with its Run's id and leaves nothin
 	assert.deepEqual(readdirSync(join(mac.factory, "run-requests")).filter((name) => /\.(json|log)$/.test(name)), []);
 });
 
+void test("with 0 Runs building at once a start waits though nothing builds, and begins once the limit is 1", () => {
+	const mac = withPlaces(0);
+	const appa = mac.project("appa", { beads: [epic("appa-epic1", 2), piece("appa-epic1.1", 2, "appa-epic1")] });
+	mac.runs([]);
+
+	const said = build(mac, appa, "appa-epic1.1");
+	assert.match(said, /queued for a free Run slot/, said);
+	assert.match(said, /0 Runs may build at once and 0 already do\./, "nothing builds, and still no start begins");
+	assert.doesNotMatch(said, /already do: \./, "with nothing building there is no list of Runs to name after the colon");
+	assert.deepEqual(started(mac), []);
+	assert.deepEqual(waitingBeads(mac), ["appa-epic1.1"], "the start waits as a written request");
+
+	look(mac);
+	assert.deepEqual(started(mac), [], "a later look starts nothing either, though nothing builds");
+
+	mac.profile("MAX_RUNS=1\n");
+	look(mac);
+	assert.deepEqual(started(mac), ["appa-epic1.1"], "raising the limit to 1 lets the waiting start go at once");
+	assert.deepEqual(waiting(mac), []);
+});
+
+void test("a Run limit of one followed by eighteen zeros caps at a billion in the holder too, as the page shows, and does not read as 0", () => {
+	const mac = withPlaces(1);
+	mac.profile(`MAX_RUNS=${"1" + "0".repeat(18)}\n`);
+	const appa = mac.project("appa", { beads: [epic("appa-epic1", 2), piece("appa-epic1.1", 2, "appa-epic1")] });
+	mac.runs([]);
+
+	build(mac, appa, "appa-epic1.1");
+	assert.deepEqual(started(mac), ["appa-epic1.1"], "the huge limit the page caps at a billion lets the start go, instead of reading as the 0 that stops every start");
+});
+
 void test("requests that stand after a restart start each exactly once, by project, then Epic, then piece", () => {
 	// Asked for in this order: a P0 piece of a P1 Epic in a P2 project, a P1 piece of a P2 Epic in a P1
 	// project, and a P3 piece of a P1 Epic in that P1 project (fac-as77.168.1).
@@ -394,6 +425,21 @@ void test("a request that starts gives the pane that asked the Run's id", () => 
 	const told = notices(mac, "pm-appa");
 	assert.equal(told.length, 1, told.join("\n"));
 	assert.match(told[0], /factory-build Run for Bead appa-epic1\.1 you queued is now Run 00000000-1111-1111-1111-111111111111/);
+});
+
+void test("a request that starts tells its pane without opening its stopped Manager, and one Archon refuses opens it", async () => {
+	for (const refused of [false, true]) {
+		const { mac, appa } = fullMac();
+		await stopManager(mac.manager("pm-appa", { role: "pm", folder: appa, pane: "p1", state: "idle" }));
+		build(mac, appa, "appa-epic1.1");
+
+		if (refused) {mac.stand("archon-refuses", "appa-epic1.1");}
+
+		mac.runs([]);
+		look(mac);
+		assert.equal(notices(mac, "pm-appa").length, 1);
+		assert.equal(/workspace create/.test(mac.log("herdr")), refused, mac.log("herdr"));
+	}
 });
 
 void test("a call whose look starts a request ahead of its own says that its own waits", () => {

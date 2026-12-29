@@ -218,10 +218,25 @@ details details details { margin-left: var(--size-4); }
 .spec-review details { margin: var(--size-1) 0; }
 .closed-beads { margin: var(--size-1) 0; }
 .change-address { overflow-wrap: anywhere; margin: var(--size-1) 0; }
+/* Every small message on the main page and on the Settings page (a refusal, a failure, a saved change, help and Sending… alike, at the floor, the limits, a project's priority, the go buttons and an answer on the main page, and beside each setting and in its help lines on the Settings page): smaller than the text around it, and coloured by its kind — red for a refusal or failure, green for saved, and the page's muted colour for help. The colours are the page's own tokens, which the dark block redefines, so each kind reads in light and in dark; the two-class selectors stand over a placing rule's own colour. The words still say whether it worked: colour only marks them. */
+.small-message { font-size: .85em; overflow-wrap: anywhere; }
+.small-message.small-message-error { color: var(--failed); }
+.small-message.small-message-saved { color: var(--ok); }
+.small-message.small-message-help { color: var(--muted); }
 .priority-message, .go-message { display: block; font-weight: 400; margin-top: var(--size-1); }
 .priority-message:empty, .global-message:empty, .go-message:empty { display: none; }
 #global { margin: var(--size-2) 0 var(--size-3); }
-#global button, #global select { font-size: var(--font-size-1); margin-left: var(--size-2); }
+#global button, #global select, #global input { font-size: var(--font-size-1); margin-left: var(--size-2); box-shadow: var(--shadow-2); }
+#global select, #global input { padding: var(--size-2); }
+/* Each limit on its own line under the floor row, its name, box and how many there are now on one line (the box gives way first when a phone is narrow, which keeps them on one line at 375px, though flex-wrap can still drop the count at narrower widths or with much longer counts), a gap before the count, and its refusal on its own line inside its place, never running into the next control. */
+#global .global-limit { display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--size-2); }
+#global .limit-label, #global .limit-now { white-space: nowrap; flex: none; }
+#global .limit-now { margin-left: var(--size-2); }
+#global .global-limit input { box-sizing: border-box; flex: 1 1 2.5rem; min-width: 2.5rem; max-width: 4.5rem; }
+#global .global-limit .global-message { flex: 1 1 100%; margin-top: var(--size-1); }
+/* While a limit stands at 0, what that means on its own line under the control, through every refresh. */
+#global .global-limit .limit-zero { flex: 1 1 100%; margin-top: var(--size-1); }
+#global .global-limit .limit-zero:empty { display: none; }
 summary select, summary button { font-size: var(--font-size-1); margin-left: var(--size-2); }
 /* The control that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: a tap target beside the heading's words, set off by a thumb's gap, looking like something to tap — a border and the page's drop shadow — and at least a thumb's tap across and down, so a tap that just misses it does not fold the section instead. The section heading itself stays bare: its fold mark is the tap that opens the section. */
 .runs-info-icon { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: var(--size-2); text-decoration: none; background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); padding: var(--size-2) var(--size-3); }
@@ -298,9 +313,58 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .settings-group { font-weight: var(--font-weight-7); margin-top: var(--size-3); }
 .settings-field { padding: var(--size-1) 0; }
 .settings-field-name { font-weight: var(--font-weight-6); }
-.settings-help, .settings-message { color: var(--muted); font-size: var(--font-size-fluid-0); }
+.settings-help, .settings-message { color: var(--muted); }
 .settings-message:empty { display: none; }
 .settings-entry { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; }
+/* A mistyped setting's warning, at the top of the main page and beside its setting on the Settings
+   page alike: the caution colour at the size of the text around it, never the small messages'
+   red, which means something waits or was just refused. The page offers a break after each
+   slash in a path (appendWithSlashBreaks in shared.js), so a long path goes to the next line
+   there; a single word longer than the line may still break, so the page never grows wider
+   than the phone. */
+#setting-warnings:empty { display: none; }
+.setting-warning { color: var(--caution); margin: var(--size-1) 0; overflow-wrap: break-word; }
+/* The warning's link is worth opening, so it looks like a button as every tappable thing here does,
+   on a line of its own above the warning's sentence on the main page. */
+.setting-warning a { display: flex; align-items: center; width: fit-content; max-width: 100%; box-sizing: border-box; min-height: 2.5rem; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); padding: 0 var(--size-2); text-decoration: none; }
+/* The Settings page: one column for a thumb, each group's heading staying at the top while its
+   settings scroll under it, each setting's control full width and its buttons bordered and
+   shadowed as every tappable thing here is. */
+#settings-load-message:empty { display: none; }
+#settings-load-message { color: var(--caution); }
+.setting-group { border-top: var(--border-size-1) solid var(--line); padding: 0 0 var(--size-2); }
+.setting-group-name { position: sticky; top: 0; background: var(--bg); font-size: var(--font-size-3); margin: 0; padding: var(--size-2) 0; }
+.setting { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0 var(--size-2); scroll-margin-top: 3rem; }
+.setting-name { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-1); }
+/* A setting saved whose change counts only after Apply, marked until an install runs with it:
+   the caution colour, as a mistyped setting's warning is, at the size around it. */
+.setting-not-applied { color: var(--caution); margin: var(--size-1) 0; overflow-wrap: anywhere; }
+.setting-not-applied:empty { display: none; }
+/* The Apply turn at the top of the Settings page: its words, a failed turn's last lines kept
+   readable at phone width, and its buttons bordered and shadowed as every tappable thing here is. */
+.apply-settings { margin: 0 0 var(--size-3); }
+.apply-settings-name { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-1); }
+.apply-words, .apply-last-lines { overflow-wrap: anywhere; margin: var(--size-1) 0; }
+/* How the turn ended, in the small messages' colours: red for a failure, green for a success,
+   so a failed Apply is not easy to miss beside a plain waiting line. */
+.apply-words.apply-failed, .apply-last-lines.apply-failed { color: var(--failed); }
+.apply-words.apply-done { color: var(--ok); }
+.apply-last-lines { white-space: pre-wrap; }
+.apply-settings button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-shadow: var(--shadow-2); }
+.apply-message:empty { display: none; }
+.setting-description, .setting-note, .setting-help { overflow-wrap: anywhere; }
+.setting-description { margin: var(--size-1) 0; }
+.setting .setting-input { font-size: var(--font-size-1); width: 100%; box-sizing: border-box; padding: var(--size-2); margin: var(--size-1) 0; box-shadow: var(--shadow-2); }
+.setting-addons { font-family: var(--font-mono); font-size: var(--font-size-fluid-0); }
+.setting-choices { display: flex; flex-wrap: wrap; gap: var(--size-2) var(--size-3); margin: var(--size-1) 0; }
+.setting-choice { display: inline-flex; align-items: center; gap: var(--size-1); min-height: 2.5rem; }
+.setting-choice input { width: 1.25rem; height: 1.25rem; flex: none; }
+.setting-help-lines, .setting-notes { margin: var(--size-1) 0; }
+.setting-note { margin: var(--size-1) 0; }
+.setting button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-shadow: var(--shadow-2); }
+.setting-message:empty { display: none; }
+.setting-confirmation { border: var(--border-size-1) solid var(--caution); border-radius: var(--radius-2); background: var(--surface); padding: var(--size-2) var(--size-3); margin: var(--size-2) 0; }
+.setting-confirmation-words { margin: var(--size-1) 0; overflow-wrap: anywhere; }
 /* The Chains screen: one role after another in one column, each entry's model whole on a line of its own, so a long model name wraps inside the screen at a phone width instead of widening it. Its hues mean one thing each, as the Runs page's do: green for the model in use and for a save that landed, yellow for the ones standing by to take over, red for a refusal and for a model this Mac can no longer use, grey for a model nobody has chosen yet and while a save is on its way (--waiting orange stays reserved for what waits on the person). An unavailable or empty entry wears its own state's colour wherever it stands, first included, never the in-use green. */
 .chain-role { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0 var(--size-3); }
 .chain-role-name { position: sticky; top: 0; z-index: 1; background: var(--bg); font-size: var(--font-size-2); margin: 0; padding: var(--size-2) 0; overflow-wrap: anywhere; }

@@ -25,7 +25,7 @@ const answeredNow = (more: Partial<ManagerFacts>): ManagerFacts => ({ pane: "pm-
 const open = async (first: PageData, said: { status?: number; message: string } = { message: "done" }, address?: string) => {
 	let now = first;
 	const answer = () => ({ status: said.status ?? 200, message: said.message });
-	const screen: Screen = await openScreen("main", { "data.json": () => now, answer, "priority": answer, "floor": answer, "go": answer, "go-all": answer }, address);
+	const screen: Screen = await openScreen("main", { "data.json": () => now, answer, "priority": answer, "floor": answer, "go": answer, "go-all": answer, "runs-limit": answer, "project-limit": answer }, address);
 
 	const show = async (data: PageData): Promise<void> => {
 		now = data;
@@ -82,6 +82,18 @@ const openHeld = async (opening: PageData) => {
 /** Lets everything run that waits for no answer to a tap. */
 const turns = async (): Promise<void> => {
 	for (let turn = 0; turn < 5; turn++) {await new Promise((resolve) => { setImmediate(resolve); });}
+};
+
+/** Alpha's priority changed to P0 on a screen answering `said`, and the message beside that priority. */
+const priorityMessageAfterChange = async (said: { status?: number; message: string }): Promise<PageElement> => {
+	const screen = await open(facts([project("alpha", { priority: 2 })]), said);
+	const heading = section(screen.body, "alpha ·").kids[0];
+	assert.ok(heading);
+	const choice = the(heading, "its priority", (each) => each.tagName === "SELECT");
+	choice.value = "0";
+	await choice.onchange?.();
+
+	return withClass(heading, "priority-message")[0];
 };
 
 void test("the page counts what is going and gives each project and Epic a heading, one or many in words that agree", async () => {
@@ -971,9 +983,149 @@ void test("a project's heading changes its priority and sets it going, and the t
 	assert.equal(the(section(screen.body, "alpha ·").kids[0], "its priority", (each) => each.tagName === "SELECT"), choice, "a choice open in it is not taken away by a refresh");
 });
 
+void test("both limits stand beside the priority floor at the top, each with what goes now, and changing one sends it", async () => {
+	const screen = await open(facts([project("alpha")], { priority_floor: 1, run_limit: 4, runs_building: 2, project_limit: 3, projects_going: 1 }));
+	const top = screen.document.getElementById("global");
+	assert.ok(top);
+	const shown = seen(top);
+
+	for (const words of ["Priority floor", "Runs building at once", "2 building now", "Projects going at once", "1 going now"]) {assert.ok(shown.includes(words), `${words} stands at the top`);}
+
+	assert.ok(shown.indexOf("Runs building at once") > shown.indexOf("Priority floor") && shown.indexOf("Projects going at once") > shown.indexOf("2 building now"), "both limits stand beside the floor, each with its now count after it");
+	const inputs = all(top).filter((each) => each.tagName === "INPUT");
+	assert.deepEqual(inputs.map((each) => each.value), ["4", "3"], "each limit shows the number standing");
+	assert.equal(all(top).filter((each) => each.tagName === "SELECT").length, 1, "beside the floor's own choice no other setting stands on the main page");
+	inputs[0].value = "6";
+	await inputs[0].onchange?.();
+	inputs[1].value = "";
+	await inputs[1].onchange?.();
+	assert.deepEqual(screen.sent.map((each) => [each.path, each.body, each.key === keyIn("main")]), [
+		["runs-limit", { runs: "6" }, true], ["project-limit", { projects: null }, true],
+	]);
+});
+
+void test("with no project limit the box stands empty saying no limit, and the count beside it stays short", async () => {
+	const screen = await open(facts([project("alpha")], { run_limit: 4, runs_building: 0, project_limit: null, projects_going: 1 }));
+	const top = screen.document.getElementById("global");
+	assert.ok(top);
+	const inputs = all(top).filter((each) => each.tagName === "INPUT");
+	assert.deepEqual(inputs.map((each) => each.value), ["4", ""], "no limit stands as an empty box");
+	assert.equal(inputs[1].attributes.get("placeholder"), "no limit", "the empty box says no limit, so the count beside it need not");
+	assert.ok(seen(top).includes("1 going now") && !seen(top).includes("1 going now, no limit"), "how many are going stands short, on the same line as its box");
+});
+
+void test("a limit at 0 says under its control that nothing new starts, stays through a refresh, and stops once raised", async () => {
+	const screen = await open(facts([project("alpha")], { run_limit: 0, runs_building: 1, project_limit: 0, projects_going: 1 }));
+	const top = screen.document.getElementById("global");
+	assert.ok(top);
+	const limits = withClass(top, "global-limit");
+	assert.equal(limits.length, 2, "each limit stands in its own place at the top");
+	const inputs = limits.map((limit) => the(limit, "a limit box", (each) => each.tagName === "INPUT"));
+	assert.deepEqual(inputs.map((each) => each.value), ["0", "0"], "0 shows as 0 in each box");
+	const zeroLines = (): Array<string> => limits.map((limit) => withClass(limit, "limit-zero")[0]?.textContent ?? "");
+	assert.deepEqual(zeroLines(), ["No new build starts. Those going finish.", "No new project is set going. Those going carry on."], "each limit at 0 says what 0 does, in its own place");
+	assert.ok(seen(limits[0]).indexOf("No new build starts. Those going finish.") > seen(limits[0]).indexOf("1 building now"), "the Run line stands under its count");
+	assert.ok(seen(limits[1]).indexOf("No new project is set going. Those going carry on.") > seen(limits[1]).indexOf("1 going now"), "and the project line under its count");
+
+	await screen.refresh();
+	assert.deepEqual(zeroLines(), ["No new build starts. Those going finish.", "No new project is set going. Those going carry on."], "both lines stay through a refresh");
+
+	await screen.show(facts([project("alpha")], { run_limit: 2, runs_building: 1, project_limit: 0, projects_going: 1 }));
+	assert.deepEqual(zeroLines(), ["", "No new project is set going. Those going carry on."], "raising the Run limit takes its line away, and only its line");
+
+	await screen.show(facts([project("alpha")], { run_limit: 2, runs_building: 1, project_limit: null, projects_going: 1 }));
+	assert.deepEqual(zeroLines(), ["", ""], "no limit at all says nothing, as a raised limit does");
+});
+
+void test("a refused limit says why inside its own place, and a poll does not take the value being typed away", async () => {
+	const refused = "'-1' is not allowed for Runs building at once: it takes a whole number of at least 0";
+	const screen = await open(facts([project("alpha")], { run_limit: 4, runs_building: 0, project_limit: 4, projects_going: 0 }), { status: 409, message: refused });
+	const top = screen.document.getElementById("global");
+	assert.ok(top);
+	const limits = withClass(top, "global-limit");
+	assert.equal(limits.length, 2, "each limit stands in its own place at the top");
+	const runs = the(limits[0], "the Run limit", (each) => each.tagName === "INPUT");
+	runs.value = "-1";
+	await runs.onchange?.();
+	assert.deepEqual(withClass(limits[0], "global-message").map((each) => each.textContent), [refused], "the reason stands inside the Run limit's place");
+	assert.deepEqual(withClass(limits[1], "global-message").map((each) => each.textContent), [""], "and not beside the project limit");
+	runs.focus();
+	runs.value = "12";
+	await screen.show(facts([project("alpha")], { run_limit: 4, runs_building: 1, project_limit: 4, projects_going: 0 }));
+	assert.equal(runs.value, "12", "a poll does not overwrite the box being typed in");
+	assert.ok(seen(top).includes("1 building now"), "while the now count follows the facts");
+});
+
+void test("a mistyped project limit sends the words typed, refused in its own place, never no limit", async () => {
+	const refused = "'5-' is not allowed for Projects going at once: it takes a whole number of at least 0, or none";
+	const screen = await open(facts([project("alpha")], { run_limit: 4, runs_building: 0, project_limit: 3, projects_going: 0 }), { status: 409, message: refused });
+	const top = screen.document.getElementById("global");
+	assert.ok(top);
+	const limits = withClass(top, "global-limit");
+	const projects = the(limits[1], "the project limit", (each) => each.tagName === "INPUT");
+	assert.deepEqual([projects.attributes.get("type"), projects.attributes.get("inputmode")], ["text", "numeric"], "a text box, not a number box: a browser empties a number box holding unreadable text, and an emptied project box would read as no limit");
+	projects.value = "5-";
+	await projects.onchange?.();
+	assert.deepEqual(screen.sent.map((each) => [each.path, each.body]), [["project-limit", { projects: "5-" }]], "the typed words are sent, not an emptied box read as no limit");
+	assert.deepEqual(withClass(limits[1], "global-message").map((each) => each.textContent), [refused], "the reason stands inside the project limit's place");
+	assert.deepEqual(withClass(limits[0], "global-message").map((each) => each.textContent), [""], "and not beside the Run limit");
+});
+
+void test("a refused limit and a saved limit are each marked as their own kind, inside that limit's place", async () => {
+	const refusedText = "'-1' is not allowed for Runs building at once: it takes a whole number of at least 0";
+	const refusedScreen = await open(facts([project("alpha")], { run_limit: 4, runs_building: 0, project_limit: 4, projects_going: 0 }), { status: 409, message: refusedText });
+	const refusedTop = refusedScreen.document.getElementById("global");
+	assert.ok(refusedTop);
+	const refusedLimits = withClass(refusedTop, "global-limit");
+	const runsBox = the(refusedLimits[0], "the Run limit", (each) => each.tagName === "INPUT");
+	runsBox.value = "-1";
+	await runsBox.onchange?.();
+	const refusedMessage = withClass(refusedLimits[0], "global-message")[0];
+	assert.deepEqual([refusedMessage.textContent, refusedMessage.className.split(" ").includes("small-message"), refusedMessage.className.split(" ").includes("small-message-error"), refusedMessage.className.split(" ").includes("small-message-saved")], [refusedText, true, true, false], "a refusal at a limit is marked as a refusal");
+
+	const savedScreen = await open(facts([project("alpha")], { run_limit: 4, runs_building: 0, project_limit: 4, projects_going: 0 }), { message: "saved" });
+	const savedTop = savedScreen.document.getElementById("global");
+	assert.ok(savedTop);
+	const savedLimits = withClass(savedTop, "global-limit");
+	const projectsBox = the(savedLimits[1], "the project limit", (each) => each.tagName === "INPUT");
+	projectsBox.value = "5";
+	await projectsBox.onchange?.();
+	const savedMessage = withClass(savedLimits[1], "global-message")[0];
+	assert.deepEqual([savedMessage.textContent, savedMessage.className.split(" ").includes("small-message"), savedMessage.className.split(" ").includes("small-message-saved"), savedMessage.className.split(" ").includes("small-message-error")], ["saved", true, true, false], "a saved limit is marked as saved, in the project limit's own place");
+	assert.equal(withClass(savedLimits[0], "global-message")[0]?.textContent, "", "and not beside the Run limit");
+});
+
+void test("a refused priority and a saved priority are each marked as their own kind, beside the priority", async () => {
+	const refused = await priorityMessageAfterChange({ status: 409, message: "the priority was refused" });
+	assert.deepEqual([refused.textContent, refused.className.split(" ").includes("small-message-error"), refused.className.split(" ").includes("small-message-saved")], ["the priority was refused", true, false], "a refusal elsewhere on the main page is marked as a refusal");
+	const saved = await priorityMessageAfterChange({ message: "the priority is saved" });
+	assert.deepEqual([saved.textContent, saved.className.split(" ").includes("small-message-saved"), saved.className.split(" ").includes("small-message-error")], ["the priority is saved", true, false], "and a saved change elsewhere is marked as saved");
+});
+
+void test("Sending… is marked as help while an answer waits, a refusal as a refusal, and a recorded answer as saved", async () => {
+	const screen = await openHeld(withAsks([ask()]));
+	const block = askOn(screen, "Which one?");
+	const message = (): PageElement => withClass(block, "ask-message")[0];
+	const kinds = (): [boolean, boolean, boolean] => [message().className.split(" ").includes("small-message-help"), message().className.split(" ").includes("small-message-error"), message().className.split(" ").includes("small-message-saved")];
+
+	void tap(button(block, "Yes"));
+	assert.deepEqual([message().textContent, kinds()], ["Sending…", [true, false, false]], "while sending, the message is marked as help, not as a refusal or a save");
+
+	await screen.reply("not now", 409);
+	assert.deepEqual([message().textContent, kinds()], ["not now", [false, true, false]], "a refused answer is marked as a refusal");
+
+	void tap(button(block, "Yes"));
+	assert.deepEqual([message().textContent, kinds()], ["Sending…", [true, false, false]], "sending again is marked as help again");
+
+	await screen.reply("recorded");
+	assert.deepEqual([message().textContent, kinds()], ["recorded", [false, false, true]], "and a recorded answer is marked as saved");
+});
+
 void test("each heading opens its own Runs, where this Mac has the Runs page", async () => {
 	const pages = [{ title: "Main", href: "./", current: true }, { title: "Runs", href: "runs/", current: false }];
 	const screen = await open({ ...withAsks([]), pages }, undefined, "http://mac.test/hub/");
+	const goRow = the(screen.document.getElementById("global") ?? screen.body, "the floor's row", (each) => each.tagName === "DIV" && each.kids.some((kid) => kid.tagName === "BUTTON"));
+	assert.equal(withClass(goRow, "runs-info-icon").length, 1, "the icon for every Run stands beside the go");
 	assert.deepEqual(withClass(screen.body, "runs-info-icon").map((each) => each.href.replace("http://mac.test/hub/", "")), ["runs/", "runs/?project=alpha", "runs/?project=alpha&epic=alpha-1"]);
 	const sidebar = screen.document.getElementById("sidebar");
 	assert.ok(sidebar);
@@ -997,6 +1149,35 @@ void test("the page opened at a gate's own address goes to that question once it
 	await screen.refresh();
 	assert.equal(block.scrolls, 1);
 	assert.equal(all(screen.body).filter((each) => each.attributes.get("id") === "ask-run-1").length, 1);
+});
+
+void test("a mistyped setting warns at the top of the main page under its plain name linking to it, its sentence opening with no colon and offering a break after each slash, and goes once right", async () => {
+	const warnings = [
+		{ name: "Runs building at once", key: "MAX_RUNS", href: "settings/#MAX_RUNS", warning: "the Profile at ~/.config/factory/profile names 'lots', which is not allowed (it takes a whole number of at least 0); no good value was ever noted, so the default '4' is in use meanwhile" },
+		{ name: "Whether a Spec waits for review", key: "SPEC_REVIEW", href: "settings/#SPEC_REVIEW", warning: "housekeeping (~/Developer/projects/housekeeping/.archon/.env) names 'slf', which is not allowed (it takes ask, self); no good value was ever noted, so the default 'ask' is in use meanwhile" },
+	];
+
+	const screen = await open(facts([project("alpha")], { setting_warnings: warnings }), undefined, "http://mac.test/hub/");
+	const top = screen.document.getElementById("setting-warnings");
+	assert.ok(top);
+	const lines = withClass(top, "setting-warning");
+	assert.deepEqual(lines.map((each) => each.textContent), [
+		"Runs building at once" + warnings[0].warning,
+		"Whether a Spec waits for review" + warnings[1].warning,
+	], "the sentence stands with no colon after the button's name");
+	assert.deepEqual(lines.map((each) => each.kids[1]?.textContent), [warnings[0].warning, warnings[1].warning], "the sentence after the button is the warning as written, opening with no colon");
+
+	for (const [place, line] of lines.entries()) {
+		const sentence = line.kids[1];
+		const chunks = sentence.kids.filter((kid) => kid.tagName === "SPAN").map((kid) => kid.textContent);
+		const breaks = sentence.kids.filter((kid) => kid.tagName === "WBR");
+		assert.deepEqual([chunks.join(""), breaks.length, chunks.slice(0, -1).every((chunk) => chunk.endsWith("/"))], [warnings[place].warning, (warnings[place].warning.match(/\//g) ?? []).length, true], "a break stands after each slash, so a long path can go to the next line there instead of splitting a word");
+	}
+
+	assert.deepEqual(lines.map((each) => the(each, "its link to the setting", (kid) => kid.tagName === "A").href), ["http://mac.test/hub/settings/#MAX_RUNS", "http://mac.test/hub/settings/#SPEC_REVIEW"], "each warning opens the Settings page at that setting");
+	assert.ok(!words(top).includes("MAX_RUNS") && !words(top).includes("SPEC_REVIEW"), "no warning on the main page names a key");
+	await screen.show(facts([project("alpha")], { setting_warnings: [] }));
+	assert.deepEqual([withClass(top, "setting-warning").length, top.textContent], [0, ""], "and goes away by itself once the value is right");
 });
 
 void test("facts that cannot be loaded are said to be missing, and what was shown stays", async () => {

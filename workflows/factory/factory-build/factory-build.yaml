@@ -346,7 +346,8 @@ nodes:
         printf '%s\n' "the demo node failed to leave a demo" >"$ARTIFACTS_DIR/demo-failed"
         exit 1
       fi
-      "$HOME/.local/share/factory/bin/tell-pm" --known "${ARGUMENTS%% · *}" "Run $WORKFLOW_ID (factory-build) for Bead $("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS") waits for the Human's taste-and-fit check of $held. $question Open the demo at $demo and judge from it, without opening a link to the change. Then answer with factory answer $WORKFLOW_ID approve, or factory answer $WORKFLOW_ID reject '<the Human's words>'."
+      # --allow-in-run: ask-human is a fixed step and not an agent, so it may open the closed Manager it tells, from inside this Run.
+      "$HOME/.local/share/factory/bin/tell-pm" --known --allow-in-run "${ARGUMENTS%% · *}" "Run $WORKFLOW_ID (factory-build) for Bead $("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS") waits for the Human's taste-and-fit check of $held. $question Open the demo at $demo and judge from it, without opening a link to the change. Then answer with factory answer $WORKFLOW_ID approve, or factory answer $WORKFLOW_ID reject '<the Human's words>'."
 
   # The menu bar and the status page show this message as it stands, so it holds no branch or Run id.
   - id: taste

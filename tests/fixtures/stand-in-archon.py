@@ -11,6 +11,8 @@ leaves them out. Every call is written to $STAND_INS/archon.log. It fails every 
 $STAND_INS/archon-broken stands; where that file names a project, only that project's queue fails. It
 fails a call whose arguments hold the text of $STAND_INS/archon-broken-args, and, once a start has
 begun to hang (below), a call whose arguments hold the text of $STAND_INS/archon-broken-after-start.
+It hangs a call whose arguments hold the text of $STAND_INS/archon-hang-args, writing its process number
+to $STAND_INS/archon-hang.pid first, as a hanging start does.
 $STAND_INS/archon-slow holds the seconds a start takes, or an answer about a queue takes to arrive once it is read.
 $STAND_INS/archon-runs-slow holds the seconds the first `workflow runs` answer takes, which spends it.
 While $STAND_INS/starts-after-a-question stands, the first answer about Runs is followed by the start of
@@ -99,6 +101,9 @@ if broken_args and broken_args.strip() in " ".join(args):
 broken_after = text_of("archon-broken-after-start")
 if broken_after and os.path.exists(os.path.join(folder, "archon-hang.pid")) and broken_after.strip() in " ".join(args):
     sys.exit("archon: the database is locked")
+hang_args = text_of("archon-hang-args")
+if hang_args and hang_args.strip() in " ".join(args):
+    hang()
 if args[:2] == ["workflow", "runs"]:
     slow = text_of("archon-runs-slow")
     if slow:

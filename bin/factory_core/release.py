@@ -25,7 +25,7 @@ import sys
 import tempfile
 from typing import NamedTuple
 
-from factory_core.place import FACTORY_ROOT, LASTING_FOLDER, SETUP_MODELS_COMMAND, USAGE
+from factory_core.place import FACTORY_ROOT, LASTING_FOLDER, SETUP_MODELS_COMMAND, verb_usage
 from factory_core import managers, run_packages, settings
 from factory_core.projects import main_checkout
 from factory_core.reads import git_at, object_id, run_bounded
@@ -57,7 +57,7 @@ def version(argv):
     factory update reads the same record to decide what to do.
     """
     if argv:
-        sys.exit(f"factory: version takes no arguments\n{USAGE}")
+        sys.exit(f"factory: version takes no arguments\n{verb_usage('version')}")
     current, source = read_version_record()
     print(f"version: {current}\nsource: {source}")
 
@@ -324,10 +324,10 @@ def refresh_extensions_folder(pi, folder):
 def chains_file():
     """The Chains file this Mac's Profile names, or the default under ~/.config/factory.
 
-    The Profile writes the path with $HOME unexpanded, the way install sources it, so the
-    value is expanded the way a shell sourcing the Profile expands it.
+    The settings list hands the value over with a leading ~ filled in with the home
+    folder, quoted in the Profile or not, so this reader asks it as it stands.
     """
-    return os.path.expanduser(settings.get_value("CHAINS"))
+    return settings.get_value("CHAINS")
 
 
 def missing_model_roles():
@@ -651,7 +651,7 @@ def release(argv):
     kept for this repo, and none where none are kept: the Epics develop carries are not on main.
     """
     if len(argv) != 1 or not valid_release_version(argv[0]):
-        sys.exit(f"factory: release needs one version, like 0.16.0\n{USAGE}")
+        sys.exit(f"factory: release needs one version, like 0.16.0\n{verb_usage('release')}")
     version = argv[0]
     status, top = git_at(os.getcwd(), "rev-parse", "--show-toplevel")
     if status != 0:

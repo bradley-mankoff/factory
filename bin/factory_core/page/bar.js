@@ -263,7 +263,7 @@ async function loadBar() {
 // the page was served with and is accepted only from the person, exactly as
 // answering an Ask is. A refusal keeps the window and its controls standing
 // and shows the program's own sentence where the person is looking.
-const ACTION_KEY = "__HUB_ACTION_KEY__";
+// The key it carries is shared.js's ACTION_KEY, as every screen's is.
 const settingsReaders = new Map();
 let settingsMessage = null;
 
@@ -466,7 +466,7 @@ function renderSettingsField(field, container, value, readers) {
 
   if (typeof field.patternText === 'string' && field.patternText) {help.push(field.patternText);}
 
-  if (help.length) {box.append(makeElement('div', 'settings-help', help.join(' ')));}
+  if (help.length) {box.append(makeElement('div', 'settings-help small-message small-message-help', help.join(' ')));}
 
   const control = settingsControl(field, value);
   box.append(control.element);
@@ -476,7 +476,7 @@ function renderSettingsField(field, container, value, readers) {
   container.append(box);
 }
 
-function drawSettings(settings, messageText) {
+function drawSettings(settings, messageText, kind) {
   const settingsWindow = document.getElementById('settings-window');
 
   if (!settingsWindow) {return;}
@@ -485,7 +485,10 @@ function drawSettings(settings, messageText) {
   settingsReaders.clear();
   const title = settings && typeof settings.title === 'string' && settings.title ? settings.title : 'Settings';
   settingsWindow.append(makeElement('div', 'settings-title', title));
-  settingsMessage = makeElement('div', 'settings-message', messageText || '');
+  settingsMessage = makeElement('div', 'settings-message small-message', messageText || '');
+
+  if (messageText) {markMessage(settingsMessage, kind || 'help');}
+
   settingsWindow.append(settingsMessage);
   const fields = settings && Array.isArray(settings.fields) ? settings.fields : [];
   let group = null;
@@ -520,7 +523,7 @@ async function openSettings() {
 
   settingsWindow.hidden = false;
   settingsWindow.textContent = '';
-  settingsWindow.append(makeElement('div', 'settings-message', 'Loading settings\u2026'));
+  settingsWindow.append(makeElement('div', 'settings-message small-message small-message-help', 'Loading settings\u2026'));
 
   try {
     const answer = await fetch(pagePrefix() + 'settings.json');
@@ -541,7 +544,7 @@ async function saveSettings() {
 
   for (const [id, read] of settingsReaders) {values[id] = read();}
 
-  if (settingsMessage) {settingsMessage.textContent = '';}
+  if (settingsMessage) {sayMessage(settingsMessage, '', null);}
 
   try {
     const answer = await fetch(pagePrefix() + 'settings', {
@@ -553,12 +556,12 @@ async function saveSettings() {
     const data = await answer.json().catch(() => ({}));
 
     if (data && data.settings) {
-      drawSettings(data.settings, data.message || 'Settings saved.');
+      drawSettings(data.settings, data.message || 'Settings saved.', 'saved');
     } else if (settingsMessage) {
-      settingsMessage.textContent = (data && data.message) || 'Settings could not be saved right now.';
+      sayMessage(settingsMessage, (data && data.message) || 'Settings could not be saved right now.', 'error');
     }
   } catch {
-    if (settingsMessage) {settingsMessage.textContent = 'Settings could not be saved right now.';}
+    if (settingsMessage) {sayMessage(settingsMessage, 'Settings could not be saved right now.', 'error');}
   }
 }
 
