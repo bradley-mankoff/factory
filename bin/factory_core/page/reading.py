@@ -9,7 +9,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from factory_core import settings
 from factory_core.projects import is_root_bead, listed_repos, main_checkout, project_name
-from factory_core.reads import bd_folder, text_or_none
+from factory_core.reads import _deadline_seconds_from_env, bd_folder, text_or_none
 
 
 # How many of the slow outside reads, and of a global go's Notice-leavings, run
@@ -29,7 +29,7 @@ def bd_timeout_seconds():
     running for minutes, and a read that long holds a build, a patch or
     the action that sent it with nothing answering. The limit is cut
     short in tests through the environment, as the cache length is.
-    This server bounds only the bd calls it makes itself. The reads
+    This server bounds only the bd calls it makes itself through run_json. The reads
     bin/factory makes for it carry bin/factory's own asks limits — one
     read at most 120 seconds, the whole command at most 120 seconds
     naming one project or 300 seconds over every project — and this
@@ -40,6 +40,21 @@ def bd_timeout_seconds():
     except ValueError:
         return BD_TIMEOUT_DEFAULT_SECONDS
     return seconds if seconds > 0 else BD_TIMEOUT_DEFAULT_SECONDS
+
+
+ARCHON_TIMEOUT_DEFAULT_SECONDS = 60.0
+
+
+def archon_timeout_seconds():
+    """How long one Archon listing for how many Runs build now, and for which Runs are going, may run, from
+    HUB_ARCHON_TIMEOUT_SECONDS or 60 seconds.
+
+    Sixty, as bin/run-slots gives the same listing (factory_core/runs.py, building()): a listing that has not
+    answered in that time would hold the build it rides on, so what that listing would have said is not
+    known, shown as nothing, rather than late. The limit is cut short in tests through the environment, as
+    the bd timeout above is.
+    """
+    return _deadline_seconds_from_env("HUB_ARCHON_TIMEOUT_SECONDS", ARCHON_TIMEOUT_DEFAULT_SECONDS)
 
 
 def run_json(argv, cwd=None):

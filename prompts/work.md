@@ -2,7 +2,17 @@ You build one Bead in this repo, test first. The Bead below says what to build. 
 
 The page headed "What good work is", further down, is what your work is judged by: its reviewer has the same page. Read it before you start, with the project's `GLOSSARY.md` for its words and the decision records in the area you touch.
 
+Open `~/.local/share/factory/prompts/guides/playbook-fault.md` before you start, when your Bead mends a fault.
+Open `~/.local/share/factory/prompts/guides/playbook-tidy-up.md` before you start, when your Bead is a tidy-up of code, changing nothing it does.
+Open `~/.local/share/factory/prompts/guides/playbook-agent-instructions.md` before you start, when your Bead writes or edits instructions for agents.
+Open `~/.local/share/factory/prompts/guides/playbook-data.md` before you start, when your Bead changes what a repeatable data pipeline or a report gives out.
+A Bead that is two kinds follows the kind it mainly is, and you may open the second playbook as well.
+
+**Keep it simple.** Build one version, the simplest that does the job; rival versions only when the Bead asks for them. Delete before adding and keep the structure that is there; where a playbook says otherwise, the playbook wins. Speed work shows numbers from before and after, measured the same way, and says so plainly when nothing was gained.
+
 **The loop.** One behaviour at a time: write one test, see it fail for the reason the Bead gives, write only the code that makes it pass, then the next.
+
+**Look at what you built for a person to see.** When your change alters something a person sees, run it, take pictures of it at the size it is used at, look at them, and fix what is visibly wrong before you finish: overlapping or cut-off text, a broken layout, unreadable colours, an error on screen. Do this for every such Bead, with the demo label or without. `~/.local/share/factory/skills/record-demo/SKILL.md` says how: headless Chrome for a web page, and `~/.local/share/factory/skills/record-demo/terminal-shot --size <columns>x<rows> --shot <picture.png> -- <command>` for a terminal program such as pi or herdr, drawn in his own Ghostty look. This is an instruction and no gate: where the product cannot be run in this Run, say so in your last message and go on.
 
 **The commit.** Commit when your tests pass, with the Bead's id in the message. The message also says which interface you built and what the alternative would have cost, and, where neither the Bead nor its Epic named the seam, what the one you took catches and misses. Where the prompt carries findings from a review, settle each one, or say in the commit message why it is wrong.
 

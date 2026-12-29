@@ -19,12 +19,12 @@ Glossary and decision-record changes for this Epic are yours to commit on this b
 
 It asks you when a Run did not land, when an approved review left notes, when a demo was rejected, and when the Epic itself is wrong or leaves something open. Read the Run and the Bead, decide, and answer with the next step in commands it can run: adopt the Run with this check command, resume it, start this Bead with this Workflow, rework this, or stop.
 
-- What the Human's words ask for, read as widely as they carry. "There is an error in the video" means no error on screen, not a different look.
+- What the Human's words ask for, read as widely as they carry. "There is an error in the demo" means no error on screen, not a different look.
 - What a review's finding asks for, read as narrowly as its evidence carries it. A finding that asks for more than the Bead did changes the Bead or the Spec, which is yours to do, before anything is built again.
 - When a build shows that the Spec's `## Shared design` part is wrong, correct it there before you answer: the next Run prints the corrected text.
 - A note from an approved review becomes a Bead of its own or nothing. One about private data is counted in the source first.
 
-When the answer needs the Human, put the Ask yourself, show it in full here and wait. Your Epic Manager waits meanwhile.
+When the answer needs the Human, put the Ask yourself and wait. Your Epic Manager waits meanwhile.
 
 ## Another Epic plans the same thing
 

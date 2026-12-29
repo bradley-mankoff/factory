@@ -149,7 +149,9 @@ profile=$HOME/.config/factory/profile
 	echo "land: no Profile at $profile; scripts/install.sh puts one there" >&2
 	exit 1
 }
-. "$profile"
+# The Profile's values are not sourced here: the landing and the protected branches are
+# asked of the one settings list below (and by bin/protected-target), so a mistyped line
+# keeps its last good value there, with its warning, instead of being acted on here.
 hold=
 base=
 factory_land=
@@ -173,7 +175,7 @@ done
 
 # note <file> <one line>: leaves a note in the Run's artifacts for the Workflow's last
 # node, which cannot read a failed node's output back. `landing` is how the landing ended;
-# `held` is what a Human gate is asked about.
+# `held` names what a Human gate holds, for the gate's Notice and for bin/finish.
 note() {
 	if [ -n "${ARTIFACTS_DIR:-}" ]; then printf '%s\n' "$2" >"$ARTIFACTS_DIR/$1"; fi
 }
@@ -437,8 +439,9 @@ promote_push_refused() {
 
 # project_value <key>: what the main checkout's `.archon/.env` names for the key, or nothing,
 # asked of the one reader of that file (`file_value` in factory_core/place.py). A landing reads
-# FACTORY_LANDING and AFTER_LAND there and never in its shell: a Manager's pane copied the file
-# when it started, and that copy holds a value changed or taken away since.
+# AFTER_LAND there (its FACTORY_LANDING through the settings list below) and never in its
+# shell: a Manager's pane copied the file when it started, and that copy holds a value changed
+# or taken away since.
 project_value() {
 	python3 -I -c '
 import sys
@@ -451,21 +454,6 @@ print(file_value(sys.argv[2], sys.argv[3]) or "")
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || refuse "$PWD is not in a git repo"
 repo=$(basename "$(dirname "$common")")
 main_checkout=$(dirname "$common")
-# The project's own landing wins over the Mac's: `factory new` writes FACTORY_LANDING into
-# the project's .archon/.env (squash for a local start, pull-request on GitHub), and
-# `factory publish` switches it to pull-request, so a project keeps landing the way it
-# started until it is published (fac-amz.5). A project set up before per-project landings,
-# and one whose own value was taken away, falls back to the Profile, which defaults to
-# pull-request; only a Mac whose Profile chooses otherwise lands by squash. Set the landing
-# with `scripts/setup github --yes` (connecting GitHub), `factory publish` (moving a local
-# project there), or `factory settings LANDING <value> --here` inside the project.
-project_landing=$(project_value FACTORY_LANDING) || refuse "FACTORY_LANDING in $main_checkout/.archon/.env could not be read, so nothing was landed"
-landing=${project_landing:-${LANDING:-pull-request}}
-case $landing in
-pull-request | squash) ;;
-*) refuse "FACTORY_LANDING=${project_landing:-nothing} in $main_checkout/.archon/.env and LANDING=${LANDING:-nothing} in $profile are neither pull-request nor squash" ;;
-esac
-
 # Whether this is the landing's turn in the queue, started by the wrapper in
 # enter_queue below. Only that wrapper may say so, and it proves it by this process's parent:
 # lockf, holding this branch's lock file. A shell that happens to carry the queued marker
@@ -488,20 +476,47 @@ fi
 # if it already held it.
 unset FACTORY_LAND_QUEUED
 
+# The landing in force, asked of the one settings list in one call with PROTECTED_TARGETS:
+# the project's own FACTORY_LANDING wins over this Mac's LANDING (`factory new` writes
+# squash for a local start, pull-request on GitHub, and `factory publish` switches it to
+# pull-request, so a project keeps landing the way it started until it is published,
+# fac-amz.5; a project set up before per-project landings, and one whose own value was
+# taken away, follows this Mac, whose Profile defaults to pull-request). A mistyped value
+# in either file keeps its last good one, with its warning said once here. Only the outer
+# landing says that warning: this landing runs again under the queue below (enter_queue),
+# resolving the landing afresh after its turn, and would say it a second time, so the
+# queued landing asks quietly (--quiet below, only there). PROTECTED_TARGETS is asked
+# here so its warning is said here once and handed to bin/protected-target below, which
+# then starts no Python of its own for the same value. Set the landing with
+# `scripts/setup github --yes`, `factory publish`, or
+# `factory settings LANDING <value> --here` inside the project.
+land_quiet=
+[ -z "${queued:-}" ] || land_quiet=--quiet
+# $land_quiet is intentionally unquoted: empty, or the one word --quiet.
+land_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$here" --here LANDING --folder "$main_checkout" $land_quiet LANDING PROTECTED_TARGETS) || refuse "the landing could not be read from the settings list, so nothing was landed"
+eval "$land_settings"
+landing=${LANDING:-}
+case $landing in
+pull-request | squash) ;;
+*) refuse "the landing in force is '$landing', which is neither pull-request nor squash, so nothing was landed" ;;
+esac
+
 # Whether the repo's entry in PROTECTED_TARGETS protects the base, and whether the repo
 # is named there at all, is answered by bin/protected-target, the one owner of that
 # Profile rule; a landing asks it before any branch moves. It answers 0 for yes and 1
 # for no, so any other exit is an answer that never arrived and refuses the landing
-# too, rather than reading as no.
+# too, rather than reading as no. Its answer is asked for the value this landing already
+# holds (--value below), so it starts no Python and says no warning of its own: the
+# settings call above already said PROTECTED_TARGETS' warning once for this landing.
 # refuse_protected <branch> <what never moves it> <outcome>: refuses where the Profile
-# protects <branch>, or where whether it does could not be checked.
+# protects <branch>, or where whether it does could not be checked, naming why.
 refuse_protected() {
 	protected_status=0
-	"$here/protected-target" "$repo" "$1" || protected_status=$?
+	protected_words=$("$here/protected-target" --value "${PROTECTED_TARGETS:-}" "$repo" "$1" 2>&1) || protected_status=$?
 	if [ "$protected_status" -eq 0 ]; then
 		refuse "the Profile protects $repo's $1 ($profile: PROTECTED_TARGETS), and $2 never moves it"
 	elif [ "$protected_status" -ne 1 ]; then
-		refuse "bin/protected-target could not check whether $profile protects $repo's $1, so nothing was $3"
+		refuse "bin/protected-target could not check whether $profile protects $repo's $1${protected_words:+ ($protected_words)}, so nothing was $3"
 	fi
 }
 refuse_protected "$base" "a landing" landed
@@ -513,14 +528,6 @@ refuse_protected "$base" "a landing" landed
 if [ -n "$queued" ]; then
 	landing=squash
 else
-	named_in_profile=
-	named_status=0
-	"$here/protected-target" --named "$repo" || named_status=$?
-	if [ "$named_status" -eq 0 ]; then
-		named_in_profile=1
-	elif [ "$named_status" -ne 1 ]; then
-		refuse "bin/protected-target could not check whether $profile names $repo, so nothing was landed"
-	fi
 	# An Epic branch lands by squash whatever the project's own landing is (fac-as77.1.2), so
 	# a pull request is never opened into it. The protected check above has already refused a
 	# protected target, Epic branch or not; the unnamed-repo refusal below guards the ordinary
@@ -534,8 +541,19 @@ else
 		# names one. An Epic that lands on another's branch is not: the full check judges Epics.
 		[ -n "$factory_land" ] || check=${check:-${FACTORY_BEAD_CHECK:-}}
 	fi
-	if [ "$landing" = squash ] && [ -z "$named_in_profile" ] && [ -z "$epic" ]; then
-		refuse "$repo is not named in $profile (PROTECTED_TARGETS) and the squash landing refuses a repo it does not name: add \"$repo\" there, or \"$repo:<the branches no landing may move>\""
+	# Whether the Profile names the repo can only refuse that ordinary squash landing (or a
+	# promotion or merge whose resolved landing is squash, as above), so it is asked only
+	# there: a pull-request or Epic landing never turns on it, and the protected check above
+	# has already asked bin/protected-target once for this repo in this landing.
+	if [ "$landing" = squash ] && [ -z "$epic" ]; then
+		named_status=0
+		named_words=$("$here/protected-target" --value "${PROTECTED_TARGETS:-}" --named "$repo" 2>&1) || named_status=$?
+		if [ "$named_status" -ne 0 ] && [ "$named_status" -ne 1 ]; then
+			refuse "bin/protected-target could not check whether $profile names $repo${named_words:+ ($named_words)}, so nothing was landed"
+		fi
+		if [ "$named_status" -ne 0 ]; then
+			refuse "$repo is not named in $profile (PROTECTED_TARGETS) and the squash landing refuses a repo it does not name: add \"$repo\" there, or \"$repo:<the branches no landing may move>\""
+		fi
 	fi
 fi
 # Whatever named no check of its own is judged by the project's full one.

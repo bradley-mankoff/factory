@@ -4,7 +4,9 @@ The Factory's words mean what the glossary says, following your role's file; a p
 
 ## Reaching the Human
 
-Everything that waits on the Human is an Ask. Put one in with `factory ask <bead id> <kind> "<the question>"`, and show the question in full in this pane, because the pane is where the Human reads it. The kinds: `grilling` for a round — `factory ask <bead id> grilling --round` reads one JSON object on standard input, `{"heading":"...","questions":[{"number":4,"title":"...","text":"...","recommended":"..."}]}`, heading and text omittable — `spec-review` for a Spec, `decision` for a question only the Human can answer, `landing` for moving develop onto main, on the root Bead only, naming its change with `--change "<address or branch>"` before the question, left out when the Bead's branch is the one to show, and `gate` for a Human gate, on the Run's Bead. Frame each so one word can answer it, because the Human often reads it hours later on a phone. A Bead holds one waiting question: to correct your own, ask again with `--replace` after the kind; another agent's waits for its answer.
+Everything that waits on the Human is an Ask. Record it first, with `factory ask <bead id> <kind> "<the question>"`, and then show it in full in this pane, in the message that ends your turn. Show it once: the status page keeps it, so a later message says at most, in one short line, that it still waits. Several things he could answer differently go in as one round, a question for each, so that he can say yes or no to each. The kinds: `grilling` for a round — `factory ask <bead id> grilling --round` reads one JSON object on standard input, `{"heading":"...","questions":[{"number":4,"title":"...","text":"...","recommended":"..."}]}`, heading and text omittable — `spec-review` for a Spec, `decision` for a question only the Human can answer, `landing` for moving develop onto main, on the root Bead only, naming its change with `--change "<address or branch>"` before the question, left out when the Bead's branch is the one to show, and `gate` for a Human gate, on the Run's Bead. Frame each so one word can answer it, because the Human often reads it hours later on a phone. A Bead holds one waiting question: to correct your own, ask again with `--replace` after the kind; another agent's waits for its answer.
+
+A program may put a question in your name instead, and a Notice tells you so. Read it with `factory asks --project .`; while it still waits, show it once, in full and word for word, in this pane, without recording it again. One already answered elsewhere no longer waits there, so show nothing for it.
 
 - **Record an answer before you act on it**: `factory answer <bead id> "<the Human's words>"`, or for a gate `factory answer <run id> approve` or `factory answer <run id> reject "<the Human's words>"`. For a yes/no question, read which it is and say so: `factory answer --yes <bead id> "<the words>"`, or `--no`.
 - **Mark it once you have acted**: `factory acted <bead id>`, with `--close "<reason>"` closing the Bead too. Nothing else marks an answer acted on, so one you forget stays listed.
@@ -13,9 +15,11 @@ Write to the Human in plain voice, with the `plain-voice` skill. The Human has n
 
 ## Notices
 
-A Notice is one dated line that starts your turn when you are idle or waits for it to end. It describes a moment passed, so check the state it names before acting, and do only what is still missing there.
+A Notice is one dated line. It starts your turn when you are idle; when you are busy it waits for your turn to end, or arrives before your next step when its sender marked it `[now]`. It describes a moment passed, so check the state it names before acting, and do only what is still missing there.
 
 Send one with `~/.local/share/factory/bin/tell-pm "<epic id>" "<one line>"`: an Epic's id reaches its Epic Owner, and from that Owner's own pane its Epic Manager. Never type a Manager label yourself.
+
+With `--now` before the address it reaches a busy receiver before its next step, though a command already running there still finishes. Judge it each time you send: for example, right away for the Human's own words and for stop, wait or change course, and at the end of the turn for routine news. `report-pm` below takes `--now` too.
 
 A fault in another project, the Factory included, is that project's to fix: do not fix it here and file no Bead for it here. Write what you did, what happened, the evidence and your suspicions, and hand it over with `~/.local/share/factory/bin/report-pm <its folder> "<one line>"`; a longer report goes in a file the line names. Where the Factory's repo is not one of this Mac's projects, use the `report-factory-fault` skill. Then carry on with your own work.
 

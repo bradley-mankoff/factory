@@ -11,10 +11,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import { factoryHome, promised, stopManager } from "./fixtures/factory-home.ts";
 import type { Bead, Home } from "./fixtures/factory-home.ts";
 
 /** The day and hour a daily run stands under: a test sets the date the program runs on. */
@@ -32,8 +32,8 @@ const landingQuestions = (mac: Home, name: string): Array<string> => {
 };
 
 /** One daily run standing under the date named, as the 09:00 login job runs it. */
-const runDaily = (mac: Home, date: string): { status: number | null; stdout: string; stderr: string } =>
-	mac.run("daily-promotion", [], { env: { FACTORY_PROMOTION_DATE: date } });
+const runDaily = (mac: Home, date: string, env: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; stderr: string } =>
+	mac.run("daily-promotion", [], { env: { ...env, FACTORY_PROMOTION_DATE: date } });
 
 /** An Epic develop carries onto main, as `factory land` left it labelled when it landed there. */
 const carriedEpic = (id: string, title: string): Bead => ({
@@ -47,6 +47,13 @@ const carriedEpic = (id: string, title: string): Bead => ({
 /** The folder of a scratch project, as the fixture makes it. */
 const folderOf = (mac: Home, name: string): string => join(mac.home, "projects", name);
 
+/** The dated lines in one Project Manager's Notice file, oldest first. */
+const noticeLines = (mac: Home, name: string): Array<string> => {
+	const path = join(mac.home, ".local", "share", "factory", "notices", `pm-${name}.md`);
+
+	return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
+};
+
 /** Adds one Bead to a scratch project where it stands, as a landing there would leave it. */
 const addBead = (mac: Home, name: string, bead: Bead): void => {
 	const path = join(folderOf(mac, name), ".beads", "stand-in.json");
@@ -57,9 +64,7 @@ const addBead = (mac: Home, name: string, bead: Bead): void => {
 };
 
 /** Records the project's Project Manager as running, so an answer's Notice has its Manager. */
-const recordProjectManager = (mac: Home, name: string): void => {
-	mac.manager(`pm-${name}`, { role: "pm", folder: folderOf(mac, name) });
-};
+const recordProjectManager = (mac: Home, name: string) => mac.manager(`pm-${name}`, { role: "pm", folder: folderOf(mac, name) });
 
 /** Names staging as the project's landing branch in its own settings. */
 const landOnStaging = (mac: Home, name: string): void => {
@@ -125,13 +130,13 @@ const clashingProject = (mac: Home, name = "clashing") => {
 	mac.git(folder, "branch", "develop");
 	pushFile(mac, folder, "develop", "clash.txt", "develop words\n");
 	pushFile(mac, folder, "main", "clash.txt", "main words\n");
-	recordProjectManager(mac, name);
+	const stands = recordProjectManager(mac, name);
 
 	const noticePath = join(mac.home, ".local", "share", "factory", "notices", `pm-${name}.md`);
 
 	const notices = (): Array<string> => (existsSync(noticePath) ? readFileSync(noticePath, "utf8").split("\n").filter(Boolean) : []);
 
-	return { folder, notices };
+	return { folder, notices, stands };
 };
 
 /** A scratch project whose develop holds one file main lacks, on a bare origin. */
@@ -502,6 +507,93 @@ void test("a clash earns a second Notice once develop has changed", () => {
 	assert.equal(notices().length, 2);
 });
 
+void test("a clash for a project whose Manager is closed opens that Manager", async () => {
+	// Somebody has to settle the clash, so tell-pm opening a closed Manager for the Notice is
+	// right, closed Managers being ordinary now: herdr is asked to start this project's Manager.
+	const mac = factoryHome();
+	const { notices, stands } = clashingProject(mac);
+	await stopManager(stands);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "clashing"), [], "no question is put where a yes could not be carried out");
+	assert.equal(notices().length, 1, "the Manager gets the clash Notice");
+	assert.match(mac.log("herdr"), /pane run \S+ .*project-manager\/start/, "the closed Manager was opened for the Notice");
+});
+
+void test("where herdr refuses to open a closed Manager for a clash, the line stands once after two mornings and standard error holds tell-pm's sentence", async () => {
+	// tell-pm ends well with the line safe in its Notice file and a sentence saying nobody
+	// reads it yet. The program prints that sentence on standard error, and the clash still
+	// counts as told, so the second morning leaves no second line.
+	const mac = factoryHome();
+	const { notices, stands } = clashingProject(mac);
+	mac.stand("herdr-broken", "");
+	await stopManager(stands);
+
+	const first = runDaily(mac, DAY_ONE);
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.equal(notices().length, 1, "the line stands in the closed Manager's Notice file");
+	assert.ok(first.stderr.includes("tell-pm: the line is in pm-clashing's Notice file, but nobody reads it yet: no server is running."), `standard error holds tell-pm's sentence: ${first.stderr}`);
+
+	const second = runDaily(mac, DAY_TWO);
+
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	assert.equal(notices().length, 1, "the clash counted as told, so the line is not written again the next morning");
+});
+
+void test("a clash whose Manager's herdr is slow to answer is told once over two mornings", async () => {
+	// In the world: herdr takes 40 seconds in all to answer tell-pm, past the 30 seconds
+	// daily-promotion once allowed it, so it wrote the same clash line again each
+	// morning. Scaled down here: each of the three herdr calls opening the closed
+	// Manager sleeps a second (three seconds in all), and the one shared limit on
+	// leaving a line is set to ten seconds, far below its default. The first morning's
+	// answer comes inside it, the clash counts as told, and the second morning writes
+	// no second line.
+	const mac = factoryHome();
+	const { notices, stands } = clashingProject(mac);
+	mac.stand("herdr-slow", "1");
+	await stopManager(stands);
+
+	const first = runDaily(mac, DAY_ONE, { FACTORY_TELL_TIMEOUT_SECONDS: "10" });
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.equal(notices().length, 1, "the clash line was left for the closed Manager");
+	assert.match(mac.log("herdr"), /pane run \S+ .*project-manager\/start/, "the slow herdr opened the Manager");
+
+	const second = runDaily(mac, DAY_TWO, { FACTORY_TELL_TIMEOUT_SECONDS: "10" });
+
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	assert.equal(notices().length, 1, "the clash counted as told, so the line is not written again the next morning");
+});
+
+void test("a clash whose herdr outlasts the shared limit is not counted as told, and the line is written again the next morning", async () => {
+	// The other half of the slow-herdr case, and the half that judges the limit: each
+	// herdr call sleeps two seconds (six in all), and the one shared limit on leaving a
+	// line is set to three seconds, below that total. daily-promotion must obey it and
+	// say no answer came within it, and because a clash not counted as told is told
+	// again the next morning, the line stands twice after two mornings. A program
+	// keeping a limit of its own — daily-promotion's old 30 seconds, which never read
+	// the shared limit's environment — would hear the answer inside its limit, count
+	// the clash told and write no second line, failing every assertion here.
+	const mac = factoryHome();
+	const { notices, stands } = clashingProject(mac);
+	mac.stand("herdr-slow", "2");
+	await stopManager(stands);
+
+	const first = runDaily(mac, DAY_ONE, { FACTORY_TELL_TIMEOUT_SECONDS: "3" });
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.match(first.stderr, /Manager's Notice could not be left \(bin\/tell-pm did not answer within 3 seconds\)/, "standard error says no answer came within the shared limit");
+	assert.equal(notices().length, 1, "tell-pm wrote the line before herdr was asked");
+
+	const second = runDaily(mac, DAY_TWO, { FACTORY_TELL_TIMEOUT_SECONDS: "3" });
+
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	assert.equal(notices().length, 2, "the clash was not counted as told, so the line is written again the next morning");
+});
+
 void test("a project whose origin does not answer within the set time is named as skipped and the projects after it are still asked", () => {
 	const mac = factoryHome();
 
@@ -556,15 +648,45 @@ void test("a project whose own settings name a landing branch other than develop
 	assert.ok(!(result.stdout + result.stderr).includes("staginglanding"), "nothing is printed about that project");
 });
 
-void test("where bin/protected-target cannot answer, the project is named as skipped and the other projects are still asked", () => {
+void test("where the Profile cannot be read as a shell file, every project is still asked", () => {
 	const mac = factoryHome();
 
 	projectWithDevelopAhead(mac, "brokenprot", [carriedEpic("brokenprot-epic-a", "Build the Epic work")]);
 	projectWithDevelopAhead(mac, "afterbroken", [carriedEpic("afterbroken-epic-a", "Ship the release notes")]);
-	// The Profile is sourced by bin/protected-target with the repo as its first argument, so a
-	// Profile that ends there for the one repo stands in for protected-target being unable to
-	// answer about that project, while it still answers about the next one.
-	mac.profile('if [ "$1" = "brokenprot" ]; then echo "the Profile could not be read" >&2; exit 2; fi\nPROTECTED_TARGETS=""\n');
+	// bin/protected-target now asks the settings list, which reads a Profile the shell cannot
+	// parse as wrong for every setting and answers from the last good value, or the default
+	// where none was ever noted. No value was noted on this Mac, so no branch is protected
+	// and no project is skipped for want of an answer.
+	mac.profile("PROTECTED_TARGETS='brokenprot:main\n");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal((result.stdout + result.stderr).includes("skipped"), false, "no project is named as skipped");
+	assert.equal(landingQuestions(mac, "brokenprot").length, 1, "the first project is still asked");
+	assert.equal(landingQuestions(mac, "afterbroken").length, 1, "the other project is still asked");
+});
+
+void test("where bin/protected-target cannot answer for one project, that project is named as skipped and the other projects are still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "brokenprot", [carriedEpic("brokenprot-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "afterbroken", [carriedEpic("afterbroken-epic-a", "Ship the release notes")]);
+	// bin/protected-target asks the settings list through python3, so a stand-in python3 at
+	// the edge that cannot answer that list the first time it is asked — as a broken
+	// interpreter on the Mac would leave it — stands in for protected-target being unable to
+	// answer, and delegates every other call to the real python3. Projects are asked in the
+	// order the projects file names them, so the first ask is brokenprot's, and the next
+	// project's ask answers as it did.
+	const realPython = execFileSync("which", ["python3"], { encoding: "utf8" }).trim();
+	const pythonStandIn = join(mac.home, "..", "bin", "python3");
+	const settingsCalls = join(mac.home, "..", "settings-calls");
+
+	writeFileSync(
+		pythonStandIn,
+		`#!/bin/sh\ncase "$*" in\n\t*"factory_core.settings"*PROTECTED_TARGETS*)\n\t\tn=$(cat ${settingsCalls} 2>/dev/null || echo 0)\n\t\tn=$((n + 1))\n\t\tprintf %s "$n" > ${settingsCalls}\n\t\tif [ "$n" = "1" ]; then echo "the settings list could not be asked for" >&2; exit 3; fi\n\t\t;;\nesac\nexec ${realPython} "$@"\n`,
+	);
+	chmodSync(pythonStandIn, 0o755);
 
 	const result = runDaily(mac, DAY_ONE);
 
@@ -654,4 +776,123 @@ void test("no second question is put on the same day, though the first was answe
 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	assert.equal(landingQuestions(mac, "same-day").length, 1, "at most once a day, even after a yes acted on");
+});
+
+void test("a landing question put for a running Project Manager leaves exactly one Notice line naming the root Bead and saying the question waits in its name to be shown in full, holding none of the question's words, and a second run that day and the next morning while it waits leave no further line", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "shownproj", [carriedEpic("shownproj-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "shownproj");
+
+	const first = runDaily(mac, DAY_ONE);
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.equal(landingQuestions(mac, "shownproj").length, 1, "the landing question is put");
+	const lines = noticeLines(mac, "shownproj");
+	assert.equal(lines.length, 1, "exactly one Notice line is left for the running Project Manager");
+	assert.match(lines[0] ?? "", /shownproj-root/, "the line names the root Bead");
+	assert.match(lines[0] ?? "", /waits in your name/, "the line says the question waits in the Manager's name");
+	assert.match(lines[0] ?? "", /show it in full in this pane/, "the line says the question is to be shown in full in the Manager's pane");
+	assert.doesNotMatch(lines[0] ?? "", /Move develop onto main/, "the line holds none of the question's words");
+	assert.doesNotMatch(lines[0] ?? "", /Build the Epic work/, "the line holds none of the question's words naming what develop carries");
+
+	const sameDay = runDaily(mac, DAY_ONE);
+
+	assert.equal(sameDay.status, 0, sameDay.stderr || sameDay.stdout);
+	assert.equal(noticeLines(mac, "shownproj").length, 1, "a second run the same day leaves no further line");
+
+	const nextMorning = runDaily(mac, DAY_TWO);
+
+	assert.equal(nextMorning.status, 0, nextMorning.stderr || nextMorning.stdout);
+	assert.equal(landingQuestions(mac, "shownproj").length, 1, "no second question is put while the first waits");
+	assert.equal(noticeLines(mac, "shownproj").length, 1, "the next morning while the question waits leaves no further line");
+});
+
+void test("a landing question put for a closed Project Manager asks herdr to open it", async () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "closedpm", [carriedEpic("closedpm-epic-a", "Build the Epic work")]);
+	const stands = recordProjectManager(mac, "closedpm");
+	await stopManager(stands);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(landingQuestions(mac, "closedpm").length, 1, "the landing question is put");
+	assert.equal(noticeLines(mac, "closedpm").length, 1, "the closed Manager gets the Notice line");
+	assert.match(noticeLines(mac, "closedpm")[0] ?? "", /closedpm-root/, "the line names the root Bead");
+	assert.match(mac.log("herdr"), /pane run \S+ .*project-manager\/start/, "herdr was asked to open the closed Project Manager");
+});
+
+void test("with two projects to ask and herdr refusing to open the first project's closed Manager, both questions are put before any message is left, the run ends well and standard error names the first project", async () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "firstproj", [carriedEpic("firstproj-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "secondproj", [carriedEpic("secondproj-epic-a", "Ship the release notes")]);
+	const firstStands = recordProjectManager(mac, "firstproj");
+	recordProjectManager(mac, "secondproj");
+	await stopManager(firstStands);
+
+	// A stand-in herdr at the edge, delegating to the fixture's own, that notes at the
+	// first opening attempt whether the second project's question already stands, and
+	// refuses that opening as a herdr with no server running would. The second Manager
+	// runs, so its message needs no opening.
+	const bin = join(mac.home, "..", "bin");
+	const realHerdr = join(bin, "herdr-real");
+	const firstFolder = folderOf(mac, "firstproj");
+	const secondBeads = join(folderOf(mac, "secondproj"), ".beads", "stand-in.json");
+	copyFileSync(join(bin, "herdr"), realHerdr);
+	rmSync(join(bin, "herdr"));
+	writeFileSync(
+		join(bin, "herdr"),
+		[
+			"#!/bin/sh",
+			`case "$*" in`,
+			`\t*"${firstFolder}"*)`,
+			`\t\tif grep -q "Ask: landing" "${secondBeads}" 2>/dev/null; then echo "opening attempt: second question already put" >> "$STAND_INS/herdr.log"; else echo "opening attempt: second question not yet put" >> "$STAND_INS/herdr.log"; fi`,
+			`\t\tif [ "$1 $2" = "workspace create" ]; then echo "no server is running" >&2; exit 1; fi`,
+			"\t\t;;",
+			"esac",
+			`exec "${realHerdr}" "$@"`,
+			"",
+		].join("\n"),
+	);
+	chmodSync(join(bin, "herdr"), 0o755);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(landingQuestions(mac, "firstproj").length, 1, "the first project's question is put");
+	assert.equal(landingQuestions(mac, "secondproj").length, 1, "the second project's question is put");
+	const log = mac.log("herdr");
+	assert.match(log, /opening attempt: second question already put/, "both questions were put before the first message's opening was attempted");
+	assert.doesNotMatch(log, /second question not yet put/, "no opening was attempted before the second question stood");
+	assert.match(result.stderr, /firstproj/, "standard error names the project whose message was not read");
+	assert.match(result.stderr, /left unread|nobody reads it yet/, "standard error says the first project's message was not read");
+	assert.equal(noticeLines(mac, "secondproj").length, 1, "the second project's running Manager still gets its line");
+	assert.match(noticeLines(mac, "secondproj")[0] ?? "", /secondproj-root/, "the second line names its root Bead");
+});
+
+void test("with two projects to ask and herdr not answering in time for the first, both questions are put, the run ends well and standard error names the first project", async () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "timedfirst", [carriedEpic("timedfirst-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "timedsecond", [carriedEpic("timedsecond-epic-a", "Ship the release notes")]);
+	const firstStands = recordProjectManager(mac, "timedfirst");
+	recordProjectManager(mac, "timedsecond");
+	await stopManager(firstStands);
+	// Each herdr call opening the first project's closed Manager sleeps two seconds,
+	// past the three-second shared limit on leaving a line, as in the clash timeout
+	// test above: tell-pm wrote its line, then herdr was too slow to answer inside it.
+	mac.stand("herdr-slow", "2");
+
+	const result = runDaily(mac, DAY_ONE, { FACTORY_TELL_TIMEOUT_SECONDS: "3" });
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(landingQuestions(mac, "timedfirst").length, 1, "the first project's question is put");
+	assert.equal(landingQuestions(mac, "timedsecond").length, 1, "the second project's question is put");
+	assert.match(result.stderr, /timedfirst/, "standard error names the project whose message could not be confirmed as left");
+	assert.match(result.stderr, /whether its Manager's Notice was left could not be confirmed \(bin\/tell-pm did not answer within 3 seconds\)/, "standard error says no answer came within the shared limit, without claiming the line tell-pm wrote was not left");
+	assert.equal(noticeLines(mac, "timedfirst").length, 1, "tell-pm wrote the first line before herdr was asked");
+	assert.equal(noticeLines(mac, "timedsecond").length, 1, "the second project's running Manager still gets its line");
 });

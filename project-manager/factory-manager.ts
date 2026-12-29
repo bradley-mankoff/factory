@@ -7,7 +7,9 @@
  *
  * **Restarting itself.** Two things ask for it: what Managers run on has changed, which shows as
  * a new stamp in `managers-stamp` (install writes one when any file a Manager loads differs), and
- * a request left for this process in `restart/<pid>` (`factory restart`). The Manager acts only
+ * a request left for this process in `restart/<pid>` (`factory restart`). The stamp a Manager
+ * started on is remembered for the life of its process, so starting a new conversation, resuming
+ * one or reloading does not hide a change. The Manager acts only
  * while it is quiet: idle, nothing queued, no prompt open, nothing in the text box, and no key
  * pressed in its pane for five minutes. It then quits pi, and as the process ends it becomes its
  * own launcher again on the same conversation, in the same pane and under the same process number.
@@ -15,8 +17,16 @@
  * is lost. Restarts are spread over two minutes, because twenty Managers starting at once slow
  * the Mac.
  *
- * A model the person picked by hand survives: a Manager on its Chain has the Chain as its model
- * whatever login serves it, so any other model is a pick, and the new process is started on it.
+ * A model the person picked by hand survives. The launcher exports the model it started this
+ * process on in `FACTORY_MANAGER_STARTED_MODEL`; a restart resolves those words with pi's own
+ * `resolveCliModel`, the lookup pi itself used at the start — a thinking level after a colon,
+ * a bare id, an id several providers have and part of an id all mean what pi meant by them —
+ * and compares like with like. A present model that differs from the starting one is a pick
+ * and is passed on with its thinking level, at every restart, not only the first; the starting
+ * model itself is passed on not at all, so a changed Profile model takes effect. Where pi
+ * resolves the words to no model, the present model is passed on, so a pick is never lost
+ * that way; a Manager started before the launchers named the starting model is that case
+ * once, and has the variable from its next start.
  *
  * A Manager whose last three answers all failed at the provider restarts itself too, at most once
  * an hour, and is told to carry on, because a fresh process reads the models and logins again.
@@ -38,7 +48,8 @@
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { resolveCliModel } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { factoryRoot, whoAmI } from "./who.ts";
 
 const record = join(factoryRoot, "bin", "record");
@@ -66,6 +77,63 @@ const fileText = (path: string): string => {
 	}
 };
 
+/**
+ * The stamp this process started on, read once and then kept in the environment. A new
+ * conversation, a resumed one or a reload re-runs this extension in the same process, and
+ * reading the file again there would take the changed stamp for the starting one and hide
+ * that a restart is due. When the Manager restarts itself it leaves the stamp now standing
+ * in the environment instead, so the next process starts on it and the same change asks
+ * for no second restart.
+ */
+const startedStamp = (): string => {
+	const remembered = process.env.FACTORY_MANAGER_STARTED_STAMP;
+
+	if (remembered !== undefined) {return remembered;}
+
+	const stamp = fileText(stampFile);
+	process.env.FACTORY_MANAGER_STARTED_STAMP = stamp;
+
+	return stamp;
+};
+
+/** The two methods pi's model lookup calls on its runtime. */
+type RuntimeMethods = Pick<ModelRuntime, "getModels" | "hasConfiguredAuth">;
+
+/**
+ * Whether a value carries the two methods pi's model lookup calls on its runtime. The
+ * context offers pi's models registry rather than that runtime, so a restart hands the
+ * lookup a runtime made from the registry and this guard is the narrowing that says what
+ * the lookup will be asked for.
+ */
+const isModelRuntime = (value: RuntimeMethods): value is ModelRuntime =>
+	"getModels" in value && "hasConfiguredAuth" in value && typeof value.getModels === "function" && typeof value.hasConfiguredAuth === "function";
+
+/**
+ * The model the launcher's words name, in the form pi reports a model in, or undefined where
+ * pi resolves them to no model. Pi's own CLI lookup answers, never a copy of it here, and the
+ * registry answers its `hasConfiguredAuth` for a model of the provider named. The starting
+ * model is taken from the launcher's words and never from this process's own model, which may
+ * itself be a pick a previous restart handed over.
+ */
+const startingModel = (words: string, ctx: ExtensionContext): string | undefined => {
+	const models = ctx.modelRegistry.getAll();
+
+	const runtime = {
+		getModels: () => models,
+		hasConfiguredAuth: (provider: string) => {
+			const model = models.find((entry) => entry.provider === provider);
+
+			return model ? ctx.modelRegistry.hasConfiguredAuth(model) : false;
+		},
+	};
+
+	if (!isModelRuntime(runtime)) {return undefined;}
+
+	const resolved = resolveCliModel({ cliModel: words, modelRuntime: runtime });
+
+	return resolved.model ? `${resolved.model.provider}/${resolved.model.id}` : undefined;
+};
+
 /** Runs one command to its end or its limit, whatever becomes of it. */
 const attempt = (command: string, args: Array<string>, timeout: number): Promise<void> =>
 	new Promise((resolve) => {
@@ -80,7 +148,10 @@ export default function manager(pi: ExtensionAPI): void {
 	if (who.kind !== "manager") {return;}
 
 	const pid = String(process.pid);
-	const startedOn = fileText(stampFile);
+
+	// Read the starting stamp now, as the extension loads: a change in the first seconds,
+	// before the first look for one, is still a change from what this process started on.
+	startedStamp();
 	const wait = Math.random() * spreadOver;
 	let current: ExtensionContext | undefined;
 	let writes: Promise<void> = Promise.resolve();
@@ -110,7 +181,7 @@ export default function manager(pi: ExtensionAPI): void {
 
 		const stamp = fileText(stampFile);
 
-		if (stamp && stamp !== startedOn) {return "what it runs on has changed";}
+		if (stamp && stamp !== startedStamp()) {return "what it runs on has changed";}
 
 		// The hour is kept in the environment, which the new process inherits.
 		const healedAt = Number(process.env.FACTORY_MANAGER_HEALED_AT ?? 0);
@@ -129,11 +200,19 @@ export default function manager(pi: ExtensionAPI): void {
 		// A conversation with nothing in it yet has no file, and the Manager starts afresh.
 		if (file && existsSync(file)) {args.push("--session", file);}
 
-		if (ctx.model && ctx.model.provider !== "chain") {
-			args.push("--model", `${ctx.model.provider}/${ctx.model.id}`);
+		const present = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
+		const started = startingModel(process.env.FACTORY_MANAGER_STARTED_MODEL ?? "", ctx);
 
-			if (ctx.thinkingLevel) {args.push("--thinking", ctx.thinkingLevel);}
+		if (ctx.model && present !== started) {
+			args.push("--model", present);
+
+			// A Chain's level comes from its entry, so only a real model's pick carries its level.
+			if (ctx.thinkingLevel && ctx.model.provider !== "chain") {args.push("--thinking", ctx.thinkingLevel);}
 		}
+
+		// The next process starts on the stamp now standing and on the environment below, so it
+		// carries that stamp as its starting one; the launcher does not name it.
+		process.env.FACTORY_MANAGER_STARTED_STAMP = fileText(stampFile);
 
 		if (failures >= failuresBeforeRestart) {
 			process.env.FACTORY_MANAGER_HEALED_AT = String(Date.now());

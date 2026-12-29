@@ -7,10 +7,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { installedMac, logOf, makeMac, pinnedValue, profileValue, repoRoot as root, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import { promised } from "./fixtures/factory-home.ts";
+import { installedMac, logOf, makeMac, pinnedValue, profileValue, repoRoot as root, shippedProfile, squashProfile, stub, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /**
@@ -73,6 +74,45 @@ const envValue = (repo: string, key: string): string | undefined =>
 		.find((line) => line.startsWith(`${key}=`))
 		?.slice(key.length + 1);
 
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks one Factory pi folder's settings before the test reads its package list. */
+function isFolderSettings(value: unknown): value is { packages: Array<string> } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	return "packages" in value && Array.isArray(value.packages) && value.packages.every(isString);
+}
+
+/** The packages one Factory pi folder's settings name. */
+const packagesOf = (home: string, agent: string): Array<string> => {
+	const settings: unknown = JSON.parse(readFileSync(join(home, ".local", "share", "factory", agent, "settings.json"), "utf8"));
+
+	assert.ok(isFolderSettings(settings), `the ${agent} folder's settings name a package list`);
+
+	return settings.packages;
+};
+
+/** The package lists a bare Mac's install leaves in both Factory pi folders, for the one CLAUDE line written into its shipped Profile. */
+const installedPackages = (claudeLine: string): Array<Array<string>> => {
+	const mac = makeMac({ bare: true });
+
+	try {
+		writeFileSync(mac.profile, shippedProfile().replace(/^CLAUDE=no$/m, claudeLine));
+		const result = mac.install();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		return ["pi-agent", "pm-agent"].map((agent) => packagesOf(mac.home, agent));
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+};
+
 void test("install copies the one example Profile when none exists", () => {
 	const mac = installedMac();
 
@@ -82,7 +122,7 @@ void test("install copies the one example Profile when none exists", () => {
 		// Profile and records CLAUDE=yes in it, changing no other line (fac-as77.19.1).
 		assert.equal(
 			readFileSync(mac.profile, "utf8"),
-			shippedProfile().replace(/^CLAUDE=$/m, "CLAUDE=yes"),
+			shippedProfile().replace(/^CLAUDE=no$/m, "CLAUDE=yes"),
 			"install ships the example Profile, recording the Claude choice this Mac already held",
 		);
 	} finally {
@@ -108,6 +148,406 @@ void test("install still runs when the Profile returns ARCHON_HOME, LIBRARY and 
 		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "archon", "workflows", "factory")), "install keeps the Workflow library at the default path");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install with a quoted ~ in CHAINS puts the Chains file in the home folder, where the settings list reads it, and makes no folder named ~", () => {
+	const mac = makeMac({ profile: squashProfile.replace("CHAINS=$HOME/.config/factory/chains.json", 'CHAINS="~/x.json"') });
+
+	try {
+		const result = mac.install();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const chains = join(mac.home, "x.json");
+
+		assert.ok(existsSync(chains), "the Chains file stands in the home folder the quoted ~ names");
+		assert.equal(existsSync(join(mac.home, "~")), false, "no folder named ~ stands where install runs");
+
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			assert.equal(realpathSync(join(mac.home, ".local", "share", "factory", agent, "chains.json")), realpathSync(chains), `the ${agent} folder links the Chains file in the home folder`);
+		}
+
+		const listed = promised<{ key: string; value?: string }>(spawnSync(join(root, "bin", "factory"), ["settings", "CHAINS", "--json"], { encoding: "utf8", env: mac.env }).stdout);
+
+		assert.equal(listed.value, chains, "the settings list hands CHAINS over in the home folder, where its own reader looks");
+		const reader = spawnSync("python3", ["-I", "-S", "-c", 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.release import chains_file; print(chains_file())', join(root, "bin")], { encoding: "utf8", env: mac.env });
+
+		assert.equal(reader.status, 0, reader.stderr || reader.stdout);
+		assert.equal(reader.stdout.trim(), chains, "chains_file in release.py, the reader install disagreed with, looks in the home folder too");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install with CLAUDE=YES finds the same result as with CLAUDE=yes", () => {
+	const bridge = pinnedValue("CLAUDE_BRIDGE");
+
+	const capitals = installedPackages("CLAUDE=YES");
+	const lower = installedPackages("CLAUDE=yes");
+
+	assert.deepEqual(capitals, lower, "capitals install the same packages in both folders as lowercase does");
+
+	for (const packages of capitals) {
+		assert.ok(packages.includes(bridge), "the Claude bridge is among the packages capitals installed");
+	}
+});
+
+void test("install on a Mac with no Profile gives an install with the defaults, and notes them besides", () => {
+	const mac = makeMac();
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(
+			readFileSync(mac.profile, "utf8"),
+			shippedProfile().replace(/^CLAUDE=no$/m, "CLAUDE=yes"),
+			"the shipped Profile stands there, with the Claude choice this Mac already held recorded in it",
+		);
+		// What a missing Profile gives install is the defaults, and this test asks only
+		// for what the settings decide, at the install seam itself: every listed
+		// default and value stands as the defaults written in this test (not read
+		// from config/profile, which is the program's own input, so a default
+		// changed in both still fails here), and what those defaults do at install
+		// stands checked — the Chains file at its default path, and nothing the
+		// empty PARTS default leaves undone done anyway. Files install copies or
+		// links from this repo — each skill, extension and prompt — are not named
+		// here, so adding one changes nothing this test asks.
+		const chainsAtDefault = join(mac.home, ".config", "factory", "chains.json");
+
+		assert.ok(existsSync(chainsAtDefault), "the Chains file stands at the default path the shipped Profile names");
+
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			assert.equal(realpathSync(join(mac.home, ".local", "share", "factory", agent, "chains.json")), realpathSync(chainsAtDefault), `the ${agent} folder links the Chains file at that default path`);
+		}
+
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "archon", "workflows", "factory")), "the Workflow library's factory group stands under the default Archon home and library");
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "settings-last-good.json")), "the settings record install writes stands there");
+
+		// What the empty PARTS default decides at install: no Factory command linked
+		// into ~/.local/bin, no marked line putting it on the login PATH, and none
+		// of the launchd jobs PARTS turns on written. Jobs belonging to no part
+		// (the GM, tmp-sweep, run-look, daily-promotion) are not asked for here.
+		for (const command of ["archon", "factory", "gm", "pm", "em"]) {
+			assert.equal(existsSync(join(mac.home, ".local", "bin", command)), false, `no ${command} command link stands in ~/.local/bin`);
+		}
+
+		const zprofile = join(mac.home, ".zprofile");
+
+		assert.ok(!existsSync(zprofile) || !readFileSync(zprofile, "utf8").includes("# factory-commands"), "no marked line in ~/.zprofile puts ~/.local/bin on the login PATH");
+
+		for (const job of ["factory.archon-web", "factory.bdui", "factory.demos", "factory.herdr", "factory.hub", "factory.models", "factory.watchdog"]) {
+			assert.equal(existsSync(join(mac.home, "Library", "LaunchAgents", `${job}.plist`)), false, `no ${job} launchd job stands there`);
+		}
+
+		assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /not allowed/, "nothing in the shipped Profile warns");
+
+		const expectedDefaults = new Map<string, string>([
+			["ADDONS", ""],
+			["ARCHON_HOME", "$HOME/.local/share/factory/archon"],
+			["BOARD_PORT", "3917"],
+			["CHAINS", "$HOME/.config/factory/chains.json"],
+			["CLAUDE", "no"],
+			["DEMOS_SERVE", ""],
+			["DEMOS_URL", ""],
+			["EM_MODEL", "chain/em"],
+			["EO_MODEL", "chain/eo"],
+			["FULL_CHECKS", "2"],
+			["GIT_EMAIL", ""],
+			["GIT_NAME", ""],
+			["GM_MODEL", "chain/gm"],
+			["GM_PEER", ""],
+			["HUB_TAILSCALE_LOGIN", ""],
+			["HUB_TAILSCALE_NAME", ""],
+			["LANDING", "pull-request"],
+			["LIBRARY", "$HOME/.local/share/factory/archon/workflows"],
+			["LIBRARY_REPO", ""],
+			["MAX_PROJECTS", "4"],
+			["MAX_RUNS", "4"],
+			["PARTS", ""],
+			["PHONE", "none"],
+			["PM_MODEL", "chain/pm"],
+			["PM_SKILLS_DIR", ""],
+			["PRIORITY_FLOOR", ""],
+			["PROJECTS_DIR", "$HOME/Projects"],
+			["PROTECTED_TARGETS", ""],
+			["SPEC_REVIEW", "ask"],
+			["WATCHDOG", "on"],
+		]);
+
+		const atHome = (value: string): string => (value.startsWith("~/") ? join(mac.home, value.slice(2)) : value.replaceAll("$HOME", mac.home));
+		const listed = spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env });
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		const listedSettings = promised<Array<{ key: string; value?: string; default?: string; not_applied?: boolean }>>(listed.stdout);
+
+		assert.deepEqual(listedSettings.map((each) => each.key).sort(), [...expectedDefaults.keys()].sort(), "every setting in the list has its default written here, and no other key stands beside them");
+
+		for (const entry of listedSettings) {
+			const expected = expectedDefaults.get(entry.key);
+
+			assert.ok(expected !== undefined, `${entry.key}: a default is written here for it`);
+			assert.equal(entry.default, atHome(expected), `${entry.key}: the listed default is the default written here`);
+			assert.equal(entry.value, entry.key === "CLAUDE" ? "yes" : atHome(expected), `${entry.key}: an install with no Profile ran with the default written here`);
+		}
+
+		// The install that just ran noted the values it ran with, so nothing it applied
+		// stands marked saved, not applied yet afterwards — not even CLAUDE, which this
+		// install itself recorded as yes from the bridge this Mac already held.
+		const marked = listedSettings.filter((each) => each.not_applied).map((each) => each.key);
+
+		assert.deepEqual(marked, [], "no setting the install just ran with is marked saved, not applied yet");
+
+		// Changing a setting that counts only after Apply now marks it, which a missing
+		// noting step could not do — with nothing noted, nothing is ever marked — while
+		// CLAUDE, which this install itself recorded as yes, stays unmarked, which a
+		// snapshot taken before that rewrite would mark.
+		const changed = spawnSync(join(root, "bin", "factory"), ["settings", "PARTS", "commands hub"], { encoding: "utf8", env: mac.env });
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		const listedAfter = promised<Array<{ key: string; not_applied?: boolean }>>(spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env }).stdout);
+		const afterByKey = new Map(listedAfter.map((each) => [each.key, each.not_applied]));
+
+		assert.deepEqual([afterByKey.get("PARTS"), afterByKey.get("CLAUDE")], [true, false], "a change since the install is marked, and the Claude choice the install itself recorded is not");
+
+		// Every setting that counts only after Apply, changed to another allowed value, stands
+		// marked — the installer notes whatever its reading captured for the whole list, naming
+		// no key itself, so a setting added to the list is noted with no other code knowing it.
+		// The values named here are held against the list's own effect, so a new such setting
+		// fails here until it has a value to change to, instead of passing unmarked in silence.
+		const changedValues = {
+			GIT_NAME: "A Person",
+			GIT_EMAIL: "a-person@example.com",
+			CHAINS: "~/elsewhere-chains.json",
+			CLAUDE: "no",
+			PARTS: "commands",
+			ADDONS: "npm:example/tool managers",
+			PHONE: "heeler",
+			PM_SKILLS_DIR: "~/elsewhere-skills",
+			DEMOS_SERVE: "tailscale",
+			HUB_TAILSCALE_LOGIN: "other-person@example.com",
+			HUB_TAILSCALE_NAME: "other-mac.tailnet.ts.net",
+			ARCHON_HOME: "~/elsewhere-archon",
+			LIBRARY: "~/elsewhere-library",
+			LIBRARY_REPO: "example.com/some-repo.git",
+		};
+
+		for (const [key, value] of Object.entries(changedValues)) {
+			const set = spawnSync(join(root, "bin", "factory"), ["settings", key, value], { encoding: "utf8", env: mac.env });
+
+			assert.equal(set.status, 0, `${key}: ${set.stderr || set.stdout}`);
+		}
+
+		const listedAll = promised<Array<{ key: string; effect?: string; not_applied?: boolean }>>(spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env }).stdout);
+		const afterApply = listedAll.filter((each) => each.effect === "after Apply");
+
+		assert.deepEqual(Object.keys(changedValues).sort(), afterApply.map((each) => each.key).sort(), "the values changed here are every setting that counts only after Apply");
+		assert.deepEqual(afterApply.filter((each) => !each.not_applied).map((each) => each.key), [], "every one of them stands marked after its change since the install");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a setting saved while the real installer runs keeps its mark, and the next install clears it", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		// launchctl is first asked well after the installer has read the Profile, so a stand-in
+		// launchctl that saves PARTS once, on its first call, saves it while the installer runs
+		// with the value before — never with the new one.
+		const bin = join(dirname(mac.home), "bin");
+
+		renameSync(join(bin, "launchctl"), join(bin, "launchctl.real"));
+		stub(join(bin, "launchctl"), `if [ ! -e "$HOME/.saved-parts-once" ]; then
+touch "$HOME/.saved-parts-once"
+python3 - "$HOME/.config/factory/profile" <<'PYEOF'
+import sys
+path = sys.argv[1]
+lines = open(path).read().splitlines()
+lines = ["PARTS='commands login-jobs hub'" if line.startswith("PARTS=") else line for line in lines]
+open(path, "w").write("\\n".join(lines) + "\\n")
+PYEOF
+fi
+exec "$(dirname "$0")/launchctl.real" "$@"`);
+
+		const first = mac.install();
+
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.ok(existsSync(join(mac.home, ".saved-parts-once")), "the stand-in saved PARTS during the install");
+
+		const listedSetting = () => {
+			const listed = spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env });
+
+			assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+
+			return promised<Array<{ key: string; value?: string; not_applied?: boolean }>>(listed.stdout).find((each) => each.key === "PARTS");
+		};
+
+		assert.deepEqual([listedSetting()?.value, listedSetting()?.not_applied], ["commands login-jobs hub", true], "the part saved during the install stands marked, because the install never ran with it");
+
+		const second = mac.install();
+
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.equal(listedSetting()?.not_applied, false, "the next install, which reads the saved value, clears the mark");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("an install that records the status page's Tailscale login and name notes those values, so neither stands marked", () => {
+	const profile = `${squashProfile.replace('PARTS="commands login-jobs"', 'PARTS="commands login-jobs hub"')}DEMOS_SERVE=tailscale
+HUB_TAILSCALE_LOGIN='stale-person@example.com'
+HUB_TAILSCALE_NAME='stale-mac.tailnet-name.ts.net'
+`;
+
+	const mac = makeMac({ profile });
+
+	try {
+		const result = mac.install();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const listed = promised<Array<{ key: string; value?: string; not_applied?: boolean }>>(spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env }).stdout);
+		const byKey = new Map(listed.map((each) => [each.key, each]));
+
+		assert.deepEqual(
+			[byKey.get("HUB_TAILSCALE_LOGIN")?.value, byKey.get("HUB_TAILSCALE_LOGIN")?.not_applied, byKey.get("HUB_TAILSCALE_NAME")?.value, byKey.get("HUB_TAILSCALE_NAME")?.not_applied],
+			["person@example.com", false, "macbook.tailnet-name.ts.net", false],
+			"the login and name this install wrote stand unmarked, though the Profile held stale ones when it read it",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a failed install clears no mark", () => {
+	const mac = makeMac();
+
+	try {
+		assert.equal(mac.install().status, 0);
+
+		const changed = spawnSync(join(root, "bin", "factory"), ["settings", "PARTS", "commands hub"], { encoding: "utf8", env: mac.env });
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+
+		// The allowed changed value stays, and the install is made to fail long after it
+		// captured that value: launchctl is first asked when install sets its login jobs,
+		// well after its reading of the Profile, so a stand-in launchctl that only fails
+		// stops an install that has already captured the new value — the case that matters.
+		stub(join(dirname(mac.home), "bin", "launchctl"), "echo launchctl-failed >&2\nexit 1");
+
+		const failed = mac.install();
+
+		assert.notEqual(failed.status, 0, "install stops when launchctl fails");
+		assert.match(`${failed.stdout}\n${failed.stderr}`, /launchctl-failed/, "the failure is the stand-in launchctl's, after the capture, not an early refusal of the changed value");
+
+		const listed = promised<Array<{ key: string; not_applied?: boolean }>>(spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env }).stdout);
+
+		assert.equal(listed.find((each) => each.key === "PARTS")?.not_applied, true, "the change since the last successful install still stands marked");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install with a mistyped DEMOS_SERVE after a good one was noted uses the good one, warns once and leaves the Profile as it stands", () => {
+	const mac = makeMac({ profile: `${squashProfile}DEMOS_SERVE=tailscale\n` });
+
+	try {
+		// A listed project makes the install read the settings again after the whole install;
+		// the warning is still said only once.
+		projectRepo(mac);
+		const job = join(mac.home, "Library", "LaunchAgents", "factory.demos.plist");
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.ok(existsSync(job), "the good DEMOS_SERVE starts the demo job");
+
+		// The person mistypes the line by hand; install must not take the mistyped word for a choice.
+		const mistyped = readFileSync(mac.profile, "utf8").replace("DEMOS_SERVE=tailscale", "DEMOS_SERVE=banana");
+		writeFileSync(mac.profile, mistyped);
+		rmSync(job);
+
+		const second = mac.install();
+		const output = `${second.stdout}\n${second.stderr}`;
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.ok(existsSync(job), "the last good DEMOS_SERVE still starts the demo job");
+		assert.equal(output.split("DEMOS_SERVE='banana'").length - 1, 1, `the warning naming the mistyped value is said once:\n${output}`);
+		assert.match(output, /the last good value 'tailscale' is in use meanwhile/, "the warning names the good value in use");
+		assert.equal(readFileSync(mac.profile, "utf8"), mistyped, "the Profile's text is unchanged by the install");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install from a release folder uses that release's settings module, not the older one already installed", () => {
+	const mac = installedMac({ profile: `${squashProfile}DEMOS_SERVE=tailscale\n` });
+
+	try {
+		// The good value was noted by the install that put this Mac's Factory here; then the
+		// line is mistyped by hand. Only the release's own module resolves that to the good
+		// one: sourcing the file, or the older module below answering as the file stands,
+		// both take the mistyped word and write no demo job.
+		const factoryRoot = join(mac.home, ".local", "share", "factory");
+		writeFileSync(mac.profile, readFileSync(mac.profile, "utf8").replace("DEMOS_SERVE=tailscale", "DEMOS_SERVE=banana"));
+		const job = join(mac.home, "Library", "LaunchAgents", "factory.demos.plist");
+		rmSync(job, { force: true });
+
+		// An older settings module already installed on this Mac: it answers each key as the
+		// Profile's line stands, with no last good value behind a mistyped line. Each file it
+		// stands in is replaced, not written in place, so no copy shared with another Mac of
+		// the template stays linked to the replacement.
+		const older = [
+			"import os, shlex",
+			"def main(argv):",
+			"    path = os.path.join(os.path.expanduser('~'), '.config', 'factory', 'profile')",
+			"    values = {}",
+			"    for line in open(path):",
+			"        line = line.strip()",
+			"        if '=' in line and not line.startswith('#'):",
+			"            key, value = line.split('=', 1)",
+			"            values[key.strip()] = value.strip().strip(chr(34)).strip(chr(39))",
+			"    for key in argv:",
+			"        if not key.startswith('--'):",
+			'            print(key + "=" + shlex.quote(values.get(key, "")))',
+			"",
+		].join("\n");
+
+		const installed = readdirSync(factoryRoot, { recursive: true, encoding: "utf8" })
+			.filter((each) => each.endsWith(join("factory_core", "settings.py")))
+			.map((each) => join(factoryRoot, each));
+
+		assert.ok(installed.length > 0, "the Mac holds an installed settings module to replace");
+
+		for (const path of installed) {
+			rmSync(path);
+			writeFileSync(path, older);
+		}
+
+		const release = unpackedCopy();
+		const result = spawnSync(join(release, "scripts", "install.sh"), [], { cwd: mac.home, encoding: "utf8", env: mac.env });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.ok(existsSync(job), "the release's module resolved the mistyped line to its last good value, so the demo job is written");
+		const wrapper = readFileSync(join(factoryRoot, "commands", "archon"), "utf8");
+
+		assert.ok(wrapper.includes(`ARCHON_HOME:-${join(mac.home, "factory-local", ".archon")}`), "the Profile's Archon home is the one the wrapper names");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install with LIBRARY_REPO typed as none by hand, in capitals too, makes the library as a new repo, as with the setting empty", () => {
+	for (const line of ["LIBRARY_REPO=none\n", "LIBRARY_REPO=NONE\n", "LIBRARY_REPO=\n"]) {
+		const mac = makeMac({ profile: `${squashProfile}${line}`, noLibrary: true });
+
+		try {
+			const result = mac.install();
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+			const library = join(mac.home, "factory-local", ".archon", "workflows");
+			assert.ok(existsSync(join(library, ".git")), `${line.trim()}: the library is a new git repo, not a clone of a repo named by the word in the Profile`);
+			assert.match(execFileSync("git", ["-C", library, "log", "--format=%s"], { encoding: "utf8" }), /Initial commit/, `${line.trim()}: the new repo has its first commit`);
+			assert.equal(execFileSync("git", ["-C", library, "remote"], { encoding: "utf8" }).trim(), "", `${line.trim()}: the new repo has no remote`);
+		} finally {
+			rmSync(dirname(mac.home), { recursive: true, force: true });
+		}
 	}
 });
 

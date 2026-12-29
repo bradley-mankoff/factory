@@ -5,11 +5,14 @@
 
 Each <manager> is <launcher>=<folder>=<pane>, a launcher in project-manager/, the folder to start
 it in, and its herdr pane, or nothing when it stands in no pane. The GM always stands in
-<projects dir>, which the profile written here names. In `two` the test has put factoryHome's
-stand-in herdr first on PATH and named STAND_INS, and this prints the resume command each Manager
-reported to it; in `restart` it prints what the Factory's record said of the one Manager after
-each thing done to it. Only a real terminal shows what these are about: a text box with words in
-it, keys pressed, and a process that becomes another in the same place.
+<projects dir>, which the profile written here names. It prints one JSON object. In `two` the test
+has put factoryHome's stand-in herdr first on PATH and named STAND_INS, and the object holds the
+resume command each Manager reported to it. In `restart` it holds what the Factory's record said of
+the one Manager after each thing done to it, under `rows`, and the logged arguments of every pi
+start under `args`, plus `child`, `said` (what `factory restart` said) and `requests_left` (the
+restart requests left behind).
+Only a real terminal shows what these are about: a text box with words in it, keys pressed, and a
+process that becomes another in the same place.
 """
 import fcntl
 import json
@@ -35,17 +38,24 @@ shutil.copy(os.path.join(repo, "GLOSSARY.md"), factory)
 with open(os.path.join(home, ".config", "factory", "profile"), "w") as handle:
     handle.write(f"GM_MODEL=reply-test/reply\nPM_MODEL=reply-test/reply\nPROJECTS_DIR={projects}\n")
 with open(os.path.join(factory, "commands", "pi"), "w") as handle:
-    handle.write(f'#!/bin/sh\nexec "{pi}" "$@"\n')
+    # Each start begins with a `start` line, so a test can read the arguments of the last one.
+    handle.write(f'#!/bin/sh\n{{ printf "start\\n"; for arg in "$@"; do printf "arg=%s\\n" "$arg"; done; }} >> "{home}/pi-args.log"\nexec "{pi}" "$@"\n')
 os.chmod(os.path.join(factory, "commands", "pi"), 0o755)
 extensions = os.path.join(factory, "pm-agent", "extensions")
 for name in ("factory-manager", "record"):
     os.symlink(os.path.join(factory, "project-manager", f"{name}.ts"), os.path.join(extensions, f"{name}.ts"))
 shutil.copy(provider, os.path.join(extensions, "zz-test-provider.ts"))
+shutil.copy(os.path.join(repo, "tests", "fixtures", "chain-model.ts"), os.path.join(extensions, "zz-test-chain.ts"))
 
 
 def stamp(words):
     with open(os.path.join(factory, "managers-stamp"), "w") as handle:
         handle.write(words + "\n")
+
+
+def profile_model(model):
+    with open(os.path.join(home, ".config", "factory", "profile"), "w") as handle:
+        handle.write(f"GM_MODEL={model}\nPROJECTS_DIR={projects}\n")
 
 
 stamp("one")
@@ -91,6 +101,11 @@ def look(seconds):
                 os.read(each, 65536)
             except OSError:
                 pass
+
+
+def pi_args():
+    with open(os.path.join(home, "pi-args.log")) as handle:
+        return handle.read()
 
 
 def rows():
@@ -146,9 +161,46 @@ if scenario == "two":
     sys.exit(0)
 
 child, screen = children[0], screens[0]
+
+
+def idle_row(seconds=20):
+    """The Manager's row once idle, polled tightly: the caller acts in the first moments
+    after the start, before the Manager's first look for a change."""
+    until = time.time() + seconds
+    while time.time() < until:
+        found = rows()
+        if found and found[0]["state"] == "idle":
+            return found[0]
+        if select.select([screen], [], [], 0.01)[0]:
+            try:
+                os.read(screen, 65536)
+            except OSError:
+                break
+    found = rows()
+    return found[0] if found else {}
+
+
+def restarted(row, before, label):
+    """The row a restart left; stops the story there when none did, so a stage that misses
+    its restart does not wait out every later stage's limit as well."""
+    if row.get("started_at") == before["started_at"]:
+        raise RuntimeError(f"the Manager did not restart {label}")
+    return row
+
+
+def stage(key, before, words=None):
+    """Waits for the restart a stage asks for, stores its row under key, and hands it back."""
+    row = restarted(wait_for(lambda found: found["started_at"] != before["started_at"] and found["state"] == "idle"), before, words or key)
+    seen[key] = row
+    return row
+
+
 seen = {"child": child}
+args = {}
 try:
-    first = seen["started"] = wait_for(lambda row: row["state"] == "idle")
+    first = seen["started"] = idle_row()
+    stamp("early")
+    first = stage("after the early stamp", first)
     look(0.5)
     os.write(screen, b"half written")
     look(0.5)
@@ -156,14 +208,81 @@ try:
     look(3)
     seen["with words in its box"] = wait_for(lambda row: True)
     os.write(screen, b"\x15")
-    second = seen["once the box is empty"] = wait_for(lambda row: row["started_at"] != first["started_at"] and row["state"] == "idle")
+    second = stage("once the box is empty", first)
     asked = subprocess.run([os.path.join(factory, "bin", "factory"), "restart", "gm", "a test asked"], env=env, capture_output=True, text=True)
     seen["said"] = asked.stdout + asked.stderr
-    third = seen["asked to"] = wait_for(lambda row: row["started_at"] != second["started_at"] and row["state"] == "idle")
+    third = stage("asked to", second, "when asked to")
     seen["requests left"] = os.listdir(os.path.join(factory, "restart"))
+    stamp("three")
+    os.write(screen, b"/new\r")
+    look(0.5)
+    fourth = stage("after /new", third)
+    look(3)
+    seen["still after /new"] = wait_for(lambda row: True)
+    stamp("four")
+    os.write(screen, b"/reload\r")
+    look(0.5)
+    stage("after /reload", fourth)
+    look(3)
+    seen["still after /reload"] = wait_for(lambda row: True)
+    os.write(screen, b"/model reply-test/reply-two\r")
+    look(0.5)
+    os.write(screen, b"/thinking high\r")
+    look(0.5)
+    stamp("five")
+    fifth = stage("after the hand-picked model", seen["after /reload"])
+    args["after the hand-picked model"] = pi_args()
+    stamp("five again")
+    fifth_again = stage("after the hand-picked model again", fifth)
+    args["after the hand-picked model again"] = pi_args()
+    profile_model("reply-test/reply-two")
+    stamp("six")
+    sixth = stage("after the profile model", fifth_again)
+    profile_model("reply-test/reply")
+    stamp("seven")
+    seventh = stage("back on the profile model", sixth)
+    args["back on the profile model"] = pi_args()
+    profile_model("reply-test/reply-two:high")
+    stamp("eight")
+    eighth = stage("after the suffixed profile model", seventh)
+    args["after the suffixed profile model"] = pi_args()
+    profile_model("reply-test/reply")
+    stamp("nine")
+    ninth = stage("back on reply after the suffix", eighth)
+    args["back on reply after the suffix"] = pi_args()
+    profile_model("reply-two")
+    stamp("ten")
+    tenth = stage("after the bare profile model", ninth)
+    args["after the bare profile model"] = pi_args()
+    profile_model("reply-test/reply")
+    stamp("eleven")
+    eleventh = stage("back on reply after the bare model", tenth)
+    args["back on reply after the bare model"] = pi_args()
+    profile_model("reply-tw")
+    stamp("twelve")
+    twelfth = stage("after the partial profile model", eleventh)
+    args["after the partial profile model"] = pi_args()
+    profile_model("reply-test/reply")
+    stamp("thirteen")
+    thirteenth = stage("back on reply after the partial model", twelfth)
+    args["back on reply after the partial model"] = pi_args()
+    profile_model("chain/pm")
+    stamp("fourteen")
+    fourteenth = stage("after the chain profile model", thirteenth)
+    args["after the chain profile model"] = pi_args()
+    os.write(screen, b"/model reply-test/reply-two\r")
+    look(0.5)
+    os.write(screen, b"/thinking high\r")
+    look(0.5)
+    stamp("fifteen")
+    fifteenth = stage("after the hand-picked model on the chain", fourteenth)
+    args["after the hand-picked model on the chain"] = pi_args()
+    stamp("sixteen")
+    stage("after the hand-picked model on the chain again", fifteenth)
+    args["after the hand-picked model on the chain again"] = pi_args()
     look(0.5)
     os.write(screen, b"/quit\r")
     seen["quit"] = wait_for(lambda row: row["state"] == "ended")
 finally:
     kill_started()
-print(json.dumps(seen))
+print(json.dumps({"rows": {key: value for key, value in seen.items() if isinstance(value, dict)}, "args": args, "child": child, "said": seen.get("said", ""), "requests_left": seen.get("requests left", [])}))

@@ -4,7 +4,7 @@ A script decides this, never an agent: the GM, the live page's button and the en
 work all run the same `factory wake`, and a clock or an always-on agent can later.
 
 A project holds one of this Mac's places (the Profile's MAX_PROJECTS: four unless it says
-otherwise, and `none` for no limit) while an Epic Manager of it is up, a Run of it is going, its Project Manager or an Epic
+otherwise, `none` for no limit, and 0 for no project set going by itself) while an Epic Manager of it is up, a Run of it is going, its Project Manager or an Epic
 Owner is working, or it was woken in the last few minutes and has not started yet. A project goes
 next when all of these hold: it is active on the roadmap, its priority is at or above the floor,
 it holds no place, it was not woken in the last three hours, and it has something to do, which is
@@ -51,7 +51,7 @@ import time
 
 from factory_core import managers as managers_module
 from factory_core import news, runs as runs_module, settings
-from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.projects import (
     below_priority_floor, effective_project_level, exported_beads, listed_repos, not_a_project, priority_floor,
     project_name, project_roadmap, repo_groups,
@@ -145,10 +145,19 @@ def paused():
         return None
 
 
+def limit_number(value):
+    """A limit the settings list allows, as a number to count against, a billion at most.
+    The list allows a number of any length, and int() refuses one of thousands of digits;
+    eleven digits already pass the cap, so the rest are never read."""
+    return min(int(value.lstrip("+0")[:11] or "0"), 10**9)
+
+
 def project_limit():
-    """The most projects that may be going at once on this Mac, or None for no limit."""
-    named = settings.get_value("MAX_PROJECTS").lower()
-    return None if named == "none" else int(named)
+    """The most projects that may be going at once on this Mac, or None for no limit:
+    the empty value, which is how the settings list reads a hand-typed none and
+    an empty line."""
+    named = settings.get_value("MAX_PROJECTS")
+    return None if named == "" else limit_number(named)
 
 
 def free_places(held, limit):
@@ -231,9 +240,16 @@ def going_next(held, limit, limits):
 
 
 def send_to(repo, line):
-    """Leaves a line for a project's Project Manager, starting that Manager first when none runs."""
-    sent = subprocess.run([os.path.join(BIN, "report-pm"), "--woken", repo, line], capture_output=True, text=True)
-    return "" if sent.returncode == 0 else (sent.stderr or sent.stdout).strip() or "report-pm left nothing"
+    """Leaves a line for a project's Project Manager, which bin/tell-pm opens after it when none runs.
+
+    A line left unread is not told, though report-pm ends well with it safe in the Notice
+    file: its sentence is the trouble, so the wake says the project was not set going and
+    the next wake tries it again, rather than marking it woken for hours. A report that
+    could not be left at all and said nothing is trouble too, in the words below."""
+    told = managers_module.leave_line("report-pm", "--woken", repo, line)
+    if told.trouble:
+        return told.trouble
+    return "" if told.left else "report-pm left nothing"
 
 
 def _told_at(woken, name, chosen_at):
@@ -320,7 +336,7 @@ def wake(argv):
     dry_run = argv == ["--dry-run"]
     named = [] if dry_run else argv
     if any(word.startswith("-") for word in named):
-        sys.exit("usage: factory wake [--dry-run] | factory wake <project>...")
+        sys.exit(verb_usage('wake'))
 
     if named:
         # A project the person named needs no choosing and no Archon answer, so it takes no
@@ -368,7 +384,7 @@ def wake(argv):
 def motion(argv):
     """`factory motion [--json]`: see the top of this module."""
     if argv not in ([], ["--json"]):
-        sys.exit("usage: factory motion [--json]")
+        sys.exit(verb_usage('motion'))
     held = places(limits=_read_limits())
     if held is None:
         sys.exit("factory: Archon could not be read, so no count of free places was given")
@@ -389,12 +405,12 @@ def motion(argv):
 def out_of_work(argv):
     """The turn-end check: see the top of this module. It says each run-out once."""
     if len(argv) != 2 or argv[0] != "--project":
-        sys.exit("usage: factory out-of-work --project <repo>")
+        sys.exit(verb_usage('out-of-work'))
     repo = os.path.realpath(os.path.expanduser(argv[1]))
     if not_a_project(repo):
         return
     stop_reads_when_signalled()
-    name = project_name(repo)
+    name = managers_module.project_of_folder(repo)
     building = bd_json("-C", repo, "list", "--status=in_progress", "--json", "--limit", "1")
     ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "1")
     if not isinstance(building, list) or not isinstance(ready, list):
@@ -411,8 +427,8 @@ def out_of_work(argv):
 def stuck(argv):
     """`factory stuck "<what the project waits on>"`, run in the project's folder."""
     if not argv:
-        sys.exit('usage: factory stuck "<what the project waits on>"')
-    name = project_name(os.getcwd())
+        sys.exit(verb_usage('stuck'))
+    name = managers_module.project_of_folder(os.getcwd())
     if not news.happened(news.STUCK, name, f"{name} is stuck: {' '.join(argv)}"):
         sys.exit(1)
     print(f"factory: kept for the catch-up: {name} is stuck: {' '.join(argv)}")

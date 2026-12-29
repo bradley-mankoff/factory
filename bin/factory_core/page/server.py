@@ -16,16 +16,18 @@ import threading
 import time
 from factory_core.page import actions
 from factory_core.page.actions import (
-    action_key, answer_ask, change_priority_floor, refusal, set_all_projects_going, set_priority,
-    set_project_going,
+    action_key, answer_ask, apply_upkeep, cancel_upkeep, change_priority_floor, change_project_limit,
+    change_run_limit, change_setting, refusal, set_all_projects_going, set_priority, set_project_going,
 )
 from factory_core.page.bars import (
     bar_page_has_settings, bar_settings, bar_snapshot, pages_on, save_bar_settings, sidebar_pages,
     touch_bar_wanted,
 )
+from factory_core.page.chains_screen import chains_page, save_chain
 from factory_core.page.freshness import page_data
 from factory_core.page.questions import runs_waiting_on_a_question
 from factory_core.page.runs_facts import runs_page
+from factory_core.page.settings_facts import setting_warnings, settings_page
 from factory_core.place import FACTORY_DEMOS, LASTING_FOLDER
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
@@ -69,14 +71,22 @@ class Hub(BaseHTTPRequestHandler):
     """Answers GET / with the page, GET /data.json with its data, GET /style.css with
     the one shared stylesheet every page links and GET /open-props-license.txt with
     that stylesheet's Open Props licence (fac-as77.24.8), GET /runs/ and
-    GET /runs/data.json with the Runs page and its facts, GET /<page>/,
+    GET /runs/data.json with the Runs page and its facts, GET /settings/ and
+    GET /settings/data.json with the Settings page and every setting's facts,
+    GET /<page>/,
     GET /<page>/data.json with each bar page and its snapshot (fac-as77.24.1),
     GET /<page>/settings.json with a bar page's settings (fac-as77.24.3)
-    and GET /demos/<file> with a demo video this server itself serves, records an answer at
+    and GET /demos/<file> with a demo, a slideshow or a video, that this
+    server itself serves, records an answer at
     POST /answer, changes a priority at POST /priority, changes the priority
-    floor at POST /floor, sets projects going at POST /go and POST /go-all and
-    hands a settings save at POST /<page>/settings to that page's Bar settings
-    program, from the person alone, and refuses the rest."""
+    floor at POST /floor, sets projects going at POST /go and POST /go-all,
+    changes the Run limit at POST /runs-limit and the project limit at POST /project-limit,
+    changes one setting at POST /settings/save, asks for an Apply at
+    POST /settings/apply and drops a waiting one at POST /settings/apply/cancel, and
+    hands a Bar settings save at POST /<page>/settings to that page's Bar settings
+    program, from the person alone, GET /chains/ and GET /chains/data.json with the Chains
+    screen and its facts (chains_screen.py), POST /chains/save to save one role's Chain
+    through pi-chains-config, from the person alone, and refuses the rest."""
 
     def log_message(self, *args):
         """Says nothing: the page asks every few seconds, and a log line each time is noise."""
@@ -89,16 +99,26 @@ class Hub(BaseHTTPRequestHandler):
         elif path == "/data.json":
             # The sidebar is named fresh with each poll, so a bar page this
             # Mac gains or loses joins and leaves without a rebuild; the
-            # build itself is the cached one.
+            # build itself is the cached one. The mistyped-setting warnings
+            # are named fresh the same way, so a hand edit to the Profile or
+            # a project's file warns — or goes — on the very next poll,
+            # inside the build cache's seconds, instead of waiting for a
+            # rebuild the poll only starts in the background.
             payload = dict(page_data())
             payload["pages"] = sidebar_pages("", "main")
+            payload["setting_warnings"] = setting_warnings()
             self.answer(200, "application/json", json.dumps(payload).encode())
         elif path == "/runs/":
             self.answer(200, "text/html; charset=utf-8", screen("runs").encode())
         elif path == "/runs/data.json":
             facts = {"pages": sidebar_pages("../", "runs"), **runs_page(parsed.query, runs_waiting_on_a_question)}
             self.answer(200, "application/json", json.dumps(facts).encode())
-        elif path in ("/runs", *(f"/{page['path']}" for page in pages_on())):
+        elif path == "/settings/":
+            self.answer(200, "text/html; charset=utf-8", screen("settings").encode())
+        elif path == "/settings/data.json":
+            facts = {"pages": sidebar_pages("../", "settings"), **settings_page()}
+            self.answer(200, "application/json", json.dumps(facts).encode())
+        elif path in ("/runs", "/settings", "/chains", *(f"/{page['path']}" for page in pages_on())):
             # Without its trailing slash the page's relative links would
             # resolve outside the mount it was reached through (under
             # /hub/, to /), so send the browser to the relative
@@ -114,6 +134,12 @@ class Hub(BaseHTTPRequestHandler):
             self.answer(200, "text/css; charset=utf-8", file_of("style.css").encode())
         elif path == "/open-props-license.txt":
             self.answer(200, "text/plain; charset=utf-8", file_of("open-props-license.txt").encode())
+        elif path == "/chains/":
+            self.answer(200, "text/html; charset=utf-8", screen("chains").encode())
+        elif path == "/chains/data.json":
+            chains, message = chains_page()
+            payload = {"title": "Chains", "pages": sidebar_pages("../", "chains"), "chains": chains, "message": message}
+            self.answer(200, "application/json", json.dumps(payload).encode())
         elif path.startswith("/demos/"):
             self.serve_demo(path)
         else:
@@ -141,7 +167,7 @@ class Hub(BaseHTTPRequestHandler):
     def serve_demo(self, path):
         """Answers one GET or HEAD for a file in the demos folder, read only.
 
-        The route exists for a video with no published address: the folder is the
+        The route exists for a demo with no published address: the folder is the
         whole of what it publishes, so a name resolving outside the folder — by
         .., an encoded climb or a link — and a missing file are both answered
         404, never with anything outside the folder. A Range request is answered
@@ -169,11 +195,17 @@ class Hub(BaseHTTPRequestHandler):
                 return
             status = 206
         length = max(0, end - start + 1)
+        content_type = mimetypes.guess_type(target)[0] or "video/mp4"
         headers = [("Accept-Ranges", "bytes")]
+        if content_type == "text/html":
+            # A slideshow is a file an agent made: held apart even opened alone on
+            # this server's own origin, so its scripts run in an opaque origin and
+            # cannot read this page or its answer key from the same host.
+            headers.append(("Content-Security-Policy", "sandbox allow-scripts"))
         if status == 206:
             headers.append(("Content-Range", f"bytes {start}-{end}/{size}"))
         self.send_response(status)
-        self.send_header("Content-Type", mimetypes.guess_type(target)[0] or "video/mp4")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
         for header_name, header_value in headers:
             self.send_header(header_name, header_value)
@@ -181,11 +213,11 @@ class Hub(BaseHTTPRequestHandler):
         if self.command == "HEAD":
             return
         try:
-            with open(target, "rb") as video:
-                video.seek(start)
+            with open(target, "rb") as demo:
+                demo.seek(start)
                 remaining = length
                 while remaining:
-                    chunk = video.read(min(remaining, 64 * 1024))
+                    chunk = demo.read(min(remaining, 64 * 1024))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
@@ -194,14 +226,17 @@ class Hub(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
-        """Records one Ask's answer, changes a priority or the floor, sets projects going or hands a Bar page's settings save to its settings program, from the person alone.
+        """Records one Ask's answer, changes a priority, the floor, a limit or one setting, asks for an Apply or drops a waiting one, sets projects going or hands a Bar page's settings save to its settings program, from the person alone.
 
         Every action is refused — and changes nothing — unless it carries the
         key the page was served with and arrives at the loopback address at this
         server's port or at this Mac's recorded Tailscale name with the
         person's recorded login (refusal). The writes this server ever
-        takes are POST /answer, POST /priority, POST /floor, POST /go,
-        POST /go-all and POST /<page>/settings, which hands a bar page's
+        takes are POST /answer, POST /priority, POST /floor, POST /runs-limit,
+        POST /project-limit, POST /go, POST /go-all, POST /settings/save,
+        POST /settings/apply and POST /settings/apply/cancel, POST /chains/save,
+        which saves one role's Chain through pi-chains-config and writes nothing itself,
+        and POST /<page>/settings, which hands a bar page's
         settings save to that bar's settings program and writes nothing
         itself (fac-as77.24.3); every other POST is refused as before.
         """
@@ -209,11 +244,17 @@ class Hub(BaseHTTPRequestHandler):
         # Every write this server takes, with what its guard answers someone who
         # is not the person: one map, so a new action is named once, here.
         actions = {
+            "/chains/save": (save_chain, "only the person can change Chains from this page"),
             "/answer": (answer_ask, "only the person can answer from this page"),
             "/priority": (set_priority, "only the person can change a priority from this page"),
             "/go": (set_project_going, "only the person can set a project going from this page"),
             "/go-all": (set_all_projects_going, "only the person can set projects going from this page"),
             "/floor": (change_priority_floor, "only the person can change the priority floor from this page"),
+            "/runs-limit": (change_run_limit, "only the person can change the Run limit from this page"),
+            "/project-limit": (change_project_limit, "only the person can change the project limit from this page"),
+            "/settings/save": (change_setting, "only the person can change a setting from this page"),
+            "/settings/apply": (apply_upkeep, "only the person can apply settings from this page"),
+            "/settings/apply/cancel": (cancel_upkeep, "only the person can cancel applying settings from this page"),
         }
         # A bar page's settings save (fac-as77.24.3): one POST under each bar
         # page's own path, guarded exactly as an answer is, handing the new
@@ -243,13 +284,14 @@ class Hub(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else None
         except (ValueError, UnicodeDecodeError):
             payload = None
-        # Every handler hands back its status and its message; a settings
-        # handler also hands back its program's new settings document as a
-        # third item, where the other handlers hand back no third item.
-        status, message, *settings_document = handler(payload)
+        # Every handler hands back its status and its message; a handler that
+        # redraws its screen (a Bar settings save, a Chains save) also hands
+        # back the document to redraw from as a third item, a mapping named
+        # for the body field that carries it.
+        status, message, *extra = handler(payload)
         body = {"message": message}
-        if settings_document and settings_document[0] is not None:
-            body["settings"] = settings_document[0]
+        if extra and isinstance(extra[0], dict):
+            body.update(extra[0])
         self.answer(status, "application/json", json.dumps(body).encode())
 
     def read_only(self):

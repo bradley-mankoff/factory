@@ -767,6 +767,87 @@ void test("a project's own squash landing wins over a Profile that says pull-req
 	}
 });
 
+void test("a mistyped LANDING in the Profile lands by the last good value and warns once", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		assert.equal(mac.land(["--hold"]).status, 0, "the good landing holds for the gate");
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), squashProfile.replace("LANDING=squash", "LANDING=banana"));
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "pm/branch"), before, "the last good squash landing reached the branch");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n", "the Run's work landed by squash, not by pull request");
+		assert.equal(ghCalls(mac), "", "no pull request is opened");
+		assert.match(result.stderr, /LANDING='banana'/, "the warning names what the Profile holds");
+		assert.match(result.stderr, /the last good value 'squash' is in use meanwhile/, "the warning names the value in use");
+		assert.equal(result.stderr.split("is in use meanwhile").length - 1, 1, "the warning is said once");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a Profile that cannot be read at all lands by the last good values and warns once that every setting stands on its last good value or its default", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		assert.equal(mac.land(["--hold"]).status, 0, "the good landing holds for the gate");
+		// An unclosed quote mark: the shell cannot read the file at all, so the landing
+		// and the protected branches alike stand on the values the good landing noted.
+		const broken = squashProfile + 'GIT_NAME="Ann\n';
+
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), broken);
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "pm/branch"), before, "the last good squash landing reached the branch");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n", "the Run's work landed by squash, not by pull request");
+		assert.equal(ghCalls(mac), "", "no pull request is opened");
+		assert.match(result.stderr, /the Profile at ~\/.config\/factory\/profile is not a shell file the shell can read/, "the warning names the file and the shell's own trouble");
+		assert.match(result.stderr, /every setting stands on its last good value, or its default where none was noted, until the file is right/, "the one warning covers every setting, not the landing alone");
+		assert.equal(result.stderr.split("every setting stands on its last good value").length - 1, 1, "the warning is said once");
+		assert.doesNotMatch(result.stderr, /is in use meanwhile/, "no one setting's warning is printed in its place");
+		assert.equal(readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8"), broken, "the landing leaves the broken Profile as it stands");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a mistyped FACTORY_LANDING in the project's file lands by its last good choice and warns naming the file", () => {
+	const mac = makeMac({
+		profile: shippedProfile() + 'PROTECTED_TARGETS="myrepo"\n',
+		repo: "myrepo",
+		base: "main",
+		projectLanding: "squash",
+	});
+
+	try {
+		assert.equal(mac.land(["--hold"]).status, 0, "the project's own squash landing holds for the gate");
+		const envPath = join(mac.main, ".archon", ".env");
+
+		writeFileSync(envPath, "FACTORY_LANDING=banana\n");
+		const before = ref(mac, "main");
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "main"), before, "the branch moved by the project's last good choice");
+		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n", "the Run's work landed by squash, not by the Mac's pull request");
+		assert.equal(ghCalls(mac), "", "no pull request is opened");
+		assert.match(result.stderr, /FACTORY_LANDING='banana'/, "the warning names what the project's file holds");
+		assert.match(result.stderr, /\.archon[/\\]\.env/, "the warning names the project's file");
+		assert.match(result.stderr, /the last good value 'squash' is in use meanwhile/, "the warning names the value in use");
+		assert.equal(result.stderr.split("is in use meanwhile").length - 1, 1, "the warning is said once");
+		assert.equal(readFileSync(envPath, "utf8"), "FACTORY_LANDING=banana\n", "the project's file is unchanged");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a Run whose base is an open Epic's branch lands by squash onto that branch and pushes it, even when the project lands by pull request", () => {
 	// The shipped Profile lands by pull request and names no repo in PROTECTED_TARGETS, so
 	// only the Epic branch rule turns this landing into a squash (fac-as77.1.2).

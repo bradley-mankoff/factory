@@ -1,7 +1,7 @@
 """Showing and changing this Mac's settings from a terminal.
 
 `factory settings` shows every setting of this Mac from the one settings list
-(bin/factory-settings, fac-as77.145.1): each setting's plain name and Profile key,
+(bin/factory_core/settings.py, fac-as77.145.1): each setting's plain name and Profile key,
 what it does, the value in use, its allowed values, its default and when a change
 takes effect. `--json` prints the same list as data, for other programs. The ADDONS
 entry also shows every add-on and where the person's own pi differs, as `shown_addons`
@@ -9,7 +9,7 @@ in factory_core/addons.py finds them.
 `factory settings <KEY> <value>` sets one setting and prints the old and new
 value; `factory settings <KEY> --default` returns one to its default, removing
 its line. `factory settings <KEY> --here`, run in a project's folder, prints the one word in
-force there: the project's own choice from its .archon/.env where it made one, else the Mac's.
+force there on standard output, with its warning on standard error (fac-as77.145.12).
 `factory settings <KEY> <value> --here` writes the project's own value for one of the two
 settings a project may choose (SPEC_REVIEW, and LANDING as FACTORY_LANDING), and
 `factory settings <KEY> --default --here` takes it away, so this Mac's value stands again.
@@ -27,7 +27,11 @@ value — the most recent allowed value read or saved, noted in the settings
 module's own record — or its default when none was noted, and `factory
 settings` warns beside the setting with what the file holds, what is
 allowed and the value in use, until the value is right; no reading changes
-the Profile's text because a value is wrong (fac-as77.145.2). The words `--json` and
+the Profile's text because a value is wrong (fac-as77.145.2). A project's
+own choice is kept in the same way, with its warning beside the setting. A setting
+saved but not applied yet is marked so here, and as `not_applied` in the data; the
+top of bin/factory_core/settings.py says when either is so.
+The words `--json` and
 `--default` are this command's own, so a setting value never spells either of
 them. `factory settings <KEY>` shows that one setting. The Profile is read as
 a shell sourcing it would leave it — the last line for a key wins — and a
@@ -54,7 +58,7 @@ import sys
 
 from factory_core import settings as settings_module
 from factory_core.addons import PIS
-from factory_core.place import USAGE
+from factory_core.place import verb_usage
 
 
 def _shown_setting_value(setting, value):
@@ -77,7 +81,9 @@ def _setting_block(setting):
     """One setting as text: its plain name and key, what it does, value, allowed
     values, default and when a change takes effect (fac-as77.145.1), and its
     warning beside the value while the file's value is not allowed or the
-    Profile cannot be read (fac-as77.145.2)."""
+    Profile cannot be read (fac-as77.145.2), each mistyped project's
+    warning on its own Warning line under it (fac-as77.145.12), and the saved, not
+    applied yet mark under when a change takes effect where that is its state."""
     lines = [
         f"{setting['name']} ({setting['key']})",
         f"  What it does: {setting['description']}",
@@ -85,6 +91,8 @@ def _setting_block(setting):
     ]
     if setting.get("warning"):
         lines.append(f"  Warning: {setting['warning']}")
+    for project_warning in setting.get("project_warnings", []):
+        lines.append(f"  Warning: {project_warning['warning']}")
     if "addons" in setting:
         lines.append("  Add-ons:")
         for addon in setting["addons"]:
@@ -104,6 +112,8 @@ def _setting_block(setting):
         f"  Default: {_shown_setting_value(setting, setting['default'])}",
         f"  Takes effect: {setting['effect']}",
     ]
+    if setting.get("not_applied"):
+        lines.append("  Saved, not applied yet")
     if setting["allows_none"] and setting["none_means"]:
         lines.append(f"  None means: {setting['none_means']}")
     if setting.get("projects"):
@@ -140,7 +150,7 @@ def settings(argv):
     as_json = "--json" in argv
     args = [word for word in argv if word != "--json"]
     if len(args) > 3 or (len(args) == 3 and args[2] != "--here"):
-        sys.exit(f"factory: settings takes no argument, --json, a setting key, a key and a value, a key and --default, a key and --here, or a key, a value or --default and --here\n{USAGE}")
+        sys.exit(f"factory: settings takes no argument, --json, a setting key, a key and a value, a key and --default, a key and --here, or a key, a value or --default and --here\n{verb_usage('settings')}")
     try:
         if not args:
             if as_json:
@@ -165,7 +175,10 @@ def settings(argv):
                 old, new = settings_module.set_value_here(key, args[1], os.getcwd())
             moved = []
         elif args[1] == "--here":
-            print(settings_module.value_here(key, os.getcwd()))
+            value, warning = settings_module.value_here_with_warning(key, os.getcwd())
+            print(value)
+            if warning:
+                print(warning, file=sys.stderr)
             return
         elif args[1] == "--default":
             old, new, moved = settings_module.reset_value(key)

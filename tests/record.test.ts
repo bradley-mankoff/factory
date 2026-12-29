@@ -14,6 +14,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { factoryHome } from "./fixtures/factory-home.ts";
+import { populateLauncherFactory } from "./fixtures/launcher-factory.ts";
+import { managerPiSpawn } from "./fixtures/manager-pi.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -178,14 +181,25 @@ function isRecordList(value: unknown): value is Array<JsonRecord> {
 }
 
 /** One pi session in RPC mode, loading the extension files it is given and the test
- * provider. No skills, prompt templates, context files or MCP load. */
-function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: Array<string>, model: string = "reply-test/reply", sessionFlags: Array<string> = []): Session {
+ * provider. No skills, prompt templates, context files or MCP load. A start through a
+ * launcher (`launch`, as in tests/model-roles.test.ts) is given the launcher's own file
+ * and arguments instead of pi's: the launcher chooses the model, the Managers' folder
+ * and the Manager's process number, and pi inherits the pipes this session drives. */
+function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: Array<string>, model: string = "reply-test/reply", sessionFlags: Array<string> = [], launch?: { file: string; args: Array<string>; cwd: string; env: Record<string, string> }): Session {
 	const flags = ["--mode", "rpc", ...sessionFlags, "-ns", "-np", "-nc", "--no-mcp", ...extensionFlags, "-e", testProvider, "--model", model];
 
-	const child: ChildProcess = spawn(requirePiCommand(), flags, {
-		cwd: machine.dir,
+	// A session this test starts as a Manager is started as a Manager's own pi. A session the
+	// test names a number for, and a Run step's session, start pi as they stand. Through a
+	// launcher, the launcher names it instead.
+	const asManager = launch === undefined && extra.FACTORY_MANAGER_PID === undefined && extra.WORKFLOW_ID === undefined;
+	const spawned = asManager ? managerPiSpawn(requirePiCommand(), flags) : { command: requirePiCommand(), argv: flags };
+	const command = launch ? launch.file : spawned.command;
+	const argv = launch ? launch.args : spawned.argv;
+
+	const child: ChildProcess = spawn(command, argv, {
+		cwd: launch?.cwd ?? machine.dir,
 		stdio: ["pipe", "pipe", "pipe"],
-		env: environment(machine, extra),
+		env: launch ? { ...environment(machine, extra), ...launch.env } : environment(machine, extra),
 	});
 
 	const pending = new Map<string, (response: JsonRecord) => void>();
@@ -343,6 +357,18 @@ const sessionRecords = (machine: Machine, args: Array<string> = [], extra: Recor
 	return parsed;
 };
 
+/** `factory costs --by <groupings> --json` on the temporary Mac, as a screen reads it. */
+const costRows = (machine: Machine, by: Array<string>): Array<JsonRecord> => {
+	const grouped = by.flatMap((part) => ["--by", part]);
+	const result = spawnSync(factory, ["costs", ...grouped, "--json"], { encoding: "utf8", env: environment(machine, {}), timeout: 15_000 });
+	assert.equal(result.status, 0, result.stderr);
+	const parsed: unknown = JSON.parse(result.stdout || "{}");
+
+	if (!isRecord(parsed) || !isRecordList(parsed.rows)) {throw new Error("factory costs did not print rows");}
+
+	return parsed.rows;
+};
+
 /** The model calls recorded, oldest first, for every session or the one named. */
 const callRecords = (machine: Machine, session?: string): Array<JsonRecord> => {
 	if (!fs.existsSync(machine.db)) {return [];}
@@ -367,6 +393,23 @@ function writeSessionRow(machine: Machine, row: Record<string, string>): void {
 	];
 
 	const result = spawnSync(recordBin, ["session", ...order.map((key) => row[key] ?? "")], {
+		encoding: "utf8",
+		env: environment(machine, {}),
+		timeout: 15_000,
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+}
+
+/** Writes one call row through the store command's own writer, the verb the extension
+ * calls for a call that carries no session row of its own. */
+function writeCallRow(machine: Machine, row: Record<string, string>): void {
+	const order = [
+		"session_id", "kind", "at", "entry_id", "login", "model", "thinking_level", "input", "output",
+		"cache_read", "cache_write", "cache_write_1h", "reasoning", "total", "cost_usd",
+	];
+
+	const result = spawnSync(recordBin, ["call", ...order.map((key) => row[key] ?? "")], {
 		encoding: "utf8",
 		env: environment(machine, {}),
 		timeout: 15_000,
@@ -616,6 +659,76 @@ void test("a sub-agent on a Chain role takes the Chain's role, not its sending M
 		assert.equal(subAgent.model, "claude-opus-served");
 		assert.equal(subAgent.thinking_level, "high");
 	} finally {
+		removeMachine(machine);
+	}
+});
+
+void test("a pi carrying a Manager's name and no Manager process number is recorded as a helper, not the Manager", async () => {
+	// An agent a Manager starts without FACTORY_MANAGER_PID -- the variable its launcher sets
+	// to its own process number -- still carries the Manager's pane name, but has no Manager
+	// number: who.ts counts it a helper, so its row is kind helper under that pane and never
+	// the Manager's own row (fac-as77.179.7). A print session, as a Manager's agent runs one;
+	// environment() names no Manager number for it.
+	const machine = makeMachine();
+
+	try {
+		const print = spawnSync(requirePiCommand(), ["-p", "-ne", "-e", extension, "-e", testProvider, "--model", "reply-test/reply", "--no-session", "answer for a Manager"], {
+			cwd: machine.dir,
+			encoding: "utf8",
+			env: environment(machine, { FACTORY_PM_AGENT: "pm-factory" }),
+			timeout: 15_000,
+		});
+
+		assert.equal(print.status, 0, print.stderr);
+		assert.match(print.stdout, /answered/);
+
+		const agent = await waitForRow(() => sessionRecords(machine, ["--all"]), (row) => row.pane === "pm-factory", "the agent's own row");
+		assert.equal(agent.kind, "helper", "a name with no Manager number is an agent, not the Manager");
+		assert.equal(agent.role, "", "a hand-picked agent's pane is its Manager's, so its role is empty");
+	} finally {
+		removeMachine(machine);
+	}
+});
+
+void test("a Manager started by its launcher is still recorded as kind manager", async () => {
+	// The launcher is the one start that names the Manager's process number for pi:
+	// project-manager/start exports its own number as FACTORY_MANAGER_PID and execs pi in its
+	// place, so the pi it becomes is a Manager by who.ts's rule and its recorder writes kind
+	// manager. The pretend Mac is factoryHome's, with its stand-in herdr; the Factory folder
+	// inside it holds copies of the files start reads, with the recorder and the test
+	// provider linked into its Managers' folder as install links them, and a Profile naming
+	// the test model directly (fac-as77.179.7).
+	const machine = makeMachine();
+	const mac = factoryHome();
+	const folder = mac.project("launcher-repo");
+	const factory = mac.factory;
+	const pmAgent = path.join(factory, "pm-agent");
+
+	populateLauncherFactory(root, factory, ["project-manager/record.ts"]);
+
+	fs.mkdirSync(path.join(pmAgent, "extensions"), { recursive: true });
+	fs.symlinkSync(path.join(factory, "project-manager", "record.ts"), path.join(pmAgent, "extensions", "record.ts"));
+	fs.copyFileSync(testProvider, path.join(pmAgent, "extensions", "reply-test-provider.ts"));
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), "{}\n");
+	mac.profile(["PM_MODEL=reply-test/reply", "LIBRARY=$HOME/.local/share/factory/archon/workflows", "ARCHON_HOME=$HOME/.local/share/factory/archon"].join("\n") + "\n");
+
+	const pi = startPi(machine, {}, [], "reply-test/reply", [], {
+		file: path.join(factory, "project-manager", "start"),
+		args: ["--mode", "rpc"],
+		cwd: folder,
+		env: { ...mac.env, PATH: `${mac.env.PATH ?? ""}:${path.dirname(requirePiCommand())}` },
+	});
+
+	try {
+		await pi.ready();
+		await pi.prompt("plan the next Bead");
+		await pi.idle();
+
+		const started = await waitForRow(() => mac.record("SELECT kind, pane, pid FROM sessions").map((row) => ({ kind: String(row.kind ?? ""), pane: String(row.pane ?? ""), pid: String(row.pid ?? "") })), (row) => row.kind === "manager", "the launcher-started Manager's session row");
+		assert.equal(started.pane, "pm-launcher-repo");
+		assert.equal(String(started.pid), String(pi.pid), "the row names the launcher's own process, which pi kept through the exec");
+	} finally {
+		await pi.stop();
 		removeMachine(machine);
 	}
 });
@@ -1590,6 +1703,142 @@ void test("sessions narrowed to Run ids returns every step of those Runs and not
 		assert.deepEqual(asked.sort((a, b) => String(a).localeCompare(String(b))), ["step-1", "step-2"], "every step of the named Run, running and ended, and nothing else");
 		assert.deepEqual(sessionRecords(machine, ["--run", "run-unknown"]), [], "a Run the store does not hold answers an empty list");
 	} finally {
+		removeMachine(machine);
+	}
+});
+
+void test("costs by project counts a main checkout, an Epic worktree and a Run worktree under one project, also when the folders are gone, and sums as by model", () => {
+	// The rows are planted exactly as the recorder writes them today: a session row
+	// whose project field is the folder the session ran in, and one call row for it.
+	// The Epic and Run folders that stand are linked worktrees of the project, as
+	// em and Archon make them; the gone ones never stand at all. Archon names a Run's
+	// workspace after the GitHub repo, which need not be the project's checkout name
+	// (here `skills` under `agent-skills`, as on this Mac), and keeps a `source` link
+	// in that workspace to the main checkout.
+	const machine = makeMachine();
+	const skills = path.join(machine.dir, "skills");
+	fs.mkdirSync(skills, { recursive: true });
+
+	const git = (...args: Array<string>): void => {
+		const done = spawnSync("git", args, { encoding: "utf8", env: environment(machine, { GIT_CONFIG_GLOBAL: "/dev/null" }) });
+		assert.equal(done.status, 0, done.stderr);
+	};
+
+	git("-C", skills, "init", "-q", "-b", "main");
+	git("-C", skills, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first");
+
+	const factoryFolder = path.join(machine.home, ".local", "share", "factory");
+	const workspace = path.join(factoryFolder, "archon", "workspaces", "someowner", "agent-skills");
+	const epicStanding = path.join(factoryFolder, "epics", "skills", "skills-1");
+	const runStanding = path.join(workspace, "worktrees", "archon", "task-run-1");
+
+	for (const folder of [epicStanding, runStanding]) {fs.mkdirSync(path.dirname(folder), { recursive: true });}
+
+	git("-C", skills, "worktree", "add", "-q", "--detach", epicStanding);
+	git("-C", skills, "worktree", "add", "-q", "--detach", runStanding);
+	fs.symlinkSync(skills, path.join(workspace, "source"));
+
+	const planted = [
+		{ session_id: "in-main", folder: skills, kind: "manager", pane: "pm-skills", role: "pm", cost: "0.5", model: "model-a" },
+		{ session_id: "in-epic", folder: epicStanding, kind: "manager", pane: "em-skills-skills-1", role: "em", cost: "1", model: "model-a" },
+		{ session_id: "in-gone-epic", folder: path.join(factoryFolder, "epics", "skills", "skills-9"), kind: "manager", pane: "em-skills-skills-9", role: "em", cost: "1.5", model: "model-a" },
+		{ session_id: "in-run", folder: runStanding, kind: "run-step", pane: "", role: "work", cost: "2", model: "model-b" },
+		{ session_id: "in-gone-run", folder: path.join(workspace, "worktrees", "archon", "task-run-2"), kind: "run-step", pane: "", role: "work", cost: "2.5", model: "model-b" },
+		{ session_id: "in-other", folder: path.join(factoryFolder, "archon", "workspaces", "someowner", "otherrepo", "worktrees", "archon", "task-other"), kind: "run-step", pane: "", role: "work", cost: "0.5", model: "model-b" },
+	];
+
+	const at = new Date().toISOString();
+	const base = { login: "codex-a", thinking_level: "high", pid: "424242", pid_started: "Thu Jan  1 00:00:00 1970", started_at: at, changed_at: at, last_answer_at: at };
+
+	try {
+		for (const row of planted) {
+			writeSessionRow(machine, { ...base, session_id: row.session_id, kind: row.kind, pane: row.pane, project: row.folder, role: row.role, model: row.model });
+			writeCallRow(machine, { session_id: row.session_id, kind: "answer", at, entry_id: `entry-${row.session_id}`, login: "codex-a", model: row.model, thinking_level: "high", input: "10", output: "2", total: "12", cost_usd: row.cost });
+		}
+
+		const byProject = costRows(machine, ["project"]);
+		assert.deepEqual(byProject.map(({ project, calls, dollars, input }) => ({ project, calls, dollars, input })), [
+			{ project: "skills", calls: 5, dollars: 7.5, input: 50 },
+			{ project: "otherrepo", calls: 1, dollars: 0.5, input: 10 },
+		], "one row for the project, however many folders its sessions ran in, and the workspace name where no source link stands");
+
+		const byModel = costRows(machine, ["model"]);
+		const sum = (rows: Array<JsonRecord>, field: string): number => rows.reduce((total, row) => total + Number(row[field] ?? 0), 0);
+
+		assert.equal(sum(byProject, "calls"), sum(byModel, "calls"), "by project counts every call by model counts");
+		assert.equal(sum(byProject, "dollars"), sum(byModel, "dollars"), "by project sums to the same dollars as by model");
+		assert.equal(sum(byModel, "calls"), 6);
+		assert.equal(sum(byModel, "dollars"), 8);
+	} finally {
+		removeMachine(machine);
+	}
+});
+
+void test("one model answer starts bin/record once and leaves its call row and its session row", async () => {
+	// Every Python program a session starts imports sitecustomize from PYTHONPATH
+	// first, so that module noting each import counts the starts this answer makes
+	// of bin/record, while the agent waits. The count is read before any other
+	// Python program is started to look at the rows it left.
+	const machine = makeMachine();
+	const counted = path.join(machine.dir, "python-starts");
+	fs.mkdirSync(counted, { recursive: true });
+	const starts = path.join(counted, "starts.log");
+	fs.writeFileSync(path.join(counted, "sitecustomize.py"), `with open(${JSON.stringify(starts)}, 'a') as handle:\n    handle.write('python\\n')\n`);
+	fs.writeFileSync(starts, "");
+
+	const pi = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory", PYTHONPATH: counted });
+
+	try {
+		await pi.ready();
+		const before = await waitForRow(() => sessionRecords(machine), (row) => row.kind === "manager", "the Manager's session row at its start");
+		assert.equal(before.last_answer_at, "", "no answer has ended yet");
+
+		fs.writeFileSync(starts, "");
+		await pi.prompt("one turn");
+		await pi.idle();
+
+		const started = fs.readFileSync(starts, "utf8").split("\n").filter(Boolean);
+		assert.deepEqual(started, ["python"], "one Python start for the answer's call row and its session row together");
+
+		const [call] = await waitForCallRows(machine, 1);
+		assert.equal(call.kind, "answer");
+		assert.equal(call.login, "reply-test");
+		assert.equal(call.model, "reply");
+		assert.equal(call.input, 1);
+
+		const [session] = sessionRecords(machine, ["--all"]).filter((row) => row.session_id === before.session_id);
+		assert.equal(session.last_answer_at, call.at, "the session row the same start left names this answer as its last");
+	} finally {
+		await pi.stop();
+		removeMachine(machine);
+	}
+});
+
+void test("when an answer's session row cannot be written, its call row is not there either", async () => {
+	// A trigger that refuses every session row is the store saying the session row
+	// cannot be written: the answer still ends (a failed record write breaks no
+	// turn), but its call row must not stand without the session row beside it.
+	const machine = makeMachine();
+	const pi = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory" });
+
+	try {
+		await pi.ready();
+		const before = await waitForRow(() => sessionRecords(machine, ["--all"]), (row) => row.kind === "manager", "the Manager's session row at its start");
+		assert.equal(before.last_answer_at, "");
+
+		const store = new DatabaseSync(machine.db);
+		store.exec("CREATE TRIGGER \"no-session-row\" BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'no session row'); END");
+		store.close();
+
+		await pi.prompt("one turn");
+		await pi.idle();
+
+		assert.deepEqual(callRecords(machine), [], "no call row without its session row");
+
+		const [session] = sessionRecords(machine, ["--all"]).filter((row) => row.session_id === before.session_id);
+		assert.equal(session.last_answer_at, "", "the session row indeed could not be written");
+	} finally {
+		await pi.stop();
 		removeMachine(machine);
 	}
 });

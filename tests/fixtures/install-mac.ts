@@ -155,7 +155,7 @@ const profileKeys = [
 	"CLAUDE",
 ];
 
-/** The value a Profile gives a key, read the way the scripts read it: source it and ask. */
+/** The value a Profile gives a key, read by sourcing the file here, as a shell would leave it. */
 export const profileValue = (home: string, path: string, key: string): string => {
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
 

@@ -67,7 +67,9 @@
 # Install records which version it installed and where from in
 # ~/.local/share/factory/version.json: the release's version and its source when the
 # installer passes FACTORY_VERSION and FACTORY_SOURCE, or "a clone at commit <sha>"
-# when it runs from a git checkout. `factory version` prints that record.
+# when it runs from a git checkout. `factory version` prints that record. A full
+# install also notes the settings it ran with, which is what "saved, not applied yet" is
+# worked out against (bin/factory_core/settings.py says how).
 set -eu
 
 src=$(cd "$(dirname "$0")/.." && pwd)
@@ -243,23 +245,42 @@ ship_profile() {
 	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
 }
 
-# Read the Profile into this shell. A step that needs it stops rather than run with no
-# settings.
+# Every setting install needs, asked of the one settings list in one call (fac-as77.145.11).
+# The list is the one in the tree this install runs from, never another tree's, whose reading
+# could differ from the tree doing the installing: after sync_release that is the release
+# being installed. A step that needs the settings stops rather than run with none. One
+# install reads here again for each project it sets up, so only the first reading says the
+# warnings. In a full install (want_applied_capture) that first reading also hands over
+# applied_capture, which note_applied_capture hands back at the end; why it is kept in this
+# shell meanwhile is said at the top of bin/factory_core/settings.py.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
-	# Cleared first, so only the Profile, never the calling shell, says whether this Mac chose
-	# Claude and which parts it has.
-	unset CLAUDE PARTS
-	# shellcheck source=/dev/null
-	. "$profile"
-	# The folders install cannot run without take the settings list's defaults when the
-	# Profile names none — returning one to its default removes its line, and install
-	# runs under set -u (fac-as77.145.1).
-	ARCHON_HOME=${ARCHON_HOME:-$HOME/.local/share/factory/archon}
-	LIBRARY=${LIBRARY:-$HOME/.local/share/factory/archon/workflows}
-	CHAINS=${CHAINS:-$HOME/.config/factory/chains.json}
+	# Cleared first, so only the Profile, through the list, never the calling shell, says
+	# whether this Mac chose Claude, which parts it has, or where anything stands.
+	unset ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE
+	profile_quiet=
+	capture_applied=
+	if [ -n "${install_profile_read-}" ]; then profile_quiet=--quiet; elif [ -n "${want_applied_capture-}" ]; then capture_applied=--capture-applied; fi
+	install_profile_read=1
+	install_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$src/bin" $profile_quiet $capture_applied ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE) || {
+		echo "error: the settings could not be read from the settings list in $src/bin, so install stopped" >&2
+		exit 1
+	}
+	eval "$install_settings"
 	# bin/archon-roles reads Archon's home from the environment.
 	export ARCHON_HOME
+}
+
+# Hands the capture back at a successful end, with the values this install rewrote itself
+# beside it: applied_CLAUDE and the two applied_HUB_TAILSCALE names are set only where it
+# rewrote them. An install that did everything but keep this note still succeeded, so a
+# failure here is passed over.
+note_applied_capture() {
+	set -- --record-applied "${applied_capture-}"
+	if [ -n "${applied_CLAUDE+x}" ]; then set -- "$@" "CLAUDE=$applied_CLAUDE"; fi
+	if [ -n "${applied_HUB_TAILSCALE_LOGIN+x}" ]; then set -- "$@" "HUB_TAILSCALE_LOGIN=$applied_HUB_TAILSCALE_LOGIN"; fi
+	if [ -n "${applied_HUB_TAILSCALE_NAME+x}" ]; then set -- "$@" "HUB_TAILSCALE_NAME=$applied_HUB_TAILSCALE_NAME"; fi
+	python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$src/bin" "$@" || true
 }
 
 # One pi package source into one pi folder, quietly: pi records the source in that folder's
@@ -1036,6 +1057,10 @@ install_factory() {
 	# unknown name in PARTS here, before the release tree or anything else is changed.
 	addons_py carry --profile "$profile" --person-dir "$HOME/.pi/agent"
 	sync_release
+	want_applied_capture=1
+	# This install starts with no capture and no rewritten value of its own to pass at its
+	# end, whatever the shell that started it handed down.
+	unset applied_capture applied_CLAUDE applied_HUB_TAILSCALE_LOGIN applied_HUB_TAILSCALE_NAME
 	read_profile
 	# Whether this Mac uses Claude, decided once here and read by every step below. A Mac
 	# chose Claude when this install was asked with --claude, when its Profile already says
@@ -1054,6 +1079,7 @@ install_factory() {
 	if [ -n "$claude_chosen" ] && [ "${CLAUDE-}" != yes ]; then
 		record_claude_choice "$profile"
 		CLAUDE=yes
+		applied_CLAUDE=yes
 	fi
 	# The Claude Code this Mac has, found once here and passed to every bridge step below:
 	# with one found, both Factory pi folders install the bridge without its bundled copy
@@ -1174,9 +1200,12 @@ WRAPPER
 		fi
 		printf 'gitdir: %s\n' "$ARCHON_HOME/library.git" > "$LIBRARY/.git"
 	fi
-	# What the record-demo skill records with: playwright-core driving the Human's own Chrome
-	# (channel 'chrome'), so no browser is downloaded.
-	[ -d "$factory/demo/node_modules/playwright-core" ] || npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 >/dev/null
+	# What the record-demo skill takes its pictures with: playwright-core driving the Human's own Chrome
+	# (channel 'chrome'), so no browser is downloaded, and xterm.js, which draws a terminal program's
+	# screen for terminal-shot in that same Chrome, with its Unicode add-on so emoji take two columns.
+	if [ ! -d "$factory/demo/node_modules/playwright-core" ] || [ ! -d "$factory/demo/node_modules/@xterm/xterm" ] || [ ! -d "$factory/demo/node_modules/@xterm/addon-unicode11" ]; then
+		npm install --silent --prefix "$factory/demo" playwright-core@1.63.0 @xterm/xterm@6.0.0 @xterm/addon-unicode11@0.9.0 >/dev/null
+	fi
 	# The Runs' packages, in a copy of the set in use, because Runs may be going
 	# (bin/factory_core/run_packages.py). Descriptor 9 holds the lock a refresh takes too, until the
 	# copy is in place, or what one of the two adds would be lost.
@@ -1383,7 +1412,7 @@ WRAPPER
 	# Manager folder's notice above already says it for a Mac with neither.
 	link_login "$pi_dir" || true
 
-	# The demo videos a Run records for a Human gate, in a folder the Factory owns
+	# The demos a Run makes for a Human gate, in a folder the Factory owns
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
 	mkdir -p "$factory/demos"
 	set_login_jobs
@@ -1424,7 +1453,7 @@ find_tailscale_bin() {
 
 # Forwards one path of this Mac's Tailscale address to a loopback server, so only the
 # tailnet reaches it: $1 is the path ("/demos" or "/hub/"), $2 the server's port, and $3
-# what is published, named in the messages below ("the demo videos", "the hub page").
+# what is published, named in the messages below ("the demos", "the hub page").
 # Setting the same path again changes nothing, so a second install is safe.
 serve_on_tailnet() {
 	find_tailscale_bin || {
@@ -1436,7 +1465,7 @@ serve_on_tailnet() {
 }
 
 # Publishes the Factory's demo folder on this Mac's own tailnet when the Profile asks, so
-# a gate's video link, <DEMOS_URL>/<run id>.mp4, plays wherever the Human taps it
+# a gate's demo link, <DEMOS_URL>/<run id>.html or .mp4, opens wherever the Human taps it
 # (fac-3mz.7). DEMOS_SERVE=tailscale starts a login job that serves the folder on the
 # loopback address at the pinned port, and forwards the /demos path of the Mac's Tailscale
 # address to it with tailscale serve, which only the tailnet can reach; without that key
@@ -1447,19 +1476,19 @@ serve_on_tailnet() {
 publish_demos() {
 	demos_served || return 0
 	demos_job
-	serve_on_tailnet /demos "$demos_port" "the demo videos"
+	serve_on_tailnet /demos "$demos_port" "the demos"
 }
 
-# Whether this Mac serves the demo videos. The demo job is a login job too, so it needs the
+# Whether this Mac serves the demos. The demo job is a login job too, so it needs the
 # login-jobs part as well as the serve key (fac-amz.5).
 demos_served() {
 	[ "${DEMOS_SERVE-}" = tailscale ] && part_on login-jobs
 }
 
 # The local web server for the demo folder, as its own launchd job started at login.
-# Tailscale on this Mac forwards /demos to it (publish_demos), so a gate's video plays from
-# any screen without the video leaving the tailnet. bin/demos-serve binds the loopback
-# address and answers Range requests, which Safari on iPhone needs (fac-3mz.10).
+# Tailscale on this Mac forwards /demos to it (publish_demos), so a gate's demo opens from
+# any screen without the demo leaving the tailnet. bin/demos-serve binds the loopback
+# address and answers Range requests, which Safari on iPhone needs for a video (fac-3mz.10).
 demos_job() {
 	new=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1927,6 +1956,8 @@ if name:
 with open(path, "w") as handle:
     handle.write("\n".join(lines) + "\n")
 EOF
+	applied_HUB_TAILSCALE_LOGIN="$login"
+	applied_HUB_TAILSCALE_NAME="$name"
 }
 
 # The hub page's server, as its own launchd job started at login (fac-ook.2). It binds
@@ -2677,7 +2708,7 @@ setup_project() {
 	# start gives the pane.
 	pane=$("$src/bin/pm-pane" "$repo")
 	read_profile
-	# Demo videos are the Factory's, so one FACTORY_DEMOS serves every project (fac-3mz.7).
+	# Demos are the Factory's, so one FACTORY_DEMOS serves every project (fac-3mz.7).
 	demos=$factory/demos
 	mkdir -p "$demos"
 
@@ -2833,6 +2864,13 @@ if [ $# -eq 0 ]; then
 		fi
 		setup_project "$repo"
 	done < "$config/projects"
+	# The capture this install kept in its own hands since it read the Profile, noted last
+	# (note_applied_capture, above). Only this full install notes it — the --versions step,
+	# one project's setup and the --beside-runs asking apply none of the settings, and none
+	# of them captures one either.
+	if [ -n "${applied_capture-}" ]; then
+		note_applied_capture
+	fi
 	# Last of all: Managers restart themselves, once quiet, when what they run on has changed
 	# (factory_core/managers.py). An install that changed none of it moves no stamp.
 	"$factory/bin/factory" managers --stamp || true

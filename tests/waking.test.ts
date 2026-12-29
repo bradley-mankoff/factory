@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, test } from "node:test";
@@ -160,11 +160,45 @@ void test("with no limit every project that has work goes, and the settings list
 	assert.equal(motion(mac).limit, 4);
 });
 
+void test("an empty project limit line means no limit, and a missing line gives the default", () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=6\n");
+	assert.equal(motion(mac).limit, 6, "the good project limit counts before the line is emptied");
+
+	mac.profile("MAX_PROJECTS=\n");
+	assert.equal(motion(mac).limit, null, "an emptied project limit line is no limit, though 6 was read before");
+
+	mac.profile('MAX_PROJECTS=""\n');
+	assert.equal(motion(mac).limit, null, "a quoted emptied project limit line is no limit too");
+
+	mac.profile("MAX_RUNS=4\n");
+	assert.equal(motion(mac).limit, 4, "a missing project limit line still gives the default");
+});
+
 void test("a project with an answer nobody acted on goes though no Bead is ready", () => {
 	const mac = factoryHome();
 	withManager(mac, "answered", { beads: [{ id: "a-1", status: "in_progress", labels: ["answered"] }] });
 
 	assert.equal(mac.run("factory", ["wake"]).stdout, "answered was set going: an answer waits to be acted on\n");
+});
+
+void test("with 0 projects going at once a wake sets none going by itself, those going carry on, and one named still starts", () => {
+	const mac = factoryHome();
+	mac.profile("MAX_PROJECTS=0\n");
+	mac.project("going");
+	mac.runs([{ id: "r1", status: "running", codebase_name: "person/going" }]);
+	withManager(mac, "ready-one");
+	withManager(mac, "ready-two");
+
+	const woken = mac.run("factory", ["wake"]);
+	assert.equal(woken.status, 0, woken.stderr);
+	assert.equal(woken.stdout, "nothing to set going: no place is free, or no project has anything ready\n");
+	assert.deepEqual([noticesOf(mac, "ready-one"), noticesOf(mac, "ready-two")], ["", ""], "no project is set going by itself");
+	assert.deepEqual([motion(mac).limit, motion(mac).free, motion(mac).projects.map(({ project }) => project)], [0, 0, ["going"]], "the project already going still holds its place and carries on");
+
+	assert.equal(mac.run("factory", ["wake", "ready-one"]).stdout, "ready-one was set going: the person named it\n");
+	assert.match(noticesOf(mac, "ready-one"), /Get to work/);
+	assert.equal(noticesOf(mac, "ready-two"), "", "and the other ready project is still not set going");
 });
 
 void test("a project named goes whatever the limit, the floor or a pause says", () => {
@@ -188,6 +222,25 @@ void test("a project named goes whatever the limit, the floor or a pause says", 
 	assert.match(unknown.stderr, /no project named nowhere/);
 });
 
+void test("a named wake of a listed linked checkout opens its Project Manager in that checkout, though it never ran", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const linked = join(mac.home, "projects", "app-two");
+	mac.git(folder, "worktree", "add", "-q", "--detach", linked);
+	mkdirSync(join(linked, ".beads"), { recursive: true });
+	writeFileSync(join(linked, ".beads", "stand-in.json"), JSON.stringify([{ id: "app-two-root", title: "app-two", issue_type: "epic", status: "open", priority: 2, labels: ["project-root"] }]));
+	mac.listed([folder, linked]);
+	mac.panesRun();
+
+	const woken = mac.run("factory", ["wake", "app-two"], { env: { FACTORY_TELL_PM_START_SECONDS: "5" } });
+
+	assert.equal(woken.status, 0, woken.stderr);
+	assert.equal(woken.stdout, "app-two was set going: the person named it\n");
+	assert.match(noticesOf(mac, "app-two"), /Get to work/);
+	assert.equal(mac.started("pm-app-two").folder, realpathSync(linked), "pm-app-two was started in the linked checkout");
+	assert.equal(mac.log("herdr").split("\n").some((line) => /^(?:workspace|tab) focus/.test(line)), false, "herdr was asked for no focus call");
+});
+
 void test("a wake whose read of ready work is cut off says so, and not that nothing is ready", () => {
 	const mac = factoryHome();
 	const folder = mac.project("one", { beads: ready });
@@ -196,6 +249,22 @@ void test("a wake whose read of ready work is cut off says so, and not that noth
 	const answer = mac.run("factory", ["wake"], { env: { FACTORY_WAKE_READ_TIMEOUT_SECONDS: "3" } });
 
 	assert.match(answer.stdout, /a read did not answer in time/);
+});
+
+void test("a wake whose report-pm never answers ends within the limit, says no answer came, and sets nobody going", () => {
+	// herdr behind report-pm's tell-pm sleeps half a minute on every call, so no answer
+	// comes back. The shortened limit ends the wake within it rather than holding it.
+	const mac = factoryHome();
+	mac.project("one", { beads: ready });
+	mac.stand("herdr-slow", "30");
+
+	const at = Date.now();
+	const woken = mac.run("factory", ["wake", "one"], { env: { FACTORY_TELL_TIMEOUT_SECONDS: "2" } });
+
+	assert.ok(Date.now() - at < 15_000, "the wake ended within the limit, not for herdr's half minute");
+	assert.notEqual(woken.status, 0, woken.stdout);
+	assert.match(woken.stderr, /one was not set going: .*did not answer within 2 seconds/, "standard error says no answer came within the limit");
+	assert.doesNotMatch(woken.stdout, /was set going/, "the project was never said to be set going");
 });
 
 void test("when Archon cannot be read nothing is set going, and no count is given", () => {
@@ -469,7 +538,7 @@ void test("a report to a project below the floor waits unread, and opens no Mana
 
 	const report = mac.run("report-pm", [folder, "a fault you own"]);
 	assert.equal(report.status, 0, report.stderr);
-	assert.match(readFileSync(join(mac.factory, "notices", "pm-low.held"), "utf8"), /a fault you own/);
+	assert.match(readFileSync(join(mac.factory, "notices", "pm-low.md"), "utf8"), /a fault you own/);
 	assert.equal(mac.log("herdr").includes("workspace create"), false);
 });
 

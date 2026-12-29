@@ -7,8 +7,8 @@
  * 351 GB of official files already on the T7, with no `factory ask` behind it: no Ask
  * existed, the pane showed done, and the phone was never alerted. The Manager's
  * instructions already require every question that waits on the person to go in with
- * `factory ask` and be shown in full (project-manager/shared.md); this extension is the
- * mechanical backstop for the turn that forgets.
+ * `factory ask` first and be shown in full once (project-manager/shared.md); this
+ * extension is the mechanical backstop for the turn that forgets.
  *
  * The check runs when a run settles (`agent_settled`), the point pi has finished the
  * turn for good. It reads the run's final assistant message from `agent_end`, the way
@@ -17,12 +17,21 @@
  * question put to the person. What the run did is read from its tool calls: a bash call
  * that runs `factory ask` puts the turn in the clear, whatever its final message says.
  * When the final message's last paragraph contains a question mark and no such call
- * ran, the extension sends one follow-up message of its own, shown in the pane, telling
- * the Manager to put the question in with `factory ask` and show it in full if it waits
- * on the person, and otherwise to go on. The last paragraph is read for a question mark
- * anywhere in it, not only as its final character: the pm-alexandria incident ended
- * "Should I delete the 351 GB ...? ... Suggested: yes.", which a final-character test
- * would have missed.
+ * ran, the extension sends one follow-up message of its own, shown in the pane: REMINDER,
+ * below. It has the Manager record a question that waits on the person, and print it only
+ * where that final message did not show it in full, because the person has already read
+ * that message. The last paragraph is read for a question mark anywhere in it, not only
+ * as its final character: the pm-alexandria incident ended "Should I delete the 351 GB
+ * ...? ... Suggested: yes.", which a final-character test would have missed.
+ *
+ * One ending needs no reminder: a program put the question in as an Ask in this
+ * Manager's own name and the Manager's message shows that waiting question whole, as
+ * its instructions tell it to when a Notice says so (fac-as77.211.1). The open Asks
+ * are read with `factory asks --project <folder> --json`, the lookup the close
+ * backstop below already shares; the comparison ignores line breaks, spacing and
+ * Markdown marks. Any other question still earns the reminder, also while one waits
+ * in its own name or in another Manager's, and where the open Asks cannot be read the
+ * reminder fires as it did before this reading.
  *
  * The follow-up starts a run of its own, and that run is not reminded again: one reminder
  * per question-ending turn, never a loop of reminders chasing a Manager that repeats its
@@ -58,7 +67,7 @@ import { whoAmI } from "./who.ts";
 
 /** The one follow-up a question-ending turn with no Ask earns. */
 const REMINDER =
-	"Your last message asked the person a question, and that turn put in no Ask. If that question waits on the person, put it in with factory ask and show it in full in this pane; otherwise go on.";
+	"Your last message asked the person a question, and that turn put in no Ask. If the question does not wait on the person, go on. If it does, put it in with factory ask. The person has already read your last message: where it shows the question in full, do not print the question again, and end with one short line that says it waits for an answer. Only where it does not, show the question in full now.";
 
 /** A guard that checks a value is an object with readable fields before the reminder reads them. */
 function isObject(value: unknown): value is object {
@@ -206,8 +215,16 @@ export function closesBead(command: string): boolean {
 	return false;
 }
 
-/** One Ask as `factory asks --json` lists it, as far as the close notice reads it. */
-export type ListedAsk = { bead: string; kind: string; status: string };
+/** One Ask as `factory asks --json` lists it, as far as the close notice and the
+ * waiting-question check read it: its Bead, kind and status always, and its question
+ * and asking pane where the list gave them. */
+export type ListedAsk = {
+	bead: string;
+	kind: string;
+	status: string;
+	question?: string;
+	asking_pane?: string | null;
+};
 
 /**
  * The answered Asks a shell command names: a command that closes no Bead names none,
@@ -235,18 +252,99 @@ export function answeredAsksNamed(command: string, asks: Array<ListedAsk>): Arra
 	return named;
 }
 
-/** A guard that checks one parsed Ask before the close notice reads its Bead, kind and status. */
+/** A guard that checks one parsed Ask before the close notice reads its Bead, kind and
+ * status, and before the waiting-question check reads its question and asking pane,
+ * where the list gave them as strings or, for the pane, as nothing. */
 function isListedAsk(value: unknown): value is ListedAsk {
 	if (!isObject(value) || !("bead" in value && "kind" in value && "status" in value)) {
 		return false;
 	}
 
-	return isString(value.bead) && isString(value.kind) && isString(value.status);
+	if (!isString(value.bead) || !isString(value.kind) || !isString(value.status)) {return false;}
+
+	if ("question" in value && value.question !== undefined && !isString(value.question)) {return false;}
+
+	if (
+		"asking_pane" in value &&
+		value.asking_pane !== undefined &&
+		value.asking_pane !== null &&
+		!isString(value.asking_pane)
+	) {
+		return false;
+	}
+
+	return true;
 }
 
-/** A guard that checks the parsed `factory asks --json` answer before the close notice reads it as an Ask list. */
-function isListedAsks(value: unknown): value is Array<ListedAsk> {
-	return Array.isArray(value) && value.every(isListedAsk);
+/**
+ * One message or question as the waiting-question comparison reads it, ignoring line
+ * breaks, spacing and Markdown marks: quote bars come off each line, emphasis and
+ * code marks (`*`, `_`, backtick, `~`, `>`) come out wherever they stand, and heading
+ * marks and bullet marks (`-` or `+`) come out as tokens wherever they stand, not only
+ * at a line's start, so a dash written on one line compares equal to the same dash
+ * broken across lines. Numbers are words and stay: a list written with its numbers in
+ * both texts compares equal however the lines break or the numbers are bolded, and a
+ * question differing in a number is a different question. Every run of whitespace
+ * becomes one space, and the words themselves are kept as they stand.
+ */
+function comparableWords(text: string): string {
+	const lines = text.split("\n").map((line) => {
+		let rest = line.trim();
+
+		while (rest.startsWith(">")) {rest = rest.slice(1).trim();}
+
+		return rest;
+	});
+
+	return lines
+		.join(" ")
+		.replaceAll(/[*_`~>]/g, "")
+		.replaceAll(/(^|\s)#{1,6}\s+/g, "$1")
+		.replaceAll(/(^|\s)[-+]\s+/g, "$1")
+		.replaceAll(/\s+/g, " ")
+		.trim();
+}
+
+/**
+ * Whether a final message shows whole an Ask that still waits in this Manager's own
+ * name: an open Ask whose asking pane is the Manager's label, whose question stands
+ * whole in the message once line breaks, spacing and Markdown marks are ignored, and
+ * no other question stands in the message's last paragraph, the ending this extension
+ * judges. A question mark in an earlier paragraph does not hide it, and a lead-in
+ * before the question in that paragraph does not either; part of the question, a
+ * different question in the last paragraph, an answered Ask, or one asked by another
+ * Manager or by no named Manager is not this Manager's own waiting question shown.
+ */
+export function showsOwnWaitingQuestion(message: string, asks: Array<ListedAsk>, ownLabel: string): boolean {
+	if (!ownLabel) {return false;}
+
+	const shown = comparableWords(message);
+
+	if (!shown) {return false;}
+
+	const paragraphs = message.trim().split(/\n\s*\n/);
+	let rest = comparableWords(paragraphs.at(-1) ?? "");
+	let matched = false;
+
+	for (const ask of asks) {
+		if (ask.status !== "open" || ask.asking_pane !== ownLabel || ask.question === undefined) {continue;}
+
+		const waiting = comparableWords(ask.question);
+
+		if (!waiting || !shown.includes(waiting)) {continue;}
+
+		matched = true;
+
+		if (rest.includes(waiting)) {
+			rest = rest.replace(waiting, " ");
+		} else if (rest && waiting.endsWith(rest)) {
+			// The last paragraph is the waiting question's tail alone, its head standing in
+			// the paragraphs before it: its question mark is the waiting question's own.
+			rest = "";
+		}
+	}
+
+	return matched && !rest.includes("?");
 }
 
 /** The lookup running for each folder, so closes finishing together share one `factory
@@ -257,8 +355,10 @@ const runningAsksLookups = new Map<string, Promise<Array<ListedAsk> | undefined>
 /**
  * The project's Asks, or undefined when `factory` could not answer in time: a `factory`
  * that fails, is missing or answers with something other than the Asks list leaves the
- * command's output unchanged, so the close goes through exactly as it did before. A
- * lookup already running for the same folder is shared, never started twice.
+ * command's output unchanged, so the close goes through exactly as it did before. An
+ * entry that is not an Ask as listed is dropped and the rest are still read, so one
+ * malformed entry silences neither the close notice nor this lookup. A lookup already
+ * running for the same folder is shared, never started twice.
  */
 function listedAsks(repo: string): Promise<Array<ListedAsk> | undefined> {
 	const running = runningAsksLookups.get(repo);
@@ -274,7 +374,7 @@ function listedAsks(repo: string): Promise<Array<ListedAsk> | undefined> {
 			try {
 				const parsed: unknown = JSON.parse(stdout);
 
-				asks = isListedAsks(parsed) ? parsed : undefined;
+				asks = Array.isArray(parsed) ? parsed.filter(isListedAsk) : undefined;
 			} catch {
 				asks = undefined;
 			}
@@ -294,12 +394,12 @@ function listedAsks(repo: string): Promise<Array<ListedAsk> | undefined> {
 const closeNotice = (ask: ListedAsk): string =>
 	`${ask.bead} still carries an answered ${ask.kind} Ask: once you have acted on that answer, run factory acted ${ask.bead}; until you act and run that command, factory asks keeps listing it.`;
 
-/** Whether this session is a Manager's that asks for a project: the GM is not one, because it
- * sits over them and puts no Ask. */
-const isManager = (): boolean => {
+/** The label of the Manager this session is, where it is one that asks for a project, else "":
+ * the GM is not one, because it sits over them and puts no Ask. */
+const askingManager = (): string => {
 	const who = whoAmI();
 
-	return who.kind === "manager" && who.role !== "gm";
+	return who.kind === "manager" && who.role !== "gm" ? who.label : "";
 };
 
 export default function askReminder(pi: ExtensionAPI): void {
@@ -334,7 +434,7 @@ export default function askReminder(pi: ExtensionAPI): void {
 	});
 
 	pi.on("tool_call", async (event) => {
-		if (!isManager() || askedThisRun) {return;}
+		if (!askingManager() || askedThisRun) {return;}
 
 		const toolName: unknown = event.toolName;
 		const input: unknown = event.input;
@@ -345,7 +445,7 @@ export default function askReminder(pi: ExtensionAPI): void {
 	});
 
 	pi.on("tool_result", async (event, ctx) => {
-		if (!isManager() || event.toolName !== "bash") {return;}
+		if (!askingManager() || event.toolName !== "bash") {return;}
 
 		const input: unknown = event.input;
 
@@ -398,15 +498,30 @@ export default function askReminder(pi: ExtensionAPI): void {
 		runFailed = isObject(last) && "stopReason" in last && last.stopReason === "error";
 	});
 
-	pi.on("agent_settled", async (event) => {
+	pi.on("agent_settled", async (event, ctx) => {
 		const asked = askedThisRun;
 		const remindedRun = runIsReminder;
 		const failed = runFailed;
-		const question = lastParagraphHasQuestionMark(finalText);
+		const message = finalText;
+		const question = lastParagraphHasQuestionMark(message);
+		const ownLabel = askingManager();
 
 		resetRun();
 
-		if (!isManager() || event.aborted || failed || asked || remindedRun || !question) {return;}
+		if (!ownLabel || event.aborted || failed || asked || remindedRun || !question) {return;}
+
+		// A question a program put in this Manager's own name is already recorded, so a
+		// message showing it whole earns no reminder to record it again. Where the open
+		// Asks cannot be read, the reminder fires as it did before this reading.
+		let asks: Array<ListedAsk> | undefined;
+
+		try {
+			asks = await listedAsks(ctx.cwd);
+		} catch {
+			asks = undefined;
+		}
+
+		if (asks !== undefined && showsOwnWaitingQuestion(message, asks, ownLabel)) {return;}
 
 		nextRunIsReminder = true;
 

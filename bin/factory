@@ -1,49 +1,15 @@
 #!/usr/bin/env python3
 """The factory command: one verb for each thing a person, a Manager or a screen asks of the Factory.
 
-This file only names the verbs. What each one does, and the rules it follows, stand at the
+The verbs stand in factory_core.place. What each one does, and the rules it follows, stand at the
 top of the module it calls, in factory_core/ beside this command; `factory <verb> --help`
-prints how the verb is used. Everything here is mechanical: no verb calls a model.
+prints how the verb is used, from that same table. Everything here is mechanical: no verb calls a model.
 """
 import importlib
 import sys
 
-# Each verb: the module of factory_core/ that answers it, the function there, and how it is used.
-VERBS = {
-    "ask": ("asks", "ask", "<bead id> <kind> [--replace] <question> | <bead id> grilling [--replace] --round | <bead id> landing [--replace] [--change <address or branch>] <question>", "put an Ask on a Bead"),
-    "answer": ("answers", "answer", "[--ask <ask id>] [--yes|--no] <ask> <words> | [--ask <ask id>] <bead id> --answers", "record the Human's answer"),
-    "acted": ("asks", "acted", '[--all] <bead id> [--close "<reason>"]', "mark an answer acted on"),
-    "asks": ("asks", "asks", "[--json] [--open] [--gates] [--project <repo>]", "every open Ask on this Mac"),
-    "quiet": ("quiet", "quiet", "--project <repo>", "whether a turn's end may stay quiet"),
-    "out-of-work": ("waking", "out_of_work", "--project <repo>", "say when a project has nothing left to do"),
-    "stuck": ("waking", "stuck", "<words>", "say what outside itself this project waits on"),
-    "runs": ("runs", "runs", "[--json]", "the Runs going on this Mac, and the starts that wait"),
-    "unqueue": ("runs", "unqueue", "<bead id>", "take a waiting start for a Bead out of the queue"),
-    "managers": ("managers", "managers", "[--json]", "the Managers running, how each is, and on which model"),
-    "restart": ("managers", "restart", "<label>|--all [<why>]", "ask Managers to restart themselves once quiet"),
-    "epic": ("epics", "epic", "<bead or epic id> [<field>]", "an Epic's branch, approval and state"),
-    "wake": ("waking", "wake", "[--dry-run | <project>...]", "set the next projects going, or the ones named"),
-    "pause": ("upkeep", "pause", '["<why>"]', "start no new Run and wake no project"),
-    "resume": ("upkeep", "resume", "", "let Runs start again and set the next projects going"),
-    "upkeep": ("upkeep", "upkeep", "[update|apply|cancel]", "installs, done beside the Runs that are going"),
-    "news": ("news", "news", "[--reader <name>] [--peek] [--json]", "what happened since you were last caught up"),
-    "motion": ("waking", "motion", "[--json]", "which projects are going, and how many places are free"),
-    "roadmap": ("projects", "roadmap", "[--json]", "the projects in the person's order"),
-    "floor": ("projects", "floor", "[<priority>|none]", "show or set the lowest priority the Factory wakes"),
-    "settings": ("settings_command", "settings", "[--json] [<key> [<value>|--default] [--here]]", "show or change this Mac's settings"),
-    "spaces": ("spaces", "spaces", "[--close]", "which herdr spaces nobody uses"),
-    "land": ("landing", "land", "<epic id> [--onto <branch>] | --promote [--release <version>]", "land an Epic, or move develop onto main"),
-    "live": ("live", "live", "[--json] [<bead or epic id>]", "how far landed work has travelled on this Mac and the other Mac"),
-    "new": ("making", "new", "<name>", "make a project"),
-    "develop": ("making", "develop", "[<name>]", "give a project its develop branch"),
-    "publish": ("making", "publish", "[<name>]", "move a project made on this Mac to GitHub"),
-    "version": ("release", "version", "", "which version this Mac runs"),
-    "update": ("upkeep", "update", "[--extensions]", "bring this Mac to the newest release"),
-    "release": ("release", "release", "<version>", "cut a release from main and bring the other Mac to it"),
-    "gm-send": ("gm_link", "gm_send", '"<line>" [files...]', "send a line to the other Mac's GM"),
-    "sessions": ("record", "sessions", "[--all] [--run <run id>]... [--json]", "what every running agent is on"),
-    "costs": ("record", "costs", "[--days <n>] [--by epic|role|project|login|model]...", "what the model calls came to at list price"),
-}
+from factory_core.place import VERBS, verb_usage
+
 HELP = ("-h", "--help", "help")
 
 
@@ -65,11 +31,11 @@ def main(argv):
         return
     if verb not in VERBS:
         sys.exit(f"factory: no verb '{verb}'\n{usage()}")
-    module, function, arguments, purpose = VERBS[verb]
+    module, function, _arguments, purpose = VERBS[verb]
     if rest and rest[0] in HELP[:2]:
         # Only right after the verb: further on it is one of the person's words, as in
         # `factory gm-send "run it with --help"`.
-        print(f"usage: factory {verb} {arguments}".rstrip() + f"\n{purpose}")
+        print(f"{verb_usage(verb)}\n{purpose}")
         return
     getattr(importlib.import_module(f"factory_core.{module}"), function)(rest)
 

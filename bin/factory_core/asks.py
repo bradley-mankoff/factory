@@ -13,8 +13,9 @@ matching, in the way an EM leading its Epic's worktree reads the same Asks as it
 Project Managers; checkouts sharing one Beads database are read once, grouped by
 bin/beads-groups (fac-uf8d.1, fac-uf8d.3). A gate is listed while its
 project's Archon queue lists the Run paused at it, with the Run's id and the Bead the Run's
-message names, and with the private link to its demo video when the Mac's Profile names
-DEMOS_URL and the video is there, which bin/demos-link owns; the link is named in the text
+message names, and with the private link to its demo when the Mac's Profile names
+DEMOS_URL and the demo is there, as `slideshow` or as `video` by its kind, which
+bin/demos-link owns; the link is named in the text
 list too, so the Human can tap it wherever the list is shown. Its JSON form is what
 screens such as archon-bar read, so they never reimplement the list. An Ask's id there is plain
 text to its callers: the id bd gives the Ask's comment, and for a gate one made from its Run and
@@ -56,7 +57,9 @@ not fail the command; a project whose Beads or Archon cannot be read is reported
 skipped in a Mac-wide list, so one broken project never hides the rest. A listed folder
 with no Beads is named in one plain sentence,
 `<folder> is not a Factory project yet (it has no Beads)`, instead of bd's error, and `factory asks --project <folder>` pointed at such a folder prints nothing
-and ends well, because a folder outside any project has no Asks (fac-as77.78).
+and ends well, because a folder outside any project has no Asks (fac-as77.78). A `--project` naming a folder that does not exist, or a repo with Beads that is
+not on this Mac's list of projects, ends nonzero naming the value given, with and without `--json`, so a mistyped folder never reads as "no question waits"
+(fac-as77.179.10).
 
 `factory ask` writes the comment first and the label second. When bd refuses the Bead (a
 mistyped id, a folder with no Beads) the command ends with a factory: line naming the Bead
@@ -85,8 +88,9 @@ round's parts or a landing's change stands one line ahead of the `Question:` lin
 that start `Asked: ` or `Parts: ` is read back whole. `factory asks --json` gives the
 parts as `round` and the change as `change`, beside the readable `question`.
 
-Once the Ask is written, `factory ask` prints one line saying the question must be shown
-in full in the pane: the pane is the only way the Human sees it in full. The question also goes
+Once the Ask is written, `factory ask` prints one line saying the question is to be shown
+in full in the pane, once: not again where it already stands there. The status page keeps
+the question from then on, so no later message need print it again. The question also goes
 into the news (factory_core/news.py), which wakes nobody. The Ask's comment also records the pane that asked it, from the caller's
 `FACTORY_PM_AGENT` when the caller names one, so the answer can go back to that pane
 (fac-as77.1.1). A caller naming no pane records none, as every caller did before this was
@@ -144,7 +148,7 @@ from factory_core.reads import (
     _deadline_seconds_from_env, archon_list, bd_json, bd_write, local_date, run_bounded,
     stop_reads_when_signalled,
 )
-from factory_core.place import BIN, FACTORY_DEMOS, FACTORY_ROOT, USAGE, file_value
+from factory_core.place import BIN, FACTORY_DEMOS, FACTORY_ROOT, file_value, verb_usage
 from factory_core.projects import (
     NO_BEADS_NOTE, exported_beads, listed_repos, main_checkout, not_a_project, project_name,
     repo_groups, same_repo,
@@ -152,7 +156,7 @@ from factory_core.projects import (
 from factory_core.epics import LANDING_USED, bead_record
 from factory_core.runs import going, run_details
 from factory_core import news
-from factory_core.managers import checkout_for_label
+from factory_core.managers import checkout_for_label, project_of_folder
 
 
 # A gate is the one kind Archon holds, and is answered with one of two words: approve
@@ -316,7 +320,7 @@ def ask_record(bead, kind, question, round_parts=None, change=None, asked=None, 
     """
     repo = os.getcwd()
     return {
-        "project": project_name(repo),
+        "project": project_of_folder(repo),
         "repo": repo,
         "asking_pane": pane or os.environ.get("FACTORY_PM_AGENT") or None,
         "bead": bead,
@@ -404,7 +408,7 @@ def _refuse_a_second_question(bead, kind):
 
 def ask(argv, asked=None, pane=None):
     if len(argv) < 2:
-        sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
+        sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{verb_usage('ask')}")
     bead, kind, *words = argv
     if kind not in KINDS:
         sys.exit(f"factory: unknown kind '{kind}'; the kinds are {', '.join(KINDS)}")
@@ -419,7 +423,7 @@ def ask(argv, asked=None, pane=None):
         else:
             change, words = "".join(words[:1]).strip(), words[1:]
             if not change or "\n" in change or "\r" in change:
-                sys.exit(f"factory: --change needs the address or branch after it\n{USAGE}")
+                sys.exit(f"factory: --change needs the address or branch after it\n{verb_usage('ask')}")
     if kind == GRILLING:
         # A round is asked with its parts, never as plain words: a Manager still
         # wording it the old way would lose its cards without knowing.
@@ -433,7 +437,7 @@ def ask(argv, asked=None, pane=None):
         # The rest is one question: a shell that does not quote it still asks the whole thing.
         question = " ".join(words)
         if not question:
-            sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{USAGE}")
+            sys.exit(f"factory: ask needs a Bead id, a kind and a question\n{verb_usage('ask')}")
     record = ask_record(bead, kind, question, round_parts, change, asked, pane)
     with one_at_a_time(bead):
         if kind != GATE and not replace:
@@ -447,8 +451,7 @@ def ask(argv, asked=None, pane=None):
             # history, and this Ask's answer must be asked for again (fac-as77.1.5).
             bd_write(bead, "label", "remove", bead, LANDING_USED)
     news.happened(news.QUESTION, record["project"], f"New question waiting in {record['project']} ({bead}, {kind}): {question}")
-    # The pane is the only way the Human sees this Ask in full, and the line says so plainly.
-    delivery = "show the question in full in the pane."
+    delivery = "show the question in full in the pane, once: not again where it already stands there."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
         # `factory asks` read a second, stale copy of the same gate.
@@ -578,25 +581,27 @@ def gate_ask_id(run, paused_at):
     return f"{run}@{paused_at or ''}"
 
 
-def demo_link(repo, run, limits=None):
-    """The private link to a gate's video, or None when the Mac names none or it is gone.
+def demo_link(repo, run, kind, limits=None):
+    """The private link to a gate's demo of one kind, or None when the Mac names none or it is gone.
 
-    The Mac's Profile names the base address and bin/demos-link owns the rule: the link is
-    <DEMOS_URL>/<run id>.mp4, and it is left out when the video file is not there, so a
-    gate never carries a link to a missing file. A project's .archon/.env names the demo
+    A link that could not be read is said on standard error, so it never passes for a demo that is gone.
+
+    bin/demos-link owns which demo a Run left and its address. Where the Profile names no
+    DEMOS_URL it answers with the file's path, which no other screen can open, so only an
+    address with a scheme is carried. A project's .archon/.env names the demo
     folder install made; the Factory's own folder stands in for a project set up before
     that key existed.
     """
     demos = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_DEMOS") or FACTORY_DEMOS
     try:
-        result = run_bounded([os.path.join(BIN, "demos-link"), run, demos], limits=limits)
+        result = run_bounded([os.path.join(BIN, "demos-link"), run, demos, kind], limits=limits)
     except OSError:
-        # A Mac whose install predates the helper still lists its Asks, with no video link.
-        return None
-    if result is None:
+        result = None
+    if result is None or result.returncode != 0:
+        print(f"factory: the {kind} of gate {run} could not be read", file=sys.stderr)
         return None
     link = result.stdout.strip()
-    return link if result.returncode == 0 and link else None
+    return link if "://" in link else None
 
 
 def project_gates(repo, limits=None):
@@ -650,11 +655,13 @@ def project_gates(repo, limits=None):
             # back to the project's Project Manager, as an unrecorded Ask does (fac-as77.1.1).
             "asking_pane": started_pane or manager_pane,
         }
-        # The video is the one thing a gate's Ask adds beyond a question: the Human judges
-        # taste and fit from it, and a link lets any screen that shows text play it.
-        video = demo_link(repo, run, limits=limits)
-        if video:
-            ask["video"] = video
+        # The demo is the one thing a gate's Ask adds beyond a question: the Human judges
+        # taste and fit from it, and a link lets any screen that shows text reach it. A
+        # slideshow rides in its own field beside the video's, each only for its kind.
+        for kind in ("video", "slideshow"):
+            link = demo_link(repo, run, kind, limits=limits)
+            if link:
+                ask[kind] = link
         found.append(ask)
     return found, gates_unreadable
 
@@ -698,15 +705,18 @@ def asks(argv):
             argv = argv[1:]
         elif argv[0] == "--project":
             if len(argv) < 2:
-                sys.exit(f"factory: --project needs the repo to limit the list to\n{USAGE}")
+                sys.exit(f"factory: --project needs the repo to limit the list to\n{verb_usage('asks')}")
             wanted = argv[1]
             argv = argv[2:]
         else:
-            sys.exit(f"factory: asks does not take '{argv[0]}'\n{USAGE}")
+            sys.exit(f"factory: asks does not take '{argv[0]}'\n{verb_usage('asks')}")
     if wanted is not None and not_a_project(os.path.realpath(os.path.expanduser(wanted))):
         # A folder outside any project has no Asks: print nothing and end well, so
         # the per-turn blocked-mark check stays silent there (fac-as77.78).
         return
+    if wanted is not None and not os.path.isdir(os.path.expanduser(wanted)):
+        # A mistyped folder is not "no question waits": name the value and end nonzero.
+        sys.exit(f"factory: --project {wanted} is not a project on this Mac (no such folder)")
     # Stopping this command ends every read it has running, bd reads included, so
     # nothing is left queued on a project's lock behind it (fac-as77.141).
     stop_reads_when_signalled()
@@ -724,11 +734,18 @@ def asks(argv):
     limits = AskReadLimits(whole_seconds, per_read_seconds)
     repos = listed_repos()
     if wanted is not None:
-        # The projects file can list linked checkouts beside main checkouts, so a
-        # worktree an EM leads resolves to its main checkout before the comparison.
-        # Matching either spelling also suits a projects file that names a worktree itself.
+        # The projects file can list a linked checkout instead of, or beside, the main
+        # checkout, so checkouts are compared through their main checkout: naming any
+        # checkout of a listed repo (a main checkout, a linked worktree, an Epic's
+        # worktree) finds it, while a clone of it under the same folder name does not,
+        # because its main checkout is another folder.
         main = main_checkout(wanted)
-        repos = [repo for repo in repos if same_repo(wanted, repo) or same_repo(main, repo)]
+        repos = [
+            repo for repo in repos
+            if same_repo(wanted, repo) or same_repo(main, repo) or same_repo(main, main_checkout(repo))
+        ]
+        if not repos:
+            sys.exit(f"factory: --project {wanted} is not a project on this Mac (it is not on the list of projects)")
     paused_in = checkouts_with_a_paused_run(limits) if gates_only else None
     if gates_only and paused_in is None:
         print("factory: skipped every gate: Archon could not say which Runs are paused", file=sys.stderr)
@@ -844,6 +861,8 @@ def asks(argv):
                 print(f"  {line}")
             if ask.get("video"):
                 print(f"  Video: {ask['video']}")
+            if ask.get("slideshow"):
+                print(f"  Slideshow: {ask['slideshow']}")
             print(f"  How to answer: {ask['how_to_answer']}")
     # An incomplete list is a failure, never read as nothing waiting: a project cut
     # off at a limit is named here, and a named project whose failed read an open
@@ -1252,18 +1271,18 @@ def acted(argv):
             argv = argv[1:]
         elif argv[0] == "--close":
             if len(argv) < 2 or not argv[1].strip():
-                sys.exit(f"factory: --close needs the reason after it\n{USAGE}")
+                sys.exit(f"factory: --close needs the reason after it\n{verb_usage('acted')}")
             close_reason = argv[1].strip()
             argv = argv[2:]
         elif argv[0].startswith("--"):
-            sys.exit(f"factory: acted does not take '{argv[0]}'\n{USAGE}")
+            sys.exit(f"factory: acted does not take '{argv[0]}'\n{verb_usage('acted')}")
         elif bead is None:
             bead = argv[0]
             argv = argv[1:]
         else:
-            sys.exit(f"factory: acted takes one Bead id, not '{argv[0]}'\n{USAGE}")
+            sys.exit(f"factory: acted takes one Bead id, not '{argv[0]}'\n{verb_usage('acted')}")
     if bead is None:
-        sys.exit(f"factory: acted needs a Bead id\n{USAGE}")
+        sys.exit(f"factory: acted needs a Bead id\n{verb_usage('acted')}")
     labels = bd_json("label", "list", bead, "--json")
     if not isinstance(labels, list):
         sys.exit(f"factory: could not read the labels on {bead}, so nothing was written")

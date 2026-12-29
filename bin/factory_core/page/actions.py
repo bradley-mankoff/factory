@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import subprocess
+from factory_core import settings, upkeep as upkeep_module
 from factory_core.page.freshness import invalidate_cache
 from factory_core.page.main_screen import roadmap_entry
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
@@ -379,3 +380,126 @@ def change_priority_floor(payload):
     # serve the data built before the change.
     invalidate_cache()
     return 200, (result.stdout.strip() or f"priority floor is now {'no floor' if floor is None else f'P{floor}'}")
+
+
+def _apply_setting(key, value, resetting, confirmed):
+    """The one save path for a setting changed from the page: the limits on the main page and the
+    Settings screen both come here, and factory_core/settings.py alone decides what is allowed.
+
+    An entry holding confirmation words is not changed unless `confirmed` stands: the caller is
+    answered with those words and nothing is changed, and a second change carrying `confirmed` is
+    the person's yes to them. A value the list refuses changes nothing, and its refusal — in the
+    list's own sentence, naming the setting in plain words — is the answer. Returns (status,
+    message, result): the result is (old, new, moved) as the list hands it back, or None where
+    nothing was changed. A save forgets the served build, so the next poll rebuilds rather than
+    serving data from before the change."""
+    entry = settings.entry(key)
+    if entry["confirmation"] and not confirmed:
+        return 409, entry["confirmation"], None
+    try:
+        result = settings.reset_value(key) if resetting else settings.set_value(key, value)
+    except settings.Refused as error:
+        return 409, str(error), None
+    invalidate_cache()
+    _old, new, moved = result
+    shown = settings.shown_value(entry, new)
+    message = f"{entry['name']} is back to its default ({shown})" if resetting else f"{entry['name']} is now {shown}"
+    for other, before, after in moved:
+        message += f"; {other['name']} moved from {settings.shown_value(other, before)} to {settings.shown_value(other, after)} with it"
+    return 200, message, result
+
+
+def _change_limit(payload, field, key):
+    """Changes one of this Mac's two limits from the page's global controls, through the settings list.
+
+    The payload names the new limit under `field`, or null for no limit, which the list writes as
+    the word none. Any other value is first turned into a string here with str(value), so true,
+    1.5 and [5] reach the list as 'True', '1.5' and '[5]' and are refused in that form; for the
+    string it receives, factory_core/settings.py alone decides what is allowed: a value it refuses
+    changes nothing, and its refusal stands beside the control. Returns (status, message) as
+    answer_ask does.
+    """
+    if not isinstance(payload, dict) or field not in payload:
+        return 400, "the limit change must name the new limit"
+    value = payload[field]
+    status, message, result = _apply_setting(key, "none" if value is None else str(value), False, False)
+    if result is None:
+        return status, message
+    _old, new, _moved = result
+    return 200, f"{settings.entry(key)['name']} is now {'no limit' if new == 'none' else new}"
+
+
+def change_setting(payload):
+    """Changes one setting, or returns it to its default, from the Settings screen.
+
+    The payload names the setting by its key and either its new value or `default` true, and
+    `confirmed` true where the entry asks first (see `_apply_setting`, the one save path the
+    limits use too). A value that is not a string is turned into one with str(value) first, as
+    the limits do, so the list refuses it in that form; null stands for the word none. Returns
+    (status, message): the saved setting in plain words, the question an unconfirmed risky
+    change is answered with, or why nothing was changed.
+    """
+    if not isinstance(payload, dict):
+        return 400, "the setting change must name a setting"
+    key = payload.get("key")
+    if not isinstance(key, str) or not key:
+        return 400, "the setting change must name a setting"
+    try:
+        entry = settings.entry(key)
+    except settings.Refused as error:
+        return 404, str(error)
+    confirmed = payload.get("confirmed", False)
+    if not isinstance(confirmed, bool):
+        return 400, "the setting change's confirmation must be true or false"
+    resetting = payload.get("default", False)
+    if not isinstance(resetting, bool):
+        return 400, "the setting change's return to the default must be true or false"
+    if resetting and "value" in payload:
+        return 400, "the setting change names a value or a return to the default, not both"
+    if not resetting and "value" not in payload:
+        return 400, "the setting change must name a value or a return to the default"
+    value = payload.get("value")
+    raw = "none" if value is None else value if isinstance(value, str) else str(value)
+    status, message, _result = _apply_setting(entry["key"], raw, resetting, confirmed)
+    return status, message
+
+
+def change_run_limit(payload):
+    """Changes how many Runs may build at once (MAX_RUNS), from the page's global control."""
+    return _change_limit(payload, "runs", "MAX_RUNS")
+
+
+def change_project_limit(payload):
+    """Changes how many projects may be going at once (MAX_PROJECTS), or none for no limit."""
+    return _change_limit(payload, "projects", "MAX_PROJECTS")
+
+
+def apply_upkeep(payload):
+    """Asks for one upkeep turn to apply the saved settings, from the Settings screen.
+
+    The payload names nothing. An apply already waiting or running is left alone — a
+    second asking while either stands starts nothing, where asking the upkeep module
+    itself while one runs would join another run behind it — and what stands is said.
+    Otherwise the apply job is asked for in the upkeep module, which starts its turn
+    apart from this server, so a restart of this server stops nothing. Returns
+    (status, message) as the other actions do."""
+    if payload is not None and not isinstance(payload, dict):
+        return 400, "the Apply must name nothing beside it"
+    turn = upkeep_module.snapshot()
+    if "apply" in turn["waiting"]:
+        return 200, "Apply is already waiting."
+    if turn["running"] == "apply":
+        return 200, "Apply is already running."
+    upkeep_module.ask_for("apply")
+    return 200, "Apply asked for."
+
+
+def cancel_upkeep(payload):
+    """Drops a waiting apply, from the Settings screen, leaving every other waiting job
+    and a running apply standing. The payload names nothing. Returns (status, message):
+    the apply dropped, or why nothing was dropped where no apply waits."""
+    if payload is not None and not isinstance(payload, dict):
+        return 400, "the cancel must name nothing beside it"
+    if upkeep_module.drop_waiting("apply"):
+        return 200, "Apply dropped."
+    return 409, "Apply is not waiting, so nothing was dropped."

@@ -32,7 +32,7 @@ def lead_link(link, target):
 
 
 # Every Profile value comes through factory_core/settings.py, which also names the
-# Profile's path; no other reader of the Profile stands anywhere (fac-as77.145.2).
+# Profile's path (fac-as77.145.2, fac-as77.145.3, fac-as77.145.11).
 
 
 
@@ -41,9 +41,9 @@ def lead_link(link, target):
 FACTORY_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "factory")
 
 
-# The demo folder install makes for the videos a Human gate shows, named in every
+# The demo folder install makes for the demos a Human gate shows, named in every
 # project's .archon/.env as FACTORY_DEMOS. It stands in for a project set up before that
-# key existed, so a gate's video is still found (fac-3mz.7).
+# key existed, so a gate's demo is still found (fac-3mz.7).
 FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
 
 
@@ -59,39 +59,78 @@ SETUP_COMMAND = os.path.join(FACTORY_ROOT, "release", "scripts", "setup")
 SETUP_MODELS_COMMAND = "~/.local/share/factory/release/scripts/setup models --yes"
 
 
-USAGE = (
-    "usage: factory ask <bead id> <kind> [--replace] <question> | factory ask <bead id> grilling [--replace] --round | factory ask <bead id> landing [--replace] [--change <address or branch>] <question> "
-    "| factory answer [--ask <ask id>] [--yes|--no] <ask> <words> | factory answer [--ask <ask id>] <bead id> --answers "
-    "| factory acted [--all] <bead id> [--close \"<reason>\"] "
-    "| factory asks [--json] [--open] [--gates] [--project <repo>] "
-    "| factory quiet --project <repo> "
-    "| factory out-of-work --project <repo> | factory stuck <words> "
-    "| factory roadmap [--json] "
-    "| factory floor [<priority>|none] "
-    "| factory motion [--json] "
-    "| factory settings [--json] [<key> [<value>|--default] [--here]] "
-    "| factory spaces [--close] "
-    "| factory land <epic id> [--onto <branch>] | factory land --promote [--release <version>] "
-    "| factory live [--json] [<bead or epic id>] "
-    "| factory sessions [--source manager|run] [--json] | factory new <name> | factory develop [<name>] | factory publish [<name>]"
-    " | factory gm-send \"<line>\" [files...] | factory version | factory update [--extensions] | factory release <version>"
-)
+# Each factory verb: the module of factory_core/ that answers it, the function there, how it is
+# used and what it is for. `factory --help` and a verb's own mistakes print their usage from this
+# one table (verb_usage), so the two cannot drift apart (fac-as77.179.10).
+VERBS = {
+    "ask": ("asks", "ask", "<bead id> <kind> [--replace] <question> | <bead id> grilling [--replace] --round | <bead id> landing [--replace] [--change <address or branch>] <question>", "put an Ask on a Bead"),
+    "answer": ("answers", "answer", "[--ask <ask id>] [--yes|--no] <ask> <words> | [--ask <ask id>] <bead id> --answers | [--ask <ask id>] <run id> approve|reject <words>", "record the Human's answer"),
+    "acted": ("asks", "acted", '[--all] <bead id> [--close "<reason>"]', "mark an answer acted on"),
+    "asks": ("asks", "asks", "[--json] [--open] [--gates] [--project <repo>]", "every open Ask on this Mac"),
+    "quiet": ("quiet", "quiet", "--project <repo>", "whether a turn's end may stay quiet"),
+    "out-of-work": ("waking", "out_of_work", "--project <repo>", "say when a project has nothing left to do"),
+    "stuck": ("waking", "stuck", "<words>", "say what outside itself this project waits on"),
+    "runs": ("runs", "runs", "[--json]", "the Runs going on this Mac, and the starts that wait"),
+    "unqueue": ("runs", "unqueue", "<bead id>", "take a waiting start for a Bead out of the queue"),
+    "managers": ("managers", "managers", "[--json]", "the Managers running, how each is, and on which model"),
+    "restart": ("managers", "restart", "<label>|--all [<why>]", "ask Managers to restart themselves once quiet"),
+    "epic": ("epics", "epic", "--on <branch> | <id> [<field>] | <id> approve|is-approved <head> --on <base> | <id> move-approval <old> <new> --on <base>", "an Epic's branch, approval and state"),
+    "wake": ("waking", "wake", "[--dry-run | <project>...]", "set the next projects going, or the ones named"),
+    "pause": ("upkeep", "pause", '["<why>"]', "start no new Run and wake no project"),
+    "resume": ("upkeep", "resume", "", "let Runs start again and set the next projects going"),
+    "upkeep": ("upkeep", "upkeep", "[update|apply|cancel]", "installs, done beside the Runs that are going"),
+    "news": ("news", "news", "[--reader <name>] [--peek] [--json]", "what happened since you were last caught up"),
+    "motion": ("waking", "motion", "[--json]", "which projects are going, and how many places are free"),
+    "roadmap": ("projects", "roadmap", "[--json]", "the projects in the person's order"),
+    "floor": ("projects", "floor", "[<priority>|none]", "show or set the lowest priority the Factory wakes"),
+    "settings": ("settings_command", "settings", "[--json] [<key> [<value>|--default] [--here]]", "show or change this Mac's settings"),
+    "spaces": ("spaces", "spaces", "[--close]", "which herdr spaces nobody uses"),
+    "land": ("landing", "land", "<epic id> [--onto <branch>] | --promote [--release <version>]", "land an Epic, or move develop onto main"),
+    "live": ("live", "live", "[--json] [<bead or epic id>]", "how far landed work has travelled on this Mac and the other Mac"),
+    "new": ("making", "new", "<name>", "make a project"),
+    "develop": ("making", "develop", "[<name>]", "give a project its develop branch"),
+    "publish": ("making", "publish", "[<name>]", "move a project made on this Mac to GitHub"),
+    "version": ("release", "version", "", "which version this Mac runs"),
+    "update": ("upkeep", "update", "[--extensions]", "bring this Mac to the newest release"),
+    "release": ("release", "release", "<version>", "cut a release from main and bring the other Mac to it"),
+    "gm-send": ("gm_link", "gm_send", '"<line>" [files...]', "send a line to the other Mac's GM"),
+    "sessions": ("record", "sessions", "[--all] [--run <run id>]... [--json]", "what every running agent is on"),
+    "costs": ("record", "costs", "[--days <n>] [--by epic|role|project|login|model]... [--json]", "what the model calls came to at list price"),
+    "guides": ("record", "guides", "[--days <n>] [--json]", "which playbooks and guides each recent build's builder opened"),
+}
 
 
-NEW_USAGE = "usage: factory new <name>"
-
-
-DEVELOP_USAGE = "usage: factory develop [<name>]"
-
-
-UPDATE_USAGE = "usage: factory update [--extensions]"
-
-
-PUBLISH_USAGE = "usage: factory publish [<name>]"
+def verb_usage(verb):
+    """One verb's usage line, exactly as `factory <verb> --help` prints it first."""
+    return f"usage: factory {verb} {VERBS[verb][2]}".rstrip()
 
 
 # What stands after KEY= on one line: a quoted value or a bare one, and a comment after either.
 _WRITTEN_VALUE = re.compile(r"""(?:(?P<quote>["'])(?P<quoted>.*)(?P=quote)|(?P<bare>.*?))(?:\s+#.*)?""")
+
+
+def _quoted_before_comment(rest):
+    """A quoted value a comment follows, read to its own closing quote mark, or None.
+
+    The pattern above is greedy, so a comment holding the same quote mark (`"ask" # was "self"`)
+    ran the value to the comment's last quote mark. This scan ends a quoted value at its first
+    closing quote mark where a comment follows it, whatever quote marks the comment holds, as a
+    shell reads it: in double quotes an escaped quote mark is not the end, and in single quotes
+    a backslash is an ordinary character. Every other line is left to the pattern, so a value
+    holding an escaped quote mark, or a # inside its quotes, reads exactly as it did.
+    """
+    if not rest or rest[0] not in "\"'":
+        return None
+    quote = rest[0]
+    index = 1
+    while index < len(rest):
+        if quote == '"' and rest[index] == "\\":
+            index += 2
+            continue
+        if rest[index] == quote:
+            return rest[1:index] if re.fullmatch(r"\s+#.*", rest[index + 1 :]) else None
+        index += 1
+    return None
 
 
 def value_in_text(text, key):
@@ -100,32 +139,48 @@ def value_in_text(text, key):
 
     People write these files by hand too, so a line may be indented or carry an `export`, the
     last line for the key wins as it does in a shell that sources the file, and quotes around
-    the value and a comment after it are no part of it. A bare value of several words is kept
-    whole, though a shell would stop at the first.
+    the value and a comment after it are no part of it: a quoted value a comment follows ends
+    at its own closing quote mark, whatever quote marks the comment holds. A bare value of
+    several words is kept whole, though a shell would stop at the first.
     """
     found = None
     assignment = re.compile(r"(?:export\s+)?" + re.escape(key) + r"=(.*)")
     for line in text.splitlines():
         assigned = assignment.fullmatch(line.strip())
         if assigned:
-            written = _WRITTEN_VALUE.fullmatch(assigned.group(1))
-            found = written["quoted"] if written["quote"] else written["bare"].strip()
+            rest = assigned.group(1)
+            quoted = _quoted_before_comment(rest)
+            if quoted is not None:
+                found = quoted
+            else:
+                written = _WRITTEN_VALUE.fullmatch(rest)
+                found = written["quoted"] if written["quote"] else written["bare"].strip()
     return found
+
+
+def file_value_with_trouble(path, key):
+    """One value from a project's KEY=value file as `(value, trouble)`: the value `file_value`
+    reads, or None where no line names the key or the file is absent, and why the file could
+    not be read — the operating system's reason — where it is there and cannot be, else None.
+    A missing file is no trouble. A byte that is not UTF-8, in a comment say, hides none of
+    the file's other lines."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return value_in_text(handle.read(), key), None
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        return None, error.strerror or str(error)
 
 
 def file_value(path, key):
     """One value from a project's KEY=value file, such as its .archon/.env, as `value_in_text`
-    reads it, or None where the file is absent.
+    reads it, or None where the file is absent or cannot be read.
 
     The Profile is not read here: its values come through the settings module
-    (fac-as77.145.2), which reads the file as a shell sourcing it would leave it. A byte
-    that is not UTF-8, in a comment say, hides none of the file's other lines.
+    (fac-as77.145.2), which reads the file as a shell sourcing it would leave it.
     """
-    try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            return value_in_text(handle.read(), key)
-    except OSError:
-        return None
+    return file_value_with_trouble(path, key)[0]
 
 
 def login_shell_path():

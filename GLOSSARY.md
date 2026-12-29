@@ -28,7 +28,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Decided without asking**: the title of a comment on an Epic that lists what its Owner settled alone, so that the Human can object.
 - **Decision**: a question only the Human can answer.
 - **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. A Bead holds one open Ask at a time. An Ask is open until he answers, and done when the Manager that owns it has acted on the answer.
-- **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written.
+- **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written. It starts an idle Manager's turn, and reaches a busy one when its turn ends, or before its next step when the sender chose `--now`.
 
 ## Building
 
@@ -36,10 +36,12 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Run**: one Workflow at work on one Bead, in a worktree of its own.
 - **Node**: one step of a Workflow. An agent does it, or a shell command.
 - **Round**: one pass of the work, the checks and the spec review inside a build Run. When the review refuses, the work agent reworks its findings in the next one, and a Run has three at most.
+- **Playbook**: a short way of working for one kind of Bead: a fault, a tidy-up, instructions for agents, or data and reports. The work agent opens the one that fits before it starts, and no review judges whether it did.
 - **Flow**: the checks an agent's work must pass before that agent may finish its node.
 - **Finding**: one thing a review says about the work, with its class: an unmet criterion, an error a person can reach, a test that does not test, a broken written rule, a small thing, or a note. The first four withhold approval, except that in the final review of an Epic the first reviewer leaves broken written rules to the second.
 - **Full check**: everything a project checks, the command `FACTORY_CHECK` in its `.archon/.env`. It judges an Epic before it lands.
 - **Bead check**: the narrower command a project may name for a Bead that lands on its Epic's branch, `FACTORY_BEAD_CHECK` in the same file. Without one the full check judges the Bead too. A **scoped check** is a command given to one Run; in a build it judges the work and the reviews only.
+- **Demo**: what the Human judges a finished piece by: a slideshow of screenshots, before and after, that he turns himself. It opens with where he meets the piece, what is different now and what to judge. A video takes its place only for an animation or a product shown to outsiders.
 - **Human gate**: the point where a Run waits for the Human to judge a demo.
 - **Landing**: putting finished commits on the branch they belong to, by pull request or as one squashed commit, as this Mac or the project says. The **landing branch** is the one a project's Epics start from and land on: develop, unless the project names another.
 - **Worktree verdict**: what a Run's worktree has become. KEEP is in use, REVIEW holds something found nowhere else, LANE is a place Runs land, DEAD can go.
@@ -47,7 +49,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 
 ## The Mac
 
-- **Setting**: one choice about this Mac's Factory, with its meaning and its default in one list (`factory settings`). The **Profile** is the file that holds the ones changed from their default. **Last good value** is the one a running program keeps using when the file cannot be read.
+- **Setting**: one choice about this Mac's Factory, with its meaning and its default in one list (`factory settings`). The **Profile** is the file that holds the ones changed from their default. **Last good value** is the one a running program keeps using when the file holds a value that is not allowed or cannot be read — for a project's own choice, what that project last had.
 - **Run slot**: one of the places a Run may build in at the same moment (`MAX_RUNS`). A start that finds none waits in the **Run queue** as a **request**, one written file, until a **look** finds room and starts the first in the build order. A **full-check slot** is the same for full checks (`FULL_CHECKS`).
 - **Project limit**: how many projects may be going at once (`MAX_PROJECTS`). A project is **going** while one of its Runs builds or one of its Managers works.
 - **Build order**: what the Factory does next, compared one level after another: the project's priority, then the Epic's, then the Bead's, then who asked first. An Epic at P0 counts as if its project were P0, and a Bead at P0 as if its Epic were, which never raises the project.
@@ -55,7 +57,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it, or while it has an open Epic at P0.
 - **Waking**: setting a project's Manager to work. When a project runs out of work, the next in the Human's order is woken, counting one with an open Epic at P0 as P0.
 - **Upkeep**: a new version of the Factory, or an install that applies a changed setting. It goes in beside the version that going Runs finish on, and no Run starts while the installer works.
-- **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, and what it cost. Each agent writes its own part.
+- **Record**: the Factory's own memory of its agents, `record.db`: which Managers run and how each is, which model every agent is on, what it cost, and which playbooks and guides the agents in Runs opened. Each agent writes its own part.
 - **News**: what happened across the projects, kept until somebody asks. Each reader has a bookmark.
 - **Status page**: the web page that shows what is going and what waits on the Human, and takes his answers.
 - **Watchdog**: the script that looks every two minutes for a Manager or a Run that stopped with work left.

@@ -69,7 +69,7 @@ const setupWithYes = (mac: Mac, step: string, ...rest: Array<string>): string =>
 	return result.stdout;
 };
 
-/** The Profile's value for a key, read the way the scripts read it. */
+/** The Profile's value for a key, read by sourcing the file, as a shell would leave it. */
 const profile = (mac: Mac, key: string): string => profileValue(mac.home, mac.profile, key);
 
 /** A Mac after the guided run's factory step, as setup leaves it before the person's choices:
@@ -692,6 +692,19 @@ void test("unticking every part the add-ons step offers leaves the usage app's s
 		setupWithYes(mac, "addons", "--off", "commands", "--off", "login-jobs", "--off", "archon-web", "--off", "hub");
 		assert.equal(profile(mac, "PARTS"), "usage-app");
 		assert.doesNotMatch(setup(mac, "addons").stdout, /\[x\]/, "and the next run still has every part unticked");
+	});
+});
+
+void test("the add-ons step refuses a Profile the shell cannot read, in one plain line and no traceback", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		mkdirSync(dirname(mac.profile), { recursive: true });
+		writeFileSync(mac.profile, 'GIT_NAME="Someone\n');
+
+		const result = setup(mac, "addons");
+
+		assert.notEqual(result.status, 0, "the step stops on a Profile it cannot read");
+		assert.doesNotMatch(result.stderr, /Traceback/, "no Python traceback reaches the person");
+		assert.match(result.stderr, /error: the Profile at .* is not a shell file the shell can read/, "the one refusal the settings list words stands alone");
 	});
 });
 
