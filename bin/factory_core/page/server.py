@@ -23,6 +23,7 @@ from factory_core.page.bars import (
     bar_page_has_settings, bar_settings, bar_snapshot, pages_on, save_bar_settings, sidebar_pages,
     touch_bar_wanted,
 )
+from factory_core.page.chains_screen import chains_page, save_chain
 from factory_core.page.freshness import page_data
 from factory_core.page.questions import runs_waiting_on_a_question
 from factory_core.page.runs_facts import runs_page
@@ -77,7 +78,9 @@ class Hub(BaseHTTPRequestHandler):
     POST /answer, changes a priority at POST /priority, changes the priority
     floor at POST /floor, sets projects going at POST /go and POST /go-all and
     hands a settings save at POST /<page>/settings to that page's Bar settings
-    program, from the person alone, and refuses the rest."""
+    program, from the person alone, GET /chains/ and GET /chains/data.json with the Chains
+    screen and its facts (chains_screen.py), POST /chains/save to save one role's Chain
+    through pi-chains-config, from the person alone, and refuses the rest."""
 
     def log_message(self, *args):
         """Says nothing: the page asks every few seconds, and a log line each time is noise."""
@@ -99,7 +102,7 @@ class Hub(BaseHTTPRequestHandler):
         elif path == "/runs/data.json":
             facts = {"pages": sidebar_pages("../", "runs"), **runs_page(parsed.query, runs_waiting_on_a_question)}
             self.answer(200, "application/json", json.dumps(facts).encode())
-        elif path in ("/runs", *(f"/{page['path']}" for page in pages_on())):
+        elif path in ("/runs", "/chains", *(f"/{page['path']}" for page in pages_on())):
             # Without its trailing slash the page's relative links would
             # resolve outside the mount it was reached through (under
             # /hub/, to /), so send the browser to the relative
@@ -115,6 +118,12 @@ class Hub(BaseHTTPRequestHandler):
             self.answer(200, "text/css; charset=utf-8", file_of("style.css").encode())
         elif path == "/open-props-license.txt":
             self.answer(200, "text/plain; charset=utf-8", file_of("open-props-license.txt").encode())
+        elif path == "/chains/":
+            self.answer(200, "text/html; charset=utf-8", screen("chains").encode())
+        elif path == "/chains/data.json":
+            chains, message = chains_page()
+            payload = {"title": "Chains", "pages": sidebar_pages("../", "chains"), "chains": chains, "message": message}
+            self.answer(200, "application/json", json.dumps(payload).encode())
         elif path.startswith("/demos/"):
             self.serve_demo(path)
         else:
@@ -208,7 +217,8 @@ class Hub(BaseHTTPRequestHandler):
         server's port or at this Mac's recorded Tailscale name with the
         person's recorded login (refusal). The writes this server ever
         takes are POST /answer, POST /priority, POST /floor, POST /go,
-        POST /go-all and POST /<page>/settings, which hands a bar page's
+        POST /go-all, POST /chains/save, which saves one role's Chain through
+        pi-chains-config and writes nothing itself, and POST /<page>/settings, which hands a bar page's
         settings save to that bar's settings program and writes nothing
         itself (fac-as77.24.3); every other POST is refused as before.
         """
@@ -216,6 +226,7 @@ class Hub(BaseHTTPRequestHandler):
         # Every write this server takes, with what its guard answers someone who
         # is not the person: one map, so a new action is named once, here.
         actions = {
+            "/chains/save": (save_chain, "only the person can change Chains from this page"),
             "/answer": (answer_ask, "only the person can answer from this page"),
             "/priority": (set_priority, "only the person can change a priority from this page"),
             "/go": (set_project_going, "only the person can set a project going from this page"),
@@ -250,13 +261,14 @@ class Hub(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else None
         except (ValueError, UnicodeDecodeError):
             payload = None
-        # Every handler hands back its status and its message; a settings
-        # handler also hands back its program's new settings document as a
-        # third item, where the other handlers hand back no third item.
-        status, message, *settings_document = handler(payload)
+        # Every handler hands back its status and its message; a handler that
+        # redraws its screen (a Bar settings save, a Chains save) also hands
+        # back the document to redraw from as a third item, a mapping named
+        # for the body field that carries it.
+        status, message, *extra = handler(payload)
         body = {"message": message}
-        if settings_document and settings_document[0] is not None:
-            body["settings"] = settings_document[0]
+        if extra and isinstance(extra[0], dict):
+            body.update(extra[0])
         self.answer(status, "application/json", json.dumps(body).encode())
 
     def read_only(self):

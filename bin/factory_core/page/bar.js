@@ -267,14 +267,6 @@ const ACTION_KEY = "__HUB_ACTION_KEY__";
 const settingsReaders = new Map();
 let settingsMessage = null;
 
-function settingsButton(text, onclick) {
-  const button = makeElement('button', '', text);
-  button.setAttribute('type', 'button');
-  button.onclick = onclick;
-
-  return button;
-}
-
 function settingsChoices(field) {
   return (Array.isArray(field.choices) ? field.choices : []).filter((choice) => choice && typeof choice.id === 'string');
 }
@@ -362,9 +354,9 @@ function settingsControl(field, value) {
         for (const each of rows) {container.append(each.row);}
       };
 
-      const up = settingsButton('Move up', () => move(-1));
+      const up = makeButton('Move up', () => move(-1));
       up.setAttribute('aria-label', 'Move ' + (choice.text || choice.id) + ' up');
-      const down = settingsButton('Move down', () => move(1));
+      const down = makeButton('Move down', () => move(1));
       down.setAttribute('aria-label', 'Move ' + (choice.text || choice.id) + ' down');
       row.append(up);
       row.append(down);
@@ -424,7 +416,7 @@ function settingsControl(field, value) {
       for (const entryField of entryFields) {renderSettingsField(entryField, row, source[entryField.id], readers);}
 
       const entry = {row, readers};
-      row.append(settingsButton('Remove', () => {
+      row.append(makeButton('Remove', () => {
         const at = entries.indexOf(entry);
 
         if (at >= 0) {entries.splice(at, 1);}
@@ -437,7 +429,7 @@ function settingsControl(field, value) {
 
     for (const entryValue of Array.isArray(value) ? value : []) {addEntry(entryValue);}
 
-    container.append(settingsButton('Add entry', () => {
+    container.append(makeButton('Add entry', () => {
       const defaults = {};
 
       for (const entryField of entryFields) {
@@ -510,8 +502,8 @@ function drawSettings(settings, messageText) {
   }
 
   const actions = makeElement('div', 'settings-actions');
-  actions.append(settingsButton('Save settings', () => saveSettings()));
-  actions.append(settingsButton('Close', () => {settingsWindow.hidden = true;}));
+  actions.append(makeButton('Save settings', () => saveSettings()));
+  actions.append(makeButton('Close', () => {settingsWindow.hidden = true;}));
   settingsWindow.append(actions);
   settingsWindow.hidden = false;
 }
