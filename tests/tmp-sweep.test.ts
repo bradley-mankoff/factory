@@ -14,7 +14,7 @@ import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, readFileSync,
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { logOf, makeMac } from "./fixtures/install-mac.ts";
+import { installedMac, logOf } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -280,13 +280,11 @@ const bootCalls = (mac: Mac): Array<string> =>
 
 void test("install writes the tmp-sweep login job on a neutral Profile, running at load and every six hours", () => {
 	// No Profile, so the shipped example's neutral choices stand: no add-on ticked, which is
-	// why this job is on every Mac and no add-on's to tick.
-	const mac = makeMac();
+	// why this job is on every Mac and no add-on's to tick. The Mac is a copy of one install
+	// already done, whose job file and launchd calls it carries.
+	const mac = installedMac();
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
 		assert.equal(jobValue(mac, "Label"), "factory.tmp-sweep");
 		assert.equal(jobValue(mac, "RunAtLoad"), "true", "the sweep runs at login");
 		assert.equal(jobValue(mac, "StartInterval"), "21600", "and every six hours after");
@@ -299,10 +297,9 @@ void test("install writes the tmp-sweep login job on a neutral Profile, running 
 });
 
 void test("a second install with the same text does not reload the tmp-sweep job", () => {
-	const mac = makeMac();
+	const mac = installedMac();
 
 	try {
-		assert.equal(mac.install().status, 0);
 		const before = { job: readFileSync(jobPath(mac), "utf8"), bootCalls: bootCalls(mac) };
 
 		const again = mac.install();
