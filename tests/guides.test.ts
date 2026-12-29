@@ -263,6 +263,15 @@ void test("the recorder notes a builder conversation's start, each playbook and 
 			assert.equal(noted.session_id, "sess-work");
 			assert.notEqual(noted.at, "", "the note carries when openings began to be noted");
 
+			// None of these is an opening: the project's own copy, a failed read, a listing,
+			// a search that names the file, and a result that does not hold the file's first line.
+			fire("tool_result", toolResult("read", { path: path.join(projectGuides, fault) }, `${faultLine}\n\nThe rest of the guide.`));
+			fire("tool_result", toolResult("read", { path: path.join(layout.lastingGuides, "module-design.md") }, "no such file", true));
+			fire("tool_result", toolResult("bash", { command: `ls ${layout.lastingGuides}` }, "playbook-fault.md\nplaybook-tidy-up.md"));
+			fire("tool_result", toolResult("bash", { command: `grep -rn "mend a fault" ${layout.lastingGuides}` }, `${path.join(layout.lastingGuides, fault)}:${faultLine}`));
+			fire("tool_result", toolResult("read", { path: path.join(layout.lastingGuides, "module-design.md") }, "something else entirely"));
+			assert.deepEqual(openings(machine).map((row) => row.guide), [""], "none of those is an opening: only the start note stands");
+
 			// The reading tool, at the lasting path the work page names, through its links.
 			fire("tool_result", toolResult("read", { path: path.join(layout.lastingGuides, fault) }, `${faultLine}\n\nThe rest of the guide.`));
 			const opened = openingRow(machine, fault);
@@ -289,15 +298,6 @@ void test("the recorder notes a builder conversation's start, each playbook and 
 			// A guide inside an older version's folder, opened by a shell command.
 			fire("tool_result", toolResult("bash", { command: `cat ${oldVersionGuide}` }, `${instructionsLine}\n\nThe rest of the guide.`));
 			assert.equal(openingRow(machine, "playbook-agent-instructions.md").via, "bash");
-
-			// None of these is an opening: the project's own copy, a failed read, a listing,
-			// a search that names the file, and a result that does not hold the file's first line.
-			fire("tool_result", toolResult("read", { path: path.join(projectGuides, fault) }, `${faultLine}\n\nThe rest of the guide.`));
-			fire("tool_result", toolResult("read", { path: path.join(layout.lastingGuides, "module-design.md") }, "no such file", true));
-			fire("tool_result", toolResult("bash", { command: `ls ${layout.lastingGuides}` }, "playbook-fault.md\nplaybook-tidy-up.md"));
-			fire("tool_result", toolResult("bash", { command: `grep -rn "mend a fault" ${layout.lastingGuides}` }, `${path.join(layout.lastingGuides, fault)}:${faultLine}`));
-			fire("tool_result", toolResult("read", { path: path.join(layout.lastingGuides, "module-design.md") }, "something else entirely"));
-			assert.equal(openings(machine).find((row) => row.guide === "module-design.md"), undefined, "none of those showed an opening of module-design.md");
 
 			// A shell command that changes into the guides folder first opens from there.
 			fire("tool_result", toolResult("bash", { command: "cd ~/.local/share/factory/prompts/guides && cat module-design.md" }, `${moduleLine}\n\nThe rest.`));
