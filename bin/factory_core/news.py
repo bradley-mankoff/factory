@@ -28,7 +28,13 @@ KEPT_FOR = datetime.timedelta(days=60)
 TRIM_ABOVE_BYTES = 4 * 1024 * 1024
 
 
-def _read(path):
+def _read_reporting(path):
+    """The events a feed file holds, and why it could not be read where it could not.
+
+    A missing file is no trouble: a Mac with no news yet has an empty feed, not a broken one. Any
+    other failure to read a file that is there — permissions above all — is named, so a caller that
+    must not mistake an unreadable feed for an empty one can tell the two apart.
+    """
     events = []
     try:
         with open(path, encoding="utf8") as handle:
@@ -39,9 +45,15 @@ def _read(path):
                     continue
                 if isinstance(event, dict) and event.get("at"):
                     events.append(event)
-    except OSError:
+    except FileNotFoundError:
         pass
-    return events
+    except OSError as error:
+        return [], f"the news feed at {path} could not be read: {error.strerror or error}"
+    return events, None
+
+
+def _read(path):
+    return _read_reporting(path)[0]
 
 
 def happened(kind, project, text):
@@ -71,18 +83,29 @@ def _bookmark(reader):
     return os.path.join(FACTORY_ROOT, f"news.{reader}.read")
 
 
-def since_last(reader, peek=False):
-    """The events this reader has not seen, oldest first; its bookmark moves past them."""
+def since_last_checked(reader, peek=False):
+    """(Events this reader has not seen, oldest first, why the feed could not be read or None).
+
+    The bookmark moves past the events unless peek. A bookmark that cannot be read is named rather
+    than read as nothing seen, so its events are not handed back a second time as new. For a caller
+    that must name an unreadable feed instead of showing it empty: a feed that cannot be read
+    answers ([], a sentence naming it), never the empty list a feed with nothing new answers.
+    """
     try:
         with open(_bookmark(reader), encoding="utf8") as handle:
             seen = handle.read().strip()
-    except OSError:
+    except FileNotFoundError:
         seen = ""
-    events = [event for event in _read(FEED) if event["at"] > seen]
+    except OSError as error:
+        return [], f"the news bookmark for {reader} could not be read: {error.strerror or error}"
+    held, problem = _read_reporting(FEED)
+    if problem is not None:
+        return [], problem
+    events = [event for event in held if event["at"] > seen]
     if events and not peek:
         with open(_bookmark(reader), "w", encoding="utf8") as handle:
             handle.write(events[-1]["at"] + "\n")
-    return events
+    return events, None
 
 
 def news(argv):
@@ -98,7 +121,9 @@ def news(argv):
             reader = rest.pop(0)
         else:
             sys.exit(f"factory: news does not take '{flag}'\n{verb_usage('news')}")
-    events = since_last(reader, peek)
+    events, problem = since_last_checked(reader, peek)
+    if problem is not None:
+        sys.exit(f"factory: {problem}")
     if as_json:
         print(json.dumps(events, indent=2))
         return

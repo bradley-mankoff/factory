@@ -566,16 +566,10 @@ def live(argv):
         print(json.dumps(facts, indent=2) if as_json else facts["sentence"])
         return
 
-    readers = [reader for reader, _members in repo_groups(listed_repos()) if os.path.isdir(reader)]
-    (fetched, views), reading = read_beside_peer(
-        readers, lambda: (fetch_origins(readers), [RepoView(repo) for repo in readers])
-    )
-    now = int(time.time())
-    items = [item for view in views for item in waiting_items(view, fetched[view.repo], now, peer=reading)]
-    items.sort(key=lambda fact: (fact["landed_at"], fact["id"]))
-    stale = sorted({project_name(repo) for repo in readers if not fetched[repo]})
+    facts, _unreadable, views = waiting_list()
+    items, stale, reading = facts["waiting"], facts["origin_unreadable"], facts["other_mac"]
     if as_json:
-        print(json.dumps({"waiting": items, "origin_unreadable": stale, "other_mac": reading}, indent=2))
+        print(json.dumps(facts, indent=2))
         return
     if not items:
         print("factory: nothing that landed in the last month is waiting to reach where it goes")
@@ -589,3 +583,30 @@ def live(argv):
         closing = other_mac_list_line(reading, factory_view)
         if closing:
             print(closing)
+
+
+def waiting_list(limits=None):
+    """What landed in the last month and is not yet where it goes, over every listed project.
+
+    Returns (facts, unreadable, views): facts is the bare list's --json object — waiting items
+    oldest first, the projects whose origin could not be read, and the other Mac's reading —
+    unreadable names each project whose git repository itself could not be read, as
+    {project, detail}, and views are the RepoViews the facts were read through. A project whose
+    origin simply cannot be fetched still answers from what this Mac already holds and stands in
+    origin_unreadable, never in unreadable: only a repository git cannot read at all is named
+    there, since nothing of its landed work can be known.
+    """
+    readers = [reader for reader, _members in repo_groups(listed_repos(), limits=limits) if os.path.isdir(reader)]
+    (fetched, views), reading = read_beside_peer(
+        readers, lambda: (fetch_origins(readers), [RepoView(repo) for repo in readers])
+    )
+    now = int(time.time())
+    items = [item for view in views for item in waiting_items(view, fetched[view.repo], now, peer=reading)]
+    items.sort(key=lambda fact: (fact["landed_at"], fact["id"]))
+    stale = sorted({project_name(repo) for repo in readers if not fetched[repo]})
+    unreadable = [
+        {"project": project_name(repo), "detail": "git could not read its repository"}
+        for repo in readers
+        if git_at(repo, "rev-parse", "--git-dir", timeout=10)[0] != 0
+    ]
+    return {"waiting": items, "origin_unreadable": stale, "other_mac": reading}, unreadable, views

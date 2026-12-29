@@ -202,8 +202,8 @@ def something_to_do(repo, limits):
     beads = exported_beads(repo, limits=limits)
     if beads is not None and any("answered" in (bead.get("labels") or []) for bead in beads):
         return "an answer waits to be acted on"
-    ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "1", limits=limits)
-    if not isinstance(ready, list):
+    ready = ready_work(repo, limits=limits)
+    if ready is None:
         return None
     return "ready work" if ready else ""
 
@@ -411,17 +411,40 @@ def out_of_work(argv):
         return
     stop_reads_when_signalled()
     name = managers_module.project_of_folder(repo)
-    building = bd_json("-C", repo, "list", "--status=in_progress", "--json", "--limit", "1")
-    ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "1")
-    if not isinstance(building, list) or not isinstance(ready, list):
+    run_out = nothing_to_do(repo)
+    if run_out is None:
         sys.exit(f"factory: {name}'s ready or building work could not be read")
-    if building or ready:
+    if not run_out:
         _change(TOLD_OUT_OF_WORK, lambda told: told.pop(name, None))
         return
     now = time.time()
     if _change(TOLD_OUT_OF_WORK, lambda told: told.setdefault(name, now)) == now:
         news.happened(news.OUT_OF_WORK, name, f"{name} is out of work: nothing ready and nothing building")
     hand_on()
+
+
+def nothing_to_do(repo, limits=None):
+    """Whether a project has nothing ready and nothing building: True, False, or None when bd does not answer.
+
+    The one rule `factory out-of-work` and every other reader of a run-out project share: nothing
+    building (`bd list --status=in_progress`) and nothing ready (`bd ready`, Epics and spikes aside)
+    is out of work. A read bd does not answer is None, never a run-out project.
+    """
+    building = bd_json("-C", repo, "list", "--status=in_progress", "--json", "--limit", "1", limits=limits)
+    ready = ready_work(repo, limits=limits)
+    if not isinstance(building, list) or ready is None:
+        return None
+    return not building and not ready
+
+
+def ready_work(repo, limits=None):
+    """The project's ready work — `bd ready` with Epics and spikes aside — or None when bd does not answer.
+
+    The one ready-work query waking and every run-out reader share, so the two never drift apart
+    over what counts as ready.
+    """
+    ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "1", limits=limits)
+    return ready if isinstance(ready, list) else None
 
 
 def stuck(argv):

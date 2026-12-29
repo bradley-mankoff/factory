@@ -1,0 +1,553 @@
+/**
+ * The assistant door (fac-as77.181.5): a person's own assistant signs in with GitHub and reads the state
+ * of the Factory through one MCP tool. The seam is the door as a client sees it: each test starts the
+ * real server on the loopback address, with the stand-in GitHub of tests/fixtures/door-server.ts, and
+ * talks MCP over HTTP. What the state tool answers is compared with what the factory verbs answer on
+ * the same fixture, so the door is judged by the Factory's own readers and adds none of its own.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import type { Json } from "./fixtures/factory-home.ts";
+import { doorEnv, freeDoorPort, serveDoor } from "./fixtures/door-server.ts";
+import type { LiveWaiting } from "./fixtures/door-server.ts";
+
+const root = join(import.meta.dirname, "..");
+
+/** The moment `hoursAgo` hours before now, as a news feed stamps it. */
+const atHoursAgo = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 60 * 60 * 1000).toISOString().replace("Z", "+00:00");
+const newsEvent = (hoursAgo: number, kind: string, text: string) => JSON.stringify({ at: atHoursAgo(hoursAgo), kind, project: "alpha", text });
+
+/** Whole landed items with only the waited fields left out: two readings moments apart agree on
+ * everything else, waited included in neither by design. */
+const withoutWaited = (items: Array<LiveWaiting>) => items.map((item) => {
+	const rest = { ...item };
+	delete rest.waited;
+	delete rest.waited_seconds;
+
+	return rest;
+});
+
+
+void test("without a token, with a wrong token and with another GitHub account, a client gets no tool list and no fact", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	const door = await serveDoor(mac);
+
+	const anonymous = await door.tools();
+	assert.equal(anonymous.status, 401, "no token is asked for a tool list");
+	assert.deepEqual(anonymous.names, []);
+
+	const wrong = await door.tools("a-token-the-door-never-issued");
+	assert.equal(wrong.status, 401, "a wrong token is asked for a tool list");
+	assert.deepEqual(wrong.names, []);
+
+	door.github.as("someone-else");
+	const otherToken = await door.signIn();
+	const otherListed = await door.tools(otherToken);
+	assert.equal(otherListed.status, 401, "another GitHub account's token is refused");
+	assert.deepEqual(otherListed.names, [], "another GitHub account gets no tool list");
+	const otherCall = await door.callState(otherToken);
+	assert.equal(otherCall.status, 401, "another GitHub account gets no fact");
+	assert.equal(otherCall.state, null);
+});
+
+void test("the one allowed account registers, signs in with OAuth and PKCE, and lists the tools", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	const door = await serveDoor(mac);
+
+	const discovered = await door.raw("/.well-known/oauth-authorization-server");
+	assert.equal(discovered.status, 200, "a client can discover the door's sign-in endpoints");
+	const metadata = promised<{ registration_endpoint?: string; authorization_endpoint?: string; token_endpoint?: string }>(discovered.body);
+	assert.ok(metadata.registration_endpoint?.endsWith("/register"), "the door says where a client registers itself");
+	assert.ok(metadata.authorization_endpoint?.endsWith("/authorize"), "the door says where a client signs in");
+
+	const token = await door.signIn();
+	assert.ok(token.length > 20, "the sign-in ends with an access token");
+
+	const authorize = door.github.authorizes.at(-1);
+	assert.ok(authorize?.["code_challenge"], "PKCE is forwarded to GitHub: the stand-in was given a challenge");
+	assert.equal(authorize?.["code_challenge_method"], "S256");
+
+	const listed = await door.tools(token);
+	assert.equal(listed.status, 200);
+	assert.deepEqual(listed.names, ["factory_state"]);
+});
+
+void test("factory_state returns the same asks, Runs, waiting starts, news and live facts as the factory verbs, for every project", async () => {
+	const mac = factoryHome();
+
+	const alpha = mac.project("alpha", {
+		beads: [
+			{ id: "alpha-epic", title: "Alpha epic", issue_type: "epic", priority: 1, parent: "alpha-root" },
+			{ id: "alpha-ask", title: "Ask bead", status: "in_progress", parent: "alpha-epic" },
+			{ id: "alpha-2", title: "Queued piece", priority: 1, parent: "alpha-epic" },
+			{ id: "alpha-1", title: "Another piece", priority: 2, parent: "alpha-epic" },
+		],
+	});
+
+	mac.project("beta");
+	mac.origin("alpha", ["main", "develop"]);
+	mac.git(alpha, "checkout", "-q", "develop");
+	mac.git(alpha, "commit", "-q", "--allow-empty", "-m", "Epic alpha-epic: landed on develop");
+	mac.git(alpha, "push", "-q", "origin", "develop");
+	mac.git(alpha, "checkout", "-q", "main");
+
+	const asked = mac.run("factory", ["ask", "alpha-ask", "decision", "Which of the two totals should ship?"], { cwd: alpha });
+	assert.equal(asked.status, 0, asked.stderr);
+	mac.run("factory", ["stuck", "the build farm is down"], { cwd: alpha });
+
+	mac.runs([{ id: "run-1", status: "running", workflow_name: "factory-build", user_message: "em-alpha-alpha-epic · alpha-2", codebase_name: "person/alpha", active_nodes: ["work"] }]);
+	mac.run("factory", ["pause"]);
+	const queued = mac.run("run-slots", ["--", "archon", "workflow", "run", "factory-build", "em-alpha-alpha-epic · alpha-2"], { cwd: alpha });
+	assert.equal(queued.status, 0, queued.stderr);
+	mac.unpause();
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+	const before = Date.now();
+	const { status, state, body } = await door.callState(token);
+	const after = Date.now();
+	assert.equal(status, 200, body);
+	assert.ok(state, "factory_state answered nothing");
+
+	const readAt = Date.parse(String(state.read_at));
+	assert.ok(Number.isFinite(readAt) && readAt >= before - 5000 && readAt <= after + 5000, `read_at names when the facts were read: ${state.read_at}`);
+
+	const verbAsks = promised<Array<Json>>(mac.run("factory", ["asks", "--open", "--json"]).stdout);
+	assert.deepEqual(state.asks, verbAsks, "the asks are the ones factory asks lists");
+
+	const verbRuns = promised<{ runs: Json; waiting: Json; held_back: string }>(mac.run("factory", ["runs", "--json"]).stdout);
+	assert.deepEqual(state.runs, verbRuns.runs, "the Runs going are the ones factory runs lists");
+	assert.deepEqual(state.waiting_starts, verbRuns.waiting, "the starts waiting are the ones factory runs lists");
+	assert.equal(state.held_back, verbRuns.held_back);
+
+	const verbNews = promised<Json>(mac.run("factory", ["news", "--reader", "assistant", "--peek", "--json"]).stdout);
+	assert.deepEqual(state.news, verbNews, "the news is what factory news reads for the assistant");
+
+	const verbLive = promised<{ waiting: Array<LiveWaiting>; origin_unreadable: Array<string>; other_mac: Json }>(mac.run("factory", ["live", "--json"]).stdout);
+	const doorLive = state.live;
+	assert.ok(doorLive, "factory_state answered without its live facts");
+	assert.deepEqual(withoutWaited(doorLive.waiting), withoutWaited(verbLive.waiting), "how far landed work has travelled is what factory live lists, whole but for the waited fields");
+	assert.deepEqual(doorLive.origin_unreadable, verbLive.origin_unreadable);
+	assert.deepEqual(doorLive.other_mac, verbLive.other_mac);
+
+	const outOfWork = state.out_of_work ?? [];
+	assert.ok(outOfWork.includes("beta"), `beta is out of work: ${JSON.stringify(outOfWork)}`);
+	assert.ok(!outOfWork.includes("alpha"), "alpha still has work going");
+
+	const stuck = state.stuck ?? [];
+	assert.ok(stuck.some((event) => event.text.includes("the build farm is down")), "what is stuck stands in the answer");
+});
+
+void test("with one source unreadable, the answer names that source instead of showing it empty", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [{ id: "alpha-ask", title: "Ask bead", status: "in_progress" }] });
+	const beta = mac.project("beta", { beads: [{ id: "beta-ask", title: "Ask bead", status: "in_progress" }] });
+
+	for (const [folder, bead] of [[alpha, "alpha-ask"], [beta, "beta-ask"]] as const) {
+		const asked = mac.run("factory", ["ask", bead, "decision", "Which total ships?"], { cwd: folder });
+		assert.equal(asked.status, 0, asked.stderr);
+	}
+
+	writeFileSync(join(alpha, ".beads", "broken"), "");
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	const unreadable = state.unreadable ?? [];
+	assert.ok(
+		unreadable.some((each) => each.source === "asks" && each.detail.includes("alpha")),
+		`the broken project's asks are named, not shown empty: ${JSON.stringify(unreadable)}`,
+	);
+
+	const asks = state.asks ?? [];
+	assert.deepEqual(asks.map((each) => each.project), ["beta"], "the other project's question still comes, and alpha's does not stand as none waiting");
+});
+
+void test("with the news feed unreadable, the answer names news instead of showing it empty", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha");
+	mac.run("factory", ["stuck", "the build farm is down"], { cwd: alpha });
+	chmodSync(join(mac.factory, "news.jsonl"), 0o000);
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	chmodSync(join(mac.factory, "news.jsonl"), 0o644);
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	const unreadable = state.unreadable ?? [];
+	assert.ok(unreadable.some((each) => each.source === "news"), `the unreadable feed is named: ${JSON.stringify(unreadable)}`);
+	assert.ok(!("news" in state), "an unreadable feed is not shown as no news");
+	assert.ok(!("stuck" in state), "what is stuck is not shown as nothing stuck");
+	assert.ok(state.asks, "the rest of the answer still comes");
+});
+
+void test("with the waiting starts unreadable, the answer names them instead of showing none waiting", async () => {
+	const mac = factoryHome();
+
+	const alpha = mac.project("alpha", {
+		beads: [
+			{ id: "alpha-epic", title: "Alpha epic", issue_type: "epic", priority: 1, parent: "alpha-root" },
+			{ id: "alpha-2", title: "Queued piece", priority: 1, parent: "alpha-epic" },
+		],
+	});
+
+	mac.run("factory", ["pause"]);
+	const queued = mac.run("run-slots", ["--", "archon", "workflow", "run", "factory-build", "em-alpha-alpha-epic · alpha-2"], { cwd: alpha });
+	assert.equal(queued.status, 0, queued.stderr);
+	mac.unpause();
+	chmodSync(join(mac.factory, "run-requests"), 0o000);
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	chmodSync(join(mac.factory, "run-requests"), 0o700);
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	const unreadable = state.unreadable ?? [];
+	assert.ok(unreadable.some((each) => each.source === "waiting starts"), `the unreadable starts are named: ${JSON.stringify(unreadable)}`);
+	assert.ok(!("waiting_starts" in state), "unreadable starts are not shown as none waiting");
+	assert.ok(state.runs, "the Runs going still come");
+});
+
+void test("with a project's git repository unreadable, the answer names live for that project", async () => {
+	const mac = factoryHome();
+
+	for (const name of ["alpha", "gamma"]) {
+		const folder = mac.project(name, { beads: [{ id: `${name}-epic`, title: "Epic", issue_type: "epic", priority: 1, parent: `${name}-root` }] });
+		mac.origin(name, ["main", "develop"]);
+		mac.git(folder, "checkout", "-q", "develop");
+		mac.git(folder, "commit", "-q", "--allow-empty", "-m", `Epic ${name}-epic: landed on develop`);
+		mac.git(folder, "push", "-q", "origin", "develop");
+		mac.git(folder, "checkout", "-q", "main");
+	}
+
+	rmSync(join(mac.home, "projects", "gamma", ".git", "HEAD"));
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	const unreadable = state.unreadable ?? [];
+	assert.ok(
+		unreadable.some((each) => each.source === "live" && each.detail.includes("gamma")),
+		`the unreadable repository is named under live: ${JSON.stringify(unreadable)}`,
+	);
+
+	const doorLive = state.live;
+	assert.ok(doorLive, "factory_state answered without its live facts");
+	assert.deepEqual(doorLive.waiting.map((item) => item.id), ["alpha-epic"], "the readable project's landed work still comes, and gamma's does not stand as none waited");
+});
+
+void test("a Beads read cut off at the time limit is named, and the answer comes back in time", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [{ id: "alpha-ask", title: "Ask bead", status: "in_progress" }] });
+	const beta = mac.project("beta", { beads: [{ id: "beta-ask", title: "Ask bead", status: "in_progress" }] });
+
+	for (const [folder, bead] of [[alpha, "alpha-ask"], [beta, "beta-ask"]] as const) {
+		const asked = mac.run("factory", ["ask", bead, "decision", "Which total ships?"], { cwd: folder });
+		assert.equal(asked.status, 0, asked.stderr);
+	}
+
+	// Alpha's one export read takes 25 seconds; the door's reads run under the same two-second
+	// per-read bound factory asks allows through the environment.
+	writeFileSync(join(alpha, ".beads", "slow.json"), JSON.stringify({ export: 25 }));
+	mac.env["FACTORY_ASKS_READ_TIMEOUT_SECONDS"] = "2";
+
+	const door = await serveDoor(mac);
+	const started = Date.now();
+	const { status, state, body } = await door.callState(await door.signIn());
+	const elapsed = Date.now() - started;
+	assert.equal(status, 200, body);
+	assert.ok(Number.isFinite(elapsed) && elapsed < 20_000, `the answer came back inside its bound, not after alpha's 25-second read: ${elapsed}ms`);
+	assert.ok(state);
+
+	const unreadable = state.unreadable ?? [];
+	assert.ok(
+		unreadable.some((each) => each.source === "asks" && each.detail.includes("alpha")),
+		`the cut-off project is named: ${JSON.stringify(unreadable)}`,
+	);
+	assert.deepEqual((state.asks ?? []).map((each) => each.project), ["beta"], "beta's question still comes");
+});
+
+void test("a listed project whose folder is gone is named instead of vanishing", async () => {
+	const mac = factoryHome();
+
+	for (const name of ["alpha", "gamma"]) {
+		const folder = mac.project(name, {
+			beads: [
+				{ id: `${name}-epic`, title: "Epic", issue_type: "epic", priority: 1, parent: `${name}-root` },
+				{ id: `${name}-ask`, title: "Ask bead", status: "in_progress", parent: `${name}-epic` },
+			],
+		});
+
+		const asked = mac.run("factory", ["ask", `${name}-ask`, "decision", "Which total ships?"], { cwd: folder });
+		assert.equal(asked.status, 0, asked.stderr);
+		mac.origin(name, ["main", "develop"]);
+		mac.git(folder, "checkout", "-q", "develop");
+		mac.git(folder, "commit", "-q", "--allow-empty", "-m", `Epic ${name}-epic: landed on develop`);
+		mac.git(folder, "push", "-q", "origin", "develop");
+		mac.git(folder, "checkout", "-q", "main");
+	}
+
+	renameSync(join(mac.home, "projects", "gamma"), join(mac.home, "projects", "gamma-moved"));
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	const unreadable = state.unreadable ?? [];
+	assert.ok(
+		unreadable.some((each) => each.source === "projects" && each.detail.includes("gamma")),
+		`the missing folder is named: ${JSON.stringify(unreadable)}`,
+	);
+	assert.deepEqual((state.asks ?? []).map((each) => each.project), ["alpha"], "gamma's open question is not silently gone while alpha's stands");
+
+	const doorLive = state.live;
+	assert.ok(doorLive, "factory_state answered without its live facts");
+	assert.deepEqual(doorLive.waiting.map((item) => item.id), ["alpha-epic"], "gamma's landed work is not silently gone either");
+});
+
+void test("with the projects list unreadable, the tool still answers, names that source and gives the news", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha");
+	mac.run("factory", ["stuck", "the build farm is down"], { cwd: alpha });
+	const projectsFile = join(mac.home, ".config", "factory", "projects");
+	chmodSync(projectsFile, 0o000);
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	chmodSync(projectsFile, 0o644);
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	const unreadable = state.unreadable ?? [];
+	assert.ok(
+		unreadable.some((each) => each.source === "projects"),
+		`the unreadable projects list is named: ${JSON.stringify(unreadable)}`,
+	);
+	assert.ok((state.news ?? []).some((event) => String(event.text).includes("the build farm is down")), "the news still comes");
+	assert.ok((state.stuck ?? []).some((event) => String(event.text).includes("the build farm is down")), "what is stuck still comes");
+});
+
+void test("with one waiting start unreadable, the queue still holds the others and the answer names the bad one", async () => {
+	const mac = factoryHome();
+
+	const alpha = mac.project("alpha", {
+		beads: [
+			{ id: "alpha-epic", title: "Alpha epic", issue_type: "epic", priority: 1, parent: "alpha-root" },
+			{ id: "alpha-2", title: "Queued piece", priority: 1, parent: "alpha-epic" },
+			{ id: "alpha-3", title: "Another queued piece", priority: 2, parent: "alpha-epic" },
+		],
+	});
+
+	mac.run("factory", ["pause"]);
+
+	for (const bead of ["alpha-2", "alpha-3"]) {
+		const queued = mac.run("run-slots", ["--", "archon", "workflow", "run", "factory-build", `em-alpha-alpha-epic \u00b7 ${bead}`], { cwd: alpha });
+		assert.equal(queued.status, 0, queued.stderr);
+	}
+
+	mac.unpause();
+
+	const requestsFolder = join(mac.factory, "run-requests");
+	const requestFiles = readdirSync(requestsFolder).filter((name) => name.endsWith(".json")).sort();
+	assert.equal(requestFiles.length, 2, `two starts are waiting: ${requestFiles.join(", ")}`);
+	const beadOf = new Map(requestFiles.map((name) => [name, promised<{ bead: string }>(readFileSync(join(requestsFolder, name), "utf8")).bead]));
+	const badFile = requestFiles[0];
+	const goodBead = beadOf.get(requestFiles[1]);
+	chmodSync(join(requestsFolder, badFile), 0o000);
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	chmodSync(join(requestsFolder, badFile), 0o644);
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	const waiting = promised<Array<{ bead: string }>>(JSON.stringify(state.waiting_starts ?? []));
+	assert.deepEqual(waiting.map((each) => each.bead), [goodBead], "the readable waiting start still stands in the queue");
+	const unreadable = state.unreadable ?? [];
+	assert.ok(
+		unreadable.some((each) => each.source === "waiting starts" && each.detail.includes(badFile)),
+		`the bad waiting start is named: ${JSON.stringify(unreadable)}`,
+	);
+
+	writeFileSync(join(requestsFolder, badFile), "");
+
+	const holdingNothing = await door.callState(await door.signIn());
+	assert.equal(holdingNothing.status, 200, holdingNothing.body);
+	assert.ok(holdingNothing.state);
+	const stillWaiting = promised<Array<{ bead: string }>>(JSON.stringify(holdingNothing.state.waiting_starts ?? []));
+	assert.deepEqual(stillWaiting.map((each) => each.bead), [goodBead], "the readable waiting start still stands when the bad one holds no whole request");
+	assert.ok(
+		(holdingNothing.state.unreadable ?? []).some((each) => each.source === "waiting starts" && each.detail.includes(badFile)),
+		`the start holding no whole request is named: ${JSON.stringify(holdingNothing.state.unreadable ?? [])}`,
+	);
+});
+
+void test("news and stuck events older than 24 hours are not in the answer, and newer ones are", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	writeFileSync(join(mac.factory, "news.jsonl"), [
+		newsEvent(48, "question", "old news question"),
+		newsEvent(25, "stuck", "old stuck trouble"),
+		newsEvent(2, "question", "recent news question"),
+		newsEvent(1, "stuck", "recent stuck trouble"),
+	].join("\n") + "\n");
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	const newsTexts = (state.news ?? []).map((event) => String(event.text));
+	assert.ok(newsTexts.includes("recent news question") && newsTexts.includes("recent stuck trouble"), `newer news stands: ${JSON.stringify(newsTexts)}`);
+	assert.ok(!newsTexts.includes("old news question") && !newsTexts.includes("old stuck trouble"), `older news is left out: ${JSON.stringify(newsTexts)}`);
+	const stuckTexts = (state.stuck ?? []).map((event) => String(event.text));
+	assert.deepEqual(stuckTexts, ["recent stuck trouble"], "only the newer stuck event stands as stuck");
+	assert.equal(state.news_window_hours, 24, "the answer says its news and stuck go back 24 hours");
+});
+
+void test("the allowed account named by its numeric GitHub id signs in, and another id does not", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	const door = await serveDoor(mac, { FACTORY_DOOR_ALLOWED_GITHUB_LOGIN: "", FACTORY_DOOR_ALLOWED_GITHUB_ID: "111" });
+
+	const listed = await door.tools(await door.signIn());
+	assert.equal(listed.status, 200);
+	assert.deepEqual(listed.names, ["factory_state"]);
+
+	door.github.as("someone-else");
+	const otherToken = await door.signIn();
+	assert.equal((await door.tools(otherToken)).status, 401, "another account id is refused");
+});
+
+void test("a key planted in the open question is blanked, and no owner, author or assignee address appears", async () => {
+	const mac = factoryHome();
+
+	const alpha = mac.project("alpha", {
+		beads: [
+			{ id: "alpha-ask", title: "Ask bead", status: "in_progress" },
+			{ id: "alpha-putty-ask", title: "PuTTY ask bead", status: "in_progress" },
+			{ id: "alpha-putty-inline-ask", title: "PuTTY inline ask bead", status: "in_progress" },
+		],
+	});
+
+	const awsKey = `AKIA${"IOSFODNN7EXAMPLE"}`;
+	const githubToken = `ghp_${"A1".repeat(18)}`;
+	const copiedToken = `ghp_${"B2".repeat(18)}`;
+	const beforeToken = `ghp_${"C3".repeat(18)}`;
+	const beforeBody = "BBBbeforeheaderbodyline888999000";
+	const cutBody = "CCCcutoffkeybodyline111222333444";
+	const keyBody = "MIIBdummykeybodyline000111222333";
+	const secondBody = "AAAAsecondkeybodyline444555666777";
+	const urlPassword = "S3cretPw99x";
+
+	// One body for every header the detector knows, over several lines and on one line. The short
+	// kinds carry their own body word so a failure names the kind that left.
+	const kindBodies = {
+		dsa: "DDDdsakeybodyline111222333", dsaInline: "DDDdsakeybodyline444555666",
+		ec: "EEEeckeybodyline111222333", ecInline: "EEEeckeybodyline444555666",
+		openssh: "OOOopensshkeybodyline111", opensshInline: "OOOopensshkeybodyline444",
+		rsa: "RRRrsakeybodyline111222333", rsaInline: "RRRrsakeybodyline444555666", rsaBare: "RRRrsabarekeybodyline777",
+		pgp: "PPPpgpkeybodyline111222333", pgpSecond: "PPPpgpkeybodyline444555666", pgpInline: "PPPpgpkeybodyline777888999",
+		ssh2: "SSSssh2keybodyline111222", ssh2Inline: "SSSssh2keybodyline444555",
+		putty: "TTTputtyprivatebodyline111", puttyPublic: "TTTputtypubkeybodyline222", puttyInline: "TTTputtyinlinebodyline333",
+	};
+
+	const asked = mac.run("factory", [
+		"ask", "alpha-ask", "decision",
+		`Deploy with ${awsKey} and ${githubToken}, or this key:\n-----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY-----\nor wait for the freeze?\nDatabase postgres://admin:${urlPassword}@db.example.com/x, and copied code:\n${copiedToken} # pragma: allowlist secret\nTwo keys: -----BEGIN PRIVATE KEY----- ${keyBody} -----END PRIVATE KEY----- and -----BEGIN PRIVATE KEY----- ${secondBody} -----END PRIVATE KEY----- done\nJoined: -----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY----------BEGIN PRIVATE KEY-----\n${secondBody}\n-----END PRIVATE KEY-----\nBefore: ${beforeToken} then -----BEGIN PRIVATE KEY-----\n${beforeBody}\n-----END PRIVATE KEY-----\nUrls postgres://postgres:postgres@localhost/x and https://admin:admin@host.example.com/ and postgres://appuser:app@db/x\nKinds over several lines:\n-----BEGIN DSA PRIVATE KEY-----\n${kindBodies.dsa}\n-----END DSA PRIVATE KEY-----\n-----BEGIN EC PRIVATE KEY-----\n${kindBodies.ec}\n-----END EC PRIVATE KEY-----\n-----BEGIN OPENSSH PRIVATE KEY-----\n${kindBodies.openssh}\n-----END OPENSSH PRIVATE KEY-----\n-----BEGIN RSA PRIVATE KEY-----\n${kindBodies.rsa}\n-----END RSA PRIVATE KEY-----\n-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n${kindBodies.pgp}\n${kindBodies.pgpSecond}\n-----END PGP PRIVATE KEY BLOCK-----\n---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\n${kindBodies.ssh2}\n---- END SSH2 ENCRYPTED PRIVATE KEY ----\nNo dashes: BEGIN RSA PRIVATE KEY ${kindBodies.rsaBare} END RSA PRIVATE KEY after\nKinds on one line: -----BEGIN DSA PRIVATE KEY----- ${kindBodies.dsaInline} -----END DSA PRIVATE KEY----- and -----BEGIN EC PRIVATE KEY----- ${kindBodies.ecInline} -----END EC PRIVATE KEY----- and -----BEGIN OPENSSH PRIVATE KEY----- ${kindBodies.opensshInline} -----END OPENSSH PRIVATE KEY----- and -----BEGIN RSA PRIVATE KEY----- ${kindBodies.rsaInline} -----END RSA PRIVATE KEY----- and -----BEGIN PGP PRIVATE KEY BLOCK----- ${kindBodies.pgpInline} -----END PGP PRIVATE KEY BLOCK----- and -----BEGIN SSH2 ENCRYPTED PRIVATE KEY----- ${kindBodies.ssh2Inline} -----END SSH2 ENCRYPTED PRIVATE KEY----- done\nCut off: -----BEGIN PRIVATE KEY----- ${cutBody}`,
+	], { cwd: alpha });
+
+	assert.equal(asked.status, 0, asked.stderr);
+
+	// PuTTY has no END line, so a PuTTY key is planted in questions of its own: blanking it blanks
+	// the rest of that one text, and would hide a fault in a kind planted after it in the same text.
+	for (const [bead, question] of [
+		["alpha-putty-ask", `PuTTY key over several lines:\nPuTTY-User-Key-File-2: ssh-rsa\nEncryption: none\nComment: planted\nPublic-Lines: 1\n${kindBodies.puttyPublic}\nPrivate-Lines: 1\n${kindBodies.putty}`],
+		["alpha-putty-inline-ask", `PuTTY key on one line: PuTTY-User-Key-File-2: ssh-rsa ${kindBodies.puttyInline}`],
+	] as const) {
+		const puttyAsked = mac.run("factory", ["ask", bead, "decision", question], { cwd: alpha });
+		assert.equal(puttyAsked.status, 0, puttyAsked.stderr);
+	}
+
+	// The people a piece of work names stand on its Bead row and on a news event, as bd and the feed
+	// can each carry them; neither address may leave through the door.
+	type BeadRow = { id: string; owner?: string; author?: string; assignee?: string };
+
+	const beads = promised<Array<BeadRow>>(readFileSync(join(alpha, ".beads", "stand-in.json"), "utf8"));
+	const askRow = beads.find((bead) => bead.id === "alpha-ask");
+	assert.ok(askRow, "the ask bead stands in the fixture");
+	askRow.owner = "ask-owner@example.com";
+	askRow.author = "ask-author@example.com";
+	askRow.assignee = "ask-assignee@example.com";
+	writeFileSync(join(alpha, ".beads", "stand-in.json"), JSON.stringify(beads));
+	writeFileSync(join(mac.factory, "news.jsonl"), `${JSON.stringify({
+		at: atHoursAgo(1), kind: "stuck", project: "alpha", text: "alpha is stuck: a remark",
+		owner: "news-owner@example.com", author: "news-author@example.com", assignee: "news-assignee@example.com",
+	})}\n`, { flag: "a" });
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+
+	const sent = JSON.stringify(state);
+	assert.ok(!sent.includes(awsKey), "the planted AWS-shaped key is blanked");
+	assert.ok(!sent.includes(githubToken), "the planted GitHub-shaped token is blanked");
+	assert.ok(!sent.includes(keyBody), "a planted private key is blanked whole, body lines included");
+	assert.ok(!sent.includes("BEGIN PRIVATE KEY"), "not even the key's header stands");
+	assert.ok(!sent.includes(secondBody), "the second of two planted private keys on one line is blanked whole");
+	assert.ok(!sent.includes(urlPassword), "a password in a URL is blanked");
+	assert.ok(!sent.includes(copiedToken), "a token on a line marked allowlist secret is still blanked");
+	assert.ok(!sent.includes(beforeToken), "a token standing before a private key header on its line is blanked");
+	assert.ok(!sent.includes(beforeBody), "that key's body is blanked");
+	assert.ok(!sent.includes("postgres:postgres"), "a database URL password equal to its user name is blanked");
+	assert.ok(!sent.includes("admin:admin"), "a URL password equal to its user name is blanked there too");
+	assert.ok(!sent.includes("appuser:app"), "a URL password that begins its user name is blanked");
+	assert.ok(!sent.includes(cutBody), "a key cut off with no END line is blanked to the text's end");
+
+	for (const [kind, body] of Object.entries(kindBodies)) {
+		assert.ok(!sent.includes(body), `the ${kind} private key body is blanked whole`);
+	}
+
+	for (const header of ["BEGIN DSA PRIVATE KEY", "BEGIN EC PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "BEGIN RSA PRIVATE KEY", "BEGIN PGP PRIVATE KEY BLOCK", "BEGIN SSH2 ENCRYPTED PRIVATE KEY", "PuTTY-User-Key-File-2"]) {
+		assert.ok(!sent.includes(header), `not even the ${header} header stands`);
+	}
+
+	assert.ok(sent.includes("[REDACTED]"), "what was blanked stands as blanked, not silently dropped");
+	assert.ok(sent.includes("alpha is stuck: a remark"), "the planted news event itself stands in the answer, so the people on it are really being tested");
+
+	for (const address of ["ask-owner@example.com", "ask-author@example.com", "ask-assignee@example.com", "news-owner@example.com", "news-author@example.com", "news-assignee@example.com"]) {
+		assert.ok(!sent.includes(address), `no ${address} leaves through the door`);
+	}
+});
+
+void test("the server refuses to listen on any address but the loopback one", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	const port = await freeDoorPort();
+	const githubPort = await freeDoorPort();
+
+	const refused = spawnSync(join(root, "bin", "assistant-door"), [String(port), "--host", "0.0.0.0"], {
+		env: doorEnv(mac, githubPort, port),
+		encoding: "utf8",
+		timeout: 300_000,
+	});
+
+	assert.notEqual(refused.status, 0, "a public address is refused");
+	assert.match(refused.stderr, /loopback/, `the refusal names the loopback address: ${refused.stderr}`);
+
+	const stillClosed = await fetch(`http://127.0.0.1:${port}/`).then(() => true).catch(() => false);
+	assert.equal(stillClosed, false, "nothing is listening after the refusal");
+});

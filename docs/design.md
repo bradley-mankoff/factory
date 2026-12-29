@@ -74,7 +74,7 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 
 | Folder | Holds |
 |---|---|
-| `bin/` | the programs, with `bin/factory_core/` the modules they share and `bin/factory_core/page/` the status page |
+| `bin/` | the programs, with `bin/factory_core/` the modules they share, `bin/factory_core/page/` the status page and `bin/factory_core/door/` the assistant door (`bin/assistant-door`), through which the person's own assistant signs in with GitHub and reads the state of the Factory |
 | `project-manager/` | what each Manager is told, its launchers, and its pi extensions |
 | `prompts/` | what the agents in Runs are told |
 | `skills/` | what Managers can load when they need it |

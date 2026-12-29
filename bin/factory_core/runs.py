@@ -463,9 +463,17 @@ def recent(limit=RECENT_LIMIT):
     return None if rows is None else _named(rows)
 
 
-def waiting():
-    """The starts that wait for a free place, best first, as every screen lists them."""
-    entries = start_requests.waiting()
+def waiting_checked():
+    """(The starts that wait for a free place, best first, why they could not be read or None).
+
+    A folder of waiting starts that cannot be read is named rather than listed as no starts
+    waiting, so a caller that reports what is queued never mistakes the one for the other. One
+    start that cannot be read is named beside the ones that could: they still come, so a caller
+    that lists what is queued loses no readable start to a bad file beside it.
+    """
+    entries, problem = start_requests.waiting_checked()
+    if not entries:
+        return [], problem
     by_folder, by_pane = _projects_by_folder(), {}
     projects = [_listed_project(each["folder"], by_folder) for each in entries]
     if not all(projects):
@@ -479,7 +487,12 @@ def waiting():
             "why": build_order_why(each),
         }
         for project, each in zip(projects, entries)
-    ]
+    ], problem
+
+
+def waiting():
+    """The starts that wait for a free place, best first, as every screen lists them."""
+    return waiting_checked()[0]
 
 
 def held_back():
