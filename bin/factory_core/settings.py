@@ -41,6 +41,21 @@ can run as a command, beside each warning said once. No other program reads the
 Profile itself; the installer and the guided setup ask this module too, from the
 tree each runs in (fac-as77.145.11).
 
+A setting whose change counts only after Apply is marked saved, not applied yet while
+the value in use differs from the one the last successful install ran with, both in
+the form a saved value is kept in, so a hand edit is marked too and any successful
+install clears it. A successful install notes those values under `applied` in the
+same record (`record_applied`, asked for by the installer through this module's
+shell face at its successful end); until an install has noted them, nothing is marked,
+so values an earlier install put in place before this noting existed do not all stand
+marked at once. The installer captures the values for those settings in the very
+reading it reads the Profile for, keeps that capture in its own hands — never in this
+record — and at its successful end hands it back whole to be noted, with the values it
+rewrites itself (Whether Claude is used, and the status page's login and name) put in
+their place, never the Profile as it stands at its end. Two installs running at once
+therefore cannot mix their captures, a change saved while an installer runs keeps its
+mark, and a failed install notes nothing.
+
 Reading keeps the last good value of every setting. This module notes each allowed
 value as it is read or saved — this Mac's from the Profile, and each project's own value
 or the lack of one from its settings file — in its own record at
@@ -677,6 +692,21 @@ def _read_last_good():
     }
 
 
+def _counts_after_apply(setting):
+    """Whether a change to this setting counts only once the installer has run again."""
+    return setting["effect"] == "after Apply"
+
+
+def _read_applied():
+    """The values the last successful install ran with, by key, as it noted them. A record
+    with no such note — every record an install wrote before this noting existed — notes
+    none, and a note naming no setting in the list or holding no text is ignored."""
+    applied = _read_last_good_record().get("applied")
+    if not isinstance(applied, dict):
+        return {}
+    return {key: value for key, value in applied.items() if key in BY_KEY and isinstance(value, str)}
+
+
 def _read_project_last_good():
     """What each project last had, by its main checkout then its settings file's keys: its
     own allowed value, or None where it had none. A project or setting the record does not
@@ -703,22 +733,24 @@ def _read_project_last_good():
     return noted
 
 
-def _note_last_good(updates, project_updates=None):
+def _note_last_good(updates, project_updates=None, applied_updates=None):
     """Notes allowed values in the record, under a lock, by an atomic rename.
 
     `updates` are this Mac's values by Profile key; `project_updates` are a project's by
     its main checkout, then by its settings file's keys, its own allowed value or None
-    where it has none. Everything else in the record stands as it was, so a note this
-    version does not know is not lost by writing this one. Best effort: a record that
-    cannot be written loses the note and nothing else, so a reading never breaks because
-    its note could not be kept. Two readings at once hold the same lock and neither loses
-    the other's note.
+    where it has none; `applied_updates` are the values the last successful install ran
+    with, by Profile key, merged into the note of that name. Everything else in the
+    record stands as it was, so a note this version does not know is not lost by writing
+    this one. Best effort: a record that cannot be written loses the note and nothing
+    else, so a reading never breaks because its note could not be kept. Two readings at
+    once hold the same lock and neither loses the other's note.
     """
     import tempfile  # loaded where it is used, because every factory command would pay for it
 
     updates = {key: value for key, value in updates.items() if key in BY_KEY and isinstance(value, str)}
     projects = project_updates or {}
-    if not updates and not projects:
+    applied_updates = {key: value for key, value in (applied_updates or {}).items() if key in BY_KEY and isinstance(value, str)}
+    if not updates and not projects and not applied_updates:
         return
     path = _last_good_path()
     try:
@@ -739,6 +771,10 @@ def _note_last_good(updates, project_updates=None):
                 merged_by_key.update(by_key)
                 noted[main] = merged_by_key
             merged["projects"] = noted
+        if applied_updates:
+            noted_applied = dict(merged["applied"]) if isinstance(merged.get("applied"), dict) else {}
+            noted_applied.update(applied_updates)
+            merged["applied"] = noted_applied
         if merged != recorded:
             directory = os.path.dirname(path)
             descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".settings-last-good.", suffix=".tmp")
@@ -952,15 +988,48 @@ def _options_for(setting):
     return None
 
 
+def record_applied(captured, values=None):
+    """Notes, as the ones the last successful install ran with, the values an install
+    captured when it read the Profile (`captured`, by key), with `values` put in their
+    place for the settings that count only after Apply among them, in the form a saved
+    value is kept in.
+
+    Only the installer asks for this, at its successful end, handing back whole the
+    capture its reading handed it (`shell_values`' capture, in the same reading) beside
+    the values it rewrote itself and no other key named: every setting the list holds
+    that counts only after Apply is in the capture, so a new such setting is noted with
+    no other code knowing its name. The capture stands in the installer's own hands
+    until then, never in this record, so two installs running at once cannot mix theirs
+    and a failed one notes nothing. A change saved or edited by hand afterwards —
+    including one saved while the installer ran — stands out against the noted values
+    until the next successful install. A captured or given key that is no such
+    setting's, or holding no text, is not noted."""
+    captured = captured or {}
+    values = values or {}
+    applied = {}
+    for setting in SETTINGS:
+        if not _counts_after_apply(setting):
+            continue
+        key = setting["key"]
+        if isinstance(captured.get(key), str):
+            applied[key] = value_in_saved_form(key, captured[key])
+        if isinstance(values.get(key), str):
+            applied[key] = value_in_saved_form(key, values[key])
+    _note_last_good({}, applied_updates=applied)
+
+
 def list_settings():
     """Every setting with its state: its entry's words, the value now in use,
     and its warning — what the file holds, what is allowed and the value in
     use — or no warning where the file's value is allowed or absent. `warning` is
     this Mac's own; under the two settings a project chooses, each listed project's
     warning stands apart in `project_warnings`, the project and its warning, in
-    listed order. The ADDONS entry also carries what `shown_addons` in
+    listed order. `not_applied` stands where a setting that counts only after Apply
+    holds a value the last successful install did not run with, and nowhere else.
+    The ADDONS entry also carries what `shown_addons` in
     factory_core/addons.py returns."""
     listed = []
+    applied = _read_applied()
     person_dir = os.path.join(os.path.expanduser("~"), ".pi", "agent")
     for setting, value, warning in _read_settings():
         projects, project_warnings = _project_states(setting, value)
@@ -985,6 +1054,11 @@ def list_settings():
             "project_key": setting["project_key"],
             "projects": projects,
             "project_warnings": project_warnings,
+            "not_applied": (
+                _counts_after_apply(setting)
+                and setting["key"] in applied
+                and value_in_saved_form(setting["key"], value) != value_in_saved_form(setting["key"], applied[setting["key"]])
+            ),
         }
         if setting["key"] == "ADDONS":
             shown.update(addons_module.shown_addons(value, person_dir))
@@ -1189,7 +1263,7 @@ def _here_by_main_checkout(setting, folder, mac_value, mac_warning):
     return effective, _here_warnings(warning, own, effective, mac_value, mac_warning)
 
 
-def shell_values(keys, here_keys=(), folder=None):
+def shell_values(keys, here_keys=(), folder=None, capture_applied=False):
     """Every key named, as assignments a shell can take in safely, with their warnings.
 
     `keys` are Profile keys, in any case, handed over in the order named (a key named
@@ -1202,7 +1276,16 @@ def shell_values(keys, here_keys=(), folder=None):
     warning once, in the order of the keys that carry them, or none where every value
     is allowed or absent; a Profile that cannot be read at all is one trouble, said
     once however many keys were asked for. Reading is `_read_settings`' reading, noting
-    every setting's allowed value as it does."""
+    every setting's allowed value as it does. Where `capture_applied` stands, the
+    assignments also hold one `applied_capture=` line holding, as JSON text, this Mac's
+    value for every setting that counts only after Apply from this same reading, and
+    that capture is also handed back beside the assignments and warnings as a mapping
+    by key (an empty one where `capture_applied` does not stand). A shell program keeps
+    the one variable in its own hands and hands its text back whole at its successful
+    end; a Python caller hands the mapping back (`record_applied`). Either way the
+    capture is exactly what this reading read, with no second reading a later save
+    could slip into, it never stands in the record for another program to mix into, and
+    no caller names a key to hand it back."""
     wanted = []
     seen = set()
     for key in list(keys) + list(here_keys):
@@ -1223,6 +1306,14 @@ def shell_values(keys, here_keys=(), folder=None):
             mac_value, mac_warning = resolved[setting["key"]]
             resolved[setting["key"]] = _here_by_main_checkout(setting, folder, mac_value, mac_warning)
     assignments = "".join(f"{setting['key']}={_shell_word(resolved[setting['key']][0])}\n" for setting in wanted)
+    captured = {}
+    if capture_applied:
+        captured = {
+            setting["key"]: value_in_saved_form(setting["key"], value)
+            for setting, value, _warning in resolved_all
+            if _counts_after_apply(setting)
+        }
+        assignments += f"applied_capture={_shell_word(json.dumps(captured, sort_keys=True))}\n"
     # Each warning once, and one unreadable Profile said once: every key's warning for
     # that trouble repeats the file and its trouble, differing only in the value that
     # stands in for that key, so after the first the rest are dropped here, where the
@@ -1242,20 +1333,32 @@ def shell_values(keys, here_keys=(), folder=None):
                     continue
                 unreadable_said = True
             warnings.append(line)
-    return assignments, warnings
+    return assignments, warnings, captured
 
 
 def main(argv):
     """The shell programs' face of `shell_values`: the keys named on a command line, each
     `--here KEY` resolved in `--folder PATH`'s project and `--quiet` saying no warning,
     handed over as assignments on stdout for the shell to take in, with each warning on
-    stderr. A reading that cannot be asked prints its reason on stderr and ends 3, so
-    the calling program refuses or falls back in its own words; a malformed call ends 2.
-    A shell program runs this through a one-line Python bootstrap that puts the bin
-    folder on its path, so the calling code stands in this module alone."""
+    stderr. `--capture-applied` beside the keys also hands over one assignment named
+    `applied_capture` holding, as JSON text from that same reading, the values in use
+    for every setting that counts only after Apply, which is how the installer captures
+    what it read a Profile for into a variable of its own; and `--record-applied`
+    followed first by that JSON text, handed back whole, and then by any
+    `<KEY>=<value>` words instead notes the captured values as the ones a successful
+    install ran with, with the given values put in their place for the settings the
+    installer rewrote itself (`record_applied`), and hands over nothing, which is how
+    the installer ends a successful install. A reading that cannot be asked prints its
+    reason on stderr and ends 3, so the calling program refuses or falls back in its own words; a malformed
+    call ends 2. A shell program runs this through a one-line Python bootstrap that puts
+    the bin folder on its path, so the calling code stands in this module alone."""
     folder = None
     here_keys = []
     quiet = False
+    capture = False
+    record = False
+    record_capture = None
+    record_words = []
     keys = []
     args = list(argv)
     index = 0
@@ -1263,6 +1366,17 @@ def main(argv):
         arg = args[index]
         if arg == "--quiet":
             quiet = True
+        elif arg == "--capture-applied":
+            capture = True
+        elif arg == "--record-applied":
+            record = True
+        elif record and record_capture is None:
+            record_capture = arg
+        elif record and "=" in arg:
+            record_words.append(arg)
+        elif record:
+            print("settings: --record-applied takes KEY=value words after the captured values", file=sys.stderr)
+            raise SystemExit(2)
         elif arg in ("--here", "--folder"):
             index += 1
             if index >= len(args):
@@ -1278,11 +1392,38 @@ def main(argv):
         else:
             keys.append(arg)
         index += 1
-    if not keys:
+    if capture and (record or here_keys or folder is not None):
+        print("settings: --capture-applied takes no --here, --folder or --record-applied beside it", file=sys.stderr)
+        raise SystemExit(2)
+    if record and (keys or here_keys or folder is not None):
+        print("settings: --record-applied takes only the captured values and KEY=value words beside it", file=sys.stderr)
+        raise SystemExit(2)
+    if record:
+        if record_capture is None:
+            print("settings: --record-applied needs the captured values beside it", file=sys.stderr)
+            raise SystemExit(2)
+        try:
+            captured = json.loads(record_capture)
+        except ValueError:
+            captured = None
+        if not isinstance(captured, dict):
+            print("settings: --record-applied could not read the captured values", file=sys.stderr)
+            raise SystemExit(2)
+        values = {}
+        for word in record_words:
+            named, _equals, offered = word.partition("=")
+            try:
+                values[entry(named)["key"]] = offered
+            except Refused as error:
+                print(f"settings: {error}", file=sys.stderr)
+                raise SystemExit(2) from None
+        record_applied(captured, values)
+        return
+    if not keys and not capture:
         print("settings: no setting named", file=sys.stderr)
         raise SystemExit(2)
     try:
-        assignments, warnings = shell_values(keys, here_keys=here_keys, folder=folder)
+        assignments, warnings, _captured = shell_values(keys, here_keys=here_keys, folder=folder, capture_applied=capture)
     except Exception as error:
         print(f"settings: {error}", file=sys.stderr)
         raise SystemExit(3) from None

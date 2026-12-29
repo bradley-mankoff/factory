@@ -5,16 +5,44 @@
  * page and the Settings page each show in their own words.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
-import { asksOf, servePage } from "./fixtures/page-server.ts";
+import { installerDoes } from "./fixtures/stand-in-installer.ts";
+import { asksOf, pause, servePage } from "./fixtures/page-server.ts";
 import type { PageServer, SettingsData } from "./fixtures/page-server.ts";
 
 const settingsData = async (page: PageServer): Promise<SettingsData> => promised<SettingsData>((await page.ask("/settings/data.json")).body);
 const profileOf = (mac: ReturnType<typeof factoryHome>): string => readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8");
 const epic = (id: string) => ({ id, title: `Epic ${id}`, issue_type: "epic", parent: `${id.split("-")[0]}-root` });
+
+const timesInstalled = (mac: ReturnType<typeof factoryHome>): number => mac.log("installer").split("\n").filter(Boolean).length;
+
+/** Polls the Settings facts until they hold what `find` looks for, and gives it; fails naming what never came. */
+const waitForSettings = async <Found>(page: PageServer, what: string, find: (data: SettingsData) => Found | false | null | undefined): Promise<Found> => {
+	for (let tries = 0; tries < 400; tries++) {
+		const found = find(await settingsData(page));
+
+		if (found) {return found;}
+
+		await pause(0.05);
+	}
+
+	assert.fail(`the Settings facts never showed ${what}`);
+};
+
+/** Polls until `holds`, on the same clock as the facts above. */
+const waitUntil = async (what: string, holds: () => boolean): Promise<void> => {
+	for (let tries = 0; tries < 400; tries++) {
+		if (holds()) {return;}
+
+		await pause(0.05);
+	}
+
+	assert.fail(what);
+};
 
 /** A scratch project: its main checkout's own settings file holding the text given. */
 const projectEnv = (folder: string, text: string): void => {
@@ -51,6 +79,14 @@ void test("the Settings facts list every setting in the list, in its group, with
 	const bare = await page.ask("/settings");
 	assert.deepEqual([bare.status, bare.headers.location], [301, "settings/"], "the bare address goes to the page's own, as Runs does");
 	assert.equal((await page.ask("/settings/")).status, 200);
+
+	// The values a successful install ran with, noted through the settings module as the
+	// installer notes them at its end; a change saved by hand afterwards then stands marked
+	// in the facts this server serves, which is what the screen draws the mark from.
+	const noted = spawnSync("python3", ["-I", "-S", "-c", 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import record_applied, shell_values; record_applied(shell_values([], capture_applied=True)[2])', join(import.meta.dirname, "..", "bin")], { encoding: "utf8", env: { ...mac.env } });
+	assert.equal(noted.status, 0, noted.stderr || noted.stdout);
+	mac.profile("MAX_RUNS=2\nLANDING=pull-request\nSPEC_REVIEW=ask\nPARTS=commands\n");
+	assert.equal((await settingsData(page)).settings.find((each) => each.key === "PARTS")?.not_applied, true, "the page's server hands the saved, not applied yet mark to the screen");
 });
 
 void test("a hand-written allowed value in another case or over several lines stands in the list's one form", async () => {
@@ -232,4 +268,107 @@ void test("mistyped warnings write the home folder as ~ also with a home folder 
 	const entries = promised<Array<{ key: string; warning: string | null; project_warnings: Array<{ warning: string }> }>>(listed.stdout);
 	assert.match(entries.find((each) => each.key === "MAX_RUNS")?.warning ?? "", /the Profile at ~\/\.config\/factory\/profile names MAX_RUNS='lots'/, "the terminal says the same ~ sentence as the page");
 	assert.match(entries.find((each) => each.key === "SPEC_REVIEW")?.project_warnings[0]?.warning ?? "", /\(~\/projects\/abcdefghijkl\/\.archon\/\.env\) names SPEC_REVIEW='slf'/, "and for a project's own file");
+});
+
+void test("a posted Apply asks for one upkeep turn, a second while it runs starts nothing, and how it ended still shows after the page's server has restarted", async () => {
+	const mac = factoryHome();
+	mac.env.FACTORY_UPKEEP_LOOK_SECONDS = "0.1";
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	installerDoes(mac, "sleep 4");
+	const page = await servePage(mac);
+
+	const asked = await page.act("/settings/apply", {});
+
+	assert.deepEqual([asked.status, /Apply asked for/.test(asked.message)], [200, true], "the posted Apply asks for one turn");
+	const running = await waitForSettings(page, "Apply running", (data) => data.apply?.state === "running" && data.apply);
+
+	assert.equal(running.state, "running");
+	const again = await page.act("/settings/apply", {});
+
+	assert.deepEqual([again.status, /already running/.test(again.message)], [200, true], "a second Apply while it runs starts nothing");
+
+	const ended = await waitForSettings(page, "Apply done", (data) => data.apply?.state === "ended" && data.apply.ended?.worked && data.apply);
+
+	assert.match(ended.ended?.at ?? "", /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "and says when it ended");
+	await pause(0.3);
+	assert.deepEqual([ended.ended?.worked, timesInstalled(mac)], [true, 1], "the one asking installed once, and no second install followed it");
+
+	await page.stop();
+	const restarted = await servePage(mac);
+	const afterRestart = await settingsData(restarted);
+
+	assert.deepEqual([afterRestart.apply?.state, afterRestart.apply?.ended?.worked, afterRestart.apply?.ended?.at], ["ended", true, ended.ended?.at], "how the turn ended still shows after the page's server has restarted");
+});
+
+void test("a waiting Apply shows how many builds it waits for and why, a posted cancel drops it while it waits and it never runs, and both posts are refused from anyone but the person", async () => {
+	const mac = factoryHome();
+	mac.env.FACTORY_UPKEEP_LOOK_SECONDS = "0.1";
+	mac.profile("PARTS=commands\n");
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	installerDoes(mac, "exit 0", "it brings another Archon");
+	mac.runs([{ id: "run-1", status: "running" }]);
+	const page = await servePage(mac);
+
+	const asked = await page.act("/settings/apply", {});
+
+	assert.deepEqual([asked.status, /Apply asked for/.test(asked.message)], [200, true]);
+	const waiting = await waitForSettings(page, "Apply waiting for one Run, because it brings another Archon", (data) => data.apply?.state === "waiting" && data.apply.runs === 1 && data.apply);
+
+	assert.deepEqual([waiting.runs, waiting.why], [1, "it brings another Archon"], "the screen's facts say what the upkeep module says, and nothing of its own");
+
+	const somebodyElse = await page.act("/settings/apply", {}, { Host: "evil.example" });
+
+	assert.deepEqual([somebodyElse.status, somebodyElse.message], [403, "only the person can apply settings from this page"], "an Apply from anyone but the person is refused");
+	const cancelFromElsewhere = await page.act("/settings/apply/cancel", {}, { Host: "evil.example" });
+
+	assert.deepEqual([cancelFromElsewhere.status, cancelFromElsewhere.message], [403, "only the person can cancel applying settings from this page"], "and so is a cancel from anyone but the person");
+	assert.equal((await settingsData(page)).apply?.state, "waiting", "and neither refusal dropped or started anything");
+
+	const again = await page.act("/settings/apply", {});
+
+	assert.deepEqual([again.status, /already waiting/.test(again.message)], [200, true], "a second Apply while it waits starts nothing");
+	assert.deepEqual(promised<{ waiting: Array<string> }>(mac.run("factory", ["upkeep", "--json"]).stdout).waiting, ["apply"], "the one waiting turn stands once");
+
+	const dropped = await page.act("/settings/apply/cancel", {});
+
+	assert.deepEqual([dropped.status, /dropped/.test(dropped.message)], [200, true], "the posted cancel drops it while it waits");
+	await waitForSettings(page, "no Apply waiting", (data) => data.apply?.state === "none" && data);
+	mac.runs([]);
+	await waitUntil("no start is held back", () => !existsSync(join(mac.factory, "run-queue.held")));
+	assert.equal(timesInstalled(mac), 0, "the dropped Apply never ran");
+
+	const nothing = await page.act("/settings/apply/cancel", {});
+
+	assert.deepEqual([nothing.status, /not waiting/.test(nothing.message)], [409, true], "a cancel with nothing waiting says so and drops nothing");
+});
+
+void test("a failed Apply's last lines still show after the page's server has restarted", async () => {
+	const mac = factoryHome();
+	mac.env.FACTORY_UPKEEP_LOOK_SECONDS = "0.1";
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	installerDoes(mac, "echo the disk is full >&2\nexit 1");
+	const page = await servePage(mac);
+
+	assert.equal((await page.act("/settings/apply", {})).status, 200);
+	const failed = await waitForSettings(page, "Apply failed", (data) => data.apply?.state === "ended" && data.apply.ended && !data.apply.ended.worked && data.apply);
+
+	assert.match(failed.ended?.last_lines.join("\n") ?? "", /the disk is full/, "the failed turn keeps the installer's last lines");
+
+	await page.stop();
+	const restarted = await servePage(mac);
+	const afterRestart = await settingsData(restarted);
+
+	assert.deepEqual([afterRestart.apply?.state, afterRestart.apply?.ended?.worked, afterRestart.apply?.ended?.at, afterRestart.apply?.ended?.last_lines], ["ended", false, failed.ended?.at, failed.ended?.last_lines], "how it failed still shows after the page's server has restarted");
+});
+
+void test("an Apply left named as running by a turn that died shows as cut short when somebody looks at the Settings page", async () => {
+	const mac = factoryHome();
+	mac.profile("PARTS=commands\n");
+	mac.project("alpha", { beads: [epic("alpha-1")] });
+	writeFileSync(join(mac.factory, "upkeep.json"), JSON.stringify({ waiting: [], waits_for: {}, running: "apply", ended: {} }));
+	const page = await servePage(mac);
+
+	const cutShort = await waitForSettings(page, "Apply cut short", (data) => data.apply?.state === "ended" && data.apply.ended && !data.apply.ended.worked && data.apply);
+
+	assert.match(cutShort.ended?.last_lines.join("\n") ?? "", /cut short/, "and says the turn ended before the installer finished");
 });

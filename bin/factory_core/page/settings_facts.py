@@ -8,25 +8,55 @@ allowed and the value in use, under the setting's plain name, linking to it on t
 project's warning is taken from that setting's project_warnings list, whether or not the project stands
 among those that differ.
 
+Beside the settings stands the Apply turn, as the upkeep module states it
+(`factory_core/upkeep.py`): whether an apply waits — with how many Runs it waits for, null
+while that is not known, and why — runs, or ended, with how and when it ended and the
+installer's last lines. The screen only shows that; it asks the upkeep module anew at
+every poll, so how a turn ended still shows after this server has restarted. Looking is
+one of the moments a turn may be asked for (`go_on` in the upkeep module): where what
+stands is waiting or running and no turn holds the turn lock, the turn that left it died,
+so this screen asks for a new one as `factory upkeep` does, instead of showing a dead
+turn as running for ever.
+
 A value handed to the screen stands in the one form the settings module saves (`value_in_saved_form`):
 a hand-written allowed value may stand in another case, with a leading `+`, or over several lines,
 forms a drop-down or a one-line box cannot hold, and saving such a field untouched must change
 nothing. Settling the form here, in the module that holds every rule, leaves the screen holding none.
 """
-from factory_core import settings
+from factory_core import settings, upkeep
 
 
 def settings_page():
     """Every setting with its state, as `list_settings` gives it, for the Settings screen to draw:
     its value in the one saved form and its default in the words a person reads (none or empty
-    where the default is no value), both settled by the settings module alone."""
+    where the default is no value), both settled by the settings module alone, beside the
+    apply turn `_apply_turn` takes from the upkeep module."""
     listed = []
     for setting in settings.list_settings():
         shown = dict(setting)
         shown["value"] = settings.value_in_saved_form(setting["key"], setting["value"])
         shown["default"] = settings.shown_value(setting, setting["default"])
         listed.append(shown)
-    return {"settings": listed}
+    return {"settings": listed, "apply": _apply_turn()}
+
+
+def _apply_turn():
+    """The apply job's turn as the upkeep module keeps it on disk: waiting, with how many
+    Runs it waits for (null while that is not known) and why; running; or ended, with how
+    and when it ended and the installer's last lines; or none, where no apply stands."""
+    turn = upkeep.snapshot()
+    if (turn["waiting"] or turn["running"]) and upkeep.turn_dead():
+        upkeep.go_on()
+        turn = upkeep.snapshot()
+    if "apply" in turn["waiting"]:
+        waits = turn["waits_for"].get("apply", {"runs": None, "why": ""})
+        return {"state": "waiting", "runs": waits.get("runs"), "why": waits.get("why", ""), "ended": None}
+    if turn["running"] == "apply":
+        return {"state": "running", "runs": None, "why": "", "ended": None}
+    ended = turn["ended"].get("apply")
+    if ended:
+        return {"state": "ended", "runs": None, "why": "", "ended": ended}
+    return {"state": "none", "runs": None, "why": "", "ended": None}
 
 
 def _without_key(warning, *keys):

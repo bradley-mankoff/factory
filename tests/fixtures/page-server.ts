@@ -90,6 +90,8 @@ export type SettingFacts = {
 	effect: string;
 	confirmation: string | null;
 	project_key: string | null;
+	/** Whether this setting counts only after Apply and its value differs from what the last successful install ran with. */
+	not_applied?: boolean;
 	projects: Array<{ project: string; value: string }>;
 	project_warnings: Array<{ project: string; warning: string }>;
 	addons?: Array<{ name: string; source: string; shipped: boolean; managers: boolean; runs: boolean; person: boolean }>;
@@ -97,10 +99,19 @@ export type SettingFacts = {
 	person_settings_unreadable?: boolean;
 };
 
+/** The Apply turn on the Settings page, as the upkeep module states it. `runs` is how many builds a waiting Apply waits for, null while that is not known. */
+export type ApplyFacts = {
+	state: "none" | "waiting" | "running" | "ended";
+	runs: number | null;
+	why: string;
+	ended: { at: string; worked: boolean; last_lines: Array<string> } | null;
+};
+
 /** The Settings page's facts. */
 export type SettingsData = {
 	pages: Array<{ title: string; href: string; current: boolean }>;
 	settings: Array<SettingFacts>;
+	apply?: ApplyFacts;
 };
 
 export type PageData = {

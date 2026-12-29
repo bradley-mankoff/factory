@@ -6,7 +6,7 @@ import json
 import os
 import secrets
 import subprocess
-from factory_core import settings
+from factory_core import settings, upkeep as upkeep_module
 from factory_core.page.freshness import invalidate_cache
 from factory_core.page.main_screen import roadmap_entry
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
@@ -472,3 +472,34 @@ def change_run_limit(payload):
 def change_project_limit(payload):
     """Changes how many projects may be going at once (MAX_PROJECTS), or none for no limit."""
     return _change_limit(payload, "projects", "MAX_PROJECTS")
+
+
+def apply_upkeep(payload):
+    """Asks for one upkeep turn to apply the saved settings, from the Settings screen.
+
+    The payload names nothing. An apply already waiting or running is left alone — a
+    second asking while either stands starts nothing, where asking the upkeep module
+    itself while one runs would join another run behind it — and what stands is said.
+    Otherwise the apply job is asked for in the upkeep module, which starts its turn
+    apart from this server, so a restart of this server stops nothing. Returns
+    (status, message) as the other actions do."""
+    if payload is not None and not isinstance(payload, dict):
+        return 400, "the Apply must name nothing beside it"
+    turn = upkeep_module.snapshot()
+    if "apply" in turn["waiting"]:
+        return 200, "Apply is already waiting."
+    if turn["running"] == "apply":
+        return 200, "Apply is already running."
+    upkeep_module.ask_for("apply")
+    return 200, "Apply asked for."
+
+
+def cancel_upkeep(payload):
+    """Drops a waiting apply, from the Settings screen, leaving every other waiting job
+    and a running apply standing. The payload names nothing. Returns (status, message):
+    the apply dropped, or why nothing was dropped where no apply waits."""
+    if payload is not None and not isinstance(payload, dict):
+        return 400, "the cancel must name nothing beside it"
+    if upkeep_module.drop_waiting("apply"):
+        return 200, "Apply dropped."
+    return 409, "Apply is not waiting, so nothing was dropped."

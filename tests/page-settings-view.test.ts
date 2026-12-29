@@ -13,7 +13,7 @@ import type { SettingFacts, SettingsData } from "./fixtures/page-server.ts";
 const setting = (key: string, name: string, more: Partial<SettingFacts> = {}): SettingFacts => ({
 	key, name, description: `${name} does something.`, kind: "whole number", value: "4", warning: null,
 	allowed: "a whole number of at least 0", choices: null, options: null, minimum: 0, maximum: null, allows_none: false,
-	none_means: null, default: "4", group: "Runs and checks", effect: "at once", confirmation: null,
+	none_means: null, default: "4", group: "Runs and checks", effect: "at once", confirmation: null, not_applied: false,
 	project_key: null, projects: [], project_warnings: [], ...more,
 });
 
@@ -199,4 +199,59 @@ void test("a mistyped setting's warning stands at it in the caution colour namin
 
 	assert.ok(screen.document.getElementById("MAX_RUNS") === block, "the block carries its key as its id, for the main page's link");
 	assert.ok((block.scrolls ?? 0) >= 1, "and the page scrolled to it");
+});
+
+void test("a saved, not applied yet setting is marked on the screen, and its Apply turn shows waiting with its builds and why and a way to cancel, running, and how it ended with a failure's last lines, sending each tap to its own post", async () => {
+	const parts = (notApplied: boolean) => setting("PARTS", "What install does beside packages", { kind: "text", value: "commands hub", allowed: "a space-separated list of words", default: "", group: "Add-ons and packages", effect: "after Apply", not_applied: notApplied });
+	let now: SettingsData = facts([parts(true), setting("MAX_RUNS", "Runs building at once")], { apply: { state: "none", runs: null, why: "", ended: null } });
+
+	const screen: Screen = await openScreen("settings", {
+		"data.json": () => now,
+		save: () => ({ message: "saved" }),
+		apply: () => ({ message: "Apply asked for." }),
+		"apply/cancel": () => ({ message: "Apply dropped." }),
+	});
+
+	const show = async (data: SettingsData): Promise<void> => {
+		now = data;
+		await screen.refresh();
+	};
+
+	const applyBlock = screen.document.getElementById("apply-settings");
+
+	assert.ok(applyBlock, "the Apply turn has its own place on the screen");
+	assert.match(words(blockOf(screen, "What install does beside packages")), /Saved, not applied yet/, "the setting itself is marked");
+	assert.doesNotMatch(words(blockOf(screen, "Runs building at once")), /not applied yet/, "a setting that counts at once carries no mark");
+	assert.match(words(applyBlock), /saved, not applied yet/, "the turn at the top says a change waits on it");
+	assert.deepEqual([button(applyBlock, "Apply").hidden, button(applyBlock, "Cancel Apply").hidden], [false, true], "Apply can be tapped and there is nothing to cancel");
+
+	await tap(button(applyBlock, "Apply"));
+	assert.deepEqual(screen.sent.map((each) => [each.path, each.body]), [["apply", {}]], "tapping Apply posts to the apply post with nothing beside it");
+	assert.match(withClass(applyBlock, "apply-message")[0]?.textContent ?? "", /Apply asked for/, "and the server's answer stands beside the buttons");
+
+	await show(facts([parts(true)], { apply: { state: "waiting", runs: 2, why: "it brings another Archon", ended: null } }));
+	assert.match(words(applyBlock), /waiting for 2 builds/, "the waiting turn says how many builds it waits for");
+	assert.match(words(applyBlock), /it brings another Archon/, "and why, in the upkeep module's own words");
+	assert.deepEqual([button(applyBlock, "Apply").hidden, button(applyBlock, "Cancel Apply").hidden], [true, false], "while it waits only the cancel can be tapped");
+
+	await tap(button(applyBlock, "Cancel Apply"));
+	assert.deepEqual(screen.sent.map((each) => each.path), ["apply", "apply/cancel"], "tapping cancel posts to the cancel post");
+
+	await show(facts([parts(true)], { apply: { state: "running", runs: 0, why: "", ended: null } }));
+	assert.match(words(applyBlock), /Apply is running/, "the running turn says so");
+	assert.deepEqual([button(applyBlock, "Apply").hidden, button(applyBlock, "Cancel Apply").hidden], [true, true], "and neither tap stands while it runs");
+
+	await show(facts([parts(true)], { apply: { state: "ended", runs: 0, why: "", ended: { at: "2026-12-29 09:41", worked: false, last_lines: ["first of the last lines", "the disk is full"] } } }));
+	assert.match(words(applyBlock), /Apply failed at 2026-12-29 09:41/, "the failed turn says how and when it ended");
+	assert.match(words(applyBlock), /first of the last lines[\s\S]*the disk is full/, "with the installer's last lines under it");
+	assert.ok(withClass(applyBlock, "apply-failed").length > 0, "the failed turn stands in the failure colour, not the plain colour");
+	assert.equal(withClass(applyBlock, "apply-message")[0]?.textContent, "", "and the earlier \"Apply asked for.\" no longer stands beside the failure");
+	assert.deepEqual([button(applyBlock, "Apply").hidden, button(applyBlock, "Cancel Apply").hidden], [false, true], "and Apply stands again to ask a new turn");
+
+	await show(facts([parts(false)], { apply: { state: "ended", runs: 0, why: "", ended: { at: "2026-12-29 09:47", worked: true, last_lines: ["installer output"] } } }));
+	assert.match(words(applyBlock), /Apply done at 2026-12-29 09:47/, "the successful turn says how and when it ended");
+	assert.ok(withClass(applyBlock, "apply-done").length > 0, "the successful turn stands in the saved colour");
+	assert.doesNotMatch(words(applyBlock), /installer output/, "without the installer's lines, which only a failure shows");
+	assert.deepEqual(button(applyBlock, "Apply").hidden, true, "and no Apply stands once nothing is left unapplied");
+	assert.doesNotMatch(words(blockOf(screen, "What install does beside packages")), /not applied yet/, "the setting's mark is gone with them");
 });

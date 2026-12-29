@@ -16,8 +16,8 @@ import threading
 import time
 from factory_core.page import actions
 from factory_core.page.actions import (
-    action_key, answer_ask, change_priority_floor, change_project_limit, change_run_limit, change_setting,
-    refusal, set_all_projects_going, set_priority, set_project_going,
+    action_key, answer_ask, apply_upkeep, cancel_upkeep, change_priority_floor, change_project_limit,
+    change_run_limit, change_setting, refusal, set_all_projects_going, set_priority, set_project_going,
 )
 from factory_core.page.bars import (
     bar_page_has_settings, bar_settings, bar_snapshot, pages_on, save_bar_settings, sidebar_pages,
@@ -81,7 +81,8 @@ class Hub(BaseHTTPRequestHandler):
     POST /answer, changes a priority at POST /priority, changes the priority
     floor at POST /floor, sets projects going at POST /go and POST /go-all,
     changes the Run limit at POST /runs-limit and the project limit at POST /project-limit,
-    changes one setting at POST /settings/save, and
+    changes one setting at POST /settings/save, asks for an Apply at
+    POST /settings/apply and drops a waiting one at POST /settings/apply/cancel, and
     hands a Bar settings save at POST /<page>/settings to that page's Bar settings
     program, from the person alone, GET /chains/ and GET /chains/data.json with the Chains
     screen and its facts (chains_screen.py), POST /chains/save to save one role's Chain
@@ -225,14 +226,15 @@ class Hub(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
-        """Records one Ask's answer, changes a priority, the floor, a limit or one setting, sets projects going or hands a Bar page's settings save to its settings program, from the person alone.
+        """Records one Ask's answer, changes a priority, the floor, a limit or one setting, asks for an Apply or drops a waiting one, sets projects going or hands a Bar page's settings save to its settings program, from the person alone.
 
         Every action is refused — and changes nothing — unless it carries the
         key the page was served with and arrives at the loopback address at this
         server's port or at this Mac's recorded Tailscale name with the
         person's recorded login (refusal). The writes this server ever
         takes are POST /answer, POST /priority, POST /floor, POST /runs-limit,
-        POST /project-limit, POST /go, POST /go-all, POST /settings/save, POST /chains/save,
+        POST /project-limit, POST /go, POST /go-all, POST /settings/save,
+        POST /settings/apply and POST /settings/apply/cancel, POST /chains/save,
         which saves one role's Chain through pi-chains-config and writes nothing itself,
         and POST /<page>/settings, which hands a bar page's
         settings save to that bar's settings program and writes nothing
@@ -251,6 +253,8 @@ class Hub(BaseHTTPRequestHandler):
             "/runs-limit": (change_run_limit, "only the person can change the Run limit from this page"),
             "/project-limit": (change_project_limit, "only the person can change the project limit from this page"),
             "/settings/save": (change_setting, "only the person can change a setting from this page"),
+            "/settings/apply": (apply_upkeep, "only the person can apply settings from this page"),
+            "/settings/apply/cancel": (cancel_upkeep, "only the person can cancel applying settings from this page"),
         }
         # A bar page's settings save (fac-as77.24.3): one POST under each bar
         # page's own path, guarded exactly as an answer is, handing the new

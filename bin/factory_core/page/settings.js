@@ -12,7 +12,16 @@
 // refresh writes the server's value only into a control holding no unsaved words: words typed in
 // one field and not saved yet stay through saving another setting and through every poll, while a
 // field just saved takes the value the server now reports, in the form the list keeps it.
+//
+// Above the settings stands the Apply turn (buildApply/drawApply below): while a setting that
+// counts only after Apply is saved, not applied yet, an Apply button asks the server for one
+// upkeep turn to run the installer; while that turn waits the screen shows how many builds it
+// waits for and why, in the upkeep module's words, with a cancel beside it, while it runs it
+// says so, and once it has ended it says how and when — with the installer's last lines where
+// it failed — until the next asking. The turn's facts come from the server each poll, so how
+// it ended still shows after the server has restarted.
 const entries = new Map();
+let applyBlock = null;
 const groupElements = new Map();
 let drawn = null;
 let syncAfterSave = false;
@@ -61,6 +70,7 @@ function buildEntry(setting) {
   const element = makeElement('article', 'setting');
   element.setAttribute('id', setting.key);
   const heading = makeElement('h3', 'setting-name', setting.name);
+  const notApplied = makeElement('div', 'setting-not-applied');
   const warnings = makeElement('div', 'setting-warnings');
   const description = makeElement('p', 'setting-description', setting.description);
   const message = makeElement('span', 'setting-message small-message');
@@ -68,7 +78,7 @@ function buildEntry(setting) {
   const help = makeElement('div', 'setting-help-lines');
 
   const entry = {
-    setting, element, heading, warnings, description, message, notes, help,
+    setting, element, heading, notApplied, warnings, description, message, notes, help,
     justSaved: false, lastServer: reprOfValue(setting, setting.value || ''),
     pending: null, readControl: () => '', writeControl: () => {}, buttons: [],
     confirmBox: null, confirmWords: null,
@@ -194,7 +204,7 @@ function buildEntry(setting) {
   entry.confirmWords = confirmWords;
   entry.buttons = [saveButton, defaultButton, yesButton, cancelButton];
 
-  element.append(heading, warnings, description, controlWrap, notes, help, buttons, message, confirmBox);
+  element.append(heading, notApplied, warnings, description, controlWrap, notes, help, buttons, message, confirmBox);
 
   return entry;
 }
@@ -247,6 +257,7 @@ function noteLines(setting) {
 function updateTexts(entry, setting) {
   entry.setting = setting;
   entry.heading.textContent = setting.name;
+  entry.notApplied.textContent = setting.not_applied ? 'Saved, not applied yet.' : '';
   entry.description.textContent = setting.description;
   entry.confirmWords.textContent = setting.confirmation || '';
 
@@ -356,6 +367,101 @@ function confirmPending(entry) {
   entry.confirmBox.hidden = true;
 
   return postEntry(entry, body);
+}
+
+// The Apply turn's block, built once and kept like a setting's: its buttons are never rebuilt
+// under the person, and a refresh only rewrites its words and which taps stand.
+function buildApply(container) {
+  const heading = makeElement('h2', 'apply-settings-name', 'Apply settings');
+  const words = makeElement('p', 'apply-words');
+  const lines = makeElement('div', 'apply-last-lines');
+  const applyButton = makeElement('button', 'apply-button', 'Apply');
+  applyButton.setAttribute('type', 'button');
+  const cancelButton = makeElement('button', 'apply-cancel', 'Cancel Apply');
+  cancelButton.setAttribute('type', 'button');
+  const buttons = makeElement('div', 'apply-buttons');
+  buttons.append(applyButton, cancelButton);
+  const message = makeElement('span', 'apply-message small-message');
+  const block = { words, lines, message, applyButton, cancelButton, buttons: [applyButton, cancelButton] };
+
+  applyButton.onclick = () => postApplyTurn('apply', 'Apply could not be sent. Try again.', 'Apply was refused.');
+  cancelButton.onclick = () => postApplyTurn('apply/cancel', 'The cancel could not be sent. Try again.', 'The cancel was refused.');
+  container.append(heading, words, lines, buttons, message);
+
+  return block;
+}
+
+// One Apply tap sent: its answer stands beside the buttons in the server's own words, marked
+// as a setting's saved message is, and the refresh postAction reloads to shows the turn then.
+async function postApplyTurn(path, unsent, refused) {
+  if (!applyBlock) {return;}
+
+  for (const button of applyBlock.buttons) {button.disabled = true;}
+
+  const say = (words, ok) => {
+    for (const button of applyBlock.buttons) {button.disabled = false;}
+
+    sayBeside({ message: applyBlock.message })(words, ok);
+  };
+
+  await postAction(say, path, {}, unsent, refused);
+}
+
+// The Apply turn drawn from its facts: the words the upkeep module states — how many builds a
+// waiting apply waits for and why, or that how many is not known yet, that a running one runs,
+// or how and when the last one ended, with its last lines where it failed — and the taps that
+// stand: Apply while a change is saved, not applied yet or a failed turn can be asked again,
+// Cancel Apply only while it waits. Nothing stands where nothing is unapplied and no turn has.
+function drawApply(data) {
+  const container = document.getElementById('apply-settings');
+
+  if (!container) {return;}
+
+  if (!applyBlock) {applyBlock = buildApply(container);}
+
+  const apply = data.apply || { state: 'none', runs: null, why: '', ended: null };
+  const unapplied = (data.settings || []).filter((each) => each.not_applied).length;
+  const failed = apply.state === 'ended' && Boolean(apply.ended) && !apply.ended.worked;
+
+  const pendingSentence = unapplied === 1
+    ? 'One setting is saved, not applied yet.'
+    : unapplied + ' settings are saved, not applied yet.';
+
+  let words = '';
+
+  if (apply.state === 'waiting') {
+    if (apply.runs) {
+      words = 'Apply is waiting for ' + apply.runs + ' build' + (apply.runs === 1 ? '' : 's') + ' to end' + (apply.why ? ' — ' + apply.why : '') + '.';
+    } else if (apply.runs === null || apply.runs === undefined) {
+      words = 'Apply is waiting' + (apply.why ? ' — ' + apply.why : '') + '. How many builds it waits for is not known yet.';
+    } else {
+      words = 'Apply is waiting' + (apply.why ? ' — ' + apply.why : '') + '.';
+    }
+  } else if (apply.state === 'running') {
+    words = 'Apply is running.';
+  } else if (apply.state === 'ended' && apply.ended) {
+    words = 'Apply ' + (apply.ended.worked ? 'done' : 'failed') + ' at ' + apply.ended.at + '.';
+
+    if (apply.ended.worked && unapplied) {words += ' ' + pendingSentence;}
+  } else if (unapplied) {
+    words = pendingSentence;
+  }
+
+  container.hidden = !(unapplied || apply.state !== 'none');
+
+  // An asking's green answer stands only until the turn it asked for has ended; beside a
+  // failure it would still say the asking went well, which is true and beside the point.
+  if (apply.state === 'ended') {sayMessage(applyBlock.message, '', null);}
+
+  const done = apply.state === 'ended' && Boolean(apply.ended) && apply.ended.worked;
+
+  applyBlock.words.className = 'apply-words' + (failed ? ' apply-failed' : done ? ' apply-done' : '');
+  applyBlock.words.textContent = words;
+  applyBlock.lines.className = 'apply-last-lines' + (failed ? ' apply-failed' : '');
+  applyBlock.lines.textContent = failed ? (apply.ended.last_lines || []).join('\n') : '';
+  applyBlock.lines.hidden = !failed;
+  applyBlock.applyButton.hidden = apply.state === 'waiting' || apply.state === 'running' || (!unapplied && !failed);
+  applyBlock.cancelButton.hidden = apply.state !== 'waiting';
 }
 
 // Children of a parent that this refresh did not place, taken out once it has run.
@@ -476,6 +582,7 @@ async function loadSettings() {
     if (note) {note.textContent = '';}
 
     draw(data.settings || []);
+    drawApply(data);
     showHashTarget();
   } catch {
     drawn = null;

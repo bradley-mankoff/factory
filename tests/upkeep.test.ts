@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised, root } from "./fixtures/factory-home.ts";
+import { installerDoes } from "./fixtures/stand-in-installer.ts";
 import type { Home } from "./fixtures/factory-home.ts";
 
 /** A person's home where a waiting turn looks again after a moment, and not after ten seconds. */
@@ -20,13 +21,6 @@ const quickHome = (): Home => {
 	return mac;
 };
 
-/** Makes the installed release's own installer, which the `apply` job runs, do this and count its calls, and
- * say why it needs the Mac to itself where it does. */
-const installerDoes = (mac: Home, script: string, whyAlone = ""): void => {
-	const folder = join(mac.factory, "release", "scripts");
-	mkdirSync(folder, { recursive: true });
-	writeFileSync(join(folder, "install.sh"), `#!/bin/sh\n[ "$1" != --beside-runs ] || { echo "${whyAlone}"; exit 0; }\necho ran >> "$STAND_INS/installer.log"\n${script}\n`, { mode: 0o755 });
-};
 
 /** What an installer says that brings another Archon. */
 const anotherArchon = "it brings another Archon";

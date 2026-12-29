@@ -674,6 +674,89 @@ void test("saving a setting notes its value, so a later mistyped value keeps the
 	});
 });
 
+void test("a setting that counts only after Apply is marked saved, not applied yet after it changes, by command or by hand, and unmarked after a successful install, and a setting that counts at once never is", () => {
+	onMac((harness) => {
+		harness.setProfile("PARTS=commands\nMAX_RUNS=4\n");
+
+		// A successful install, as scripts/install.sh calls it at their end: the values its reading
+		// captured are handed back and noted, so a later change stands out against them.
+		const installed = (): void => {
+			const recorded = spawnSync("python3", ["-I", "-S", "-c", 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import record_applied, shell_values; record_applied(shell_values([], capture_applied=True)[2])', join(root, "bin")], { encoding: "utf8", env: { ...process.env, HOME: harness.home } });
+
+			assert.equal(recorded.status, 0, recorded.stderr || recorded.stdout);
+		};
+
+		installed();
+		assert.doesNotMatch(blockFor(harness.run(["settings"]).stdout, "PARTS"), /Saved, not applied yet/, "the values the last install ran with carry no mark");
+		assert.equal(listedEntry(harness, "PARTS")["not_applied"], false, "the data says the part install ran with is applied");
+
+		assert.equal(harness.run(["settings", "PARTS", "commands hub"]).status, 0);
+		assert.equal(harness.run(["settings", "MAX_RUNS", "7"]).status, 0);
+
+		const shown = harness.run(["settings"]).stdout;
+
+		assert.match(blockFor(shown, "PARTS"), /Saved, not applied yet/, "a saved part install has not run for yet is marked in the command");
+		assert.equal(listedEntry(harness, "PARTS")["not_applied"], true, "the data marks it too, for other programs");
+		assert.doesNotMatch(blockFor(shown, "MAX_RUNS"), /not applied yet/, "a limit that counts at once is never marked, though it changed with it");
+		assert.equal(listedEntry(harness, "MAX_RUNS")["not_applied"], false);
+
+		installed();
+
+		const applied = harness.run(["settings"]).stdout;
+
+		assert.doesNotMatch(blockFor(applied, "PARTS"), /not applied yet/, "the next successful install clears the mark");
+		assert.equal(listedEntry(harness, "PARTS")["not_applied"], false);
+
+		harness.setProfile("PARTS=commands\nMAX_RUNS=7\n");
+		assert.match(blockFor(harness.run(["settings"]).stdout, "PARTS"), /Saved, not applied yet/, "a hand edit back from what the last install ran with is marked as well");
+
+		installed();
+		assert.doesNotMatch(blockFor(harness.run(["settings"]).stdout, "PARTS"), /not applied yet/, "and a successful install clears a hand edit's mark too");
+	});
+});
+
+void test("a first capture, noted after a second capture took a value saved between them, notes its own values only", () => {
+	onMac((harness) => {
+		harness.setProfile("PARTS=commands\n");
+
+		// A capture and a noting, through the functions the installer's shell face itself calls:
+		// the capture a reading hands back is the value a successful install ends by noting.
+		const capture = (): Record<string, JsonValue> => {
+			const taken = spawnSync("python3", ["-I", "-S", "-c", 'import json, sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import shell_values; print(json.dumps(shell_values([], capture_applied=True)[2]))', join(root, "bin")], { encoding: "utf8", env: { ...process.env, HOME: harness.home } });
+
+			assert.equal(taken.status, 0, taken.stderr || taken.stdout);
+
+			const parsed: unknown = JSON.parse(taken.stdout);
+			assert.ok(isRecord(parsed), "the capture a reading hands back is a mapping by key");
+
+			return parsed;
+		};
+
+		const record = (captured: Record<string, JsonValue>): void => {
+			const noted = spawnSync("python3", ["-I", "-S", "-c", 'import json, sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import record_applied; record_applied(json.loads(sys.argv[2]))', join(root, "bin"), JSON.stringify(captured)], { encoding: "utf8", env: { ...process.env, HOME: harness.home } });
+
+			assert.equal(noted.status, 0, noted.stderr || noted.stdout);
+		};
+
+		record(capture());
+		const first = capture();
+
+		assert.equal(harness.run(["settings", "PARTS", "commands hub"]).status, 0);
+
+		const second = capture();
+
+		assert.equal(second["PARTS"], "commands hub", "the second capture took the value saved between the captures");
+
+		record(first);
+
+		assert.equal(listedEntry(harness, "PARTS")["not_applied"], true, "the first capture notes its own values only, so the part saved after it stands marked");
+		const recordFile: unknown = JSON.parse(readFileSync(join(harness.home, ".local", "share", "factory", "settings-last-good.json"), "utf8"));
+
+		assert.ok(isRecord(recordFile), "the settings record stands there");
+		assert.ok(!("applied_pending" in recordFile), "no capture stands pending in the record for another install to mix into its noting");
+	});
+});
+
 void test("a mistyped Run limit with no good value ever noted uses the default, and the warning says so", () => {
 	onMac((harness) => {
 		harness.setProfile("MAX_RUNS=lots\n");

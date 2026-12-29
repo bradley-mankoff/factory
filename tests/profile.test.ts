@@ -7,10 +7,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { installedMac, logOf, makeMac, pinnedValue, profileValue, repoRoot as root, shippedProfile, squashProfile, unpackedCopy } from "./fixtures/install-mac.ts";
+import { promised } from "./fixtures/factory-home.ts";
+import { installedMac, logOf, makeMac, pinnedValue, profileValue, repoRoot as root, shippedProfile, squashProfile, stub, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /**
@@ -388,6 +389,163 @@ void test("install on a Mac with no Profile and nothing noted leaves the same fi
 			"every other file and link install leaves on a Mac with no Profile is the same as before install read its settings through the list",
 		);
 		assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /not allowed/, "nothing in the shipped Profile warns");
+
+		// The install that just ran noted the values it ran with, so nothing it applied
+		// stands marked saved, not applied yet afterwards — not even CLAUDE, which this
+		// install itself recorded as yes from the bridge this Mac already held.
+		const listed = spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env });
+
+		assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+		const marked = promised<Array<{ key: string; not_applied?: boolean }>>(listed.stdout).filter((each) => each.not_applied).map((each) => each.key);
+
+		assert.deepEqual(marked, [], "no setting the install just ran with is marked saved, not applied yet");
+
+		// Changing a setting that counts only after Apply now marks it, which a missing
+		// noting step could not do — with nothing noted, nothing is ever marked — while
+		// CLAUDE, which this install itself recorded as yes, stays unmarked, which a
+		// snapshot taken before that rewrite would mark.
+		const changed = spawnSync(join(root, "bin", "factory"), ["settings", "PARTS", "commands hub"], { encoding: "utf8", env: mac.env });
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+		const listedAfter = promised<Array<{ key: string; not_applied?: boolean }>>(spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env }).stdout);
+		const afterByKey = new Map(listedAfter.map((each) => [each.key, each.not_applied]));
+
+		assert.deepEqual([afterByKey.get("PARTS"), afterByKey.get("CLAUDE")], [true, false], "a change since the install is marked, and the Claude choice the install itself recorded is not");
+
+		// Every setting that counts only after Apply, changed to another allowed value, stands
+		// marked — the installer notes whatever its reading captured for the whole list, naming
+		// no key itself, so a setting added to the list is noted with no other code knowing it.
+		// The values named here are held against the list's own effect, so a new such setting
+		// fails here until it has a value to change to, instead of passing unmarked in silence.
+		const changedValues = {
+			GIT_NAME: "A Person",
+			GIT_EMAIL: "a-person@example.com",
+			CHAINS: "~/elsewhere-chains.json",
+			CLAUDE: "no",
+			PARTS: "commands",
+			ADDONS: "npm:example/tool managers",
+			PHONE: "heeler",
+			PM_SKILLS_DIR: "~/elsewhere-skills",
+			DEMOS_SERVE: "tailscale",
+			HUB_TAILSCALE_LOGIN: "other-person@example.com",
+			HUB_TAILSCALE_NAME: "other-mac.tailnet.ts.net",
+			ARCHON_HOME: "~/elsewhere-archon",
+			LIBRARY: "~/elsewhere-library",
+			LIBRARY_REPO: "example.com/some-repo.git",
+		};
+
+		for (const [key, value] of Object.entries(changedValues)) {
+			const set = spawnSync(join(root, "bin", "factory"), ["settings", key, value], { encoding: "utf8", env: mac.env });
+
+			assert.equal(set.status, 0, `${key}: ${set.stderr || set.stdout}`);
+		}
+
+		const listedAll = promised<Array<{ key: string; effect?: string; not_applied?: boolean }>>(spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env }).stdout);
+		const afterApply = listedAll.filter((each) => each.effect === "after Apply");
+
+		assert.deepEqual(Object.keys(changedValues).sort(), afterApply.map((each) => each.key).sort(), "the values changed here are every setting that counts only after Apply");
+		assert.deepEqual(afterApply.filter((each) => !each.not_applied).map((each) => each.key), [], "every one of them stands marked after its change since the install");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a setting saved while the real installer runs keeps its mark, and the next install clears it", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		// launchctl is first asked well after the installer has read the Profile, so a stand-in
+		// launchctl that saves PARTS once, on its first call, saves it while the installer runs
+		// with the value before — never with the new one.
+		const bin = join(dirname(mac.home), "bin");
+
+		renameSync(join(bin, "launchctl"), join(bin, "launchctl.real"));
+		stub(join(bin, "launchctl"), `if [ ! -e "$HOME/.saved-parts-once" ]; then
+touch "$HOME/.saved-parts-once"
+python3 - "$HOME/.config/factory/profile" <<'PYEOF'
+import sys
+path = sys.argv[1]
+lines = open(path).read().splitlines()
+lines = ["PARTS='commands login-jobs hub'" if line.startswith("PARTS=") else line for line in lines]
+open(path, "w").write("\\n".join(lines) + "\\n")
+PYEOF
+fi
+exec "$(dirname "$0")/launchctl.real" "$@"`);
+
+		const first = mac.install();
+
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.ok(existsSync(join(mac.home, ".saved-parts-once")), "the stand-in saved PARTS during the install");
+
+		const listedSetting = () => {
+			const listed = spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env });
+
+			assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+
+			return promised<Array<{ key: string; value?: string; not_applied?: boolean }>>(listed.stdout).find((each) => each.key === "PARTS");
+		};
+
+		assert.deepEqual([listedSetting()?.value, listedSetting()?.not_applied], ["commands login-jobs hub", true], "the part saved during the install stands marked, because the install never ran with it");
+
+		const second = mac.install();
+
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.equal(listedSetting()?.not_applied, false, "the next install, which reads the saved value, clears the mark");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("an install that records the status page's Tailscale login and name notes those values, so neither stands marked", () => {
+	const profile = `${squashProfile.replace('PARTS="commands login-jobs"', 'PARTS="commands login-jobs hub"')}DEMOS_SERVE=tailscale
+HUB_TAILSCALE_LOGIN='stale-person@example.com'
+HUB_TAILSCALE_NAME='stale-mac.tailnet-name.ts.net'
+`;
+
+	const mac = makeMac({ profile });
+
+	try {
+		const result = mac.install();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const listed = promised<Array<{ key: string; value?: string; not_applied?: boolean }>>(spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env }).stdout);
+		const byKey = new Map(listed.map((each) => [each.key, each]));
+
+		assert.deepEqual(
+			[byKey.get("HUB_TAILSCALE_LOGIN")?.value, byKey.get("HUB_TAILSCALE_LOGIN")?.not_applied, byKey.get("HUB_TAILSCALE_NAME")?.value, byKey.get("HUB_TAILSCALE_NAME")?.not_applied],
+			["person@example.com", false, "macbook.tailnet-name.ts.net", false],
+			"the login and name this install wrote stand unmarked, though the Profile held stale ones when it read it",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a failed install clears no mark", () => {
+	const mac = makeMac();
+
+	try {
+		assert.equal(mac.install().status, 0);
+
+		const changed = spawnSync(join(root, "bin", "factory"), ["settings", "PARTS", "commands hub"], { encoding: "utf8", env: mac.env });
+
+		assert.equal(changed.status, 0, changed.stderr || changed.stdout);
+
+		// The allowed changed value stays, and the install is made to fail long after it
+		// captured that value: launchctl is first asked when install sets its login jobs,
+		// well after its reading of the Profile, so a stand-in launchctl that only fails
+		// stops an install that has already captured the new value — the case that matters.
+		stub(join(dirname(mac.home), "bin", "launchctl"), "echo launchctl-failed >&2\nexit 1");
+
+		const failed = mac.install();
+
+		assert.notEqual(failed.status, 0, "install stops when launchctl fails");
+		assert.match(`${failed.stdout}\n${failed.stderr}`, /launchctl-failed/, "the failure is the stand-in launchctl's, after the capture, not an early refusal of the changed value");
+
+		const listed = promised<Array<{ key: string; not_applied?: boolean }>>(spawnSync(join(root, "bin", "factory"), ["settings", "--json"], { encoding: "utf8", env: mac.env }).stdout);
+
+		assert.equal(listed.find((each) => each.key === "PARTS")?.not_applied, true, "the change since the last successful install still stands marked");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

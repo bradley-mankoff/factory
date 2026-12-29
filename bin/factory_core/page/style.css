@@ -307,6 +307,22 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .setting-group-name { position: sticky; top: 0; background: var(--bg); font-size: var(--font-size-3); margin: 0; padding: var(--size-2) 0; }
 .setting { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0 var(--size-2); scroll-margin-top: 3rem; }
 .setting-name { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-1); }
+/* A setting saved whose change counts only after Apply, marked until an install runs with it:
+   the caution colour, as a mistyped setting's warning is, at the size around it. */
+.setting-not-applied { color: var(--caution); margin: var(--size-1) 0; overflow-wrap: anywhere; }
+.setting-not-applied:empty { display: none; }
+/* The Apply turn at the top of the Settings page: its words, a failed turn's last lines kept
+   readable at phone width, and its buttons bordered and shadowed as every tappable thing here is. */
+.apply-settings { margin: 0 0 var(--size-3); }
+.apply-settings-name { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-1); }
+.apply-words, .apply-last-lines { overflow-wrap: anywhere; margin: var(--size-1) 0; }
+/* How the turn ended, in the small messages' colours: red for a failure, green for a success,
+   so a failed Apply is not easy to miss beside a plain waiting line. */
+.apply-words.apply-failed, .apply-last-lines.apply-failed { color: var(--failed); }
+.apply-words.apply-done { color: var(--ok); }
+.apply-last-lines { white-space: pre-wrap; }
+.apply-settings button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-shadow: var(--shadow-2); }
+.apply-message:empty { display: none; }
 .setting-description, .setting-note, .setting-help { overflow-wrap: anywhere; }
 .setting-description { margin: var(--size-1) 0; }
 .setting .setting-input { font-size: var(--font-size-1); width: 100%; box-sizing: border-box; padding: var(--size-2); margin: var(--size-1) 0; box-shadow: var(--shadow-2); }
