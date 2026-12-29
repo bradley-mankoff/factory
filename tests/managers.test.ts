@@ -664,21 +664,6 @@ void test("a line for a label no Manager ever had is refused, naming the ones th
 	assert.equal(lines(mac, "em-later").length, 1);
 });
 
-void test("a Bead's Epic Owner is named with whether it runs, has run and stopped, or has never run, and with its Epic's status", async () => {
-	const mac = factoryHome();
-	const cwd = epic(mac);
-	assert.equal(mac.run("epic-owner-pane", ["app-1.1"], { cwd }).stdout, "epic=app-1\npane=eo-app-app-1\nstate=running\nstatus=open\n");
-	assert.equal(mac.run("epic-owner-pane", ["app-9"], { cwd }).status, 1);
-
-	const alone = factoryHome();
-	assert.match(alone.run("epic-owner-pane", ["app-1.1"], { cwd: epic(alone, false) }).stdout, /state=never-ran\nstatus=open\n/, "an Owner this Mac has no record of is not said to have stopped");
-
-	const stopped = factoryHome();
-	const stoppedFolder = stopped.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }, { id: "app-1.1", parent: "app-1" }] });
-	await stopManager(stopped.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: stoppedFolder, pane: "p1", state: "idle" }));
-	assert.match(stopped.run("epic-owner-pane", ["app-1.1"], { cwd: stoppedFolder }).stdout, /state=stopped\nstatus=closed\n/);
-});
-
 void test("the Manager that hears of an Epic is its Owner where he qualifies and otherwise its Project Manager, in the one answer bin/finish and a Workflow both ask", async () => {
 	const mac = factoryHome();
 	const cwd = epic(mac);

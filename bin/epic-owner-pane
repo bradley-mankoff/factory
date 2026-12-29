@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""The Epic a Bead sits under and its Epic Owner, for the shell programs that write to one.
+"""Which Manager a line about a Bead's Epic belongs with, for the programs that write to one.
 
-    epic-owner-pane <bead id>          epic=, pane= (the Owner's label), state= and status=
-    epic-owner-pane --owner <bead id>  the Owner's pane where he qualifies, else nothing
+    epic-owner-pane --owner <bead id>  the Epic Owner's pane where he qualifies, else nothing
     epic-owner-pane --hears <bead id> [<starter pane>]
                                        the Manager that hears of this Epic: that Owner where
                                        he qualifies, otherwise the project's Project Manager,
@@ -10,15 +9,12 @@
     epic-owner-pane --main-checkout    the project's main checkout, from any of its worktrees,
                                        or the folder this runs in when that is in no repo
 
-state= is the Owner as the record stands: running, stopped (he has run and does not run now),
-or never-ran (this Mac has no record of him). status= is the Epic Bead's own status, so a
-writer can tell a closed Epic, whose line belongs elsewhere, from an open one whose stopped
-Owner it opens. He qualifies where a line belongs with him: he runs, or he has run and stopped
-on an Epic that is not closed. --owner prints nothing (and ends well) where he does not, as
-bin/pm-pane --kind prints nothing for a label of no kind. The plain form exits 1 when bd names
-no Epic for the Bead; --owner and --hears fall back as above instead, so their callers need no
-second rule for which Manager hears of an Epic (bin/finish and the factory-resolver Workflow
-ask --hears, and record or address a clash question for that one Manager).
+He qualifies where a line belongs with him: he runs, or he has run and stopped on an Epic that
+is not closed. An Owner this Mac has no record of does not. --owner prints nothing (and ends
+well) where he does not, as bin/pm-pane --kind prints nothing for a label of no kind, and so
+does a Bead bd names no Epic for. The callers need no second rule for which Manager hears of
+an Epic: bin/finish and the factory-resolver Workflow both ask --hears, and record or address
+a clash question for that one Manager.
 """
 import os
 import sys
@@ -28,29 +24,18 @@ from factory_core.managers import every, label_for
 from factory_core.projects import main_checkout
 
 
-def owner(main, bead):
-    """(epic id, label, state, status) of the Bead's Epic Owner, or None where bd names no
-    Epic for it or no label can be worked out for the Owner."""
+def qualifying_owner(main, bead):
+    """The pane of the Bead's Epic Owner where he qualifies (see the top), else ''."""
     epic = epic_of_bead(main, bead)
     label = label_for(main, str(epic["id"]), "eo") if epic and epic.get("id") else ""
-    if not label:
-        return None
-    known = [each for each in every() if each.label == label]
-    state = "running" if any(each.running for each in known) else "stopped" if known else "never-ran"
-    return str(epic["id"]), label, state, epic.get("status") or ""
-
-
-def qualifying_owner(main, bead):
-    """The Epic Owner's pane where he qualifies (see the top), else ''."""
-    found = owner(main, bead)
-    if not found:
-        return ""
-    _epic, label, state, status = found
-    return label if state == "running" or (state == "stopped" and status != "closed") else ""
+    known = [each for each in every() if each.label == label] if label else []
+    if any(each.running for each in known) or (known and epic.get("status") != "closed"):
+        return label
+    return ""
 
 
 def main(argv):
-    """Runs the one form named: a Bead id, --owner, --hears or --main-checkout."""
+    """Runs the one form named: --owner, --hears or --main-checkout."""
     if len(argv) == 1 and argv[0] == "--main-checkout":
         print(main_checkout(os.getcwd()))
         return
@@ -65,14 +50,7 @@ def main(argv):
         if pane:
             print(pane)
         return
-    if len(argv) == 1:
-        found = owner(main_checkout(os.getcwd()), argv[0])
-        if not found:
-            sys.exit(1)
-        epic_id, label, state, status = found
-        print(f"epic={epic_id}\npane={label}\nstate={state}\nstatus={status}")
-        return
-    sys.exit("usage: epic-owner-pane <bead id> | --owner <bead id> | --hears <bead id> [<starter pane>] | --main-checkout")
+    sys.exit("usage: epic-owner-pane --owner <bead id> | --hears <bead id> [<starter pane>] | --main-checkout")
 
 
 if __name__ == "__main__":

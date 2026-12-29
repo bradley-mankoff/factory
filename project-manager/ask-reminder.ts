@@ -394,12 +394,12 @@ function listedAsks(repo: string): Promise<Array<ListedAsk> | undefined> {
 const closeNotice = (ask: ListedAsk): string =>
 	`${ask.bead} still carries an answered ${ask.kind} Ask: once you have acted on that answer, run factory acted ${ask.bead}; until you act and run that command, factory asks keeps listing it.`;
 
-/** Whether this session is a Manager's that asks for a project: the GM is not one, because it
- * sits over them and puts no Ask. */
-const isManager = (): boolean => {
+/** The label of the Manager this session is, where it is one that asks for a project, else "":
+ * the GM is not one, because it sits over them and puts no Ask. */
+const askingManager = (): string => {
 	const who = whoAmI();
 
-	return who.kind === "manager" && who.role !== "gm";
+	return who.kind === "manager" && who.role !== "gm" ? who.label : "";
 };
 
 export default function askReminder(pi: ExtensionAPI): void {
@@ -434,7 +434,7 @@ export default function askReminder(pi: ExtensionAPI): void {
 	});
 
 	pi.on("tool_call", async (event) => {
-		if (!isManager() || askedThisRun) {return;}
+		if (!askingManager() || askedThisRun) {return;}
 
 		const toolName: unknown = event.toolName;
 		const input: unknown = event.input;
@@ -445,7 +445,7 @@ export default function askReminder(pi: ExtensionAPI): void {
 	});
 
 	pi.on("tool_result", async (event, ctx) => {
-		if (!isManager() || event.toolName !== "bash") {return;}
+		if (!askingManager() || event.toolName !== "bash") {return;}
 
 		const input: unknown = event.input;
 
@@ -504,8 +504,7 @@ export default function askReminder(pi: ExtensionAPI): void {
 		const failed = runFailed;
 		const message = finalText;
 		const question = lastParagraphHasQuestionMark(message);
-		const who = whoAmI();
-		const ownLabel = who.kind === "manager" && who.role !== "gm" ? who.label : "";
+		const ownLabel = askingManager();
 
 		resetRun();
 

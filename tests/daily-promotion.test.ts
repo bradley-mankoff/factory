@@ -891,7 +891,7 @@ void test("with two projects to ask and herdr not answering in time for the firs
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	assert.equal(landingQuestions(mac, "timedfirst").length, 1, "the first project's question is put");
 	assert.equal(landingQuestions(mac, "timedsecond").length, 1, "the second project's question is put");
-	assert.match(result.stderr, /timedfirst/, "standard error names the project whose message was not left in time");
+	assert.match(result.stderr, /timedfirst/, "standard error names the project whose message could not be confirmed as left");
 	assert.match(result.stderr, /whether its Manager's Notice was left could not be confirmed \(bin\/tell-pm did not answer within 3 seconds\)/, "standard error says no answer came within the shared limit, without claiming the line tell-pm wrote was not left");
 	assert.equal(noticeLines(mac, "timedfirst").length, 1, "tell-pm wrote the first line before herdr was asked");
 	assert.equal(noticeLines(mac, "timedsecond").length, 1, "the second project's running Manager still gets its line");
