@@ -32,3 +32,4 @@ Beside whether it reaches the seam and would fail without the change, a test is 
 - **An expected value from an independent source**: a known-good literal, a worked example or the Bead, never the same calculation the code does, which can only ever agree with it.
 - **No branching in setup**: a test whose setup loops or branches on the case hides which case ran.
 - **No fake of something the repo owns**: replace only what the system's edge holds, never a module this repo wrote.
+- **A test leaves nothing to the clock**: it waits for the last thing a program does before it reads any of it, holds a stand-in until it lets it go, and gives a thing that must never happen the time to happen.

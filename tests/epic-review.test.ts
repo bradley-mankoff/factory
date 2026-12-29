@@ -6,8 +6,8 @@
  * writes them, read out and run in a real repository the way Archon runs them, with the
  * real bin/bead and a stand-in `bd` at the Beads edge holding its labels in one file, so
  * a test reads back what approve-epic wrote through that edge. The land-epic node runs
- * the real `factory land` at that same seam — its own seam in factory-land.test.ts covers
- * the refusals — so a test reads back what its landing did through the bare remote and
+ * the real `factory land` at that same seam — its own seam in tests/land-epic.test.ts
+ * covers the refusals — so a test reads back what its landing did through the bare remote and
  * the Beads edge, never through a stand-in for a command this repo owns.
  *
  * fac-as77.51.1: the review compares against the base the Run was started with

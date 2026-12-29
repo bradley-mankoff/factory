@@ -296,7 +296,7 @@ role_purpose() {
 	work-advisor) echo "advises a builder that knows it is stuck, and changes nothing" ;;
 	landing) echo "settles a clash between a finished Epic and newer work, so the Epic can land" ;;
 	review) echo "reviews a Run against its Bead and the project's written rules" ;;
-	spec-check) echo "checks a Spec against what the person was asked and answered" ;;
+	spec-check) echo "checks a Spec against the person's answers and the project's other plans" ;;
 	demo) echo "records a demo of the change working" ;;
 	scout) echo "looks up one question and hands back a short answer" ;;
 	esac

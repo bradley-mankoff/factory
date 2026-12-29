@@ -21,6 +21,7 @@ import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -1425,17 +1426,36 @@ void test("a factory that never answers is stopped at the limit, a standing mark
 void test("a helper agent in print mode hands back its answer and never looks up the Manager's Asks", async () => {
 	// fac-as77.141.5: the subagent tool starts pi the way this test does -- JSON output,
 	// print mode, no session -- with the Manager's pane variables inherited, so this
-	// extension loads in the helper too. The stand-in factory is held, slower than the
-	// helper's turn, so a lookup started here could only answer after the helper's
-	// session is gone, on a stale context. The helper does no lookup and touches no
-	// mark or tab, and hands back its answer instead.
+	// extension loads in the helper too. The helper does no lookup and touches no
+	// mark or tab, and hands back its answer instead. Its reply is held while the test
+	// watches the stand-in factory, so a lookup started here would write its log line
+	// while the helper's turn is still open, instead of racing the session's end.
 	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "every", tabId: "w1:t1" });
 
+	// The Manager's pane variables, as a helper sent by a Manager inherits them (who.ts):
+	// FACTORY_PM_AGENT names the Manager's pane and FACTORY_MANAGER_PID is the Manager's own
+	// number — this runner's number stands in here, never the helper's own. childEnv takes the
+	// pane name away when a fixture names none and the harness strips the runner's marks, so
+	// without these the session reads as the person's own and the extension races a lookup
+	// against its shutdown instead of standing down as a helper. The Run marks go too, so the
+	// Manager inheritance alone tells who this session is.
+	const env = childEnv(machine);
+	env.FACTORY_PM_AGENT = "pm-calc";
+	env.FACTORY_MANAGER_PID = String(process.pid);
+	delete env.WORKFLOW_ID;
+	delete env.FACTORY_RUN_PID;
+
+	// Detached, so the finally below can stop the helper whole — pi and anything it spawned, in its group.
 	const child: ChildProcess = spawn(
 		piOnPath(),
 		[...piArgs(["--mode", "json", "-p", "--no-session"], [blockedMark, testProvider, herdrIntegration]), "say what you found"],
-		{ cwd: machine.repo, stdio: ["ignore", "pipe", "pipe"], env: childEnv(machine) },
+		{ cwd: machine.repo, detached: true, stdio: ["ignore", "pipe", "pipe"], env },
 	);
+
+	// Hold the model's reply, so the helper's turn stays open while the test watches for a
+	// lookup below. The request reaching the provider comes after the session-start and
+	// agent-start checks, which are the ones that would have spawned a lookup by then.
+	fs.writeFileSync(machine.replyHold, "");
 
 	let stdout = "";
 	let stderr = "";
@@ -1449,16 +1469,41 @@ void test("a helper agent in print mode hands back its answer and never looks up
 	});
 
 	try {
-		const code = await new Promise<number | null>((resolve) => {
-			const timer = setTimeout(() => {
-				child.kill("SIGKILL");
-			}, 20_000);
+		const exited = (): boolean => child.exitCode !== null || child.signalCode !== null;
 
-			child.once("exit", (exitCode) => {
-				clearTimeout(timer);
-				resolve(exitCode);
+		// While the reply is held, watch the stand-in factory for QUIET_MS from the request
+		// reaching the provider, breaking at once on a lookup's log line: a helper that looked
+		// up its Manager's Asks has written that line by then, and one that did not has had
+		// the same time to do it. Only then is the reply let go to end the turn. The request
+		// itself, and the helper's exit after it, take the five-minute hang limit in
+		// tests/fixtures/hang-limit.ts, so a helper hung for good fails this test naming the
+		// wait instead of holding the check, and the finally below stops it whole.
+		const hang = hangLimit();
+
+		while (lines(machine.providerLog).length === 0 && !exited()) {
+			hang.failIfHung(`the helper's request never reached the test provider\nstderr: ${stderr}`);
+
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
 			});
+		}
+
+		const requestedAt = Date.now();
+
+		while (lines(machine.factoryLog).length === 0 && Date.now() - requestedAt < QUIET_MS) {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
+		}
+
+		release(machine.replyHold);
+
+		const exitedPromise = new Promise<number | null>((resolve) => {
+			if (exited()) {resolve(child.exitCode);}
+			else {child.once("exit", (exitCode) => {resolve(exitCode);});}
 		});
+
+		const code = await hang.untilEnded(exitedPromise, "the helper never exited after its reply was let go");
 
 		assert.equal(code, 0, `the helper exits 0, not crashed on its Manager's waiting mark\nstderr: ${stderr}\nstdout: ${stdout}`);
 		assert.ok(stdout.includes("answered"), `the helper's answer is printed\nstdout: ${stdout}`);
@@ -1466,9 +1511,9 @@ void test("a helper agent in print mode hands back its answer and never looks up
 		assert.deepEqual(lines(machine.herdrLog), [], "the stand-in herdr was never started for the helper");
 		assert.deepEqual(events(machine.blockedLog), [], "no mark is raised in the helper");
 	} finally {
+		release(machine.replyHold);
 		release(machine.factoryHold);
-
-		if (child.exitCode === null) {child.kill("SIGKILL");}
+		stopProgram(child);
 	}
 });
 

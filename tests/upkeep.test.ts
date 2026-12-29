@@ -247,9 +247,9 @@ void test("a release that arrives while an update waits takes the waiting one's 
 	releaseTree(mac, "1.2", "");
 	assert.match(mac.run("factory", ["update"]).stdout, /release 1\.2/);
 
-	await until(() => mac.log("installer").includes("installed-1.2"), "installed the newer release beside the paused Run");
+	// The installer writes its log line first and version.json after it, so the wait is for the later one.
+	await until(() => readFileSync(join(mac.factory, "version.json"), "utf8").includes('"version":"1.2"'), "installed the newer release beside the paused Run");
 	assert.doesNotMatch(mac.log("installer"), /installed-1\.1/, "the release that waited was never installed");
-	assert.equal(JSON.parse(readFileSync(join(mac.factory, "version.json"), "utf8")).version, "1.2");
 });
 
 void test("an update whose newest release cannot be read yet keeps waiting, and installs once it can", async () => {

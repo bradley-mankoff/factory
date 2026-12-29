@@ -137,7 +137,7 @@ void test("an install that publishes to Tailscale on a Mac whose Tailscale stand
 		const result = mac.install();
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(result.stderr, /skipped publishing the demo videos: no tailscale/, "install says in words that it published nothing for want of a Tailscale program");
+		assert.match(result.stderr, /skipped publishing the demos: no tailscale/, "install says in words that it published nothing for want of a Tailscale program");
 		assert.equal(logOf(mac.logs.tailscale), "", "no Tailscale program was called");
 
 		// The hub's identity read asks the same resolved program, so it too names nothing and writes nothing.
