@@ -3,11 +3,10 @@
  * onto main only after its landing Ask on the root Bead is answered yes, and a promotion
  * that cuts a release brings the peer Mac to the new main. The seam is the command, run
  * as a PM would run it: `bin/land`'s promote branch, its check of the merged tree run
- * through `bin/full-check` and skipped where the pass record `bin/full-check-record`
- * holds a pass for the same tree and command, on the shared Mac in
- * tests/fixtures/land-mac.ts. The landing Ask is put in with the real `factory ask` and
- * answered with the real `factory answer`, so a test reads the gate back through the same
- * state those commands wrote. Nothing here looks inside bin/factory.
+ * through `bin/full-check`, on the shared Mac in tests/fixtures/land-mac.ts. The landing
+ * Ask is put in with the real `factory ask` and answered with the real `factory answer`,
+ * so a test reads the gate back through the same state those commands wrote. Nothing here
+ * looks inside bin/factory.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

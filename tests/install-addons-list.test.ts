@@ -7,7 +7,8 @@
  *
  * The seam is installation: scripts/install.sh runs on a temporary Mac with stand-ins at the
  * system's edges, and the test reads back each Factory pi folder's package list and outside
- * extension links. The expected lists below are the recorded result of the install before
+ * extension links. A test that asks only what the carry-over writes into the Profile runs that
+ * one step of the installer (`carried`), and does not show what the folders then load. The expected lists below are the recorded result of the install before
  * this change on the same scratch Mac: the Needed group each folder loaded, then the old
  * lines' packages in the order they named them, and a link for each extension file they
  * named that this Mac has. Nothing here looks inside install.sh.
@@ -657,7 +658,7 @@ void test("the carry-over marks person on a package folder his extensions folder
 	}
 });
 
-void test("the carry-over marks person on each shipped add-on his pi loads, one from a checkout, as a line naming the package without a version, the list then shows no difference for either, and a second install changes nothing", () => {
+void test("the carry-over marks person on each shipped add-on his pi loads, one from a checkout, as a line naming the package without a version, the list then shows no difference for either, and a second carry-over leaves the Profile as it was", () => {
 	const mac = makeMac({ profile: squashProfile });
 	const checkout = join(mac.home, "work", "checkout");
 	mkdirSync(checkout, { recursive: true });

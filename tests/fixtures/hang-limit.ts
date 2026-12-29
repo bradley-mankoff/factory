@@ -8,9 +8,13 @@
  * it detached), so a child it spawned that stayed in that group cannot outlive it holding
  * its pipes and keep the test file from ending. A child the program puts in a session of its
  * own is outside that group, and `stopProgram` does not reach it: whoever spawned it must
- * let it go, or stop it, some other way.
+ * let it go, or stop it, some other way. A program the test did not spawn itself is known only
+ * by its command line, so `commandsNaming` says which ones still work in a folder the test is
+ * about to take away.
  */
+import { execFileSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { realpathSync } from "node:fs";
 
 /** Stops a spawned program and any child it spawned that stayed in the program's process group. */
 export const stopProgram = (child: ChildProcess): void => {
@@ -18,6 +22,15 @@ export const stopProgram = (child: ChildProcess): void => {
 
 	try {process.kill(-child.pid, "SIGKILL");}
 	catch {child.kill("SIGKILL");}
+};
+
+/** The command lines of the running programs that name `folder`, by the path given or by the real one, /private first, that a program resolves it to. */
+export const commandsNaming = (folder: string): Array<string> => {
+	const spellings = [folder, realpathSync(folder)];
+
+	return execFileSync("ps", ["-axww", "-o", "command="], { encoding: "utf8" })
+		.split("\n")
+		.filter((line) => spellings.some((spelling) => line.includes(spelling)));
 };
 
 export type HangLimit = {

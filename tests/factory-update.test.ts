@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
+import { commandsNaming } from "./fixtures/hang-limit.ts";
 import { installedMac, logOf, pinnedValue, preparedMac, profileValue, projectRepo, stub, treeContents, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { once } from "./fixtures/once.ts";
@@ -346,11 +347,8 @@ const upkeep = (mac: Mac): string => spawnSync(factoryCommand(mac), ["upkeep"], 
 
 const queueIsHeld = (mac: Mac): boolean => existsSync(join(factoryRoot(mac), "run-queue.held"));
 
-/** Whether an upkeep turn started by itself for this Mac is still going, as tests/waking.test.ts reads a wake still going: the turn's command line names this Mac's factory, upkeep's turn, and no other Mac's. */
-const turnIsGoing = (mac: Mac): boolean =>
-	execFileSync("ps", ["-axww", "-o", "command="], { encoding: "utf8" })
-		.split("\n")
-		.some((line) => line.includes(realpathSync(factoryRoot(mac))) && line.includes("upkeep --turn"));
+/** Whether an upkeep turn started by itself for this Mac, and no other Mac's, is still going. */
+const turnIsGoing = (mac: Mac): boolean => commandsNaming(factoryRoot(mac)).some((line) => line.includes("upkeep --turn"));
 
 /** One Run going and one paused, as Archon lists them. */
 const oneGoingOnePaused = [{ id: "abc123", status: "running" }, { id: "def456", status: "paused" }];

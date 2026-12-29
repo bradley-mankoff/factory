@@ -2,9 +2,11 @@
  * A part switched off in PARTS is gone after the next install (fac-as77.30.6): install stops
  * the login jobs that part wrote and removes their files, and touches no other job.
  *
- * The seam is installation: scripts/install.sh runs on a temporary Mac whose stand-in
- * launchctl keeps what is loaded, and the tests read back which jobs are loaded and which
- * files are there. It misses how long a real job takes to end.
+ * The seam is the step of scripts/install.sh that sets the login jobs, `set_login_jobs`: each
+ * test runs it alone on a copy of an installed Mac whose stand-in launchctl keeps what is
+ * loaded, and reads back which jobs are loaded and which files are there. It misses how long a
+ * real job takes to end. The one whole install is the one that made the Mac, so nothing here
+ * shows that a later install reaches the step.
  */
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -51,7 +53,7 @@ const without = (files: Record<string, string>, gone: Array<string>): Record<str
 /** The calls that start or stop a job. */
 const bootCalls = (mac: Mac): Array<string> => logOf(mac.logs.launchctl).split("\n").filter((line) => /^boot/.test(line));
 
-/** What a further install must leave as it is. */
+/** What a further run of the login-job step must leave as it is. */
 const stateOf = (mac: Mac) => ({ files: jobFiles(mac), loaded: loaded(mac), calls: bootCalls(mac) });
 
 /** The four jobs of login-jobs that a running Mac can stop: factory.herdr is the fifth. */

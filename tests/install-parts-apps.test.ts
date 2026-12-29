@@ -3,9 +3,11 @@
  * an app's login job on or off in launchd, and never writes the app or its job file, which
  * belong to repos of their own.
  *
- * The seam is installation: scripts/install.sh runs on a temporary Mac whose stand-in
- * launchctl keeps what is loaded and what is disabled, and the tests read both back with the
- * app's files. It misses what a real app does when launchd ends it.
+ * The tests of what a switch does to an app's job run one step of scripts/install.sh alone,
+ * `set_login_jobs`, on a copy of an installed Mac, so they do not show that a later install
+ * reaches the step. The tests of which switches a Mac gets run the whole installer on a
+ * temporary Mac. The stand-in launchctl keeps what is loaded and what is disabled, and the
+ * tests read both back with the app's files. They miss what a real app does when launchd ends it.
  */
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

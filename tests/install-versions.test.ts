@@ -13,7 +13,8 @@
  * edges (Archon, the release's curl), and the test reads back the Archon the Mac ends with
  * and the provider receipt beside it. This catches a pin that never reaches the binary or
  * its provider; it misses what Archon itself does at Run time, which the Bead's live Runs
- * prove.
+ * prove. A test that puts its own settings file or update cache on an installed Mac runs
+ * `install_versions` alone, the step `scripts/install.sh --versions` runs.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
