@@ -255,9 +255,9 @@ function noticeText(h: Harness, pane = "pm-factory"): string {
 }
 
 /**
- * The `withheld` note one of a build's withheld nodes leaves bin/finish: the review that
- * withheld approval. Archon fills in the review's feedback before the shell runs, so the
- * note the node writes holds the review's name and nothing else.
+ * The `withheld` note the final review's standards-withheld node leaves bin/finish: the review that
+ * withheld approval. The note the node writes holds the review's name and nothing else, so a case
+ * here reads that name from the Workflow's text rather than running the node.
  */
 function withheldNote(workflow: string, id: string): string {
 	const node = nodeBlock(join(repoRoot, "workflows", "factory", workflow, `${workflow}.yaml`), id);
@@ -636,10 +636,6 @@ void test("the final review's standards withholding names that review", () => {
 // The note is the interface: bin/finish can report a review stop only when the node that
 // ended the Run leaves `withheld`, and the Notice names whichever review the note names.
 // A node that stops writing it reports the stop as a broken Run (fac-8yb).
-void test("factory-build's verdict node, which records a spec refusal inside the loop, leaves bin/finish the spec review's name", () => {
-	assert.equal(withheldNote("factory-build", "verdict"), "the spec review");
-});
-
 void test("the final review's standards-withheld node leaves bin/finish the standards review's name", () => {
 	assert.equal(withheldNote("factory-epic-review", "standards-withheld"), "the standards review");
 });
@@ -735,6 +731,22 @@ void test("a withheld epic review's Notice names no attempts (fac-as77.45.2)", (
 	assert.equal(
 		noticeText(h),
 		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the spec review, which withheld approval, so nothing was landed (base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the findings are on Bead fac-1.",
+	);
+});
+
+void test("a withheld note naming the full check says the check failed, not that a review withheld approval (fac-as77.206.1)", () => {
+	const h = makeHarness();
+	h.note("withheld", "the full check\n");
+	epicIdentifiers(h);
+
+	const result = h.run("factory-epic-review", h.beadComments([
+		"Epic review verdict in Run run-123 (factory-epic-review): base branch review-base at commit base-commit-1. Spec review withheld approval in Run run-123; the Epic branch stays unlanded:\nThe full check failed, although the review approved it.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the full check, which failed, so nothing was landed (base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the findings are on Bead fac-1.",
 	);
 });
 

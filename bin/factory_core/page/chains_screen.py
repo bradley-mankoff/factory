@@ -134,8 +134,9 @@ def set_document(program, given):
     not answer in time.
 
     Through subprocess.run with a time limit, as save_bar_settings in bars.py does, because
-    run_bounded hands a command nothing on standard input and a save sends its document
-    there. PI_CHAINS_FILE is taken out of the environment it is handed, as on a read.
+    a save hands its document on standard input in an environment of its own:
+    PI_CHAINS_FILE is taken out of the environment it is handed, as on a read, and
+    run_bounded hands a command the environment as it is.
     """
     env = {key: value for key, value in os.environ.items() if key != "PI_CHAINS_FILE"}
     try:

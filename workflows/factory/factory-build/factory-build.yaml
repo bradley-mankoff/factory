@@ -110,89 +110,10 @@ nodes:
                   required: [class, needs_manager, text]
             required: [approved, feedback, findings]
 
-        # How a round closes, and what the steps after the loop read: this step finishes
-        # last, so its output is the loop's output. A shell step, not a model: bin/review-findings
-        # says what comes next, from approved and each finding's class and needs_manager value,
-        # never from a finding's words. A review that approves while listing a finding of a
-        # class that sends work back is a refusal all the same: this step records it, briefs
-        # the next round with that finding, and declares approved false, so no later step
-        # takes the round for an approval. This step passes the review's feedback and
-        # findings on untouched, because a model copying them could mangle a character the
-        # Bead must keep. It also records a refusal and briefs the next round: a step of its
-        # own for either would need this one's answer, so it would finish last, and its
-        # output would be the loop's.
-        #
-        # A refusal is recorded when it happens, in every round: its findings go on the Bead
-        # with the words a refusal's comment has always opened with, because the attempts on
-        # a Bead are counted from those comments. bd confirms a comment on its stdout, so
-        # that goes to stderr here: this step declares an output_format, and Archon requires
-        # its whole stdout to be one JSON document. When another round follows, the start tree
-        # pi-flows kept for this round goes too, so the next round's work is judged from its
-        # own start; the file is removed here and not at a round's start, because a resume
-        # runs an unfinished round again from its start, and a removal there would make the
-        # round's own commit its baseline. The withheld note bin/finish reads is written only
-        # when no round follows: the verdict ended the loop, or this was the third refusal and
-        # the loop's rounds are spent. A Run refused once and then landed must not carry it.
-        # The refusals of this Run are counted in spec-refusal-count, and the 3 they are
-        # compared with is the loop's max_iterations: change both together.
-        #
-        # It also records the commit this review judged, in reviewed-commit, after a
-        # refusal's comment on the Bead has succeeded, so a resume after a failed comment
-        # does not take the round for one already refused. bin/work-finished then knows a
-        # later round of this same Run was already reviewed and never excuses its rework
-        # for the adopted Run's sake, and a Run that adopts this one reads the same file
-        # in this Run's artifacts folder to know whether the work standing was reviewed.
-        #
-        # The briefs travel in this output, read next round as $LOOP_PREV.verdict.output:
-        # empty in the first round, so neither prompt says anything of an earlier review
-        # there, and afterwards the work prompt holds the findings and the narrow check's
-        # command when the Run was given one. A later round refuses for a new finding only
-        # when it is a reachable error or the repair caused it, so that a Run does not spend
-        # its rounds on faults an earlier look passed over. What still stands travels on with
-        # its class, because only the last review's findings reach the mending pass and
-        # the Epic Owner.
         - id: verdict
           depends_on: [spec]
           bash: |
-            approved=$spec.output.approved
-            feedback=$spec.output.feedback
-            findings=$spec.output.findings
-            lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
-            next=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" next "$approved") || exit $?
-            if [ "$next" != done ]; then
-              bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
-            $feedback
-            $lines
-            The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." >&2 || exit $?
-              count_file="$ARTIFACTS_DIR/spec-refusal-count"
-              count=0
-              if [ -f "$count_file" ]; then count=$(cat "$count_file"); fi
-              count=$((count + 1))
-              printf '%s\n' "$count" >"$count_file"
-              if [ "$next" = rework ] && [ "$count" -lt 3 ]; then
-                rm -f "$ARTIFACTS_DIR/flows-start-tree"
-              else
-                printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
-              fi
-            fi
-            judged=$(git rev-parse HEAD) || exit $?
-            printf '%s\n' "$judged" >"$ARTIFACTS_DIR/reviewed-commit"
-            rework_brief=
-            earlier_findings=
-            if [ "$next" = rework ]; then
-              rework_brief=$(printf 'The spec review withheld approval of your last round: %s\n\n%s' "$feedback" "$lines")
-              if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
-                rework_brief=$(printf '%s\n\nBefore you finish, run the narrow check for this Bead: %s' "$rework_brief" "$INPUTS_CHECK_COMMAND")
-              fi
-              rework_brief=$(printf '%s\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Owner judges your reasons from the last message.' "$rework_brief")
-              earlier_findings=$(printf 'This is a later round. The spec review said: %s\n\nCheck each earlier finding below and what its repair broke. Carry forward, with its class, every earlier finding that still stands, small ones and notes included. The same fault in a place the repair left standing counts as found before: name the cause that settles every such case. Refuse for a new finding only when it is a reachable_error, because the change loses work a person did or a person would meet it as a crash, or when the repair caused it. Every other new finding is a note, or small when it is no more than that.\n\n%s' "$feedback" "$lines")
-            fi
-            effective=false
-            if [ "$next" = done ]; then effective=true; fi
-            python3 - "$next" "$effective" "$feedback" "$findings" "$rework_brief" "$earlier_findings" <<'PYEOF'
-            import json, sys
-            print(json.dumps({"next": sys.argv[1], "approved": sys.argv[2] == "true", "feedback": sys.argv[3], "findings": json.loads(sys.argv[4] or "[]"), "rework_brief": sys.argv[5], "earlier_findings": sys.argv[6]}))
-            PYEOF
+            printf '%s' $spec.output.findings | "$HOME/.local/share/factory/bin/review-verdict" --approved $spec.output.approved --feedback $spec.output.feedback
           output_format:
             type: object
             properties:
