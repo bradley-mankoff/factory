@@ -324,10 +324,10 @@ def refresh_extensions_folder(pi, folder):
 def chains_file():
     """The Chains file this Mac's Profile names, or the default under ~/.config/factory.
 
-    The Profile writes the path with $HOME unexpanded, the way install sources it, so the
-    value is expanded the way a shell sourcing the Profile expands it.
+    The settings list hands the value over with a leading ~ filled in with the home
+    folder, quoted in the Profile or not, so this reader asks it as it stands.
     """
-    return os.path.expanduser(settings.get_value("CHAINS"))
+    return settings.get_value("CHAINS")
 
 
 def missing_model_roles():

@@ -145,14 +145,17 @@ profile_set() {
 	mv "$profile.new" "$profile"
 }
 
-# One KEY's value as the Profile gives it, with $HOME and the rest of the shell's words
-# expanded, so a step reads the same path install and the pi folders read.
+# One KEY's value in use, asked of the one settings list in the tree this step runs in
+# (fac-as77.145.11): a mistyped line keeps its last good value with its warning on
+# standard error, as install reads it, and a key the Profile does not name gives the
+# list's default. Fails where there is no Profile, as the steps reading through here
+# have always been told. The add-ons step reads PARTS as written instead, below.
 profile_value() {
 	[ -f "$profile" ] || return 1
 	(
 		unset "$1"
-		# shellcheck source=/dev/null
-		. "$profile"
+		profile_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$src/bin" "$1") || return 1
+		eval "$profile_settings"
 		eval "printf '%s' \"\${$1-}\""
 	)
 }
@@ -702,8 +705,17 @@ set_addon() {
 addons_step() {
 	factory_parts=$(addons_py parts)
 	vetted_packages=$(addons_py vetted)
+	# PARTS is read as written, through the add-ons program that reads it through the
+	# settings module, not as resolved: this step edits the list, so it keeps names it
+	# does not offer — a later Factory's part among them — and `none`, this step's saved
+	# "no part ticked", apart from the empty line nobody has chosen from yet. A resolved
+	# reading would drop both to the last good value or the default.
+	saved_parts=$(addons_py saved-parts --profile "$profile") || {
+		echo "$saved_parts" >&2
+		exit 1
+	}
 	parts_list=
-	for name in $(profile_value PARTS | tr '\r' ' '); do
+	for name in $(printf '%s' "$saved_parts" | tr '\r' ' '); do
 		parts_list=$(list_add "$parts_list" "$name")
 	done
 	parts_saved=$parts_list
@@ -762,19 +774,14 @@ GUIDE
 }
 
 # The phone choice (fac-amz.3): none by default, or Heeler on request. The Profile records
-# the choice. A call with no choice keeps the phone the Profile already names, except a
-# retired value from before the phone offered only Heeler (fac-38p.1), which is
-# read as none; "not now" passes --none.
+# the choice. A call with no choice keeps the phone the Profile already names, as the
+# settings list resolves it; "not now" passes --none.
 phone_step() {
 	choice=${phone_choice:-}
 	if [ -z "$choice" ]; then
 		choice=$(profile_value PHONE) || choice=
 	fi
 	choice=${choice:-none}
-	case "$choice" in
-	heeler | none) ;;
-	*) choice=none ;;
-	esac
 	if [ "$yes" != --yes ]; then
 		echo "Heeler shows each Project Manager on your phone, and whether one waits on you. Set it up?"
 		echo "Yes: $src/scripts/setup phone --yes --heeler. No: $src/scripts/setup phone --yes --none, and Heeler can be added later."

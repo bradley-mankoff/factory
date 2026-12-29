@@ -4,7 +4,7 @@ A script decides this, never an agent: the GM, the live page's button and the en
 work all run the same `factory wake`, and a clock or an always-on agent can later.
 
 A project holds one of this Mac's places (the Profile's MAX_PROJECTS: four unless it says
-otherwise, and `none` for no limit) while an Epic Manager of it is up, a Run of it is going, its Project Manager or an Epic
+otherwise, `none` for no limit, and 0 for no project set going by itself) while an Epic Manager of it is up, a Run of it is going, its Project Manager or an Epic
 Owner is working, or it was woken in the last few minutes and has not started yet. A project goes
 next when all of these hold: it is active on the roadmap, its priority is at or above the floor,
 it holds no place, it was not woken in the last three hours, and it has something to do, which is
@@ -145,10 +145,19 @@ def paused():
         return None
 
 
+def limit_number(value):
+    """A limit the settings list allows, as a number to count against, a billion at most.
+    The list allows a number of any length, and int() refuses one of thousands of digits;
+    eleven digits already pass the cap, so the rest are never read."""
+    return min(int(value.lstrip("+0")[:11] or "0"), 10**9)
+
+
 def project_limit():
-    """The most projects that may be going at once on this Mac, or None for no limit."""
-    named = settings.get_value("MAX_PROJECTS").lower()
-    return None if named == "none" else int(named)
+    """The most projects that may be going at once on this Mac, or None for no limit:
+    the empty value, which is how the settings list reads a hand-typed none and
+    an empty line."""
+    named = settings.get_value("MAX_PROJECTS")
+    return None if named == "" else limit_number(named)
 
 
 def free_places(held, limit):

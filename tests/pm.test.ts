@@ -112,6 +112,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
 	printf 'env.FACTORY_BEAD_CHECK=%s\\n' "\${FACTORY_BEAD_CHECK-<unset>}"
 	printf 'env.FACTORY_SPEC_REVIEW=%s\\n' "\${FACTORY_SPEC_REVIEW-<unset>}"
+	printf 'env.SPEC_REVIEW=%s\\n' "\${SPEC_REVIEW-<unset>}"
 	printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
 	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
 	for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
@@ -157,16 +158,20 @@ exit 0
 	// and refuse the default herdr server for a Run's (fac-as77.54).
 	cleanStart(baseEnv);
 	// The calling shell's live Archon home and Notice file are a Manager's launch
-	// settings, not this test's: start exports the Archon home it inherits when the
-	// Profile names none and registers an Epic's repo there, so the child carries
-	// the scratch home below and no inherited Notice file (fac-as77.41.1).
+	// settings, not this test's: start takes Archon's home from the settings list
+	// (its default under this scratch HOME when the Profile names none) and registers
+	// an Epic's repo there, so the child carries the scratch home below and no
+	// inherited Notice file (fac-as77.41.1, fac-as77.145.3).
 	delete baseEnv.ARCHON_HOME;
 	delete baseEnv.FACTORY_NOTICES_FILE;
 	// A Run's shell may carry a hold command of its own; a test reads what start set, and
 	// never one inherited from the Run that runs it, unless the test names one itself.
 	delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
-	// A Run's shell may carry the resolved Spec review setting; a test reads what start
-	// resolved from the stand-in Mac's files, never one inherited from the Run (fac-as77.4).
+	// A Run's shell may carry either Spec review name; a test reads neither inherited.
+	// start clears SPEC_REVIEW itself instead of fixing it in the Manager's
+	// environment, so a test reads it unset. Nothing reads FACTORY_SPEC_REVIEW and
+	// start no longer mentions it, so an inherited one would pass through; deleting
+	// it here keeps a test's reading unset for the same reason.
 	delete baseEnv.FACTORY_SPEC_REVIEW;
 	delete baseEnv.SPEC_REVIEW;
 	let count = 0;
@@ -179,9 +184,10 @@ exit 0
 			HERDR_LOG: herdrLog,
 			ARCHON_LOG: archonLog,
 			// The scratch Archon home inside the test's temporary HOME, where the
-			// stand-in Archon above sits: a Profile naming another home overwrites
-			// it as start reads the Profile, and a Profile naming none leaves this
-			// scratch one standing, never the calling shell's live home (fac-as77.41.1).
+			// stand-in Archon above sits: a Profile naming another home stands as
+			// start reads the settings list, and one naming none gives the list's
+			// default under this HOME, the same folder, never the calling shell's
+			// live home (fac-as77.41.1, fac-as77.145.3).
 			ARCHON_HOME: path.join(home, ".local", "share", "factory", "archon"),
 			// The launcher must replace this, not pass an inherited one through: a Project
 			// Manager runs in the Factory's own pi folder (fac-0r6.1).
@@ -275,6 +281,8 @@ function scratchFactory(h: ReturnType<typeof makeHarness>): string {
 		fs.copyFileSync(source, copy);
 		fs.chmodSync(copy, fs.statSync(source).mode);
 	}
+
+	fs.cpSync(path.join(repoRoot, "bin", "factory_core"), path.join(factory, "bin", "factory_core"), { recursive: true });
 
 	for (const name of everyManagerSkill) {
 		const dir = path.join(factory, "pm-agent", "skills", name);
@@ -1209,6 +1217,8 @@ void test("a first start in a linked worktree trusts that worktree in the Manage
 		fs.chmodSync(copy, fs.statSync(source).mode);
 	}
 
+	fs.cpSync(path.join(repoRoot, "bin", "factory_core"), path.join(factory, "bin", "factory_core"), { recursive: true });
+
 	const pmAgent = path.join(factory, "pm-agent");
 	fs.mkdirSync(pmAgent, { recursive: true });
 	const trustFile = path.join(pmAgent, "trust.json");
@@ -1238,6 +1248,98 @@ void test("the Profile's settings win when a project's .env names the same keys"
 	assert.equal(result.status, 0, result.stderr);
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.args[1], "test-provider/from-the-profile", "the model stays the Mac's");
+});
+
+void test("a mistyped BOARD_PORT in the Profile starts the Manager on the last good port and warns once", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nBOARD_PORT=4400\n" });
+	const profilePath = path.join(h.home, ".config", "factory", "profile");
+
+	const first = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(first.status, 0, first.stderr);
+	assert.equal(h.readLaunch(first.capture).env.BEADS_BOARD_PORT, "4400", "the good port stands on the first start");
+
+	fs.writeFileSync(profilePath, "PM_MODEL=test-provider/chosen-model\nBOARD_PORT=banana\n");
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(result.status, 0, result.stderr);
+
+	const launch = h.readLaunch(result.capture);
+	assert.equal(launch.env.BEADS_BOARD_PORT, "4400", "the last good port stands, never the mistyped one");
+	assert.equal(launch.args[1], "test-provider/chosen-model", "the Manager still starts on its chain");
+	assert.match(result.stderr, /BOARD_PORT='banana'/, "the warning names what the Profile holds");
+	assert.match(result.stderr, /the last good value '4400' is in use meanwhile/, "the warning names the value in use");
+	assert.equal(result.stderr.split("is in use meanwhile").length - 1, 1, "the warning is said once");
+});
+
+void test("a mistyped SPEC_REVIEW in the project's file warns once naming the file, and fixes no choice in the Manager's environment", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=self\n" });
+	fs.mkdirSync(path.join(h.repo, ".archon"), { recursive: true });
+	const envPath = path.join(h.repo, ".archon", ".env");
+
+	fs.writeFileSync(envPath, "SPEC_REVIEW=ask\nFACTORY_CHECK=true\n");
+	const first = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(first.status, 0, first.stderr);
+	assert.equal(first.stderr, "", "the good choice warns about nothing");
+	assert.equal(h.readLaunch(first.capture).env.FACTORY_SPEC_REVIEW, "<unset>", "no Spec review choice is fixed in the environment at the start");
+	assert.equal(h.readLaunch(first.capture).env.SPEC_REVIEW, "<unset>", "not the raw name either: who approves is read when the planner needs it");
+
+	fs.writeFileSync(envPath, "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n");
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(result.status, 0, result.stderr);
+
+	const launch = h.readLaunch(result.capture);
+	assert.equal(launch.env.FACTORY_SPEC_REVIEW, "<unset>", "the mistyped choice is fixed nowhere in the environment");
+	assert.equal(launch.env.SPEC_REVIEW, "<unset>", "neither is the mistyped word carried through");
+	assert.match(result.stderr, /SPEC_REVIEW='akk'/, "the warning names what the project's file holds");
+	assert.match(result.stderr, /\.archon[/\\]\.env/, "the warning names the project's file");
+	assert.match(result.stderr, /the last good value 'ask' is in use meanwhile/, "the warning names the value in use");
+	assert.equal(result.stderr.split("is in use meanwhile").length - 1, 1, "the warning is said once");
+	assert.equal(fs.readFileSync(envPath, "utf8"), "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n", "the project's file is unchanged");
+});
+
+void test("a Profile that cannot be read at all warns once at a Manager's start that every setting stands on its last good value or its default", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nBOARD_PORT=4400\n" });
+	const profilePath = path.join(h.home, ".config", "factory", "profile");
+
+	const first = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(first.status, 0, first.stderr);
+
+	// An unclosed quote mark: the shell cannot read the file at all, so no setting's
+	// own line stands, and each keeps the value the good start noted.
+	fs.writeFileSync(profilePath, 'PM_MODEL=test-provider/chosen-model\nBOARD_PORT=4400\nGIT_NAME="Ann\n');
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(result.status, 0, result.stderr);
+
+	const launch = h.readLaunch(result.capture);
+	assert.equal(launch.env.BEADS_BOARD_PORT, "4400", "the last good port stands while the file cannot be read");
+	assert.equal(launch.args[1], "test-provider/chosen-model", "the Manager still starts on its last good chain");
+	assert.match(result.stderr, /the Profile at ~\/.config\/factory\/profile is not a shell file the shell can read/, "the warning names the file and the shell's own trouble");
+	assert.match(result.stderr, /every setting stands on its last good value, or its default where none was noted, until the file is right/, "the one warning covers every setting, not the one setting first asked for");
+	assert.equal(result.stderr.split("every setting stands on its last good value").length - 1, 1, "the warning is said once");
+	assert.doesNotMatch(result.stderr, /is in use meanwhile/, "no one setting's warning is printed in its place");
+});
+
+void test("a mistyped project choice is still warned about beside the one warning for a Profile that cannot be read", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=self\n" });
+	const profilePath = path.join(h.home, ".config", "factory", "profile");
+	fs.mkdirSync(path.join(h.repo, ".archon"), { recursive: true });
+	const envPath = path.join(h.repo, ".archon", ".env");
+
+	fs.writeFileSync(envPath, "SPEC_REVIEW=ask\nFACTORY_CHECK=true\n");
+	const first = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(first.status, 0, first.stderr);
+	assert.equal(first.stderr, "", "the good choice warns about nothing");
+
+	fs.writeFileSync(envPath, "SPEC_REVIEW=akk\nFACTORY_CHECK=true\n");
+	fs.writeFileSync(profilePath, 'PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=self\nGIT_NAME="Ann\n');
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(result.status, 0, result.stderr);
+
+	assert.match(result.stderr, /every setting stands on its last good value, or its default where none was noted, until the file is right/, "the one warning for this Mac's file stands first");
+	assert.equal(result.stderr.split("every setting stands on its last good value").length - 1, 1, "that warning is said once");
+	assert.match(result.stderr, /SPEC_REVIEW='akk'/, "the project's mistyped choice is still named");
+	assert.match(result.stderr, /\.archon[/\\]\.env/, "the project's warning still names its file");
+	assert.match(result.stderr, /the last good value 'ask' is in use meanwhile/, "the project's warning still names the value in use there");
+	assert.equal(result.stderr.split("is in use meanwhile").length - 1, 1, "only the project's own warning says so, beside the one sentence");
 });
 
 /** The name bin/pm-pane prints for a folder, read back exactly as the command prints it. */

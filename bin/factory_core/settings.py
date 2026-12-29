@@ -6,7 +6,9 @@ included (fac-as77.145.1, fac-as77.145.2), so no program acts on a wrong value a
 program ignored. The
 Profile (`~/.config/factory/profile`) is a shell file: a value in use is what a shell
 sourcing it would leave — the last line for a key wins, and a value may refer to the
-home folder or another line — and a missing or empty key gives the entry's default.
+home folder or another line — and a missing key gives the entry's default, and an empty
+one gives it too, except where the entry has a default and allows none, where an empty
+line reads as the word none.
 Writing changes only that key's assignment — every physical line of it, with an
 `export` prefix and a trailing comment kept — (or adds one, or removes it when the new
 value is the default), leaves every other line and comment byte for byte, is atomic,
@@ -22,25 +24,66 @@ Install's one-time move of old lines into ADDONS and PARTS is written here too
 Two settings a project chooses for itself (SPEC_REVIEW and LANDING, under their project
 keys) are also read and written here in the project's one settings file, `.archon/.env`
 in its main checkout: a reading takes the project's own allowed value where it names one,
-else this Mac's, and a writing changes only that key's assignment there, leaving every
-other line as it was, or removes every assignment for the key when the project's own value
-is taken away. The settings list names, under each of those two, every listed project whose
+else this Mac's present value, and a writing changes only that key's assignment there,
+leaving every other line as it was, or removes every assignment for the key when the project's own value
+is taken away. What a project last had — its own allowed value, or none — is noted in the
+same record as the Profile's last good values, by main checkout and setting, so a mistyped
+project value or a project file that cannot be read keeps the noted choice: its own value,
+or this Mac's present value where it had none, or the setting's default where nothing was
+ever noted, each with a warning naming the project. A missing file, a missing key and an
+empty value are no mistake: the project has no choice of its own and follows this Mac. The
+settings list names, under each of those two, every listed project whose
 own value differs from this Mac's, as data beside the setting for the status page's Settings
-page to show.
+page to show, and each mistyped project's warning stands apart beside the setting with them.
+A value typed by hand reads as a saved value would stand: a yes-or-no value in any
+case reads in lowercase, and a folder or file value whose leading `~` a quoted
+value kept from the shell reads with the home folder filled in. Reading changes
+no text in the Profile for either.
+
+A shell program asks `shell_values` for every key it needs in one call, and for a
+project choice it names that key as one resolved here: it hands back assignments a
+shell can take in safely, each value quoted wherever it needs it so nothing it holds
+can run as a command, beside each warning said once. No other program reads the
+Profile itself; the installer and the guided setup ask this module too, from the
+tree each runs in (fac-as77.145.11).
+
+A setting whose change counts only after Apply is marked saved, not applied yet while
+the value in use differs from the one the last successful install ran with, both in
+the form a saved value is kept in, so a hand edit is marked too and any successful
+install clears it. A successful install notes those values under `applied` in the
+same record (`record_applied`, asked for by the installer through this module's
+shell face at its successful end); until an install has noted them, nothing is marked,
+so values an earlier install put in place before this noting existed do not all stand
+marked at once. The installer captures the values for those settings in the very
+reading it reads the Profile for, keeps that capture in its own hands — never in this
+record — and at its successful end hands it back whole to be noted, with the values it
+rewrites itself (Whether Claude is used, and the status page's login and name) put in
+their place, never the Profile as it stands at its end. Two installs running at once
+therefore cannot mix their captures, a change saved while an installer runs keeps its
+mark, and a failed install notes nothing.
 
 Reading keeps the last good value of every setting. This module notes each allowed
-value as it is read or saved, in its own record at
+value as it is read or saved — this Mac's from the Profile, and each project's own value
+or the lack of one from its settings file — in its own record at
 `~/.local/share/factory/settings-last-good.json`, never edited by hand. A value in
 the file that is not allowed leaves the record alone: the noted value is used, or
 the entry's default when none was noted, and the reading carries a warning naming
 what the file holds, what is allowed and the value in use. One trailing carriage
 return is dropped before a value is checked, so a Profile with Windows line endings
-reads as it was meant and warns about nothing. A missing or empty key is no
-mistake and gives the default, with no warning. A Profile the shell cannot read at
+reads as it was meant and warns about nothing. A missing key and an empty one
+are no mistake and give no warning. A hand-typed none, in any case,
+where none is allowed and no choice bears that name, is no value either: it reads
+as empty, never as the word none a program could take for an address or a name;
+where none means no it reads as no, and where none is itself a choice it stands.
+A Profile the shell cannot read at
 all — it does not parse under `sh -n`, it is not UTF-8 text, or sourcing it ends
 before every value can be taken — counts as wrong for every setting: each reading
 gives the setting's last good value, or its default, with a warning naming the
-file and the trouble (the shell's own error where it has one). No reading ever
+file and the trouble (the shell's own error where it has one). A reading for one
+setting warns for that setting, as the list does beside it; `shell_values` and
+the status page's main page say the one trouble in one sentence covering every
+setting instead, beside any project's own warning, both through
+`collapsed_warnings` on the one reading each already made. No reading ever
 changes the Profile's text because a value is wrong. Changing a setting is
 stricter: the Profile is parsed with the same shell that sources it before a
 change, the rewritten text is parsed the same way before it is written, and a
@@ -56,7 +99,9 @@ outside the changed assignment's span, not by comparing expanded values: another
 line may refer to the setting being changed, so its value moving with the change is
 what the file says, and the change reports each such setting with its old and new
 value instead of refusing. A leading `~/` typed for a folder or file setting, or for
-a word of a list of paths, is saved as the full home path it names.
+a word of a list of paths, is saved as the full home path it names, and a quoted
+`~/` typed by hand for a folder or file setting reads back with that home folder
+filled in.
 """
 
 import contextlib
@@ -66,10 +111,11 @@ import json
 import os
 import re
 import subprocess
+import sys
 import textwrap
 
 from factory_core import addons as addons_module
-from factory_core.place import file_value, value_in_text
+from factory_core.place import file_value_with_trouble, value_in_text
 from factory_core.reads import git_at
 
 
@@ -153,9 +199,8 @@ SETTINGS = [
     _entry(
         "CLAUDE", "Whether Claude is used",
         "Whether Claude is used on this Mac, through the Claude bridge. While a Factory pi folder still holds the bridge, install returns CLAUDE to yes at its next run, so hand-removing yes here undoes nothing by itself.",
-        "yes or no", "", "Models", "after Apply",
+        "yes or no", "no", "Models", "after Apply",
         allows_none=True,
-        none_means="Claude is not used on this Mac",
     ),
     _entry(
         "PROJECTS_DIR", "Folder new projects go in",
@@ -206,15 +251,15 @@ SETTINGS = [
     ),
     _entry(
         "MAX_RUNS", "Runs building at once",
-        "How many Runs may build at the same moment on this Mac, machine-wide across every project, research Runs and epic reviews included, so the Mac stays responsive. A start that finds every slot held queues in the build order and starts by itself when a slot frees.",
+        "How many Runs may build at the same moment on this Mac, machine-wide across every project, research Runs and epic reviews included, so the Mac stays responsive. A start that finds every slot held queues in the build order and starts by itself when a slot frees. 0 lets no new start begin while the Runs already building finish, and raising it again lets the waiting starts go at once.",
         "whole number", "4", "Runs and checks", "at once",
-        minimum=1,
+        minimum=0,
     ),
     _entry(
         "MAX_PROJECTS", "Projects going at once",
-        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free, counting one with an open Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set going whatever it says.",
+        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free, counting one with an open Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set going whatever it says. 0 sets no project going by itself while those already going carry on, and one the person names still starts. An empty line means no limit, and a missing one the default.",
         "whole number", "4", "Runs and checks", "at once",
-        minimum=1,
+        minimum=0,
         allows_none=True,
         none_means="every project that has work is set going",
     ),
@@ -307,6 +352,9 @@ SETTINGS = [
 
 BY_KEY = {entry["key"]: entry for entry in SETTINGS}
 
+# The two settings a project chooses for itself, by the key its own settings file names.
+_BY_PROJECT_KEY = {one["project_key"]: one for one in SETTINGS if one["project_key"]}
+
 _SAFE_WORD = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")
 
 
@@ -315,9 +363,47 @@ def profile_path():
     return os.path.join(os.path.expanduser("~"), ".config", "factory", "profile")
 
 
+def _home_folders():
+    """The home folder as written and with its own links resolved, each once."""
+    homes = []
+    for home in (os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~"))):
+        home = home.rstrip("/")
+        if home and home != "/" and home not in homes:
+            homes.append(home)
+    return homes
+
+
+def _shown_path(path):
+    """A path as a sentence names it: the home folder written as ~, and any other path as it stands.
+
+    The home folder and the path are each tried as written and with links resolved, so a
+    home reached through a link (/tmp standing for /private/tmp) writes as ~ either way,
+    and the terminal says the same short path the page shows."""
+    homes = _home_folders()
+    for candidate in (path, os.path.expanduser(path), os.path.realpath(os.path.expanduser(path))):
+        for home in homes:
+            if candidate == home:
+                return "~"
+            if candidate.startswith(home + "/"):
+                return "~" + candidate[len(home) :]
+    return path
+
+
 def _default(entry):
     """An entry's default as a value in use, with a leading `~` read as the home folder."""
     return os.path.expanduser(entry["default"])
+
+
+def _none_means_no(setting):
+    """Whether a setting's none is its no: a yes-or-no setting may hold none or nothing in the file for no, without none standing as a choice beside no."""
+    return setting["kind"] == "yes or no" and setting["allows_none"]
+
+
+def _empty_line_is_none(setting):
+    """Whether an empty line reads as the word none: where a setting has a default
+    of its own and allows none, an empty line is none, and a missing line alone
+    gives the default. Every other empty line gives the default as before."""
+    return setting["allows_none"] and bool(setting["default"])
 
 
 def allowed_words(entry):
@@ -329,7 +415,7 @@ def allowed_words(entry):
             words += " or none"
         return words
     if kind == "yes or no":
-        return "yes or no" + (" or none" if entry["allows_none"] else "")
+        return "yes or no"
     if kind == "priority":
         return "P0 to P4" + (" or none" if entry["allows_none"] else "")
     if kind == "whole number":
@@ -377,7 +463,7 @@ def entry(key):
 
 
 def _refuse_value(entry, value):
-    raise Refused(f"'{value}' is not allowed for {entry['name']} ({entry['key']}): it takes {allowed_words(entry)}")
+    raise Refused(f"'{value}' is not allowed for {entry['name']}: it takes {allowed_words(entry)}")
 
 
 def _decimal_compare(text, bound):
@@ -413,9 +499,11 @@ def _canonical(entry, value):
         _refuse_value(entry, "a value with a line break")
     # Where an entry allows none, the word none stands for no value in every kind,
     # so a name, address, folder or list is never saved holding the literal word. A setting with
-    # a default keeps the word, because an empty line there reads as the default.
+    # a default keeps the word in the Profile, because saving none as empty there would
+    # take its line away and read as the default, not as none; where none means no, it
+    # saves as no instead.
     if entry["allows_none"] and value.lower() == "none":
-        return "none" if entry["default"] else ""
+        return "no" if _none_means_no(entry) else ("none" if entry["default"] else "")
     kind = entry["kind"]
     if kind == "priority":
         match = re.fullmatch(r"[Pp]([0-4])", value)
@@ -443,7 +531,7 @@ def _canonical(entry, value):
         if lowered == "yes":
             return "yes"
         if lowered == "no" or (entry["allows_none"] and lowered == ""):
-            return "" if entry["allows_none"] else "no"
+            return "no"
         _refuse_value(entry, value)
     if kind == "list of words":
         # A leading ~ on a word names the home folder, as it does for a folder or
@@ -465,6 +553,27 @@ def _canonical(entry, value):
     return value
 
 
+def value_in_saved_form(key, value):
+    """A value allowed on read, in the one form a saved value is kept in, by key in any case.
+
+    A hand-written allowed value may stand in another case, with a leading `+`, or over several
+    lines — forms a one-line control cannot hold and an untouched save must not destroy. A list's
+    words stand space-separated however the file spans them, and a line break in any other kind
+    stands as a space, as a warning names it; the add-ons keep their lines as written. An empty
+    value stands for the word none where none is allowed, as a save sends it. A value this form
+    refuses stands as it was read."""
+    setting = entry(key)
+    if setting["kind"] == "add-ons":
+        # One add-on on each line however the file's lines end: a Windows editor's carriage
+        # returns are not part of any line, and a browser's text box reads lines back without them.
+        return value.replace("\r\n", "\n").replace("\r", "\n")
+    shown = " ".join(value.split()) if setting["kind"] == "list of words" else value.replace("\r", " ").replace("\n", " ")
+    try:
+        return _canonical(setting, shown if shown else "none")
+    except Refused:
+        return value
+
+
 def _shell_parse_error(path):
     """The shell's own error for a file it cannot parse, as one line, or None."""
     try:
@@ -483,7 +592,7 @@ def _require_parses(path, shown_as=None):
     `shown_as` names a scratch file by the real Profile it stands for, so a check
     of rewritten text never shows a person a temporary file's name.
     """
-    shown = shown_as or path
+    shown = _shown_path(shown_as or path)
     error = _shell_parse_error(path)
     if error is not None:
         raise Refused(f"the Profile at {shown} is not a shell file the shell can read ({error.replace(path, shown)})")
@@ -511,7 +620,8 @@ def _sourced_values(profile, shown_as=None):
 def profile_values(profile, keys):
     """What a Profile holds for `keys`, as a shell sourcing it would leave them, or a
     refusal: for a reader of a setting's lines as written, with no last good value in
-    their place, and of keys the list no longer holds."""
+    their place, and of keys the list no longer holds. A key no line sets is absent,
+    as a shell leaves it unset, where a key set empty stands as ""."""
     return _source(profile, None, keys)
 
 
@@ -524,13 +634,16 @@ def _source(profile, shown_as, keys=None):
     values at all. A Profile the shell cannot parse (`sh -n` with the same shell) is
     refused rather than guessed at: sourcing a broken file under `sh -c` reports the
     error and carries on, which would read a swallowed line as an empty value and
-    could lose it on the next rewrite.
+    could lose it on the next rewrite. A key no line sets is left out of the values,
+    and a key set empty stands as "": each printed line carries an `x` before the
+    value exactly where the shell found the key set (`${KEY+x}`), so the two are
+    told apart here, once, and every reading follows.
     """
     if not os.path.isfile(profile):
         return {}
     _require_parses(profile, shown_as)
     keys = keys or [entry["key"] for entry in SETTINGS]
-    prints = "; ".join(f'printf "__{key}__=%s\\n" "${{{key}-}}"' for key in keys)
+    prints = "; ".join(f'printf "__{key}__=%s%s\\n" "${{{key}+x}}" "${{{key}-}}"' for key in keys)
     script = "unset " + " ".join(keys) + '; . "$1"; ' + prints
     try:
         sourced = subprocess.run(
@@ -544,22 +657,25 @@ def _source(profile, shown_as, keys=None):
         try:
             output = sourced.stdout.decode("utf-8")
         except UnicodeDecodeError:
-            raise Refused(f"the Profile at {shown_as or profile} is not UTF-8 text")
+            raise Refused(f"the Profile at {_shown_path(shown_as or profile)} is not UTF-8 text")
         # Split on the newline the prints add only: a value holding a Unicode line
         # separator or a form feed is that character, never a line break.
         if output.endswith("\n"):
             output = output[:-1]
         current = None
+        seen = set()
         for line in output.split("\n") if output else []:
             match = re.fullmatch(r"__(%s)__=(.*)" % "|".join(keys), line)
             if match:
                 current = match.group(1)
-                values[current] = match.group(2)
-            elif current is not None:
+                seen.add(current)
+                if match.group(2).startswith("x"):
+                    values[current] = match.group(2)[1:]
+            elif current is not None and current in values:
                 values[current] += "\n" + line
-        if len(values) == len(keys):
+        if seen == set(keys):
             return values
-    raise Refused(f"the Profile at {shown_as or profile} could not be read as a shell file")
+    raise Refused(f"the Profile at {_shown_path(shown_as or profile)} could not be read as a shell file")
 
 
 def _in_use_value(entry, values):
@@ -568,10 +684,22 @@ def _in_use_value(entry, values):
     The change machinery reads and checks rewritten Profile text through this:
     a rewritten text is held to the exact value it was written with, so it
     takes no last-good fallback. Readings for anyone else go through
-    `_resolve_setting`, below.
+    `_resolve_setting`, below. A hand-typed leading `~` on a folder or file, or
+    capitals in a yes-or-no value, read here as the saved form they would be
+    handed over in on any reading (`_as_a_saved_value`); the values a change
+    writes already stand in that form, so the check against them is unchanged.
+    A key no line set is absent from `values` and gives the default, where a key
+    set empty gives the default too — or the word none, read as no where none
+    means no, where `_empty_line_is_none` says so, as `_resolve_setting` reads it.
     """
-    value = values.get(entry["key"], "")
-    return _default(entry) if value == "" else value
+    value = values.get(entry["key"])
+    if value is None:
+        raw = _default(entry)
+    elif value == "":
+        raw = _with_none_as_no(entry, "none") if _empty_line_is_none(entry) else _default(entry)
+    else:
+        raw = value
+    return _as_a_saved_value(entry, raw)
 
 
 def _last_good_path():
@@ -579,29 +707,89 @@ def _last_good_path():
     return os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "settings-last-good.json")
 
 
-def _read_last_good():
-    """The noted last good values by key. A missing or unreadable record notes none."""
+# Nothing noted yet for a project's setting, against a noted None (a project that had no
+# choice of its own) and a noted value.
+_NEVER_NOTED = object()
+
+
+def _read_last_good_record():
+    """The whole record as it stands. A missing or unreadable record notes none."""
     try:
         with open(_last_good_path(), encoding="utf-8") as handle:
             recorded = json.load(handle)
     except (OSError, ValueError):
         return {}
-    if not isinstance(recorded, dict):
+    return recorded if isinstance(recorded, dict) else {}
+
+
+def _read_last_good():
+    """The noted last good values by key. A missing or unreadable record notes none."""
+    return {
+        key: value
+        for key, value in _read_last_good_record().items()
+        if key in BY_KEY and isinstance(value, str)
+    }
+
+
+def _counts_after_apply(setting):
+    """Whether a change to this setting counts only once the installer has run again."""
+    return setting["effect"] == "after Apply"
+
+
+def _read_applied():
+    """The values the last successful install ran with, by key, as it noted them. A record
+    with no such note — every record an install wrote before this noting existed — notes
+    none, and a note naming no setting in the list or holding no text is ignored."""
+    applied = _read_last_good_record().get("applied")
+    if not isinstance(applied, dict):
         return {}
-    return {key: value for key, value in recorded.items() if key in BY_KEY and isinstance(value, str)}
+    return {key: value for key, value in applied.items() if key in BY_KEY and isinstance(value, str)}
 
 
-def _note_last_good(updates):
+def _read_project_last_good():
+    """What each project last had, by its main checkout then its settings file's keys: its
+    own allowed value, or None where it had none. A project or setting the record does not
+    note is absent, and a noted entry that is neither an allowed value nor none is ignored,
+    so a record written before a project was noted reads as noting nothing."""
+    projects = _read_last_good_record().get("projects")
+    if not isinstance(projects, dict):
+        return {}
+    noted = {}
+    for main, by_key in projects.items():
+        if not isinstance(main, str) or not isinstance(by_key, dict):
+            continue
+        own = {}
+        for project_key, value in by_key.items():
+            setting = _BY_PROJECT_KEY.get(project_key)
+            if setting is None:
+                continue
+            if value is None:
+                own[project_key] = None
+            elif isinstance(value, str) and _allowed_on_read(setting, value):
+                own[project_key] = value
+        if own:
+            noted[main] = own
+    return noted
+
+
+def _note_last_good(updates, project_updates=None, applied_updates=None):
     """Notes allowed values in the record, under a lock, by an atomic rename.
 
-    Best effort: a record that cannot be written loses the note and nothing
-    else, so a reading never breaks because its note could not be kept. Two
-    readings at once hold the same lock and neither loses the other's note.
+    `updates` are this Mac's values by Profile key; `project_updates` are a project's by
+    its main checkout, then by its settings file's keys, its own allowed value or None
+    where it has none; `applied_updates` are the values the last successful install ran
+    with, by Profile key, merged into the note of that name. Everything else in the
+    record stands as it was, so a note this version does not know is not lost by writing
+    this one. Best effort: a record that cannot be written loses the note and nothing
+    else, so a reading never breaks because its note could not be kept. Two readings at
+    once hold the same lock and neither loses the other's note.
     """
     import tempfile  # loaded where it is used, because every factory command would pay for it
 
     updates = {key: value for key, value in updates.items() if key in BY_KEY and isinstance(value, str)}
-    if not updates:
+    projects = project_updates or {}
+    applied_updates = {key: value for key, value in (applied_updates or {}).items() if key in BY_KEY and isinstance(value, str)}
+    if not updates and not projects and not applied_updates:
         return
     path = _last_good_path()
     try:
@@ -611,9 +799,21 @@ def _note_last_good(updates):
         return
     try:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        recorded = _read_last_good()
+        recorded = _read_last_good_record()
         merged = dict(recorded)
         merged.update(updates)
+        if projects:
+            noted = dict(merged["projects"]) if isinstance(merged.get("projects"), dict) else {}
+            for main, by_key in projects.items():
+                current = noted.get(main)
+                merged_by_key = dict(current) if isinstance(current, dict) else {}
+                merged_by_key.update(by_key)
+                noted[main] = merged_by_key
+            merged["projects"] = noted
+        if applied_updates:
+            noted_applied = dict(merged["applied"]) if isinstance(merged.get("applied"), dict) else {}
+            noted_applied.update(applied_updates)
+            merged["applied"] = noted_applied
         if merged != recorded:
             directory = os.path.dirname(path)
             descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".settings-last-good.", suffix=".tmp")
@@ -677,49 +877,163 @@ def _allowed_on_read(setting, value):
     return True
 
 
-def _shown_value(setting, value):
-    """A value as a warning names it: its words, or none where none is allowed."""
+def _shorten_home(text):
+    """Text with each word naming the home folder or a path under it written under ~.
+
+    A word is shortened only where it is the home folder or starts with it and a slash, as
+    written or with the home folder's own links resolved; the word itself is never resolved,
+    so a word beginning ~ that is no path stands as it is, and a link outside home pointing
+    in stands as the link, never as its target under home."""
+    homes = _home_folders()
+
+    def shortened(word):
+        for home in homes:
+            if word == home:
+                return "~"
+            if word.startswith(home + "/"):
+                return "~" + word[len(home) :]
+        return word
+
+    return "".join(shortened(word) for word in re.split(r"(\s+)", text))
+
+
+def shown_value(setting, value):
+    """A value as a warning names it: its words, with the home folder written
+    as ~; no for an empty yes-or-no setting whose none means no, none where
+    none is allowed, and (empty) otherwise."""
     if value:
-        return value.replace("\r", " ").replace("\n", " ")
+        return _shorten_home(value.replace("\r", " ").replace("\n", " "))
+    if _none_means_no(setting):
+        return "no"
     return "none" if setting["allows_none"] else "(empty)"
+
+
+def _with_none_as_no(setting, value):
+    """A value in use with none read as no, where a setting's none means no: an empty or hand-typed none is no, and no other value moves."""
+    return "no" if _none_means_no(setting) and value.lower() in ("", "none") else value
+
+
+def _with_none_as_empty(setting, value):
+    """A value in use with a hand-typed none read as empty, where none is allowed and
+    no choice bears that name.
+
+    The settings command saves none as empty for such a setting with no default of
+    its own; where such a setting has a default and none does not mean no, it keeps
+    the word none in the Profile, because saving it as empty would take its line
+    away and read as the default, not as none (see `_canonical`). For those settings
+    a hand-typed none is read here as empty, never as the word a program could take
+    for a library's address or a part's name; an empty line where
+    `_empty_line_is_none` says so reaches here as the word none first, and is read
+    the same way. Applied after `_with_none_as_no`, so a setting whose none means no reads
+    as no and never reaches here as the word. Where none is itself a choice, as for
+    the phone, it stands."""
+    if setting["allows_none"] and value.lower() == "none" and "none" not in (setting["choices"] or []):
+        return ""
+    return value
+
+
+def _as_a_saved_value(setting, value):
+    """A hand-typed value as a saved value would stand, for the two kinds a shell
+    or another program reads literally: a yes-or-no value in lowercase, and a
+    folder or file value with its leading `~` filled in with the home folder,
+    which a quoted value in the Profile keeps from the shell. Every other kind
+    stands as it was typed, as its readers already take it."""
+    if setting["kind"] == "yes or no":
+        return value.lower()
+    if setting["kind"] == "folder or file" and value.startswith("~"):
+        return os.path.expanduser(value)
+    return value
+
+
+def _value_in_use(setting, value):
+    """A value in use from a value as read or noted: none read as no where none means
+    no, else a hand-typed none read as empty where none is allowed and no choice bears
+    that name, and either of the two hand-typed forms above read as a saved value
+    would stand."""
+    return _as_a_saved_value(setting, _with_none_as_empty(setting, _with_none_as_no(setting, value)))
 
 
 def _resolve_setting(setting, raw, recorded, profile, unreadable=None):
     """One setting's reading: the value in use, its warning or None, and the
     value to note in the record or None to leave the record alone.
 
-    `raw` is the value a shell sourcing the Profile left, with one trailing
-    carriage return dropped before it is checked. `unreadable` is why the
+    `raw` is the value a shell sourcing the Profile left, or None where no
+    line names the key, with one trailing carriage return dropped before it
+    is checked. `unreadable` is why the
     Profile could not be read at all, in the refusal's own words after the
     file's name, and counts as wrong for this setting as for every other.
     """
     default = _default(setting)
+    shown_profile = _shown_path(profile)
     if unreadable is not None:
         if setting["key"] in recorded:
-            value = recorded[setting["key"]]
-            warning = f"the Profile at {profile} {unreadable}, so the last good value '{_shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
+            value = _value_in_use(setting, recorded[setting["key"]])
+            warning = f"the Profile at {shown_profile} {unreadable}, so the last good value '{shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
         else:
             value = default
-            warning = f"the Profile at {profile} {unreadable}, so no good value was ever noted and the default '{_shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
+            warning = f"the Profile at {shown_profile} {unreadable}, so no good value was ever noted and the default '{shown_value(setting, value)}' is in use meanwhile; it takes {allowed_words(setting)}"
         return value, warning, None
+    if raw is None:
+        return default, None, default
     value = raw[:-1] if raw.endswith("\r") else raw
+    if value == "" and _empty_line_is_none(setting):
+        value = "none"
     if value == "":
         return default, None, default
     if _allowed_on_read(setting, value):
-        return value, None, value
-    held = _shown_value(setting, value)
+        shown = _with_none_as_no(setting, value)
+        in_use = _value_in_use(setting, value)
+        # The record keeps the word none where the value in use reads it as empty: the
+        # record is shared with the version before, which reads the word as no limit and
+        # would misread the empty form as its zero. This version reads the noted word
+        # back through the same empty reading, above. Every other noted value stands
+        # in the saved form it is handed over in, capitals and a quoted `~` included.
+        noted = "none" if in_use == "" and shown != "" else in_use
+        return in_use, None, noted
+    held = shown_value(setting, value)
     if setting["key"] in recorded:
-        fallback = recorded[setting["key"]]
-        warning = f"the Profile at {profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); the last good value '{_shown_value(setting, fallback)}' is in use meanwhile"
+        fallback = _value_in_use(setting, recorded[setting["key"]])
+        warning = f"the Profile at {shown_profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); the last good value '{shown_value(setting, fallback)}' is in use meanwhile"
         return fallback, warning, None
-    warning = f"the Profile at {profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); no good value was ever noted, so the default '{_shown_value(setting, default)}' is in use meanwhile"
+    warning = f"the Profile at {shown_profile} names {setting['key']}='{held}', which is not allowed (it takes {allowed_words(setting)}); no good value was ever noted, so the default '{shown_value(setting, default)}' is in use meanwhile"
     return default, warning, None
 
 
-def _read_settings():
+def _every_setting_sentence(profile, unreadable):
+    """The one sentence for a Profile that cannot be read at all: the file and the
+    trouble, and that every setting stands on its last good value, or its default
+    where none was noted, until the file is right. `unreadable` is why, in the
+    refusal's own words after the file's name, as `_resolved_settings` keeps it."""
+    return f"the Profile at {_shown_path(profile)} {unreadable}, so every setting stands on its last good value, or its default where none was noted, until the file is right"
+
+
+def collapsed_warnings(resolved, unreadable):
+    """The warnings from one reading of the Profile, handed over by key, with
+    the one sentence in place of every setting's own when the file cannot be
+    read at all.
+
+    `resolved` and `unreadable` are the one reading `_resolved_settings` made.
+    Where the Profile could be read, each key's warning stands as the reading
+    gave it and the sentence is None. Where it could not, every key's warning
+    is None here and the sentence is `_every_setting_sentence`'s, standing in
+    this module alone for no screen or program to rewrite: a caller puts it
+    where the first of those warnings would have stood among the keys it asked
+    for, which shell programs and the status page's main page both do through
+    this function instead of each working the replacement out for itself. A
+    project's own warning is no part of this reading's warnings and stands
+    beside the sentence as it stood.
+    """
+    if unreadable is None:
+        return {setting["key"]: warning for setting, _value, warning in resolved}, None
+    return {setting["key"]: None for setting, _value, _warning in resolved}, _every_setting_sentence(profile_path(), unreadable)
+
+
+def _resolved_settings():
     """Every setting resolved against the file and the record, noting each
-    allowed value read. A Profile that cannot be read resolves every setting
-    the same way, from the record or its default, instead of refusing."""
+    allowed value read, and why the Profile could not be read at all where it
+    could not (`None` where it could). A Profile that cannot be read resolves
+    every setting the same way, from the record or its default, instead of
+    refusing."""
     profile = profile_path()
     recorded = _read_last_good()
     try:
@@ -728,27 +1042,82 @@ def _read_settings():
     except Refused as error:
         sourced = {}
         text = str(error)
-        prefix = f"the Profile at {profile} "
+        prefix = f"the Profile at {_shown_path(profile)} "
         unreadable = text[len(prefix) :] if text.startswith(prefix) else text
     resolved = []
     notes = {}
     for setting in SETTINGS:
-        value, warning, note = _resolve_setting(setting, sourced.get(setting["key"], ""), recorded, profile, unreadable)
+        value, warning, note = _resolve_setting(setting, sourced.get(setting["key"]), recorded, profile, unreadable)
         if note is not None:
             notes[setting["key"]] = note
         resolved.append((setting, value, warning))
     _note_last_good(notes)
-    return resolved
+    return resolved, unreadable
 
 
-def list_settings():
-    """Every setting with its state: its entry's words, the value now in use,
-    and its warning — what the file holds, what is allowed and the value in
-    use — or no warning where the file's value is allowed or absent. The
-    ADDONS entry also carries what `shown_addons` in factory_core/addons.py returns."""
+def _read_settings():
+    """Every setting resolved against the file and the record, as `_resolved_settings`
+    resolves them."""
+    return _resolved_settings()[0]
+
+
+def _options_for(setting):
+    """The choices a drop-down offers for a setting, as [value, words] pairs, or None where
+    its kind takes no choice. None stands among them where none is allowed and is not already
+    a choice, as the empty value it saves as, except where none means no: a yes-or-no setting
+    offers yes and no only there."""
+    kind = setting["kind"]
+    if kind == "choice":
+        options = [[choice, choice] for choice in setting["choices"]]
+        if setting["allows_none"] and "none" not in setting["choices"]:
+            options.insert(0, ["", "none"])
+        return options
+    if kind == "yes or no":
+        return [["yes", "yes"], ["no", "no"]]
+    if kind == "priority":
+        return ([["", "none"]] if setting["allows_none"] else []) + [[f"P{number}", f"P{number}"] for number in range(5)]
+    return None
+
+
+def record_applied(captured, values=None):
+    """Notes, as the ones the last successful install ran with, the values an install
+    captured when it read the Profile (`captured`, by key), with `values` put in their
+    place for the settings that count only after Apply among them, in the form a saved
+    value is kept in.
+
+    Only the installer asks for this, at its successful end, handing back whole the
+    capture its reading handed it (the `--capture-applied` text from that same
+    reading) beside the values it rewrote itself and no other key named: every
+    setting the list holds that counts only after Apply is in the capture, so a
+    new such setting is noted with
+    no other code knowing its name. The capture stands in the installer's own hands
+    until then, never in this record, so two installs running at once cannot mix theirs
+    and a failed one notes nothing. A change saved or edited by hand afterwards —
+    including one saved while the installer ran — stands out against the noted values
+    until the next successful install. A captured or given key that is no such
+    setting's, or holding no text, is not noted."""
+    captured = captured or {}
+    values = values or {}
+    applied = {}
+    for setting in SETTINGS:
+        if not _counts_after_apply(setting):
+            continue
+        key = setting["key"]
+        if isinstance(captured.get(key), str):
+            applied[key] = value_in_saved_form(key, captured[key])
+        if isinstance(values.get(key), str):
+            applied[key] = value_in_saved_form(key, values[key])
+    _note_last_good({}, applied_updates=applied)
+
+
+def _listed_from(resolved):
+    """`list_settings`' list, built from one reading already made, so a caller
+    that also takes that reading's collapsed warnings reads the Profile once."""
     listed = []
+    applied = _read_applied()
     person_dir = os.path.join(os.path.expanduser("~"), ".pi", "agent")
-    for setting, value, warning in _read_settings():
+    for setting, value, warning in resolved:
+        projects, project_warnings = _project_states(setting, value)
         shown = {
             "key": setting["key"],
             "name": setting["name"],
@@ -758,6 +1127,7 @@ def list_settings():
             "warning": warning,
             "allowed": allowed_words(setting),
             "choices": setting["choices"],
+            "options": _options_for(setting),
             "minimum": setting["minimum"],
             "maximum": setting["maximum"],
             "allows_none": setting["allows_none"],
@@ -767,7 +1137,13 @@ def list_settings():
             "effect": setting["effect"],
             "confirmation": setting["confirmation"],
             "project_key": setting["project_key"],
-            "projects": _differing_projects(setting, value),
+            "projects": projects,
+            "project_warnings": project_warnings,
+            "not_applied": (
+                _counts_after_apply(setting)
+                and setting["key"] in applied
+                and value_in_saved_form(setting["key"], value) != value_in_saved_form(setting["key"], applied[setting["key"]])
+            ),
         }
         if setting["key"] == "ADDONS":
             shown.update(addons_module.shown_addons(value, person_dir))
@@ -775,13 +1151,38 @@ def list_settings():
     return listed
 
 
+def list_settings():
+    """Every setting with its state: its entry's words, the value now in use,
+    and its warning — what the file holds, what is allowed and the value in
+    use — or no warning where the file's value is allowed or absent. `warning` is
+    this Mac's own; under the two settings a project chooses, each listed project's
+    warning stands apart in `project_warnings`, the project and its warning, in
+    listed order. `not_applied` stands where a setting that counts only after Apply
+    holds a value the last successful install did not run with, and nowhere else.
+    The ADDONS entry also carries what `shown_addons` in
+    factory_core/addons.py returns."""
+    return _listed_from(_read_settings())
+
+
+def listed_with_collapsed_warnings():
+    """`list_settings`' list and `collapsed_warnings`' warnings from one reading:
+    the list as `list_settings` gives it, beside a warning by key and the one
+    sentence where the Profile cannot be read at all, all resolved against the
+    same reading, so the two never disagree about a Profile changed between
+    readings."""
+    resolved, unreadable = _resolved_settings()
+    warnings_by_key, sentence = collapsed_warnings(resolved, unreadable)
+    return _listed_from(resolved), warnings_by_key, sentence
+
+
 def get_with_warning(key):
     """One setting's value in use and its warning or None, as `list_settings` resolves it.
 
     The value is what the Profile names while it is allowed, its last good
     value while the file holds a value that is not allowed or cannot be read,
-    and its default when no good value was ever noted or the key is missing
-    or empty. A key the list does not hold is refused by name.
+    and its default when no good value was ever noted or the key is missing —
+    or empty, where an empty line gives the default rather than none.
+    A key the list does not hold is refused by name.
     """
     setting = entry(key)
     for one, value, warning in _read_settings():
@@ -824,59 +1225,334 @@ def _project_main_checkout(folder):
     # Beads alone make no project here: bd keeps a `.beads` folder of its own in the home
     # folder, and a value written there would land in Archon's own ~/.archon.
     if not (os.path.exists(os.path.join(main, ".git")) and projects.has_beads_project(main)):
-        raise Refused(f"{folder} is not in a project, so --here names no project's own value")
+        raise Refused(f"{_shown_path(folder)} is not in a project, so --here names no project's own value")
     return main
 
 
-def own_project_value(key, main):
-    """A project's own allowed value for one setting, or None where it names none.
+def _project_record_key(main):
+    """A project's main checkout as the record names it, links resolved, so every
+    checkout of the project notes and reads the one entry."""
+    return os.path.realpath(os.path.expanduser(main))
 
-    `main` is the project's main checkout, whose `.archon/.env` is the one settings file
-    every checkout of the project shares. An absent, empty or not-allowed value names none,
-    so this Mac's value stands in its place.
-    """
+
+def _resolve_project(setting, main, mac_value):
+    """One project's reading of one setting it may choose: the value in force there, its own
+    value or None, and its warning or None (what the rule is: the top of this module).
+
+    `main` is the project's main checkout, already resolved by the caller. The reading notes
+    what the project has where its file reads well, and changes nothing in the file."""
+    projects = _factory_projects()
+    record_key = _project_record_key(main)
+    target = setting["project_key"]
+    noted = _read_project_last_good().get(record_key, {}).get(target, _NEVER_NOTED)
+    path = _project_settings_file(main)
+    raw, unreadable = file_value_with_trouble(path, target)
+
+    def kept():
+        if noted is _NEVER_NOTED:
+            return _default(setting), None
+        if noted is None:
+            return mac_value, None
+        return noted, noted
+
+    def in_use():
+        effective = kept()[0]
+        if noted is _NEVER_NOTED:
+            return f"no good value was ever noted, so the default '{shown_value(setting, effective)}' is in use meanwhile"
+        if noted is None:
+            return f"this Mac's value '{shown_value(setting, effective)}' is in use meanwhile"
+        return f"the last good value '{shown_value(setting, effective)}' is in use meanwhile"
+
+    if unreadable is not None:
+        effective, own = kept()
+        warning = f"{projects.project_name(main)} ({_shown_path(path)}) could not be read ({unreadable}); {in_use()}; it takes {allowed_words(setting)}"
+        return effective, own, warning
+    if not raw:
+        _note_last_good({}, {record_key: {target: None}})
+        return mac_value, None, None
+    if _allowed_on_read(setting, raw):
+        _note_last_good({}, {record_key: {target: raw}})
+        return raw, raw, None
+    effective, own = kept()
+    warning = (
+        f"{projects.project_name(main)} ({_shown_path(path)}) names {target}='{shown_value(setting, raw)}', "
+        f"which is not allowed (it takes {allowed_words(setting)}); {in_use()}"
+    )
+    return effective, own, warning
+
+
+def own_project_value(key, main):
+    """A project's own value for one setting as `_resolve_project` resolves it: its allowed
+    value, or None where it has none of its own. `main` is its main checkout."""
     setting = entry(key)
     if not setting["project_key"]:
         return None
-    value = file_value(_project_settings_file(main), setting["project_key"])
-    return value if value and _allowed_on_read(setting, value) else None
+    return _resolve_project(setting, main, get_value(key))[1]
 
 
-def _differing_projects(setting, mac_value):
-    """Every listed project whose own value for `setting` differs from this Mac's, in the
-    order the projects file names them: the project and its value, as data for the status
-    page's Settings page. A setting no project chooses names none, and a project named twice
-    through its checkouts is named once, through its main checkout's file."""
+def _project_states(setting, mac_value):
+    """Every listed project's state for `setting`, in the order the projects file names
+    them: those whose own value differs from this Mac's, as data for the status page's
+    Settings page, and each mistyped project's warning. A setting no project chooses
+    names none, and a project named twice through its checkouts is read once, through its
+    main checkout's file. Reading each project notes what it has, as `_resolve_project`
+    says."""
     if not setting["project_key"]:
-        return []
+        return [], []
     projects = _factory_projects()
     differing = []
+    warnings = []
     seen = set()
     for repo in projects.listed_repos():
         main = projects.main_checkout(repo)
-        if main in seen:
+        record_key = _project_record_key(main)
+        if record_key in seen:
             continue
-        seen.add(main)
-        own = own_project_value(setting["key"], main)
+        seen.add(record_key)
+        _effective, own, warning = _resolve_project(setting, main, mac_value)
+        if warning:
+            warnings.append({"project": projects.project_name(main), "warning": warning})
         if own is not None and own != mac_value:
             differing.append({"project": projects.project_name(main), "value": own})
-    return differing
+    return differing, warnings
 
 
 def _in_force(key, main):
-    """The project's own value where its main checkout names an allowed one, else this Mac's."""
-    own = own_project_value(key, main)
-    return own if own is not None else get_value(key)
+    """The value in force in the project whose main checkout is `main`, as `_resolve_project`
+    resolves it."""
+    return _resolve_project(entry(key), main, get_value(key))[0]
+
+
+def value_here_with_warning(key, folder):
+    """The value in force in the project `folder` stands in, and its warning or None: the
+    project's warning where its file is mistyped or cannot be read, never rewritten here.
+
+    This Mac's own warning stands beside it only where the project follows this Mac (it has
+    no own value and the value in force is this Mac's), so the two never contradict the value
+    printed. A setting no project chooses has this Mac's value and warning everywhere."""
+    setting = entry(key)
+    if not setting["project_key"]:
+        return get_with_warning(key)
+    mac_value, profile_warning = get_with_warning(key)
+    effective, own, warning = _here_resolution(setting, folder, mac_value, require_beads_project=True)
+    return effective, _here_warnings(warning, own, effective, mac_value, profile_warning)
 
 
 def value_here(key, folder):
-    """The value in force in the project `folder` stands in: its own, where the setting is one
-    a project may choose and its main checkout's `.archon/.env` names an allowed value, else
-    this Mac's. A setting no project chooses has this Mac's value everywhere."""
-    setting = entry(key)
+    """The value in force in the project `folder` stands in, as `value_here_with_warning`
+    resolves it, without its warning. A setting no project chooses has this Mac's value
+    everywhere."""
+    return value_here_with_warning(key, folder)[0]
+
+
+def _here_warnings(warning, own, effective, mac_value, mac_warning):
+    """A project's warning beside this Mac's, where the project follows this Mac: the
+    project's warning where its file is mistyped or cannot be read, and this Mac's own
+    beside it only where the project has no own value and the value in force is this
+    Mac's, so the two never contradict the value printed."""
+    warnings = [warning] if warning else []
+    if own is None and effective == mac_value and mac_warning:
+        warnings.append(mac_warning)
+    return "\n".join(warnings) or None
+
+
+def _here_resolution(setting, folder, mac_value, require_beads_project=False):
+    """One `--here` key resolved against this Mac's value: the value in force in
+    the project `folder` stands in, that project's own value or None, and its
+    warning or None. The one resolution both here paths share, so they cannot
+    disagree about a project's choice.
+
+    A Beads project's main checkout answers where the folder stands in one.
+    Where it stands in none, `require_beads_project` (the `value_here_with_warning`
+    path, answering a folder named for a project) refuses it as before, while
+    the shell path falls back to the git main checkout's own file where there
+    is one: a landing stands in a git repo it has already resolved to a main
+    checkout, and a Manager's start supports a folder in no project at all, so
+    neither may refuse for that alone, and this Mac's value stands where there
+    is no git checkout either. A setting no project chooses follows this Mac
+    everywhere, with no project warning of its own."""
     if not setting["project_key"]:
-        return get_value(key)
-    return _in_force(key, _project_main_checkout(folder))
+        return mac_value, None, None
+    try:
+        main = _project_main_checkout(folder)
+    except Refused:
+        if require_beads_project:
+            raise
+        main = _factory_projects().main_checkout(folder)
+        if not os.path.exists(os.path.join(main, ".git")):
+            return mac_value, None, None
+    return _resolve_project(setting, main, mac_value)
+
+
+def shell_values(keys, here_keys=(), folder=None, capture_applied=False):
+    """Every key named, as assignments a shell can take in safely, with their warnings.
+
+    `keys` are Profile keys, in any case, handed over in the order named (a key named
+    twice stands once). Each key among `here_keys` is resolved in the project `folder`
+    stands in (see `_here_resolution`); every other key has this Mac's value. The
+    assignments hold one `KEY=value` line per key, each value passed through
+    `_shell_word`, so a value holding any character can never run as a command when a
+    shell takes the text in. The warnings are each distinct warning once, in the order
+    of the keys that carry them, or none where every value is allowed or absent; a
+    Profile that cannot be read at all is one trouble, said in one sentence covering
+    every setting however many keys were asked for (`collapsed_warnings` on this same
+    reading hands that sentence over in place of this Mac's own warnings, which
+    `_here_warnings` then joins beside any project's own warning and distinct
+    warnings say once). Reading is `_resolved_settings`' reading, noting
+    every setting's allowed value as it does. Where `capture_applied` stands, the
+    assignments also hold one `applied_capture=` line holding, as JSON text, this Mac's
+    value for every setting that counts only after Apply from this same reading. A
+    shell program keeps the one variable in its own hands and hands its text back
+    whole at its successful end (`--record-applied` through `main`). The capture is
+    exactly what this reading read, with no second reading a later save could slip
+    into, it never stands in the record for another program to mix into, and no
+    caller names a key to hand it back."""
+    wanted = []
+    seen = set()
+    for key in list(keys) + list(here_keys):
+        setting = entry(key)
+        if setting["key"] not in seen:
+            seen.add(setting["key"])
+            wanted.append(setting)
+    here = {entry(key)["key"] for key in here_keys}
+    resolved_all, unreadable = _resolved_settings()
+    mac_warnings, unreadable_sentence = collapsed_warnings(resolved_all, unreadable)
+    mac_values = {setting["key"]: value for setting, value, _warning in resolved_all}
+    # Each wanted key resolved as `_here_resolution` resolves it: its value in
+    # force, its project's own value or None, and its project's warning. A key
+    # this Mac resolves alone stands with no project warning and no own value.
+    resolved = {}
+    for setting in wanted:
+        key = setting["key"]
+        if key not in here or folder is None:
+            resolved[key] = (mac_values[key], None, None)
+            continue
+        resolved[key] = _here_resolution(setting, folder, mac_values[key])
+    assignments = "".join(f"{setting['key']}={_shell_word(resolved[setting['key']][0])}\n" for setting in wanted)
+    if capture_applied:
+        captured = {
+            setting["key"]: value_in_saved_form(setting["key"], value)
+            for setting, value, _warning in resolved_all
+            if _counts_after_apply(setting)
+        }
+        assignments += f"applied_capture={_shell_word(json.dumps(captured, sort_keys=True))}\n"
+    # Each warning once, in the order of the keys that carry it, joined per key
+    # by `_here_warnings` — the one rule, shared with `value_here_with_warning`,
+    # for when this Mac's warning stands beside a project's so the two never
+    # contradict the value handed over. An unreadable Profile's one sentence
+    # stands in place of this Mac's warning for every key asked for: the join
+    # keeps it only where this Mac's warning would stand, and saying each
+    # distinct warning once says the sentence once, at the first such key.
+    # Where the settings list shows each beside its setting, this tells a shell
+    # program the one trouble once.
+    warnings = []
+    for setting in wanted:
+        key = setting["key"]
+        effective, own, project_warning = resolved[key]
+        mac_warning = unreadable_sentence if unreadable_sentence is not None else mac_warnings[key]
+        joined = _here_warnings(project_warning, own, effective, mac_values[key], mac_warning)
+
+        for line in joined.split("\n") if joined else []:
+            if line and line not in warnings:
+                warnings.append(line)
+    return assignments, warnings
+
+
+def main(argv):
+    """The shell programs' face of `shell_values`: the keys named on a command line, each
+    `--here KEY` resolved in `--folder PATH`'s project and `--quiet` saying no warning,
+    handed over as assignments on stdout for the shell to take in, with each warning on
+    stderr. `--capture-applied` beside the keys also hands over one assignment named
+    `applied_capture` holding, as JSON text from that same reading, the values in use
+    for every setting that counts only after Apply, which is how the installer captures
+    what it read a Profile for into a variable of its own; and `--record-applied`
+    followed first by that JSON text, handed back whole, and then by any
+    `<KEY>=<value>` words instead notes the captured values as the ones a successful
+    install ran with, with the given values put in their place for the settings the
+    installer rewrote itself (`record_applied`), and hands over nothing, which is how
+    the installer ends a successful install. A reading that cannot be asked prints its
+    reason on stderr and ends 3, so the calling program refuses or falls back in its own words; a malformed
+    call ends 2. A shell program runs this through a one-line Python bootstrap that puts
+    the bin folder on its path, so the calling code stands in this module alone."""
+    folder = None
+    here_keys = []
+    quiet = False
+    capture = False
+    record = False
+    record_capture = None
+    record_words = []
+    keys = []
+    args = list(argv)
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--quiet":
+            quiet = True
+        elif arg == "--capture-applied":
+            capture = True
+        elif arg == "--record-applied":
+            record = True
+        elif record and record_capture is None:
+            record_capture = arg
+        elif record and "=" in arg:
+            record_words.append(arg)
+        elif record:
+            print("settings: --record-applied takes KEY=value words after the captured values", file=sys.stderr)
+            raise SystemExit(2)
+        elif arg in ("--here", "--folder"):
+            index += 1
+            if index >= len(args):
+                print(f"settings: {arg} needs a value", file=sys.stderr)
+                raise SystemExit(2)
+            if arg == "--here":
+                here_keys.append(args[index])
+            else:
+                folder = args[index]
+        elif arg.startswith("--"):
+            print(f"settings: no option named {arg}", file=sys.stderr)
+            raise SystemExit(2)
+        else:
+            keys.append(arg)
+        index += 1
+    if capture and (record or here_keys or folder is not None):
+        print("settings: --capture-applied takes no --here, --folder or --record-applied beside it", file=sys.stderr)
+        raise SystemExit(2)
+    if record and (keys or here_keys or folder is not None):
+        print("settings: --record-applied takes only the captured values and KEY=value words beside it", file=sys.stderr)
+        raise SystemExit(2)
+    if record:
+        if record_capture is None:
+            print("settings: --record-applied needs the captured values beside it", file=sys.stderr)
+            raise SystemExit(2)
+        try:
+            captured = json.loads(record_capture)
+        except ValueError:
+            captured = None
+        if not isinstance(captured, dict):
+            print("settings: --record-applied could not read the captured values", file=sys.stderr)
+            raise SystemExit(2)
+        values = {}
+        for word in record_words:
+            named, _equals, offered = word.partition("=")
+            try:
+                values[entry(named)["key"]] = offered
+            except Refused as error:
+                print(f"settings: {error}", file=sys.stderr)
+                raise SystemExit(2) from None
+        record_applied(captured, values)
+        return
+    if not keys and not capture:
+        print("settings: no setting named", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        assignments, warnings = shell_values(keys, here_keys=here_keys, folder=folder, capture_applied=capture)
+    except Exception as error:
+        print(f"settings: {error}", file=sys.stderr)
+        raise SystemExit(3) from None
+    if not quiet:
+        for warning in warnings:
+            print(warning, file=sys.stderr)
+    print(assignments, end="")
 
 
 def _require_project_choice(setting):
@@ -901,6 +1577,7 @@ def set_value_here(key, value, folder):
     main = _project_main_checkout(folder)
     old = _in_force(key, main)
     _write_project_value(main, setting, canonical)
+    _note_last_good({}, {_project_record_key(main): {setting["project_key"]: canonical}})
     return old, canonical
 
 
@@ -927,6 +1604,7 @@ def reset_value_here(key, folder):
     main = _project_main_checkout(folder)
     old = _in_force(key, main)
     _write_project_value(main, setting, None)
+    _note_last_good({}, {_project_record_key(main): {setting["project_key"]: None}})
     return old, get_value(key)
 
 
@@ -952,11 +1630,11 @@ def _read_profile(profile, named="Profile"):
     except FileNotFoundError:
         return "", False, 0o644
     except OSError as error:
-        raise Refused(f"could not read the {named} at {profile} ({error.strerror or error})")
+        raise Refused(f"could not read the {named} at {_shown_path(profile)} ({error.strerror or error})")
     try:
         return raw.decode("utf-8"), True, mode
     except UnicodeDecodeError:
-        raise Refused(f"the {named} at {profile} is not UTF-8 text")
+        raise Refused(f"the {named} at {_shown_path(profile)} is not UTF-8 text")
 
 
 # The only Profile text a change may touch, matched whole from the top: a run of
@@ -997,7 +1675,7 @@ _PLAIN_ASSIGNMENT = re.compile(
 )
 
 
-def _plain_assignments(content, key, profile):
+def _plain_assignments(content, name, profile):
     """Every plain assignment in the Profile text, in the order they stand.
 
     Each record holds the assignment's key, its prefix (leading blanks and any
@@ -1018,7 +1696,7 @@ def _plain_assignments(content, key, profile):
             if matched is None:
                 line = content.count("\n", 0, position) + 1
                 raise Refused(
-                    f"the Profile at {profile} has a line {line} that is not a blank line, a comment or a plain assignment, so change {key} in the file by hand"
+                    f"the Profile at {_shown_path(profile)} has a line {line} that is not a blank line, a comment or a plain assignment, so change {name} in the file by hand"
                 )
             found.append({
                 "key": matched.group("key"),
@@ -1078,7 +1756,7 @@ def _rewritten(content, entry, canonical, profile):
     of the changed assignment (see `_changed_assignment`).
     """
     key = entry["key"]
-    assignments = [one for one in _plain_assignments(content, key, profile) if one["key"] == key]
+    assignments = [one for one in _plain_assignments(content, entry["name"], profile) if one["key"] == key]
     if canonical == _default(entry):
         splices = [(one["start"], one["end"], "") for one in assignments]
     elif assignments:
@@ -1100,7 +1778,7 @@ def _write_atomic(profile, content, mode, existed, named="Profile"):
     # Replacing the file by rename would not notice a file nobody may write, so a
     # read-only file is refused here instead of silently rewritten past its mode.
     if existed and not os.access(profile, os.W_OK):
-        raise Refused(f"could not write the {named} at {profile} ({os.strerror(errno.EACCES)})")
+        raise Refused(f"could not write the {named} at {_shown_path(profile)} ({os.strerror(errno.EACCES)})")
     try:
         descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".profile.", suffix=".tmp")
         try:
@@ -1117,7 +1795,7 @@ def _write_atomic(profile, content, mode, existed, named="Profile"):
                 pass
             raise
     except OSError as error:
-        raise Refused(f"could not write the {named} at {profile} ({error.strerror or error})")
+        raise Refused(f"could not write the {named} at {_shown_path(profile)} ({error.strerror or error})")
 
 
 def _project_value_rewrite(content, target, canonical):
@@ -1160,12 +1838,12 @@ def _check_project_rewrite(main, setting, canonical):
     path = _project_settings_file(main)
     resolved = os.path.realpath(path)
     if os.path.exists(resolved) and not os.access(resolved, os.W_OK):
-        raise Refused(f"could not write the {_PROJECT_FILE} at {resolved} ({os.strerror(errno.EACCES)})")
+        raise Refused(f"could not write the {_PROJECT_FILE} at {_shown_path(resolved)} ({os.strerror(errno.EACCES)})")
     content, existed, mode = _read_profile(resolved, _PROJECT_FILE)
     updated = _project_value_rewrite(content, target, canonical)
     expected = canonical or ""
     if (value_in_text(updated, target) or "") != expected:
-        raise Refused(f"changing {target} in the {_PROJECT_FILE} at {resolved} would not leave it at the new value")
+        raise Refused(f"changing {target} in the {_PROJECT_FILE} at {_shown_path(resolved)} would not leave it at the new value")
     return resolved, content, updated, existed, mode
 
 
@@ -1175,7 +1853,7 @@ def _keep_out_of_git(main):
     no `.gitignore` changes and the checkout stays clean."""
     status, common = git_at(main, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=10)
     if status != 0 or not common:
-        raise Refused(f"could not find the git folder of {main}, so its settings file cannot be kept out of git")
+        raise Refused(f"could not find the git folder of {_shown_path(main)}, so its settings file cannot be kept out of git")
     exclude = os.path.join(common, "info", "exclude")
     try:
         os.makedirs(os.path.dirname(exclude), exist_ok=True)
@@ -1185,7 +1863,7 @@ def _keep_out_of_git(main):
             if ".archon/.env" not in held.splitlines():
                 handle.write(("\n" if held and not held.endswith("\n") else "") + ".archon/.env\n")
     except OSError as error:
-        raise Refused(f"could not write {exclude} ({error.strerror or error})")
+        raise Refused(f"could not write {_shown_path(exclude)} ({error.strerror or error})")
 
 
 def _write_project_value(main, setting, canonical):
@@ -1210,7 +1888,7 @@ def _write_project_value(main, setting, canonical):
         os.makedirs(folder, exist_ok=True)
         lock = os.open(folder, os.O_RDONLY)
     except OSError as error:
-        raise Refused(f"could not write the {_PROJECT_FILE} at {path} ({error.strerror or error})")
+        raise Refused(f"could not write the {_PROJECT_FILE} at {_shown_path(path)} ({error.strerror or error})")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         resolved, content, updated, existed, mode = _check_project_rewrite(main, setting, canonical)
@@ -1277,18 +1955,18 @@ def _checked(setting, canonical, content, updated, splices, profile):
     for start, end, replacement in splices:
         before = content[at_old:start]
         if updated[at_new : at_new + len(before)] != before or updated[at_new + len(before) : at_new + len(before) + len(replacement)] != replacement:
-            raise Refused(f"changing {setting['name']} ({setting['key']}) would also change another line in the Profile")
+            raise Refused(f"changing {setting['name']} would also change another line in the Profile")
         at_new += len(before) + len(replacement)
         at_old = end
     if updated[at_new:] != content[at_old:]:
-        raise Refused(f"changing {setting['name']} ({setting['key']}) would also change another line in the Profile")
+        raise Refused(f"changing {setting['name']} would also change another line in the Profile")
     try:
         new_values = _sourced_from_text(updated, profile)
     except OSError:
-        raise Refused(f"the changed Profile for {setting['key']} could not be checked before writing it")
+        raise Refused(f"the changed Profile for {setting['name']} could not be checked before writing it")
     expected = _default(setting) if canonical == "" else canonical
     if _in_use_value(setting, new_values) != expected:
-        raise Refused(f"changing {setting['name']} ({setting['key']}) would not leave it at the new value in the Profile")
+        raise Refused(f"changing {setting['name']} would not leave it at the new value in the Profile")
     return new_values
 
 
@@ -1299,7 +1977,7 @@ def _locked(profile):
         os.makedirs(os.path.dirname(profile), exist_ok=True)
         lock = open(profile + ".lock", "a+")
     except OSError as error:
-        raise Refused(f"could not write the Profile at {profile} ({error.strerror or error})")
+        raise Refused(f"could not write the Profile at {_shown_path(profile)} ({error.strerror or error})")
     try:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         yield
@@ -1330,7 +2008,7 @@ def _change(key, canonical):
         # reports its last good value (or its default), as a reading would.
         # `_sourced_values` above still refuses a Profile the shell cannot
         # parse, so no change is ever made to one.
-        old, _, _ = _resolve_setting(setting, old_values.get(setting["key"], ""), _read_last_good(), profile)
+        old, _, _ = _resolve_setting(setting, old_values.get(setting["key"]), _read_last_good(), profile)
         updated, splices = _rewritten(content, setting, canonical, profile)
         moved = []
         # The check also runs when the rewrite left the text as it was but the

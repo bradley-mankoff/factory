@@ -185,6 +185,19 @@ void test("a Profile that names no DEMOS_URL leaves the Notice naming the video'
 	}
 });
 
+void test("a Profile naming DEMOS_URL as none by hand leaves the Notice naming the demo's path", () => {
+	const run = makeRun("DEMOS_URL=none\n");
+
+	try {
+		assert.equal(run.status, 0, run.stderr);
+		const notice = run.notice();
+		assert.match(notice, /demo at .*\/demos\/run-123\.html/, "the demo's path is named");
+		assert.doesNotMatch(notice, /none\/run-123\.html/, "no link through the word none is named");
+	} finally {
+		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
 void test("the Notice that a demo waits opens the closed Project Manager it goes to, from inside a Run", async () => {
 	// ask-human runs inside a Run, where an agent opens nothing in the person's herdr; the
 	// step is a fixed program, so its Notice opens the stopped Project Manager on the

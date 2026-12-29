@@ -1,22 +1,35 @@
 #!/bin/sh
 # protected-target <repo> <branch>: is <branch> protected for <repo> by the Profile?
 # protected-target --named <repo>: does the Profile name <repo> in PROTECTED_TARGETS at all?
+# protected-target --value <value> <repo> <branch> (or --named): the same answers for a
+# value the caller already asked of the settings list, bin/land handing over its own so
+# a landing asks Python once for the value in each of its passes, not again per check.
 #
-# The one owner of the Profile's PROTECTED_TARGETS rule (fac-as77.51.6). It reads the
-# Profile the way bin/land sources it, so the last PROTECTED_TARGETS assignment wins, and
-# then reads the last whitespace-separated entry naming <repo>: a bare <repo> protects no
-# branch, and <repo>:<branch>,<branch> names the branches it protects. A repo with no
-# entry protects nothing.
+# The one owner of the Profile's PROTECTED_TARGETS rule (fac-as77.51.6). The value is asked
+# of the one settings list (factory_core/settings.py), which reads the Profile as a shell
+# would — the last assignment wins — and keeps its last good value, with a warning on stderr,
+# while the Profile cannot be read or names a value that is not allowed. Then the last
+# whitespace-separated entry naming <repo> is read: a bare <repo> protects no branch, and
+# <repo>:<branch>,<branch> names the branches it protects. A repo with no entry protects
+# nothing.
 #
-# It prints nothing. Exit 0 means yes, 1 means no, and 2 means the arguments were wrong.
-# Every reader of the rule asks here, so none carries a copy that could drift.
+# It prints nothing on stdout. Exit 0 means yes, 1 means no, and 2 means the arguments were
+# wrong or the value could not be asked for. Every reader of the rule asks here, so none
+# carries a copy that could drift.
 set -eu
 
 usage() {
-	echo "usage: protected-target <repo> <branch> | protected-target --named <repo>" >&2
+	echo "usage: protected-target [--value <value>] <repo> <branch> | protected-target [--value <value>] --named <repo>" >&2
 	exit 2
 }
 
+handed=
+if [ "${1:-}" = "--value" ]; then
+	[ $# -ge 2 ] || usage
+	handed=$2
+	have_handed=1
+	shift 2
+fi
 named=
 if [ "${1:-}" = "--named" ]; then
 	named=1
@@ -32,11 +45,18 @@ else
 	branch=$2
 fi
 
+# readlink -f, as gm and pm resolve their link: a caller may reach this file through a
+# link standing beside other links, and the settings list is beside the real file.
+here=$(dirname "$(readlink -f "$0")")
 PROTECTED_TARGETS=
-profile=$HOME/.config/factory/profile
-if [ -f "$profile" ]; then
-	unset PROTECTED_TARGETS
-	. "$profile"
+if [ -n "${have_handed:-}" ]; then
+	PROTECTED_TARGETS=$handed
+else
+	settings_values=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$here" PROTECTED_TARGETS) || {
+		echo "protected-target: PROTECTED_TARGETS could not be read from the settings list, so whether $repo's branches are protected could not be checked" >&2
+		exit 2
+	}
+	eval "$settings_values"
 fi
 
 entry=

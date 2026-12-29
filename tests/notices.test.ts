@@ -658,6 +658,8 @@ function makeGmFactory(machine: Machine) {
 		fs.chmodSync(copy, fs.statSync(source).mode);
 	}
 
+	fs.cpSync(path.join(repoRoot, "bin", "factory_core"), path.join(factory, "bin", "factory_core"), { recursive: true });
+
 	fs.mkdirSync(path.join(factory, "pm-agent", "extensions"), { recursive: true });
 	fs.symlinkSync(path.join(factory, "project-manager", "notices.ts"), path.join(factory, "pm-agent", "extensions", "notices.ts"));
 
