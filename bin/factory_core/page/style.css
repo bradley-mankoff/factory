@@ -365,9 +365,18 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .setting-message:empty { display: none; }
 .setting-confirmation { border: var(--border-size-1) solid var(--caution); border-radius: var(--radius-2); background: var(--surface); padding: var(--size-2) var(--size-3); margin: var(--size-2) 0; }
 .setting-confirmation-words { margin: var(--size-1) 0; overflow-wrap: anywhere; }
-/* The Chains screen: one role after another in one column, each entry's model whole on a line of its own, so a long model name wraps inside the screen at a phone width instead of widening it. Its hues mean one thing each, as the Runs page's do: green for the model in use and for a save that landed, yellow for the ones standing by to take over, red for a refusal and for a model this Mac can no longer use, grey for a model nobody has chosen yet and while a save is on its way (--waiting orange stays reserved for what waits on the person). An unavailable or empty entry wears its own state's colour wherever it stands, first included, never the in-use green. */
-.chain-role { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0 var(--size-3); }
-.chain-role-name { position: sticky; top: 0; z-index: 1; background: var(--bg); font-size: var(--font-size-2); margin: 0; padding: var(--size-2) 0; overflow-wrap: anywhere; }
+/* The Chains screen: a folded list to read first — each role one row under a hairline, its plain name beside its first model in mono, so eleven roles stand on one phone screen — and one role open at a time below its row. A long model name wraps inside the screen instead of widening it. Its hues mean one thing each, as the Runs page's do: green for the model in use and for a save that landed, yellow for the ones standing by to take over, red for a refusal, for a model this Mac can no longer use, and for changes not yet saved waiting on him, grey for a model nobody has chosen yet and while a save is on its way. An unavailable or empty entry wears its own state's colour wherever it stands, first included, never the in-use green. The model's name is a button — the tap that shows its finder — bordered and shadowed as everything tappable here is; the fold row keeps the Runs page's bare fold mark, with neither. */
+.chain-role { border-top: var(--border-size-1) solid var(--line); padding: var(--size-1) 0; }
+.chain-fold { position: sticky; top: 0; z-index: 1; background: var(--bg); border-radius: 0; padding: var(--size-1) 0; font-size: var(--font-size-1); }
+.chain-fold:hover { background: var(--bg); }
+.chain-role-body[hidden] { display: none; }
+.chain-role-name { font-weight: var(--font-weight-6); }
+.chain-summary { flex: 1; min-width: 0; color: var(--muted); font-family: var(--font-mono); font-size: var(--font-size-fluid-0); overflow-wrap: anywhere; }
+.chain-summary-model { color: var(--ink); }
+.chain-summary-unavailable { color: var(--failed); font-weight: var(--font-weight-6); }
+.chain-dirty { flex: none; color: var(--failed); font-weight: var(--font-weight-6); font-size: var(--font-size-fluid-0); }
+.chain-dirty[hidden] { display: none; }
+.chain-role-body { padding: var(--size-1) 0 var(--size-2); }
 .chain-entry { border-top: var(--border-size-1) solid var(--line-soft); border-left: 4px solid var(--chain-state, var(--line-soft)); padding: var(--size-2) 0 var(--size-2) var(--size-2); min-width: 0; }
 .chain-entry-first { --chain-state: var(--ok); }
 .chain-entry-later { --chain-state: var(--caution); }
@@ -376,20 +385,26 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .chain-entry-empty { --chain-state: var(--muted); }
 .chain-entry-first .chain-model-unavailable { color: var(--failed); }
 .chain-entry-first .chain-model-empty { color: var(--muted); font-weight: 400; }
-.chain-model { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
+.chain-entry-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-2); min-width: 0; }
+.chain-model { flex: 1 1 11rem; min-width: 0; text-align: left; font-family: var(--font-mono); font-size: var(--font-size-fluid-0); overflow-wrap: anywhere; padding: var(--size-1) var(--size-2); box-shadow: var(--shadow-2); }
 .chain-model-unavailable { color: var(--failed); }
 .chain-model-empty { color: var(--muted); font-style: italic; }
 .chain-more { color: var(--muted); font-size: var(--font-size-fluid-0); margin-top: var(--size-1); }
 .chain-note { color: var(--muted); font-size: var(--font-size-fluid-0); margin-top: var(--size-1); overflow-wrap: anywhere; }
 .chain-unavailable { color: var(--failed); }
 .chain-empty { margin: var(--size-1) 0; }
-.chain-thinking { display: flex; align-items: center; gap: var(--size-2); margin-top: var(--size-1); }
-.chain-thinking select { font-size: var(--font-size-1); padding: var(--size-2); min-height: 2.5rem; max-width: 100%; box-sizing: border-box; }
+.chain-thinking { display: flex; align-items: center; gap: var(--size-2); }
+.chain-thinking-name { color: var(--muted); font-size: var(--font-size-fluid-0); }
+.chain-thinking select { font-size: var(--font-size-fluid-0); padding: var(--size-1) var(--size-2); min-height: 2.5rem; max-width: 100%; box-sizing: border-box; }
+.chain-find-box[hidden] { display: none; }
 .chain-find { font-size: var(--font-size-1); width: 100%; box-sizing: border-box; margin-top: var(--size-2); padding: var(--size-2); }
-.chain-matches button { display: block; width: 100%; box-sizing: border-box; text-align: left; font-family: var(--font-mono); overflow-wrap: anywhere; margin-top: var(--size-1); box-shadow: var(--shadow-2); }
-.chain-entry-actions, .chain-role-actions { display: flex; flex-wrap: wrap; gap: var(--size-2); margin-top: var(--size-2); }
+.chain-matches button { display: block; width: 100%; box-sizing: border-box; text-align: left; font-family: var(--font-mono); font-size: var(--font-size-fluid-0); overflow-wrap: anywhere; margin-top: var(--size-1); box-shadow: var(--shadow-2); }
+.chain-entry-actions { display: flex; flex-wrap: wrap; gap: var(--size-2); margin-top: var(--size-1); }
+.chain-role-actions { display: flex; flex-wrap: wrap; gap: var(--size-2); margin-top: var(--size-2); }
 .chain-role-actions[hidden] { display: none; }
-.chain-entry-actions button, .chain-role-actions button { max-width: 100%; box-shadow: var(--shadow-2); }
+.chain-entry-actions button { max-width: 100%; box-shadow: var(--shadow-2); font-size: var(--font-size-fluid-0); padding: var(--size-1) var(--size-2); }
+.chain-role-actions button { max-width: 100%; box-shadow: var(--shadow-2); }
+.chain-save { font-weight: var(--font-weight-6); }
 .chain-message { font-weight: var(--font-weight-6); margin-top: var(--size-2); overflow-wrap: anywhere; }
 .chain-message:empty { display: none; }
 .chain-message-saving { color: var(--muted); }
