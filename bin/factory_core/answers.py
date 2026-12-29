@@ -23,9 +23,16 @@ flag. A promotion moves main on a marked yes and on nothing else.
 
 A grilling round's answers come back by number: `factory answer <bead id> --answers` reads a
 JSON list on standard input, each entry a question's number with `yes` true or with the
-person's `words` (the words are the answer where a card holds both). The comment and the Notice
-then say each question by number — `Q4: yes. Q5: left open. Q6: Call it Archive.` — his words
-as he typed them, and a number the round does not hold is refused with nothing written.
+person's `words` (the words are the answer where a card holds both). An entry may also carry
+`pictures`: the full paths of pictures the page saved for that card, named as pictures rather
+than folded into its words, so a card whose only answer is a picture is told apart from one
+whose typed words happen to span lines. The comment and the Notice then say each question by
+number — `Q4: yes. Q5: left open. Q6: Call it Archive.` — his words as he typed them, and a
+number the round does not hold is refused with nothing written. Where a card carries pictures,
+each path stands on a line of its own after that card's words or yes — or after its bare
+number, where the picture is its whole answer — with no full stop after the last path, and
+the next card on its own line: a picture is told apart by being named, never guessed from a
+line break in the words.
 
 A gate waits in Archon's queue, which is its state, so Archon gets the answer first and the Run
 goes on in the background; the Bead's comment is the record. The Run inherits the PATH of whatever
@@ -58,7 +65,7 @@ import sys
 
 from factory_core import managers
 from factory_core.asks import (
-    APPROVE, LANDING, REJECT, answer_comment, ask_and_its_answer, gate_ask_id,
+    APPROVE, LANDING, REJECT, answer_comment, ask_and_its_answer, bare_yes_or_no, gate_ask_id,
     is_human_gate, one_at_a_time, open_question, record_answer,
 )
 from factory_core.epics import epic_of_bead
@@ -77,7 +84,7 @@ QUESTION_GONE = "factory: the question has changed or is no longer open, so noth
 # JSON list `factory answer <bead id> --answers` wants on standard input.
 ANSWERS_REFUSAL = (
     'factory: answers are a JSON list on standard input like '
-    '[{"number": 4, "yes": true}, {"number": 6, "words": "words"}].'
+    '[{"number": 4, "yes": true}, {"number": 6, "words": "words"}, {"number": 5, "pictures": ["/path/to/picture.jpg"]}].'
 )
 
 
@@ -207,7 +214,12 @@ def _open_ask_fields(ask, ask_id):
 
 
 def _answers_from_stdin():
-    """A round's answers from the JSON list on standard input, as number: (yes, words)."""
+    """A round's answers from the JSON list on standard input, as number: (yes, words, pictures).
+
+    Pictures are the saved paths a card carries, named as their own field and read as strings
+    here: told apart explicitly, so neither a typed answer spanning lines nor a card whose
+    whole answer is one picture is guessed at from the shape of its words.
+    """
     try:
         entries = json.loads(sys.stdin.read())
     except ValueError:
@@ -219,10 +231,18 @@ def _answers_from_stdin():
         if not isinstance(entry, dict):
             sys.exit(ANSWERS_REFUSAL)
         number, yes, words = entry.get("number"), entry.get("yes", False), entry.get("words", "")
-        if type(number) is not int or number in by_number or not isinstance(yes, bool) or not isinstance(words, str):
+        pictures = entry.get("pictures", [])
+        if (
+            type(number) is not int
+            or number in by_number
+            or not isinstance(yes, bool)
+            or not isinstance(words, str)
+            or not isinstance(pictures, list)
+            or any(not isinstance(path, str) or not path.strip() for path in pictures)
+        ):
             sys.exit(ANSWERS_REFUSAL)
-        by_number[number] = (yes, words.strip())
-    if not any(yes or words for yes, words in by_number.values()):
+        by_number[number] = (yes, words.strip(), pictures)
+    if not any(yes or words or pictures for yes, words, pictures in by_number.values()):
         sys.exit(ANSWERS_REFUSAL)
     return by_number
 
@@ -232,8 +252,10 @@ def _answer_by_number(ask, ask_id, by_number):
 
     Every question the round holds is named in the comment and the Notice: with its
     typed words as he typed them where it has words, `yes` where its recommendation
-    was taken, and `left open` where it has neither. A number the round does not
-    hold is refused with nothing written.
+    was taken, and `left open` where it has neither. A card's saved picture paths,
+    named as pictures on its answer, stand each on a line of its own after that:
+    after its words or yes, or after its bare number where a picture is its whole
+    answer. A number the round does not hold is refused with nothing written.
     """
     repo = os.getcwd()
     fields = _open_ask_fields(ask, ask_id)
@@ -245,12 +267,25 @@ def _answer_by_number(ask, ask_id, by_number):
         if number not in held:
             sys.exit(f"factory: Ask {ask} holds no Q{number}, so nothing was recorded")
     segments = []
+    any_pictures = False
     for question in round_parts["questions"]:
         number = question["number"]
-        yes, words = by_number.get(number, (False, ""))
+        yes, words, pictures = by_number.get(number, (False, "", []))
         segment = f"Q{number}: {words}" if words else f"Q{number}: yes" if yes else f"Q{number}: left open"
-        segments.append(segment if segment.endswith((".", "?", "!")) else segment + ".")
-    said = " ".join(segments)
+        if pictures:
+            # Named as pictures, never guessed from a line break: each path stands
+            # whole on its own line after this card's words or yes — or after its
+            # bare number, where a picture is the whole answer — with no full
+            # stop stuck to the last path and no next card sharing its line.
+            any_pictures = True
+            head = segment if (words or yes) else f"Q{number}:"
+            segment = head + "\n" + "\n".join(pictures)
+        else:
+            segment = segment if segment.endswith((".", "?", "!")) else segment + "."
+        segments.append(segment)
+    # Cards without pictures keep the one dotted sentence they always had, typed
+    # words spanning lines included; cards with them stand line by line.
+    said = "\n".join(segments) if any_pictures else " ".join(segments)
     record_answer(ask, said)
     return partial(_tell_answered, ask, said, fields.get("asking_pane") or "", repo)
 
@@ -274,12 +309,12 @@ def _answer_waiting_gate(ask, ask_id, decision, words):
 
 def _answer_in_words(ask, ask_id, words, mark):
     """Records the answer to a Bead's question; hands back the telling."""
-    if not mark and words.strip(" .!").lower() in ("yes", "no"):
-        mark = words.strip(" .!").lower()
+    if not mark:
+        mark = bare_yes_or_no(words)
     repo = os.getcwd()
     fields = _open_ask_fields(ask, ask_id)
     record_answer(ask, words, mark)
-    said = f'{mark}: {words}' if mark and words.strip(" .!").lower() != mark else words
+    said = f'{mark}: {words}' if mark and bare_yes_or_no(words) != mark else words
     return partial(_tell_answered, ask, said, fields.get("asking_pane") or "", repo)
 
 

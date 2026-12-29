@@ -202,6 +202,15 @@ details details details { margin-left: var(--size-4); }
 .demo-note { font-style: italic; }
 .ask button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; }
 .ask textarea { font-size: var(--font-size-1); margin: var(--size-1) 0; width: 100%; box-sizing: border-box; display: block; padding: var(--size-2); }
+/* Adding a picture to an answer (fac-as77.24.12): the Add picture button is the tap that opens the phone's picker, with the file input itself hidden beside it, and each chosen picture shown small with its Remove button under it before anything is sent. */
+.answer-pictures { margin: var(--size-1) 0; }
+.picture-button { box-shadow: var(--shadow-2); }
+.picture-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.picture-previews { display: flex; flex-wrap: wrap; gap: var(--size-2); margin-top: var(--size-2); }
+.picture-previews:empty { display: none; }
+.answer-picture { display: flex; flex-direction: column; align-items: flex-start; gap: var(--size-1); }
+.answer-picture button { box-shadow: var(--shadow-2); }
+.answer-picture img { width: 4rem; height: 4rem; object-fit: cover; border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); background: var(--surface); }
 .ask-message:empty { display: none; }
 .grilling-heading { font-weight: var(--font-weight-6); }
 .grilling-question { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }

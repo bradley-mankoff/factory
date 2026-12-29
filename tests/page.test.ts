@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -62,6 +62,27 @@ const askRound = (mac: Home, folder: string, id: string, pane = ""): void => {
 const run = (id: string, project: string, more: Partial<ArchonRun> = {}): ArchonRun => ({
 	id, status: "running", workflow_name: "factory-build", codebase_name: `someone/${project}`, started_at: "2026-12-25T10:00:00Z", ...more,
 });
+
+/** Pictures as the page sends them, judged by their content whatever a name claims: the least bytes of each kind. */
+const JPEG_PICTURE = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 1, 2, 3]);
+const PNG_PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 4, 5, 6]);
+const GIF_PICTURE = Buffer.from("GIF89a.......");
+const WEBP_PICTURE = Buffer.concat([Buffer.from("RIFF"), Buffer.from([8, 0, 0, 0]), Buffer.from("WEBP...")]);
+const postedPicture = (bytes: Buffer, name = "photo.jpg") => ({ name, data: bytes.toString("base64") });
+
+/** The full paths standing on lines of their own in an answer's words. */
+const pathsIn = (text: string): Array<string> => text.split("\n").filter((line) => line.startsWith("/"));
+
+/** Every file saved under the Factory's answer-pictures folder, if it stands yet. */
+const pictureFilesUnder = (mac: Home): Array<string> => {
+	const folder = join(mac.factory, "answer-pictures");
+
+	if (!existsSync(folder)) {return [];}
+
+	const walk = (where: string): Array<string> => readdirSync(where, { withFileTypes: true }).flatMap((each) => (each.isDirectory() ? walk(join(where, each.name)) : [join(where, each.name)]));
+
+	return walk(folder);
+};
 
 /** Makes calls to a project's bd take this many seconds, or answer at once again. */
 const slow = (folder: string, calls: Record<string, number>): void => { writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify(calls)); };
@@ -568,6 +589,130 @@ void test("answers posted for a number the round does not hold are refused with 
 	assert.deepEqual([bead(mac, "alpha", "alpha-1").labels, bead(mac, "alpha", "alpha-1").comments?.length], [["waiting-on-human"], 1]);
 });
 
+void test("an answer posted with two pictures leaves both in its question's folder, readable by this account alone, with their full paths after his words in the Bead's comment and the asking Manager's Notice", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	ask(mac, folder, "alpha-1", "decision", "Which one?", "em-alpha-alpha-1");
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	const page = await servePage(mac);
+
+	const posted = await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "This one.", pictures: [postedPicture(JPEG_PICTURE), postedPicture(PNG_PICTURE, "actually-a-jpeg.jpg")] });
+	assert.equal(posted.status, 200, posted.message);
+	const comment = bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "";
+	const paths = pathsIn(comment);
+	assert.equal(paths.length, 2, comment);
+	assert.deepEqual(paths.map((path) => path.endsWith(".jpg") || path.endsWith(".png")), [true, true], "each saved picture takes the extension of its content");
+	assert.ok(paths[0].endsWith(".jpg") && paths[1].endsWith(".png"), "the second file is a PNG whatever its name said");
+	assert.deepEqual([comment.split("\n")[0].endsWith(": This one."), ...comment.split("\n").slice(1)], [true, ...paths], "his words, then each full path on a line of its own");
+	assert.equal(new Set(paths.map((path) => join(path, ".."))).size, 1, "both paths stand in one folder");
+	assert.deepEqual(pictureFilesUnder(mac).sort(), [...paths].sort(), "both pictures stand in that question's folder and nowhere else in it");
+
+	for (const path of paths) {
+		assert.equal(statSync(path).mode & 0o777, 0o600, `${path} is readable by this account alone`);
+		assert.equal(statSync(join(path, "..")).mode & 0o777, 0o700, "its folder is too");
+	}
+
+	assert.deepEqual([readFileSync(paths[0]).equals(JPEG_PICTURE), readFileSync(paths[1]).equals(PNG_PICTURE)], [true, true]);
+	assert.deepEqual(notices(mac, "em-alpha-alpha-1").split(/\s+/).filter((word) => word.startsWith("/")), paths, "the Notice the Manager gets carries the same paths, in its one line");
+	assert.equal(bead(mac, "alpha", "alpha-1").labels?.includes("answered"), true);
+});
+
+void test("yes with a picture is recorded as a yes with the path in its words, on a plain question and on a round's card, the path at that card's number", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	ask(mac, folder, "alpha-1", "decision", "Which one?", "em-alpha-alpha-1");
+	askRound(mac, folder, "alpha-2", "em-alpha-alpha-2");
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	mac.manager("em-alpha-alpha-2", { role: "em", epic: "alpha-2", folder, state: "idle" });
+	const page = await servePage(mac);
+
+	assert.equal((await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "yes", decision: "yes", pictures: [postedPicture(JPEG_PICTURE)] })).status, 200);
+	const plain = bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "";
+	const [plainPath] = pathsIn(plain);
+	assert.match(plain, /\(yes\): yes\n/);
+	assert.ok(plainPath.endsWith(".jpg") && readFileSync(plainPath).equals(JPEG_PICTURE));
+
+	const round = await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-2"), answers: [{ number: 4, yes: true, pictures: [postedPicture(PNG_PICTURE, "card.png")] }, { number: 6, words: "Call it Archive", pictures: [postedPicture(WEBP_PICTURE, "card.jpg")] }] });
+	assert.equal(round.status, 200, round.message);
+	const answered = bead(mac, "alpha", "alpha-2").comments?.at(-1)?.text ?? "";
+	const [cardPath, archivePath] = pathsIn(answered);
+	assert.match(answered, new RegExp(`Q4: yes\\n${cardPath.replaceAll("/", String.raw`\/`)}\\nQ5: left open\\.`), answered);
+	assert.match(answered, new RegExp(`Q6: Call it Archive\\n${archivePath.replaceAll("/", String.raw`\/`)}$`), answered);
+	assert.deepEqual([cardPath.endsWith(".png"), archivePath.endsWith(".webp")], [true, true], "each card's picture takes its content's extension");
+	assert.deepEqual([readFileSync(cardPath).equals(PNG_PICTURE), readFileSync(archivePath).equals(WEBP_PICTURE)], [true, true]);
+	assert.match(notices(mac, "em-alpha-alpha-2"), /Q4: yes/);
+});
+
+void test("a picture alone, with no words, is a plain answer, recorded with its path and no words before it", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	ask(mac, folder, "alpha-1", "decision", "Which one?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac);
+	const posted = await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "", pictures: [{ name: "alone.gif", data: `data:image/gif;base64,${GIF_PICTURE.toString("base64")}` }] });
+	assert.equal(posted.status, 200, posted.message);
+	const comment = bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "";
+	const [path] = pictureFilesUnder(mac);
+	assert.ok(path.endsWith(".gif") && readFileSync(path).equals(GIF_PICTURE));
+	assert.ok(comment.endsWith(path), comment);
+	assert.match(notices(mac, "pm-alpha"), new RegExp(path.replaceAll("/", String.raw`\/`)));
+});
+
+void test("a request from anyone else, a file that is no picture whatever its name says, and more than 20 MB of pictures together are each refused in one sentence with nothing saved or recorded, and a picture posted for a question that has gone is left saved, deleted by nothing", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	ask(mac, folder, "alpha-1", "decision", "Which one?");
+	ask(mac, folder, "alpha-2", "decision", "When?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac);
+	const shown = await shownOn(page, "alpha", "alpha-1");
+
+	const nothingSavedOrRecorded = (what: string): void => {
+		assert.deepEqual(pictureFilesUnder(mac), [], `${what}: no picture was saved`);
+		assert.deepEqual([bead(mac, "alpha", "alpha-1").labels, bead(mac, "alpha", "alpha-1").comments?.length], [["waiting-on-human"], 1], `${what}: nothing was recorded`);
+	};
+
+	const stranger = await page.act("/answer", { ...shown, answer: "This one.", pictures: [postedPicture(JPEG_PICTURE)] }, { Host: "evil.example" });
+	assert.deepEqual([stranger.status, /only the person can answer/.test(stranger.message)], [403, true], stranger.message);
+	nothingSavedOrRecorded("a request from anyone else");
+
+	const notAPicture = await page.act("/answer", { ...shown, answer: "This one.", pictures: [postedPicture(Buffer.from("just words, whatever the name says"), "photo.jpg")] });
+	assert.equal(notAPicture.status, 400, notAPicture.message);
+	assert.equal((notAPicture.message.match(/\./g) ?? []).length, 1, `one sentence: ${notAPicture.message}`);
+	nothingSavedOrRecorded("a file that is no picture");
+
+	const tooMuch = Buffer.alloc(20 * 1024 * 1024 + 1);
+	PNG_PICTURE.copy(tooMuch);
+	const oversized = await page.act("/answer", { ...shown, answer: "This one.", pictures: [postedPicture(tooMuch)] });
+	assert.equal(oversized.status, 400, oversized.message);
+	assert.equal((oversized.message.match(/\./g) ?? []).length, 1, `one sentence: ${oversized.message}`);
+	assert.match(oversized.message, /20 MB/);
+	nothingSavedOrRecorded("more than 20 MB together");
+
+	const tooLongElsewhere = await page.act("/priority", { project: "alpha", priority: 0, padding: "x".repeat(70_000) });
+	assert.deepEqual([tooLongElsewhere.status, /too long/.test(tooLongElsewhere.message), bead(mac, "alpha", "alpha-root").priority], [400, true, 2], "every other request keeps the small limit an answer's pictures do not");
+
+	const gone = await shownOn(page, "alpha", "alpha-2");
+	assert.equal(mac.run("factory", ["ask", "alpha-2", "decision", "--replace", "And now?"], { cwd: folder }).status, 0);
+	const refused = await page.act("/answer", { ...gone, answer: "Tonight.", pictures: [postedPicture(GIF_PICTURE, "then.gif")] });
+	assert.deepEqual([refused.status, /question has changed or is no longer open/.test(refused.message)], [409, true], refused.message);
+	assert.deepEqual(pictureFilesUnder(mac).map((path) => readFileSync(path).equals(GIF_PICTURE)), [true], "an answer refused because its question has gone leaves its saved picture standing, a spare file that costs nothing");
+	assert.deepEqual([bead(mac, "alpha", "alpha-2").labels, bead(mac, "alpha", "alpha-2").comments?.length], [["waiting-on-human"], 2]);
+});
+
+void test("words alone, with a link in them, are recorded unchanged and no picture is saved for them", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	ask(mac, folder, "alpha-1", "decision", "Which one?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac);
+	const words = "See https://example.test/a-photo.jpg for it.";
+	assert.equal((await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: words })).status, 200);
+	const comment = bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "";
+	assert.ok(comment.endsWith(`: ${words}`), comment);
+	assert.deepEqual(pictureFilesUnder(mac), [], "no picture stands saved for words alone");
+});
+
 void test("a gate takes a tap: yes approves it, no sends it back with the words, and words alone are refused", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2")] });
@@ -585,6 +730,76 @@ void test("a gate takes a tap: yes approves it, no sends it back with the words,
 	assert.match(calls, /"approve", "gate-1"/);
 	assert.match(calls, /"reject", "gate-2", "--reason", "Make it blue"/);
 	assert.match(notices(mac, "em-alpha-alpha-9"), /gate-1/);
+});
+
+void test("a demo's yes with a picture is refused and saves nothing, and the same picture sent back with Send back rejects the gate with its path", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+	mac.runs([run("gate-1", "alpha", { status: "paused", user_message: "em-alpha-alpha-9 \u00b7 alpha-1", working_path: folder, question: "Does it look right?" })]);
+	mac.manager("em-alpha-alpha-9", { role: "em", epic: "alpha-9", folder, state: "idle" });
+	const page = await servePage(mac);
+	const shown = await shownOn(page, "alpha", "alpha-1");
+
+	const yes = await page.act("/answer", { ...shown, answer: "yes", decision: "yes", pictures: [postedPicture(JPEG_PICTURE)] });
+	assert.deepEqual([yes.status, /Send back/.test(yes.message)], [400, true], yes.message);
+	assert.deepEqual(pictureFilesUnder(mac), [], "nothing was saved for a demo's yes");
+	assert.doesNotMatch(mac.log("archon"), /"approve"/);
+	assert.equal(asksOf(await page.data(), "alpha").length, 1, "the gate still waits");
+
+	const back = await page.act("/answer", { ...shown, answer: "", decision: "no", pictures: [postedPicture(JPEG_PICTURE)] });
+	assert.equal(back.status, 200, back.message);
+	const [path] = pictureFilesUnder(mac);
+	assert.ok(path?.endsWith(".jpg") && readFileSync(path).equals(JPEG_PICTURE));
+	assert.match(mac.log("archon"), /"reject", "gate-1", "--reason"/);
+	assert.ok(mac.log("archon").includes(path), "Archon got the path as the reason to send it back");
+	assert.match(bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "", /rejected gate Run gate-1:/);
+	assert.ok((bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "").endsWith(path), "the Bead's record of the gate answer ends with the picture's path");
+});
+
+void test("a round card answered with a picture alone has its path whole on its own line at its number, with no full stop and no next card on its line", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	askRound(mac, folder, "alpha-1", "em-alpha-alpha-1");
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	const page = await servePage(mac);
+
+	const posted = await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answers: [{ number: 4, yes: true }, { number: 5, pictures: [postedPicture(PNG_PICTURE, "alone.png")] }] });
+	assert.equal(posted.status, 200, posted.message);
+	const answered = bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "";
+	const [path] = pathsIn(answered);
+	assert.match(answered, new RegExp(`Q4: yes\\.\\nQ5:\\n${path.replaceAll("/", String.raw`\/`)}\\nQ6: left open\\.$`), answered);
+	assert.deepEqual(readFileSync(path).equals(PNG_PICTURE), true);
+});
+
+void test("a round answer whose typed words span lines and carry no picture keeps the one-line dotted record it had before pictures", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1")] });
+	askRound(mac, folder, "alpha-1", "em-alpha-alpha-1");
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+	const page = await servePage(mac);
+
+	const posted = await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answers: [{ number: 4, words: "one\ntwo" }] });
+	assert.equal(posted.status, 200, posted.message);
+	assert.match(bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "", /Q4: one\ntwo\. Q5: left open\. Q6: left open\./);
+	assert.deepEqual(pictureFilesUnder(mac), []);
+});
+
+void test("a typed yes and a typed no keep their mark when a picture is beside them", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), epic("alpha-2")] });
+	ask(mac, folder, "alpha-1", "landing", "Land it?");
+	ask(mac, folder, "alpha-2", "decision", "Which one?");
+	mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	const page = await servePage(mac);
+
+	assert.equal((await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-1"), answer: "Yes", pictures: [postedPicture(JPEG_PICTURE)] })).status, 200);
+	const yes = bead(mac, "alpha", "alpha-1").comments?.at(-1)?.text ?? "";
+	const [yesPath] = pathsIn(yes);
+	assert.match(yes, new RegExp(String.raw`\(yes\): Yes\n${yesPath.replaceAll("/", String.raw`\/`)}$`), yes);
+	assert.equal((await page.act("/answer", { ...await shownOn(page, "alpha", "alpha-2"), answer: "No", pictures: [postedPicture(PNG_PICTURE, "no.png")] })).status, 200);
+	const no = bead(mac, "alpha", "alpha-2").comments?.at(-1)?.text ?? "";
+	const [noPath] = pathsIn(no);
+	assert.match(no, new RegExp(String.raw`\(no\): No\n${noPath.replaceAll("/", String.raw`\/`)}$`), no);
 });
 
 void test("an answer with the id of a question since replaced is refused, and one with no id asks for a reload, each with nothing written", async () => {

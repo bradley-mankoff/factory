@@ -1071,6 +1071,23 @@ def gate_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
     return [found_by_key[key] for key in order if key in found_by_key], complete
 
 
+def bare_yes_or_no(words):
+    """yes or no where the words are the bare word — nothing but yes or no, with
+    spaces and closing punctuation stripped and case folded — else "".
+
+    The one place that rule stands: `factory answer` marks a bare typed yes or
+    no with it, and the status page sends that same mark as a flag where it
+    appends saved picture paths after the words, so a typed yes means the same
+    with a picture beside it as without.
+    """
+    if not isinstance(words, str):
+        return ""
+
+    bare = words.strip(" .!").lower()
+
+    return bare if bare in ("yes", "no") else ""
+
+
 def answer_comment(text, mark=""):
     """An answer as the Bead records it, dated, for every kind of Ask, with its yes or no beside
     the date where it has one. It opens "The Human's answer".

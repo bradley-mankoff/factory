@@ -426,6 +426,96 @@ function setSending(entry, sending) {
   entry.sending = sending;
 
   for (const button of entry.buttons) { button.disabled = sending; }
+
+  // The picture controls are buttons and an input of this question too, so
+  // they go off with its answer buttons and a chosen picture cannot change
+  // under an answer already being sent.
+  if (entry.picker) { entry.picker.setDisabled(sending); }
+
+  if (entry.grilling) {
+    for (const card of entry.grilling.cards) {
+      if (card.picker) { card.picker.setDisabled(sending); }
+    }
+  }
+}
+
+// A send tapped while chosen pictures are still being read waits for those
+// reads — with the question's buttons off and its Sending words showing, as
+// a send already under way reads — rather than going without the pictures
+// still coming. Where nothing is still being read it returns null and the
+// caller sends at once, exactly as it always has. Where it waited, it answers
+// true only where the question it waited for is still the question standing
+// there and every picture it waited for made it into its list: the id is taken
+// at the tap, before the wait, because a refresh during the wait can put
+// another question into this same entry, and an answer must never go to a
+// question he never saw. Either failure stops the send here — the one shared
+// place every send handler waits — with its reason standing where he tapped,
+// and its buttons back on, its typed words still in their box. A picture that
+// could not be read is counted here when its batch ends and says so, however
+// early in that batch it failed: a failure already made when he taps, in a
+// batch still being read, is still his chosen picture missing from the list.
+function awaitPicturesReading(entry, pickers) {
+  const settling = [];
+  const reportedBefore = [];
+
+  for (const picker of pickers) {
+    reportedBefore.push(picker && picker.reportedFailureCount ? picker.reportedFailureCount() : 0);
+
+    const reading = picker && picker.settled ? picker.settled() : null;
+
+    if (reading) {settling.push(reading);}
+  }
+
+  if (!settling.length) {return null;}
+
+  const wanted = entry.ask ? entry.ask.id : null;
+
+  setSending(entry, true);
+  entry.message.textContent = 'Sending\u2026';
+
+  return Promise.all(settling).then(() => {
+    setSending(entry, false);
+
+    if (entry.ask && entry.ask.id !== wanted) {
+      entry.message.textContent = 'The question changed just before your tap, so nothing was sent. Look again, then tap again.';
+
+      return false;
+    }
+
+    for (let place = 0; place < pickers.length; place++) {
+      const picker = pickers[place];
+
+      if (picker && picker.reportedFailureCount && picker.reportedFailureCount() > reportedBefore[place]) {
+        const words = picker.lastFailure && picker.lastFailure() ? picker.lastFailure() : 'A chosen picture could not be added.';
+        entry.message.textContent = words + ' Nothing was sent.';
+
+        return false;
+      }
+    }
+
+    return true;
+  });
+}
+
+// The pictures standing on the page for one question counted together, as
+// the server counts them: a plain picker's list, or each card's list where
+// this is a round, whose cards each hold their own list but share the one
+// limit for the answer. Counted here alone, when he sends, from the lists
+// as they stand at that moment — choosing a picture is never refused for
+// size, and a picture on a card that has gone is not counted against the
+// cards that stand.
+function picturesTooLarge(groups) {
+  let total = 0;
+
+  for (const pictures of groups) {
+    for (const picture of pictures || []) {
+      total += decodedBytes(picture.data);
+
+      if (total > 20 * 1024 * 1024) {return true;}
+    }
+  }
+
+  return false;
 }
 
 // The one line at the top of the page. Two answers can be under way at once, so
@@ -616,18 +706,242 @@ function projectControls(projectName, header, current) {
 // The answers a round's cards hold, by number, as `factory answer --answers`
 // reads them: a card's typed words where it has any — his words as he typed
 // them, with no guess put in front — over its chosen Yes, and each chosen Yes
-// as yes. A card with neither holds no answer here, so it stays open.
+// as yes. A card's pictures go on its own answer, with its words, its Yes or
+// alone where the card has neither, so the server saves them at that card's
+// number. A card with none of these holds no answer here, so it stays open.
 function roundAnswers(cards) {
   const answers = [];
 
   for (const card of cards) {
     const words = card.typed.value.trim();
+    const pictures = card.pictures && card.pictures.length ? card.pictures : null;
+    let answer = null;
 
-    if (words) { answers.push({ number: card.number, words }); }
-    else if (card.accepted) { answers.push({ number: card.number, yes: true }); }
+    if (words) { answer = { number: card.number, words }; }
+    else if (card.accepted) { answer = { number: card.number, yes: true }; }
+    else if (pictures) { answer = { number: card.number }; }
+
+    if (answer) {
+      if (pictures) { answer.pictures = pictures; }
+
+      answers.push(answer);
+    }
   }
 
   return answers;
+}
+
+// The pictures an answer carries, beside its words: present only where he
+// chose any, so an answer with none is sent exactly as it always was.
+function withPictures(body, pictures) {
+  if (pictures && pictures.length) { body.pictures = pictures; }
+
+  return body;
+}
+
+// One chosen file read as the page sends it: its name and the data URL a
+// browser reads it as, which is also the small preview shown for it. A file
+// that cannot be read comes back null and is simply not chosen.
+function readPicture(file) {
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => { resolve({ name: file.name || 'picture', data: reader.result }); };
+
+      reader.onerror = () => { resolve(null); };
+
+      reader.readAsDataURL(file);
+    } catch { resolve(null); }
+  });
+}
+
+// The bytes a picture sent as a data URL holds, counted from its base64.
+function decodedBytes(data) {
+  const text = typeof data === 'string' ? data : '';
+  const comma = text.indexOf(',');
+  const encoded = comma >= 0 ? text.slice(comma + 1) : text;
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+
+  return Math.max(0, Math.floor(encoded.length * 3 / 4) - padding);
+}
+
+// The files a paste carries, as a browser hands them over: the clipboard's
+// files where it holds them, or the file of each pasted item. A paste of
+// plain words carries none, and is left alone.
+function pastedPictures(event) {
+  const clipboard = event && event.clipboardData;
+
+  if (!clipboard) {return [];}
+
+  // A paste carrying words beside a picture — a copied span from a spreadsheet
+  // can carry both — is left to the browser as the words paste it always was:
+  // taking its picture and stopping the paste would lose the words.
+  try {
+    if (clipboard.getData && clipboard.getData('text/plain')) {return [];}
+  } catch { /* fall through to the files it carries */ }
+
+  for (let place = 0; clipboard.items && place < clipboard.items.length; place++) {
+    if (clipboard.items[place] && clipboard.items[place].kind === 'string' && clipboard.items[place].type === 'text/plain') {return [];}
+  }
+
+  if (clipboard.files && clipboard.files.length) {return Array.from(clipboard.files);}
+
+  const files = [];
+
+  for (let place = 0; clipboard.items && place < clipboard.items.length; place++) {
+    const item = clipboard.items[place];
+    const file = item && item.getAsFile ? item.getAsFile() : null;
+
+    if (file) {files.push(file);}
+  }
+
+  return files;
+}
+
+// The kinds a picture can be, by the type a chosen or pasted file states: the
+// picker's own kinds wherever a file states one. Content is still judged by
+// the server, which saves nothing that is no picture whatever its type says.
+const PICTURE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']);
+
+// Where pictures are added to one answer: a button that asks the phone for
+// JPEG, PNG, GIF and WebP files — which is also how an iPhone is asked to
+// turn its own photo format into JPEG — each chosen or pasted picture shown
+// small with a way to take it out again before anything is sent. The pictures
+// themselves stay in the one list this picker holds, so the answer that sends
+// them and a refresh that rebuilds the box read the same chosen pictures.
+function picturePicker(kept, onRejected) {
+  const pictures = Array.from(kept || []);
+  let failures = 0;
+  let reportedFailures = 0;
+  let failureWords = '';
+  const container = document.createElement('div');
+  container.className = 'answer-pictures';
+  const input = document.createElement('input');
+  input.setAttribute('type', 'file');
+  input.setAttribute('accept', 'image/jpeg,image/png,image/gif,image/webp');
+  input.setAttribute('multiple', '');
+  input.className = 'picture-input';
+  const addButton = makeButton('Add picture', () => { input.click(); });
+  addButton.className = 'picture-button';
+  const previews = document.createElement('div');
+  previews.className = 'picture-previews';
+  container.append(addButton);
+  container.append(input);
+  container.append(previews);
+
+  let removeButtons = [];
+
+  const show = () => {
+    previews.textContent = '';
+    removeButtons = [];
+
+    for (const picture of pictures) {
+      const shown = document.createElement('span');
+      shown.className = 'answer-picture';
+      const image = document.createElement('img');
+      image.src = picture.data;
+      image.setAttribute('alt', picture.name || 'Chosen picture');
+
+      const remove = makeButton('Remove', () => {
+        const place = pictures.indexOf(picture);
+
+        if (place >= 0) { pictures.splice(place, 1); }
+
+        show();
+        addButton.focus();
+      }, 'Remove picture');
+
+      removeButtons.push(remove);
+
+      shown.append(image);
+      shown.append(remove);
+      previews.append(shown);
+    }
+  };
+
+  // Chosen and pasted files are read one batch after another, so their order
+  // stands however the reads finish. A file whose own stated type is no picture
+  // kind is not read at all — no broken preview for it — and says which kinds
+  // can be added; a file with no stated type is read and left to the server,
+  // which judges every picture by its content before saving anything.
+  let chain = Promise.resolve();
+  let pendingReads = 0;
+
+  const add = (files) => {
+    pendingReads++;
+
+    const task = chain.then(async () => {
+      let refusedWords = '';
+
+      for (const file of Array.from(files || [])) {
+        if (file.type && !PICTURE_TYPES.has(String(file.type).toLowerCase())) {
+          failures++;
+          refusedWords = 'Only JPEG, PNG, GIF or WebP pictures can be added.';
+          failureWords = refusedWords;
+
+          continue;
+        }
+
+        const picture = await readPicture(file);
+
+        if (picture && picture.data) {
+          pictures.push(picture);
+        } else {
+          failures++;
+          refusedWords = 'A picture could not be read, so it was not added.';
+          failureWords = refusedWords;
+        }
+      }
+
+      show();
+      reportedFailures = failures;
+
+      if (refusedWords && onRejected) {onRejected(refusedWords);}
+    });
+
+    const done = () => { pendingReads--; };
+
+    task.then(done, done);
+    chain = task.catch(() => {});
+
+    return task;
+  };
+
+  // The promise of every read still under way, or null where none is: a send
+  // tapped right after choosing waits on this rather than going without them.
+  const settled = () => (pendingReads ? chain : null);
+
+  input.onchange = async () => {
+    await add(input.files);
+    input.value = '';
+  };
+
+  // Every control of this picker off or on together, remove buttons included
+  // as they stand now, for while its answer is being sent.
+  const setDisabled = (disabled) => {
+    addButton.disabled = disabled;
+    input.disabled = disabled;
+
+    for (const button of removeButtons) { button.disabled = disabled; }
+  };
+
+  show();
+
+  return { container, pictures, addFiles: add, setDisabled, settled, reportedFailureCount: () => reportedFailures, lastFailure: () => failureWords };
+}
+
+// A paste of pictures onto the box beside them, taken as pictures instead of
+// as words in the box. A paste carrying none is left to the browser.
+function takePastedPictures(typed, picker) {
+  typed.onpaste = async (event) => {
+    const files = pastedPictures(event);
+
+    if (!files.length) {return;}
+
+    if (event && event.preventDefault) {event.preventDefault();}
+
+    await picker.addFiles(files);
+  };
 }
 
 // One box for a typed answer, on a plain Ask and on each grilling card alike:
@@ -693,7 +1007,7 @@ function grillingRoundView(entry, round, sameAsk) {
 
     cardElement.append(markdownPart('\u27a1\uFE0F ' + question.recommended));
     const kept = previous.get(question.number);
-    const card = { number: question.number, accepted: Boolean(kept && sameAsk && kept.accepted), typed: null };
+    const card = { number: question.number, accepted: Boolean(kept && sameAsk && kept.accepted), typed: null, pictures: [] };
     const controls = document.createElement('div');
     const yes = document.createElement('button');
     const showChosenYes = () => { yes.className = card.accepted ? 'grilling-yes selected' : 'grilling-yes'; };
@@ -710,8 +1024,18 @@ function grillingRoundView(entry, round, sameAsk) {
     if (kept) { typed.value = kept.typed.value; }
 
     card.typed = typed;
+    // The card's pictures kept from the card this one replaces, by number,
+    // like its typed words, so a refresh never takes a chosen picture away.
+    // A card kept from the box this one replaces keeps its picker itself —
+    // its list and its reads still under way — so a redraw in the moment of
+    // a read cannot strand the picture being read in the old box.
+    const picker = kept && kept.picker ? kept.picker : picturePicker(kept ? kept.pictures : [], (words) => { entry.message.textContent = words; });
+    card.pictures = picker.pictures;
+    card.picker = picker;
+    takePastedPictures(typed, picker);
     controls.append(yes);
     controls.append(typed);
+    controls.append(picker.container);
     cardElement.append(controls);
     container.append(cardElement);
     cards.push(card);
@@ -721,11 +1045,41 @@ function grillingRoundView(entry, round, sameAsk) {
   const roundControls = document.createElement('div');
   const yesToAll = document.createElement('button');
   yesToAll.textContent = 'Yes to all';
-  yesToAll.onclick = async () => { await sendAnswer(entry, { answer: 'yes', decision: 'yes' }); };
+  yesToAll.onclick = async () => {
+    const settling = awaitPicturesReading(entry, cards.map((card) => card.picker));
+
+    if (settling && !(await settling)) {return;}
+
+    if (picturesTooLarge(cards.map((card) => card.pictures))) {
+      entry.message.textContent = 'The pictures are more than 20 MB together, so nothing was sent.';
+
+      return;
+    }
+
+    // Pictures chosen on cards ride on their own yes at their numbers, every
+    // card yes either way, rather than being thrown away by the round's yes.
+    if (cards.some((card) => card.pictures && card.pictures.length)) {
+      await sendAnswer(entry, { answers: cards.map((card) => withPictures({ number: card.number, yes: true }, card.pictures)) });
+
+      return;
+    }
+
+    await sendAnswer(entry, { answer: 'yes', decision: 'yes' });
+  };
 
   const submit = document.createElement('button');
   submit.textContent = 'Submit answers';
   submit.onclick = async () => {
+    const settling = awaitPicturesReading(entry, cards.map((card) => card.picker));
+
+    if (settling && !(await settling)) {return;}
+
+    if (picturesTooLarge(cards.map((card) => card.pictures))) {
+      entry.message.textContent = 'The pictures are more than 20 MB together, so nothing was sent.';
+
+      return;
+    }
+
     const answers = roundAnswers(cards);
 
     if (!answers.length) {
@@ -922,6 +1276,7 @@ function askBodySignature(ask) {
 
 function showAskBody(entry, ask) {
   const keptTyped = entry.typed ? entry.typed.value : '';
+  const keptPictures = entry.pictures ? Array.from(entry.pictures) : [];
 
   for (const shown of [entry.question, entry.controls, entry.context, entry.grilling ? entry.grilling.container : null]) {
     if (shown) { shown.remove(); }
@@ -937,32 +1292,75 @@ function showAskBody(entry, ask) {
     entry.grilling = view;
     entry.buttons = view.buttons;
     // The plain box is gone with the plain body, so no stale typed words of
-    // an earlier plain Ask survive into a later one through entry.typed.
+    // an earlier plain Ask survive into a later one through entry.typed,
+    // and no stale chosen pictures through entry.pictures either.
     entry.typed = null;
+    entry.pictures = null;
+    entry.picker = null;
     entry.block.insertBefore(view.container, entry.demoBox || entry.message);
   } else {
     entry.grilling = null;
     const question = document.createElement('p');
     question.textContent = ask.question;
     const controls = document.createElement('div');
-    const yes = document.createElement('button');
-    yes.textContent = 'Yes';
-    yes.onclick = async () => { await sendAnswer(entry, { answer: 'yes', decision: 'yes' }); };
-
     // A gate takes Yes, or what to change: words typed beside it always send it back.
     const isGate = ask.kind === 'gate';
     const typed = typedAnswerBox(isGate ? 'What should change?' : 'Type an answer');
     typed.value = keptTyped;
+    // The pictures kept from the box this one replaces, like its typed words,
+    // so a refresh rebuilding the body never takes a chosen picture away.
+    // Kept across a redraw as the typed words are, picker and all: its list
+    // and its reads still under way, so a picture being read when the box is
+    // redrawn stands in the new box once read, not the old one.
+    const picker = entry.picker || picturePicker(keptPictures, (words) => { entry.message.textContent = words; });
+    entry.pictures = picker.pictures;
+    entry.picker = picker;
+    takePastedPictures(typed, picker);
+    const yes = document.createElement('button');
+    yes.textContent = 'Yes';
+    yes.onclick = async () => {
+      const settling = awaitPicturesReading(entry, [picker]);
+
+      if (settling && !(await settling)) {return;}
+
+      // A demo's approval carries no words, so a picture cannot ride on its
+      // Yes: nothing is sent, and he is told to send the picture back instead.
+      if (isGate && picker.pictures.length) {
+        entry.message.textContent = 'Use Send back to send a picture.';
+
+        return;
+      }
+
+      if (picturesTooLarge([picker.pictures])) {
+        entry.message.textContent = 'The pictures are more than 20 MB together, so nothing was sent.';
+
+        return;
+      }
+
+      await sendAnswer(entry, withPictures({ answer: 'yes', decision: 'yes' }, picker.pictures));
+    };
+
     const send = document.createElement('button');
     send.textContent = isGate ? 'Send back' : 'Answer';
     send.onclick = async () => {
+      const settling = awaitPicturesReading(entry, [picker]);
+
+      if (settling && !(await settling)) {return;}
+
+      if (picturesTooLarge([picker.pictures])) {
+        entry.message.textContent = 'The pictures are more than 20 MB together, so nothing was sent.';
+
+        return;
+      }
+
       const words = typed.value.trim();
 
-      if (words) { await sendAnswer(entry, { answer: words, decision: isGate ? 'no' : '' }); }
+      if (words || picker.pictures.length) { await sendAnswer(entry, withPictures({ answer: words, decision: isGate ? 'no' : '' }, picker.pictures)); }
     };
 
     controls.append(yes);
     controls.append(typed);
+    controls.append(picker.container);
     controls.append(send);
     entry.block.insertBefore(question, entry.demoBox || entry.message);
     // The kind's context stands under the question, ahead of the demo and
@@ -1089,7 +1487,7 @@ function askBlock(projectName, ask, parent, position) {
     const message = document.createElement('p');
     message.className = 'ask-message';
     block.append(message);
-    entry = { block, question: null, controls: null, context: null, grilling: null, demoBox: null, demoFrame: null, demoVideo: null, demoAddress: null, demoLink: null, demoNote: null, typed: null, message, project: projectName, ask, buttons: [], sending: false, said: '', shownId: null, shownSignature: null };
+    entry = { block, question: null, controls: null, context: null, grilling: null, demoBox: null, demoFrame: null, demoVideo: null, demoAddress: null, demoLink: null, demoNote: null, typed: null, pictures: null, picker: null, message, project: projectName, ask, buttons: [], sending: false, said: '', shownId: null, shownSignature: null };
     askEntries.set(key, entry);
   }
 

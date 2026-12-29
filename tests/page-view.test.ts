@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { all, box, button, keyIn, openScreen, section, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
 import type { PageElement, Screen } from "./fixtures/page-browser.ts";
 import type { Ask, Epic, ManagerFacts, PageData, Project, Run } from "./fixtures/page-server.ts";
+import type { PictureFile } from "./fixtures/page-browser.ts";
 
 const ask = (more: Partial<Ask> = {}): Ask => ({ id: "q-1", bead: "alpha-1", run: null, kind: "decision", question: "Which one?", video: null, asking_pane: "pm-alpha", ...more });
 const epic = (id: string, name: string, more: Partial<Epic> = {}): Epic => ({ id, name, run_count: 0, ask_count: more.asks?.length ?? 0, asks: [], runs: [], manager: null, ...more });
@@ -37,6 +38,26 @@ const open = async (first: PageData, said: { status?: number; message: string } 
 const askOn = (screen: { body: PageElement }, question: string): PageElement => the(screen.body, `the question ${question}`, (each) => each.className === "ask" && each.textContent.includes(question));
 const headings = (root: PageElement): Array<string> => root.kids.filter((each) => each.tagName === "DETAILS").map((each) => (each.kids[0]?.textContent ?? "").split(" ·")[0]);
 const words = (root: PageElement): string => seen(root).join(" ");
+
+/** A picture file a person could pick or paste: its bytes are the least of its kind, as a real photo's would be read. */
+const pictureFile = (name: string, type: string, bytes: string): PictureFile => ({ name, type, bytes });
+const bigPicture = (name: string, size: number): PictureFile => ({ name, type: "image/jpeg", bytes: Buffer.alloc(size) });
+const asSent = (file: PictureFile) => ({ name: file.name, data: `data:${file.type};base64,${Buffer.from(file.bytes).toString("base64")}` });
+const pictureInput = (root: PageElement): PageElement => the(root, "a way to add a picture", (each) => each.tagName === "INPUT");
+const previews = (root: PageElement): Array<PageElement> => all(root).filter((each) => each.tagName === "IMG");
+
+/** Picks files in the input, as the phone's picker hands them to the page. */
+const choose = async (input: PageElement, files: Array<PictureFile>): Promise<void> => {
+	input.files = files;
+	assert.ok(input.onchange, "the picture input answers a choice");
+	await input.onchange();
+};
+
+/** Pastes files onto a box, as a browser's paste event carries them. */
+const pasteInto = async (target: PageElement, files: Array<PictureFile>): Promise<void> => {
+	assert.ok(target.onpaste, "the box takes a paste");
+	await target.onpaste({ clipboardData: { files }, preventDefault: () => {} });
+};
 
 /** Two questions that can stand on the page together. */
 const [first, second] = [ask(), ask({ id: "q-9", bead: "alpha-9", question: "The other?" })];
@@ -186,6 +207,150 @@ void test("words typed at a gate send the work back", async () => {
 	box(block).value = "Make it blue";
 	await tap(button(block, "Send back"));
 	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: "run-1", ask: "q-1", answer: "Make it blue", decision: "no" }]);
+});
+
+void test("a chosen picture shows small beside typed words, survives a refresh that rebuilds the box, can be taken out again, and goes with the words when the answer is sent", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
+	const before = askOn(screen, "Which one?");
+	const input = pictureInput(before);
+	assert.deepEqual([input.attributes.get("type"), input.attributes.get("accept"), input.attributes.has("multiple")], ["file", "image/jpeg,image/png,image/gif,image/webp", true], "the phone is asked only for JPEG, PNG, GIF and WebP pictures, several at a time");
+	await tap(button(before, "Add picture"));
+	assert.equal(input.clicks, 1, "the Add picture button opens the input");
+	box(before).value = "This one.";
+	const jpeg = pictureFile("one.jpg", "image/jpeg", "jpeg-bytes");
+	await choose(input, [jpeg]);
+	assert.deepEqual(previews(before).map((each) => each.src.startsWith("data:image/jpeg;base64,")), [true], "the chosen picture shows small before it is sent");
+	await screen.refresh();
+	assert.deepEqual([previews(before).length, box(before).value], [1, "This one."], "a refresh keeps the picture and the words");
+	await screen.show(facts([project("alpha", { asks: [ask({ question: "Which one, then?" })] })]));
+	const block = askOn(screen, "Which one, then?");
+	assert.deepEqual([previews(block).length, box(block).value], [1, "This one."], "and a refresh that rebuilds the box keeps both");
+	await tap(button(block, "Remove"));
+	assert.deepEqual(previews(block), [], "the picture can be taken out again");
+	assert.equal(screen.document.activeElement === button(block, "Add picture"), true, "and the tap lands back on Add picture");
+	const png = pictureFile("two.png", "image/png", "png-bytes");
+	const gif = pictureFile("three.gif", "image/gif", "gif-bytes");
+	await choose(pictureInput(block), [png, gif]);
+	assert.equal(previews(block).length, 2);
+	screen.pass(2);
+	await tap(button(block, "Answer"));
+	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, ask: "q-1", answer: "This one.", decision: "", pictures: [asSent(png), asSent(gif)] }]);
+});
+
+void test("a pasted picture alone is an answer, and a plain yes carries the picture beside it", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
+	const block = askOn(screen, "Which one?");
+	const jpeg = pictureFile("pasted.jpg", "image/jpeg", "pasted-bytes");
+	await pasteInto(box(block), [jpeg]);
+	assert.equal(previews(block).length, 1, "the pasted picture shows before it is sent");
+	await tap(button(block, "Yes"));
+	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, ask: "q-1", answer: "yes", decision: "yes", pictures: [asSent(jpeg)] }]);
+});
+
+void test("a demo's yes with a picture chosen sends nothing and says to use Send back, and the picture goes with Send back alone", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask({ kind: "gate", run: "run-1", question: "Right?" })] })]));
+	const block = askOn(screen, "Right?");
+	const jpeg = pictureFile("shot.jpg", "image/jpeg", "shot-bytes");
+	await choose(pictureInput(block), [jpeg]);
+	await tap(button(block, "Yes"));
+	assert.deepEqual(screen.sent, [], "nothing was sent");
+	assert.match(words(block), /Use Send back/, "it says to use Send back");
+	await tap(button(block, "Send back"));
+	assert.deepEqual([screen.sent.length, screen.sent[0].body], [1, { project: "alpha", bead: "alpha-1", run: "run-1", ask: "q-1", answer: "", decision: "no", pictures: [asSent(jpeg)] }], "the picture goes with Send back, with no words beside it");
+});
+
+void test("a picture over 20 MB together is added when chosen and refused only when he sends, with nothing sent", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
+	const block = askOn(screen, "Which one?");
+	box(block).value = "This one.";
+	await choose(pictureInput(block), [bigPicture("huge.jpg", 20 * 1024 * 1024 + 1)]);
+	assert.equal(previews(block).length, 1, "choosing a picture is never refused for size");
+	await tap(button(block, "Answer"));
+	assert.deepEqual(screen.sent, [], "nothing was sent");
+	assert.match(words(block), /more than 20 MB together, so nothing was sent/);
+	assert.equal(box(block).value, "This one.", "its words stay in the box");
+});
+
+void test("a send tapped while its picture is still being read sends nothing when another question has taken that place by the time the read ends", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask({ question: "Delete the old data?" })] })]));
+	const before = askOn(screen, "Delete the old data?");
+	const slow: PictureFile = { name: "slow.jpg", type: "image/jpeg", bytes: "slow-bytes", delayMs: 500 };
+	const choosing = choose(pictureInput(before), [slow]);
+	const answering = tap(button(before, "Yes"));
+	await screen.show(facts([project("alpha", { asks: [ask({ id: "q-2", question: "Land it on main?" })] })]));
+	screen.pass(3);
+	await answering;
+	await choosing;
+	assert.deepEqual(screen.sent, [], "nothing was sent to the question he never saw");
+	assert.match(words(askOn(screen, "Land it on main?")), /question changed just before your tap, so nothing was sent/);
+});
+
+void test("a picture still being read when the box is redrawn under the same question stands in the new box once read", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
+	const before = askOn(screen, "Which one?");
+	box(before).value = "This one.";
+	const slow: PictureFile = { name: "slow.jpg", type: "image/jpeg", bytes: "slow-bytes", delayMs: 500 };
+	const choosing = choose(pictureInput(before), [slow]);
+	await screen.show(facts([project("alpha", { asks: [ask({ question: "Which one, then?" })] })]));
+	await choosing;
+	const block = askOn(screen, "Which one, then?");
+	assert.deepEqual([previews(block).length, box(block).value], [1, "This one."], "the read picture and the typed words both stand in the redrawn box");
+});
+
+void test("a send tapped while its picture is still being read stops and says so when that picture cannot be read", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
+	const block = askOn(screen, "Which one?");
+	box(block).value = "See picture";
+	const failing: PictureFile = { name: "broken.jpg", type: "image/jpeg", bytes: "broken-bytes", delayMs: 500, failRead: true };
+	const choosing = choose(pictureInput(block), [failing]);
+	await tap(button(block, "Answer"));
+	await choosing;
+	assert.deepEqual(screen.sent, [], "the words were not sent without the picture he chose");
+	assert.match(words(block), /could not be read.*Nothing was sent/);
+	assert.doesNotMatch(words(block), /Sending/);
+	assert.equal(button(block, "Answer").disabled, false, "its buttons are back on");
+	assert.equal(box(block).value, "See picture", "its words stay in the box");
+});
+
+void test("a send tapped while its batch is still being read stops when an earlier file in that batch could not be read", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
+	const block = askOn(screen, "Which one?");
+	box(block).value = "See both";
+	const failing: PictureFile = { name: "broken.jpg", type: "image/jpeg", bytes: "broken-bytes", failRead: true };
+	const slow: PictureFile = { name: "slow.jpg", type: "image/jpeg", bytes: "slow-bytes", delayMs: 500 };
+	const choosing = choose(pictureInput(block), [failing, slow]);
+	await turns();
+	const answering = tap(button(block, "Answer"));
+	await answering;
+	await choosing;
+	assert.deepEqual(screen.sent, [], "the words were not sent without every picture he chose");
+	assert.match(words(block), /could not be read.*Nothing was sent/);
+	assert.equal(box(block).value, "See both", "its words stay in the box");
+});
+
+void test("a round's pictures over 20 MB together are refused when he sends, with nothing sent", async () => {
+	const { screen, block, cards } = await grilling();
+	await choose(pictureInput(cards[0]), [bigPicture("one.jpg", 11 * 1024 * 1024)]);
+	await choose(pictureInput(cards[1]), [bigPicture("two.jpg", 11 * 1024 * 1024)]);
+	assert.deepEqual(cards.map((card) => previews(card).length), [1, 1, 0], "choosing is never refused for size, however the cards add up");
+	await tap(button(block, "Submit answers"));
+	assert.deepEqual(screen.sent, [], "nothing was sent");
+	assert.match(words(block), /more than 20 MB together, so nothing was sent/);
+});
+
+void test("a round replaced after a large picture was chosen on it counts only the pictures standing on the new round", async () => {
+	const { screen, block, cards } = await grilling();
+	await choose(pictureInput(cards[0]), [bigPicture("gone.jpg", 15 * 1024 * 1024)]);
+	const next = { heading: "Round 3", questions: roundParts.questions.map((each) => ({ ...each, number: each.number + 3 })) };
+	await screen.show(facts([project("alpha", { asks: [ask({ id: "q-2", kind: "grilling", question: "Round 3", round: next })] })]));
+	const again = withClass(block, "grilling-question");
+	assert.deepEqual(again.map((card) => previews(card).length), [0, 0, 0], "no picture stands on the round that replaced it");
+	const small = bigPicture("small.jpg", 6 * 1024 * 1024);
+	await choose(pictureInput(again[0]), [small]);
+	assert.equal(previews(again[0]).length, 1, "the large picture of the round that went is not counted against it");
+	screen.pass(2);
+	await tap(button(block, "Submit answers"));
+	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, ask: "q-2", answers: [{ number: 4, pictures: [asSent(small)] }] }], "only the new round's picture, at its number, was sent");
 });
 
 void test("a refused answer says why beside its question and keeps the words, and so does a question whose own words change", async () => {
@@ -365,6 +530,56 @@ void test("a round's answers go by number, a skipped question left open", async 
 	assert.deepEqual(whole.screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, ask: "q-1", answer: "yes", decision: "yes" }]);
 });
 
+void test("a round's cards take pictures, chosen and pasted, for a yes, for words and alone, they survive a refresh, and they go by number with the answers", async () => {
+	const { screen, block, cards } = await grilling();
+	const png = pictureFile("card.png", "image/png", "png-bytes");
+	const jpeg = pictureFile("card.jpg", "image/jpeg", "jpeg-bytes");
+	const gif = pictureFile("card.gif", "image/gif", "gif-bytes");
+	await tap(button(cards[0], "Yes"));
+	await choose(pictureInput(cards[0]), [png]);
+	box(cards[1]).value = "use the live name";
+	await pasteInto(box(cards[1]), [jpeg]);
+	await choose(pictureInput(cards[2]), [gif]);
+	assert.deepEqual(cards.map((card) => previews(card).length), [1, 1, 1], "each card shows its picture small");
+	await screen.refresh();
+	assert.deepEqual([cards.map((card) => previews(card).length), box(cards[1]).value], [[1, 1, 1], "use the live name"], "a refresh keeps every card's picture and words");
+	await tap(button(block, "Submit answers"));
+	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, ask: "q-1", answers: [{ number: 1, yes: true, pictures: [asSent(png)] }, { number: 2, words: "use the live name", pictures: [asSent(jpeg)] }, { number: 3, pictures: [asSent(gif)] }] }]);
+});
+
+void test("yes to all carries the pictures chosen on its cards at their numbers, every card yes", async () => {
+	const { screen, block, cards } = await grilling();
+	const png = pictureFile("card.png", "image/png", "png-bytes");
+	const gif = pictureFile("card.gif", "image/gif", "gif-bytes");
+	await choose(pictureInput(cards[0]), [png]);
+	await choose(pictureInput(cards[2]), [gif]);
+	await tap(button(block, "Yes to all"));
+	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, ask: "q-1", answers: [{ number: 1, yes: true, pictures: [asSent(png)] }, { number: 2, yes: true }, { number: 3, yes: true, pictures: [asSent(gif)] }] }]);
+});
+
+void test("a paste that also carries words is left to the browser, so its words are not lost for its picture", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
+	const block = askOn(screen, "Which one?");
+	const target = box(block);
+	assert.ok(target.onpaste, "the box takes a paste");
+	let prevented = false;
+	const png = pictureFile("copied.png", "image/png", "png-bytes");
+	await target.onpaste({ clipboardData: { files: [png], getData: (format) => (format === "text/plain" ? "copied words" : "") }, preventDefault: () => { prevented = true; } });
+	assert.deepEqual([prevented, previews(block).length], [false, 0], "the paste stands as words for the browser to place, with no picture taken from it");
+	await target.onpaste({ clipboardData: { files: [png], items: [{ kind: "string", type: "text/plain" }] }, preventDefault: () => { prevented = true; } });
+	assert.deepEqual([prevented, previews(block).length], [false, 0], "and a paste whose items carry plain text beside the file is left alone the same way");
+	await pasteInto(target, [png]);
+	assert.equal(previews(block).length, 1, "a paste of a picture alone is still taken as a picture");
+});
+
+void test("a pasted file of no picture kind is not taken, and the box says which kinds can be added", async () => {
+	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
+	const block = askOn(screen, "Which one?");
+	await pasteInto(box(block), [pictureFile("notes.pdf", "application/pdf", "pdf-bytes")]);
+	assert.deepEqual(previews(block), [], "no broken preview stands for it");
+	assert.match(words(block), /JPEG, PNG, GIF or WebP/, "it says which kinds can be added");
+});
+
 void test("a half-answered round survives a refresh and a change of the round's words", async () => {
 	const { screen, block, cards } = await grilling();
 	await tap(button(cards[0], "Yes"));
@@ -461,13 +676,14 @@ void test("from the tap until the reply every button of that question is off, it
 	const gate = ask({ kind: "gate", run: "run-1" });
 	const round = ask({ kind: "grilling", question: roundText, round: roundParts });
 
+	// Each question's buttons now include its Add picture button — one per card on a round.
 	const cases: Array<[string, Ask, string, number]> = [
-		["a plain question's yes", plain, "Yes", 2],
-		["a plain question's words", plain, "Answer", 2],
-		["a gate's yes", gate, "Yes", 2],
-		["a gate sent back", gate, "Send back", 2],
-		["a whole round", round, "Yes to all", 5],
-		["a round's answers", round, "Submit answers", 5],
+		["a plain question's yes", plain, "Yes", 3],
+		["a plain question's words", plain, "Answer", 3],
+		["a gate's yes", gate, "Yes", 3],
+		["a gate sent back", gate, "Send back", 3],
+		["a whole round", round, "Yes to all", 8],
+		["a round's answers", round, "Submit answers", 8],
 	];
 
 	for (const [what, asked, name, count] of cases) {
