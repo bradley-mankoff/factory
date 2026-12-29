@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -300,11 +300,38 @@ void test("a kind of fault met three times in a day is reported to the Factory's
 	assert.match(told[0] ?? "", /The watchdog met the same fault 3 times in a day: run-unheard/);
 });
 
-void test("when herdr refuses to open the factory Project Manager for a repeated-fault report, the log and fault note hold tell-pm's sentence and the report is tried again at the next look", async () => {
+void test("with the factory project paused and its Project Manager closed, a repeated-fault report nobody reads yet is left once, and the log and fault note hold tell-pm's sentence", async () => {
+	// The report lies in pm-factory's Notice file, so it is safe and counts as made for the week
+	// even though why_it_waits keeps the paused project's Manager closed and nobody reads it yet:
+	// later looks meeting the same fault leave no second report, but the sentence is kept.
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory", { state: "paused" });
+	const stands = mac.manager("pm-factory", { role: "pm", folder: factory, pane: "p9", state: "idle" });
+	await died(stands);
+
+	mac.runs(unheard(1, 3));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory"), "");
+
+	mac.runs(unheard(1, 6));
+	mac.run("watchdog");
+	const sentence = "tell-pm: the line is in pm-factory's Notice file, but nobody reads it yet: pm-factory is in a project that is paused.";
+	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "one report was left");
+	assert.ok(watchdogLog(mac).includes(sentence), "the log holds tell-pm's sentence for the report");
+	const reported = faultsOf(mac).filter((each) => each.kind === "reported");
+	assert.deepEqual(reported.map((each) => each.trouble), [sentence], "the fault note holds tell-pm's sentence");
+
+	mac.runs(unheard(1, 9));
+	mac.run("watchdog");
+	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "the report left unread counts as made, so later looks leave no second one");
+});
+
+void test("when herdr refuses to open the factory Project Manager for a repeated-fault report, the log and fault note hold tell-pm's sentence and the report counts as made", async () => {
 	// The report leaves through report-pm, which goes through tell-pm: when herdr refuses there,
 	// tell-pm ends well with the line safe and a sentence saying nobody reads it yet. That sentence
-	// is the trouble in the log and the fault note, and does not count as reported-and-read: the
-	// next look with a fault of this kind tries it again, once in that look.
+	// is the trouble in the log and the fault note, but the line was left, so the report counts as
+	// made for the week and the next look with a fault of this kind leaves no second one.
 	const mac = factoryHome();
 	mac.project("app");
 	const factory = mac.project("factory");
@@ -322,9 +349,40 @@ void test("when herdr refuses to open the factory Project Manager for a repeated
 	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "one report was left, once in this look");
 	assert.ok(watchdogLog(mac).includes(sentence), "the log holds tell-pm's sentence for the report");
 	const reported = faultsOf(mac).filter((each) => each.kind === "reported");
-	assert.deepEqual(reported.map((each) => each.trouble), [sentence], "the fault note holds tell-pm's sentence, and no report is recorded as read");
+	assert.deepEqual(reported.map((each) => each.trouble), [sentence], "the fault note holds tell-pm's sentence");
 
 	mac.runs(unheard(1, 9));
 	mac.run("watchdog");
-	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 2, "the next look with this fault tries the report again");
+	assert.equal(noticesOf(mac, "pm-factory").trim().split("\n").length, 1, "the report left unread counts as made, so the next look leaves no second one");
+});
+
+void test("a repeated-fault report that report-pm could not leave at all is tried again at the next look that meets the fault, and once in a look", async () => {
+	// While the notices folder is a file, tell-pm cannot write the line and report-pm ends
+	// nonzero, so no report was left: later faults in the same look do not try it again, and
+	// the next look that meets the fault does. Its Manager runs, so the retried report is
+	// told at once when the folder is a folder again.
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory");
+	mac.manager("pm-factory", { role: "pm", folder: factory, pane: "p9", state: "idle" });
+	const noticesPath = join(mac.factory, "notices");
+	writeFileSync(noticesPath, "not a folder\n");
+
+	mac.runs(unheard(1, 3));
+	mac.run("watchdog");
+	mac.runs(unheard(1, 6));
+	mac.run("watchdog");
+	const failed = faultsOf(mac).filter((each) => each.kind === "reported");
+	assert.equal(failed.length, 1, "one report was tried in the look, though the fault was met again in it");
+	assert.match(failed[0]?.trouble ?? "", /was not left for pm-factory/, "the fault note holds why report-pm could not leave it");
+	assert.equal(noticesOf(mac, "pm-factory"), "");
+
+	rmSync(noticesPath);
+	mkdirSync(noticesPath, { recursive: true });
+	mac.runs(unheard(1, 9));
+	mac.run("watchdog");
+	const told = noticesOf(mac, "pm-factory").trim().split("\n");
+	assert.equal(told.length, 1, "the next look that meets the fault tried the report again, and it was left");
+	assert.match(told[0] ?? "", /The watchdog met the same fault 6 times in a day: run-unheard/, "the retried report names the fault and every time it was met");
+	assert.deepEqual(faultsOf(mac).filter((each) => each.kind === "reported").map((each) => each.trouble === ""), [false, true], "the first report could not be left and the retried one was told");
 });

@@ -26,6 +26,7 @@ import sys
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from typing import NamedTuple, Optional
 
 from factory_core import record
 from factory_core.epics import bead_record
@@ -291,6 +292,35 @@ def why_it_waits(manager, never_ran=False, allow_in_run=False, woken=False):
     if below_priority_floor(entry, floor):
         return f"is in a project that is below the priority floor P{floor}"
     return ""
+
+
+class Telling(NamedTuple):
+    """What bin/tell-pm, or bin/report-pm through it, answered when a line was left for a Manager.
+
+    `left` says the line is in that Manager's Notice file. Every answer that ends well left it
+    there: told to a running Manager, started for a stopped one, kept write-only for a Manager
+    with no record on this Mac (tell-pm --known prints nothing then), or left unread.
+    `trouble` is tell-pm's whole sentence when the line is left unread, the failing program's
+    own words when the line could not be left at all, and '' in every other ending-well case.
+    `reason` is why the line is unread, in the words after that sentence's colon, or None."""
+
+    trouble: str
+    reason: Optional[str]
+    left: bool
+
+
+def telling(answer):
+    """Reads a tell-pm or report-pm answer (a completed command) as a Telling: the one place
+    that looks for the words saying a left line is not read yet, so a rewording there changes
+    every reader at once. A Manager started but not ready in time is no trouble here, as it
+    was not in the watchdog: its line is left and its Manager runs."""
+    if answer.returncode != 0:
+        return Telling((answer.stderr or answer.stdout or "").strip(), None, False)
+    words = (answer.stdout or "").strip()
+    marker = "nobody reads it yet: "
+    if marker in words:
+        return Telling(words, words.split(marker, 1)[1].removesuffix("."), True)
+    return Telling("", None, True)
 
 
 def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):

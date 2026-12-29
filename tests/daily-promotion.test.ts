@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import { factoryHome, promised, stopManager } from "./fixtures/factory-home.ts";
 import type { Bead, Home } from "./fixtures/factory-home.ts";
 
 /** The day and hour a daily run stands under: a test sets the date the program runs on. */
@@ -57,9 +57,7 @@ const addBead = (mac: Home, name: string, bead: Bead): void => {
 };
 
 /** Records the project's Project Manager as running, so an answer's Notice has its Manager. */
-const recordProjectManager = (mac: Home, name: string): void => {
-	mac.manager(`pm-${name}`, { role: "pm", folder: folderOf(mac, name) });
-};
+const recordProjectManager = (mac: Home, name: string) => mac.manager(`pm-${name}`, { role: "pm", folder: folderOf(mac, name) });
 
 /** Names staging as the project's landing branch in its own settings. */
 const landOnStaging = (mac: Home, name: string): void => {
@@ -125,13 +123,13 @@ const clashingProject = (mac: Home, name = "clashing") => {
 	mac.git(folder, "branch", "develop");
 	pushFile(mac, folder, "develop", "clash.txt", "develop words\n");
 	pushFile(mac, folder, "main", "clash.txt", "main words\n");
-	recordProjectManager(mac, name);
+	const stands = recordProjectManager(mac, name);
 
 	const noticePath = join(mac.home, ".local", "share", "factory", "notices", `pm-${name}.md`);
 
 	const notices = (): Array<string> => (existsSync(noticePath) ? readFileSync(noticePath, "utf8").split("\n").filter(Boolean) : []);
 
-	return { folder, notices };
+	return { folder, notices, stands };
 };
 
 /** A scratch project whose develop holds one file main lacks, on a bare origin. */
@@ -500,6 +498,42 @@ void test("a clash earns a second Notice once develop has changed", () => {
 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	assert.equal(notices().length, 2);
+});
+
+void test("a clash for a project whose Manager is closed opens that Manager", async () => {
+	// Somebody has to settle the clash, so tell-pm opening a closed Manager for the Notice is
+	// right, closed Managers being ordinary now: herdr is asked to start this project's Manager.
+	const mac = factoryHome();
+	const { notices, stands } = clashingProject(mac);
+	await stopManager(stands);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "clashing"), [], "no question is put where a yes could not be carried out");
+	assert.equal(notices().length, 1, "the Manager gets the clash Notice");
+	assert.match(mac.log("herdr"), /pane run \S+ .*project-manager\/start/, "the closed Manager was opened for the Notice");
+});
+
+void test("where herdr refuses to open a closed Manager for a clash, the line stands once after two mornings and standard error holds tell-pm's sentence", async () => {
+	// tell-pm ends well with the line safe in its Notice file and a sentence saying nobody
+	// reads it yet. The program prints that sentence on standard error, and the clash still
+	// counts as told, so the second morning leaves no second line.
+	const mac = factoryHome();
+	const { notices, stands } = clashingProject(mac);
+	mac.stand("herdr-broken", "");
+	await stopManager(stands);
+
+	const first = runDaily(mac, DAY_ONE);
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.equal(notices().length, 1, "the line stands in the closed Manager's Notice file");
+	assert.ok(first.stderr.includes("tell-pm: the line is in pm-clashing's Notice file, but nobody reads it yet: no server is running."), `standard error holds tell-pm's sentence: ${first.stderr}`);
+
+	const second = runDaily(mac, DAY_TWO);
+
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	assert.equal(notices().length, 1, "the clash counted as told, so the line is not written again the next morning");
 });
 
 void test("a project whose origin does not answer within the set time is named as skipped and the projects after it are still asked", () => {

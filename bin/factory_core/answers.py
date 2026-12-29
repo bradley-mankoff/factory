@@ -156,14 +156,14 @@ def _tell(bead, notice, done, label, repo):
         failure = sent.removeprefix("tell-pm: ").removesuffix(f"; the line is in {manager.label}'s Notice file.")
         print(f"factory: {waits} {failure}", file=sys.stderr)
         return
-    if "nobody reads it yet" in sent:
-        # The line is safe in the Notice file, and nobody reads it yet. Standard error keeps
-        # the words the status page showed before, with only the reason taken from tell-pm.
+    reason = managers.telling(told).reason
+    if reason is not None:
+        # The line is safe in the Notice file and is left unread. Standard error keeps the
+        # words the status page showed before, with only the reason taken from tell-pm.
         print(f"factory: {done}.")
         refusal = managers.refusal_inside_a_run("factory answer")
         if refusal:
             sys.exit(f"{refusal}\nfactory: {waits}")
-        reason = sent.split("nobody reads it yet: ", 1)[1].removesuffix(".")
         print(f"factory: no Manager runs yet to act on it ({reason}); {waits}", file=sys.stderr)
         return
     started = f"; started {manager.label}" if f"started {manager.label}" in sent else ""
