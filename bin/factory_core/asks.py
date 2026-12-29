@@ -449,8 +449,6 @@ def ask(argv, asked=None, pane=None):
             # history, and this Ask's answer must be asked for again (fac-as77.1.5).
             bd_write(bead, "label", "remove", bead, LANDING_USED)
     news.happened(news.QUESTION, record["project"], f"New question waiting in {record['project']} ({bead}, {kind}): {question}")
-    # The pane is where the Human first reads this Ask in full, and the status page keeps
-    # it from then on, so the line says to show it once and not again where it stands.
     delivery = "show the question in full in the pane, once: not again where it already stands there."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
