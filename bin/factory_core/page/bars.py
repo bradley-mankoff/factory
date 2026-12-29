@@ -185,9 +185,10 @@ def run_bar_snapshot_program(source):
 def _refresh_bar_cache(source):
     """Runs one bar's snapshot program once, caches its answer, and hands it back.
 
-    The one run both waiting paths share: the main page's stale-or-missing
-    snapshot refresh runs it in a thread of its own (bar_snapshot with
-    `wanted` false), and a bar's own page runs it in place and waits. The
+    The one run both waiting paths share: a background refresh for a reader
+    that must not wait runs it in a thread of its own (bar_snapshot with
+    `wanted` false; no screen reads that way today, and the main page's panel
+    for fac-as77.183.1 will), and a bar's own page runs it in place and waits. The
     program's answer lands in the cache either way, so the next build serves
     it inside its refresh window. A program that cannot answer caches
     nothing, and the attempt already recorded keeps another run from
@@ -231,18 +232,19 @@ def bar_snapshot(page, wanted=True):
     """One bar page's snapshot and its plain line: (snapshot or None, line or None).
 
     While the page is open the wanted marker is touched, unless the caller
-    reads for the main page (`wanted` false): the main page needs only a
+    reads without signalling that somebody looks (`wanted` false), as
+    fac-as77.183.1's panel on the main page will: such a reader needs only a
     bar's cheap facts, so it never asks the bar for its expensive detail. A fresh file is
     read as it stands and no process is started for it. A missing or stale
     file runs the snapshot program once — a fresh answer is served from
     that one run until the snapshot's own refreshSeconds pass, and a
     failing program is not asked again sooner — and a stale readable file
     is served when the program cannot answer. With neither, the one plain
-    line is handed back instead of a snapshot. For the main page the one
-    exception is timing: a stale or missing file serves what stands now
+    line is handed back instead of a snapshot. For a reader that does not
+    wait (`wanted` false) the one exception is timing: a stale or missing file serves what stands now
     (the last program answer while it is fresh or newer than the file, else
     the file) and one background run refreshes the cache for the next build,
-    so a main-page build never waits on a bar program that takes seconds
+    so that build never waits on a bar program that takes seconds
     under load (fac-as77.24.14). No program runs while the cache lock is
     held: it runs outside it and takes the lock only to store its answer,
     so a slow program for a bar's own page holds up no other page

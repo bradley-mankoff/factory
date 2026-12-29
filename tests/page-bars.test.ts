@@ -164,21 +164,6 @@ void test("a Mac without the app has no such page to open, and one whose app fai
 	assert.ok(seen(down.body).includes("Usage is not available right now."));
 });
 
-void test("a Manager on the main page carries what is left of the login it runs on, when the app reads that login", async () => {
-	const mac = factoryHome();
-	const folder = mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
-	snapshot(mac, "usage-bar", example("usage-bar"));
-	const page = await servePage(mac);
-
-	for (const [login, left] of [["claude-bridge", [88, 60]], ["opencode-go", [96, 82]], ["codex:seat@example.com", [38, 69]], ["unknown", null]] as const) {
-		const pm = mac.manager("pm-alpha", { role: "pm", folder, state: "idle", session: "/a" });
-		const at = new Date().toISOString();
-		assert.equal(mac.run("record", ["session", "a-session", "manager", "pm-alpha", folder, "pm", "", "", "", "", "", login, "some-model", "high", String(pm.pid), "x", at, at, at, ""]).status, 0);
-		const facts = await page.until(`the login ${login}`, (data) => (data.projects[0].manager?.model === `${login}/some-model` ? data.projects[0].manager : false));
-		assert.deepEqual(facts.usage ? [facts.usage.five_hour?.left, facts.usage.weekly?.left] : null, left, login);
-	}
-});
-
 /** A project alpha of one Epic called "runs page", with two Beads, and a Bead under no Epic. */
 const alphaBeads: Array<Bead> = [
 	{ id: "alpha-1", title: "The Runs page names what is built", issue_type: "epic", parent: "alpha-root", metadata: { short_name: "runs page" } },

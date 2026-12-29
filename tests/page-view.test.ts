@@ -19,7 +19,7 @@ const run = (title: string, detail: string, more: Partial<Run> = {}): Run => ({ 
 /** One project with an Epic section, holding these questions, and those at the project's own level. */
 const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([project("alpha", { asks, epics: [epic("alpha-1", "The page", { asks: below })] })]);
 const withRuns = (runs: Array<Run>): PageData => facts([project("alpha", { epics: [epic("alpha-1", "The page", { runs })] })]);
-const answeredNow = (more: Partial<ManagerFacts>): ManagerFacts => ({ pane: "pm-alpha", model: "claude-bridge/claude-opus-5-6", at: new Date().toISOString(), ...more });
+const answeredNow = (more: Partial<ManagerFacts>): ManagerFacts => ({ pane: "pm-alpha", on: "claude-opus-5-6/high", ...more });
 
 /** The main screen on facts the test can change, with what the server answers to an act. */
 const open = async (first: PageData, said: { status?: number; message: string } = { message: "done" }, address?: string) => {
@@ -129,26 +129,47 @@ void test("each Run is a line under its Epic, one that waits marked, and the lin
 	assert.deepEqual(lines(), [["Every Run is named", "ask · gpt high"], ["Which feed?"]], "a line shows its name, its step and what that runs on, and no Bead's id or Workflow beside them");
 	assert.equal(withClass(screen.body, "run-line-waiting").length, 1);
 	section(screen.body, "The page").open = true;
-	await screen.show(withRuns([run("Which feed?", "write")]));
-	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["Which feed?", "write"]], true]);
+	await screen.show(withRuns([run("Which feed?", "work · gpt-6.1-lumen/high")]));
+	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["Which feed?", "work · gpt-6.1-lumen/high"]], true], "a build's line shows its step and its model and thinking level, with no login before them");
 	await screen.show(withRuns([]));
 	assert.equal(withClass(screen.body, "run-lines").length, 0);
 	await screen.show(facts([project("alpha", { runs: [run("Epic review", "work · gpt high")] })]));
 	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "work · gpt high"]], "one at the project's own level shows the same, and nothing else");
 });
 
-void test("a Manager's row says what it last answered on, when, and what is left of its login, and is redrawn when that changes", async () => {
-	const resets = new Date(Date.now() + 3 * 3_600_000 + 12 * 60_000 + 30_000).toISOString();
-	const screen = await open(facts([project("alpha", { manager: answeredNow({ usage: { five_hour: { left: 88, resets_at: resets }, weekly: { left: 20, resets_at: null } } }) })]));
+void test("a Manager's line says only its model and thinking level: no login, no time of its last answer and no usage bar, and no line where the facts hold none", async () => {
+	const screen = await open(facts([project("alpha", { manager: answeredNow({}) })]));
 	const row = () => withClass(screen.body, "manager-facts")[0];
-	const shown = seen(row());
-	assert.deepEqual([shown[0], ...shown.slice(2)], ["claude-opus-5-6", "5h", "88% left", "resets in 3h12m", "week", "20% left"]);
-	assert.match(shown[1], /^answered \d\d:\d\d$/);
-	assert.deepEqual(withClass(row(), "manager-window-fill").map((each) => [each.attributes.get("style"), each.className.split("-").at(-1)]), [["width:88%", "green"], ["width:20%", "green"]], "a fifth left is green: every login with a fifth or more left is green, and orange on this page would look worse than the amber under a fifth");
-	await screen.show(facts([project("alpha", { manager: answeredNow({ model: "codex-a/gpt-6.1-lumen", usage: { weekly: { left: 19, resets_at: null } } }) })]));
-	assert.deepEqual([seen(row())[0], withClass(row(), "snapshot-color-yellow").length, withClass(row(), "snapshot-color-red").length], ["gpt-6.1-lumen", 1, 0], "less than a fifth left is amber, not red: red means a question waits");
+	assert.deepEqual(seen(row()), ["claude-opus-5-6/high"], "the line is the model and thinking level as written, and nothing beside it");
+	assert.deepEqual(row().kids.map((each) => each.className), ["manager-on"], "one item only: what it runs on");
+	// Even facts still carrying the old time and usage fields show neither: the line is built from `on` alone.
+	const withOldFields = { ...answeredNow({ on: "gpt-6.1-lumen/medium" }), at: new Date().toISOString(), usage: { weekly: { left: 19, resets_at: null } } };
+	await screen.show(facts([project("alpha", { manager: withOldFields })]));
+	assert.deepEqual(seen(row()), ["gpt-6.1-lumen/medium"], "a changed model redraws the line, still with no time and no usage bar");
 	await screen.show(facts([project("alpha", { manager: null })]));
-	assert.equal(row(), undefined);
+	assert.equal(row(), undefined, "a Manager with no row in the facts — none running, or none answered yet — shows no line");
+});
+
+void test("the GM's line starts with GM at the top beside the priority floor, the Project Manager's and the Epic Owner's below say only model and thinking level, and a GM that does not run leaves no line", async () => {
+	const gm = answeredNow({ pane: "gm", on: "muse-ember-1.1/xhigh" });
+
+	const withGm = facts([
+		project("alpha", {
+			manager: answeredNow({ on: "claude-opus-5-6/high" }),
+			epics: [epic("alpha-1", "The page", { manager: answeredNow({ pane: "eo-alpha-alpha-1", on: "gpt-6.1-lumen/medium" }) })],
+		}),
+	], { gm });
+
+	const screen = await open(withGm);
+	const rows = () => withClass(screen.body, "manager-facts");
+	assert.deepEqual(rows().map((each) => seen(each)), [["GM muse-ember-1.1/xhigh"], ["claude-opus-5-6/high"], ["gpt-6.1-lumen/medium"]], "the GM first at the top, its line starting with GM, then the Project Manager and the Epic Owner, each showing only its model and thinking level: no login, no time, no usage");
+	const global = screen.document.getElementById("global");
+	assert.ok(global);
+	assert.deepEqual(global.kids.map((each) => each.className), ["", "manager-facts", "global-limit", "global-limit"], "the GM's line stands in the top section directly under the priority floor row and above the limits");
+	assert.match(global.kids[0]?.textContent ?? "", /Priority floor/, "the row above the GM's is the priority floor's");
+	assert.ok(rows()[0] && global.kids.includes(rows()[0]), "the first Manager line on the page is the GM's, inside the top section");
+	await screen.show(facts([project("alpha", { manager: answeredNow({}) })], { gm: null }));
+	assert.deepEqual(rows().map((each) => seen(each)), [["claude-opus-5-6/high"]], "a GM that does not run shows no line at the top");
 });
 
 void test("a folded project and an Epic inside it show in their headings how many questions they hold, the project's with its Epics', and a section where nothing waits shows none", async () => {

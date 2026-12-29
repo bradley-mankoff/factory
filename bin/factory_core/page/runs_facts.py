@@ -79,10 +79,12 @@ def _steps_known(going):
     return found
 
 
-def _on(step):
-    """What a step runs on as the person asked to read it, login/model/thinking level, "" where the
+def _on(step, with_login=True):
+    """What a step or a Manager runs on as the person asked to read it: login/model/thinking level, or
+    model/thinking level alone where `with_login` is false, as the main page shows it. "" where the
     record names nothing yet."""
-    return "/".join(part for part in (step.get("login"), step.get("model"), step.get("thinking_level")) if part)
+    parts = (step.get("login"), step.get("model"), step.get("thinking_level")) if with_login else (step.get("model"), step.get("thinking_level"))
+    return "/".join(part for part in parts if part)
 
 
 def _by_project_and_id(beads):
@@ -90,7 +92,7 @@ def _by_project_and_id(beads):
     return {project: beads_by_id(rows) for project, rows in beads.items()}
 
 
-def _facts(going, by_project):
+def _facts(going, by_project, with_login=True):
     """Each Run going, with what both screens show of it."""
     known = _steps_known(going)
     found = []
@@ -100,7 +102,7 @@ def _facts(going, by_project):
         shown = []
         for place, name in enumerate(run.steps):
             step = steps.get(name, {})
-            entry = {"name": name, "on": _on(step), "state": "now" if name == run.step else "done" if place < done else "next"}
+            entry = {"name": name, "on": _on(step, with_login), "state": "now" if name == run.step else "done" if place < done else "next"}
             if name == run.step:
                 # Archon's start first: the record's may be an earlier round's.
                 entry["since"] = run.step_started_at or step.get("started_at") or run.started_at
@@ -108,7 +110,7 @@ def _facts(going, by_project):
         found.append({
             **name_of(run.bead, run.workflow, run.asked, by_project.get(run.project, {}))._asdict(),
             "id": run.id, "project": run.project, "paused": run.status == "paused", "since": run.started_at,
-            "step": runs.step_label(run), "on": _on(steps.get(run.step, {})), "steps": shown,
+            "step": runs.step_label(run), "on": _on(steps.get(run.step, {}), with_login), "steps": shown,
         })
     return found
 
@@ -126,14 +128,14 @@ def run_lines_by_project(going, beads):
     """The main page's Run lines, by project, named from each project's `beads`, the paused ones first,
     beside whether `going` was read at all: (lines, known). While Archon cannot say which Runs are
     going (`going` None) the lines last shown stand and known is False, so no count is made from
-    them. A line shows what the Run builds and what its step runs on only — no Bead id and no
-    Workflow name, which the Runs page keeps."""
+    them. A line shows what the Run builds and what its step runs on only — its
+    model and thinking level, no login — and no Bead id and no Workflow name, which the Runs page keeps."""
     global _LAST_RUN_LINES
     if going is None:
         with _LAST_RUN_LINES_LOCK:
             return copy.deepcopy(_LAST_RUN_LINES), False
     lines = {}
-    for run in sorted(_facts(going, _by_project_and_id(beads)), key=lambda run: not run["paused"]):
+    for run in sorted(_facts(going, _by_project_and_id(beads), with_login=False), key=lambda run: not run["paused"]):
         lines.setdefault(run["project"], []).append({
             "epic_id": run["epic_id"], "title": run["title"],
             "waiting": run["paused"], "detail": " · ".join(part for part in (run["step"], run["on"]) if part),

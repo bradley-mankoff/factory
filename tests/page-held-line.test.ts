@@ -377,7 +377,10 @@ void test("over folded sections nothing is held, and a folded Epic inside an ope
 	const mac = factoryHome();
 	const gates: Array<ArchonRun> = [];
 
-	for (let n = 1; n <= 9; n++) {
+	// Enough folded projects stand below the first so that its second Epic's heading can be scrolled
+	// to the top of the phone: compact headings are one line high, so each takes less of the page below
+	// than the taller headings this fixture was written for did (fac-as77.144.3).
+	for (let n = 1; n <= 21; n++) {
 		const project = `proj${n}`;
 		const beads = [epic(`${project}-1`, `epic ${n}`, 1), task(`${project}-1.1`, `${project}-1`)];
 
@@ -407,7 +410,7 @@ void test("over folded sections nothing is held, and a folded Epic inside an ope
 
 	const page = opened.page;
 
-	await until("the nineteen headings", async () => (await page.locator("summary").count()) === 19);
+	await until("the forty-three headings", async () => (await page.locator("summary").count()) === 43);
 	assert.equal(await page.evaluate((_before: string) => [...document.querySelectorAll("details")].filter((each) => each.open).length, ""), 0, "every section starts folded");
 
 	// With nothing open, scrolling past folded headings holds nothing over them.
@@ -423,13 +426,15 @@ void test("over folded sections nothing is held, and a folded Epic inside an ope
 
 	// The first project open, its Epics folded: scrolling past the first Epic's heading is
 	// still the project's own level, and the line names the project alone (its own
-	// question and both its Epics', three waiting).
+	// question and both its Epics', three waiting). The heading stands 20 pixels past the
+	// top, just past the held line's bottom, where the project box still spans the line:
+	// compact headings and a shorter held line (fac-as77.144.3) leave it no room at -60.
 	await page.evaluate((_before: string) => {
 		const sections = document.querySelectorAll("details");
 
 		sections[0].open = true;
 	}, "");
-	await placeAt(page, "summary", 1, -60);
+	await placeAt(page, "summary", 1, -20);
 
 	const atProject = await until("the held line naming proj1 alone over its folded Epic", async () => {
 		const shown = await held(page);
@@ -463,7 +468,7 @@ void test("over folded sections nothing is held, and a folded Epic inside an ope
 
 		sections[1].open = false;
 	}, "");
-	await placeAt(page, "summary", 1, -60);
+	await placeAt(page, "summary", 1, -20);
 
 	const backAtProject = await until("the held line naming proj1 alone once its Epic folds", async () => {
 		const shown = await held(page);

@@ -146,8 +146,10 @@ void test("each project with something open or going has a section, in the perso
 	const [held, third, second] = first.epics;
 	assert.deepEqual([held.name, held.run_count, held.asks.map((each) => each.question)], ["mobile page", 2, ["Should the second Bead start today?"]], "one section for the Epic, named by its short name, its question under it whoever asked it");
 	assert.deepEqual([first.open_asks, first.epics.map((each) => each.ask_count)], [2, [1, 0, 0]], "the facts hold how many questions wait in each section, the project's with its Epics'");
-	assert.deepEqual([held.manager?.pane, held.manager?.model], ["eo-alpha-alpha-1", "owner-login/owner-model"], "the section carries its Epic Owner's facts, never its Epic Manager's");
-	assert.deepEqual(held.runs?.map(line), [["Bead alpha-1.1", "work · codex-a/gpt-6.1-lumen/high"], ["Epic review", ""]], "each of an Epic's Runs stands under it, whichever pane started it");
+	assert.deepEqual([held.manager?.pane, held.manager?.on], ["eo-alpha-alpha-1", "owner-model/high"], "the section carries its Epic Owner's facts — its model and thinking level only — never its Epic Manager's");
+	assert.deepEqual(Object.keys(held.manager ?? {}).sort(), ["on", "pane"], "no login, no time of its last answer and no usage stands in an Epic Owner's facts");
+	assert.ok(!JSON.stringify(held.manager).includes("owner-login"), "the Epic Owner's login is not in its facts at all");
+	assert.deepEqual(held.runs?.map(line), [["Bead alpha-1.1", "work · gpt-6.1-lumen/high"], ["Epic review", ""]], "each of an Epic's Runs stands under it, whichever pane started it");
 	assert.deepEqual([third.name, third.manager ?? null, third.runs?.map(line)], ["aardvark list", null, [["Bead alpha-3.1", ""]]], "an Epic with only a Run going has a section, with nothing when no Owner runs");
 	assert.deepEqual([second.name, second.runs?.map(line)], ["Epic alpha-2", [["Bead alpha-2.1", ""]]]);
 	assert.doesNotMatch(JSON.stringify([first.runs, ...first.epics.flatMap((each) => each.runs ?? [])]), /(em|eo|pm)-alpha|factory-(build|research|epic-review)/, "a Run's line on the main page names no pane and no Workflow");
@@ -235,6 +237,46 @@ void test("an Epic section whose Owner has ended shows no Manager row after the 
 	});
 
 	assert.equal(held.manager ?? null, null, "no Owner runs, so the section shows nothing where its row stood");
+});
+
+void test("the GM, the Project Manager and the Epic Owner each carry only the model and thinking level they run on", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1")] });
+	const at = new Date().toISOString();
+
+	const session = (id: string, label: string, folder: string, role: string, epicId: string, login: string, model: string, thinking: string, pid?: number) => {
+		assert.equal(mac.run("record", ["manager-state", String(pid), "idle", id, ""]).status, 0);
+		assert.equal(mac.run("record", ["session", id, "manager", label, folder, role, epicId, "", "", "", "", login, model, thinking, String(pid), "x", at, at, at, ""]).status, 0);
+	};
+
+	const gm = mac.manager("gm", { role: "gm", folder: mac.home, state: "idle" });
+	const pm = mac.manager("pm-alpha", { role: "pm", folder: alpha, state: "idle" });
+	const eo = mac.manager("eo-alpha-alpha-1", { role: "eo", epic: "alpha-1", folder: alpha, state: "idle" });
+	session("gm-session", "gm", mac.home, "gm", "", "gm-login", "gm-model", "high", gm.pid);
+	session("pm-session", "pm-alpha", alpha, "pm", "", "pm-login", "pm-model", "medium", pm.pid);
+	session("eo-session", "eo-alpha-alpha-1", alpha, "eo", "alpha-1", "eo-login", "eo-model", "low", eo.pid);
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.deepEqual([data.gm?.pane, data.gm?.on], ["gm", "gm-model/high"], "the GM at the top carries its model and thinking level");
+	const alphaEntry = data.projects.find((each) => each.project === "alpha");
+	assert.deepEqual([alphaEntry?.manager?.pane, alphaEntry?.manager?.on], ["pm-alpha", "pm-model/medium"], "the Project Manager carries its model and thinking level");
+	assert.deepEqual(alphaEntry?.epics[0]?.manager?.on, "eo-model/low", "the Epic Owner carries its model and thinking level");
+	assert.deepEqual([Object.keys(data.gm ?? {}).sort(), Object.keys(alphaEntry?.manager ?? {}).sort()], [["on", "pane"], ["on", "pane"]], "no login, no time and no usage stands in the GM's or the Project Manager's facts");
+	assert.ok(!JSON.stringify([data.gm, alphaEntry?.manager, alphaEntry?.epics[0]?.manager]).includes("-login"), "no Manager's login is in the facts the main page is given");
+});
+
+void test("a Manager that has not answered yet and a GM that does not run show no line", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1")] });
+	const at = new Date().toISOString();
+	const pm = mac.manager("pm-alpha", { role: "pm", folder: alpha, state: "idle" });
+	// The record already names what this Manager runs on, but it has answered nothing yet.
+	assert.equal(mac.run("record", ["manager-state", String(pm.pid), "idle", "pm-session", ""]).status, 0);
+	assert.equal(mac.run("record", ["session", "pm-session", "manager", "pm-alpha", alpha, "pm", "", "", "", "", "", "pm-login", "pm-model", "high", String(pm.pid), "x", at, at, "", ""]).status, 0);
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.equal(data.gm ?? null, null, "no GM runs, so the top section carries none");
+	assert.equal(data.projects.find((each) => each.project === "alpha")?.manager ?? null, null, "a Manager that has not answered yet shows no line, though the record names its login, model and thinking level");
 });
 
 void test("a project's open Epics are not known until a Beads read of it has finished, and are said to be not known rather than none", async () => {
@@ -2125,7 +2167,7 @@ void test("the page is served on this Mac alone, each screen with the one styles
 	assert.equal((await page.ask("/")).status, 200);
 });
 
-void test("the control that opens the Runs page looks like something to tap and is sized for a thumb", async () => {
+void test("the control that opens the Runs page looks like something to tap, drawn at the compact control height", async () => {
 	const mac = factoryHome();
 	mac.project("alpha", { beads: [epic("alpha-1")] });
 	const page = await servePage(mac);
@@ -2135,10 +2177,10 @@ void test("the control that opens the Runs page looks like something to tap and 
 	const rule = /\.runs-info-icon[^{}]*\{([^}]*)\}/.exec(css)?.[1] ?? "";
 	assert.ok(rule.includes("border:"), "it has a border");
 	assert.ok(rule.includes("box-shadow: var(--shadow-2)"), "and the page's drop shadow");
-	assert.ok(rule.includes("min-height: 2.75rem") && rule.includes("min-width: 2.75rem"), "sized at least a thumb's tap across and down");
+	assert.ok(rule.includes("width: var(--control-height)") && rule.includes("height: var(--control-height)"), "drawn at the shared compact control height (fac-as77.144.3), no larger than the icon needs");
 });
 
-void test("on the main page red means something waits: the number and a waiting Run's line are red, a nearly used-up login's bar is amber, and the Usage page keeps its colours", async () => {
+void test("on the main page red means something waits: the number and a waiting Run's line are red, and the Usage page keeps its colours", async () => {
 	const mac = factoryHome();
 	mac.project("alpha", { beads: [epic("alpha-1")] });
 	const page = await servePage(mac);
@@ -2149,8 +2191,7 @@ void test("on the main page red means something waits: the number and a waiting 
 	assert.ok(ruleOf(/\.waiting-count[^{}]*\{([^}]*)\}/).includes("background: var(--failed)"), "the number in a heading stands in red, on the token the dark scheme redefines with it");
 	assert.ok(ruleOf(/\.waiting-count[^{}]*\{([^}]*)\}/).includes("color: var(--on-failed)"), "its text is the colour set for that red in each scheme, white in light and near-black in dark");
 	assert.ok(ruleOf(/\.run-line-waiting \.run-line-title[^{}]*\{([^}]*)\}/).includes("color: var(--failed)"), "a Run's line that waits for him is red, as on the Runs page");
-	assert.ok(ruleOf(/\.manager-window-fill\.snapshot-color-yellow[^{}]*\{([^}]*)\}/).includes("background-color: var(--caution)"), "a login with less than a fifth left has an amber bar");
 	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-red[^{}]*\{([^}]*)\}/).includes("background-color: var(--failed)"), "the Usage page's own red meter is unchanged");
 	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-yellow[^{}]*\{([^}]*)\}/).includes("background-color: var(--caution)"), "and so is its yellow meter, on the line this change also touched");
-	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-orange[^{}]*\{([^}]*)\}/).includes("background-color: var(--orange)"), "and so is its orange meter, which the main page no longer uses for a login");
+	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-orange[^{}]*\{([^}]*)\}/).includes("background-color: var(--orange)"), "and so is its orange meter");
 });

@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from factory_core import managers, runs as runs_reader, settings, waking
 from factory_core.asks import named_manager_pane
 from factory_core.managers import label_for
-from factory_core.page.manager_facts import latest_manager_turns, manager_fact, manager_usage_snapshot
+from factory_core.page.manager_facts import latest_manager_turns, manager_fact
 from factory_core.page.questions import (
     ask_context, bead_asks, fallback_asks, gate_asks_by_repo, gates_reader_covers,
     merged_gates_with_last_shown, remember_shown_asks,
@@ -337,11 +337,8 @@ def build_data(standing_projects=frozenset()):
     up = managers.running()
     managers_by_project = managers_of_epics_up(repos, up)
     # The Runs going, those building now, each Manager section's latest
-    # turn and account usage (fac-as77.24.6), and the gates are read beside
-    # the project states below, not before them: a stale usage snapshot is
-    # refreshed by running its program once, which took longer than every
-    # project's Beads together when the build waited on it first
-    # (fac-as77.24.14). Only the gates feed a project state, which waits for
+    # turn, and the gates are read beside the project states below, not
+    # before them. Only the gates feed a project state, which waits for
     # them itself. The Run lines take their names from the Beads the project
     # states read, so they are made once both those and the Runs are here.
     # Building now is a read of its own, because going() also lists the dead
@@ -350,7 +347,6 @@ def build_data(standing_projects=frozenset()):
         runs_read = side_reads.submit(runs_reader.going, timeout=archon_timeout_seconds())
         building_read = side_reads.submit(runs_reader.building, runs_reader.find_archon(), archon_timeout_seconds())
         turns_read = side_reads.submit(latest_manager_turns, up)
-        usage_read = side_reads.submit(manager_usage_snapshot)
         gates_read = side_reads.submit(gate_asks_by_repo)
 
         def state_for(repo):
@@ -365,7 +361,6 @@ def build_data(standing_projects=frozenset()):
         places_held = waking.places(going=going_runs, up=up) if going_runs is not None else None
         runs_by_project, runs_known = run_lines_by_project(going_runs, beads_by_project)
         turns = turns_read.result()
-        usage_snapshot = usage_read.result()
 
     ordered = []
     bead_reads = {}
@@ -379,7 +374,7 @@ def build_data(standing_projects=frozenset()):
         panes = managers_by_project.get(name, [])
         held_epics = {pane["epic"] for pane in panes if pane["epic"]}
         owners = {
-            pane["epic"]: manager_fact(pane["label"], turns, usage_snapshot)
+            pane["epic"]: manager_fact(pane["label"], turns)
             for pane in panes
             if pane["role"] == "eo"
         }
@@ -419,7 +414,7 @@ def build_data(standing_projects=frozenset()):
                         "asks": project_asks,
                         "asks_incomplete": bool(state.get("_asks_incomplete")),
                         "gates_incomplete": state.get("_gates_whole") is False,
-                        "manager": manager_fact(project_manager_pane(repo), turns, usage_snapshot),
+                        "manager": manager_fact(project_manager_pane(repo), turns),
                         "epics": epics,
                     },
                 )
@@ -432,7 +427,11 @@ def build_data(standing_projects=frozenset()):
     # handed back in a context variable, in the thread that built, so the
     # build's own answer keeps its shape for every other caller.
     _BUILD_READS.set(bead_reads)
+    # The GM's row at the top, from the Managers already read for this build:
+    # none running, or none that has answered yet, gives no fact and no line.
+    gm_label = next((manager.label for manager in up if manager.role == "gm"), None)
     return {
+        "gm": manager_fact(gm_label, turns),
         "counts": counts_of(projects, runs_known),
         "priority_floor": priority_floor(),
         "run_limit": waking.limit_number(settings.get_value("MAX_RUNS")),

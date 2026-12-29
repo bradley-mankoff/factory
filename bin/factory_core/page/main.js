@@ -638,6 +638,13 @@ function projectControls(projectName, header, current) {
 
   if (!entry) {
     const control = document.createElement('select');
+    // A select cannot carry a tappable area past its own box, so a label wrapped
+    // round it does (style.css .control-reach): a tap in the reach is passed to
+    // the choice itself, and does not fold the section it stands in.
+    const controlReach = document.createElement('label');
+    controlReach.className = 'control-reach';
+    controlReach.append(control);
+
     const go = document.createElement('button');
     go.textContent = 'go';
     const goMessage = document.createElement('span');
@@ -645,7 +652,7 @@ function projectControls(projectName, header, current) {
     const counts = document.createElement('span');
     const message = document.createElement('span');
     message.className = 'priority-message small-message';
-    entry = { control, go, goMessage, counts, message, project: projectName, header: null };
+    entry = { control, controlReach, go, goMessage, counts, message, project: projectName, header: null };
     // The go speaks through its own entry, whose message span is where its
     // answer shows, on the line below the header row: not in the priority
     // message, which speaks for the priority control.
@@ -687,7 +694,7 @@ function projectControls(projectName, header, current) {
   entry.control.disabled = current === null;
 
   if (entry.header !== header) {
-    header.append(entry.control);
+    header.append(entry.controlReach);
     header.append(entry.go);
     header.append(entry.counts);
     header.append(entry.message);
@@ -1484,7 +1491,9 @@ function clearAsks(shown) {
 // limit box calls sendRunLimit or sendProjectLimit — an emptied project box
 // sends no limit. The Runs page's information icon stands here too
 // (fac-as77.24.2), opening every Run: beside the go in the floor's row, above
-// the two limits, kept across refreshes with the controls above.
+// the two limits, kept across refreshes with the controls above. Under the
+// floor row stands the GM's own line, of the same kind as a Manager section's
+// (fac-as77.144.3): GM, then what the GM runs on.
 let globalEntry = null;
 
 // One limit beside the floor, in its own place on its own line: its name,
@@ -1509,6 +1518,11 @@ function limitBoxes(name, placeholder, zeroWords) {
   box.setAttribute('inputmode', 'numeric');
   box.setAttribute('aria-label', name);
   box.setAttribute('placeholder', placeholder);
+  // The box's label wrapper carries its tappable reach, as a heading choice's
+  // does: an input cannot carry one past its own box (style.css .control-reach).
+  const boxReach = document.createElement('label');
+  boxReach.className = 'control-reach';
+  boxReach.append(box);
   const now = document.createElement('span');
   now.className = 'limit-now';
   const limitMessage = document.createElement('span');
@@ -1516,7 +1530,7 @@ function limitBoxes(name, placeholder, zeroWords) {
   const zero = document.createElement('span');
   zero.className = 'limit-zero small-message small-message-help';
   wrapper.append(limitLabel);
-  wrapper.append(box);
+  wrapper.append(boxReach);
   wrapper.append(now);
   wrapper.append(zero);
   wrapper.append(limitMessage);
@@ -1568,8 +1582,11 @@ function renderGlobal(data, container) {
       await sendProjectLimit(projectsLimit.entry, value === '' ? null : value);
     };
 
+    const controlReach = document.createElement('label');
+    controlReach.className = 'control-reach';
+    controlReach.append(control);
     floorRow.append(label);
-    floorRow.append(control);
+    floorRow.append(controlReach);
     floorRow.append(go);
     floorRow.append(message);
     container.append(floorRow);
@@ -1599,6 +1616,10 @@ function renderGlobal(data, container) {
   // raised; no limit (an emptied project box) is not 0 and says nothing.
   globalEntry.runsLimit.zero.textContent = data.run_limit === 0 ? globalEntry.runsLimit.zeroWords : '';
   globalEntry.projectsLimit.zero.textContent = data.project_limit === 0 ? globalEntry.projectsLimit.zeroWords : '';
+  // The GM's own line, of the same kind as a Manager section's, stands here
+  // directly under the priority floor row, starting with GM: no GM running,
+  // or none answered yet, leaves no line (managerBlock).
+  managerBlock('global\0gm', container, data.gm || null, 1, 'GM ');
   const runsHref = runsPageHref(data);
   runsInfoIcon('global\0runs', globalEntry.floorRow, runsHref, null, null);
 }
@@ -1620,82 +1641,22 @@ function counted(count, word) {
   return count + ' ' + word + (count === 1 ? '' : 's');
 }
 
-// One Manager section's facts as one compact footer row under its heading
-// (fac-as77.24.6, reworked at the person's gate: footer-like tid-bits, not
-// a plain sentence). The model its latest turn answered with stands as a
-// small muted monospace label (style.css .manager-model), its provider
-// prefix left out as an internal word, as the page's Run lines drop it.
-// When that turn was stands short: the time of day alone for today, the
-// day and time for an earlier day, with the full time on the answered
-// item for hover. Then one small item per account window: its label, a
-// thin bar filled to the percent left and coloured by how much is left
-// (a fifth or more green, less than a fifth amber — never red here: on
-// this page red means a question waits for him), the percent left beside
-// the bar, and the window's reset rebuilt from the snapshot's instant the
-// way the Usage page draws it. A
-// Manager with no usage spells only its model and time. The row is styled
-// in style.css; its words are only ever set as text, never as markup.
-function managerModelText(model) {
-  const id = String(model || '').split('/').pop();
-
-  return id || String(model || '');
-}
-
-function managerAnswered(at) {
-  const parsed = Date.parse(at);
-
-  if (Number.isNaN(parsed)) {return {text: 'answered ' + at, title: ''};}
-
-  const date = new Date(parsed);
-  const now = new Date();
-  const time = date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
-  const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-  const sameYear = date.getFullYear() === now.getFullYear();
-  const day = date.toLocaleDateString([], sameYear ? {month: 'short', day: 'numeric'} : {month: 'short', day: 'numeric', year: 'numeric'});
-
-  return {text: 'answered ' + (sameDay ? time : day + ', ' + time), title: date.toLocaleString()};
-}
-
-function managerWindowColor(left) {
-  return left >= 20 ? 'green' : 'yellow';
-}
-
-// The row's items as data first, so one formatting pass serves both the
-// change check in managerBlock and the elements it builds: a model item,
-// an answered item, and one window item per window the snapshot reads.
-function managerRowItems(manager) {
-  const items = [{className: 'manager-model', text: managerModelText(manager.model)}];
-
-  if (manager.at) {
-    const answered = managerAnswered(manager.at);
-    items.push({className: 'manager-answered', text: answered.text, title: answered.title});
-  }
-
-  const usage = manager.usage || {};
-
-  for (const [key, label] of [['five_hour', '5h'], ['weekly', 'week']]) {
-    const facts = usage[key];
-
-    if (!facts || typeof facts.left !== 'number' || !Number.isFinite(facts.left)) {continue;}
-
-    const left = Math.max(0, Math.min(100, facts.left));
-    items.push({className: 'manager-window', label, left, color: managerWindowColor(left), reset: resetText(facts.resets_at)});
-  }
-
-  return items;
-}
-
-// Each section's Manager row and the signature of the items it was built
-// from, kept together across refreshes by the section's key like the
-// section itself, so its items are rebuilt only when they change (a
-// reset's ticking wording counts, so a row shown across a minute redraws
-// then) and stand in place under the summary, ahead of the section's
-// Asks; a Manager with no latest turn leaves no row behind. Returns
-// whether a row stands there, which the Asks and sections below it count
-// in their wanted places.
+// One Manager's line under its heading (fac-as77.24.6, fac-as77.144.3): what
+// it runs on and nothing else — its model and thinking level as written
+// (style.css .manager-on), no login, no time of its last answer and no usage
+// bar. The GM's line at the top is a line of this same kind (renderGlobal),
+// prefixed with GM so whose it is needs no asking. The line is styled in
+// style.css; its words are only ever set as text, never as markup.
+//
+// Each section's Manager line and the words it was built from, kept together
+// across refreshes by the section's key like the section itself, so it is
+// rebuilt only when they change and stands in place under the summary, ahead
+// of the section's Asks; a Manager with no latest turn leaves no line behind.
+// Returns whether a line stands there, which the Asks and sections below it
+// count in their wanted places.
 const managerRows = new Map();
 
-function managerBlock(key, parent, manager, position) {
+function managerBlock(key, parent, manager, position, prefix = '') {
   let row = managerRows.get(key);
 
   if (!manager) {
@@ -1712,36 +1673,12 @@ function managerBlock(key, parent, manager, position) {
   }
 
   const entry = row.entry;
-  const items = managerRowItems(manager);
-  const signature = JSON.stringify(items);
+  const text = prefix + String(manager.on || '');
 
-  if (row.signature !== signature) {
+  if (row.signature !== text) {
     entry.textContent = '';
-
-    for (const item of items) {
-      if (item.className === 'manager-window') {
-        const windowItem = makeElement('span', 'manager-window', '');
-        windowItem.append(makeElement('span', 'manager-window-label', item.label));
-        const track = makeElement('span', 'manager-window-track', '');
-        const fill = makeElement('span', 'manager-window-fill snapshot-color-' + item.color, '');
-        fill.setAttribute('style', 'width:' + item.left + '%');
-        track.append(fill);
-        windowItem.append(track);
-        windowItem.append(makeElement('span', 'manager-window-left', item.left + '% left'));
-
-        if (item.reset) {windowItem.append(makeElement('span', 'manager-window-reset', item.reset));}
-
-        entry.append(windowItem);
-      } else {
-        const span = makeElement('span', item.className, item.text);
-
-        if (item.title) {span.setAttribute('title', item.title);}
-
-        entry.append(span);
-      }
-    }
-
-    row.signature = signature;
+    entry.append(makeElement('span', 'manager-on', text));
+    row.signature = text;
   }
 
   placeAt(parent, entry, position);
@@ -1890,7 +1827,7 @@ function render(data) {
     // The header's words stop where its priority control stands, and the
     // project's counts follow the controls: name, waiting number, priority,
     // go, counts.
-    const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++, project.open_asks, project.asks_incomplete);
+    const projectEntry = section(project.project, main, project.project + ' ·', projectPosition++, project.open_asks, project.asks_incomplete);
     heldSections.push({ header: projectEntry.header, words: project.project, waiting: project.open_asks, section: projectEntry.section, parentSection: null });
     const controls = projectControls(project.project, projectEntry.header, project.priority);
     // The project's information icon (fac-as77.24.2): every Run of this
@@ -1902,7 +1839,7 @@ function render(data) {
     // Each count in its own part (.heading-count in style.css never breaks), so a heading
     // wrapping over two lines on the phone cannot part a number from its word (fac-as77.24.10).
     controls.counts.textContent = '';
-    controls.counts.append(makeElement('span', 'heading-count', ' · ' + epicsCount));
+    controls.counts.append(makeElement('span', 'heading-count', epicsCount));
     controls.counts.append(makeElement('span', 'heading-count', ' · ' + counted(project.run_count, 'Run')));
     // The project's own Asks first, at its level, before
     // the Epic sections inside it: each block is placed by its

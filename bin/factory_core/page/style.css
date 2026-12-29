@@ -121,7 +121,12 @@
   --orange: var(--orange-8);
   --failed: var(--red-8);
   --on-failed: #fff;
-  --held-line-height: 2.5rem;
+  --held-line-height: 2rem;
+  /* The drawn height of the small controls in a heading and in the top block (fac-as77.144.3): every
+     screen takes its compact controls from this one token, so no screen gets sizes of its own. A
+     control drawn at this height reaches further where there is free space around it (see
+     .runs-info-icon), so a thumb still hits it. */
+  --control-height: 1.75rem;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -140,26 +145,29 @@
     --on-failed: var(--gray-12);
   }
 }
-body { font-family: var(--font-sans); background: var(--bg); color: var(--ink); margin: var(--size-3); max-width: 720px; display: flex; flex-direction: column; line-height: var(--font-lineheight-2); }
+body { font-family: var(--font-sans); background: var(--bg); color: var(--ink); margin: var(--size-2); max-width: 720px; display: flex; flex-direction: column; line-height: var(--font-lineheight-2); }
 #content { flex: 1; min-width: 0; width: 100%; }
 a { color: var(--ink); }
 :focus-visible { outline: var(--border-size-2) solid var(--ink); outline-offset: 2px; }
-button { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); padding: var(--size-2) var(--size-3); cursor: pointer; }
+button { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-sizing: border-box; min-height: var(--control-height); padding: var(--size-1) var(--size-3); cursor: pointer; }
 button:hover { background: var(--line-soft); }
 button:disabled { opacity: .5; cursor: default; }
 textarea, input, select { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); }
-#menu-button { display: none; font-size: var(--font-size-1); margin: 0 0 var(--size-2); align-self: flex-start; }
+#menu-button { display: none; font-size: var(--font-size-1); height: var(--control-height); margin: 0; padding: 0 var(--size-2); line-height: 1; box-shadow: var(--shadow-2); }
+/* Menu and the page title on one line (fac-as77.144.3), in the row every hub page opens with. */
+.page-top { display: flex; align-items: center; gap: var(--size-2); margin-bottom: var(--size-1); }
+.page-top h1 { margin: 0; }
 #sidebar { display: none; }
 #sidebar.open { display: block; }
 #sidebar a { display: block; padding: var(--size-2) var(--size-1); border-radius: var(--radius-2); }
 #sidebar a:hover { background: var(--line-soft); }
 #sidebar a[aria-current="page"] { font-weight: var(--font-weight-7); }
-h1 { font-size: var(--font-size-3); }
+h1 { font-size: var(--font-size-3); margin: var(--size-2) 0 var(--size-1); }
 /* What went wrong with an answer whose question is gone. It stays in view, because he answers far down the page. */
 #answer-message { position: sticky; top: 0; z-index: 1; margin: 0; padding: var(--size-2) 0; background: var(--bg); font-weight: var(--font-weight-6); overflow-wrap: anywhere; }
 #answer-message:empty { display: none; }
 /* The one line held at the top while he scrolls (fac-as77.24.10): fixed, so showing it never pushes the page down, and one line high at --held-line-height, because its words never wrap (they are cut short instead, .held-words below) and its red number never leaves the line. It is a real button with a border and the page's shadow, as something to tap is, and its number is the same red number a heading carries, without the heading's margin beside it. JavaScript sets its top below the answer message when that stands there, so the two never cover each other. At wide widths it aligns with the content column (the body's padding, its 180px sidebar and that sidebar's padding, in a body of at most 1200px), as the media blocks at the foot of this sheet lay that column out. */
-.held-line { position: fixed; left: var(--size-3); right: var(--size-3); top: 0; z-index: 2; display: flex; align-items: center; gap: var(--size-2); box-sizing: border-box; height: var(--held-line-height); margin: 0; padding: var(--size-1) var(--size-2); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); font-size: var(--font-size-1); font-weight: var(--font-weight-6); text-align: left; }
+.held-line { position: fixed; left: var(--size-2); right: var(--size-2); top: 0; z-index: 2; display: flex; align-items: center; gap: var(--size-2); box-sizing: border-box; height: var(--held-line-height); margin: 0; padding: var(--size-1) var(--size-2); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); font-size: var(--font-size-1); font-weight: var(--font-weight-6); text-align: left; }
 .held-line[hidden] { display: none; }
 /* Room left for the held line whenever the browser or the page scrolls something into view — a question an address lands on, a field he taps into — so its top is not under the line. Scoped to the page that holds the line, the only page with it. The answer message above the line is left by JavaScript where it stands (main.js showHashTarget). */
 html:has(#held-line) { scroll-padding-top: var(--held-line-height); }
@@ -168,32 +176,27 @@ html:has(#held-line) { scroll-padding-top: var(--held-line-height); }
 @media (min-width: 721px) {
 .held-line { left: clamp(calc(var(--size-3) * 2 + 180px), calc(50% - 600px + var(--size-3) * 2 + 180px), 10000px); right: clamp(var(--size-3), calc(50% - 600px + var(--size-3)), 10000px); }
 }
-#counts { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-3); }
-details { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
+#counts { font-size: var(--font-size-2); margin: var(--size-1) 0 var(--size-2); }
+details { border-top: var(--border-size-1) solid var(--line); padding: var(--size-1) 0; }
 summary { cursor: pointer; font-weight: var(--font-weight-6); padding: var(--size-1) 0; }
 /* How many questions wait in a section, in its heading: a red counter that stands out from the heading's words and reads in either scheme, because --failed and --on-failed are each redefined together in the dark block above (white on the light scheme's dark red, the near-black ground on its light red). Nothing waiting shows no counter (the span is hidden), and it is no button: no border, no shadow, only the number. */
-.waiting-count { margin-left: var(--size-2); padding: 0 var(--size-2); border-radius: var(--radius-round); background: var(--failed); color: var(--on-failed); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-7); font-variant-numeric: tabular-nums; }
+.waiting-count { margin-left: var(--size-1); padding: 0 var(--size-1); border-radius: var(--radius-round); background: var(--failed); color: var(--on-failed); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-7); font-variant-numeric: tabular-nums; }
 /* Beside that number where a read of the section's questions did not finish: the number counts what was read, and these quiet words say more may wait, or that the questions are not known where nothing was read (fac-as77.24.16). */
 .asks-may-wait { margin-left: var(--size-2); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-5); color: var(--muted); }
 /* A count in a project's heading ("2 Epics", "0 Runs") never breaks between its number and its word, where the heading wraps over two lines on the phone (fac-as77.24.10). */
 .heading-count { white-space: nowrap; }
+/* The first count after a project's go button takes this margin in place of a separator before it, so the whole heading fits one line at phone width for a long name (fac-as77.144.3). */
+.heading-count:first-child { margin-left: var(--size-1); }
 details details { margin-left: var(--size-3); }
 details details details { margin-left: var(--size-4); }
 .manager-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--size-3); row-gap: var(--size-1); color: var(--muted); font-size: var(--font-size-fluid-0); margin: var(--size-1) 0; min-width: 0; }
-.manager-model { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
-.manager-answered { overflow-wrap: anywhere; min-width: 0; }
-.manager-window { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--size-1); min-width: 0; max-width: 100%; }
-.manager-window-label { font-weight: var(--font-weight-6); }
-.manager-window-track { display: inline-block; flex: none; width: 2.75rem; height: 5px; border-radius: var(--radius-round); background: var(--track); overflow: hidden; }
-.manager-window-fill { display: block; height: 5px; border-radius: var(--radius-round); }
-.manager-window-left { color: var(--ink); font-weight: var(--font-weight-6); white-space: nowrap; }
-.manager-window-reset { font-size: .85em; }
+.manager-on { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
 .run-lines { margin: var(--size-1) 0; min-width: 0; }
 .run-line { display: flex; flex-wrap: wrap; column-gap: var(--size-3); font-size: var(--font-size-fluid-0); min-width: 0; }
 .run-line-title { overflow-wrap: anywhere; min-width: 0; }
 .run-line-detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
 .run-line-waiting .run-line-title { color: var(--failed); font-weight: var(--font-weight-6); }
-.ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
+.ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; margin-top: var(--size-1); }
 .ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--size-1) 0; }
 .ask a { overflow-wrap: anywhere; }
 .ask video { max-width: 100%; border-radius: var(--radius-2); }
@@ -215,7 +218,7 @@ details details details { margin-left: var(--size-4); }
 .answer-picture img { width: 4rem; height: 4rem; object-fit: cover; border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); background: var(--surface); }
 .ask-message:empty { display: none; }
 .grilling-heading { font-weight: var(--font-weight-6); }
-.grilling-question { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
+.grilling-question { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; margin-top: var(--size-1); }
 .grilling-yes.selected { font-weight: var(--font-weight-7); background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .spec-review details { margin: var(--size-1) 0; }
 .closed-beads { margin: var(--size-1) 0; }
@@ -227,22 +230,44 @@ details details details { margin-left: var(--size-4); }
 .small-message.small-message-help { color: var(--muted); }
 .priority-message, .go-message { display: block; font-weight: 400; margin-top: var(--size-1); }
 .priority-message:empty, .global-message:empty, .go-message:empty { display: none; }
-#global { margin: var(--size-2) 0 var(--size-3); }
-#global button, #global select, #global input { font-size: var(--font-size-1); margin-left: var(--size-2); box-shadow: var(--shadow-2); }
-#global select, #global input { padding: var(--size-2); }
+#global { margin: var(--size-1) 0 var(--size-2); }
+#global button, #global select, #global input { font-size: var(--font-size-1); height: var(--control-height); margin-left: var(--size-1); box-shadow: var(--shadow-2); }
+#global button { padding-block: 0; line-height: 1; }
+#global select, #global input { padding: 0 var(--size-2); }
 /* Each limit on its own line under the floor row, its name, box and how many there are now on one line (the box gives way first when a phone is narrow, which keeps them on one line at 375px, though flex-wrap can still drop the count at narrower widths or with much longer counts), a gap before the count, and its refusal on its own line inside its place, never running into the next control. */
-#global .global-limit { display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--size-2); }
+#global .global-limit { display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--size-1); }
 #global .limit-label, #global .limit-now { white-space: nowrap; flex: none; }
 #global .limit-now { margin-left: var(--size-2); }
-#global .global-limit input { box-sizing: border-box; flex: 1 1 2.5rem; min-width: 2.5rem; max-width: 4.5rem; }
+#global .global-limit .control-reach { flex: 1 1 2.5rem; min-width: 2.5rem; max-width: 4.5rem; }
+#global .global-limit input { box-sizing: border-box; width: 100%; }
 #global .global-limit .global-message { flex: 1 1 100%; margin-top: var(--size-1); }
 /* While a limit stands at 0, what that means on its own line under the control, through every refresh. */
 #global .global-limit .limit-zero { flex: 1 1 100%; margin-top: var(--size-1); }
 #global .global-limit .limit-zero:empty { display: none; }
-summary select, summary button { font-size: var(--font-size-1); margin-left: var(--size-2); }
-/* The control that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: a tap target beside the heading's words, set off by a thumb's gap, looking like something to tap — a border and the page's drop shadow — and at least a thumb's tap across and down, so a tap that just misses it does not fold the section instead. The section heading itself stays bare: its fold mark is the tap that opens the section. */
-.runs-info-icon { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: var(--size-2); text-decoration: none; background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); padding: var(--size-2) var(--size-3); }
-#global .runs-info-icon { margin-left: var(--size-3); }
+summary select, summary button { font-size: var(--font-size-1); height: var(--control-height); margin-left: var(--size-1); box-shadow: var(--shadow-2); }
+summary button { padding: 0 var(--size-1); }
+/* The priority choice draws its own chevron: the native arrow and its padding are wider than the
+   heading can spare if a project's whole heading is to stand on one line at phone width
+   (fac-as77.144.3). */
+summary select { appearance: none; padding: 0 calc(var(--size-2) + var(--size-1) + 2px) 0 calc(var(--size-1) / 2); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%23495057' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 3px center; }
+@media (prefers-color-scheme: dark) { summary select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%23ced4da' stroke-width='1.5'/%3E%3C/svg%3E"); } }
+/* The fold mark at the same smaller size, so the heading beside it fits one line. */
+summary::marker { font-size: .75em; }
+/* The control that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: beside the heading's words, looking like something to tap — a border and the page's drop shadow. Drawn no larger than the icon needs, at --control-height like the heading's other controls (fac-as77.144.3, at the person's ask for a compact page), its tappable area reaches into the free space around it without being drawn (the ::after below), so a tap that just misses it does not fold the section instead. The section heading itself stays bare: its fold mark is the tap that opens the section. */
+.runs-info-icon { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; position: relative; width: var(--control-height); height: var(--control-height); margin-left: var(--size-1); padding: 0; font-size: var(--font-size-1); line-height: 1; text-decoration: none; background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); }
+/* The tappable area of a small control reaching into the free space around its drawn box, without
+   being drawn (fac-as77.144.3): a button or the icon carries it itself, through ::after; a select or
+   an input cannot, so main.js wraps each in .control-reach, which carries it for them. */
+summary button, #global button, #menu-button { position: relative; }
+summary button::after, #global button::after, #menu-button::after, .control-reach::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1); }
+.control-reach { display: inline-block; position: relative; isolation: isolate; }
+/* The wrapped choice itself stands above the reach layer drawn over the wrapper, so a tap on the
+   choice lands on the choice; a tap in the reach around it lands on the label, which passes it on
+   to the choice. The wrapper keeps that order to itself (isolation), or a lifted choice would
+   stand over the answer message held at the top while the page scrolls under it. */
+.control-reach > * { position: relative; z-index: 1; }
+.runs-info-icon::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1) calc(var(--size-2) * -1); }
+#global .runs-info-icon { margin-left: var(--size-2); }
 /* The filter a filtered Runs page shows (fac-as77.24.2): what it keeps only, and the tap that removes it, on one line under the heading. */
 .runs-filter { margin: var(--size-2) 0 var(--size-3); }
 .runs-filter-clear { margin-left: var(--size-2); }
@@ -303,8 +328,8 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .snapshot-color-orange { color: var(--orange); }
 .snapshot-color-red { color: var(--failed); }
 .snapshot-color-gray { color: var(--muted); }
-.snapshot-meter-fill.snapshot-color-green, .manager-window-fill.snapshot-color-green { background-color: var(--ok); }
-.snapshot-meter-fill.snapshot-color-yellow, .manager-window-fill.snapshot-color-yellow { background-color: var(--caution); }
+.snapshot-meter-fill.snapshot-color-green { background-color: var(--ok); }
+.snapshot-meter-fill.snapshot-color-yellow { background-color: var(--caution); }
 .snapshot-meter-fill.snapshot-color-orange { background-color: var(--orange); }
 .snapshot-meter-fill.snapshot-color-red { background-color: var(--failed); }
 .snapshot-meter-fill.snapshot-color-gray { background-color: var(--muted); }

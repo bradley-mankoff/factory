@@ -44,9 +44,7 @@ export type Ask = {
 	landing_context_unread?: boolean;
 };
 
-export type Window = { left: number; resets_at: string | null };
-
-export type ManagerFacts = { pane: string; model: string; at: string; usage?: { five_hour?: Window; weekly?: Window } };
+export type ManagerFacts = { pane: string; /** The model and thinking level it runs on, in one string: no login, no time, no usage. */ on: string };
 
 export type Epic = {
 	id: string;
@@ -134,6 +132,8 @@ export type PageData = {
 	built_at?: string;
 	stale?: boolean;
 	pages?: Array<{ title: string; href: string; current: boolean }>;
+	/** The GM's facts for the row at the top, null where no GM runs or none has answered yet. */
+	gm?: ManagerFacts | null;
 	priority_floor?: number | null;
 	/** Mistyped settings, this Mac's and each project's, to warn about at the top of the main page. */
 	setting_warnings?: Array<SettingWarning>;

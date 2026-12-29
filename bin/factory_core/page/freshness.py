@@ -258,7 +258,7 @@ def _patch_project_entry(projects, repo, state, runs_known=None):
                 "asks": project_asks,
                 "asks_incomplete": bool(state.get("_bead_asks_incomplete") or gates_incomplete),
                 "gates_incomplete": gates_incomplete,
-                "manager": manager_fact(project_manager_pane(repo), state.get("_manager_turns") or {}, None),
+                "manager": manager_fact(project_manager_pane(repo), state.get("_manager_turns") or {}),
                 "epics": epics,
             }
         )
@@ -469,7 +469,7 @@ def _refresh_changed_project(repo, folder, signature, generation):
                 turns = latest_manager_turns(running)
                 state["_manager_turns"] = turns
                 state["epic_owners"] = {
-                    pane["epic"]: manager_fact(pane["label"], turns, None)
+                    pane["epic"]: manager_fact(pane["label"], turns)
                     for pane in panes
                     if pane["role"] == "eo"
                 }
