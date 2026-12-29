@@ -1,0 +1,725 @@
+#!/usr/bin/env python3
+"""Take pictures of a terminal program, drawn as its owner's own terminal draws it.
+
+    terminal-shot [--size COLSxROWS] [--timeout SECONDS]
+                  (--shot PATH | --keys KEYS | --wait SECONDS) ...
+                  -- COMMAND...
+
+Runs COMMAND in a pseudo-terminal of the given size (80x24 by default), with no
+window, and for each --shot writes that moment of its screen: a .png picture, or
+the .html page the picture is taken from when the path ends in .html. Output is
+collected until it has been quiet for 300ms once the program has written
+something, at most --timeout seconds a shot (10 by default); --keys sends
+keys to the running program and --wait waits that many seconds, so a
+sequence such as a before picture, keys, and an after picture is one run.
+In keys, \\r is Enter, \\n is a newline, \\t Tab, \\e Escape and \\xNN a byte
+such as \\x03 for Ctrl-C. Output is kept to its first 8 MiB: a
+program that writes more ends the tool with an error saying so, and no
+picture is written from that moment on. Keys the terminal has not taken
+within --timeout seconds are such an error too, but a program that ends
+while keys are being sent is no error: the next picture shows the screen
+it left. Keys sent before the program has written anything wait for its
+first output, once only, however many shots or keys come before it.
+The program is ended, with everything it started that is still in its
+process group, before the tool returns: SIGTERM to its group, up to two
+seconds for the group to be gone, then SIGKILL, and a wait until it is gone.
+
+What the program writes is handed to xterm.js (@xterm/xterm with
+@xterm/addon-unicode11 so emoji take two columns, which scripts/install.sh
+puts in ~/.local/share/factory/demo beside playwright-core) in a page in
+headless Chrome, and the picture is a screenshot of that page, so
+nobody here parses a terminal code. The page leaves its terminal at
+window.term, so a reader can read the screen xterm.js drew back out of it.
+The page is drawn with Ghostty's own look: the tool asks Ghostty itself
+(`+show-config --default`, then `+show-config` over it, so its defaults and
+any theme are already resolved) for its background, foreground, cursor,
+palette, bold colour, font families and font size. Font size is in points,
+which are CSS pixels on a Mac. Where no Ghostty is installed it uses
+Ghostty's own defaults; a Ghostty that is installed but gives no answer is
+reported, never silently replaced. FACTORY_GHOSTTY_BIN names the Ghostty to
+ask, or, empty, says there is none.
+
+The filmed program gets the caller's environment with every HERDR_ variable
+struck out, TERM=xterm-256color, COLORTERM=truecolor where the caller set
+none, and its size in COLUMNS and LINES. It runs in its own session with the
+pseudo-terminal as its controlling terminal, so it can open /dev/tty and
+Ctrl-C sent as keys interrupts it as a hand on a keyboard would.
+"""
+import base64
+import fcntl
+import json
+import os
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+USAGE = """usage: terminal-shot [--size COLSxROWS] [--timeout SECONDS]
+                  (--shot PATH | --keys KEYS | --wait SECONDS) ...
+                  -- COMMAND...
+
+Each --shot writes a .png picture, or the page it is drawn on at a .html
+path. Keys: \\r Enter, \\n newline, \\t Tab, \\e Escape, \\xNN a byte.
+A shot waits for the program to write, then for 300ms of quiet, at most
+--timeout seconds; keys sent before it has written wait for its first
+output, once only. Output is kept to its first 8 MiB: a program that
+writes more, or keys the terminal has not taken within --timeout
+seconds, ends the tool with an error and no picture from that moment on.
+A program that ends while keys are being sent is no error. The program
+sees no HERDR_ variable and has ended when this tool returns.
+FACTORY_GHOSTTY_BIN names the Ghostty to ask, or, empty, says there is none."""
+
+
+def fail(message, code=1):
+    sys.stderr.write(f"terminal-shot: {message}\n")
+    raise SystemExit(code)
+
+
+# The shared bounded read, from the Factory's own bin folder beside this tool's
+# installed home (skills/record-demo/ -> the Factory root -> bin).
+def _factory_core():
+    here = os.path.dirname(os.path.realpath(__file__))
+    for candidate in (
+        os.path.normpath(os.path.join(here, "..", "..", "bin")),
+        os.path.expanduser(os.path.join("~", ".local", "share", "factory", "bin")),
+    ):
+        if os.path.isfile(os.path.join(candidate, "factory_core", "reads.py")):
+            sys.path.insert(0, candidate)
+            from factory_core.reads import run_bounded
+
+            return run_bounded
+    fail("factory_core.reads was not found beside the Factory; run the installed terminal-shot from its skills/record-demo folder")
+
+
+run_bounded = _factory_core()
+
+# Ghostty's own defaults, used only where no Ghostty can be asked (the Bead names
+# them for that case): its shipped background, foreground, palette 0-15 and size,
+# with the standard 256-colour cube and greys for palette 16-255.
+DEFAULT_LOOK = {
+    "background": "#282c34",
+    "foreground": "#ffffff",
+    "cursor": "",
+    "selection": "",
+    "font_families": ["JetBrains Mono"],
+    "bold_color": "",
+    "font_size": 13.0,
+    "palette": [
+        "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
+        "#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
+    ]
+    + ["#%02x%02x%02x" % (r, g, b) for r in (0, 95, 135, 175, 215, 255) for g in (0, 95, 135, 175, 215, 255) for b in (0, 95, 135, 175, 215, 255)]
+    + ["#%02x%02x%02x" % (v, v, v) for v in (8 + 10 * i for i in range(24))],
+}
+
+# The most output kept for drawing, in bytes: past it the tool ends with an
+# error and writes no picture from that moment on, so a program writing
+# without pause cannot grow the page without end.
+OUTPUT_LIMIT = 8 * 1024 * 1024
+OUTPUT_LIMIT_ERROR = "the program's output passed the 8 MiB limit this tool keeps, so no picture was taken from that moment on"
+
+PALETTE_NAMES = (
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+    "brightBlack", "brightRed", "brightGreen", "brightYellow",
+    "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+)
+
+
+def _find_ghostty():
+    """The Ghostty to ask: FACTORY_GHOSTTY_BIN when set (empty means none), else PATH, else the app."""
+    if "FACTORY_GHOSTTY_BIN" in os.environ:
+        named = os.environ["FACTORY_GHOSTTY_BIN"]
+        if not named:
+            return None
+        if not os.access(named, os.X_OK):
+            fail(f"FACTORY_GHOSTTY_BIN names {named}, which is not an executable Ghostty; Ghostty gave no answer")
+
+        return named
+    found = shutil.which("ghostty")
+    if found:
+        return found
+    app = "/Applications/Ghostty.app/Contents/MacOS/ghostty"
+
+    return app if os.access(app, os.X_OK) else None
+
+
+def _colour(value):
+    """A colour as #rrggbb, or None when the value is not one Ghostty would print or accept here."""
+    value = value.strip().lstrip("#")
+    if len(value) != 6:
+        return None
+    if not all(c in "0123456789abcdefABCDEF" for c in value):
+        return None
+
+    return "#" + value.lower()
+
+
+def _ghostty_layer(ghostty, extra):
+    """One +show-config answer as its settings: colours, scalars, and font families in their order."""
+    try:
+        answered = run_bounded([ghostty, "+show-config", *extra], default_timeout=5)
+    except OSError:
+        answered = None
+    if answered is None or answered.returncode != 0:
+        fail("Ghostty was asked for its look (+show-config) but gave no answer; refusing to draw in invented colours")
+    layer = {"palette": {}, "scalars": {}, "families": []}
+    scalar_keys = {"background": "background", "foreground": "foreground", "cursor-color": "cursor",
+                   "selection-background": "selection", "bold-color": "bold_color"}
+    for line in answered.stdout.splitlines():
+        if " = " not in line:
+            continue
+        key, value = (part.strip() for part in line.split(" = ", 1))
+        if key == "palette" and "=" in value:
+            index, colour = value.split("=", 1)
+            colour = _colour(colour)
+            if colour is not None and index.strip().isdigit() and int(index) < 256:
+                layer["palette"][int(index)] = colour
+        elif key == "font-family":
+            if value:
+                layer["families"].append(value)
+        elif key == "font-size":
+            try:
+                layer["scalars"]["font_size"] = float(value)
+            except ValueError:
+                pass
+        elif key in scalar_keys and value:
+            colour = value if key == "bold-color" else _colour(value)
+            if colour is not None:
+                layer["scalars"][scalar_keys[key]] = colour
+    return layer
+
+
+def _builtin_face(ghostty):
+    """Ghostty's built-in font face, as +show-face names it for a letter; no answer from it is reported."""
+    try:
+        answered = run_bounded([ghostty, "+show-face", "--cp=0x41"], default_timeout=5)
+    except OSError:
+        answered = None
+    if answered is not None and answered.returncode == 0:
+        for opening, closing in (("\u201c", "\u201d"), ('"', '"')):
+            if opening in answered.stdout and closing in answered.stdout.split(opening, 1)[1]:
+                return answered.stdout.split(opening, 1)[1].split(closing, 1)[0]
+    fail("Ghostty was asked for its built-in font (+show-face) but gave no answer; refusing to draw in an invented font")
+
+
+def ghostty_look():
+    """Ghostty's look: its defaults under the person's own settings, each as +show-config prints it."""
+    look = dict(DEFAULT_LOOK)
+    look["palette"] = list(DEFAULT_LOOK["palette"])
+    look["font_families"] = list(DEFAULT_LOOK["font_families"])
+    ghostty = _find_ghostty()
+    if ghostty is None:
+        return look
+    layers = [_ghostty_layer(ghostty, ["--default"]), _ghostty_layer(ghostty, [])]
+    for layer in layers:
+        look["palette"] = [layer["palette"].get(index, colour) for index, colour in enumerate(look["palette"])]
+        look.update(layer["scalars"])
+        if layer["families"]:
+            look["font_families"] = layer["families"]
+    if not layers[1]["families"] and not layers[0]["families"]:
+        look["font_families"] = [_builtin_face(ghostty)]
+    return look
+
+
+def _demo_modules():
+    """The folder scripts/install.sh puts the demo node modules in."""
+    return os.path.expanduser(os.path.join("~", ".local", "share", "factory", "demo", "node_modules"))
+
+
+def _xterm_assets():
+    """xterm.js's stylesheet and script and its Unicode add-on's script, from the demo install."""
+    package = os.path.join(_demo_modules(), "@xterm", "xterm")
+    css = os.path.join(package, "css", "xterm.css")
+    script = os.path.join(package, "lib", "xterm.js")
+    unicode_script = os.path.join(_demo_modules(), "@xterm", "addon-unicode11", "lib", "addon-unicode11.js")
+    if os.path.isfile(css) and os.path.isfile(script) and os.path.isfile(unicode_script):
+        with open(css, encoding="utf-8") as css_file, open(script, encoding="utf-8") as script_file, open(unicode_script, encoding="utf-8") as unicode_file:
+            return css_file.read(), script_file.read(), unicode_file.read()
+    fail("xterm.js or its Unicode add-on is not installed; scripts/install.sh puts @xterm/xterm and @xterm/addon-unicode11 in ~/.local/share/factory/demo beside playwright-core")
+
+
+def _node():
+    """The node to drive Chrome with, on PATH or where Homebrew puts it."""
+    found = shutil.which("node") or ("/opt/homebrew/bin/node" if os.access("/opt/homebrew/bin/node", os.X_OK) else None)
+    if not found:
+        fail("node was not found on PATH; the pictures are taken by Chrome driven through playwright-core with node")
+    return found
+
+
+def _have_playwright():
+    return os.path.isdir(os.path.join(_demo_modules(), "playwright-core"))
+
+
+def page_html(look, cols, rows, data, css, script, unicode_script):
+    """One self-contained page holding xterm.js, the look, and the program's output so far."""
+    theme = {
+        "foreground": look["foreground"],
+        "background": look["background"],
+        "cursor": look["cursor"] or look["foreground"],
+    }
+    if look["selection"]:
+        theme["selectionBackground"] = look["selection"]
+    theme.update({name: look["palette"][index] for index, name in enumerate(PALETTE_NAMES)})
+    theme["extendedAnsi"] = look["palette"][16:]
+    # A family name is quoted, because a bare name starting with a digit would
+    # make the whole font declaration invalid and lose even the fallback.
+    generic = {"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong"}
+    # Ghostty's own built-in face stands before the plain fallback, so a named
+    # font Chrome does not have still lands on a monospace Ghostty would use.
+    families = [family if family.lower() in generic else json.dumps(family) for family in look["font_families"]]
+    if not any(family.lower() == "jetbrains mono" for family in look["font_families"]):
+        families.append(json.dumps("JetBrains Mono"))
+    options = {
+        "cols": cols,
+        "rows": rows,
+        "fontSize": look["font_size"],
+        "fontFamily": ", ".join(families) + ", monospace",
+        "theme": theme,
+        "cursorBlink": False,
+        # Ghostty brightens bold text only where bold-color = bright asks it to.
+        "drawBoldTextInBrightColors": look["bold_color"].strip().lower() == "bright",
+        "scrollback": 0,
+        # The Unicode add-on registers through xterm's proposed API.
+        "allowProposedApi": True,
+    }
+    encoded = base64.b64encode(data).decode("ascii")
+    # The Unicode add-on's script leaves its class on a namespace object of its own name.
+    return (
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>terminal-shot</title>\n"
+        f"<style>{css}\nbody {{ margin: 0; background: {look['background']}; }}\n#terminal {{ display: inline-block; }}</style>\n"
+        "<div id=\"terminal\"></div>\n"
+        f"<script>{script}</script>\n"
+        f"<script>{unicode_script}</script>\n"
+        "<script>(function () { try {\n"
+        f"var term = new Terminal({json.dumps(options)});\n"
+        "term.loadAddon(new Unicode11Addon.Unicode11Addon());\n"
+        "term.unicode.activeVersion = '11';\n"
+        "window.term = term;\n"
+        "term.open(document.getElementById(\"terminal\"));\n"
+        f"var bytes = Uint8Array.from(atob(\"{encoded}\"), function (c) {{ return c.charCodeAt(0); }});\n"
+        "term.write(bytes, function () { requestAnimationFrame(function () { requestAnimationFrame(function () { window.__terminalShotDone = true; }); }); });\n"
+        "} catch (e) { window.__terminalShotError = String(e); } })();</script>\n"
+    )
+
+
+DRIVER = """const { chromium } = require('playwright-core');
+const fs = require('fs');
+(async () => {
+  const jobs = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  let browser;
+  try {
+    browser = await chromium.launch({ channel: 'chrome', headless: true });
+  } catch (e) {
+    console.error('could not start the installed Chrome headless: ' + e.message);
+    process.exit(1);
+  }
+  const errors = [];
+  try {
+    const context = await browser.newContext();
+    for (const job of jobs) {
+      const page = await context.newPage();
+      const mine = [];
+      page.on('pageerror', (e) => mine.push(e.message));
+      page.on('console', (m) => { if (m.type() === 'error') mine.push(m.text()); });
+      await page.goto(require('url').pathToFileURL(job.page).href);
+      try {
+        await page.waitForFunction(() => window.__terminalShotDone === true || window.__terminalShotError !== undefined, { timeout: 30000 });
+      } catch (e) {
+        mine.push('the terminal never drew');
+      }
+      const problem = await page.evaluate(() => window.__terminalShotError || '');
+      if (problem) mine.push(problem);
+      if (mine.length === 0) {
+        await page.locator('#terminal').screenshot({ path: job.png });
+      } else {
+        errors.push(job.page + ': ' + mine.join('; '));
+      }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+  if (errors.length) { console.error(errors.join('\\n')); process.exit(1); }
+})().catch((e) => { console.error(e.message); process.exit(1); });
+"""
+
+
+def render_pictures(png_paths, pages):
+    """Screenshot each page to its picture in one headless Chrome, through playwright-core."""
+    folder = None
+    try:
+        folder = tempfile.mkdtemp(prefix="terminal-shot-")
+        driver = os.path.join(folder, "driver.cjs")
+        with open(driver, "w", encoding="utf-8") as driver_file:
+            driver_file.write(DRIVER)
+        job_list = []
+        for index, png_path in enumerate(png_paths):
+            page_at = os.path.join(folder, f"page-{index}.html")
+            with open(page_at, "w", encoding="utf-8") as page_file:
+                page_file.write(pages[index])
+            job_list.append({"page": page_at, "png": png_path})
+        spec = os.path.join(folder, "jobs.json")
+        with open(spec, "w", encoding="utf-8") as spec_file:
+            json.dump(job_list, spec_file)
+        command = ["env", f"NODE_PATH={_demo_modules()}", _node(), driver, spec]
+        try:
+            done = run_bounded(command, default_timeout=300)
+        except OSError as error:
+            fail(f"could not take the pictures in headless Chrome: {error.strerror or error}")
+        if done is None:
+            fail("taking the pictures in headless Chrome timed out")
+        if done.returncode != 0:
+            detail = "\n".join(line for line in (done.stderr or done.stdout).splitlines() if line.strip())[:2000]
+            fail(f"could not take the pictures in headless Chrome: {detail or 'the driver gave no reason'}")
+    except OSError as error:
+        fail(f"could not take the pictures in headless Chrome: {error.strerror or error}")
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def decode_keys(text):
+    """Keys as the bytes a keyboard sends: \\r, \\n, \\t, \\e, \\\\ and \\xNN."""
+    simple = {"r": 13, "n": 10, "t": 9, "e": 27, "\\": 92}
+    out = bytearray()
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char != "\\" or index + 1 >= len(text):
+            out += char.encode("utf-8")
+            index += 1
+            continue
+        nxt = text[index + 1]
+        if nxt in simple:
+            out.append(simple[nxt])
+            index += 2
+        elif nxt == "x" and len(text[index + 2:index + 4]) == 2 and all(c in "0123456789abcdefABCDEF" for c in text[index + 2:index + 4]):
+            out.append(int(text[index + 2:index + 4], 16))
+            index += 4
+        else:
+            out += nxt.encode("utf-8")
+            index += 2
+    return bytes(out)
+
+
+class TerminalRun:
+    """One program in its pseudo-terminal: its output kept to its first 8 MiB, its process group ended on request."""
+
+    def __init__(self, command, cols, rows, env):
+        self.master, slave = os.openpty()
+        winsize = struct.pack("HHHH", rows, cols, 0, 0)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, winsize)
+
+        def controlling():
+            # A new session whose controlling terminal is this pseudo-terminal, so
+            # /dev/tty opens and the line discipline sends Ctrl-C as SIGINT.
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        try:
+            self.process = subprocess.Popen(
+                command, stdin=slave, stdout=slave, stderr=slave,
+                env=env, preexec_fn=controlling, close_fds=True,
+            )
+        except OSError as error:
+            os.close(self.master)
+            os.close(slave)
+            fail(f"could not start {' '.join(command)}: {error.strerror or error}")
+        # The parent holds only the master end, so the program ending is
+        # the terminal reaching its end, with nothing kept open for it.
+        os.close(slave)
+        os.set_blocking(self.master, False)
+        self.output = bytearray()
+        self.eof = False
+        self.capped = False
+        self._waited_for_first_output = False
+
+    def _pump(self, wait):
+        """Read for up to `wait` seconds; True when bytes arrived."""
+        try:
+            ready, _, _ = select.select([self.master], [], [], wait)
+        except (OSError, ValueError):
+            ready = []
+        if not ready:
+            return False
+        try:
+            chunk = os.read(self.master, 65536)
+        except BlockingIOError:
+            return False
+        except OSError:
+            chunk = b""
+        if chunk:
+            room = OUTPUT_LIMIT - len(self.output)
+            if room > 0:
+                self.output += chunk[:room]
+            if len(chunk) > room:
+                self.capped = True
+            return True
+        self.eof = True
+        return False
+
+    def collect_quiet(self, timeout):
+        """Collect until 300ms without output once the program has written
+        something, it ends, or the timeout is spent."""
+        if not self.output:
+            self._waited_for_first_output = True
+        start = time.monotonic()
+        last = start
+        deadline = start + timeout
+        while True:
+            now = time.monotonic()
+            if now >= deadline or self.capped:
+                return
+            if self._pump(0.02):
+                last = time.monotonic()
+                continue
+            if self.eof or self.process.poll() is not None:
+                return
+            if self.output and now - last >= 0.3:
+                return
+
+    def wait_for_first_output(self, timeout):
+        """Wait for the program's first output before keys are sent, once only:
+        a shot or an earlier keys step that already waited counts, however
+        many steps come before the first output. Before it, keys sent now
+        would be echoed by the terminal itself and picture as its screen."""
+        if not self.output and not self._waited_for_first_output:
+            self.collect_quiet(timeout)
+
+    def collect_for(self, seconds):
+        """Collect for a fixed wait, still ending early when the program has ended and been drained."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not self.capped:
+            if self._pump(min(0.05, max(0.0, deadline - time.monotonic()))):
+                continue
+            if (self.eof or self.process.poll() is not None) and not self._pump(0.0):
+                return
+
+    def send(self, data, timeout):
+        """Send keys to the program, reading what it writes meanwhile, for at most `timeout` seconds.
+
+        A program redrawing as it reads fills its output side while its input
+        side is full, so sending without reading deadlocks the two: each turn
+        that cannot write reads instead. It answers True when the terminal
+        has taken every key, and also when the program ends meanwhile: that
+        is no error, and the next picture shows the screen it left. It
+        answers False only when the deadline passes before the terminal has
+        taken them all, or the output limit is passed meanwhile (the caller
+        names that cause). Whether the program reads a key is not asked.
+        """
+        view = memoryview(data)
+        deadline = time.monotonic() + timeout
+        while view:
+            if self.capped:
+                return False
+            if self.process.poll() is not None:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            try:
+                sent = os.write(self.master, view)
+            except BlockingIOError:
+                self._pump(0.02)
+                continue
+            except OSError:
+                # A failed write means the program's side of the terminal is
+                # gone. That is the program ending, which can come before it
+                # can be waited for, so poll() here would still say running.
+                return True
+            view = view[sent:]
+        return True
+
+    def _group_alive(self):
+        try:
+            os.killpg(self.process.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    def _signal_group(self, signum):
+        try:
+            os.killpg(self.process.pid, signum)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def _wait_group_gone(self, timeout=None):
+        """Wait until nothing in the program's group is left, at most `timeout`
+        seconds when one is given. The wait is in time, not in turns: it
+        pumps the terminal so a program writing as it ends cannot hang on a
+        full terminal, and sleeps when the terminal has nothing, so a group
+        already at its end still gets the whole time to be gone."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            self.process.poll()
+            if not self._group_alive():
+                return True
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            if not self._pump(0.02):
+                time.sleep(0.02)
+
+    def finish(self):
+        """End the program and everything it left running in its process group,
+        then close the terminal.
+
+        SIGTERM to the group, up to two seconds for the group to be gone,
+        then SIGKILL, and a wait until it is gone, so what the program
+        started in its group gets its time to end and nothing it started
+        in its group outlives the tool.
+        """
+        try:
+            running = self.process.poll() is None
+            if running or self._group_alive():
+                self._signal_group(signal.SIGTERM)
+                if not self._wait_group_gone(2):
+                    self._signal_group(signal.SIGKILL)
+                    self._wait_group_gone()
+        finally:
+            try:
+                os.close(self.master)
+            except OSError:
+                pass
+
+
+def parse_args(argv):
+    """The size, the timeout, the shots, keys and waits in their order, and the command after --."""
+    cols, rows, timeout = 80, 24, 10.0
+    actions = []
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            print(USAGE)
+            raise SystemExit(0)
+        if arg == "--":
+            command = argv[index + 1:]
+            break
+        name, equals, inline = arg.partition("=")
+        if name in ("--size", "--timeout", "--shot", "--keys", "--wait"):
+            if equals:
+                value = inline
+            else:
+                index += 1
+                if index >= len(argv):
+                    fail(f"{name} needs a value\n{USAGE}", 2)
+                value = argv[index]
+            if name == "--size":
+                parts = value.lower().split("x")
+                try:
+                    cols, rows = int(parts[0]), int(parts[1])
+                    if len(parts) != 2 or not (0 < cols <= 2000 and 0 < rows <= 2000):
+                        raise ValueError
+                except (ValueError, IndexError):
+                    fail(f"a size is columns by rows, such as 160x45, not {value!r}", 2)
+            elif name == "--timeout":
+                try:
+                    timeout = float(value)
+                    if not timeout > 0:
+                        raise ValueError
+                except ValueError:
+                    fail(f"a timeout is seconds over zero, not {value!r}", 2)
+            elif name == "--wait":
+                try:
+                    seconds = float(value)
+                    if seconds < 0:
+                        raise ValueError
+                except ValueError:
+                    fail(f"a wait is seconds, not {value!r}", 2)
+                actions.append(("wait", seconds))
+            elif name == "--keys":
+                actions.append(("keys", decode_keys(value)))
+            else:
+                if not (value.endswith(".png") or value.endswith(".html")):
+                    fail(f"a shot is a .png picture or a .html page, not {value!r}", 2)
+                actions.append(("shot", value))
+        else:
+            fail(f"unknown option {arg!r}\n{USAGE}", 2)
+        index += 1
+    else:
+        command = []
+    if not command:
+        fail(f"no command was given after --\n{USAGE}", 2)
+    if not any(kind == "shot" for kind, _ in actions):
+        fail(f"no --shot was given\n{USAGE}", 2)
+    return cols, rows, timeout, actions, command
+
+
+def write_page(path, page):
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as written:
+        written.write(page)
+
+
+def main(argv):
+    cols, rows, timeout, actions, command = parse_args(argv)
+    look = ghostty_look()
+    css, script, unicode_script = _xterm_assets()
+    if any(path.endswith(".png") for kind, path in actions if kind == "shot"):
+        if not _have_playwright():
+            fail("playwright-core is not installed; scripts/install.sh puts it in ~/.local/share/factory/demo beside xterm.js")
+        _node()
+    env = {key: value for key, value in os.environ.items() if not key.startswith("HERDR_")}
+    env["TERM"] = "xterm-256color"
+    env.setdefault("COLORTERM", "truecolor")
+    env["COLUMNS"] = str(cols)
+    env["LINES"] = str(rows)
+    try:
+        run = TerminalRun(command, cols, rows, env)
+    except OSError as error:
+        fail(f"could not start {' '.join(command)} in a terminal: {error.strerror or error}")
+    snapshots = []
+    refusal = None
+    try:
+        for kind, value in actions:
+            sent_all = True
+            if kind == "keys":
+                run.wait_for_first_output(timeout)
+                sent_all = run.send(value, timeout)
+            elif kind == "wait":
+                run.collect_for(value)
+            else:
+                run.collect_quiet(timeout)
+            if run.capped:
+                refusal = OUTPUT_LIMIT_ERROR
+                break
+            if kind == "keys" and not sent_all:
+                refusal = "the terminal did not take all the keys sent to it within --timeout seconds, so no picture was taken from that moment on"
+                break
+            if kind == "shot":
+                snapshots.append((value, bytes(run.output)))
+    finally:
+        run.finish()
+    pages = [(path, page_html(look, cols, rows, data, css, script, unicode_script)) for path, data in snapshots]
+    pictures = [(path, page) for path, page in pages if path.endswith(".png")]
+    for path, page in pages:
+        if path.endswith(".html"):
+            try:
+                write_page(path, page)
+            except OSError as error:
+                fail(f"could not write {path}: {error.strerror or error}")
+    if pictures:
+        for path, _page in pictures:
+            try:
+                os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+            except OSError as error:
+                fail(f"could not write {path}: {error.strerror or error}")
+        render_pictures([path for path, _ in pictures], [page for _, page in pictures])
+    if refusal is not None:
+        fail(refusal)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.stderr.write("terminal-shot: interrupted\n")
+        sys.exit(130)

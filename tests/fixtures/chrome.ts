@@ -1,0 +1,160 @@
+/**
+ * The installed Chrome, driven without a window through the playwright-core install puts in the
+ * demo folder, for what only a real browser can show, and the PNG pictures such a test looks for.
+ * A test is skipped, saying why, where either is missing. What the stand-in browser can show is
+ * tested in page-browser.ts.
+ */
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
+import { deflateSync } from "node:zlib";
+
+/** CRC-32, as a PNG chunk asks for it. */
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+	let c = n;
+
+	for (let k = 0; k < 8; k++) {c = c & 1 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1;}
+
+	return c >>> 0;
+});
+
+const crc32 = (data: Buffer): number => {
+	let c = 0xff_ff_ff_ff;
+
+	for (const byte of data) {c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);}
+
+	return (c ^ 0xff_ff_ff_ff) >>> 0;
+};
+
+/** One PNG chunk, its length, name and CRC included. */
+const pngChunk = (type: string, body: Buffer): Buffer => {
+	const head = Buffer.alloc(8);
+
+	head.writeUInt32BE(body.length, 0);
+	head.write(type, 4, "ascii");
+	const crc = Buffer.alloc(4);
+
+	crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type, "ascii"), body])), 0);
+
+	return Buffer.concat([head, body, crc]);
+};
+
+export type Colour = [number, number, number];
+
+/** One PNG file's bytes, `width` by `height`, each column in the colour `colourAt` gives it. */
+export const png = (width: number, height: number, colourAt: (x: number) => Colour): Buffer => {
+	const ihdr = Buffer.alloc(13);
+
+	ihdr.writeUInt32BE(width, 0);
+	ihdr.writeUInt32BE(height, 4);
+	ihdr[8] = 8; // bit depth
+	ihdr[9] = 2; // colour type: truecolour
+	const row = Buffer.from([0, ...Array.from({ length: width }, (_, x) => colourAt(x)).flat()]);
+	const idat = deflateSync(Buffer.concat(Array.from({ length: height }, () => row)));
+
+	return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", ihdr), pngChunk("IDAT", idat), pngChunk("IEND", Buffer.alloc(0))]);
+};
+
+/** The playwright-core install puts beside the demo tools, where this Mac has it beside them. */
+const playwrightPath = (): string | null => {
+	const candidate = join(homedir(), ".local", "share", "factory", "demo", "node_modules", "playwright-core", "index.mjs");
+
+	return existsSync(candidate) ? candidate : null;
+};
+
+export type Viewport = { width: number; height: number };
+
+export type Box = { x: number; y: number; width: number; height: number };
+
+export type TouchPoint = { x: number; y: number; id: number };
+
+type TouchDispatch = { type: string; touchPoints: Array<TouchPoint> };
+
+type CdpSession = { send: (method: string, event: TouchDispatch) => Promise<void> };
+
+export type Locator = {
+	locator: (selector: string) => Locator;
+	click: () => Promise<void>;
+	count: () => Promise<number>;
+	textContent: () => Promise<string | null>;
+	isVisible: () => Promise<boolean>;
+	isEnabled: () => Promise<boolean>;
+	boundingBox: () => Promise<Box | null>;
+	nth: (index: number) => Locator;
+	first: () => Locator;
+	filter: (options: { hasText: string }) => Locator;
+	fill: (value: string) => Promise<void>;
+	scrollIntoViewIfNeeded: () => Promise<void>;
+	evaluate: <T>(fn: (element: HTMLImageElement) => T) => Promise<T>;
+};
+
+export type FrameLocator = { locator: (selector: string) => Locator };
+
+export type Page = {
+	goto: (url: string) => Promise<void>;
+	url: () => string;
+	frameLocator: (selector: string) => FrameLocator;
+	waitForResponse: (predicate: (response: { url: () => string }) => boolean, options?: { timeout: number }) => Promise<{ url: () => string }>;
+	screenshot: (options: { clip: Box }) => Promise<Buffer>;
+	evaluate: <T>(fn: (argument: string) => Promise<T>, argument: string) => Promise<T>;
+	locator: (selector: string) => Locator;
+	keyboard: { press: (key: string) => Promise<void> };
+	touchscreen: { tap: (x: number, y: number) => Promise<void> };
+	mouse: { click: (x: number, y: number) => Promise<void> };
+	on: (event: string, handler: (request: { url: () => string }) => void) => void;
+};
+
+export type BrowserContext = {
+	newPage: () => Promise<Page>;
+	setOffline: (offline: boolean) => Promise<void>;
+	newCDPSession: (page: Page) => Promise<CdpSession>;
+};
+
+type Browser = {
+	close: () => Promise<void>;
+	newContext: (options: { viewport: Viewport; hasTouch?: boolean }) => Promise<BrowserContext>;
+};
+
+type Playwright = { chromium: { launch: (options: { channel: string; headless: boolean }) => Promise<Browser> } };
+
+/** Whether an imported module carries the chromium launch the tests drive. */
+const isPlaywright = (value: unknown): value is Playwright =>
+	typeof value === "object" &&
+	value !== null &&
+	"chromium" in value &&
+	typeof value.chromium === "object" &&
+	value.chromium !== null &&
+	"launch" in value.chromium &&
+	typeof value.chromium.launch === "function";
+
+/**
+ * Headless Chrome for one test, or null with the reason where this Mac has no
+ * playwright-core or no Chrome to drive: the shared design's terms for skipping.
+ */
+export const launch = async (t: TestContext): Promise<Browser | null> => {
+	const at = playwrightPath();
+
+	if (at === null) {
+		t.skip("playwright-core is not installed in ~/.local/share/factory/demo");
+
+		return null;
+	}
+
+	const imported: unknown = await import(pathToFileURL(at).href);
+
+	if (!isPlaywright(imported)) {
+		t.skip("the playwright-core beside the demo tools carries no chromium launch");
+
+		return null;
+	}
+
+	try {
+		return await imported.chromium.launch({ channel: "chrome", headless: true });
+	} catch (error) {
+		t.skip(`the installed Chrome cannot be driven headless here: ${error instanceof Error ? error.message : String(error)}`);
+
+		return null;
+	}
+};

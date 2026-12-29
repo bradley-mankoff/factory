@@ -4,7 +4,7 @@ Pick the one that fits the Bead. Each file says at its steps why they are so. To
 
 | Workflow | For | How to start it |
 |---|---|---|
-| `factory-build` | Code that will be built on. Up to three rounds of work, checks and a spec review, so a refusal inside the Bead is reworked in the same Run. When the review approves, the builder mends the small things it listed in one more pass, the project's Bead check runs, or its full check where it names none, and the work lands. A Bead labelled `demo` also records a video and waits for the Human's yes before it lands. | `archon workflow run factory-build --detach "<pane> · <bead id>"` |
+| `factory-build` | Code that will be built on. Up to three rounds of work, checks and a spec review, so a refusal inside the Bead is reworked in the same Run. When the review approves, the builder mends the small things it listed in one more pass, the project's Bead check runs, or its full check where it names none, and the work lands. A Bead labelled `demo` also makes a demo and waits for the Human's yes before it lands. | `archon workflow run factory-build --detach "<pane> · <bead id>"` |
 | `factory-task` | One step with no review: a question answered, or a change the Bead spells out exactly. | the same way |
 | `factory-research` | A question that needs reading: two Scouts look, a third combines what they found. Changes nothing. | the message ends in the question |
 | `factory-epic-review` | A whole Epic, judged as one change before it lands, and then landed. | `--from <epic branch> --base <landing branch>`, the message ends in the Epic's id |
