@@ -254,7 +254,7 @@ void test("an Owner that stopped while no Manager of its project runs gets a new
 	await stopManager(stopped);
 
 	assert.equal(em().stdout, "eo-app-app-1\n");
-	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app-1 --no-focus`]);
+	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app --no-focus`], "the new space is named after the project, not the Epic");
 	assert.deepEqual(herdrMade(mac), [], "no tab or split was made");
 	assert.match(mac.log("herdr"), /^tab rename new-tab quiet drafts$/m, "its tab is named for the Epic");
 	const { args } = mac.started("eo-app-app-1");
@@ -511,7 +511,7 @@ void test("a worktree that stands is used as it stands, even when origin cannot 
 	assert.equal(readFileSync(join(worktree, "unfinished.txt"), "utf8"), "mine\n");
 	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")).length, 2, "one new space for each start: no other Manager of its project runs");
 	assert.deepEqual(herdrMade(mac), [], "no tab or split was made");
-	assert.match(mac.log("herdr"), new RegExp(`^workspace create --cwd ${worktree} --label app-1 --no-focus$`, "m"), "its Owner is started again in a new space");
+	assert.match(mac.log("herdr"), new RegExp(`^workspace create --cwd ${worktree} --label app --no-focus$`, "m"), "its Owner is started again in a new space named after the project");
 	const { args } = mac.started("eo-app-app-1");
 	assert.equal(args.at(-1), join(mac.home, "..", "stand-ins", "eo-app-app-1.jsonl"), "on its conversation");
 });
@@ -560,7 +560,7 @@ void test("a first start while no Manager of its project runs gets a new space, 
 	const opened = em();
 	assert.equal(opened.status, 0, opened.stderr);
 	assert.equal(opened.stdout, "eo-app-app-1\n");
-	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app-1 --no-focus`]);
+	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app --no-focus`], "the new space is named after the project, not the Epic");
 	assert.match(mac.log("herdr"), /^tab rename new-tab quiet drafts$/m, "its tab is named for the Epic");
 	assert.match(mac.started("eo-app-app-1").args.at(-1) ?? "", /^\*Epic app-1: get to work\..*plan it/);
 });
