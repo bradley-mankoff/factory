@@ -12,6 +12,8 @@
  * server sends in tests/page.test.ts.
  */
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { launch, openPage, until } from "./fixtures/chrome.ts";
 import type { Box, BrowserContext, Page } from "./fixtures/chrome.ts";
@@ -335,4 +337,40 @@ void test("a model to tap carries a shadow plainly deeper than Menu's in light a
 			assert.ok(ground && link.every((each) => lightnessOf(each.rgb) > lightnessOf(ground.rgb) + 20), `dark: a model to tap's shadow colour stands plainly lighter than the page ground it falls on, so the shadow can be seen there: ${JSON.stringify({ link, ground })}`);
 		}
 	}
+});
+
+void test("on an app's page with settings the opened pages leave Menu free, so a second tap in the same place closes them", async (t) => {
+	const mac = factoryHome();
+	mac.profile('PARTS="usage-page"\n');
+	const bin = join(mac.home, ".local", "bin");
+	mkdirSync(bin, { recursive: true });
+
+	for (const [name, fixture] of [["usage-bar-snapshot", "usage-bar"], ["usage-bar-config", "usage-bar-settings"]]) {
+		writeFileSync(join(bin, name), `#!/bin/sh\ncat "${join(import.meta.dirname, "fixtures", "bar-snapshots", `${fixture}.json`)}"\n`, { mode: 0o755 });
+	}
+
+	const server = await servePage(mac);
+	const opened = await openPage(t, `http://127.0.0.1:${server.port}/usage/`);
+
+	if (opened === null) {return;}
+
+	const page = opened.page;
+	const boxOf = async (selector: string): Promise<Box | null> => page.locator(selector).first().boundingBox();
+	const menu = await until("Menu with the pages to open", async () => ((await page.evaluate((_what: string) => document.querySelectorAll("#sidebar a").length, "")) ? boxOf("#menu-button") : null));
+	const settings = await boxOf("#settings-button");
+
+	assert.ok(settings && Math.abs(settings.y - menu.y) <= 2, `the settings button shares Menu's line: ${JSON.stringify({ settings, menu })}`);
+
+	const tapMenu = async (): Promise<string> => {
+		await page.mouse.click(...centre(menu));
+		await pause(0.3);
+
+		return page.evaluate((_what: string) => document.querySelector("#sidebar")?.className ?? "", "");
+	};
+
+	assert.equal(await tapMenu(), "open");
+	const pages = await boxOf("#sidebar");
+
+	assert.ok(pages && pages.y >= menu.y + menu.height, `the pages open below Menu: ${JSON.stringify({ pages, menu })}`);
+	assert.equal(await tapMenu(), "", "a second tap in the same place closes them and stays on the page");
 });

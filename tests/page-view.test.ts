@@ -14,6 +14,9 @@ const ask = (more: Partial<Ask> = {}): Ask => ({ id: "q-1", bead: "alpha-1", run
 const epic = (id: string, name: string, more: Partial<Epic> = {}): Epic => ({ id, name, run_count: 0, ask_count: more.asks?.length ?? 0, asks: [], runs: [], manager: null, ...more });
 const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, open_epics: 0, open_asks: (more.asks?.length ?? 0) + (more.epics ?? []).reduce((total, each) => total + (each.asks?.length ?? 0), 0), run_count: 0, asks: [], runs: [], epics: [], ...more });
 const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, epics: 0, runs: 0 }, projects, ...more });
+/** A time of today, as the server writes one. */
+
+const today = (hour: number, minute: number): string => new Date(new Date().setHours(hour, minute, 0, 0)).toISOString();
 const run = (title: string, step: string, on: string, more: Partial<Run> = {}): Run => ({ waiting: false, title, step, on, role: null, ...more });
 
 /** One project with an Epic section, holding these questions, and those at the project's own level. */
@@ -128,9 +131,11 @@ void test("the page counts what is going and gives each project and Epic a headi
 	assert.match(runsUnknown, /3 Epics · Runs not known$/, "and the project's heading says the same for its Runs");
 	assert.match(section(screen.body, "The page").kids[0].textContent, /^The page · Runs not known$/, "and an Epic's heading does too");
 	assert.doesNotMatch(runsUnknown, /0 Runs|null|undefined/);
-	await screen.show(facts([project("alpha", { open_epics: 3, run_count: 1, epics: [one] })], { counts: { projects: 1, epics: 1, runs: 1 }, built_at: "2026-12-29T21:55:00", stale: true }));
+	await screen.show(facts([project("alpha", { open_epics: 3, run_count: 1, epics: [one] })], { counts: { projects: 1, epics: 1, runs: 1 }, built_at: today(21, 55), stale: true }));
 	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic · 1 Run in motion · as of 21:55", "a state served old says as of the time it was taken");
-	await screen.show(facts([project("alpha", { open_epics: 3, run_count: 1, epics: [one] })], { counts: { projects: 1, epics: 1, runs: 1 }, built_at: "2026-12-29T22:10:00", stale: false }));
+	await screen.show(facts([project("alpha", { open_epics: 3, run_count: 1, epics: [one] })], { counts: { projects: 1, epics: 1, runs: 1 }, built_at: "2026-12-13T21:55:00", stale: true }));
+	assert.match(screen.document.getElementById("counts")?.textContent ?? "", /as of .*13.* 21:55$/, "and names the day when that was not today");
+	await screen.show(facts([project("alpha", { open_epics: 3, run_count: 1, epics: [one] })], { counts: { projects: 1, epics: 1, runs: 1 }, built_at: today(22, 10), stale: false }));
 	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic · 1 Run in motion", "and the words go once a newer one comes");
 });
 

@@ -1538,8 +1538,7 @@ function panelSection(provider) {
   return {...section, title: typeof section.title === 'string' && section.title ? section.title : provider.name || '', items};
 }
 
-// The words that say when old usage was taken, or none while it is current: the
-// time alone for today's, with its date for an earlier day's.
+// The words that say when old usage was taken, or none while it is current.
 const USAGE_OLD_AFTER_MS = 10 * 60 * 1000;
 
 function oldUsageWords(takenAt) {
@@ -1547,9 +1546,7 @@ function oldUsageWords(takenAt) {
 
   if (Number.isNaN(taken.getTime()) || Date.now() - taken.getTime() <= USAGE_OLD_AFTER_MS) {return '';}
 
-  const day = taken.toDateString() === new Date().toDateString() ? '' : taken.toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ';
-
-  return 'usage as of ' + day + asOfWhen(takenAt);
+  return 'usage as of ' + asOfWhen(takenAt);
 }
 
 function renderProviders(data, container) {
@@ -1757,13 +1754,16 @@ function renderGlobal(data, container) {
   runsInfoIcon('global\0runs', globalEntry.floorRow, runsHref, null, null);
 }
 
-// The time a served build was taken at, as the person reads it on his phone: HH:MM.
+// When something shown was taken, as the person reads it on his phone: HH:MM, with the
+// date before it for another day than today.
 function asOfWhen(builtAt) {
   const taken = new Date(builtAt);
 
   if (Number.isNaN(taken.getTime())) {return '';}
 
-  return taken.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  const day = taken.toDateString() === new Date().toDateString() ? '' : taken.toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ';
+
+  return day + taken.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
 }
 
 // A count with the word that agrees with it: '1 project', '2 projects'. A count that is not

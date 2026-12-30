@@ -166,23 +166,24 @@ _LAST_RUN_LINES_LOCK = threading.Lock()
 
 
 def run_lines_by_project(going, beads):
-    """The main page's Run lines, by project, named from each project's `beads`, the paused ones first,
+    """The main page's Run lines, by project, named from each project's `beads`,
     beside whether `going` was read at all: (lines, known). While Archon cannot say which Runs are
     going (`going` None) the lines last shown stand and known is False, so no count is made from
     them. A line shows what the Run builds and what its step runs on only — its
     step, its model and thinking level, no login — and no Bead id and no Workflow name, which the Runs page keeps.
     The step, the `on` words and the step session's `role` stand as separate fields, as a step
     entry and a Manager's facts carry them, so the screen can link the `on` words alone to
-    that role on the Chains page and leave the step's name plain text."""
+    that role on the Chains page and leave the step's name plain text. Whether a paused Run
+    waits for the person is not known here: `group_into_epics` says it from the questions."""
     global _LAST_RUN_LINES
     if going is None:
         with _LAST_RUN_LINES_LOCK:
             return copy.deepcopy(_LAST_RUN_LINES), False
     lines = {}
-    for run in sorted(_facts(going, _by_project_and_id(beads), with_login=False), key=lambda run: not run["paused"]):
+    for run in _facts(going, _by_project_and_id(beads), with_login=False):
         lines.setdefault(run["project"], []).append({
-            "epic_id": run["epic_id"], "title": run["title"],
-            "waiting": run["paused"], "step": run["step"], "on": run["on"], "role": run["role"],
+            "id": run["id"], "epic_id": run["epic_id"], "title": run["title"],
+            "paused": run["paused"], "step": run["step"], "on": run["on"], "role": run["role"],
         })
     with _LAST_RUN_LINES_LOCK:
         _LAST_RUN_LINES = copy.deepcopy(lines)

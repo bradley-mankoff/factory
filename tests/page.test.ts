@@ -2071,6 +2071,15 @@ void test("building now leaves out a dead Run the limit itself does not count", 
 	assert.equal(data.runs_building, 1, "only the live Run builds: a paused Run builds nothing, and a dead one holds no slot either (bin/run-slots, through runs.building())");
 });
 
+void test("a paused Run waits for the Human only while a question of it is open, and stands first then", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1"), ...["alpha-1.1", "alpha-1.2", "alpha-1.3"].map((id) => task(id, { parent: "alpha-1" }))] });
+	const on = (id: string, bead: string, more = {}) => run(id, "alpha", { user_message: `eo-alpha-alpha-1 · ${bead}`, working_path: folder, ...more });
+	mac.runs([on("run-used-up", "alpha-1.1", { status: "paused" }), on("run-live", "alpha-1.2"), on("run-gate", "alpha-1.3", { status: "paused", question: "Right?" })]);
+	const [shown] = (await (await servePage(mac)).data()).projects[0].epics;
+	assert.deepEqual([shown.ask_count, shown.runs?.map((each) => [each.title, each.waiting])], [1, [["Bead alpha-1.3", true], ["Bead alpha-1.1", false], ["Bead alpha-1.2", false]]], "a Run paused with nothing to answer is not marked as waiting for him");
+});
+
 void test("when Archon's listing for how many build now does not answer in time, the count is blank and the page still appears", async () => {
 	const mac = factoryHome();
 	mac.profile("MAX_RUNS=2\n");

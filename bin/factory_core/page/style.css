@@ -349,7 +349,8 @@ summary button::after, #global button::after, #menu-button::after, .control-reac
 .snapshot-meter-fill.snapshot-color-red { background-color: var(--failed); }
 .snapshot-meter-fill.snapshot-color-gray { background-color: var(--muted); }
 .snapshot-unavailable { color: var(--muted); }
-#settings-button { align-self: flex-start; font-size: var(--font-size-2); margin: 0 0 var(--size-2); }
+/* On the line of Menu and the title, at its far end, so Menu stands first and at the same place on every page. */
+#settings-button { margin-left: auto; padding: 0 var(--size-2); box-shadow: var(--shadow-2); }
 .settings-window { background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); padding: var(--size-3); margin: 0 0 var(--size-3); }
 .settings-title { font-size: var(--font-size-2); font-weight: var(--font-weight-7); }
 .settings-group { font-weight: var(--font-weight-7); margin-top: var(--size-3); }
