@@ -61,7 +61,7 @@ void test("the Settings facts list every setting in the list, in its group, with
 	const listed = mac.run("factory", ["settings", "--json"]);
 	assert.equal(listed.status, 0, listed.stderr || listed.stdout);
 	assert.deepEqual(data.settings.map((each) => each.key), promised<Array<{ key: string }>>(listed.stdout).map((each) => each.key), "the screen's keys are the list's keys, so one added to the list appears with no other change");
-	assert.deepEqual(data.pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Runs", "../runs/", false], ["Settings", "../settings/", true]]);
+	assert.deepEqual(data.pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Epics", "../epics/", false], ["Runs", "../runs/", false], ["Settings", "../settings/", true]]);
 
 	const byKey = new Map(data.settings.map((each) => [each.key, each]));
 	const runs = byKey.get("MAX_RUNS");

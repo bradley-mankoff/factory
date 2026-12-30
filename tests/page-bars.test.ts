@@ -154,7 +154,7 @@ void test("while an app's snapshot program runs slowly for its own page, the mai
 void test("a Mac without the app has no such page to open, and one whose app fails says so in a line", async () => {
 	const mac = macWithPages();
 	const page = await servePage(mac);
-	assert.deepEqual((await page.data()).pages?.map((each) => [each.title, each.href, each.current]), [["Main", "./", true], ["Runs", "runs/", false], ["Settings", "settings/", false]]);
+	assert.deepEqual((await page.data()).pages?.map((each) => [each.title, each.href, each.current]), [["Main", "./", true], ["Epics", "epics/", false], ["Runs", "runs/", false], ["Settings", "settings/", false]]);
 
 	for (const [what, make] of Object.entries({
 		"nothing": () => { program(mac, "memory-bar-snapshot", "true"); }, "a failure": () => { program(mac, "memory-bar-snapshot", "exit 3"); },
@@ -165,7 +165,7 @@ void test("a Mac without the app has no such page to open, and one whose app fai
 		assert.deepEqual([answer.snapshot, answer.message], [null, "Memory is not available right now."], what);
 	}
 
-	assert.deepEqual((await barData(page, "/memory/")).pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Memory", "../memory/", true], ["Runs", "../runs/", false], ["Settings", "../settings/", false]]);
+	assert.deepEqual((await barData(page, "/memory/")).pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Epics", "../epics/", false], ["Memory", "../memory/", true], ["Runs", "../runs/", false], ["Settings", "../settings/", false]]);
 	const down = await openScreen("bar", { "data.json": () => Promise.reject(new Error("down")) }, "http://mac.test/usage/");
 	assert.ok(seen(down.body).includes("Usage is not available right now."));
 });

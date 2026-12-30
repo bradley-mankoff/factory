@@ -47,7 +47,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Which add-ons each pi loads | the list in `bin/factory_core/addons.py` and this Mac's `ADDONS` | `factory settings ADDONS` |
 | Which models a role runs on | the Chains file | `/chains`, the status page's Chains page, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
-| A project's order of its Epics | each project's root Bead, metadata `epic_order` | `factory place`, the Run queue |
+| A project's order of its Epics | each project's root Bead, metadata `epic_order` | `factory place`, the Run queue, the Epics page |
 | How far landed work has travelled | landing commits, tags, this Mac's `version.json`, the other Mac's over ssh and its last known record | `factory live` |
 
 The questions are answered in `bin/factory_core/`, one module for each. The `factory` command, the status page, the watchdog and the launchers import them. Every verb with `--json` is a promise to programs outside this repo, the menu bar app among them.

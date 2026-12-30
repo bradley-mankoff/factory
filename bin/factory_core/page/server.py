@@ -24,6 +24,7 @@ from factory_core.page.bars import (
     touch_bar_wanted,
 )
 from factory_core.page.chains_screen import chains_page, save_chain
+from factory_core.page.epics_screen import epics_page, place_epic_move
 from factory_core.page.freshness import page_data
 from factory_core.page.questions import runs_waiting_on_a_question
 from factory_core.page.runs_facts import runs_page
@@ -75,7 +76,10 @@ class Hub(BaseHTTPRequestHandler):
     GET /settings/data.json with the Settings page and every setting's facts,
     GET /<page>/,
     GET /<page>/data.json with each bar page and its snapshot (fac-as77.24.1),
-    GET /<page>/settings.json with a bar page's settings (fac-as77.24.3)
+    GET /<page>/settings.json with a bar page's settings (fac-as77.24.3),
+    GET /epics/ and GET /epics/data.json?project=<name> with the Epics page and one project's
+    Epics in their order (epics_screen.py), POST /epics/place to move one Epic to where a
+    dropped row landed, from the person alone,
     and GET /demos/<file> with a demo, a slideshow or a video, that this
     server itself serves, records an answer at
     POST /answer, changes a priority at POST /priority, changes the priority
@@ -118,7 +122,7 @@ class Hub(BaseHTTPRequestHandler):
         elif path == "/settings/data.json":
             facts = {"pages": sidebar_pages("../", "settings"), **settings_page()}
             self.answer(200, "application/json", json.dumps(facts).encode())
-        elif path in ("/runs", "/settings", "/chains", *(f"/{page['path']}" for page in pages_on())):
+        elif path in ("/runs", "/settings", "/chains", "/epics", *(f"/{page['path']}" for page in pages_on())):
             # Without its trailing slash the page's relative links would
             # resolve outside the mount it was reached through (under
             # /hub/, to /), so send the browser to the relative
@@ -134,6 +138,11 @@ class Hub(BaseHTTPRequestHandler):
             self.answer(200, "text/css; charset=utf-8", file_of("style.css").encode())
         elif path == "/open-props-license.txt":
             self.answer(200, "text/plain; charset=utf-8", file_of("open-props-license.txt").encode())
+        elif path == "/epics/":
+            self.answer(200, "text/html; charset=utf-8", screen("epics").encode())
+        elif path == "/epics/data.json":
+            facts = {"pages": sidebar_pages("../", "epics"), **epics_page(parsed.query)}
+            self.answer(200, "application/json", json.dumps(facts).encode())
         elif path == "/chains/":
             self.answer(200, "text/html; charset=utf-8", screen("chains").encode())
         elif path == "/chains/data.json":
@@ -234,7 +243,8 @@ class Hub(BaseHTTPRequestHandler):
         person's recorded login (refusal). The writes this server ever
         takes are POST /answer, POST /priority, POST /floor, POST /runs-limit,
         POST /project-limit, POST /go, POST /go-all, POST /settings/save,
-        POST /settings/apply and POST /settings/apply/cancel, POST /chains/save,
+        POST /settings/apply and POST /settings/apply/cancel, POST /epics/place,
+        which moves one Epic through place_epic (epics_screen.py), POST /chains/save,
         which saves one role's Chain through pi-chains-config and writes nothing itself,
         and POST /<page>/settings, which hands a bar page's
         settings save to that bar's settings program and writes nothing
@@ -244,6 +254,7 @@ class Hub(BaseHTTPRequestHandler):
         # Every write this server takes, with what its guard answers someone who
         # is not the person: one map, so a new action is named once, here.
         actions = {
+            "/epics/place": (place_epic_move, "only the person can move an Epic from this page"),
             "/chains/save": (save_chain, "only the person can change Chains from this page"),
             "/answer": (answer_ask, "only the person can answer from this page"),
             "/priority": (set_priority, "only the person can change a priority from this page"),

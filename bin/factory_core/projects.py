@@ -308,8 +308,8 @@ def ordered_epics(beads):
     The Epics that are not closed, without the root Bead, by level, then by place in the
     `epic_order` on the root Bead, and those not in that list after the placed ones by when
     they were made. A status of deferred makes no difference: a deferred Epic stands as an
-    open one does. The Run queue and `factory place` take the order from here, so they cannot
-    drift apart.
+    open one does. The Epics page, the Run queue and `factory place` take the order from
+    here, so they cannot drift apart.
     """
     rows = [bead for bead in beads if isinstance(bead, dict) and isinstance(bead.get("id"), str) and bead["id"]]
     roots = roots_among(rows)
