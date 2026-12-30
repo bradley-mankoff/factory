@@ -17,7 +17,7 @@ const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData
 
 /** A time of today, as the server writes one. */
 const today = (hour: number, minute: number): string => new Date(new Date().setHours(hour, minute, 0, 0)).toISOString();
-const run = (title: string, step: string, on: string, more: Partial<Run> = {}): Run => ({ waiting: false, title, step, on, role: null, ...more });
+const run = (title: string, step: string, on: string, more: Partial<Run> = {}): Run => ({ id: title, waiting: false, title, step, on, role: null, steps: [], ...more });
 
 /** One project with an Epic section, holding these questions, and those at the project's own level. */
 const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([project("alpha", { asks, epics: [epic("alpha-1", "The page", { asks: below })] })]);
@@ -49,6 +49,15 @@ const words = (root: PageElement): string => seen(root).join(" ");
 const insideSummary = (element: PageElement): boolean => {
 	for (let parent = element.parentNode; parent; parent = parent.parentNode) {
 		if (parent.tagName === "SUMMARY") {return true;}
+	}
+
+	return false;
+};
+
+/** Whether an element stands inside a button, where a tap on it would work that button. */
+const insideButton = (element: PageElement): boolean => {
+	for (let parent = element.parentNode; parent; parent = parent.parentNode) {
+		if (parent.tagName === "BUTTON") {return true;}
 	}
 
 	return false;
@@ -139,21 +148,55 @@ void test("the page counts what is going and gives each project and Epic a headi
 	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic · 1 Run in motion", "and the words go once a newer one comes");
 });
 
-void test("each Run is a line under its Epic, one that waits marked, and the lines follow the facts", async () => {
-	const carrying = { ...run("Every Run is named", "ask", "gpt high", { waiting: true }), epic: "mobile page", note: "alpha-1.1 · factory-build" };
+void test("each Run is one folded line under its Epic, a tap opens its steps there and a second tap folds it, and an opened line stays open through a refresh", async () => {
+	const steps: Run["steps"] = [
+		{ name: "bead", on: "", role: null, state: "done" },
+		{ name: "work", on: "gpt-6.1-lumen/high", role: "work", state: "now", since: new Date(Date.now() - 330_000).toISOString() },
+		{ name: "checks", on: "gpt low", role: "review", state: "next" },
+	];
+
+	const carrying = run("Every Run is named", "work", "gpt-6.1-lumen/high", { waiting: true, id: "run-1", role: "work", steps });
 	const screen = await open(withRuns([carrying, run("Which feed?", "", "")]));
-	const lines = () => withClass(section(screen.body, "The page"), "run-line").map((line) => line.kids.map((part) => part.textContent));
-	assert.deepEqual(lines(), [["Every Run is named", "ask · gpt high"], ["Which feed?"]], "a line shows its name, its step and what that runs on, and no Bead's id or Workflow beside them");
-	assert.equal(withClass(screen.body, "run-line-waiting").length, 1);
+	const lineOf = (title: string): PageElement => the(screen.body, `the line ${title}`, (each) => each.className.split(" ").includes("run-line") && each.textContent.startsWith(title));
+	const headOf = (title: string): PageElement => the(lineOf(title), `the fold ${title}`, (each) => each.tagName === "BUTTON");
+
+	assert.deepEqual(seen(lineOf("Every Run is named")), ["Every Run is named", "work \u00b7", "gpt-6.1-lumen/high"], "folded, a line shows its name, its step and what that runs on — no Bead's id, Workflow or login beside them — and none of its steps");
+	assert.deepEqual([headOf("Every Run is named").attributes.get("aria-expanded"), withClass(lineOf("Every Run is named"), "run-line-steps")[0].hidden], ["false", true], "the line starts folded");
+	assert.equal(withClass(screen.body, "run-line-waiting").length, 1, "one that waits for him is marked");
+	await tap(headOf("Every Run is named"));
+	assert.deepEqual(seen(lineOf("Every Run is named")), ["Every Run is named", "work \u00b7", "gpt-6.1-lumen/high", "bead", "work", "5m", "checks", "gpt low"], "opened, the line shows each step with what it runs on and the time the going step has taken, as on the Runs page, and that step's model is not shown twice: it already stands on the folded line");
+	assert.deepEqual([headOf("Every Run is named").attributes.get("aria-expanded"), withClass(lineOf("Every Run is named"), "run-line-steps")[0].hidden, withClass(lineOf("Every Run is named"), "step-now").map((each) => seen(each)[0])], ["true", false, ["work"]], "and the step going now is marked as it is on the Runs page");
+	// A refresh with new facts redraws the line; what he opened stays open.
+	await screen.show(withRuns([{ ...carrying, on: "gpt-6.1-lumen/medium" }, run("Which feed?", "", "")]));
+	assert.deepEqual([headOf("Every Run is named").attributes.get("aria-expanded"), seen(lineOf("Every Run is named"))[2]], ["true", "gpt-6.1-lumen/medium"], "a line he opened stays open through a refresh, showing the new facts");
+	const stepLink = withClass(lineOf("Every Run is named"), "on-link").find((each) => each.href.endsWith("chains/#review"));
+	assert.ok(stepLink, "a step's model in the opened line links to its role on the Chains page");
+	assert.equal(insideButton(stepLink), false, "the model link stands outside the line's fold button, where a tap on it cannot fold the line");
+	await tap(stepLink);
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "true", "a tap on the model in the opened line neither folds nor unfolds it");
+	await tap(headOf("Every Run is named"));
+	assert.deepEqual([headOf("Every Run is named").attributes.get("aria-expanded"), withClass(lineOf("Every Run is named"), "run-line-steps")[0].hidden], ["false", true], "a second tap folds it again");
+	const detail = withClass(lineOf("Every Run is named"), "run-line-detail")[0];
+	assert.equal(detail.onclick, null, "the row under the head, where its step and model stand, carries no tap of its own: only the head button looks tappable, and it is the fold, so a near miss on the model beside it folds nothing");
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "false");
+	headOf("Every Run is named").focus();
+	await screen.show(withRuns([{ ...carrying, on: "gpt-6.1-lumen/low" }, run("Which feed?", "", "")]));
+	assert.equal(screen.document.activeElement, headOf("Every Run is named"), "a redraw gives the keyboard back to the line's fold button where it stood");
+	await tap(headOf("Every Run is named"));
+	headOf("Every Run is named").focus();
+	await screen.show(facts([project("alpha", { runs: [carrying], epics: [epic("alpha-1", "The page")] })]));
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "true", "the opening stands when the Run moves from its Epic to the project's own level");
+	assert.equal(screen.document.activeElement, headOf("Every Run is named"), "and the keyboard is given back to its fold button in the block it moved to");
+	await screen.show(withRuns([carrying]));
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "true", "and when it moves back under its Epic");
 	await screen.show(withRuns([run("Login used up", "work", "gpt high", { paused: true }), run("Asks", "ask", "gpt high", { paused: true, waiting: true })]));
-	assert.deepEqual([lines().map((parts) => parts[1]), withClass(screen.body, "run-line-waiting").length], [["paused at work · gpt high", "ask · gpt high"], 1], "one paused with nothing to answer says so and is not marked");
-	section(screen.body, "The page").open = true;
-	await screen.show(withRuns([run("Which feed?", "work", "gpt-6.1-lumen/high")]));
-	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["Which feed?", "work · gpt-6.1-lumen/high"]], true], "a build's line shows its step and its model and thinking level, with no login before them");
+	assert.deepEqual([withClass(section(screen.body, "The page"), "run-line").map((each) => seen(each)[1]), withClass(screen.body, "run-line-waiting").length], [["paused at work \u00b7", "ask \u00b7"], 1], "one paused with nothing to answer says so and is not marked");
 	await screen.show(withRuns([]));
 	assert.equal(withClass(screen.body, "run-lines").length, 0);
+	await screen.show(withRuns([carrying]));
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "false", "a Run that ended and came back is folded again, not held open from before");
 	await screen.show(facts([project("alpha", { runs: [run("Epic review", "work", "gpt high")] })]));
-	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "work ·", "gpt high"]], "one at the project's own level shows the same, and nothing else");
+	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "work \u00b7", "gpt high"]], "one at the project's own level is one folded line the same way, under its project");
 });
 
 void test("a Manager's line says only its model and thinking level: no login, no time of its last answer and no usage bar, and no line where the facts hold none", async () => {
@@ -211,7 +254,7 @@ void test("a Manager's model and a build's model link to their role on the Chain
 		["A", "gpt-6.1-lumen/high", "http://mac.test/hub/chains/#work"],
 	], "the GM's, the Project Manager's, the Epic Owner's and the build's models link to the Chains page at their own roles, showing only what they run on");
 	const plain = withClass(section(screen.body, "The page"), "run-line")[1];
-	assert.deepEqual([all(plain).some((each) => each.tagName === "A"), seen(plain)], [false, ["Checks the page", "checks ·", "gpt-6.1-lumen/low"]], "a build whose facts name no role shows its model as plain text, with no link");
+	assert.deepEqual([all(plain).some((each) => each.tagName === "A"), seen(plain)], [false, ["Checks the page", "checks \u00b7", "gpt-6.1-lumen/low"]], "a build whose facts name no role shows its model as plain text, with no link");
 	assert.deepEqual(links().map(insideSummary), [false, false, false, false], "no link stands in a section heading, where a tap would fold the section");
 	const opens = (): Array<boolean> => [section(screen.body, "alpha ·").open, section(screen.body, "The page").open];
 	assert.deepEqual(opens(), [false, false], "both sections start folded");
@@ -1288,15 +1331,18 @@ void test("Sending… is marked as help while an answer waits, a refusal as a re
 	assert.deepEqual([message().textContent, kinds()], ["recorded", [false, false, true]], "and a recorded answer is marked as saved");
 });
 
-void test("each heading opens its own Runs, where this Mac has the Runs page", async () => {
-	const pages = [{ title: "Main", href: "./", current: true }, { title: "Runs", href: "runs/", current: false }];
+void test("a project's information icon opens its Epics on the Epics page, and no icon stands beside an Epic, where this Mac has the Epics page", async () => {
+	const pages = [{ title: "Main", href: "./", current: true }, { title: "Epics", href: "epics/", current: false }, { title: "Runs", href: "runs/", current: false }];
 	const screen = await open({ ...withAsks([]), pages }, undefined, "http://mac.test/hub/");
-	const goRow = the(screen.document.getElementById("global") ?? screen.body, "the floor's row", (each) => each.tagName === "DIV" && each.kids.some((kid) => kid.tagName === "BUTTON"));
-	assert.equal(withClass(goRow, "runs-info-icon").length, 1, "the icon for every Run stands beside the go");
-	assert.deepEqual(withClass(screen.body, "runs-info-icon").map((each) => each.href.replace("http://mac.test/hub/", "")), ["runs/", "runs/?project=alpha", "runs/?project=alpha&epic=alpha-1"]);
+	const icons = () => withClass(screen.body, "epics-info-icon");
+	assert.equal(icons().length, 1, "one icon stands on the page: beside the project, none beside its Epic and none at the top beside the go");
+	assert.deepEqual([icons()[0].href, icons()[0].attributes.get("aria-label"), insideSummary(icons()[0])], ["http://mac.test/hub/epics/#alpha", "Epics for alpha", true], "the project's icon opens the Epics page on that project, from inside its heading");
+	assert.equal(withClass(screen.body, "runs-info-icon").length, 0, "no icon opens the Runs page any more: it stands in the menu");
+	await tap(icons()[0]);
+	assert.equal(section(screen.body, "alpha ·").open, false, "a tap on the icon opens the Epics page rather than folding the section it sits in");
 	const sidebar = screen.document.getElementById("sidebar");
 	assert.ok(sidebar);
-	assert.deepEqual(sidebar.kids.map((each) => [each.textContent, each.href, each.attributes.get("aria-current")]), [["Main", "http://mac.test/hub/", "page"], ["Runs", "http://mac.test/hub/runs/", undefined]]);
+	assert.deepEqual(sidebar.kids.map((each) => [each.textContent, each.href, each.attributes.get("aria-current")]), [["Main", "http://mac.test/hub/", "page"], ["Epics", "http://mac.test/hub/epics/", undefined], ["Runs", "http://mac.test/hub/runs/", undefined]], "the Epics page stands in the menu directly after Main, and the Runs page stays");
 	assert.deepEqual([...new Set(screen.asked)], ["/hub/data.json"], "every address stays under the one the page was opened at");
 	const menu = the(screen.body, "the menu button", (each) => each.attributes.get("id") === "menu-button");
 	await tap(menu);
@@ -1304,7 +1350,7 @@ void test("each heading opens its own Runs, where this Mac has the Runs page", a
 	await tap(menu);
 	assert.equal(sidebar.className, "");
 	await screen.show(withAsks([]));
-	assert.equal(withClass(screen.body, "runs-info-icon").length, 0);
+	assert.equal(icons().length, 0, "where the facts name no Epics page, no icon stands");
 });
 
 void test("the page opened at a gate's own address goes to that question once it is there, and never again", async () => {

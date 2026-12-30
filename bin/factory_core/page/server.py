@@ -115,7 +115,7 @@ class Hub(BaseHTTPRequestHandler):
         elif path == "/runs/":
             self.answer(200, "text/html; charset=utf-8", screen("runs").encode())
         elif path == "/runs/data.json":
-            facts = {"pages": sidebar_pages("../", "runs"), **runs_page(parsed.query, runs_waiting_on_a_question)}
+            facts = {"pages": sidebar_pages("../", "runs"), **runs_page(runs_waiting_on_a_question)}
             self.answer(200, "application/json", json.dumps(facts).encode())
         elif path == "/settings/":
             self.answer(200, "text/html; charset=utf-8", screen("settings").encode())
@@ -125,10 +125,10 @@ class Hub(BaseHTTPRequestHandler):
         elif path in ("/runs", "/settings", "/chains", "/epics", *(f"/{page['path']}" for page in pages_on())):
             # Without its trailing slash the page's relative links would
             # resolve outside the mount it was reached through (under
-            # /hub/, to /), so send the browser to the relative
-            # <page>/, which stays inside it, carrying any filter the
-            # bare address named (fac-as77.24.2) with it.
-            location = f"{path[1:]}/" + (f"?{parsed.query}" if parsed.query else "")
+            # /hub/, to /), so send the browser to the relative <page>/,
+            # which stays inside it. No page reads a query from its
+            # address, so none is carried with it.
+            location = f"{path[1:]}/"
             self.answer(301, "text/plain; charset=utf-8", b"", headers=(("Location", location),))
         elif path == "/style.css":
             # The one shared stylesheet (fac-as77.24.8), named by each page

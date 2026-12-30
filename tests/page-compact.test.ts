@@ -5,7 +5,9 @@
  * and the first project's heading begins within 265 pixels of the top — the 230 it stood
  * within before that one folded line was added above it, and no more — and
  * stands whole on one line for a name as long as "archon-bar" with a red waiting number,
- * and no information icon's drawn box is larger than 30 pixels either way. It also checks
+ * and no information icon's drawn box is larger than 30 pixels either way. A folded build
+ * with a long title and a second-round step stands short at this width, and its opened
+ * going step carries the Runs page's colour and time. It also checks
  * that a model to tap carries a shadow plainly deeper than Menu's in light and in dark
  * (fac-as77.183.2). Layout is
  * Chrome's to show; what the lines say is tested in tests/page-view.test.ts, and what the
@@ -17,7 +19,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { launch, openPage, until } from "./fixtures/chrome.ts";
 import type { Box, BrowserContext, Page } from "./fixtures/chrome.ts";
-import { factoryHome } from "./fixtures/factory-home.ts";
+import { factoryHome, loopStep } from "./fixtures/factory-home.ts";
 import type { Bead, Home } from "./fixtures/factory-home.ts";
 import { pause, servePage } from "./fixtures/page-server.ts";
 
@@ -70,7 +72,7 @@ const compact = async (page: Page): Promise<Compact> => page.evaluate(async (_be
 		return rect.width > 0 ? [{ tag: each.tagName, text: each.textContent ?? "", box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } }] : [];
 	}) : [];
 
-	const icons = [...document.querySelectorAll(".runs-info-icon")].flatMap((each) => {
+	const icons = [...document.querySelectorAll(".epics-info-icon")].flatMap((each) => {
 		const rect = each.getBoundingClientRect();
 
 		return [{ x: rect.x, y: rect.y, width: rect.width, height: rect.height }];
@@ -83,7 +85,7 @@ const compact = async (page: Page): Promise<Compact> => page.evaluate(async (_be
 	const summarySelectRect = summarySelect?.getBoundingClientRect();
 	const summaryGoRect = summaryGo?.getBoundingClientRect();
 	const floorSelectRect = floorSelect?.getBoundingClientRect();
-	const iconRect = heading?.querySelector(".runs-info-icon")?.getBoundingClientRect();
+	const iconRect = heading?.querySelector(".epics-info-icon")?.getBoundingClientRect();
 
 	const controls = {
 		summarySelect: summarySelectRect ? { x: summarySelectRect.x, y: summarySelectRect.y, width: summarySelectRect.width, height: summarySelectRect.height } : null,
@@ -292,7 +294,7 @@ void test("at 375 by 812 the top is compact: Menu shares the title's line, the G
 	assert.ok(iconBox, "the heading's information icon stands where its click aims");
 	await click(iconBox.x + iconBox.width / 2, iconBox.y + iconBox.height + 2);
 	await pause(0.5);
-	assert.match(page.url(), /\/runs\//, "a click just below the information icon reaches it and opens the Runs page filtered to its project");
+	assert.match(page.url(), /\/epics\/#archon-bar$/, "a click just below the information icon reaches it and opens the Epics page on its project");
 	assert.ok(shown.scrollWidth <= 375, `nothing is wider than the screen: scroll width ${shown.scrollWidth}`);
 });
 
@@ -373,4 +375,59 @@ void test("on an app's page with settings the opened pages leave Menu free, so a
 
 	assert.ok(pages && pages.y >= menu.y + menu.height, `the pages open below Menu: ${JSON.stringify({ pages, menu })}`);
 	assert.equal(await tapMenu(), "", "a second tap in the same place closes them and stays on the page");
+});
+
+void test("a folded build with a long title and a second-round step stands short at phone width, and its opened going step carries the Runs page's colour and time", async (t) => {
+	const mac = factoryHome();
+
+	const folder = mac.project("alpha", {
+		priority: 2,
+		beads: [
+			epic("alpha-1", "main page", 1),
+			{ id: "alpha-1.1", title: "On the main page a piece being built opens to its build, and a project's icon opens its Epics", issue_type: "task", parent: "alpha-1" },
+		],
+	});
+
+	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder, state: "idle" });
+
+	const started = new Date(Date.now() - 7 * 3_600_000 - 46 * 60_000).toISOString();
+	mac.runs([{
+		id: "run-1", status: "running", workflow_name: "factory-build", codebase_name: "x/alpha", working_path: folder, started_at: "2026-12-25T10:00:00Z",
+		user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["rounds", "rounds.work-finished"],
+		nodes: [loopStep("work", 2), loopStep("work-finished", 2, "running", started), loopStep("spec", 1)],
+		metadata: { terminal_graph: { node_ids: ["bead", "prompts", "rounds", "standards", "land"] }, workflow_source: { root: mac.capturedWorkflow() }, dispatch: { source: "global", pack: "factory", pack_workflow: "factory-build" } },
+	}]);
+	const session = (node: string, model: string) => mac.run("record", ["session", `s-${node}`, "run-step", "", "alpha", "work", "", "alpha-1.1", "run-1", "factory-build", node, "codex-a", model, "high", "1", "x", started, "", "", ""]);
+	assert.equal(session("rounds.work", "gpt-6.1-lumen").status, 0);
+	assert.equal(session("rounds.work-finished", "claude-sonnet-5-6").status, 0);
+	const server = await servePage(mac);
+	const opened = await openPage(t, `http://127.0.0.1:${server.port}/`);
+
+	if (opened === null) {return;}
+
+	const page = opened.page;
+
+	await until("the folded build", async () => (await page.locator(".run-line-head").count()) > 0);
+	await page.locator("summary").filter({ hasText: "alpha" }).first().click();
+	await page.locator("summary").filter({ hasText: "main page" }).first().click();
+
+	const folded = await page.evaluate((_what: string) => {
+		const line = document.querySelector(".run-line");
+		const head = line?.querySelector(".run-line-head");
+		const title = head?.querySelector(".run-line-title");
+
+		return { lineHeight: line?.getBoundingClientRect().height ?? 0, headHeight: head?.getBoundingClientRect().height ?? 0, titleWidth: title?.getBoundingClientRect().width ?? 0 };
+	}, "");
+
+	assert.ok(folded.titleWidth > 250 && folded.headHeight < 140 && folded.lineHeight < 200, `the folded line gives the long title the phone's width and stays short: ${JSON.stringify(folded)}`);
+	await page.locator(".run-line-head").first().click();
+
+	const now = await page.evaluate((_what: string) => {
+		const name = document.querySelector(".step-now .step-name");
+
+		return { color: name ? getComputedStyle(name).color : "", time: name?.closest(".step")?.querySelector(".run-time")?.textContent ?? "" };
+	}, "");
+
+	assert.equal(now.color, "rgb(43, 138, 62)", "the step going now carries the building colour it has on the Runs page, not the ink of the finished steps");
+	assert.match(now.time, /^\d+h\d+m$/, `and the time it has taken, as the Runs page shows it: ${now.time}`);
 });

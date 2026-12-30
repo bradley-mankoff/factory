@@ -148,6 +148,36 @@ function onElement(text, role, chainsHref) {
   return element;
 }
 
+// The steps of one Run, as lines, from the same facts (`_facts` in runs_facts.py) on both
+// screens that show them: the Runs page, and a build folded open where it stands on the main
+// page. Each line is the step's name and what it runs on — a link to that step's role on the
+// Chains page (`chainsHref`, with its `#`) where the facts name one, plain words where they
+// name none — but the step going now is not shown twice: what it runs on already stands on
+// the Run's own line above its steps, so only its name stands here, marked as going now by
+// its `step-now` class. `timeSpan(since)` makes the ticking time a step going now carries,
+// and `seenLink(link, step)` hears of each model link made, for the screen that keeps
+// reachable elements by name. Both screens draw the steps nowhere else.
+function runStepLines(run, chainsHref, timeSpan, seenLink) {
+  return (run.steps || []).map((step) => {
+    const line = makeElement('div', 'step step-' + step.state);
+    line.append(makeElement('span', 'step-name', step.name));
+
+    if (step.on && step.state !== 'now') {
+      const on = makeElement('span', 'run-on');
+      const link = onElement(step.on, step.role, chainsHref);
+      on.append(link);
+
+      if (step.role) {seenLink(link, step);}
+
+      line.append(on);
+    }
+
+    if (step.since) {line.append(timeSpan(step.since));}
+
+    return line;
+  });
+}
+
 // The sidebar's pages, drawn fresh with each data arrival so a page this
 // Mac gains or loses appears and goes without a reload: Main itself, and
 // each other page it can serve, each address relative to this page (the
@@ -200,6 +230,21 @@ function tickingText(seconds, countingDown) {
   else {wording = total + 's';}
 
   return countingDown ? 'in ' + wording : wording;
+}
+
+// One ticking time, as a span, kept in the screen's own list of them (`[span, since]` pairs)
+// so the screen can refresh every one it drew at once: the Runs page's card and step times,
+// and the going step's time on the main page, are made and refreshed here once, by
+// tickingSpan and showTicking, rather than in each screen.
+function tickingSpan(since, list) {
+  const span = makeElement('span', 'run-time');
+  list.push([span, Date.parse(since)]);
+
+  return span;
+}
+
+function showTicking(list) {
+  for (const [span, at] of list) {span.textContent = Number.isNaN(at) ? '' : tickingText((Date.now() - at) / 1000, false);}
 }
 
 // One reset instant as both pages draw it: 'resets in 3h12m', or '' when

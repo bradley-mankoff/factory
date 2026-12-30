@@ -20,7 +20,7 @@ from factory_core.page.reading import (
     last_successful_beads, name_order, project_beads_with_signature,
 )
 from factory_core.page.runs_facts import _epic_named, current_step_logins, run_lines_by_project
-from factory_core.projects import listed_repos, priority_floor, project_name, project_roadmap
+from factory_core.projects import listed_repos, ordered_epics, priority_floor, project_name, project_roadmap
 
 
 def managers_of_epics_up(repos, up):
@@ -60,7 +60,8 @@ def group_into_epics(beads, asks, runs, held_epics, owners, incomplete_epics=fro
     asked or started it. An Epic has a section where a Manager of it runs (`held_epics`), a Run
     of it goes, or a question of it is open; an open Epic with none of those has none, and is
     only counted in its project's heading. A Run or a question belonging to no Epic stands at
-    the project's own level. Sections stand by the Epic's priority, then by name, each named by
+    the project's own level. Sections stand in the order the Epics page reads them
+    (`ordered_epics`: by level, then by place in the root Bead's `epic_order`), each named by
     its short name else its title, with its Epic Owner's facts (`owners`, by Epic id) or nothing
     where no Owner runs. Each section carries `ask_count`, how many open questions it holds:
     the number its heading shows, counted here once so the view counts nothing a second way (a
@@ -89,13 +90,20 @@ def group_into_epics(beads, asks, runs, held_epics, owners, incomplete_epics=fro
         else:
             project_runs.append(run)
 
+    # The Epics page's order, from the Beads already read: `ordered_epics` holds every open
+    # Epic's place, so a section keeps the place its Epic holds there in the full build and in
+    # a quick re-read alike. An Epic it does not hold — closed, or no Bead read names it —
+    # stands after the ordered ones, by when it was made, so its section is never last by
+    # accident of a name.
+    places = {bead["id"]: place for place, bead in enumerate(ordered_epics(beads))}
+
     def order_of(epic_id):
         _id, name = _epic_named(epic_id, by_id)
         name = name or epic_id
-        priority = (by_id.get(epic_id) or {}).get("priority")
-        if isinstance(priority, bool) or not isinstance(priority, int):
-            priority = None
-        return (*page_order(priority, name), epic_id), name
+        if epic_id in places:
+            return (0, places[epic_id], "", epic_id), name
+        created = str((by_id.get(epic_id) or {}).get("created_at") or "")
+        return (1, 0, created, epic_id), name
 
     sections = []
     # An Epic whose Bead's question could not be read has a section for the

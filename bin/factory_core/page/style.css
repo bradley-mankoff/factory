@@ -142,7 +142,7 @@
   /* The drawn height of the small controls in a heading and in the top block (fac-as77.144.3): every
      screen takes its compact controls from this one token, so no screen gets sizes of its own. A
      control drawn at this height reaches further where there is free space around it (see
-     .runs-info-icon), so a thumb still hits it. */
+     .epics-info-icon), so a thumb still hits it. */
   --control-height: 1.75rem;
 }
 @media (prefers-color-scheme: dark) {
@@ -224,6 +224,22 @@ details details details { margin-left: var(--size-4); }
 .run-line-title { overflow-wrap: anywhere; min-width: 0; }
 .run-line-detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
 .run-line-waiting .run-line-title { color: var(--failed); font-weight: var(--font-weight-6); }
+/* A build's line folded under its Epic or project, in its Run's colour (--run, as the Runs page's cards carry it:
+   red while it waits for him, amber while paused, green while building), so the step going now inside it takes
+   that colour from .step-now below. The line stands in rows over the full width: its head button, carrying the
+   fold mark and the build's title, folds it open to its steps (runStepLines in shared.js, as the Runs page draws
+   them); under the head stands what the step going now is and runs on, outside the button, so a tap on the model
+   opens the Chains page and folds nothing. A title takes as many rows of the full width as it needs — titles are
+   long, and a folded line must stay short however long its title is. The steps box stands under the detail row,
+   indented past the head's mark to where its title starts. */
+.run-line-building { --run: var(--ok); }
+.run-line-paused { --run: var(--caution); }
+.run-line-waiting { --run: var(--failed); }
+.run-line-head { display: flex; align-items: baseline; flex: 1 1 100%; min-width: 0; padding: var(--size-1) var(--size-2); text-align: left; box-shadow: var(--shadow-2); font-size: inherit; }
+.run-line-head::before { content: "▸"; flex: none; width: .75em; margin-right: var(--size-3); color: var(--muted); font-weight: 400; }
+.run-line-head[aria-expanded="true"]::before { content: "▾"; }
+.run-line > .run-line-detail { flex: 1 1 100%; margin-left: calc(var(--size-2) + .75em + var(--size-3)); }
+.run-line-steps { flex: 1 1 100%; margin-left: calc(var(--size-2) + .75em + var(--size-3)); }
 /* What an agent runs on, where the facts name its role, as a link to that role on the Chains page: a small button in its own words' colour. Its edge is twice as thick, its shadow deeper and the space around its words wider than the Human first saw, because he asked for each (fac-as77.183.2, 2026-12-29), so a line that holds one is as high as the button. A long model name wraps inside it. */
 .on-link { display: inline-block; box-sizing: border-box; max-width: 100%; color: inherit; text-decoration: none; background: var(--surface); border: var(--border-size-2) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-deep); padding: var(--size-1) var(--size-2); }
 .ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; margin-top: var(--size-1); }
@@ -281,8 +297,8 @@ summary select { appearance: none; padding: 0 calc(var(--size-2) + var(--size-1)
 @media (prefers-color-scheme: dark) { summary select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%23ced4da' stroke-width='1.5'/%3E%3C/svg%3E"); } }
 /* The fold mark at the same smaller size, so the heading beside it fits one line. */
 summary::marker { font-size: .75em; }
-/* The control that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: beside the heading's words, looking like something to tap — a border and the page's drop shadow. Drawn no larger than the icon needs, at --control-height like the heading's other controls (fac-as77.144.3, at the person's ask for a compact page), its tappable area reaches into the free space around it without being drawn (the ::after below), so a tap that just misses it does not fold the section instead. The section heading itself stays bare: its fold mark is the tap that opens the section. */
-.runs-info-icon { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; position: relative; width: var(--control-height); height: var(--control-height); margin-left: var(--size-1); padding: 0; font-size: var(--font-size-1); line-height: 1; text-decoration: none; background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); }
+/* The control that opens the Epics page on a project, on its heading: beside the heading's words, looking like something to tap — a border and the page's drop shadow. Drawn no larger than the icon needs, at --control-height like the heading's other controls (fac-as77.144.3, at the person's ask for a compact page), its tappable area reaches into the free space around it without being drawn (the ::after below), so a tap that just misses it does not fold the section instead. The section heading itself stays bare: its fold mark is the tap that opens the section. */
+.epics-info-icon { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; position: relative; width: var(--control-height); height: var(--control-height); margin-left: var(--size-1); padding: 0; font-size: var(--font-size-1); line-height: 1; text-decoration: none; background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); }
 /* The tappable area of a small control reaching into the free space around its drawn box, without
    being drawn (fac-as77.144.3): a button or the icon carries it itself, through ::after; a select or
    an input cannot, so main.js wraps each in .control-reach, which carries it for them. */
@@ -294,11 +310,7 @@ summary button::after, #global button::after, #menu-button::after, #settings-but
    to the choice. The wrapper keeps that order to itself (isolation), or a lifted choice would
    stand over the answer message held at the top while the page scrolls under it. */
 .control-reach > * { position: relative; z-index: 1; }
-.runs-info-icon::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1) calc(var(--size-2) * -1); }
-#global .runs-info-icon { margin-left: var(--size-2); }
-/* The filter a filtered Runs page shows (fac-as77.24.2): what it keeps only, and the tap that removes it, on one line under the heading. */
-.runs-filter { margin: var(--size-2) 0 var(--size-3); }
-.runs-filter-clear { margin-left: var(--size-2); }
+.epics-info-icon::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1) calc(var(--size-2) * -1); }
 /* The Runs page. Its levels differ in kind: a project is a large heading under a line, an Epic a small grey one, a Run a card with an edge in the colour of how it stands (--run), its steps plain lines. That colour is the only one on the page. It is capped, so the eye follows a row from its name to its time. */
 #runs { max-width: 36rem; }
 #runs h2, #runs h3 { margin: 0; }
