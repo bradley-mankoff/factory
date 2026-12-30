@@ -10,7 +10,12 @@ named here. Opening and closing share the one closing in `_close_steps`.
 Programs are found as install finds them; the job runs the door through
 FACTORY_ROOT, as install's jobs name theirs. Every program runs through
 run_bounded, and an answer that never arrived is missing, never empty
-(docs/conventions/running-other-tools.md).
+(docs/conventions/running-other-tools.md). The time limits are the ones a
+person meets; a test may shorten the launchctl, Tailscale-status, start and
+close waits through FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS,
+FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS,
+FACTORY_DOOR_START_TIMEOUT_SECONDS and FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS,
+as reads.py takes its deadlines from the environment.
 """
 import json
 import os
@@ -25,7 +30,7 @@ import urllib.request
 from xml.sax.saxutils import escape
 
 from factory_core.place import BIN, FACTORY_ROOT
-from factory_core.reads import run_bounded
+from factory_core.reads import _deadline_seconds_from_env, run_bounded
 
 # The one public port the door takes. Funnel works on 443, 8443 and 10000 only, and
 # 443 carries the private status page, so 8443 — the port the first proof with the
@@ -164,7 +169,7 @@ def _tailscale_name():
             "Install Tailscale and sign in to your tailnet, then run: factory settings ASSISTANT_DOOR yes"
         )
     try:
-        result = _run([tailscale, "status", "--json"], timeout=15)
+        result = _run([tailscale, "status", "--json"], timeout=_deadline_seconds_from_env("FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS", 15))
     except OSError as error:
         raise Refused(f"Tailscale could not be run ({error.strerror or error}), so nothing was opened")
     if result is None or result.returncode != 0:
@@ -343,7 +348,7 @@ def _loaded_from(launchctl):
     Missing is an answer that never arrived, never read as absent.
     """
     try:
-        result = _run([launchctl, "print", f"{_domain()}/{LABEL}"], timeout=15)
+        result = _run([launchctl, "print", f"{_domain()}/{LABEL}"], timeout=_deadline_seconds_from_env("FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS", 15))
     except OSError:
         return "missing", None
     if result is None:
@@ -376,12 +381,12 @@ def _stop_job(launchctl):
     quickly may still be letting go.
     """
     try:
-        result = _run([launchctl, "bootout", f"{_domain()}/{LABEL}"], timeout=15)
+        result = _run([launchctl, "bootout", f"{_domain()}/{LABEL}"], timeout=_deadline_seconds_from_env("FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS", 15))
     except OSError:
         return
     if result is None:
         return
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + _deadline_seconds_from_env("FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS", 10)
     while time.monotonic() < deadline:
         state, _path = _loaded_from(launchctl)
         if state == "absent":
@@ -438,8 +443,10 @@ def _answers_as_door(local_port):
     return isinstance(endpoint, str) and endpoint.endswith("/authorize")
 
 
-def _wait_until_answers_as_door(local_port, seconds=30):
+def _wait_until_answers_as_door(local_port, seconds=None):
     """Waits, polling the port itself, for the door to answer as this door."""
+    if seconds is None:
+        seconds = _deadline_seconds_from_env("FACTORY_DOOR_START_TIMEOUT_SECONDS", 30)
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if _answers_as_door(local_port):
@@ -448,8 +455,10 @@ def _wait_until_answers_as_door(local_port, seconds=30):
     return _answers_as_door(local_port)
 
 
-def _wait_until_closed(local_port, seconds=10):
+def _wait_until_closed(local_port, seconds=None):
     """Waits, polling the port itself, for nothing to answer there."""
+    if seconds is None:
+        seconds = _deadline_seconds_from_env("FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS", 10)
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if not _responds(local_port):
@@ -464,7 +473,7 @@ def _funnel_status(tailscale):
     A dict that arrived, {} included, is handed back as it answered.
     """
     try:
-        result = _run([tailscale, "funnel", "status", "--json"], timeout=15)
+        result = _run([tailscale, "funnel", "status", "--json"], timeout=_deadline_seconds_from_env("FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS", 15))
     except OSError:
         return None
     if result is None or result.returncode != 0:
@@ -534,7 +543,7 @@ def _close_steps(launchctl, local_port):
         _wait_until_closed(local_port)
     elif state == "missing":
         try:
-            _run([launchctl, "bootout", f"{_domain()}/{LABEL}"], timeout=15)
+            _run([launchctl, "bootout", f"{_domain()}/{LABEL}"], timeout=_deadline_seconds_from_env("FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS", 15))
         except OSError:
             pass
         _wait_until_closed(local_port)
@@ -644,7 +653,7 @@ def open_door():
 
     if state != "loaded":
         try:
-            result = _run([launchctl, "bootstrap", _domain(), plist], timeout=15)
+            result = _run([launchctl, "bootstrap", _domain(), plist], timeout=_deadline_seconds_from_env("FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS", 15))
         except OSError as error:
             result = None
             bootstrap_error = error.strerror or str(error)
@@ -654,9 +663,10 @@ def open_door():
             detail = bootstrap_error or next((line.strip() for line in (result.stderr if result else "").splitlines() if line.strip()), "no answer")
             refuse(f"the door's login job could not be loaded ({detail[:200]}), so the door was closed again")
 
-    if not _wait_until_answers_as_door(local_port):
+    start_seconds = _deadline_seconds_from_env("FACTORY_DOOR_START_TIMEOUT_SECONDS", 30)
+    if not _wait_until_answers_as_door(local_port, seconds=start_seconds):
         refuse(
-            f"the door did not start answering as this door on 127.0.0.1:{local_port} within 30 seconds, so the door was closed again",
+            f"the door did not start answering as this door on 127.0.0.1:{local_port} within {start_seconds:g} seconds, so the door was closed again",
             f". Its log is at {_LOG_SHOWN}",
         )
 

@@ -54,13 +54,15 @@ def save(rows):
         for row in rows:
             handle.write("\t".join(row) + "\n")
 # A slow stop, where a test marks it: a timer this stand-in starts at bootout kills
-# the door and unloads the job 12 seconds later, as a door slow to end after SIGTERM
-# lets go in launchd's own time, not when anyone asks again.
+# the door and unloads the job 0.75 seconds later, as a door slow to end after SIGTERM
+# lets go in launchd's own time, not when anyone asks again. 0.75 seconds is a
+# little longer than the half-second close wait the tests set below, so the wait for
+# the job to go expires first and the wait for the port to close catches it.
 stand_ins = os.environ.get("STAND_INS", home)
 slow_marker = os.path.join(stand_ins, "door-bootout-slow")
 slow_stamp = os.path.join(stand_ins, "door-bootout-at")
 if len(sys.argv) > 1 and sys.argv[1] == "__slow_expire":
-    time.sleep(12)
+    time.sleep(0.75)
     pid, stamp = sys.argv[2], sys.argv[4]
     if pid:
         try:
@@ -142,7 +144,7 @@ status)
 	printf '{"Self":{"DNSName":"${PUBLIC_HOST}.","Capabilities":[%s]}}\\n' "$caps" ;;
 funnel)
 	if [ "$2" = status ]; then
-		if [ -e "$STAND_INS/funnel-status-hangs" ]; then sleep 20; fi
+		if [ -e "$STAND_INS/funnel-status-hangs" ]; then sleep 1; fi
 		if [ -e "$STAND_INS/funnel-status-empty" ]; then printf '{}\\n'; exit 0; fi
 		tcp=''; web=''; allow=''
 		if grep -q '^serve 443 ' "$state" 2>/dev/null || grep -q '^funnel 443 ' "$state" 2>/dev/null; then
@@ -219,7 +221,7 @@ const until = async (check: () => Promise<boolean>, seconds = 90): Promise<boole
 	while (Date.now() < deadline) {
 		if (await check()) {return true;}
 
-		await new Promise((resolve) => {setTimeout(resolve, 500);});
+		await new Promise((resolve) => {setTimeout(resolve, 100);});
 	}
 
 	return check();
@@ -279,9 +281,19 @@ const doorMac = ({ secret = true, funnel = true }: { secret?: boolean; funnel?: 
 		standIns,
 		tailscale,
 		launchctl,
+		// Shorter time limits, so a program that does not answer is cut off in half
+		// a second here rather than the 15 a person waits, and the door that never
+		// answers is waited for 3 seconds rather than 30. The stand-ins sleep 1
+		// second, a little longer than the half, so they are still cut off by the
+		// limit; the slow stand-in lets go at 0.75, after the half-second wait for
+		// the job and inside the wait for the port to close that follows it.
 		env: {
 			FACTORY_TAILSCALE: tailscale,
 			FACTORY_LAUNCHCTL: launchctl,
+			FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS: "0.5",
+			FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS: "0.5",
+			FACTORY_DOOR_START_TIMEOUT_SECONDS: "3",
+			FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS: "0.5",
 			UV_CACHE_DIR: join(uvHome, "cache"),
 			UV_PYTHON_INSTALL_DIR: join(uvHome, "python"),
 		},
@@ -464,7 +476,7 @@ void test("closing it when launchctl does not answer takes the port off the inte
 	try {
 		await openedViaSettings(door);
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
-		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then sleep 20; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
+		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then sleep 1; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
 
 		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: door.env });
 		const said = `${refused.stdout}\n${refused.stderr}`;
@@ -493,7 +505,7 @@ void test("closing it when the bootout is cut off after stopping the job still c
 	try {
 		await openedViaSettings(door);
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
-		program(door.launchctl, `#!/bin/sh\n"${join(door.standIns, "launchctl-real")}" "$@"\ncode=$?\nif [ "$1" = bootout ]; then sleep 16; fi\nexit $code\n`);
+		program(door.launchctl, `#!/bin/sh\n"${join(door.standIns, "launchctl-real")}" "$@"\ncode=$?\nif [ "$1" = bootout ]; then sleep 1; fi\nexit $code\n`);
 
 		const closed = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: door.env });
 		const said = `${closed.stdout}\n${closed.stderr}`;
@@ -937,7 +949,7 @@ void test("opening it walked through every failing step leaves nothing public an
 
 		writeFileSync(entry, `${readFileSync(entry, "utf8")}# corrected\n`);
 		chmodSync(entry, 0o600);
-		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then sleep 20; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
+		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then sleep 1; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
 		const saidPrint = await checkClosed("step 6, launchctl does not answer print while reopening", /did not answer/);
 
 		assert.match(saidPrint, /setting was not changed/, "step 6: the refusal says the setting stands as it was, yes, though the closing shut the door — the page still showing yes is then true, not a claim about the door");
