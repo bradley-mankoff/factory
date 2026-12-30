@@ -291,20 +291,105 @@ def pane_place(pane_id):
     return "", ""
 
 
-SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"}
-
-
 def at_a_shell_prompt(pane_id):
-    """Whether only a shell stands in a pane's foreground, so a command typed there starts.
-    False too when herdr does not say, so nothing is typed into a pane nobody could look into."""
+    """Whether the pane's own shell stands in front, so a command typed there starts.
+
+    herdr names the pane's shell and the process group in front by number (shell_pid and
+    foreground_process_group_id), and only when they are the same is nothing else in front: a
+    shell script in front of the pane's shell, such as a Manager's launcher while it starts, is
+    another group and does not count, though it is a shell all the same. False too when herdr
+    does not say, so nothing is typed into a pane nobody could look into."""
     answer, error = run_command([find_herdr() or "herdr", "pane", "process-info", "--pane", pane_id], os.getcwd())
     if error is not None:
         return False
     try:
-        processes = json.loads(answer)["result"]["process_info"]["foreground_processes"]
-        return bool(processes) and all(os.path.basename(each["argv0"]).lstrip("-") in SHELLS for each in processes)
+        info = json.loads(answer)["result"]["process_info"]
+        shell = info["shell_pid"]
+        group = info["foreground_process_group_id"]
     except (ValueError, KeyError, TypeError):
         return False
+    return bool(shell) and shell == group
+
+
+# --- a Manager waiting for its own tool call --------------------------------------------------
+
+
+def waits_for_a_tool_result(session_file):
+    """Whether a conversation file ends with a tool call that has no result yet, so its Manager
+    is waiting for its own command or sub-agent and is to be left alone however long that takes.
+
+    The end of the file decides: an assistant message asking for tool calls, with no result after
+    it for one of them, is waiting (with several calls in one message, one result missing is
+    enough); tool results after such a message answer only the calls they name; anything else at
+    the end -- a tool result that answers every call, a message of the person, an assistant
+    message asking for nothing -- is not waiting. A conversation that cannot be read -- the file
+    missing or unreadable, or a line at its end that is not JSON -- counts as waiting, so nobody
+    ends a Manager on a reading nobody could make. The file is read backwards in growing
+    windows, because the messages that decide stand at its end; reading goes further back only
+    while the newest messages are tool results whose asking message has not been met yet."""
+    try:
+        handle = open(session_file, "rb")
+    except OSError:
+        return True
+    with handle:
+        size = os.fstat(handle.fileno()).st_size
+        window = 65536
+        while True:
+            start = max(0, size - window)
+            handle.seek(start)
+            try:
+                lines = handle.read().decode("utf8").split("\n")
+            except UnicodeDecodeError:
+                if start:
+                    window *= 2
+                    continue
+                return True
+            if start:
+                lines = lines[1:]  # the first line in the window began before it, so it is partial
+            waiting = _ends_waiting(lines)
+            if waiting is not None:
+                return waiting
+            if not start:
+                return False
+            window *= 2
+
+
+def _ends_waiting(lines):
+    """What the newest messages in `lines` say about a Manager waiting for a tool result:
+    True or False once they decide it, or None when older lines must be read first -- the newest
+    messages are tool results whose asking message stands further back, or there is no message
+    in these lines at all. Entries without a message are skipped; a line that is not JSON
+    decides at once, because the conversation cannot be read and unreadable counts as waiting."""
+    answered = None  # the tool call ids the newest tool results name, once one is met
+    for line in reversed(lines):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            return True
+        if not isinstance(entry, dict) or not isinstance(entry.get("message"), dict):
+            continue
+        message = entry["message"]
+        if message.get("role") == "toolResult":
+            if answered is None:
+                answered = set()
+            if isinstance(message.get("toolCallId"), str):
+                answered.add(message["toolCallId"])
+            continue
+        if message.get("role") != "assistant":
+            # A message of the person (or any other) at the end is not waiting. Met while
+            # following tool results backwards, it says nothing about their calls, so the
+            # search goes on to older lines for the asking message.
+            if answered is None:
+                return False
+            continue
+        content = message.get("content")
+        calls = [each.get("id") for each in content or [] if isinstance(each, dict) and each.get("type") == "toolCall"] if isinstance(content, list) else []
+        if answered is None:
+            return bool(calls)
+        return any(each not in answered for each in calls)
+    return None
 
 
 # --- starting, bringing back, restarting ------------------------------------------------------
