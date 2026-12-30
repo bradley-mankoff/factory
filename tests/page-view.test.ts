@@ -74,6 +74,13 @@ const pasteInto = async (target: PageElement, files: Array<PictureFile>): Promis
 	await target.onpaste({ clipboardData: { files }, preventDefault: () => {} });
 };
 
+/** Types words into a box, through the input event a browser fires as he types. */
+const typeInto = (target: PageElement, words: string): void => {
+	target.value = words;
+	assert.ok(target.oninput, "the box answers typing");
+	target.oninput();
+};
+
 /** Two questions that can stand on the page together. */
 const [first, second] = [ask(), ask({ id: "q-9", bead: "alpha-9", question: "The other?" })];
 
@@ -736,6 +743,81 @@ void test("yes to all carries the pictures chosen on its cards at their numbers,
 	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, ask: "q-1", answers: [{ number: 1, yes: true, pictures: [asSent(png)] }, { number: 2, yes: true }, { number: 3, yes: true, pictures: [asSent(gif)] }] }]);
 });
 
+void test("typing words in one question of a round switches Yes to all off at once, emptying the box or leaving only blanks switches it back on, and Submit answers can be tapped throughout", async () => {
+	const { screen, block, cards } = await grilling();
+	const yesToAll = () => button(block, "Yes to all");
+	const submit = () => button(block, "Submit answers");
+	assert.deepEqual([yesToAll().disabled, submit().disabled], [false, false], "with nothing typed, both can be tapped");
+	typeInto(box(cards[1]), "use the live name");
+	assert.deepEqual([yesToAll().disabled, submit().disabled], [true, false], "words in one box switch Yes to all off, and Submit answers stays on");
+	await tap(yesToAll());
+	assert.deepEqual(screen.sent, [], "a tap on the greyed-out Yes to all sends nothing");
+	typeInto(box(cards[1]), "");
+	assert.equal(yesToAll().disabled, false, "emptying the box switches it back on");
+	typeInto(box(cards[1]), "   ");
+	assert.deepEqual([yesToAll().disabled, submit().disabled], [false, false], "blanks alone are not words");
+	typeInto(box(cards[1]), "use the live name");
+	assert.equal(yesToAll().disabled, true);
+	await tap(submit());
+	assert.deepEqual([screen.sent.length, screen.sent[0]?.body], [1, { project: "alpha", bead: "alpha-1", run: null, ask: "q-1", answers: [{ number: 2, words: "use the live name" }] }], "Submit answers sends the typed words throughout");
+});
+
+void test("Yes to all is off when a question holds both a chosen Yes and typed words, and on when questions hold only a chosen Yes or a chosen picture", async () => {
+	const { block, cards } = await grilling();
+	const yesToAll = () => button(block, "Yes to all");
+	await tap(button(cards[0], "Yes"));
+	await choose(pictureInput(cards[2]), [pictureFile("card.gif", "image/gif", "gif-bytes")]);
+	assert.equal(yesToAll().disabled, false, "a chosen Yes, and a chosen picture on another question, switch nothing off");
+	await tap(button(cards[1], "Yes"));
+	typeInto(box(cards[1]), "use the live name");
+	assert.equal(yesToAll().disabled, true, "words count even where Yes is also chosen on that question");
+	typeInto(box(cards[1]), "");
+	assert.equal(yesToAll().disabled, false, "and with the words gone, the chosen Yes and picture alone leave it on");
+});
+
+void test("Yes to all is off as soon as the round is drawn again with words kept in a box, both when the round's wording changes and when another round takes its place", async () => {
+	const { screen, block, cards } = await grilling();
+	typeInto(box(cards[1]), "half");
+	assert.equal(button(block, "Yes to all").disabled, true);
+	await screen.show(facts([project("alpha", { asks: [ask({ kind: "grilling", question: roundText.replace("Round 2", "Round 2, again"), round: roundParts })] })]));
+	const reworded = withClass(block, "grilling-question");
+	assert.deepEqual([box(reworded[1]).value, button(block, "Yes to all").disabled], ["half", true], "the redrawn round holds the kept words, and Yes to all is off with no typing since the redraw");
+	const next = { heading: "Round 3", questions: roundParts.questions.map((each) => ({ ...each, title: `${each.title} Really?` })) };
+	await screen.show(facts([project("alpha", { asks: [ask({ id: "q-2", kind: "grilling", question: "Round 3", round: next })] })]));
+	const replaced = withClass(block, "grilling-question");
+	assert.deepEqual([box(replaced[1]).value, button(block, "Yes to all").disabled], ["half", true], "and when another round takes its place, the words it kept switch Yes to all off from the moment it is drawn");
+});
+
+void test("after Submit answers is refused, or its reply is lost, every button of the round is back on except Yes to all and the words are still in their box", async () => {
+	const round = ask({ kind: "grilling", question: roundText, round: roundParts });
+	const screen = await openHeld(withAsks([round]));
+	const block = withClass(screen.body, "ask")[0];
+	const cards = withClass(block, "grilling-question");
+	const backOnExceptYesToAll = (): boolean => all(block).filter((each) => each.tagName === "BUTTON" && each.textContent !== "Yes to all").every((each) => !each.disabled) && button(block, "Yes to all").disabled;
+	typeInto(box(cards[1]), "use the live name");
+	assert.equal(button(block, "Yes to all").disabled, true);
+	void tap(button(block, "Submit answers"));
+	await screen.reply("not now", 409);
+	assert.deepEqual([seen(block).includes("not now"), backOnExceptYesToAll(), box(cards[1]).value], [true, true, "use the live name"], "refused: the end of the send does not switch Yes to all back on over typed words, and every other button is on");
+	void tap(button(block, "Submit answers"));
+	await screen.lose();
+	assert.deepEqual([/could not be sent/.test(words(block)), backOnExceptYesToAll(), box(cards[1]).value], [true, true, "use the live name"], "and lost on the way: the same, with the words still in their box");
+});
+
+void test("words typed while Yes to all waits for a chosen picture to be read stop it, send nothing, stay in their box, and are said why in one sentence by the question", async () => {
+	const { screen, block, cards } = await grilling();
+	const slow: PictureFile = { name: "slow.jpg", type: "image/jpeg", bytes: "slow-bytes", delayMs: 500 };
+	const choosing = choose(pictureInput(cards[0]), [slow]);
+	const answering = tap(button(block, "Yes to all"));
+	typeInto(box(cards[1]), "use the live name");
+	await answering;
+	await choosing;
+	assert.deepEqual(screen.sent, [], "nothing was sent");
+	assert.match(words(block), /Yes to all was not sent because words were typed while a picture was being read\./, "one plain sentence by the question says why");
+	assert.doesNotMatch(words(block), /Sending/);
+	assert.deepEqual([box(cards[1]).value, previews(cards[0]).length, button(block, "Yes to all").disabled, button(block, "Submit answers").disabled], ["use the live name", 1, true, false], "the words stay, the read picture stands, Yes to all is off over the words and Submit answers is on");
+});
+
 void test("a paste that also carries words is left to the browser, so its words are not lost for its picture", async () => {
 	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
 	const block = askOn(screen, "Which one?");
@@ -869,8 +951,11 @@ void test("from the tap until the reply every button of that question is off, it
 		const screen = await openHeld(withAsks([asked, second]));
 		const block = withClass(screen.body, "ask")[0];
 		const off = () => all(block).filter((each) => each.tagName === "BUTTON").map((each) => each.disabled);
-		const [allOff, allOn] = [Array<boolean>(count).fill(true), Array<boolean>(count).fill(false)];
-		box(block).value = "My words";
+		const allOff = Array<boolean>(count).fill(true);
+		// Yes to all cannot be tapped while a box holds words, so its case types none; the round's answers keep their words, and Yes to all stays off over them when that send ends.
+		const typed = name === "Yes to all" ? "" : "My words";
+		const backOn = (): Array<boolean> => all(block).filter((each) => each.tagName === "BUTTON").map((each) => each.textContent === "Yes to all" && typed !== "");
+		box(block).value = typed;
 		void tap(button(block, name));
 		assert.deepEqual([off(), seen(block).includes("Sending…")], [allOff, true], what);
 		assert.equal(button(askOn(screen, "The other?"), "Yes").disabled, false, "another question can be answered meanwhile");
@@ -879,12 +964,12 @@ void test("from the tap until the reply every button of that question is off, it
 		await tap(button(block, name));
 		assert.equal(screen.sent.length, 1, what);
 		await screen.reply("not now", 409);
-		assert.deepEqual([off(), seen(block).includes("Sending…"), seen(block).includes("not now"), box(block).value], [allOn, false, true, "My words"], `${what}, refused`);
+		assert.deepEqual([off(), seen(block).includes("Sending…"), seen(block).includes("not now"), box(block).value], [backOn(), false, true, typed], `${what}, refused`);
 		void tap(button(block, name));
 		assert.equal(screen.sent.length, 2, `${what}, tapped again`);
 		assert.doesNotMatch(words(block), /not now/);
 		await screen.lose();
-		assert.deepEqual([off(), /could not be sent/.test(words(block)), box(block).value], [allOn, true, "My words"], `${what}, never sent`);
+		assert.deepEqual([off(), /could not be sent/.test(words(block)), box(block).value], [backOn(), true, typed], `${what}, never sent`);
 		assert.equal(answerLine(screen), "", "it stands with its question");
 	}
 });
