@@ -11,7 +11,10 @@ import { promised } from "./factory-home.ts";
 import type { Home, Json } from "./factory-home.ts";
 
 export type Run = {
+	/** Whether an open question waits for it. */
 	waiting: boolean;
+	/** Whether it is paused, for a question or for anything else. */
+	paused?: boolean;
 	/** What it builds, by name. */
 	title: string;
 	/** The step it is on, as read: “work” or “work, round 2”. */

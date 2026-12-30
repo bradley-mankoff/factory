@@ -40,6 +40,18 @@ def managers_of_epics_up(repos, up):
     return by_project
 
 
+def runs_marked_waiting(runs, asks):
+    """The Runs, each `waiting` while one of these open questions waits for it, those first and the other paused ones next.
+
+    A Run also pauses for a used-up login or a resume, where nothing waits for the person. Every
+    state the page shows marks its Runs here, from the questions it shows, so that no line is red
+    without a question.
+    """
+    asking = {ask.get("run") for ask in asks if ask.get("run")}
+    marked = [{**run, "waiting": bool(run.get("paused")) and run.get("id") in asking} for run in runs]
+    return sorted(marked, key=lambda run: (not run["waiting"], not run.get("paused")))
+
+
 def group_into_epics(beads, asks, runs, held_epics, owners, incomplete_epics=frozenset(), incomplete_all=False):
     """One project's questions and Runs sorted between the project itself and its Epics.
 
@@ -56,9 +68,8 @@ def group_into_epics(beads, asks, runs, held_epics, owners, incomplete_epics=fro
     `asks_incomplete`, whether a read that could have found more of its questions did not finish
     (`incomplete_epics` by their Beads — an Epic among them has a section for its unread question
     alone — or every section where `incomplete_all` — an unfinished gates or fallback read, which
-    could have found one under any Epic). A Run is `waiting` while one of the `asks` waits for it,
-    and those stand first, the other paused ones next: a Run also pauses for a used-up login or a resume, where nothing waits
-    for the person. Returns
+    could have found one under any Epic). The Runs are marked and ordered by
+    `runs_marked_waiting`. Returns
     (the project's own questions, its own Runs, its Epic sections).
     The full build and the quick re-read of one changed project (freshness.py) both sort through
     this one function, so a question lands in the same place either way.
@@ -71,10 +82,8 @@ def group_into_epics(beads, asks, runs, held_epics, owners, incomplete_epics=fro
             asks_by_epic.setdefault(epic_id, []).append(ask)
         else:
             project_asks.append(ask)
-    asking = {ask.get("run") for ask in asks if ask.get("run")}
-    runs = [{**run, "waiting": bool(run.get("paused")) and run.get("id") in asking} for run in runs]
     project_runs, runs_by_epic = [], {}
-    for run in sorted(runs, key=lambda run: (not run["waiting"], not run.get("paused"))):
+    for run in runs_marked_waiting(runs, asks):
         if run.get("epic_id"):
             runs_by_epic.setdefault(run["epic_id"], []).append(run)
         else:

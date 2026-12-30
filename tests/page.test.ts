@@ -87,6 +87,9 @@ const pictureFilesUnder = (mac: Home): Array<string> => {
 /** Makes calls to a project's bd take this many seconds, or answer at once again. */
 const slow = (folder: string, calls: Record<string, number>): void => { writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify(calls)); };
 
+/** Whether each Run under the first project's Epics is marked as waiting for the person. */
+const marks = (data: PageData): Array<boolean> => data.projects[0].epics.flatMap((each) => each.runs?.map((one) => one.waiting) ?? []);
+
 const askOn = (data: PageData, project: string, id: string): Ask | undefined => asksOf(data, project).find((each) => each.bead === id);
 
 /** What names one question in an answer the page sends, as the page now shows it: its project, Bead, Run and id. */
@@ -927,7 +930,7 @@ void test("a gate Archon took whose Bead comment Beads refused leaves the last s
 	const first = await page.data();
 	const shown = askOn(first, "alpha", "alpha-1.1");
 
-	assert.equal(shown?.question, "Right?", "the gate stands before it is answered");
+	assert.deepEqual([shown?.question, marks(first)], ["Right?", [true]], "the gate stands before it is answered, its Run marked as waiting");
 
 	mac.stand("archon-hang-args", "workflow runs --all");
 	writeFileSync(join(folder, ".beads", "broken"), "");
@@ -940,7 +943,7 @@ void test("a gate Archon took whose Bead comment Beads refused leaves the last s
 
 	const served = await page.data();
 
-	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_asks, served.stale], [[], 0, true], "Archon took the gate's answer, so its question leaves the kept state though Beads refused the comment: factory answer ends 3 there");
+	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_asks, marks(served), served.stale], [[], 0, [false], true], "Archon took the gate's answer, so its question and its Run's mark leave the kept state though Beads refused the comment: factory answer ends 3 there");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
 	mac.stand("archon-broken", "");

@@ -14,8 +14,8 @@ const ask = (more: Partial<Ask> = {}): Ask => ({ id: "q-1", bead: "alpha-1", run
 const epic = (id: string, name: string, more: Partial<Epic> = {}): Epic => ({ id, name, run_count: 0, ask_count: more.asks?.length ?? 0, asks: [], runs: [], manager: null, ...more });
 const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, open_epics: 0, open_asks: (more.asks?.length ?? 0) + (more.epics ?? []).reduce((total, each) => total + (each.asks?.length ?? 0), 0), run_count: 0, asks: [], runs: [], epics: [], ...more });
 const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, epics: 0, runs: 0 }, projects, ...more });
-/** A time of today, as the server writes one. */
 
+/** A time of today, as the server writes one. */
 const today = (hour: number, minute: number): string => new Date(new Date().setHours(hour, minute, 0, 0)).toISOString();
 const run = (title: string, step: string, on: string, more: Partial<Run> = {}): Run => ({ waiting: false, title, step, on, role: null, ...more });
 
@@ -145,6 +145,8 @@ void test("each Run is a line under its Epic, one that waits marked, and the lin
 	const lines = () => withClass(section(screen.body, "The page"), "run-line").map((line) => line.kids.map((part) => part.textContent));
 	assert.deepEqual(lines(), [["Every Run is named", "ask · gpt high"], ["Which feed?"]], "a line shows its name, its step and what that runs on, and no Bead's id or Workflow beside them");
 	assert.equal(withClass(screen.body, "run-line-waiting").length, 1);
+	await screen.show(withRuns([run("Login used up", "work", "gpt high", { paused: true }), run("Asks", "ask", "gpt high", { paused: true, waiting: true })]));
+	assert.deepEqual([lines().map((parts) => parts[1]), withClass(screen.body, "run-line-waiting").length], [["paused at work · gpt high", "ask · gpt high"], 1], "one paused with nothing to answer says so and is not marked");
 	section(screen.body, "The page").open = true;
 	await screen.show(withRuns([run("Which feed?", "work", "gpt-6.1-lumen/high")]));
 	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["Which feed?", "work · gpt-6.1-lumen/high"]], true], "a build's line shows its step and its model and thinking level, with no login before them");

@@ -1829,7 +1829,7 @@ function managerBlock(key, parent, manager, position, prefix = '') {
 // An Epic's or a project's live Runs as lines under its section
 // (fac-as77.24.7), from the page's facts: each line is what the Run builds,
 // the node it is on and what that node runs on, with a Run waiting on the
-// person marked — no Bead's id and no Workflow name, which the Runs page
+// person marked and one paused for anything else said to be paused — no Bead's id and no Workflow name, which the Runs page
 // keeps. Where an Epic heading stands above the line, the Epic is named
 // there and not again on the line.
 // The block and the signature of the lines it was built from
@@ -1855,7 +1855,7 @@ function runLinesBlock(key, parent, runs, position) {
     runLineBlocks.set(key, block);
   }
 
-  const lines = runs.map(({title, step, on, role, waiting}) => ({title, step, on, role, waiting}));
+  const lines = runs.map(({title, step, on, role, waiting, paused}) => ({title, step: paused && !waiting ? (step ? 'paused at ' + step : 'paused') : step, on, role, waiting}));
   const signature = JSON.stringify(lines);
 
   if (block.signature !== signature) {

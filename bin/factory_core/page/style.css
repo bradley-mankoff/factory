@@ -271,8 +271,8 @@ summary::marker { font-size: .75em; }
 /* The tappable area of a small control reaching into the free space around its drawn box, without
    being drawn (fac-as77.144.3): a button or the icon carries it itself, through ::after; a select or
    an input cannot, so main.js wraps each in .control-reach, which carries it for them. */
-summary button, #global button, #menu-button { position: relative; }
-summary button::after, #global button::after, #menu-button::after, .control-reach::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1); }
+summary button, #global button, #menu-button, #settings-button { position: relative; }
+summary button::after, #global button::after, #menu-button::after, #settings-button::after, .control-reach::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1); }
 .control-reach { display: inline-block; position: relative; isolation: isolate; }
 /* The wrapped choice itself stands above the reach layer drawn over the wrapper, so a tap on the
    choice lands on the choice; a tap in the reach around it lands on the label, which passes it on

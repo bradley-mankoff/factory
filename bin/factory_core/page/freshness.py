@@ -9,7 +9,7 @@ from datetime import datetime
 from factory_core import managers
 from factory_core.page.main_screen import (
     _BUILD_READS, build_data, counts_of, group_into_epics, managers_of_epics_up, page_order, project_manager_pane,
-    project_state,
+    project_state, runs_marked_waiting,
 )
 from factory_core.page.manager_facts import latest_manager_turns, manager_fact
 from factory_core.page.questions import _remember_shown_in, last_gates_whole
@@ -98,7 +98,7 @@ _patch_inflight = set()
 
 
 def _without_answered(data, answered):
-    """`data` with the answered Ask (project, Bead, Run) taken out, its counts remade.
+    """`data` with the answered Ask (project, Bead, Run) taken out, its counts and its Runs' waiting marks remade.
 
     The fallback an action leaves behind must not put the answered question back while the
     next poll waits for its fresh build (fac-as77.24.16). A round answered by number is
@@ -112,7 +112,10 @@ def _without_answered(data, answered):
         for epic in entry.get("epics") or []:
             epic["asks"] = [ask for ask in epic.get("asks") or [] if not (ask.get("bead") == bead and ask.get("run") == run)]
             epic["ask_count"] = len(epic["asks"])
-        entry["open_asks"] = len(entry["asks"]) + sum(len(epic.get("asks") or []) for epic in entry.get("epics") or [])
+        left = [ask for section in [entry, *(entry.get("epics") or [])] for ask in section["asks"]]
+        for section in [entry, *(entry.get("epics") or [])]:
+            section["runs"] = runs_marked_waiting(section.get("runs") or [], left)
+        entry["open_asks"] = len(left)
     previous_counts = data.get("counts") if isinstance(data.get("counts"), dict) else {}
     data["counts"] = counts_of(data.get("projects") or [], previous_counts.get("runs") is not None if "runs" in previous_counts else None)
     return data
