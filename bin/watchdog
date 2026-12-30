@@ -145,15 +145,13 @@ def hung_and_dead_before():
     of the silence seen, whether it was acted on -- made, not merely written down on
     record, and not a try that failed -- and whether it was written down at all, so a hang
     held back at the look that first saw it is written down when the gate passes instead of
-    being taken for already written, and one already written is not written again. An entry
-    kept before `written` was held counts only what it acted on. Dead Managers: the process
-    that died (its number and when it started), whether its pane stood empty at that look and,
-    when it did, when that look was made and since which start of the Mac, and whether the death
-    was already written down -- a left-alone line counts as written, as a repair does, so
-    neither is written twice.
+    being taken for already written, and one already written is not written again. Dead
+    Managers: the process that died (its number and when it started), whether its pane stood
+    empty at that look and, when it did, when that look was made and since which start of the
+    Mac, and whether the death was already written down -- a left-alone line counts as written,
+    as a repair does, so neither is written twice.
     A missing or unreadable seen.json, or an entry holding anything else, counts as nothing
-    seen for that entry; a dead entry written before the empty look's moment and Mac start were
-    kept still counts for what was written, and its empty pane counts nowhere."""
+    seen for that entry."""
     try:
         seen_file_at = os.stat(SEEN).st_mtime
     except OSError:
@@ -243,8 +241,8 @@ def empty_look_counts(dead_before, same, boot_time, seen_file_at):
     this same start of the Mac, so one look after a restart or a long gap never starts it alone.
     How long ago is taken from the earlier of the two moments the last look left behind -- when
     it saw the pane empty and when it kept that in seen.json -- so the look cannot count as
-    fresh on one moment while the other says it is old. A look kept before these moments were
-    written down, or with no Mac start to match, counts nowhere."""
+    fresh on one moment while the other says it is old. A look with no Mac start to match
+    counts nowhere."""
     if not (same and dead_before is not None and dead_before.get("empty")):
         return False
     empty_at = dead_before.get("empty_at")
@@ -337,7 +335,7 @@ class Look:
     def repair(self, kind, what, said, do):
         """Does one repair, or in record mode only writes it down, tells of a kind that keeps
         coming, and hands back what went wrong ('' in record mode and when the repair was made),
-        so a caller acting on a hang or a death can tell a failed try from a made one."""
+        so the caller acting on a hang can tell a failed try from a made one."""
         if self.acting:
             trouble = do()
             log(f"{said}{f', but it failed: {trouble}' if trouble else ''}")
@@ -473,7 +471,6 @@ def look_at_managers(look):
         if manager.state == "asking" and (seconds_since(manager.state_at) or 0) > UNSEEN_AFTER:
             if not (manager.role != "gm" and look.left_alone(manager.project)) and nobody_was_shown(manager):
                 look.repair("prompt-unseen", manager.label, f"started {manager.label} again, which had waited {int(seconds_since(manager.state_at) / 60)} minutes on a prompt nobody was shown", lambda one=manager: close_the_prompt(one))
-            continue
     for manager in managers.died():
         # Kept in seen.json between looks, by the process that died, as a hang is above, and
         # kept even while a gate below sets this look aside (its project held, a reading of

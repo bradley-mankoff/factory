@@ -95,6 +95,12 @@ const ageSeenEmptyLook = (mac: Home, minutes: number): void => {
 	utimesSync(file, at, at);
 };
 
+/** Gives the root Bead of the project `app` another status between two looks: deferred pauses the project, open resumes it. */
+const setRootStatus = (mac: Home, folder: string, status: string): void => {
+	const beads = mac.beads("app").map((bead) => bead.labels?.includes("project-root") ? { ...bead, status } : bead);
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(beads));
+};
+
 /** An Epic Manager whose Epic has a piece left, and the conversation it held. */
 const epicManager = (mac: Home, state: string, options: Parameters<Home["project"]>[1] = {}) => {
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }], ...options });
@@ -480,18 +486,13 @@ void test("on record, a hang seen, then seen while its project is paused, then s
 	assert.equal(otherFaults(mac).length, 1, "the first look writes the hang down");
 	assert.equal(repairLogLines(mac).length, 1);
 
-	const setRootStatus = (status: string): void => {
-		const beads = mac.beads("app").map((bead) => bead.labels?.includes("project-root") ? { ...bead, status } : bead);
-		writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(beads));
-	};
-
-	setRootStatus("deferred");
+	setRootStatus(mac, folder, "deferred");
 	ageFaults(mac, 11);
 	assert.equal(mac.run("watchdog").status, 0);
 	assert.equal(otherFaults(mac).length, 1, "the paused look writes nothing about the hang");
 	assert.equal(repairLogLines(mac).length, 1);
 
-	setRootStatus("open");
+	setRootStatus(mac, folder, "open");
 	assert.equal(mac.run("watchdog").status, 0);
 	assert.equal(otherFaults(mac).length, 1, "resumed, the same silence is not written again");
 	assert.equal(repairLogLines(mac).length, 1, "and neither is a second log line left");
@@ -813,14 +814,9 @@ void test("a death seen, then its project paused and resumed, is still the same 
 	mac.run("watchdog");
 	assert.equal(repairLogLines(mac).length, 1);
 
-	const setRootStatus = (status: string): void => {
-		const beads = mac.beads("app").map((bead) => bead.labels?.includes("project-root") ? { ...bead, status } : bead);
-		writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(beads));
-	};
-
-	setRootStatus("deferred");
+	setRootStatus(mac, folder, "deferred");
 	mac.run("watchdog");
-	setRootStatus("open");
+	setRootStatus(mac, folder, "open");
 	mac.run("watchdog");
 	assert.equal(repairLogLines(mac).length, 1, "resumed, the same death is not written again");
 	assert.deepEqual(otherFaults(mac), []);
