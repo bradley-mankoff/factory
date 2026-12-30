@@ -6,9 +6,11 @@ own tokens). Exactly one GitHub account is allowed through: the verifier the pro
 token behind every door token with, on every request, answers only for that login, so another
 account's token is refused (no tool list, no fact) however the sign-in itself went. The tools are
 `factory_state` (state.py reads the facts), factory_lookup, factory_search, factory_news and
-factory_costs (lookups.py reads those), and factory_tell_gm and factory_gm_reply (messages.py
-keeps a person's message to the GM and the GM's reply to it; leaving.py is the one place they leave
-this Mac through). The server binds the loopback address alone, and accepts a request under the loopback
+factory_costs (lookups.py reads those), factory_list_files, factory_read_file and
+factory_search_files for the person's files in his home folder (files.py reads those, never
+writing one), and factory_tell_gm and factory_gm_reply (messages.py keeps a person's message to
+the GM and the GM's reply to it); leaving.py is the one place they all leave this Mac through.
+The server binds the loopback address alone, and accepts a request under the loopback
 names or under the host name of FACTORY_DOOR_BASE_URL on any port, refusing every other host name; a public
 address is put in front of it separately, by factory_core/door/control.py when the ASSISTANT_DOOR setting opens the door, and the
 address alone is enough — no second setting tells FastMCP to accept it. The sign-in asks GitHub only
@@ -20,7 +22,8 @@ registers for the door, FACTORY_DOOR_ALLOWED_GITHUB_LOGIN (its login name) or FA
 id — a freed login can be taken by somebody else, an id cannot; set one or the other) is the one account
 allowed through it, and
 FACTORY_DOOR_BASE_URL is the public address clients reach the door at (default the loopback address it
-listens on). FACTORY_DOOR_GITHUB_BASE_URL is for tests only: it names a stand-in for GitHub, and a door
+listens on). FACTORY_DOOR_SEARCH_TIMEOUT_SECONDS shortens a file search's 20 seconds for tests only.
+FACTORY_DOOR_GITHUB_BASE_URL is for tests only: it names a stand-in for GitHub, and a door
 that names none speaks to github.com itself.
 """
 import os
@@ -31,7 +34,7 @@ import httpx2
 from fastmcp import FastMCP
 from fastmcp.server.auth.providers.github import GitHubProvider, GitHubTokenVerifier
 
-from factory_core.door import leaving, lookups, messages, state
+from factory_core.door import files, leaving, lookups, messages, state
 
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 
@@ -58,13 +61,19 @@ INSTRUCTIONS = (
     "with its comments. factory_search finds the Beads and lessons holding words across every "
     "project. factory_news gives the next part of what happened since you last asked, each event "
     "once; ask again while remaining is over 0. factory_costs "
-    "gives what the model calls came to over the last days (seven unless named). factory_tell_gm "
-    "sends a message to the GM — the one agent over all his projects — and gives back its id; the "
-    "message counts as the person's own word, and factory_gm_reply reads the GM's reply to that id. "
-    "Hand the GM whatever belongs to a project or to this Mac, and do the person's other errands "
-    "yourself; ask him when you cannot tell which a thing is. When you tell the person what a "
-    "waiting question asks, say in plain words what it asks and what he can answer, never an id or "
-    "a pane name in its place. Every answer is "
+    "gives what the model calls came to over the last days (seven unless named). "
+    "factory_list_files lists a folder of the home folder, factory_read_file reads one file there "
+    "(a long file in parts: ask again with offset set to next_offset; joining the parts gives the "
+    "file's text with its secrets blanked; a file that is not text, or over 20 MB, is named with "
+    "its size instead of sent), and factory_search_files finds files by name and the lines holding "
+    "the words in the home folder or one folder or file of it, paths home-relative throughout. "
+    "Places that hold only secrets, and paths out of the home folder, are refused and named, never "
+    "opened. factory_tell_gm sends a message to the GM — the one agent over all his projects — and "
+    "gives back its id; the message counts as the person's own word, and factory_gm_reply reads "
+    "the GM's reply to that id. Hand the GM whatever belongs to a project or to this Mac, and do "
+    "the person's other errands yourself; ask him when you cannot tell which a thing is. When you "
+    "tell the person what a waiting question asks, say in plain words what it asks and what he "
+    "can answer, never an id or a pane name in its place. Every answer is "
     "stamped with the time its facts were read (read_at), and a long one comes in parts: ask again "
     "with offset set to next_offset for the next part. A part that could not be read is "
     "named in unreadable and left out, never shown as empty: treat a part that is missing as unknown, "
@@ -257,6 +266,39 @@ def build(port):
         them all, `next_offset` where the next part starts) — stamped with the time its facts
         were read."""
         assembled = lookups.costs(days, offset)
+        return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
+
+    @mcp.tool()
+    def factory_list_files(path: str = "", offset: int = 0) -> dict:
+        """One folder of the home folder listed, a part at a time: each entry by name, home-relative
+        path, kind and (for a file) size, entries in places that hold only secrets left out — stamped
+        with the time its facts were read, with a refused or unreadable folder named. An empty path
+        lists the home folder itself, and a part that could not be read is named in `unreadable`."""
+        assembled = files.list_files(path, offset)
+        return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
+
+    @mcp.tool()
+    def factory_read_file(path: str, offset: int = 0) -> dict:
+        """One file of the home folder read, a part at a time (8,000 characters at a time in the
+        file's blanked text, its secrets already blanked; a part may end inside a word, and
+        joining the parts gives that blanked text): a file that is not text, or over 20 MB, is
+        named with its size instead of sent, and a refused, missing or unreadable file is named
+        in `unreadable` with no content in its place — stamped with the time its facts were read."""
+        assembled = files.read_file(path, offset)
+        return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
+
+    @mcp.tool()
+    def factory_search_files(query: str, path: str = "", offset: int = 0) -> dict:
+        """The files of the home folder (or of one folder or file of it, home-relative) whose names
+        hold every word of the query and the lines holding every word, a part of 25 hits at a
+        time: name hits first, then line hits, files changed last first in each; `next_offset`
+        where the next part starts, and where the search looked everywhere `total` says how many
+        hits there are in all. It stops when the part is full or after 20 seconds, then says it
+        did not look everywhere and that naming a folder narrows it. Hidden folders and
+        node_modules are passed over unless the path asked for lies in one, and the answer says
+        so. No line or name from a place that holds only secrets is ever returned — stamped with
+        the time its facts were read, with any part that could not be read named."""
+        assembled = files.search_files(query, path, offset)
         return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
 
     @mcp.tool()

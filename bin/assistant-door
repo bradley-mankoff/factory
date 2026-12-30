@@ -12,11 +12,12 @@ One small MCP server (Streamable HTTP with OAuth) on the loopback address, built
 GitHub sign-in with exactly one allowed account. It reads the Factory through the Factory's own
 readers (bin/factory_core/door/state.py for the state, bin/factory_core/door/lookups.py for looking
 up a project, Epic or Bead, searching Beads and lessons, news since the assistant last asked, and
-costs; bin/factory_core/door/messages.py for a message the person sends the GM through his
-assistant and the GM's reply to it) and adds no second reader of any fact. A public address put in
-front of it is a separate step,
-taken by factory_core/door/control.py when the ASSISTANT_DOOR setting opens the door; this program
-itself binds the loopback address alone, and accepts a request under the loopback names or under the
+costs, bin/factory_core/door/files.py for listing, reading and searching the person's files in his
+home folder, never writing one, and bin/factory_core/door/messages.py for a message the person
+sends the GM through his assistant and the GM's reply to it) and adds no second reader of any
+fact. A public address put in front of it is a separate step, taken by
+factory_core/door/control.py when the ASSISTANT_DOOR setting opens the door; this program itself
+binds the loopback address alone, and accepts a request under the loopback names or under the
 host name of that public address on any port, refusing every other host name. Its sign-in asks GitHub
 for the read:user scope.
 

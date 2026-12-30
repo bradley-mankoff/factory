@@ -73,6 +73,8 @@ KEY_BEGINNINGS = [
     "sk-or-",
     "sk-proj-",
     "sk-svcacct-",
+    "hf_",
+    "GOCSPX-",
     "sk-admin-",
     "xai-",
     "apikey_",
@@ -101,9 +103,9 @@ BLANKED = "[REDACTED]"
 # token reports its `ghp` prefix) is blanked whole, out to the edges of the token it stands in.
 TOKEN_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./+=")
 
-# detect-secrets keeps its settings in one module-global, entered per answer below; two tool calls
-# at once would swap each other's settings mid-scan and could scan with no detectors at all, which
-# answers nothing found. One lock around the blanking makes the swap and the scan one step.
+# detect-secrets keeps its settings in one module-global, entered per blanking below; two tool
+# calls at once would swap each other's settings mid-scan and could scan with no detectors at all,
+# which answers nothing found. One lock around the blanking makes the swap and the scan one step.
 _BLANKING = threading.Lock()
 
 
@@ -211,6 +213,48 @@ def _framed_end(text, at):
     return end if end > dashes else at
 
 
+def _opening_at(text, pos):
+    """The earliest key block header in a text at or after `pos`, as (match, pattern), or None.
+
+    Where two headers start at the one place, the longer header is the one that stands, as
+    `_blank_private_keys` has always read them.
+    """
+    opening = None
+    for pattern in _KEY_HEADERS:
+        match = pattern.search(text, pos)
+        if match is None:
+            continue
+        if opening is None or match.start() < opening[0].start() or (match.start() == opening[0].start() and match.end() > opening[0].end()):
+            opening = (match, pattern)
+    return opening
+
+
+def key_block_spans(text):
+    """Where the private key blocks stand in a text: (spans, still_open).
+
+    Each span is a block's (start, end) in this text, its header and END marker framed as
+    `_blank_private_keys` frames them, as one reading of what a block is and where it ends.
+    A block still open at the text's end runs to that end, with `still_open` then true: it has
+    no END marker of its kind in this text (an encrypted or PuTTY block cut off), and runs to
+    the end, as blanking does.
+    """
+    spans, pos = [], 0
+    while pos < len(text):
+        opening = _opening_at(text, pos)
+        if opening is None:
+            break
+        match, pattern = opening
+        start = _framed_start(text, match.start(), pos)
+        ends = _KEY_END_OF[pattern]
+        end_at = text.find(ends, match.end()) if ends is not None else -1
+        if end_at < 0:
+            spans.append((start, len(text)))
+            return spans, True
+        pos = _framed_end(text, end_at + len(ends))
+        spans.append((start, pos))
+    return spans, False
+
+
 def _blank_private_keys(text):
     """One text with every private key block blanked whole, on every header in _KEY_HEADERS.
 
@@ -218,30 +262,33 @@ def _blank_private_keys(text):
     dashes round either taken with it, so two keys whose END and BEGIN share a line, or two key files
     joined without a final newline, are each blanked whole — or to the end of this text where no END
     marker of its kind stands, which is a PuTTY key file's case and the safe side for a cut-off key.
-    A secret standing before a header is left for the line scan below, which runs after this.
+    The blocks are key_block_spans' spans, here as everywhere.
     """
+    spans, _inside = key_block_spans(text)
+    if not spans:
+        return text
     pieces, pos = [], 0
-    while pos < len(text):
-        opening = None
-        for pattern in _KEY_HEADERS:
-            match = pattern.search(text, pos)
-            if match is None:
-                continue
-            if opening is None or match.start() < opening[0].start() or (match.start() == opening[0].start() and match.end() > opening[0].end()):
-                opening = (match, pattern)
-        if opening is None:
-            break
-        match, pattern = opening
-        start = _framed_start(text, match.start(), pos)
-        pieces.append(text[pos:start])
+    for span_start, span_end in spans:
+        pieces.append(text[pos:span_start])
         pieces.append(BLANKED)
-        ends = _KEY_END_OF[pattern]
-        end_at = text.find(ends, match.end()) if ends is not None else -1
-        if end_at < 0:
-            return "".join(pieces)
-        pos = _framed_end(text, end_at + len(ends))
+        pos = span_end
     pieces.append(text[pos:])
     return "".join(pieces)
+
+
+def blank(text):
+    """One text with every secret-shaped text in it blanked whole.
+
+    This is the one blanking `leave` applies to every string it sends, taken here for a caller
+    that must blank a whole text before it cuts or searches it (a person's file): blanking first
+    and cutting afterwards means no cut can strip a secret of the context its detector needs, and
+    blanking a blanked text changes nothing, so the cut parts can go through `leave` again.
+    """
+    # filters_used empty, as in leave(): nothing leaving this Mac is allowed through.
+    with _BLANKING, transient_settings(
+        {"plugins_used": [{"name": name} for name in DETECTORS], "filters_used": []}
+    ):
+        return _blank(text)
 
 
 def _blank(text):

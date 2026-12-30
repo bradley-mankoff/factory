@@ -34,14 +34,15 @@ from factory_core.door.state import READER, kept_event, project_groups, read_exp
 from factory_core.projects import PARALLEL_LIMIT, project_name, roots_among
 from factory_core.reads import bd_json
 
-# How many hits, rows, children or (with PAGE_CHARS) comments one part of a long answer carries.
+# How many hits, rows, children or (with PAGE_CHARS) blocks of text one part of an answer carries.
 PAGE_SIZE = 25
 
-# How much comment text one part of a lookup carries at most, however long its comments run.
+# How much text a part carries: a file part and a searched line are cut at it, while a lookup's
+# first comment in a part always stands whole however long it runs (see _page_comments).
 PAGE_CHARS = 8000
 
 
-def _page(items, offset):
+def paged(items, offset):
     """(items from `offset`, at most PAGE_SIZE of them, and the offset of the next part or None)."""
     start = max(0, offset)
     following = start + PAGE_SIZE
@@ -188,7 +189,7 @@ def lookup(target, offset=0, children_offset=0):
             brief["dependencies"] = _brief(bead, by_id).get("dependencies", [])
         children = [_brief(child, by_id) for child in rows if _parent_of(child) == found_row["id"]]
         page, following = _page_comments(comments, offset)
-        child_page, child_following = _page(children, children_offset)
+        child_page, child_following = paged(children, children_offset)
         facts = {
             "id": found_row["id"],
             "found": True,
@@ -256,7 +257,7 @@ def search(query, offset=0):
                     held = f"{key} {text}".casefold()
                     if all(word in held for word in words):
                         hits.append({"kind": "lesson", "project": project, "key": key, "text": text})
-    page, following = _page(hits, offset)
+    page, following = paged(hits, offset)
     facts = {"query": query, "hits": page, "total": len(hits)}
     if following is not None:
         facts["next_offset"] = following
@@ -306,7 +307,7 @@ def costs(days=7.0, offset=0):
     else:
         try:
             data = record_mod.costs_data(float(days), ["login", "epic"])
-            page, following = _page(data["rows"], offset)
+            page, following = paged(data["rows"], offset)
             facts.update({"days": data["days"], "by": data["by"], "rows": page, "total": len(data["rows"])})
             if following is not None:
                 facts["next_offset"] = following
