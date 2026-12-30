@@ -25,6 +25,9 @@ export type Bead = {
 	labels?: Array<string>;
 	parent?: string;
 	description?: string;
+	acceptance_criteria?: string;
+	design?: string;
+	close_reason?: string;
 	due_at?: string;
 	defer_until?: string;
 	created_at?: string;

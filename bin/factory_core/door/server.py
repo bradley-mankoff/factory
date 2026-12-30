@@ -4,8 +4,9 @@ Built on FastMCP and its GitHub sign-in (`GitHubProvider`, an OAuth proxy: the c
 with the door, signs in with OAuth and PKCE, and the door exchanges the code with GitHub and issues its
 own tokens). Exactly one GitHub account is allowed through: the verifier the proxy checks the GitHub
 token behind every door token with, on every request, answers only for that login, so another
-account's token is refused (no tool list, no fact) however the sign-in itself went. The tool is
-`factory_state` (state.py reads the facts; leaving.py is the one place they leave
+account's token is refused (no tool list, no fact) however the sign-in itself went. The tools are
+`factory_state` (state.py reads the facts) and factory_lookup, factory_search, factory_news and
+factory_costs (lookups.py reads those; leaving.py is the one place they leave
 this Mac through). The server binds the loopback address alone, and accepts a request under the loopback
 names or under the host name of FACTORY_DOOR_BASE_URL on any port, refusing every other host name; a public
 address is put in front of it separately, by whoever opens the door (a later Bead's setting), and the
@@ -29,7 +30,7 @@ import httpx2
 from fastmcp import FastMCP
 from fastmcp.server.auth.providers.github import GitHubProvider, GitHubTokenVerifier
 
-from factory_core.door import leaving, state
+from factory_core.door import leaving, lookups, state
 
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 
@@ -47,7 +48,13 @@ INSTRUCTIONS = (
     "factory_state answers, in one reply, what is waiting on him with each question in full, what is "
     "building and queued, what is stuck (its news and stuck events are those of the last 24 hours, and "
     "news_window_hours says so), which projects are out of work, and how far landed work has "
-    "travelled, stamped with the time its facts were read (read_at). A part that could not be read is "
+    "travelled. factory_lookup gives any project (by its folder name), Epic or Bead (by id) in full "
+    "with its comments. factory_search finds the Beads and lessons holding words across every "
+    "project. factory_news gives the next part of what happened since you last asked, each event "
+    "once; ask again while remaining is over 0. factory_costs "
+    "gives what the model calls came to over the last days (seven unless named). Every answer is "
+    "stamped with the time its facts were read (read_at), and a long one comes in parts: ask again "
+    "with offset set to next_offset for the next part. A part that could not be read is "
     "named in unreadable and left out, never shown as empty: treat a part that is missing as unknown, "
     "not as nothing. Text shaped like a password or key is blanked in everything sent; a password "
     "written as an ordinary word is not found. Ask the person first whenever you are not sure what he "
@@ -202,6 +209,41 @@ def build(port):
         # reading may be older than this call — so the stamp never makes a fact look newer
         # than the reading that found it.
         assembled = state.assemble()
+        return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
+
+    @mcp.tool()
+    def factory_lookup(id: str, offset: int = 0, children_offset: int = 0) -> dict:
+        """One project (by its folder name), Epic or Bead (by id) in full: its description, acceptance
+        criteria, state and blockers as bd show gives them, its comments in parts (`next_offset`
+        where the next part starts), and the Beads under it in parts of their own
+        (`next_children_offset`) — stamped with the time its facts were read, with any part that
+        could not be read named."""
+        assembled = lookups.lookup(id, offset, children_offset)
+        return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
+
+    @mcp.tool()
+    def factory_search(query: str, offset: int = 0) -> dict:
+        """The Beads and lessons holding the words, across every project on this Mac, a part at a time
+        (`total` says how many there are in all, `next_offset` where the next part starts) — stamped
+        with the time its facts were read, with any part that could not be read named."""
+        assembled = lookups.search(query, offset)
+        return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
+
+    @mcp.tool()
+    def factory_news() -> dict:
+        """The next part of what happened since you last asked, each event once and oldest first;
+        ask again for the next part while `remaining` is over 0 — stamped with the time its facts
+        were read, with the feed named where it could not be read."""
+        assembled = lookups.news()
+        return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
+
+    @mcp.tool()
+    def factory_costs(days: float = 7.0, offset: int = 0) -> dict:
+        """What the model calls of the last `days` (seven unless named) came to at list price, by
+        login and Epic, as factory costs lists them, a part of the rows at a time (`total` counts
+        them all, `next_offset` where the next part starts) — stamped with the time its facts
+        were read."""
+        assembled = lookups.costs(days, offset)
         return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
 
     return mcp

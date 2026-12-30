@@ -103,9 +103,34 @@ def since_last_checked(reader, peek=False):
         return [], problem
     events = [event for event in held if event["at"] > seen]
     if events and not peek:
-        with open(_bookmark(reader), "w", encoding="utf8") as handle:
-            handle.write(events[-1]["at"] + "\n")
+        mark_seen(reader, events[-1]["at"])
     return events, None
+
+
+def since(moment):
+    """(Events at or after `moment`, oldest first, why the feed could not be read or None).
+
+    No reader's bookmark is read or moved: the window is the caller's to name, for whoever must
+    answer for a stretch of time rather than for what one reader has not seen — the assistant
+    door's state answer, whose last-24-hours news and stuck must stand however far another tool
+    has moved its reader's bookmark.
+    """
+    held, problem = _read_reporting(FEED)
+    if problem is not None:
+        return [], problem
+    return [event for event in held if event["at"] >= moment], None
+
+
+def mark_seen(reader, at):
+    """Moves one reader's bookmark to `at`, the last event that reader was handed.
+
+    A reader handed its events in parts (the assistant door's news tool) marks only as far as the
+    last event it actually gave out, so an event arriving while later parts are still coming is
+    not marked seen without ever being shown.
+    """
+    os.makedirs(FACTORY_ROOT, exist_ok=True)
+    with open(_bookmark(reader), "w", encoding="utf8") as handle:
+        handle.write(at + "\n")
 
 
 def news(argv):

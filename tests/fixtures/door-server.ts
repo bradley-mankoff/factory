@@ -95,6 +95,8 @@ export type Door = {
 	tools: (token?: string) => Promise<{ status: number; names: Array<string>; body: string; wwwAuthenticate: string }>;
 	/** Calls factory_state and gives back its structured answer, or the status it was refused with. */
 	callState: (token: string) => Promise<{ status: number; state: DoorState | null; body: string }>;
+	/** Calls one tool by name with the arguments given, and gives back its structured answer, or the status it was refused with. */
+	call: (token: string, name: string, args?: Record<string, Json>) => Promise<{ status: number; answer: Json; body: string }>;
 	/** One plain HTTP request to the door, for the discovery documents a client reads before it signs in. */
 	raw: (path: string) => Promise<{ status: number; body: string }>;
 	/** One plain HTTP request to the door under a Host header of the caller's choosing, for a request that arrives through a public address put in front of the door. */
@@ -587,12 +589,32 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 		return { status: called.status, state, body: called.body };
 	};
 
+	const call: Door["call"] = async (token, name, args = {}) => {
+		const began = await session(token);
+
+		if (began.status !== 200) {return { status: began.status, answer: null, body: began.body };}
+
+		const called = await rpc(token, "tools/call", { name, arguments: args }, began.sessionId);
+
+		if (called.status !== 200) {return { status: called.status, answer: null, body: called.body };}
+
+		const result = promised<{ result?: { structuredContent?: Json; content?: Array<{ text?: string }> } }>(dataLine(called.body)).result;
+		let answer: Json = result?.structuredContent ?? null;
+
+		if (!answer && result?.content?.[0]?.text) {
+			try {answer = promised<Json>(result.content[0].text);} catch {answer = result.content[0].text;}
+		}
+
+		return { status: called.status, answer, body: called.body };
+	};
+
 	const door: Door = {
 		github: { as: github.as, authorizes: github.authorizes },
 		port,
 		signIn,
 		tools,
 		callState,
+		call,
 		raw,
 		rawWithHost,
 	};

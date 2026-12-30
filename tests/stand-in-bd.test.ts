@@ -216,6 +216,14 @@ void test("the stand-in bd answers every read and write as bd does", () => {
 	same("label", "remove", "$plain", "waiting-on-human");
 	same("label", "list", "$plain", "--json");
 	same("label", "list", "$loose", "--json");
+	same("show", "$plain", "--json", "--include-comments");
+	same("remember", "Always test the zephyr path first", "--key=zephyr-lesson");
+	same("remember", "unrelated lesson about marmalade", "--key=marmalade-lesson");
+	same("memories", "--json");
+	same("memories", "zephyr", "--json");
+	same("memories", "absentword", "--json");
+	same("memories");
+	same("memories", "zephyr");
 
 	for (const name of ["root", "plain", "needy", "loose"]) {same("show", `$${name}`, "--json");}
 

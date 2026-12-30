@@ -10,7 +10,9 @@
 
 One small MCP server (Streamable HTTP with OAuth) on the loopback address, built on FastMCP and its
 GitHub sign-in with exactly one allowed account. It reads the Factory through the Factory's own
-readers (bin/factory_core/door/state.py) and adds no second reader of any fact. A public address put
+readers (bin/factory_core/door/state.py for the state, bin/factory_core/door/lookups.py for looking
+up a project, Epic or Bead, searching Beads and lessons, news since the assistant last asked, and
+costs) and adds no second reader of any fact. A public address put
 in front of it is a separate step, taken by whoever opens the door; this program itself binds the
 loopback address alone, and accepts a request under the loopback names or under the host name of
 that public address on any port, refusing every other host name. Its sign-in asks GitHub for the
@@ -24,7 +26,7 @@ but a Mac running the Factory is likely to hold, each by the fixed beginning its
 with an encrypted private key block, a PuTTY-User-Key-File-3 key and a password in an address with
 no user name blanked in the same pass. Which shapes those are is said once, at the top of that file.
 A password written as an ordinary word (`password = hunter2`) still passes through, because no
-keyword or entropy detector runs here. Later tools go through the same place.
+keyword or entropy detector runs here. Every tool goes through the same place.
 
 Configuration is the environment: FACTORY_DOOR_GITHUB_CLIENT_ID, FACTORY_DOOR_GITHUB_CLIENT_SECRET,
 FACTORY_DOOR_ALLOWED_GITHUB_LOGIN or FACTORY_DOOR_ALLOWED_GITHUB_ID (the one account allowed through),
