@@ -39,6 +39,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 
 from factory_core.build_order import project_level
 from factory_core.reads import bd_json, has_branch, run_bounded
@@ -53,6 +55,13 @@ ROOT_LABEL = "project-root"
 # The reason a listed folder with no Beads carries, in place of bd's error, in both
 # `factory asks` and the roadmap entry (fac-as77.78).
 NO_BEADS_NOTE = "is not a Factory project yet (it has no Beads)"
+
+
+# How many of the slow outside reads run at once: enough to overlap the waits, few enough not to
+# crowd the Mac. Sixteen because a build's reads are process waits, and at sixteen a warm build
+# under load measured seconds faster than at eight (fac-as77.24.14). The status page and the
+# assistant door both read a Mac's projects beside one another at this many.
+PARALLEL_LIMIT = 16
 
 
 def project_name(repo):
@@ -184,6 +193,117 @@ def exported_beads(repo, limits=None):
             return None
         beads.append(row)
     return beads
+
+
+def beads_folder(repo):
+    """The .beads folder holding this repo's Beads store.
+
+    A linked worktree's own .beads holds no store — bd reads and writes
+    the main checkout's — so a folder whose .git is a file resolves to its
+    main checkout's. Anything else is the repo's own folder.
+    """
+    main = main_checkout(repo) if os.path.isfile(os.path.join(repo, ".git")) else repo
+    return os.path.join(main, ".beads")
+
+
+def beads_signature(folder):
+    """What names the state of a Beads store: its Dolt manifests' contents.
+
+    Embedded Dolt keeps one noms manifest per store under .beads, naming
+    the store's root. Reading the store leaves a manifest's bytes
+    untouched (bd rewrites its journal on open, which is why file times
+    and sizes cannot name the state), while every write — a comment, a
+    label, a priority — lands a new root and new manifest bytes. The
+    signature is those bytes, taken before a read: a write during the
+    read changes the manifest after it was taken, so the next caller
+    reads the project again rather than serving the read it raced.
+    A folder with no manifest — a store this reader does not know how
+    to name — answers None, and the caller simply reads every time.
+    """
+    found = []
+    for root, _dirs, files in os.walk(folder):
+        if "manifest" in files and os.path.basename(root) == "noms":
+            try:
+                with open(os.path.join(root, "manifest"), "rb") as handle:
+                    found.append((os.path.relpath(root, folder), handle.read()))
+            except OSError:
+                return None
+    return tuple(sorted(found)) if found else None
+
+
+# The last finished Beads reads, by store folder and by what the read was: a long-lived
+# server (the status page, the assistant door) re-reads only the projects whose store changed
+# since their last finished read of that kind. Holds finished reads only, each with the
+# signature it was read at, the moment that signature was taken — the start of the reading,
+# which an answer standing on it must not claim to be later than — and the moment it stops
+# being kept where it carries one (a ready answer kept only until a deferral it rests on
+# passes, when bd ready may answer differently with no write in the store).
+_BEADS_CACHE = {}
+
+
+_BEADS_CACHE_LOCK = threading.Lock()
+
+
+def beads_read_with_signature(repo, key, read, valid_until=None):
+    """One Beads read of a project, kept until its store changes.
+
+    Answers (rows or None, signature, taken at, taken at as a time).
+
+    `read` makes the read and answers its rows as a list, or None where bd could not answer;
+    `key` names which read it is, so reads of different shapes of the same store are kept
+    apart. The one keep-until-the-store-changes rule both long-lived servers share: the
+    signature is taken before the read, a store unchanged since its last finished read of
+    this kind answers that read again with that reading's signature and moments, and a
+    write during the read changes the signature after it was taken, so the next caller
+    reads the project again rather than serving the read it raced. A kept read past
+    `valid_until` (an ISO moment) is read again even where the store stands unchanged.
+    A store with no signature this reader can name is read every time, and a failed read
+    is never kept. Callers read the rows but never change them.
+    """
+    folder = beads_folder(repo)
+    signature = beads_signature(folder)
+    taken_at = time.monotonic()
+    taken_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if signature is not None:
+        with _BEADS_CACHE_LOCK:
+            cached = _BEADS_CACHE.get((folder, key))
+        if cached is not None and cached[0] == signature and (cached[4] is None or taken_iso < cached[4]):
+            return cached[3], cached[0], cached[1], cached[2]
+    rows = read()
+    if rows is None:
+        return None, signature, taken_at, taken_iso
+    if signature is not None:
+        with _BEADS_CACHE_LOCK:
+            _BEADS_CACHE[(folder, key)] = (signature, taken_at, taken_iso, rows, valid_until)
+    return rows, signature, taken_at, taken_iso
+
+
+def last_cached_beads(repo, key):
+    """The rows of a project's last finished read of this kind, or None when none ever finished.
+
+    None, not [], is no finished read: a store a finished read answered with no Beads holds [].
+
+    A finished read is never replaced by a failed one, so this is the last successful read
+    however old its signature now is, for a caller standing what it can on it while its own
+    read could not finish.
+    """
+    with _BEADS_CACHE_LOCK:
+        cached = _BEADS_CACHE.get((beads_folder(repo), key))
+    return cached[3] if cached is not None else None
+
+
+def exported_beads_with_signature(repo, limits=None):
+    """A project's exported Beads with the moment their reading started: (Beads or None, taken at).
+
+    None, not [], is the unreadable project, exactly as exported_beads answers. The reading is
+    `exported_beads` itself — the one read that carries labels, comments, statuses and
+    dependencies whole — so a caller that needs several facts from one project reads its Beads
+    once and takes them all from this, kept by beads_read_with_signature until its store changes.
+    """
+    rows, _signature, _taken_at, taken_iso = beads_read_with_signature(
+        repo, "export", lambda: exported_beads(repo, limits=limits)
+    )
+    return rows, taken_iso
 
 
 def has_beads_project(repo):

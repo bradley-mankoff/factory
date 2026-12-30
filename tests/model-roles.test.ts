@@ -853,7 +853,8 @@ function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
 	fs.symlinkSync(path.join(factory, "project-manager", "model-roles.ts"), path.join(pmAgent, "extensions", "model-roles.ts"));
 	copyInto(testProvider, path.join(pmAgent, "extensions", "reply-test-provider.ts"));
 	copyInto(chainsExtensionFile, path.join(pmAgent, "extensions", "chains.ts"));
-	copyInto(path.join(chainsPackageOf(chainsExtensionFile), "lib", "chains-rules.mjs"), path.join(pmAgent, "lib", "chains-rules.mjs"));
+	// The whole lib folder, as the package ships it: which files the extension's rules import is pi-chains' own business.
+	fs.cpSync(path.join(chainsPackageOf(chainsExtensionFile), "lib"), path.join(pmAgent, "lib"), { recursive: true });
 	fs.mkdirSync(pmAgent, { recursive: true });
 	fs.writeFileSync(path.join(pmAgent, "settings.json"), "{}\n");
 	fs.mkdirSync(path.dirname(homeChains), { recursive: true });

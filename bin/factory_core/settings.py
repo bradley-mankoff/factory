@@ -45,7 +45,11 @@ project choice it names that key as one resolved here: it hands back assignments
 shell can take in safely, each value quoted wherever it needs it so nothing it holds
 can run as a command, beside each warning said once. No other program reads the
 Profile itself; the installer and the guided setup ask this module too, from the
-tree each runs in (fac-as77.145.11).
+tree each runs in (fac-as77.145.11). One setting acts beyond its line: changing
+ASSISTANT_DOOR through `change_value`/`change_default` opens or closes the
+assistant door through factory_core/door/control.py in the same change, so the
+terminal command and the status page's Settings screen — the two faces that
+change settings — cannot disagree about the door (fac-as77.181.6).
 
 A setting whose change counts only after Apply is marked saved, not applied yet while
 the value in use differs from the one the last successful install ran with, both in
@@ -121,6 +125,17 @@ from factory_core.reads import git_at
 
 class Refused(Exception):
     """A setting read or change this module refused, in plain words for the caller to print."""
+
+
+class DoorRefused(Refused):
+    """A refusal from the assistant door action, already accounting for the door and the setting.
+
+    Callers add no "so nothing was changed" to these: a refused opening says
+    the setting was not changed, a refused closing says it is recorded no,
+    and a write that failed after the door moved says so beside the door.
+    Refusals from before the door moves (a value not allowed, a Profile that
+    cannot be rewritten) stay plain Refused, where nothing was changed is true.
+    """
 
 
 def _entry(key, name, description, kind, default, group, effect, **extra):
@@ -284,6 +299,19 @@ SETTINGS = [
         none_means="this Mac has no peer, so there is no GM link, `factory live` says nothing of another Mac, and a promotion's release stops on this Mac",
     ),
     _entry(
+        "MAIL_ADDRESS", "Address files are mailed to",
+        "The one address finished files are mailed to by `factory mail`, the verb the GM uses for a file the person asks for. The verb takes no address, so no request can name another recipient; with none set it sends nothing.",
+        "mail address", "", "Phone and peer", "at once",
+        allows_none=True,
+        none_means="no finished file can be mailed, because `factory mail` sends nothing",
+    ),
+    _entry(
+        "ASSISTANT_DOOR", "Whether the assistant door is open",
+        "Whether the person's own assistant can reach this Mac through the assistant door's public address. Changing it with factory settings opens or closes the door at once: opening installs the sign-in kit, starts the door server at every login and publishes port 8443 with Tailscale Funnel, and closing stops the server and takes port 8443 off the internet. Port 443, which carries the private status page, is never published. The GitHub sign-in entry the door needs stands in ~/.config/factory/assistant-door.env, readable only by its owner, and never in this Profile.",
+        "yes or no", "no", "Phone and peer", "at once",
+        confirmation="Anyone on the internet can reach the sign-in page on port 8443; only the person's own GitHub account is let through it.",
+    ),
+    _entry(
         "SPEC_REVIEW", "Whether a Spec waits for review",
         "Whether a Spec waits for the person's review before the planner splits it into Beads: ask puts every Spec to the person, and self approves a Spec in its own pane, asking only when it wants the person's judgment. A project chooses for itself with SPEC_REVIEW in its .archon/.env, and that value wins over this Mac's. A change counts at once, because who approves is read from the project's file each time it is asked.",
         "choice", "ask", "Landing and review", "at once",
@@ -358,6 +386,14 @@ _BY_PROJECT_KEY = {one["project_key"]: one for one in SETTINGS if one["project_k
 _SAFE_WORD = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")
 
 
+# One mail address: a local part, one @, and a domain of labels with a dot in it.
+# No spaces, no commas and no second @, so one value can never name two people.
+_MAIL_ADDRESS = re.compile(
+    r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
+)
+
+
 def profile_path():
     """The Profile this module reads and writes: `~/.config/factory/profile`."""
     return os.path.join(os.path.expanduser("~"), ".config", "factory", "profile")
@@ -427,6 +463,8 @@ def allowed_words(entry):
         return "any text on one line" + (", or none" if entry["allows_none"] else "")
     if kind == "address":
         return "an address with no spaces" + (", or none" if entry["allows_none"] else "")
+    if kind == "mail address":
+        return "one mail address" + (", or none" if entry["allows_none"] else "")
     if kind == "folder or file":
         return "a folder or file path on one line" + (", or none" if entry["allows_none"] else "")
     if kind == "add-ons":
@@ -547,6 +585,8 @@ def _canonical(entry, value):
             return ""
         _refuse_value(entry, value)
     if kind == "address" and any(character.isspace() for character in value):
+        _refuse_value(entry, value)
+    if kind == "mail address" and _MAIL_ADDRESS.fullmatch(value) is None:
         _refuse_value(entry, value)
     if kind == "folder or file" and value.startswith("~"):
         value = os.path.expanduser(value)
@@ -870,6 +910,8 @@ def _allowed_on_read(setting, value):
         return value.lower() in ("yes", "no")
     if kind == "address":
         return not any(character.isspace() for character in value)
+    if kind == "mail address":
+        return _MAIL_ADDRESS.fullmatch(value) is not None
     if kind == "add-ons":
         return addons_module.syntax_ok(value)
     if kind == "list of words":
@@ -2031,6 +2073,91 @@ def reset_value(key):
     moved with it; see `_change`.
     """
     return _change(key, _default(entry(key)))
+
+
+def _check_change(key, canonical):
+    """Refuses where writing `canonical` would be refused, writing nothing.
+
+    The read, rewrite and check `_change` runs under its lock, without the
+    write or the noting of the last good value: the same Profile refusals, in
+    the same words, before anything else has moved for the change.
+    """
+    setting = entry(key)
+    profile = os.path.realpath(profile_path())
+    with _locked(profile):
+        content, _existed, _mode = _read_profile(profile)
+        old_values = _sourced_values(profile)
+        old, _, _ = _resolve_setting(setting, old_values.get(setting["key"]), _read_last_good(), profile)
+        updated, splices = _rewritten(content, setting, canonical, profile)
+        if updated != content or canonical != old:
+            _checked(setting, canonical, content, updated, splices, profile)
+
+
+def _change_with_door(key, canonical):
+    """Writes one setting, opening or closing the assistant door where it is that setting.
+
+    The one change path `factory settings` and the status page's Settings screen
+    both go through, so the door cannot be opened or closed by changing its
+    setting in one place and silently not in the other. Returns `_change`'s
+    (old, new, moved) beside the door lines to print, none for any other
+    setting. The write is checked before the door moves, so a Profile that
+    cannot be written refuses with the door unmoved. A refused opening
+    likewise writes nothing. A refused closing does record `no` before
+    refusing: the person's wish to shut the door is the setting, and leaving
+    it `yes` would make the next install open the door he asked to close.
+    The closing's own refusal names what it left standing and, only where
+    its job file still stands, says the next install retries it. Where the
+    write still refuses after the door moved, an opening is closed again
+    (and a closing that fails there is named beside the writing refusal),
+    but a closing is left closed — a door the person asked shut is never
+    reopened to undo a writing failure, and the refusal says the setting
+    was not written.
+    """
+    if key != "ASSISTANT_DOOR":
+        old, new, moved = _change(key, canonical)
+        return old, new, moved, []
+    _check_change(key, canonical)
+    from factory_core.door import control as door_control
+
+    opening = canonical == "yes"
+    try:
+        lines = door_control.open_door() if opening else door_control.close_door()
+    except door_control.Refused as error:
+        # A door refusal may end in a command with no full stop; the setting
+        # sentence stands as its own, never run onto that command.
+        ended = str(error).endswith(".")
+        setting_words = " The setting was not changed." if opening else " The setting is recorded no."
+        if opening:
+            raise DoorRefused(f"{error}{'' if ended else '.'}{setting_words}")
+        try:
+            _change(key, canonical)
+        except Refused as write_error:
+            raise DoorRefused(f"{error}{'' if ended else '.'} The setting also could not be recorded ({write_error}), so it stands as it was.")
+        raise DoorRefused(f"{error}{'' if ended else '.'}{setting_words}")
+    try:
+        old, new, moved = _change(key, canonical)
+    except Refused as write_error:
+        if not opening:
+            raise DoorRefused(f"{write_error}; but the door was closed all the same and the setting was not written, so it still reads as it did")
+        try:
+            door_control.close_door()
+        except door_control.Refused as close_error:
+            raise DoorRefused(f"{write_error}; but the door it opened could not be closed again ({close_error})")
+        raise
+    return old, new, moved, lines
+
+
+def change_value(key, value):
+    """Sets one setting as `set_value` does, acting on the assistant door where it is that setting.
+
+    Returns (old, new, moved, door_lines); see `_change_with_door`.
+    """
+    return _change_with_door(key, _canonical(entry(key), value))
+
+
+def change_default(key):
+    """Returns one setting to its default as `reset_value` does, door included as above."""
+    return _change_with_door(key, _default(entry(key)))
 
 
 def _scan_line(line, in_single, in_double):

@@ -144,6 +144,29 @@ void test("a risky setting asks before it saves, and Cancel sends nothing", asyn
 	assert.deepEqual(sentBodies(screen), [{ key: "LANDING", value: "squash", confirmed: true }]);
 });
 
+void test("the assistant door asks before opening and asks nothing to close it", async () => {
+	const confirmation = "Anyone on the internet can reach the sign-in page on port 8443; only the person's own GitHub account is let through it.";
+	const door = (value: string) => setting("ASSISTANT_DOOR", "Whether the assistant door is open", { kind: "yes or no", value, options: [["yes", "yes"], ["no", "no"]], allowed: "yes or no", default: "no", confirmation });
+
+	const opening = await open(facts([door("no")]));
+	const openingBlock = blockOf(opening, "Whether the assistant door is open");
+
+	choiceIn(openingBlock).value = "yes";
+	await choiceIn(openingBlock).onchange?.();
+	await tap(button(openingBlock, "Save"));
+	assert.deepEqual(opening.sent, [], "opening the door asks first, and nothing is sent before he confirms");
+	assert.equal(withClass(openingBlock, "setting-confirmation")[0]?.hidden, false, "the question stands at the field for opening");
+
+	const closing = await open(facts([door("yes")]));
+	const closingBlock = blockOf(closing, "Whether the assistant door is open");
+
+	choiceIn(closingBlock).value = "no";
+	await choiceIn(closingBlock).onchange?.();
+	await tap(button(closingBlock, "Save"));
+	assert.deepEqual(sentBodies(closing), [{ key: "ASSISTANT_DOOR", value: "no" }], "closing the door asks for no confirmation: the save is sent at once");
+	assert.equal(withClass(closingBlock, "setting-confirmation")[0]?.hidden, true, "and no question about reaching the sign-in page stands when he is closing it");
+});
+
 void test("a risky setting saved untouched meets the server's question, never a confirmed sent unasked", async () => {
 	const confirmation = "This changes how finished work reaches the base branch in every project with no landing of its own.";
 	let saves = 0;

@@ -346,7 +346,11 @@ function askToSave(entry, resetting) {
   const proposed = resetting ? reprOfValue(setting, setting.default) : reprOfValue(setting, body.value);
   const differs = proposed !== entry.lastServer;
 
-  if (setting.confirmation && differs) {
+  // The assistant door's question asks before publishing port 8443; closing
+  // publishes nothing, so shutting it asks nothing, as the server answers it too.
+  const asksFirst = setting.confirmation && (setting.key !== 'ASSISTANT_DOOR' || (!resetting && body.value === 'yes'));
+
+  if (asksFirst && differs) {
     entry.pending = body;
     entry.confirmWords.textContent = setting.confirmation;
     entry.confirmBox.hidden = false;

@@ -571,16 +571,33 @@ def _apply_setting(key, value, resetting, confirmed):
     nothing was changed. A save forgets the served build, so the next poll rebuilds rather than
     serving data from before the change."""
     entry = settings.entry(key)
-    if entry["confirmation"] and not confirmed:
+    # The door's confirmation words ask before publishing port 8443; closing
+    # publishes nothing, so shutting it asks nothing — an off switch must not
+    # make a person confirm that anyone can reach the sign-in page.
+    opening_door = key == "ASSISTANT_DOOR" and not resetting and str(value).lower() == "yes"
+    if entry["confirmation"] and not confirmed and (key != "ASSISTANT_DOOR" or opening_door):
         return 409, entry["confirmation"], None
     try:
-        result = settings.reset_value(key) if resetting else settings.set_value(key, value)
+        # change_value/change_default, not set_value/reset_value: the one path
+        # the terminal command shares, so ASSISTANT_DOOR moved here opens or
+        # closes the door in this same save instead of only rewriting its line.
+        changed = settings.change_default(key) if resetting else settings.change_value(key, value)
     except settings.Refused as error:
+        # A refused closing has still recorded no (settings.py), so the served
+        # build would go on showing yes until it expires: forget it here too.
+        if key == "ASSISTANT_DOOR":
+            invalidate_cache()
         return 409, str(error), None
     invalidate_cache()
+    result = changed[:3]
     _old, new, moved = result
     shown = settings.shown_value(entry, new)
     message = f"{entry['name']} is back to its default ({shown})" if resetting else f"{entry['name']} is now {shown}"
+    # What the door action itself has to say — its address, the sentence for
+    # the assistant, the ordinary-word password warning — stands beside the
+    # saved value, so opening from here teaches what opening in a terminal does.
+    for door_line in changed[3]:
+        message += f" {door_line}"
     for other, before, after in moved:
         message += f"; {other['name']} moved from {settings.shown_value(other, before)} to {settings.shown_value(other, after)} with it"
     return 200, message, result

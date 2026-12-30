@@ -14,7 +14,8 @@ contributors to a store of their own. A linked worktree's Beads are its main che
 the file `.beads/broken` answers as a Beads database that cannot be read. `.beads/slow.json` names calls
 that take that many seconds first, by verb or by verb and Bead: {"list": 5, "comments alpha-2": 5}.
 When `BD_CALLS_LOG` names a file, every call is appended there as one line of its arguments, before any
-refusal, so a test can count how often a caller asked.
+refusal, so a test can count how often a caller asked. A project's lessons (`memories`, `remember`)
+stand in `.beads/stand-in-memories.json` beside the Beads, as {key: text}.
 
 When BD_STATE names a file, the Beads live there instead of in the repo: a JSON object holding
 the Beads as a list under "beads", with two hooks a test names in the same object: "unreadable"
@@ -38,8 +39,10 @@ OPTIONS = {
     "list": ("--status --type -t --label --parent --limit -n", "--all --json --flat --brief --no-parent"),
     "ready": ("--exclude-type --limit", "--json"),
     "export": ("", ""),
-    "show": ("", "--json"),
+    "show": ("", "--json --include-comments"),
     "comments": ("", "--json"),
+    "memories": ("", "--json"),
+    "remember": ("--key", ""),
     "comments add": ("", ""),
     "label list": ("", "--json"),
     "label add": ("", ""),
@@ -77,9 +80,9 @@ while rest:
         given[word] = [True]
     else:
         sys.exit(f"stand-in bd: no answer for {word} in {' '.join(args)}")
-# Without these bd answers in prose, which only `show` is asked for.
+# Without these bd answers in prose, which only `show` and `memories` are asked for.
 for needed in ("--silent", "--json"):
-    if needed in OPTIONS[verb][1].split() and needed not in given and verb != "show":
+    if needed in OPTIONS[verb][1].split() and needed not in given and verb not in ("show", "memories"):
         sys.exit(f"stand-in bd: no answer for {' '.join(args)} without {needed}")
 
 
@@ -143,7 +146,7 @@ if os.path.exists(os.path.join(repo, ".beads", "broken")):
 if not os.path.exists(store):
     sys.exit("Error: no beads database found\nHint: run 'bd where' to inspect the resolved workspace, or 'bd init' to create a new database\n"
              "      or set BEADS_DIR to point to your .beads directory")
-if verb in ("create", "update", "close", "label add", "label remove", "comments add"):
+if verb in ("create", "update", "close", "label add", "label remove", "comments add", "remember"):
     lock = open(os.path.join(os.path.dirname(store), "lock"), "w", encoding="utf8")
     fcntl.flock(lock, fcntl.LOCK_EX)
 with open(store, encoding="utf8") as handle:
@@ -210,13 +213,51 @@ def set_status(bead, status):
         bead.pop("close_reason", None)
 
 
+def defer_moment(bead):
+    """The moment a Bead's deferral names, or None where it names none a reader can date."""
+    import datetime
+
+    try:
+        moment = datetime.datetime.fromisoformat(str(bead.get("defer_until")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=datetime.timezone.utc)
+
+
+def deferred_until(bead, moment):
+    """Whether a Bead stands deferred past `moment`: its deferral names a later moment."""
+    defer = defer_moment(bead)
+    return defer is not None and defer > moment
+
+
 def held_back(bead):
-    """Whether a Bead, or one it is a piece of, waits for a Bead that is not closed."""
+    """Whether a Bead, or one it is a piece of, waits for a Bead that is not closed.
+
+    A deferral to a future moment on the Bead or an ancestor holds it the same way, as bd
+    ready holds a child whose Epic stands deferred."""
+    import datetime
+
+    moment = datetime.datetime.now(datetime.timezone.utc)
     while bead:
+        if deferred_until(bead, moment):
+            return True
         if any(other["id"] in bead.get("waits_for", []) and other.get("status") != "closed" for other in beads):
             return True
         bead = bead_called(bead.get("parent"))
     return False
+
+
+def ready_now(bead):
+    """Whether bd ready counts a Bead claimable now, deferrals included.
+
+    Open, or deferred to a moment already past (bd wakes it again, whatever its stored
+    status still says), and held by nothing: see held_back."""
+    import datetime
+
+    moment = datetime.datetime.now(datetime.timezone.utc)
+    status = bead.get("status", "open")
+    claimable = status == "open" or (status == "deferred" and defer_moment(bead) is not None and not deferred_until(bead, moment))
+    return claimable and not held_back(bead)
 
 
 def record(bead):
@@ -248,7 +289,10 @@ def row(bead):
         full["parent"] = parent
     if verb == "show":
         full["revision"] = "1"
-        if comments:
+        if "--include-comments" in given:
+            if comments:
+                full["comments"] = commented(bead)
+        elif comments:
             full["comments_omitted"] = True
     if verb == "export":
         full["_type"] = "issue"
@@ -271,14 +315,54 @@ def commented(bead):
     return [{"id": str(number), "issue_id": bead["id"], "author": "t", **comment} for number, comment in enumerate(bead.get("comments", []))]
 
 
-if verb == "export":
+def memories_path():
+    """Where this project's lessons stand in the stand-in: beside the Beads store."""
+    return os.path.join(os.path.dirname(store), "stand-in-memories.json")
+
+
+def load_memories():
+    """The lessons a project holds, {key: text}; none where none were planted."""
+    if not os.path.exists(memories_path()):
+        return {}
+    with open(memories_path(), encoding="utf8") as handle:
+        return json.load(handle)
+
+
+if verb == "remember":
+    content = " ".join(words)
+    if not content:
+        sys.exit("Error: memory content required")
+    stored = load_memories()
+    key = option("--key")
+    if not key:
+        slug = "-".join("".join(each for each in word.lower() if each.isalnum()) for word in content.split()[:4])
+        key, suffix = slug or "memory", 2
+        while key in stored:
+            key = f"{slug}-{suffix}"
+            suffix += 1
+    stored[key] = content
+    replace(memories_path(), json.dumps(stored))
+    print(f"Remembered [{key}]: {content}")
+elif verb == "memories":
+    stored = load_memories()
+    term = " ".join(words) or None
+    found = {name: text for name, text in sorted(stored.items()) if term is None or term.casefold() in name.casefold() or term.casefold() in text.casefold()}
+    if "--json" in given:
+        print(json.dumps({"schema_version": 1, **found}, sort_keys=True))
+    else:
+        print(f'Memories matching "{term}":' if term else f"Memories ({len(found)}):")
+        for name, text in found.items():
+            print(f"\n  {name}\n    {text}")
+        if found:
+            print()
+elif verb == "export":
     for bead in beads:
         print(json.dumps(row(bead)))
 elif verb in ("list", "ready"):
     skipped = option("--exclude-type", default="").split(",")
     found = [bead for bead in beads if bead.get("issue_type", "task") not in skipped]
     if verb == "ready":
-        found = [bead for bead in found if bead.get("status", "open") == "open" and not held_back(bead)]
+        found = [bead for bead in found if ready_now(bead)]
     status, kind, label = option("--status"), option("--type", "-t"), option("--label")
     if status:
         found = [bead for bead in found if bead.get("status", "open") in status.split(",")]

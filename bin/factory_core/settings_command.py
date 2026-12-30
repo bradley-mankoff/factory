@@ -43,6 +43,14 @@ change to it is refused in one plain sentence, and is left unchanged, as is
 a change whose result the shell could not parse; the programs that read only
 the priority floor read the last good floor from such a Profile, or no floor
 when none was ever noted, as the roadmap does (fac-as77.145.2).
+One setting acts beyond its line: ASSISTANT_DOOR opens or closes the assistant
+door at once, in the same change that writes it, through the settings module's
+`change_value`/`change_default` — the one path the status page's Settings
+screen shares, so changing it on the page cannot leave the door untouched
+while the page says it moved. A refused opening (Funnel not allowed in
+Tailscale, no GitHub sign-in entry) changes nothing and the setting stays
+closed; a refused closing records no (so nothing reopens the door) and ends
+non-zero naming what closing left standing.
 A change goes only through a Profile made of blank lines, comments and plain
 assignments — an optional `export`, `NAME=` and a word of ordinary characters,
 backslash escapes, quoted text and `$NAME` or `${NAME}` references, then
@@ -151,6 +159,7 @@ def settings(argv):
     args = [word for word in argv if word != "--json"]
     if len(args) > 3 or (len(args) == 3 and args[2] != "--here"):
         sys.exit(f"factory: settings takes no argument, --json, a setting key, a key and a value, a key and --default, a key and --here, or a key, a value or --default and --here\n{verb_usage('settings')}")
+    door_lines = []
     try:
         if not args:
             if as_json:
@@ -181,17 +190,27 @@ def settings(argv):
                 print(warning, file=sys.stderr)
             return
         elif args[1] == "--default":
-            old, new, moved = settings_module.reset_value(key)
+            old, new, moved, door_lines = settings_module.change_default(key)
         else:
-            old, new, moved = settings_module.set_value(key, args[1])
+            old, new, moved, door_lines = settings_module.change_value(key, args[1])
     except settings_module.Refused as error:
+        # A door refusal already accounts for the door and the setting; the
+        # suffix belongs only to refusals from before the door moved, where
+        # nothing was changed is true (a bad value, an unwritable Profile).
+        if isinstance(error, settings_module.DoorRefused):
+            sys.exit(f"factory: {error}")
         sys.exit(f"factory: {error}, so nothing was changed")
     if as_json:
-        print(json.dumps({
+        payload = {
             "key": key, "old": old, "new": new,
             "also_changed": [{"key": other["key"], "old": before, "new": after} for other, before, after in moved],
-        }, indent=2))
+        }
+        if door_lines:
+            payload["door"] = door_lines
+        print(json.dumps(payload, indent=2))
     else:
         print(f"factory: {key} changed from {_shown_setting_value(entry, old)} to {_shown_setting_value(entry, new)}")
+        for line in door_lines:
+            print(line)
         for other, before, after in moved:
             print(f"factory: {other['key']} changed from {_shown_setting_value(other, before)} to {_shown_setting_value(other, after)} with {key}")
