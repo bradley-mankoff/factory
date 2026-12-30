@@ -249,8 +249,8 @@ void test("the Runs page puts every Run under its Epic and project, whichever pa
 	assert.doesNotMatch(served, /(em|eo|pm)-alpha/, "no pane is named");
 	assert.deepEqual([waiting.state, building.state], ["asks", "building"]);
 	assert.deepEqual(building.steps, [
-		{ name: "work", on: "codex-a/gpt-6.1-lumen/high", state: "done" },
-		{ name: "review", on: "codex-a/claude-opus-5-6/high", state: "now", since: "2026-12-25T10:00:00Z" }, { name: "land", on: "", state: "next" },
+		{ name: "work", on: "codex-a/gpt-6.1-lumen/high", role: "work", state: "done" },
+		{ name: "review", on: "codex-a/claude-opus-5-6/high", role: "work", state: "now", since: "2026-12-25T10:00:00Z" }, { name: "land", on: "", role: null, state: "next" },
 	]);
 
 	const one = await runsData(page, "?project=alpha&epic=alpha-1");
@@ -268,7 +268,7 @@ function loopRun(step: string, nodes: Array<ReturnType<typeof loopStep>>) {
 		user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["rounds", `rounds.${step}`], nodes,
 		metadata: { terminal_graph: { node_ids: ["bead", "prompts", "rounds", "standards", "land"] }, workflow_source: { root: mac.capturedWorkflow() }, dispatch: { source: "global", pack: "factory", pack_workflow: "factory-build" } },
 	}]);
-	const session = (node: string, model: string, started: string) => mac.run("record", ["session", `s-${node}`, "run-step", "", "alpha", "work", "", "alpha-1.1", "run-1", "factory-build", node, "codex-a", model, "high", "1", "x", started, "", "", ""]);
+	const session = (node: string, model: string, started: string, role = "work") => mac.run("record", ["session", `s-${node}`, "run-step", "", "alpha", role, "", "alpha-1.1", "run-1", "factory-build", node, "codex-a", model, "high", "1", "x", started, "", "", ""]);
 
 	return { mac, session };
 }
@@ -315,6 +315,18 @@ void test("the Runs page lists every loop step from a first round still on its w
 		["standards", "", "next"],
 		["land", "", "next"],
 	]);
+});
+
+void test("the Runs page gives a Run and each of its steps the role its session recorded, and none where the session names none or a role the Factory does not have", async () => {
+	const { mac, session } = loopRun("spec", [loopStep("work", 2), loopStep("git-config", 2), loopStep("checks", 2), loopStep("work-finished", 2), loopStep("spec", 2, "running", "2026-12-25T11:00:00Z"), loopStep("verdict", 1)]);
+	session("rounds.work", "gpt-6.1-lumen", "2026-12-25T09:00:00Z", "work");
+	session("rounds.git-config", "gpt-6.1-lumen", "2026-12-25T09:15:00Z", "standards-review");
+	session("rounds.spec", "claude-opus-5-6", "2026-12-25T09:30:00Z", "review");
+	session("verdict", "gpt-6.1-lumen", "2026-12-25T09:45:00Z", "");
+	const page = await servePage(mac);
+	const [building] = everyRun(await runsData(page));
+	assert.equal(building.role, "review", "the Run's own line gives its current step's recorded role");
+	assert.deepEqual(building.steps.filter((each) => each.on).map((each) => [each.name, each.role ?? null]), [["work", "work"], ["git-config", null], ["spec", "review"], ["verdict", null]], "each step that shows what it runs on gives its session's role, and none where the session names none or a role the Factory does not have");
 });
 
 void test("a Run whose Bead cannot be read is named by the Bead's id, and an Epic without a short name by its title", async () => {

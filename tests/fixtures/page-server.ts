@@ -14,8 +14,12 @@ export type Run = {
 	waiting: boolean;
 	/** What it builds, by name. */
 	title: string;
-	/** Its step and what that step runs on. */
-	detail: string;
+	/** The step it is on, as read: “work” or “work, round 2”. */
+	step: string;
+	/** What that step runs on: its model and thinking level, no login. */
+	on: string;
+	/** The Factory role its session recorded, or null where it recorded none or one the Factory does not have; where the list of the Factory's roles could not be read, the recorded role stands unchecked. */
+	role: string | null;
 };
 
 export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
@@ -44,7 +48,7 @@ export type Ask = {
 	landing_context_unread?: boolean;
 };
 
-export type ManagerFacts = { pane: string; /** The model and thinking level it runs on, in one string: no login, no time, no usage. */ on: string };
+export type ManagerFacts = { pane: string; /** The model and thinking level it runs on, in one string: no login, no time, no usage. */ on: string; /** The Factory role its session recorded, or null where it recorded none or one the Factory does not have; where the list of the Factory's roles could not be read, the recorded role stands unchecked. */ role: string | null };
 
 export type Epic = {
 	id: string;
@@ -177,7 +181,9 @@ export type RunFacts = {
 	step: string;
 	/** The login, model and thinking level its step runs on. */
 	on: string;
-	steps: Array<{ name: string; on: string; state: "done" | "now" | "next"; since?: string }>;
+	/** The Factory role its step's session recorded, or null where it recorded none or one the Factory does not have; where the list of the Factory's roles could not be read, the recorded role stands unchecked. */
+	role: string | null;
+	steps: Array<{ name: string; on: string; role: string | null; state: "done" | "now" | "next"; since?: string }>;
 };
 
 export type RunsData = {

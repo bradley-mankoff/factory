@@ -5,17 +5,17 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openScreen, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
+import { all, openScreen, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
 import type { PageElement } from "./fixtures/page-browser.ts";
 import type { RunFacts, RunsData } from "./fixtures/page-server.ts";
 
 const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000 - 500).toISOString();
 
 const run = (id: string, title: string, more: Partial<RunFacts> = {}): RunFacts => ({
-	id, title, note: `${id} · factory-build`, state: "building", since: ago(37), step: "work", on: "codex-a/gpt-6.1-lumen/high",
+	id, title, note: `${id} · factory-build`, state: "building", since: ago(37), step: "work", on: "codex-a/gpt-6.1-lumen/high", role: null,
 	steps: [
-		{ name: "bead", on: "", state: "done" }, { name: "spec", on: "codex-b/gpt-6.1-lumen/low", state: "done" }, { name: "work", on: "codex-a/gpt-6.1-lumen/high", state: "now", since: ago(5) },
-		{ name: "checks", on: "", state: "next" },
+		{ name: "bead", on: "", role: null, state: "done" }, { name: "spec", on: "codex-b/gpt-6.1-lumen/low", role: null, state: "done" }, { name: "work", on: "codex-a/gpt-6.1-lumen/high", role: null, state: "now", since: ago(5) },
+		{ name: "checks", on: "", role: null, state: "next" },
 	],
 	...more,
 });
@@ -48,6 +48,15 @@ const open = async (first: RunsData, kept = new Map<string, string>(), address =
 /** The heading that folds what these words name. */
 const heading = (root: PageElement, words: string): PageElement => the(root, `the heading ${words}`, (each) => each.tagName === "BUTTON" && each.textContent.startsWith(words));
 const isOpen = (root: PageElement, words: string): boolean => heading(root, words).attributes.get("aria-expanded") === "true";
+
+/** Whether an element stands inside a button, where a tap on it would work that button. */
+const insideButton = (element: PageElement): boolean => {
+	for (let parent = element.parentNode; parent; parent = parent.parentNode) {
+		if (parent.tagName === "BUTTON") {return true;}
+	}
+
+	return false;
+};
 
 /** Whether the project, its Epic and the Run "The page folds" stand open. */
 const folds = (root: PageElement): Array<boolean> => ["alpha", "runs page", "The page folds"].map((each) => isOpen(root, each));
@@ -97,6 +106,35 @@ void test("a folded Run shows its name, time, step and what that runs on, and an
 	const opened = card(screen.body, "The page folds");
 	assert.deepEqual(seen(opened).slice(4), ["bead", "spec", "codex-b/gpt-6.1-lumen/low", "work", "5m", "checks", "alpha-1.2 · factory-build"]);
 	assert.deepEqual(["step-done", "step-now", "step-next"].map((each) => withClass(opened, each).map((step) => seen(step)[0])), [["bead", "spec"], ["work"], ["checks"]]);
+});
+
+void test("a Run's model and each step's model link to their role on the Chains page, a model with no role stands plain, and a tap on either link neither folds nor opens the Run it stands in", async () => {
+	const steps = [
+		{ name: "spec", on: "codex-b/claude-opus-5-6/low", role: "review", state: "done" as const },
+		{ name: "work", on: "codex-a/gpt-6.1-lumen/high", role: "work", state: "now" as const },
+		{ name: "checks", on: "codex-a/gpt-6.1-lumen/medium", role: null, state: "next" as const },
+	];
+
+	const screen = await open(facts([run("alpha-1.2", "The page folds", { role: "work", steps })]));
+	const links = () => withClass(screen.body, "on-link");
+	assert.deepEqual(links().map((each) => [each.tagName, each.textContent, each.href]), [["A", "codex-a/gpt-6.1-lumen/high", "http://mac.test/hub/chains/#work"], ["A", "codex-b/claude-opus-5-6/low", "http://mac.test/hub/chains/#review"]], "the Run's own line links its model's login, model and thinking level to its step's role on the Chains page, and the done step's link stands in the folded box below it");
+	assert.deepEqual(links().map(insideButton), [false, false], "neither link stands inside a heading button, where a tap would fold the Run: that, not the tap below, is what proves a tap on them folds nothing");
+	const foldsNow = (): Array<boolean> => [isOpen(screen.body, "alpha"), isOpen(screen.body, "runs page"), isOpen(screen.body, "The page folds")];
+	assert.deepEqual(foldsNow(), [true, true, false], "the project and its Epic start open and the Run folded");
+	await tap(links()[0]);
+	assert.deepEqual(foldsNow(), [true, true, false], "a tap on the Run's model link neither opens the Run nor folds its project or Epic");
+	await tap(heading(screen.body, "The page folds"));
+	assert.deepEqual(links().map((each) => [each.textContent, each.href]), [
+		["codex-a/gpt-6.1-lumen/high", "http://mac.test/hub/chains/#work"],
+		["codex-b/claude-opus-5-6/low", "http://mac.test/hub/chains/#review"],
+	], "opened, the done step's model links to its own role beside the Run's own line, and the step going now is not shown twice");
+	const plain = withClass(card(screen.body, "The page folds"), "step-next")[0];
+	assert.deepEqual([all(plain).some((each) => each.tagName === "A"), seen(plain)], [false, ["checks", "codex-a/gpt-6.1-lumen/medium"]], "a step whose facts name no role shows its model as plain text, with no link");
+	await tap(links()[1]);
+	assert.deepEqual(foldsNow(), [true, true, true], "a tap on a step's model link neither folds the open Run nor its project or Epic");
+	links()[1].focus();
+	await screen.show(facts([run("alpha-1.2", "The page folds", { role: "work", steps, since: ago(39) })]));
+	assert.equal(screen.document.activeElement, links()[1], "and a redraw with new facts gives the keyboard back to the step's model link where it stood, as it does to the Run's heading");
 });
 
 void test("red waits for him, green builds, amber is paused, grey has not started, and the step has its Run's colour", async () => {

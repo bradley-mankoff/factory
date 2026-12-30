@@ -128,6 +128,26 @@ function makeButton(text, onclick, label) {
   return button;
 }
 
+// What an agent runs on, as the words a screen already puts them in carry them: a link to
+// that agent's role on the Chains page (`chainsHref` is that page's address from the screen
+// drawing it, with its `#` — `chains/#` from the main page, `../chains/#` from the Runs
+// page) where the facts name a Factory role for it, and the same words as plain text where
+// they name none. A tap on the link stops there, as a tap on a heading control does, so it
+// never folds or opens the section or Run the words stand in; the link itself still opens
+// the Chains page. Callers wrap these words in the span their line already carries, so the
+// link takes that span's colour and place and is drawn as a small button (style.css
+// .on-link).
+function onElement(text, role, chainsHref) {
+  const element = makeElement(role ? 'a' : 'span', role ? 'on-link' : '', text);
+
+  if (role) {
+    element.href = chainsHref + encodeURIComponent(role);
+    element.onclick = (event) => { if (event && event.stopPropagation) {event.stopPropagation();} };
+  }
+
+  return element;
+}
+
 // The sidebar's pages, drawn fresh with each data arrival so a page this
 // Mac gains or loses appears and goes without a reload: Main itself, and
 // each other page it can serve, each address relative to this page (the

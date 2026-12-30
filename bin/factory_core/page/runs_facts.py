@@ -8,6 +8,7 @@ from typing import NamedTuple
 from urllib.parse import parse_qs
 
 from factory_core import epics, record, runs
+from factory_core.page.chains_screen import factory_roles
 from factory_core.page.reading import archon_timeout_seconds, beads_by_id, beads_of_projects, name_order
 from factory_core.projects import is_root_bead
 
@@ -72,7 +73,7 @@ def _steps_known(going):
     """
     found = {}
     for row in record.read(
-        f"SELECT run, node, login, model, thinking_level, started_at FROM sessions WHERE kind = 'run-step' AND run IN ({', '.join('?' * len(going))}) ORDER BY started_at",
+        f"SELECT run, node, role, login, model, thinking_level, started_at FROM sessions WHERE kind = 'run-step' AND run IN ({', '.join('?' * len(going))}) ORDER BY started_at",
         [run.id for run in going],
     ) if going else []:
         found.setdefault(row["run"], {})[runs.step_name(row["node"])] = row
@@ -106,14 +107,35 @@ def _on(step, with_login=True):
     return "/".join(part for part in parts if part)
 
 
+def _known_role(role, roles):
+    """The role a recorded session names, where it stands checked or unchecked, else None.
+
+    `roles` is the Factory's roles as `factory_roles` reads them now, or None where
+    that list could not be read. None and "" — a session that recorded no role —
+    give None, as does a recorded role the answered list does not hold, such as one
+    a retired Chain still names in a session row: the screen shows the model
+    without a link for those. Where the list itself never arrived (`roles` None)
+    the recorded role stands as recorded, unchecked: an answer that never arrived
+    is missing, never read as none (docs/conventions/running-other-tools.md
+    rule 2), and the Chains page opens safely folded at a name it does not hold,
+    so one failed read cannot take every link on both pages away with it."""
+    if not isinstance(role, str) or not role:
+        return None
+    return role if roles is None or role in roles else None
+
+
 def _by_project_and_id(beads):
     """Each project's Beads by id, by the project's name, from its Beads as they were read."""
     return {project: beads_by_id(rows) for project, rows in beads.items()}
 
 
 def _facts(going, by_project, with_login=True):
-    """Each Run going, with what both screens show of it."""
+    """Each Run going, with what both screens show of it: each step's `on` beside its `role`,
+    and the Run's own `on` and `role` from the step it is on now, each role the one its
+    session recorded where the Factory has it or where the list of its roles could not
+    be read — then it stands unchecked — else None (`_known_role`)."""
     known = _steps_known(going)
+    roles = factory_roles() if going else None
     found = []
     for run in going:
         steps = known.get(run.id, {})
@@ -121,7 +143,7 @@ def _facts(going, by_project, with_login=True):
         shown = []
         for place, name in enumerate(run.steps):
             step = steps.get(name, {})
-            entry = {"name": name, "on": _on(step, with_login), "state": "now" if name == run.step else "done" if place < done else "next"}
+            entry = {"name": name, "on": _on(step, with_login), "role": _known_role(step.get("role"), roles), "state": "now" if name == run.step else "done" if place < done else "next"}
             if name == run.step:
                 # Archon's start first: the record's may be an earlier round's.
                 entry["since"] = run.step_started_at or step.get("started_at") or run.started_at
@@ -129,7 +151,7 @@ def _facts(going, by_project, with_login=True):
         found.append({
             **name_of(run.bead, run.workflow, run.asked, by_project.get(run.project, {}))._asdict(),
             "id": run.id, "project": run.project, "paused": run.status == "paused", "since": run.started_at,
-            "step": runs.step_label(run), "on": _on(steps.get(run.step, {}), with_login), "steps": shown,
+            "step": runs.step_label(run), "on": _on(steps.get(run.step, {}), with_login), "role": _known_role(steps.get(run.step, {}).get("role"), roles), "steps": shown,
         })
     return found
 
@@ -148,7 +170,10 @@ def run_lines_by_project(going, beads):
     beside whether `going` was read at all: (lines, known). While Archon cannot say which Runs are
     going (`going` None) the lines last shown stand and known is False, so no count is made from
     them. A line shows what the Run builds and what its step runs on only — its
-    model and thinking level, no login — and no Bead id and no Workflow name, which the Runs page keeps."""
+    step, its model and thinking level, no login — and no Bead id and no Workflow name, which the Runs page keeps.
+    The step, the `on` words and the step session's `role` stand as separate fields, as a step
+    entry and a Manager's facts carry them, so the screen can link the `on` words alone to
+    that role on the Chains page and leave the step's name plain text."""
     global _LAST_RUN_LINES
     if going is None:
         with _LAST_RUN_LINES_LOCK:
@@ -157,7 +182,7 @@ def run_lines_by_project(going, beads):
     for run in sorted(_facts(going, _by_project_and_id(beads), with_login=False), key=lambda run: not run["paused"]):
         lines.setdefault(run["project"], []).append({
             "epic_id": run["epic_id"], "title": run["title"],
-            "waiting": run["paused"], "detail": " · ".join(part for part in (run["step"], run["on"]) if part),
+            "waiting": run["paused"], "step": run["step"], "on": run["on"], "role": run["role"],
         })
     with _LAST_RUN_LINES_LOCK:
         _LAST_RUN_LINES = copy.deepcopy(lines)
@@ -183,7 +208,7 @@ def _starts_waiting(starts, kept, by_project):
 def _run_shown(run, asked):
     """One Run as the page gets it. It `asks` while an open question waits for it, and `asked` holds those Runs."""
     state = "building" if not run["paused"] else "asks" if run["id"] in asked else "paused"
-    return {"state": state, **{name: run[name] for name in ("id", "title", "note", "since", "step", "on", "steps")}}
+    return {"state": state, **{name: run[name] for name in ("id", "title", "note", "since", "step", "on", "role", "steps")}}
 
 
 def _project_shown(project, going, asked):

@@ -42,7 +42,7 @@
   --radius-round: 1e5px;
 }
 
-/* Open Props shadows (1.7.23 values): the one shadow the rules below use, and the values its dark scheme redefines. */
+/* Open Props shadows (1.7.23 values): the shadows the rules below use — --shadow-2 for things to tap, and --shadow-deep, deeper still, for a model to tap — and the values their dark scheme redefines. --shadow-deep has its own colour because --shadow-color is near black in dark, where the ground behind a model link is near black too: a shadow in that colour would draw nothing there. Its dark colour is therefore lighter than that ground, so the deeper shadow shows in either scheme. */
 :where(html) {
   --shadow-color: 220 3% 15%;
   --shadow-strength: 1%;
@@ -51,12 +51,17 @@
   --shadow-2:
     0 3px 5px -2px hsl(var(--shadow-color) / var(--shadow-strength-4)),
     0 7px 14px -5px hsl(var(--shadow-color) / var(--shadow-strength-6));
+  --shadow-deep-color: var(--shadow-color);
+  --shadow-deep:
+    0 1px 2px hsl(var(--shadow-deep-color) / 34%),
+    0 4px 8px -1px hsl(var(--shadow-deep-color) / 44%);
 }
 
 @media (prefers-color-scheme: dark) {
   :where(html) {
     --shadow-color: 220 40% 2%;
     --shadow-strength: 25%;
+    --shadow-deep-color: 220 15% 32%;
   }
 }
 
@@ -198,10 +203,12 @@ details details details { margin-left: var(--size-4); }
 .manager-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--size-3); row-gap: var(--size-1); color: var(--muted); font-size: var(--font-size-fluid-0); margin: var(--size-1) 0; min-width: 0; }
 .manager-on { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
 .run-lines { margin: var(--size-1) 0; min-width: 0; }
-.run-line { display: flex; flex-wrap: wrap; column-gap: var(--size-3); font-size: var(--font-size-fluid-0); min-width: 0; }
+.run-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--size-1) var(--size-3); margin-bottom: var(--size-2); font-size: var(--font-size-fluid-0); min-width: 0; }
 .run-line-title { overflow-wrap: anywhere; min-width: 0; }
 .run-line-detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
 .run-line-waiting .run-line-title { color: var(--failed); font-weight: var(--font-weight-6); }
+/* What an agent runs on, where the facts name its role, as a link to that role on the Chains page: a small button in its own words' colour. Its edge is twice as thick, its shadow deeper and the space around its words wider than the Human first saw, because he asked for each (fac-as77.183.2, 2026-12-29), so a line that holds one is as high as the button. A long model name wraps inside it. */
+.on-link { display: inline-block; box-sizing: border-box; max-width: 100%; color: inherit; text-decoration: none; background: var(--surface); border: var(--border-size-2) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-deep); padding: var(--size-1) var(--size-2); }
 .ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; margin-top: var(--size-1); }
 .ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--size-1) 0; }
 .ask a { overflow-wrap: anywhere; }

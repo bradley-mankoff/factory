@@ -1,4 +1,5 @@
-"""What each Manager last answered on: its login, model and thinking level.
+"""What each Manager last answered on: its login, model, thinking level and the role
+its session recorded.
 
 The main page's Manager lines show the model and thinking level and nothing
 with it — no login, no time, no usage there. The login a Manager last answered
@@ -6,11 +7,17 @@ on stands in its turn here for the panel at the top of the main page, which
 shows the usage of each account in use and nowhere else on that page.
 """
 from factory_core import managers
-from factory_core.page.runs_facts import _on
+from factory_core.page.chains_screen import factory_roles
+from factory_core.page.runs_facts import _known_role, _on
 
 
 def latest_manager_turns(up=None):
-    """What each running Manager last answered on, by its label: {label: {login, model, thinking_level}}.
+    """What each running Manager last answered on, by its label: {label: {login, model, thinking_level, role}}.
+
+    `role` is the one its session recorded, where it is a role the Factory has or
+    the list of its roles could not be read, else None (`_known_role` in
+    runs_facts.py, the same check a Run's steps get), read against the Factory's
+    roles once here, not once per Manager.
 
     A Manager that has not answered yet has no turn here, though the record
     already names its model and thinking level: its section shows no line
@@ -18,8 +25,12 @@ def latest_manager_turns(up=None):
     (`managers.running()` in the same breath), stands in for that read, so a
     build or a re-read reads the record once for both answers (fac-as77.24.16).
     """
+    roles = factory_roles()
     return {
-        manager.label: {"login": manager.login, "model": manager.model, "thinking_level": manager.thinking_level}
+        manager.label: {
+            "login": manager.login, "model": manager.model, "thinking_level": manager.thinking_level,
+            "role": _known_role(manager.session_role, roles),
+        }
         for manager in (managers.running() if up is None else up)
         if manager.last_answer_at and manager.model
     }
@@ -88,10 +99,13 @@ def providers_in_use(logins, snapshot):
 
 
 def manager_fact(pane, turns):
-    """One Manager section's facts: {pane, on}, `on` its model and thinking level as `_on` writes them
-    without the login, as the main page shows them. A pane with no turn in the record has no facts, and
-    the section shows no line."""
+    """One Manager section's facts: {pane, on, role}, `on` its model and thinking level as `_on` writes them
+    without the login, as the main page shows them, and `role` the role its session recorded
+    where the Factory has it or its list could not be read, else None — the same field a
+    Run's step and a build's line carry,
+    so the screen links the `on` words to that role on the Chains page or leaves them plain
+    text. A pane with no turn in the record has no facts, and the section shows no line."""
     turn = turns.get(pane) if isinstance(pane, str) else None
     if turn is None:
         return None
-    return {"pane": pane, "on": _on(turn, with_login=False)}
+    return {"pane": pane, "on": _on(turn, with_login=False), "role": turn.get("role") or None}

@@ -8,12 +8,12 @@ import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { PROFILE_ENDING_DEMOS_LINK, factoryHome, root } from "./fixtures/factory-home.ts";
+import { PROFILE_ENDING_DEMOS_LINK, factoryHome, promised, root } from "./fixtures/factory-home.ts";
 import type { ArchonRun, Bead, Home } from "./fixtures/factory-home.ts";
 import { asksOf, pause, servePage } from "./fixtures/page-server.ts";
-import type { Ask, PageData, PageServer, Run } from "./fixtures/page-server.ts";
+import type { Ask, PageData, PageServer, Run, RunsData } from "./fixtures/page-server.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const notices = (mac: Home, pane: string): string => {
@@ -35,7 +35,7 @@ const epic = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Epic
 const task = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Bead ${id}`, issue_type: "task", ...more });
 
 /** A Run line as the main page is given it. */
-const line = (each: Run): Array<string> => [each.title, each.detail];
+const line = (each: Run): Array<string> => [each.title, each.step, each.on];
 
 /** Puts an Ask as a Manager does. */
 const ask = (mac: Home, folder: string, id: string, kind: string, question: string, pane = ""): void => {
@@ -140,18 +140,18 @@ void test("each project with something open or going has a section, in the perso
 	assert.deepEqual([beta?.open_epics, beta?.epics], [1, []], "a resting Epic has no section and stands in its project's count");
 
 	const [first] = data.projects.slice(-1);
-	assert.deepEqual(first.runs?.map(line), [["Which feed is best?", ""]], "a research Run, asking on no Bead, stands at the project's own level");
+	assert.deepEqual(first.runs?.map(line), [["Which feed is best?", "", ""]], "a research Run, asking on no Bead, stands at the project's own level");
 	assert.deepEqual(first.asks.map((each) => each.question), ["A question on the project itself?"], "a question on the root Bead stands at the project's own level");
 	assert.deepEqual(first.epics.map((each) => each.id), ["alpha-1", "alpha-3", "alpha-2"], "Epic sections stand by the Epic's priority, then by name");
 	const [held, third, second] = first.epics;
 	assert.deepEqual([held.name, held.run_count, held.asks.map((each) => each.question)], ["mobile page", 2, ["Should the second Bead start today?"]], "one section for the Epic, named by its short name, its question under it whoever asked it");
 	assert.deepEqual([first.open_asks, first.epics.map((each) => each.ask_count)], [2, [1, 0, 0]], "the facts hold how many questions wait in each section, the project's with its Epics'");
 	assert.deepEqual([held.manager?.pane, held.manager?.on], ["eo-alpha-alpha-1", "owner-model/high"], "the section carries its Epic Owner's facts — its model and thinking level only — never its Epic Manager's");
-	assert.deepEqual(Object.keys(held.manager ?? {}).sort(), ["on", "pane"], "no login, no time of its last answer and no usage stands in an Epic Owner's facts");
+	assert.deepEqual(Object.keys(held.manager ?? {}).sort(), ["on", "pane", "role"], "no login, no time of its last answer and no usage stands in an Epic Owner's facts");
 	assert.ok(!JSON.stringify(held.manager).includes("owner-login"), "the Epic Owner's login is not in its facts at all");
-	assert.deepEqual(held.runs?.map(line), [["Bead alpha-1.1", "work · gpt-6.1-lumen/high"], ["Epic review", ""]], "each of an Epic's Runs stands under it, whichever pane started it");
-	assert.deepEqual([third.name, third.manager ?? null, third.runs?.map(line)], ["aardvark list", null, [["Bead alpha-3.1", ""]]], "an Epic with only a Run going has a section, with nothing when no Owner runs");
-	assert.deepEqual([second.name, second.runs?.map(line)], ["Epic alpha-2", [["Bead alpha-2.1", ""]]]);
+	assert.deepEqual(held.runs?.map(line), [["Bead alpha-1.1", "work", "gpt-6.1-lumen/high"], ["Epic review", "", ""]], "each of an Epic's Runs stands under it, whichever pane started it");
+	assert.deepEqual([third.name, third.manager ?? null, third.runs?.map(line)], ["aardvark list", null, [["Bead alpha-3.1", "", ""]]], "an Epic with only a Run going has a section, with nothing when no Owner runs");
+	assert.deepEqual([second.name, second.runs?.map(line)], ["Epic alpha-2", [["Bead alpha-2.1", "", ""]]]);
 	assert.doesNotMatch(JSON.stringify([first.runs, ...first.epics.flatMap((each) => each.runs ?? [])]), /(em|eo|pm)-alpha|factory-(build|research|epic-review)/, "a Run's line on the main page names no pane and no Workflow");
 	assert.deepEqual(asksOf(data, "gamma").map((each) => [each.kind, each.run, each.question]), [["gate", "run-gate", "Does it look right?"]]);
 });
@@ -261,8 +261,76 @@ void test("the GM, the Project Manager and the Epic Owner each carry only the mo
 	const alphaEntry = data.projects.find((each) => each.project === "alpha");
 	assert.deepEqual([alphaEntry?.manager?.pane, alphaEntry?.manager?.on], ["pm-alpha", "pm-model/medium"], "the Project Manager carries its model and thinking level");
 	assert.deepEqual(alphaEntry?.epics[0]?.manager?.on, "eo-model/low", "the Epic Owner carries its model and thinking level");
-	assert.deepEqual([Object.keys(data.gm ?? {}).sort(), Object.keys(alphaEntry?.manager ?? {}).sort()], [["on", "pane"], ["on", "pane"]], "no login, no time and no usage stands in the GM's or the Project Manager's facts");
+	assert.deepEqual([Object.keys(data.gm ?? {}).sort(), Object.keys(alphaEntry?.manager ?? {}).sort()], [["on", "pane", "role"], ["on", "pane", "role"]], "no login, no time and no usage stands in the GM's or the Project Manager's facts");
 	assert.ok(!JSON.stringify([data.gm, alphaEntry?.manager, alphaEntry?.epics[0]?.manager]).includes("-login"), "no Manager's login is in the facts the main page is given");
+});
+
+void test("each Manager's facts and each build's line give the role its session recorded, and none where the session names none or a role the Factory does not have", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" }), task("alpha-1.2", { parent: "alpha-1" })] });
+	const beta = mac.project("beta", { beads: [epic("beta-1")] });
+	const at = new Date().toISOString();
+
+	const session = (id: string, label: string, folder: string, sessionRole: string, epicId: string, model: string, pid: number) => {
+		assert.equal(mac.run("record", ["manager-state", String(pid), "idle", id, ""]).status, 0);
+		assert.equal(mac.run("record", ["session", id, "manager", label, folder, sessionRole, epicId, "", "", "", "", "a-login", model, "high", String(pid), "x", at, at, at, ""]).status, 0);
+	};
+
+	const gm = mac.manager("gm", { role: "gm", folder: mac.home, state: "idle" });
+	const pm = mac.manager("pm-alpha", { role: "pm", folder: alpha, state: "idle" });
+	const eo = mac.manager("eo-alpha-alpha-1", { role: "eo", epic: "alpha-1", folder: alpha, state: "idle" });
+	const pmBeta = mac.manager("pm-beta", { role: "pm", folder: beta, state: "idle" });
+	session("gm-session", "gm", mac.home, "gm", "", "gm-model", gm.pid);
+	session("pm-session", "pm-alpha", alpha, "pm", "", "pm-model", pm.pid);
+	// The Epic Owner's session runs on a retired role's Chain seat: the session's role stands, not the Manager's own.
+	session("eo-session", "eo-alpha-alpha-1", alpha, "spec-review", "alpha-1", "eo-model", eo.pid);
+	session("pm-beta-session", "pm-beta", beta, "", "", "beta-model", pmBeta.pid);
+	mac.runs([
+		run("run-build", "alpha", { user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["work"] }),
+		run("run-old", "alpha", { user_message: "em-alpha-alpha-1 · alpha-1.2", active_nodes: ["work"] }),
+	]);
+	const stepSession = (id: string, beadId: string, runId: string, role: string, model: string) => assert.equal(mac.run("record", ["session", id, "run-step", "", "alpha", role, "alpha-1", beadId, runId, "factory-build", "work", "a-login", model, "high", "1", "x", at, "", "", ""]).status, 0);
+	stepSession("s-build", "alpha-1.1", "run-build", "work", "build-model");
+	stepSession("s-old", "alpha-1.2", "run-old", "standards-review", "old-model");
+	const page = await servePage(mac);
+	const data = await page.data();
+	const alphaEntry = data.projects.find((each) => each.project === "alpha");
+	const betaEntry = data.projects.find((each) => each.project === "beta");
+	assert.deepEqual([data.gm?.role, alphaEntry?.manager?.role, alphaEntry?.epics[0]?.manager?.role ?? null, betaEntry?.manager?.role ?? null], ["gm", "pm", null, null], "the GM and the Project Manager give their sessions' roles, the Epic Owner whose session names a role the Factory does not have and the Project Manager whose session names none give none");
+	assert.deepEqual(Object.keys(data.gm ?? {}).sort(), ["on", "pane", "role"], "the role stands beside the model, and no login with it");
+	assert.deepEqual(alphaEntry?.epics[0]?.runs?.map((each) => [each.title, each.step, each.on, each.role ?? null]), [["Bead alpha-1.1", "work", "build-model/high", "work"], ["Bead alpha-1.2", "work", "old-model/high", null]], "each build's line gives its step, what it runs on and its session's role, and none where the session's role is one the Factory does not have");
+});
+
+void test("where the list of the Factory's roles cannot be read, the facts keep the role each session recorded instead of reading the missing list as no role", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" })] });
+	const at = new Date().toISOString();
+
+	const session = (id: string, label: string, folder: string, sessionRole: string, epicId: string, model: string, pid: number) => {
+		assert.equal(mac.run("record", ["manager-state", String(pid), "idle", id, ""]).status, 0);
+		assert.equal(mac.run("record", ["session", id, "manager", label, folder, sessionRole, epicId, "", "", "", "", "a-login", model, "high", String(pid), "x", at, at, at, ""]).status, 0);
+	};
+
+	const gm = mac.manager("gm", { role: "gm", folder: mac.home, state: "idle" });
+	const pm = mac.manager("pm-alpha", { role: "pm", folder: alpha, state: "idle" });
+	const eo = mac.manager("eo-alpha-alpha-1", { role: "eo", epic: "alpha-1", folder: alpha, state: "idle" });
+	session("gm-session", "gm", mac.home, "gm", "", "gm-model", gm.pid);
+	session("pm-session", "pm-alpha", alpha, "", "", "pm-model", pm.pid);
+	session("eo-session", "eo-alpha-alpha-1", alpha, "eo", "alpha-1", "eo-model", eo.pid);
+	mac.runs([run("run-build", "alpha", { user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["work"], metadata: { terminal_graph: { node_ids: ["work", "land"] } } })]);
+	assert.equal(mac.run("record", ["session", "s-build", "run-step", "", "alpha", "work", "alpha-1", "alpha-1.1", "run-build", "factory-build", "work", "a-login", "build-model", "high", "1", "x", at, "", "", ""]).status, 0);
+	// The page's server run from a copied bin/ whose one list of roles cannot be read, as in tests/page-chains.test.ts.
+	const copied = join(dirname(mac.home), "copied-bin-roles");
+	cpSync(join(root, "bin"), copied, { recursive: true, filter: (from) => !from.includes("__pycache__") });
+	writeFileSync(join(copied, "archon-roles"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+	const page = await servePage(mac, {}, copied);
+	const data = await page.data();
+	const alphaEntry = data.projects.find((each) => each.project === "alpha");
+	assert.deepEqual([data.gm?.role, alphaEntry?.manager?.role ?? null, alphaEntry?.epics[0]?.manager?.role], ["gm", null, "eo"], "a Manager whose session recorded a role keeps it unchecked where the list could not be read, and one whose session recorded none still gives none");
+	assert.deepEqual(alphaEntry?.epics[0]?.runs?.map((each) => each.role ?? null), ["work"], "and a build's line keeps its step session's recorded role the same way");
+	const runs = promised<RunsData>((await page.ask("/runs/data.json")).body);
+	const shown = runs.projects?.[0]?.epics[0]?.runs[0];
+	assert.deepEqual([shown?.role, shown?.steps.map((each) => each.role ?? null)], ["work", ["work", null]], "and the Runs page's Run and its steps keep their recorded roles while the list is unread");
 });
 
 void test("providers in use name each account a running Manager last answered on and a going Run's current step runs on, once per account, with its limits, and no login of a step that is over", async () => {

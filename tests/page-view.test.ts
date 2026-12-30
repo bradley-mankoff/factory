@@ -14,12 +14,12 @@ const ask = (more: Partial<Ask> = {}): Ask => ({ id: "q-1", bead: "alpha-1", run
 const epic = (id: string, name: string, more: Partial<Epic> = {}): Epic => ({ id, name, run_count: 0, ask_count: more.asks?.length ?? 0, asks: [], runs: [], manager: null, ...more });
 const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, open_epics: 0, open_asks: (more.asks?.length ?? 0) + (more.epics ?? []).reduce((total, each) => total + (each.asks?.length ?? 0), 0), run_count: 0, asks: [], runs: [], epics: [], ...more });
 const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, epics: 0, runs: 0 }, projects, ...more });
-const run = (title: string, detail: string, more: Partial<Run> = {}): Run => ({ waiting: false, title, detail, ...more });
+const run = (title: string, step: string, on: string, more: Partial<Run> = {}): Run => ({ waiting: false, title, step, on, role: null, ...more });
 
 /** One project with an Epic section, holding these questions, and those at the project's own level. */
 const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([project("alpha", { asks, epics: [epic("alpha-1", "The page", { asks: below })] })]);
 const withRuns = (runs: Array<Run>): PageData => facts([project("alpha", { epics: [epic("alpha-1", "The page", { runs })] })]);
-const answeredNow = (more: Partial<ManagerFacts>): ManagerFacts => ({ pane: "pm-alpha", on: "claude-opus-5-6/high", ...more });
+const answeredNow = (more: Partial<ManagerFacts>): ManagerFacts => ({ pane: "pm-alpha", on: "claude-opus-5-6/high", role: null, ...more });
 
 /** One meters item at the fraction used named, coloured as usage-bar colours it. */
 const meterItem = (name: string, fraction: number, color: string) => ({ name, fraction, value: { text: `${Math.round(fraction * 100)}% used`, value: Math.round(fraction * 100), unit: "%", color }, resetsAt: "2099-01-01T00:00:00Z" });
@@ -41,6 +41,15 @@ const open = async (first: PageData, said: { status?: number; message: string } 
 const askOn = (screen: { body: PageElement }, question: string): PageElement => the(screen.body, `the question ${question}`, (each) => each.className === "ask" && each.textContent.includes(question));
 const headings = (root: PageElement): Array<string> => root.kids.filter((each) => each.tagName === "DETAILS").map((each) => (each.kids[0]?.textContent ?? "").split(" ·")[0]);
 const words = (root: PageElement): string => seen(root).join(" ");
+
+/** Whether an element stands inside a section heading, where a tap on it would fold the section. */
+const insideSummary = (element: PageElement): boolean => {
+	for (let parent = element.parentNode; parent; parent = parent.parentNode) {
+		if (parent.tagName === "SUMMARY") {return true;}
+	}
+
+	return false;
+};
 
 /** A picture file a person could pick or paste: its bytes are the least of its kind, as a real photo's would be read. */
 const pictureFile = (name: string, type: string, bytes: string): PictureFile => ({ name, type, bytes });
@@ -100,7 +109,7 @@ const priorityMessageAfterChange = async (said: { status?: number; message: stri
 };
 
 void test("the page counts what is going and gives each project and Epic a heading, one or many in words that agree", async () => {
-	const one = epic("alpha-1", "The page", { run_count: 1, runs: [run("Every Run is named", "work · gpt high")] });
+	const one = epic("alpha-1", "The page", { run_count: 1, runs: [run("Every Run is named", "work", "gpt high")] });
 	const screen = await open(facts([project("alpha", { open_epics: 2, run_count: 1, epics: [one] })], { counts: { projects: 1, epics: 1, runs: 1 } }));
 	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic · 1 Run in motion");
 	assert.match(section(screen.body, "alpha ·").kids[0].textContent, /2 Epics · 1 Run$/, "the project's heading counts its resting Epics too, though only one has a section");
@@ -126,18 +135,18 @@ void test("the page counts what is going and gives each project and Epic a headi
 });
 
 void test("each Run is a line under its Epic, one that waits marked, and the lines follow the facts", async () => {
-	const carrying = { ...run("Every Run is named", "ask · gpt high", { waiting: true }), epic: "mobile page", note: "alpha-1.1 · factory-build" };
-	const screen = await open(withRuns([carrying, run("Which feed?", "")]));
+	const carrying = { ...run("Every Run is named", "ask", "gpt high", { waiting: true }), epic: "mobile page", note: "alpha-1.1 · factory-build" };
+	const screen = await open(withRuns([carrying, run("Which feed?", "", "")]));
 	const lines = () => withClass(section(screen.body, "The page"), "run-line").map((line) => line.kids.map((part) => part.textContent));
 	assert.deepEqual(lines(), [["Every Run is named", "ask · gpt high"], ["Which feed?"]], "a line shows its name, its step and what that runs on, and no Bead's id or Workflow beside them");
 	assert.equal(withClass(screen.body, "run-line-waiting").length, 1);
 	section(screen.body, "The page").open = true;
-	await screen.show(withRuns([run("Which feed?", "work · gpt-6.1-lumen/high")]));
+	await screen.show(withRuns([run("Which feed?", "work", "gpt-6.1-lumen/high")]));
 	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["Which feed?", "work · gpt-6.1-lumen/high"]], true], "a build's line shows its step and its model and thinking level, with no login before them");
 	await screen.show(withRuns([]));
 	assert.equal(withClass(screen.body, "run-lines").length, 0);
-	await screen.show(facts([project("alpha", { runs: [run("Epic review", "work · gpt high")] })]));
-	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "work · gpt high"]], "one at the project's own level shows the same, and nothing else");
+	await screen.show(facts([project("alpha", { runs: [run("Epic review", "work", "gpt high")] })]));
+	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "work ·", "gpt high"]], "one at the project's own level shows the same, and nothing else");
 });
 
 void test("a Manager's line says only its model and thinking level: no login, no time of its last answer and no usage bar, and no line where the facts hold none", async () => {
@@ -165,7 +174,7 @@ void test("the GM's line starts with GM at the top beside the priority floor, th
 
 	const screen = await open(withGm);
 	const rows = () => withClass(screen.body, "manager-facts");
-	assert.deepEqual(rows().map((each) => seen(each)), [["GM muse-ember-1.1/xhigh"], ["claude-opus-5-6/high"], ["gpt-6.1-lumen/medium"]], "the GM first at the top, its line starting with GM, then the Project Manager and the Epic Owner, each showing only its model and thinking level: no login, no time, no usage");
+	assert.deepEqual(rows().map((each) => seen(each)), [["GM", "muse-ember-1.1/xhigh"], ["claude-opus-5-6/high"], ["gpt-6.1-lumen/medium"]], "the GM first at the top, its line starting with GM, then the Project Manager and the Epic Owner, each showing only its model and thinking level: no login, no time, no usage");
 	const global = screen.document.getElementById("global");
 	assert.ok(global);
 	assert.deepEqual(global.kids.map((each) => each.className), ["", "manager-facts", "global-limit", "global-limit"], "the GM's line stands in the top section directly under the priority floor row and above the limits");
@@ -173,6 +182,42 @@ void test("the GM's line starts with GM at the top beside the priority floor, th
 	assert.ok(rows()[0] && global.kids.includes(rows()[0]), "the first Manager line on the page is the GM's, inside the top section");
 	await screen.show(facts([project("alpha", { manager: answeredNow({}) })], { gm: null }));
 	assert.deepEqual(rows().map((each) => seen(each)), [["claude-opus-5-6/high"]], "a GM that does not run shows no line at the top");
+});
+
+void test("a Manager's model and a build's model link to their role on the Chains page, a model with no role stands plain, and a tap on either link neither folds nor opens the section it stands in", async () => {
+	const data = facts([
+		project("alpha", {
+			manager: answeredNow({ role: "pm" }),
+			epics: [epic("alpha-1", "The page", {
+				manager: answeredNow({ pane: "eo-alpha-alpha-1", on: "gpt-6.1-lumen/medium", role: "eo" }),
+				runs: [run("Builds the page", "work", "gpt-6.1-lumen/high", { role: "work" }), run("Checks the page", "checks", "gpt-6.1-lumen/low")],
+			})],
+		}),
+	], { gm: answeredNow({ pane: "gm", on: "muse-ember-1.1/xhigh", role: "gm" }) });
+
+	const screen = await open(data, undefined, "http://mac.test/hub/");
+	const links = () => withClass(screen.body, "on-link");
+	assert.deepEqual(links().map((each) => [each.tagName, each.textContent, each.href]), [
+		["A", "muse-ember-1.1/xhigh", "http://mac.test/hub/chains/#gm"],
+		["A", "claude-opus-5-6/high", "http://mac.test/hub/chains/#pm"],
+		["A", "gpt-6.1-lumen/medium", "http://mac.test/hub/chains/#eo"],
+		["A", "gpt-6.1-lumen/high", "http://mac.test/hub/chains/#work"],
+	], "the GM's, the Project Manager's, the Epic Owner's and the build's models link to the Chains page at their own roles, showing only what they run on");
+	const plain = withClass(section(screen.body, "The page"), "run-line")[1];
+	assert.deepEqual([all(plain).some((each) => each.tagName === "A"), seen(plain)], [false, ["Checks the page", "checks ·", "gpt-6.1-lumen/low"]], "a build whose facts name no role shows its model as plain text, with no link");
+	assert.deepEqual(links().map(insideSummary), [false, false, false, false], "no link stands in a section heading, where a tap would fold the section");
+	const opens = (): Array<boolean> => [section(screen.body, "alpha ·").open, section(screen.body, "The page").open];
+	assert.deepEqual(opens(), [false, false], "both sections start folded");
+	const [gmLink, pmLink, eoLink, workLink] = links();
+	assert.ok(gmLink && pmLink && eoLink && workLink);
+	await tap(pmLink);
+	assert.deepEqual(opens(), [false, false], "a tap on the Project Manager's model link folds and opens nothing");
+	section(screen.body, "alpha ·").open = true;
+	section(screen.body, "The page").open = true;
+	await tap(eoLink);
+	await tap(workLink);
+	await tap(gmLink);
+	assert.deepEqual(opens(), [true, true], "and taps on the Epic Owner's, the build's and the GM's links leave every section as it stood, open");
 });
 
 void test("the providers panel stands folded under the counts on the first load and stays as left across refreshes, naming a login the snapshot does not know with its usage not known and the Runs' providers not known while Archon cannot be read", async () => {

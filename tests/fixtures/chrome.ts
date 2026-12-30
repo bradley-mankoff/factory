@@ -115,7 +115,7 @@ export type BrowserContext = {
 
 type Browser = {
 	close: () => Promise<void>;
-	newContext: (options: { viewport: Viewport; hasTouch?: boolean }) => Promise<BrowserContext>;
+	newContext: (options: { viewport: Viewport; hasTouch?: boolean; colorScheme?: "light" | "dark" }) => Promise<BrowserContext>;
 };
 
 type Playwright = { chromium: { launch: (options: { channel: string; headless: boolean }) => Promise<Browser> } };

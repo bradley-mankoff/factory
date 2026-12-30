@@ -1777,9 +1777,11 @@ function counted(count, word) {
 // One Manager's line under its heading (fac-as77.24.6, fac-as77.144.3): what
 // it runs on and nothing else — its model and thinking level as written
 // (style.css .manager-on), no login, no time of its last answer and no usage
-// bar. The GM's line at the top is a line of this same kind (renderGlobal),
-// prefixed with GM so whose it is needs no asking. The line is styled in
-// style.css; its words are only ever set as text, never as markup.
+// bar. Where the facts name the role its session recorded, those words link
+// to that role on the Chains page (onElement in shared.js); where they name
+// none, they stand plain. The GM's line at the top is a line of this same kind
+// (renderGlobal), prefixed with GM so whose it is needs no asking. The line is
+// styled in style.css; its words are only ever set as text, never as markup.
 //
 // Each section's Manager line and the words it was built from, kept together
 // across refreshes by the section's key like the section itself, so it is
@@ -1806,12 +1808,17 @@ function managerBlock(key, parent, manager, position, prefix = '') {
   }
 
   const entry = row.entry;
-  const text = prefix + String(manager.on || '');
+  const signature = JSON.stringify([prefix, String(manager.on || ''), manager.role || null]);
 
-  if (row.signature !== text) {
+  if (row.signature !== signature) {
     entry.textContent = '';
-    entry.append(makeElement('span', 'manager-on', text));
-    row.signature = text;
+    const words = makeElement('span', 'manager-on');
+
+    if (prefix) {words.append(makeElement('span', '', prefix));}
+
+    words.append(onElement(String(manager.on || ''), manager.role, 'chains/#'));
+    entry.append(words);
+    row.signature = signature;
   }
 
   placeAt(parent, entry, position);
@@ -1848,7 +1855,7 @@ function runLinesBlock(key, parent, runs, position) {
     runLineBlocks.set(key, block);
   }
 
-  const lines = runs.map(({title, detail, waiting}) => ({title, detail, waiting}));
+  const lines = runs.map(({title, step, on, role, waiting}) => ({title, step, on, role, waiting}));
   const signature = JSON.stringify(lines);
 
   if (block.signature !== signature) {
@@ -1859,7 +1866,15 @@ function runLinesBlock(key, parent, runs, position) {
       row.className = line.waiting ? 'run-line run-line-waiting' : 'run-line';
       row.append(makeElement('span', 'run-line-title', line.title));
 
-      if (line.detail) {row.append(makeElement('span', 'run-line-detail', line.detail));}
+      if (line.step || line.on) {
+        const detail = makeElement('span', 'run-line-detail');
+
+        if (line.step) {detail.append(makeElement('span', '', line.on ? line.step + ' \u00b7 ' : line.step));}
+
+        if (line.on) {detail.append(onElement(line.on, line.role, 'chains/#'));}
+
+        row.append(detail);
+      }
 
       block.entry.append(row);
     }

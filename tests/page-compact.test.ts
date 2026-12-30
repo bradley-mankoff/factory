@@ -5,14 +5,16 @@
  * and the first project's heading begins within 265 pixels of the top — the 230 it stood
  * within before that one folded line was added above it, and no more — and
  * stands whole on one line for a name as long as "archon-bar" with a red waiting number,
- * and no information icon's drawn box is larger than 30 pixels either way. Layout is
+ * and no information icon's drawn box is larger than 30 pixels either way. It also checks
+ * that a model to tap carries a shadow plainly deeper than Menu's in light and in dark
+ * (fac-as77.183.2). Layout is
  * Chrome's to show; what the lines say is tested in tests/page-view.test.ts, and what the
  * server sends in tests/page.test.ts.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openPage, until } from "./fixtures/chrome.ts";
-import type { Box, Page } from "./fixtures/chrome.ts";
+import { launch, openPage, until } from "./fixtures/chrome.ts";
+import type { Box, BrowserContext, Page } from "./fixtures/chrome.ts";
 import { factoryHome } from "./fixtures/factory-home.ts";
 import type { Bead, Home } from "./fixtures/factory-home.ts";
 import { pause, servePage } from "./fixtures/page-server.ts";
@@ -137,6 +139,12 @@ const compact = async (page: Page): Promise<Compact> => page.evaluate(async (_be
 }, "");
 
 const centre = (box: Box): [number, number] => [box.x + box.width / 2, box.y + box.height / 2];
+
+/** The layers a computed box shadow carries: each layer's colour and strength. */
+const layersOf = (shadow: string) => [...shadow.matchAll(/rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)/g)].map(([, red, green, blue, alpha]) => ({ rgb: [Number(red), Number(green), Number(blue)], alpha: alpha === undefined ? 1 : Number(alpha) }));
+
+/** How light a colour reads, its channels averaged. */
+const lightnessOf = (rgb: Array<number>): number => rgb.reduce((total, each) => total + each, 0) / rgb.length;
 
 void test("at 375 by 812 the top is compact: Menu shares the title's line, the GM's line stands under the floor, and the first project's whole heading is one line under 265 pixels with no icon box over 30 pixels", async (t) => {
 	const mac = factoryHome();
@@ -284,4 +292,47 @@ void test("at 375 by 812 the top is compact: Menu shares the title's line, the G
 	await pause(0.5);
 	assert.match(page.url(), /\/runs\//, "a click just below the information icon reaches it and opens the Runs page filtered to its project");
 	assert.ok(shown.scrollWidth <= 375, `nothing is wider than the screen: scroll width ${shown.scrollWidth}`);
+});
+
+void test("a model to tap carries a shadow plainly deeper than Menu's in light and in dark, and visible in dark against the page ground", async (t) => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { priority: 2, beads: [epic("alpha-1", "the page", 1), task("alpha-1.1", "alpha-1")] });
+	answered(mac, "gm", mac.home, "gm", "", "opencode-go", "muse-ember-1.1", "xhigh");
+	answered(mac, "pm-alpha", folder, "pm", "", "claude-bridge", "claude-opus-5-6", "high");
+	const server = await servePage(mac);
+	const browser = await launch(t);
+
+	if (browser === null) {return;}
+
+	t.after(() => browser.close());
+
+	for (const scheme of ["light", "dark"] as const) {
+		const context: BrowserContext = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, colorScheme: scheme });
+		const page: Page = await context.newPage();
+
+		await page.goto(`http://127.0.0.1:${server.port}/`);
+		await until(`a model to tap in ${scheme}`, async () => (await page.locator(".on-link").count()) > 0);
+
+		const shown = await page.evaluate((_where: string) => {
+			const link = document.querySelector(".on-link");
+			const menu = document.querySelector("#menu-button");
+
+			return {
+				linkShadow: link ? getComputedStyle(link).boxShadow : "",
+				menuShadow: menu ? getComputedStyle(menu).boxShadow : "",
+				ground: getComputedStyle(document.body).backgroundColor,
+			};
+		}, "");
+
+		const link = layersOf(shown.linkShadow);
+		const menu = layersOf(shown.menuShadow);
+		const ground = layersOf(shown.ground)[0];
+
+		assert.ok(link.length > 0 && link.length === menu.length, `${scheme}: a model to tap and Menu carry shadows of the same layers: ${JSON.stringify({ link, menu })}`);
+		assert.ok(link.every((each, place) => each.alpha > (menu[place]?.alpha ?? 1)), `${scheme}: every layer of a model to tap's shadow is stronger than Menu's --shadow-2, as the Human asked for more shadow: ${JSON.stringify({ link, menu })}`);
+
+		if (scheme === "dark") {
+			assert.ok(ground && link.every((each) => lightnessOf(each.rgb) > lightnessOf(ground.rgb) + 20), `dark: a model to tap's shadow colour stands plainly lighter than the page ground it falls on, so the shadow can be seen there: ${JSON.stringify({ link, ground })}`);
+		}
+	}
 });
