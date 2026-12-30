@@ -2007,7 +2007,8 @@ PLIST
 # The assistant door's control module, as the settings module above: one Python bootstrap
 # from the tree this install runs in, so install and `factory settings` open and close the
 # door through the same code (fac-as77.181.6). Its refusals print the exact step that is
-# missing, and install carries on with the door closed rather than failing the install.
+# missing, and install carries on rather than failing the install; a refused opening
+# leaves a door that was already open as it was.
 door_py() {
 	python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.door.control import main; main(sys.argv[2:])' "$src/bin" "$@"
 }
@@ -2015,9 +2016,10 @@ door_py() {
 # Opens the assistant door where the Profile says yes: the kit fetched, the login job
 # written and loaded, and port 8443 — never 443 — published with Tailscale Funnel, all
 # in control.py. Where what only the person can do is missing it opens nothing and
-# prints that step; install notes the door stayed closed and goes on.
+# prints that step; the opening prints how the door stands, install adds no claim of
+# its own, and install goes on either way.
 publish_door() {
-	door_py open || echo "note: the assistant door stayed closed; the step above says what to do" >&2
+	door_py open || true
 }
 
 # Takes the assistant door away where its job file stands and the Profile no longer

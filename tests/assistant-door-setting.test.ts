@@ -1032,9 +1032,10 @@ void test("opening it without Funnel allowed in Tailscale opens nothing and prin
 		assert.match(said, /console\.tailscale\.com\/admin\/acls/, "it names the Tailscale access-controls page");
 		assert.match(said, /Add Funnel to policy/, "and the exact step there: expand Funnel and add it to the policy");
 		assert.match(said, /factory settings ASSISTANT_DOOR yes/, "and to run the same command again afterwards");
+		assert.match(said, /The door is closed\./, "and it says the door is closed, as it stands, having read what stands");
 
 		assert.equal(existsSync(doorPlist(door.mac.home)), false, "no login job is written");
-		assert.doesNotMatch(logOf(join(door.standIns, "launchctl.log")), new RegExp(DOOR_LABEL), "no job is loaded");
+		assert.doesNotMatch(logOf(join(door.standIns, "launchctl.log")), new RegExp(`^bootstrap .*${DOOR_LABEL}`, "m"), "no job is loaded: launchctl was only asked, at most, never told to load one");
 		assert.doesNotMatch(logOf(join(door.standIns, "tailscale.log")), /^funnel --bg/m, "no port is published");
 		assert.ok(await notAnswering(door.port), "nothing listens on the door's loopback port");
 
@@ -1061,14 +1062,145 @@ void test("opening it without a GitHub sign-in entry opens nothing and prints th
 		assert.match(said, /FACTORY_DOOR_GITHUB_CLIENT_ID=/, "each line the file must hold is named");
 		assert.match(said, /factory settings ASSISTANT_DOOR yes/, "and to run the same command again afterwards");
 
+		assert.match(said, /The door is closed\./, "and it says the door is closed, as it stands, having read what stands");
 		assert.equal(existsSync(doorPlist(door.mac.home)), false, "no login job is written");
-		assert.doesNotMatch(logOf(join(door.standIns, "launchctl.log")), new RegExp(DOOR_LABEL), "no job is loaded");
+		assert.doesNotMatch(logOf(join(door.standIns, "launchctl.log")), new RegExp(`^bootstrap .*${DOOR_LABEL}`, "m"), "no job is loaded: launchctl was only asked, at most, never told to load one");
 		assert.doesNotMatch(logOf(join(door.standIns, "tailscale.log")), /^funnel --bg/m, "no port is published");
 		assert.ok(await notAnswering(door.port), "nothing listens on the door's loopback port");
 
 		const shown = door.mac.run("factory", ["settings", "ASSISTANT_DOOR"]);
 
 		assert.match(shown.stdout, /Value: no/, "the setting stays closed, because nothing was opened");
+	} finally {
+		stopDoor(door);
+	}
+});
+
+void test("opening it when Tailscale and launchctl do not answer says whether the door is open is not known, and says closed once launchctl answers that no job stands", async () => {
+	const door = await withPort(doorMac());
+
+	try {
+		mkdirSync(dirname(doorPlist(door.mac.home)), { recursive: true });
+		writeFileSync(doorPlist(door.mac.home), "<plist>standing from a refused closing</plist>\n");
+		program(join(door.standIns, "tailscale-real"), tailscaleStandIn);
+		program(door.tailscale, "#!/bin/sh\nsleep 2\n");
+		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
+		program(door.launchctl, `#!/bin/sh
+if [ "$1" = print ]; then sleep 2; fi
+exec "${join(door.standIns, "launchctl-real")}" "$@"
+`);
+
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		const said = `${refused.stdout}\n${refused.stderr}`;
+
+		assert.notEqual(refused.status, 0, "the opening is refused");
+		assert.match(said, /Tailscale did not name this Mac/, "it names the check that failed first");
+		assert.match(said, /Whether the door is open is not known/, "and it says the standing is not known, because the readings behind it never arrived");
+		assert.match(said, /launchctl did not answer whether the door's login job is loaded/, "and it names launchctl among what did not answer");
+		assert.match(said, /port 8443 could not be checked \(Tailscale did not answer\)/, "and it names Tailscale among what did not answer");
+		assert.doesNotMatch(said, /The door is closed\./, "and nowhere reads the missing answers as closed");
+		assert.doesNotMatch(said, /still open as it was/, "and nowhere reads them as still open either");
+
+		program(door.launchctl, launchctlStandIn);
+
+		const refusedAgain = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		const saidAgain = `${refusedAgain.stdout}\n${refusedAgain.stderr}`;
+
+		assert.match(saidAgain, /The door is closed\./, "once launchctl answers that no job is loaded and no server answers, a silent Tailscale still leaves the door truly said closed");
+		assert.ok(await notAnswering(door.port), "nothing listens on the door's loopback port, as the closed words say");
+	} finally {
+		program(door.launchctl, launchctlStandIn);
+		program(door.tailscale, tailscaleStandIn);
+		stopDoor(door);
+	}
+});
+
+void test("opening it when only launchctl does not answer, with port 8443 known off, says the port is not published and the standing is not known, never closed", async () => {
+	const door = await withPort(doorMac({ secret: false }));
+
+	try {
+		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
+		program(door.launchctl, `#!/bin/sh
+if [ "$1" = print ]; then sleep 2; fi
+exec "${join(door.standIns, "launchctl-real")}" "$@"
+`);
+
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		const said = `${refused.stdout}\n${refused.stderr}`;
+
+		assert.notEqual(refused.status, 0, "the opening is refused at the missing entry");
+		assert.match(said, /no GitHub sign-in entry was found/, "it names the check that failed");
+		assert.match(said, /Port 8443 is not published, but whether the door is open is not known/, "and it says the port is known off but the standing is not known, because the job could not be read");
+		assert.match(said, /launchctl did not answer whether the door's login job is loaded/, "and it names launchctl as what did not answer");
+		assert.doesNotMatch(said, /The door is closed\./, "and nowhere reads the silent launchctl as no job loaded, closed");
+		assert.doesNotMatch(said, /still open as it was/, "and nowhere reads it as still open either");
+
+		program(door.launchctl, launchctlStandIn);
+
+		const refusedAgain = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		const saidAgain = `${refusedAgain.stdout}\n${refusedAgain.stderr}`;
+
+		assert.match(saidAgain, /The door is closed\./, "once launchctl answers that no job is loaded, the known-off port leaves the door truly said closed");
+	} finally {
+		program(door.launchctl, launchctlStandIn);
+		stopDoor(door);
+	}
+});
+
+void test("opening it again where port 8443 was taken off the internet by hand says the door is not open to the assistant, and where port 8443 is published but nothing answers says that", async () => {
+	const door = await withPort(doorMac());
+
+	try {
+		await openedViaSettings(door);
+
+		const state = join(door.standIns, "tailscale-state");
+
+		writeFileSync(state, readFileSync(state, "utf8").split("\n").filter((line) => !line.startsWith("funnel 8443 ")).join("\n"));
+		rmSync(join(door.mac.home, ".config", "factory", "assistant-door.env"));
+
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		const said = `${refused.stdout}\n${refused.stderr}`;
+
+		assert.notEqual(refused.status, 0, "the opening is refused at the missing entry");
+		assert.match(said, /no GitHub sign-in entry was found/, "it names the check that failed");
+		assert.match(said, /not open to the assistant/, "and it says the door is not open to the assistant, its server running with the port unpublished");
+		assert.match(said, /its server answers on the loopback port/, "and it says its server answers on the loopback port, as it does");
+		assert.doesNotMatch(said, /nothing answers/, "and nowhere says nothing answers, which the running server gives the lie to");
+		assert.match(said, /port 8443 is not published/, "and it names the unpublished port");
+		assert.doesNotMatch(said, /still open as it was/, "and nowhere says still open, which the assistant could not reach");
+		assert.doesNotMatch(said, /The door is closed\./, "and nowhere says closed either, while the server runs");
+		assert.ok(await answering(door.port), "the server still answers on the loopback port, as the sentence said");
+
+		// The same standing with its job loaded but nothing answering — the server
+		// starting again, or failing at each start: no running server is claimed.
+		stopDoor(door);
+
+		const loadedFile = join(door.mac.home, ".launchctl-loaded");
+
+		writeFileSync(loadedFile, `${readFileSync(loadedFile, "utf8")}${DOOR_LABEL}\t${doorPlist(door.mac.home)}\t\n`);
+		assert.ok(await until(() => notAnswering(door.port), 20), "nothing answers on the loopback port now, though the job stands loaded in the stand-in launchd");
+
+		const refusedAgain = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		const saidAgain = `${refusedAgain.stdout}\n${refusedAgain.stderr}`;
+
+		assert.match(saidAgain, /nothing answers on the loopback port/, "and it says nothing answers, as it stands");
+		assert.doesNotMatch(saidAgain, /its server answers/, "and it claims no running server it did not read answering");
+		assert.doesNotMatch(saidAgain, /still open as it was/);
+		assert.doesNotMatch(logOf(join(door.standIns, "tailscale-state")), /^funnel 8443 /m, "checked directly after the refusal: port 8443 is not published, as the sentence said");
+		assert.ok(await notAnswering(door.port), "checked directly after the refusal: nothing answers on the loopback port, as the sentence said");
+
+		// The same standing with port 8443 published again: published for a door
+		// whose server does not answer, its loaded job alone counting for nothing.
+		writeFileSync(state, `${readFileSync(state, "utf8")}funnel 8443 http://127.0.0.1:${door.port}\n`);
+
+		const refusedThird = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		const saidThird = `${refusedThird.stdout}\n${refusedThird.stderr}`;
+
+		assert.match(saidThird, /Port 8443 is published, but no door server answers on the loopback port/, "and it says port 8443 is published but no door server answers, as it stands");
+		assert.doesNotMatch(saidThird, /still open as it was/, "and nowhere says still open, which a loaded job alone cannot claim");
+		assert.doesNotMatch(saidThird, /its server answers/, "and it claims no running server it did not read answering");
+		assert.match(logOf(join(door.standIns, "tailscale-state")), /^funnel 8443 /m, "checked directly after the refusal: port 8443 is published, as the sentence said");
+		assert.ok(await notAnswering(door.port), "checked directly after the refusal: no door server answers on the loopback port, as the sentence said");
 	} finally {
 		stopDoor(door);
 	}
@@ -1141,6 +1273,153 @@ exit 0
 		assert.doesNotMatch(macLog(mac.logs.tailscale), /funnel[^\n]*\b443\b/, "and never port 443");
 		assert.ok(await until(() => answering(port)), "the door install started answers on its loopback port");
 		assert.ok(!readFileSync(doorPlist(mac.home), "utf8").includes(DOOR_SECRET), "the sign-in secret is in no login job install writes");
+	} finally {
+		spawnSync(String(mac.env.FACTORY_LAUNCHCTL), ["bootout", `gui/${process.getuid?.() ?? 0}/${DOOR_LABEL}`], { env: mac.env });
+	}
+});
+
+void test("an install refused before the opening touches anything says the door still open as it was, or closed, as it stands", async () => {
+	// Every install with the setting on runs the opening again. For each check that can
+	// fail before the opening touches anything, a first install (the door never opened)
+	// says the door is closed, and a second install over an open door says it is still
+	// open as it was — and each time the words are compared with what stands: the login
+	// job file, the answering server on the loopback port, and port 8443 in the
+	// Tailscale stand-in's state. Install itself adds no claim of its own.
+	const shipped = readFileSync(join(root, "config", "profile"), "utf8");
+	const mac: Mac = makeMac({ profile: `${shipped}\nASSISTANT_DOOR=yes\n` });
+	const standIns = join(dirname(mac.home), "stand-ins");
+	const port = await freeDoorPort();
+	const realUv = spawnSync("/bin/sh", ["-c", "command -v uv"], { encoding: "utf8" }).stdout.trim();
+
+	assert.ok(realUv.length > 0, "this Mac has the uv the door's own shebang needs");
+
+	try {
+		mkdirSync(standIns, { recursive: true });
+		mac.env.STAND_INS = standIns;
+		writeFileSync(join(standIns, "tailscale-state"), "serve 443 http://127.0.0.1:8794\n");
+		writeFileSync(join(standIns, "funnel-allowed"), "");
+
+		const tailscalePath = String(mac.env.FACTORY_TAILSCALE);
+
+		program(`${tailscalePath}-real`, tailscaleStandIn);
+		program(tailscalePath, tailscaleStandIn);
+		program(String(mac.env.FACTORY_LAUNCHCTL), launchctlStandIn);
+		program(join(dirname(mac.home), "bin", "uv"), `#!/bin/sh
+printf '%s\\n' "$*" >> "$UV_LOG"
+case "$*" in
+*assistant-door*)
+	if [ -e "$STAND_INS/kit-fails" ]; then echo "uv: fetching the kit failed" >&2; exit 1; fi
+	exec "${realUv}" "$@" ;;
+*code-review-graph*)
+	mkdir -p "$HOME/.local/share/factory/tools/bin"
+	printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.local/share/factory/tools/bin/code-review-graph"
+	chmod +x "$HOME/.local/share/factory/tools/bin/code-review-graph" ;;
+esac
+exit 0
+`);
+
+		const entry = join(mac.home, ".config", "factory", "assistant-door.env");
+
+		const writeEntry = (): void => {
+			mkdirSync(dirname(entry), { recursive: true });
+			writeFileSync(entry, [
+				"FACTORY_DOOR_GITHUB_CLIENT_ID=door-setting-client-id",
+				`FACTORY_DOOR_GITHUB_CLIENT_SECRET=${DOOR_SECRET}`,
+				"FACTORY_DOOR_ALLOWED_GITHUB_LOGIN=door-person",
+				"",
+			].join("\n"));
+			chmodSync(entry, 0o600);
+		};
+
+		writeEntry();
+		mac.env.FACTORY_DOOR_LOCAL_PORT = String(port);
+		mac.env.UV_CACHE_DIR = join(uvHome, "cache");
+		mac.env.UV_PYTHON_INSTALL_DIR = join(uvHome, "python");
+		mac.env.FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS = "0.5";
+		mac.env.FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS = "0.5";
+		mac.env.FACTORY_DOOR_START_TIMEOUT_SECONDS = "10";
+
+		const hangingTailscale = `#!/bin/sh
+if [ "$1" = status ]; then sleep 2; fi
+exec "${tailscalePath}-real" "$@"
+`;
+
+		const checks = [
+			{
+				name: "Tailscale does not answer",
+				refused: /did not name this Mac/,
+				breakIt: (): void => { program(tailscalePath, hangingTailscale); },
+				fix: (): void => { program(tailscalePath, tailscaleStandIn); },
+			},
+			{
+				name: "Funnel is not allowed",
+				refused: /Funnel is not allowed for this Mac in Tailscale/,
+				breakIt: (): void => { rmSync(join(standIns, "funnel-allowed")); },
+				fix: (): void => { writeFileSync(join(standIns, "funnel-allowed"), ""); },
+			},
+			{
+				name: "the sign-in entry is missing",
+				refused: /no GitHub sign-in entry was found/,
+				breakIt: (): void => { rmSync(entry, { force: true }); },
+				fix: writeEntry,
+			},
+			{
+				name: "the sign-in kit cannot be fetched",
+				refused: /sign-in kit could not be installed/,
+				breakIt: (): void => { writeFileSync(join(standIns, "kit-fails"), ""); },
+				fix: (): void => { rmSync(join(standIns, "kit-fails"), { force: true }); },
+			},
+		] as const;
+
+		// What stands, read where a person would look: the login job file, the server
+		// answering on the loopback port, and port 8443 in Tailscale's state.
+		const reality = async (servingExpected: boolean): Promise<{ job: boolean; serving: boolean; published: boolean }> => ({
+			job: existsSync(doorPlist(mac.home)),
+			// An open door's server is waited for (it may be starting again on the same
+			// port), a closed door's is checked at once, directly after the install.
+			serving: servingExpected ? await until(() => answering(port), 20) : await answering(port),
+			published: /^funnel 8443 /m.test(logOf(join(standIns, "tailscale-state"))),
+		});
+
+		const doorLog = (): string => logOf(join(mac.home, ".local", "share", "factory", "assistant-door.log")).slice(-2000);
+
+		const refusedInstall = () => {
+			const result = mac.install();
+
+			return { status: result.status, said: `${result.stdout}\n${result.stderr}` };
+		};
+
+		for (const check of checks) {
+			check.breakIt();
+			const { status, said } = refusedInstall();
+
+			assert.equal(status, 0, `${check.name}, first install: install goes on either way: ${said}`);
+			assert.match(said, check.refused, `${check.name}, first install: the refusal names the check that failed`);
+			assert.match(said, /The door is closed\./, `${check.name}, first install: the words say the door is closed`);
+			assert.doesNotMatch(said, /still open as it was/, `${check.name}, first install: and nowhere says it is still open`);
+			assert.doesNotMatch(said, /stayed closed/, `${check.name}, first install: and install adds no stayed-closed claim of its own`);
+			assert.deepEqual(await reality(false), { job: false, serving: false, published: false }, `${check.name}, first install: closed words, and closed it is — no job, no server, no port 8443`);
+			check.fix();
+		}
+
+		const opened = mac.install();
+
+		assert.equal(opened.status, 0, opened.stderr || opened.stdout);
+		assert.ok(await until(() => answering(port)), "with every check fixed the same install opens the door and it answers");
+		assert.deepEqual(await reality(true), { job: true, serving: true, published: true }, `open it is: the job stands, the server answers and port 8443 is published. The door's log ends: ${doorLog()}`);
+
+		for (const check of checks) {
+			check.breakIt();
+			const { status, said } = refusedInstall();
+
+			assert.equal(status, 0, `${check.name}, second install: install goes on either way: ${said}`);
+			assert.match(said, check.refused, `${check.name}, second install: the refusal names the check that failed`);
+			assert.match(said, /still open as it was/, `${check.name}, second install: the words say the door is still open as it was`);
+			assert.doesNotMatch(said, /The door is closed\./, `${check.name}, second install: and nowhere says it is closed`);
+			assert.doesNotMatch(said, /stayed closed/, `${check.name}, second install: and install adds no stayed-closed claim of its own`);
+			assert.deepEqual(await reality(true), { job: true, serving: true, published: true }, `${check.name}, second install: still-open words, and still open it is — the job stands, the server answers and port 8443 is published. The door's log ends: ${doorLog()}`);
+			check.fix();
+		}
 	} finally {
 		spawnSync(String(mac.env.FACTORY_LAUNCHCTL), ["bootout", `gui/${process.getuid?.() ?? 0}/${DOOR_LABEL}`], { env: mac.env });
 	}

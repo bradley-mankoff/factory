@@ -157,6 +157,7 @@ void test("looking up a project, an Epic and a Bead returns the same description
 
 		assert.deepEqual((answer.comments ?? []).map((each) => each.text), bdCommentTexts(mac, alpha, beadId), `${beadId}: the comments are the ones bd gives`);
 		assert.ok(!JSON.stringify(answer).includes("t@example.com"), "no owner address leaves through a lookup");
+		assert.ok(!JSON.stringify(answer).includes('"created_by"'), `${asked}: no created_by field leaves through a lookup, at any depth`);
 	}
 
 	const epic = await callTool<Lookup>(door, token, "factory_lookup", { id: "alpha-epic" });

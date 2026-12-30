@@ -5,7 +5,6 @@ screen is those files and one address below. shared.js is what every screen uses
 one stylesheet, on Open Props' tokens (MIT, its licence beside it). The page asks nothing of the
 internet: it is served on the loopback address and over the tailnet, and works offline.
 """
-import contextlib
 import functools
 import json
 import mimetypes
@@ -13,7 +12,6 @@ import os
 import re
 import sys
 import threading
-import time
 from factory_core.page import actions
 from factory_core.page.actions import (
     action_key, answer_ask, apply_upkeep, cancel_upkeep, change_priority_floor, change_project_limit,
@@ -29,6 +27,7 @@ from factory_core.page.questions import runs_waiting_on_a_question
 from factory_core.page.runs_facts import runs_page
 from factory_core.page.settings_facts import setting_warnings, settings_page
 from factory_core.place import FACTORY_DEMOS, LASTING_FOLDER
+from factory_core.restart import start_again_when_replaced
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
@@ -319,32 +318,6 @@ class Hub(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
-
-
-def what_it_runs_on(folder):
-    """The Factory's modules and the page's own files as they stand, and the version's folder they are
-    in, to see that an install changed them."""
-    found = [(os.path.realpath(folder), "", 0, 0)]
-    for where, _folders, files in os.walk(folder):
-        for name in files:
-            if name.endswith((".py", ".js", ".css", ".html")):
-                with contextlib.suppress(OSError):
-                    now = os.stat(os.path.join(where, name))
-                    found.append((where, name, now.st_mtime_ns, now.st_size))
-    return sorted(found)
-
-
-def start_again_when_replaced(folder, look_every=10.0):
-    """Becomes a new server on the same port once the files it runs on have changed, so an update reaches
-    a page that is already up. It waits until they stand still for one look, because an install writes
-    them one by one."""
-    started = last = what_it_runs_on(folder)
-    while True:
-        time.sleep(look_every)
-        now = what_it_runs_on(folder)
-        if now != started and now == last:
-            os.execv(sys.argv[0], sys.argv)
-        last = now
 
 
 def main():

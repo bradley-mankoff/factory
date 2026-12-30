@@ -110,6 +110,8 @@ export type Door = {
 export type ServeDoorOptions = {
 	/** A public host name, such as door.example: the door is begun with FACTORY_DOOR_BASE_URL at https://<this host>:<its port>, and every client request rides to its loopback port carrying that host. */
 	publicHost?: string;
+	/** The door program started instead of this repo's bin/assistant-door: a test that puts two version folders in the door's place names the lasting path that leads through them, so an install swinging that path to the other version is the only command given. */
+	program?: string;
 	/** What the stand-in GitHub grants instead of the scopes the address asked for: `user`, as GitHub does for somebody who already authorized wider scopes, or `none`, for a token whose GitHub answers carry no scope list at all, as a GitHub App token's do. Left out, it grants what was asked for. */
 	githubGrants?: "user" | "none";
 };
@@ -310,7 +312,7 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 
 	// detached, so the door is killed as its whole group: uv stays the python server's parent, and
 	// killing uv alone leaves the server holding this process's pipes (and its port) behind.
-	const child = spawn(join(root, "bin", "assistant-door"), [String(port)], {
+	const child = spawn(options.program ?? join(root, "bin", "assistant-door"), [String(port)], {
 		env: doorEnv(mac, github.port, port, doorOverrides),
 		stdio: ["pipe", "ignore", "pipe"],
 		detached: true,

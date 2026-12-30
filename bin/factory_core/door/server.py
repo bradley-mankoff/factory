@@ -14,7 +14,9 @@ The server binds the loopback address alone, and accepts a request under the loo
 names or under the host name of FACTORY_DOOR_BASE_URL on any port, refusing every other host name; a public
 address is put in front of it separately, by factory_core/door/control.py when the ASSISTANT_DOOR setting opens the door, and the
 address alone is enough — no second setting tells FastMCP to accept it. The sign-in asks GitHub only
-for read:user.
+for read:user. Like the status page, the door starts again on a new version by itself when an install
+replaces the files it runs on (factory_core/restart.py), keeping its port, its public address and a
+client's sign-in over the change.
 
 Configuration comes from the environment, so no secret stands in a file the Factory ships:
 FACTORY_DOOR_GITHUB_CLIENT_ID and FACTORY_DOOR_GITHUB_CLIENT_SECRET name the GitHub OAuth app the person
@@ -28,6 +30,7 @@ that names none speaks to github.com itself.
 """
 import os
 import sys
+import threading
 from urllib.parse import urlsplit
 
 import httpx2
@@ -35,6 +38,8 @@ from fastmcp import FastMCP
 from fastmcp.server.auth.providers.github import GitHubProvider, GitHubTokenVerifier
 
 from factory_core.door import files, leaving, lookups, messages, state
+from factory_core.place import LASTING_FOLDER
+from factory_core.restart import start_again_when_replaced
 
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 
@@ -70,7 +75,8 @@ INSTRUCTIONS = (
     "Places that hold only secrets, and paths out of the home folder, are refused and named, never "
     "opened. factory_tell_gm sends a message to the GM — the one agent over all his projects — and "
     "gives back its id; the message counts as the person's own word, and factory_gm_reply reads "
-    "the GM's reply to that id. Hand the GM whatever belongs to a project or to this Mac, and do "
+    "the GM's reply to that id. When he asks for a finished file, ask the GM to mail it to him and do "
+    "not read the file out instead. Hand the GM whatever belongs to a project or to this Mac, and do "
     "the person's other errands yourself; ask him when you cannot tell which a thing is. When you "
     "tell the person what a waiting question asks, say in plain words what it asks and what he "
     "can answer, never an id or a pane name in its place. Every answer is "
@@ -344,6 +350,8 @@ def main():
             f"assistant-door refuses to listen on {host}: it listens on the loopback address alone "
             "(127.0.0.1, ::1 or localhost); a public address put in front of it is a separate step"
         )
+    modules = os.path.join(LASTING_FOLDER, "bin", "factory_core")
+    threading.Thread(target=start_again_when_replaced, args=(modules,), daemon=True).start()
     build(int(port)).run(
         transport="http", host=host, port=int(port), show_banner=False, allowed_hosts=_accepted_hosts(int(port))
     )

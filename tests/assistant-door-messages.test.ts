@@ -9,13 +9,16 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
 import type { Home, Json } from "./fixtures/factory-home.ts";
 import { serveDoor } from "./fixtures/door-server.ts";
 import type { Door } from "./fixtures/door-server.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
+
+const root = join(import.meta.dirname, "..");
 
 /** What factory_tell_gm answers. */
 type Sent = {
@@ -47,6 +50,8 @@ const callTool = async <Answer>(door: Door, token: string, name: string, args: R
 
 	return promised<Answer>(JSON.stringify(answer));
 };
+
+const pause = (seconds: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, seconds * 1000); });
 
 /** The lines of the GM's Notice file on this Mac, where bin/tell-pm leaves what the GM is told. */
 const gmNotices = (mac: Home): Array<string> => {
@@ -180,6 +185,73 @@ void test("message and reply both stand in the news, and the reply is still foun
 	assert.equal(answer.reply, "Alpha lands on develop already", "its reply comes back whole after the restart");
 });
 
+void test("an update reaches an open door by itself: the new version serves on the same port and sign-in, and still passes a message after the old version is deleted", async () => {
+	// Two version folders in the lasting place install keeps (scripts/install-version):
+	// versions/in-use names the version in use, and the lasting bin link leads through
+	// it, so swinging that one link is putting the other version in the door's place.
+	// The second version's instructions carry a marker no first-version server can
+	// answer with, so the marker appearing proves the new version, not the old one
+	// still running, serves.
+	const place = scratchDir("door-versions-");
+	const versions = join(place, "versions");
+
+	mkdirSync(versions, { recursive: true });
+
+	for (const name of ["1.0", "1.1"]) {
+		mkdirSync(join(versions, name));
+		cpSync(join(root, "bin"), join(versions, name, "bin"), { recursive: true, filter: (source) => !source.split("/").includes("__pycache__") });
+		chmodSync(join(versions, name, "bin", "assistant-door"), 0o755);
+	}
+
+	const secondServer = join(versions, "1.1", "bin", "factory_core", "door", "server.py");
+	const secondText = readFileSync(secondServer, "utf8");
+	const marked = secondText.replace('"This door is the Factory', '"Version two door. This door is the Factory');
+
+	assert.notEqual(marked, secondText, "the second version's marker stands in its instructions where the test puts it");
+	writeFileSync(secondServer, marked);
+	symlinkSync("1.0", join(versions, "in-use"));
+	symlinkSync(join("versions", "in-use", "bin"), join(place, "bin"));
+
+	const mac = factoryHome();
+
+	mac.project("alpha");
+	const door = await serveDoor(mac, {}, { program: join(place, "bin", "assistant-door") });
+	const token = await door.signIn();
+
+	assert.ok(!(await door.serverInstructions(token)).includes("Version two door"), "the first version serves before anything is put in its place");
+
+	// Putting the second version in its place is the only command given: no login job
+	// is touched and no sign-in is made again, so the token from before must still
+	// answer once the new version serves.
+	symlinkSync("1.1", join(versions, "next"));
+	renameSync(join(versions, "next"), join(versions, "in-use"));
+
+	let served: string | null = null;
+
+	for (let tries = 0; tries < 120 && served === null; tries++) {
+		try {
+			const text = await door.serverInstructions(token);
+
+			if (text.includes("Version two door")) {served = text;}
+		} catch { /* the gap while the old server goes and the new one starts on the same port */ }
+
+		if (served === null) {await pause(1);}
+	}
+
+	assert.ok(served, "with no command given and no login, the same signed-in client is answered by the second version on the same port");
+
+	// The first version's folder is deleted one day, as install deletes a version out
+	// of use: the door still passes a message to the GM, so nothing it serves stands
+	// in the folder that went.
+	rmSync(join(versions, "1.0"), { recursive: true, force: true });
+
+	const sent = await callTool<Sent>(door, token, "factory_tell_gm", { message: "after the update, this still reaches you" });
+
+	assert.ok(sent.id, `the send gives back the message's id: ${JSON.stringify(sent)}`);
+	assert.equal(sent.sent, true, "the message was left for the GM by the new version, with the old version's folder deleted");
+	assert.ok(gmNotices(mac).at(-1)?.includes("after the update, this still reaches you"), `the message stands in the GM's Notice file: ${JSON.stringify(gmNotices(mac))}`);
+});
+
 void test("with no GM running, the message is kept for the GM's next start and the assistant is told it is waiting", async () => {
 	const mac = factoryHome();
 	mac.project("alpha");
@@ -217,6 +289,9 @@ void test("a connecting client receives the server's instructions", async () => 
 	const instructions = await door.serverInstructions(token);
 
 	assert.ok(instructions.length > 0, "the initialize answer carries the server's instructions");
+	assert.match(instructions, /finished file[^.]*\bmail\b/i, "the instructions say a finished file the person asks for is mailed to him");
+	assert.match(instructions, /ask the GM to mail/i, "and that the assistant asks the GM to mail it");
+	assert.match(instructions, /do(?:es)? not read (the file|it) out/i, "and that the assistant does not read the file out itself instead");
 });
 
 void test("when tell-pm does not answer in time, sent is left out as not known, never read as false", async () => {

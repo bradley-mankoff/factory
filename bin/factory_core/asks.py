@@ -708,7 +708,7 @@ def checkouts_with_a_paused_run(limits=None):
     return set().union(*(by_name[name] for name in projects))
 
 
-def asks_for_group(reader, group, limits, paused_in, gates_only=False, open_only=False, paused_only=False, beads=NOT_READ):
+def asks_for_group(reader, group, limits, paused_in, gates_only=False, open_only=False, beads=NOT_READ):
     """One reader group's Asks: (Asks, gates_unreadable, asks_unreadable, cut_off).
 
     Checkouts sharing one Beads database are read once, through the group's reader — its main
@@ -718,25 +718,26 @@ def asks_for_group(reader, group, limits, paused_in, gates_only=False, open_only
     Ask waits on a question the Project Manager can carry on around. With gates_only the Bead Asks
     are not read at all: the status page reads its own Bead Asks from the Beads it already read for
     the page and asks only for the gates, which live in Archon's queue alone (fac-as77.24.14), and
-    only a checkout holding a paused Run is asked for its queue at all. paused_only asks for gates
-    on that same terms without gates_only — the door's whole-Mac read, which names a checkout with
-    no paused Run as gated by none without paying for its queue. After a cut-off gate read,
-    project_asks starts no read: it checks the limits first. Beads handed in are the group's
-    one export read already made beside the other projects', taken in place of a read here.
-    The unreadable and cut-off answers
-    ride back to the caller, which aggregates them in projects-file order on its own thread, so a
-    cut-off read in a parallel gates job is never lost when the next job clears its own limits
-    mark (fac-as77.141).
+    only a checkout holding a paused Run is asked for its queue at all. A set of checkouts handed
+    in as paused_in says the same on any read: only those checkouts are asked for their queue, so
+    the door's whole-Mac read names a checkout with no paused Run as gated by none without paying
+    for its queue. Handed in as None, every checkout's queue is asked, except that a gates_only
+    read with none handed in has no paused set to ask by and its gates are unreadable. After a
+    cut-off gate read, project_asks starts no read: it checks the limits first. Beads handed in
+    are the group's one export read already made beside the other projects', taken in place of a
+    read here. The unreadable and cut-off answers ride back to the caller, which aggregates
+    them in projects-file order on its own thread, so a cut-off read in a parallel gates job
+    is never lost when the next job clears its own limits mark (fac-as77.141).
     """
     if not_a_project(reader):
         # One plain sentence instead of bd's error; the other projects still list.
         print(f"{reader} {NO_BEADS_NOTE}", file=sys.stderr)
         return [], False, False, False
     fallback = main_checkout(reader)
-    if (gates_only or paused_only) and paused_in is None:
-        gates, gates_unreadable = [], True
-    elif (gates_only or paused_only) and os.path.realpath(fallback) not in paused_in:
+    if paused_in is not None and os.path.realpath(fallback) not in paused_in:
         gates, gates_unreadable = [], False
+    elif gates_only and paused_in is None:
+        gates, gates_unreadable = [], True
     else:
         gates, gates_unreadable = project_gates(reader, limits=limits)
     if gates_only:
@@ -766,56 +767,25 @@ def mac_wide_limits():
     return AskReadLimits(whole_seconds, per_read_seconds)
 
 
-def open_ask_read(limits, open_only=False, paused_only=False):
+def open_ask_read(limits, open_only=False):
     """Every Ask on this Mac under `limits`, gates first in each project, and what each read met.
 
-    Returns (Asks, groups, paused_unknown): groups is [(project, gates_unreadable,
-    asks_unreadable, cut_off)] in listed order, one entry per reader group, and paused_unknown
-    says Archon could not say which Runs are paused. Checkouts sharing one Beads database are
+    Returns (Asks, groups): groups is [(project, gates_unreadable, asks_unreadable, cut_off)]
+    in listed order, one entry per reader group. Checkouts sharing one Beads database are
     read once, every read runs under `limits`, and a read cut off at them marks its group.
-    With paused_only, a checkout holding no paused Run is not asked for its gates (the door's
-    read, which has no time to pay for every queue); without it, every checkout's queue is
-    asked, as the verb has always asked. This loop is the one whole-Mac Ask read: `factory
-    asks` takes its plain Mac-wide list from it, and the door takes its open list through
-    open_asks below.
+    Every checkout's queue is asked for its gates, as the verb has always asked. This loop is
+    the one whole-Mac Ask read: `factory asks` takes its plain Mac-wide list from it.
     """
-    # Only a paused_only read needs to know which checkouts hold a paused Run; asking Archon for
-    # it anyway would cost two Mac-wide listings on every plain verb read that never uses them.
-    paused_in = checkouts_with_a_paused_run(limits) if paused_only else None
     found, groups = [], []
     for reader, group in repo_groups(listed_repos(), limits=limits):
         if limits is not None:
             limits.begin_project()
         listed, gates_unreadable, asks_unreadable, cut_off = asks_for_group(
-            reader, group, limits, paused_in, open_only=open_only, paused_only=paused_only
+            reader, group, limits, None, open_only=open_only
         )
         groups.append((project_name(reader), gates_unreadable, asks_unreadable, cut_off))
         found.extend(listed)
-    return found, groups, paused_only and paused_in is None
-
-
-def open_asks(limits):
-    """Every open Ask on this Mac, gates first in each project, and the problems met reading them.
-
-    The door's whole-Mac read, on open_ask_read: checkouts sharing one Beads database are read
-    once, a checkout with no paused Run is not asked for its gates, and every read runs under
-    `limits`. Each problem is one plain sentence naming its project (or, where Archon itself
-    could not say which Runs are paused, the gates as a whole), so the door can name what could
-    not be read instead of showing it as nothing waiting — a project cut off at the limits
-    included, whose Asks read so far still list.
-    """
-    found, groups, paused_unknown = open_ask_read(limits, open_only=True, paused_only=True)
-    problems = []
-    if paused_unknown:
-        problems.append("Archon could not say which Runs are paused, so no gate could be read")
-    for name, gates_unreadable, asks_unreadable, cut_off in groups:
-        if not paused_unknown and gates_unreadable:
-            problems.append(f"{name}: a gate could not be read")
-        if asks_unreadable:
-            problems.append(f"{name}: its Beads could not be read")
-        if cut_off:
-            problems.append(f"{name}: its Asks could not be read within the time limit")
-    return found, problems
+    return found, groups
 
 
 def print_asks(found, as_json):
@@ -908,7 +878,7 @@ def asks(argv):
     if not gates_only and wanted is None:
         # The plain Mac-wide list, on the one shared loop and its limits: a project cut off at
         # them is named and ends the command nonzero after the Asks read are printed, as below.
-        found, groups, _paused_unknown = open_ask_read(limits, open_only=open_only)
+        found, groups = open_ask_read(limits, open_only=open_only)
         if open_only:
             found = [ask for ask in found if ask["status"] == "open"]
         print_asks(found, as_json)

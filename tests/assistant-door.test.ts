@@ -566,7 +566,7 @@ void test("a key planted in the open question is blanked, and no owner, author o
 
 	// The people a piece of work names stand on its Bead row and on a news event, as bd and the feed
 	// can each carry them; neither address may leave through the door.
-	type BeadRow = { id: string; owner?: string; author?: string; assignee?: string };
+	type BeadRow = { id: string; owner?: string; author?: string; assignee?: string; created_by?: string };
 
 	const beads = promised<Array<BeadRow>>(readFileSync(join(alpha, ".beads", "stand-in.json"), "utf8"));
 	const askRow = beads.find((bead) => bead.id === "alpha-ask");
@@ -574,10 +574,11 @@ void test("a key planted in the open question is blanked, and no owner, author o
 	askRow.owner = "ask-owner@example.com";
 	askRow.author = "ask-author@example.com";
 	askRow.assignee = "ask-assignee@example.com";
+	askRow.created_by = "ask-creator-name";
 	writeFileSync(join(alpha, ".beads", "stand-in.json"), JSON.stringify(beads));
 	writeFileSync(join(mac.factory, "news.jsonl"), `${JSON.stringify({
 		at: atHoursAgo(1), kind: "stuck", project: "alpha", text: "alpha is stuck: a remark",
-		owner: "news-owner@example.com", author: "news-author@example.com", assignee: "news-assignee@example.com",
+		owner: "news-owner@example.com", author: "news-author@example.com", assignee: "news-assignee@example.com", created_by: "news-creator-name",
 	})}\n`, { flag: "a" });
 
 	const door = await serveDoor(mac);
@@ -680,6 +681,12 @@ void test("a key planted in the open question is blanked, and no owner, author o
 	for (const address of ["ask-owner@example.com", "ask-author@example.com", "ask-assignee@example.com", "news-owner@example.com", "news-author@example.com", "news-assignee@example.com"]) {
 		assert.ok(!sent.includes(address), `no ${address} leaves through the door`);
 	}
+
+	for (const creator of ["ask-creator-name", "news-creator-name"]) {
+		assert.ok(!sent.includes(creator), `no ${creator} leaves through the door: created_by holds the person's name and never leaves`);
+	}
+
+	assert.ok(!sent.includes('"created_by"'), "no answer holds a created_by field at any depth");
 });
 
 void test("with 24 projects whose Beads reads each take a second, the first answer reads them side by side within 15 seconds and a second answer with nothing changed within 5, reading no project's Beads again", async () => {
@@ -721,6 +728,36 @@ void test("with 24 projects whose Beads reads each take a second, the first answ
 	assert.deepEqual((second.state.asks ?? []).map((each) => each.project), names, "the second answer carries the same questions");
 	assert.equal(exportsRead(), 24, "no project's Beads were read again while its store stood unchanged");
 	assert.equal(readyReads(), 24, "no project's ready work was asked of bd again while its store stood unchanged");
+});
+
+void test("with every Archon queue answer taking a second, the first answer still comes within 15 seconds, and a paused Run's gate still stands in it", async () => {
+	const mac = factoryHome();
+	const names = Array.from({ length: 24 }, (_each, index) => `proj${String(index + 1).padStart(2, "0")}`);
+
+	const folders = names.map((name) => {
+		const folder = mac.project(name, { beads: [{ id: `${name}-ask`, title: "Ask bead", status: "in_progress" }] });
+		const asked = mac.run("factory", ["ask", `${name}-ask`, "decision", `Question for ${name}?`], { cwd: folder });
+
+		assert.equal(asked.status, 0, asked.stderr);
+
+		return folder;
+	});
+
+	mac.runs([{ id: "gate-1", status: "paused", question: "Gate question?", started_at: "2026-12-25T10:00:00Z", codebase_name: "person/proj01", working_path: folders[0], user_message: "pm-proj01 · proj01-ask" }]);
+	mac.stand("archon-slow", "1");
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+
+	const firstStart = Date.now();
+	const first = await door.callState(token);
+	const firstElapsed = Date.now() - firstStart;
+
+	assert.equal(first.status, 200, first.body);
+	assert.ok(first.state);
+	assert.ok(firstElapsed < 15_000, `the first answer came within 15 seconds though every Archon queue answer takes a second and 24 projects stand in it: ${firstElapsed}ms`);
+	assert.deepEqual((first.state.asks ?? []).filter((each) => each.question?.startsWith("Question for")).map((each) => each.project), names, "every project's own question stands in the first answer");
+	assert.ok((first.state.asks ?? []).some((each) => each.question === "Gate question?"), "the paused Run's gate, asked of its project's queue alone, stands in the answer too");
 });
 
 void test("a question put into one project between two answers stands in the second", async () => {

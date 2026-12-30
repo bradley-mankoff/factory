@@ -150,6 +150,9 @@ def _asks(facts, parts, limits, groups, groups_problem, bead_reads):
     if groups is None:
         parts.append(unreadable("asks", groups_problem))
         return
+    # The checkouts holding a paused Run, asked of Archon once: only those are asked for their
+    # queue below, so a Mac with no paused Run pays for one listing, not one queue per project.
+    # Where Archon cannot say, no queue is asked and the one sentence names the whole read.
     paused_in = asks_mod.checkouts_with_a_paused_run(limits)
     paused_unknown = paused_in is None
     problems = []
@@ -161,12 +164,12 @@ def _asks(facts, parts, limits, groups, groups_problem, bead_reads):
         entry = bead_reads.get(reader)
         if entry is None:
             listed, gates_unreadable, asks_unreadable, cut_off = asks_mod.asks_for_group(
-                reader, group, job_limits, paused_in, open_only=True, paused_only=True
+                reader, group, job_limits, paused_in if paused_in is not None else set(), open_only=True
             )
             read_cut_off = False
         else:
             listed, gates_unreadable, asks_unreadable, cut_off = asks_mod.asks_for_group(
-                reader, group, job_limits, paused_in, open_only=True, paused_only=True, beads=entry[0]
+                reader, group, job_limits, paused_in if paused_in is not None else set(), open_only=True, beads=entry[0]
             )
             read_cut_off = entry[3]
         name = project_name(reader)

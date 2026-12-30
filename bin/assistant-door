@@ -21,13 +21,14 @@ binds the loopback address alone, and accepts a request under the loopback names
 host name of that public address on any port, refusing every other host name. Its sign-in asks GitHub
 for the read:user scope.
 
-Everything it sends passes one place (bin/factory_core/door/leaving.py): owner, author and assignee
-fields are dropped, text shaped like a password or key is blanked, and the answer is stamped with the
-time its facts were read. Blanking runs a ready-made detector (detect-secrets, every shaped-key
-detector it ships) and, beside it in one list in that file, the shapes that detector does not know
-but a Mac running the Factory is likely to hold, each by the fixed beginning its issuer gives it,
-with an encrypted private key block, a PuTTY-User-Key-File-3 key and a password in an address with
-no user name blanked in the same pass. Which shapes those are is said once, at the top of that file.
+Everything it sends passes one place (bin/factory_core/door/leaving.py): owner, author, assignee
+and created_by fields are dropped, text shaped like a password or key is blanked, and the answer
+is stamped with the time its facts were read. Blanking runs a ready-made detector
+(detect-secrets, every shaped-key detector it ships) and, beside it in one list in that file, the
+shapes that detector does not know but a Mac running the Factory is likely to hold, each by the
+fixed beginning its issuer gives it, with an encrypted private key block, a PuTTY-User-Key-File-3
+key and a password in an address with no user name blanked in the same pass. Which shapes those
+are is said once, at the top of that file.
 A password written as an ordinary word (`password = hunter2`) still passes through, because no
 keyword or entropy detector runs here. Every tool goes through the same place.
 

@@ -5,7 +5,9 @@ all act here, so the three cannot drift; the setting is read and written only in
 settings.py. The GitHub entry's values are never read here — only that its key
 lines stand in an owner-only file — and the login job sources that file, so the
 secret stands in no plist, Profile line, log or command line. Port 443 is never
-named here. Opening and closing share the one closing in `_close_steps`.
+named here. Opening and closing share the one closing in `_close_steps`, and an opening
+refused before anything is touched reads what stands through that closing's own reading
+(`_what_stands`), so its words say truly how the door stands, or that this is not known.
 
 Programs are found as install finds them; the job runs the door through
 FACTORY_ROOT, as install's jobs name theirs. Every program runs through
@@ -89,7 +91,7 @@ def _local_port():
         return DEFAULT_LOCAL_PORT
     if raw.isdigit() and 1 <= int(raw) <= 65535:
         return int(raw)
-    raise Refused(f"FACTORY_DOOR_LOCAL_PORT names no port ({raw}), so nothing was opened or closed")
+    raise Refused(f"FACTORY_DOOR_LOCAL_PORT names no port ({raw})")
 
 
 def _public_url(dns_name):
@@ -127,7 +129,7 @@ def _launchctl_bin():
     if named:
         if os.access(named, os.X_OK):
             return named
-        raise Refused(f"FACTORY_LAUNCHCTL names no program at {named}, so nothing was opened or closed")
+        raise Refused(f"FACTORY_LAUNCHCTL names no program at {named}")
     account_home = None
     try:
         account_home = pwd.getpwuid(os.getuid()).pw_dir
@@ -142,7 +144,7 @@ def _launchctl_bin():
     if not same:
         raise Refused(
             f"the login jobs were left out: {_home()} is not this account's own home folder, "
-            "and macOS keeps one set of login jobs for the account, so nothing was opened or closed"
+            "and macOS keeps one set of login jobs for the account"
         )
     return shutil.which("launchctl") or "/bin/launchctl"
 
@@ -165,16 +167,16 @@ def _tailscale_name():
     tailscale = _tailscale_bin()
     if not os.access(tailscale, os.X_OK):
         raise Refused(
-            f"no Tailscale command was found (looked on PATH and at {tailscale}), so nothing was opened. "
+            f"no Tailscale command was found (looked on PATH and at {tailscale}). "
             "Install Tailscale and sign in to your tailnet, then run: factory settings ASSISTANT_DOOR yes"
         )
     try:
         result = _run([tailscale, "status", "--json"], timeout=_deadline_seconds_from_env("FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS", 15))
     except OSError as error:
-        raise Refused(f"Tailscale could not be run ({error.strerror or error}), so nothing was opened")
+        raise Refused(f"Tailscale could not be run ({error.strerror or error})")
     if result is None or result.returncode != 0:
         raise Refused(
-            "Tailscale did not name this Mac, so nothing was opened. "
+            "Tailscale did not name this Mac. "
             "Sign in to Tailscale on this Mac, then run: factory settings ASSISTANT_DOOR yes"
         )
     try:
@@ -191,7 +193,7 @@ def _tailscale_name():
                 capabilities = [str(each) for each in self_info["Capabilities"]]
     if not dns_name:
         raise Refused(
-            "Tailscale did not name this Mac, so nothing was opened. "
+            "Tailscale did not name this Mac. "
             "Sign in to Tailscale on this Mac, then run: factory settings ASSISTANT_DOOR yes"
         )
     ports = []
@@ -200,7 +202,7 @@ def _tailscale_name():
         if capability.startswith(prefix):
             ports = [each.strip() for each in capability[len(prefix) :].split(",")]
     if "funnel" not in capabilities or str(PUBLIC_PORT) not in ports:
-        raise Refused(f"Funnel is not allowed for this Mac in Tailscale, so nothing was opened. {_funnel_step()}")
+        raise Refused(f"Funnel is not allowed for this Mac in Tailscale. {_funnel_step()}")
     return dns_name
 
 
@@ -233,11 +235,11 @@ def _require_sign_in_entry(dns_name):
     """
     path = _entry_path()
     if not os.path.exists(path):
-        raise Refused(_github_step(dns_name, f"no GitHub sign-in entry was found at {_ENTRY_SHOWN}, so nothing was opened."))
+        raise Refused(_github_step(dns_name, f"no GitHub sign-in entry was found at {_ENTRY_SHOWN}."))
     mode = os.stat(path).st_mode & 0o077
     if mode:
         raise Refused(
-            f"{_ENTRY_SHOWN} can be read by other people on this Mac, so nothing was opened. "
+            f"{_ENTRY_SHOWN} can be read by other people on this Mac. "
             f"Run: chmod 600 {_ENTRY_SHOWN}, then run: factory settings ASSISTANT_DOOR yes"
         )
     present = set()
@@ -253,12 +255,12 @@ def _require_sign_in_entry(dns_name):
                 if separator and value.strip().strip("'\""):
                     present.add(key.strip())
     except OSError as error:
-        raise Refused(_github_step(dns_name, f"the GitHub sign-in entry at {_ENTRY_SHOWN} could not be read ({error.strerror or error}), so nothing was opened."))
+        raise Refused(_github_step(dns_name, f"the GitHub sign-in entry at {_ENTRY_SHOWN} could not be read ({error.strerror or error})."))
     missing = [key for key in ("FACTORY_DOOR_GITHUB_CLIENT_ID", "FACTORY_DOOR_GITHUB_CLIENT_SECRET") if key not in present]
     if "FACTORY_DOOR_ALLOWED_GITHUB_LOGIN" not in present and "FACTORY_DOOR_ALLOWED_GITHUB_ID" not in present:
         missing.append("FACTORY_DOOR_ALLOWED_GITHUB_LOGIN or FACTORY_DOOR_ALLOWED_GITHUB_ID")
     if missing:
-        raise Refused(_github_step(dns_name, f"{_ENTRY_SHOWN} is missing {', '.join(missing)}, so nothing was opened."))
+        raise Refused(_github_step(dns_name, f"{_ENTRY_SHOWN} is missing {', '.join(missing)}."))
 
 
 def _install_kit():
@@ -272,19 +274,19 @@ def _install_kit():
         result = _run([door], timeout=180)
     except OSError as error:
         raise Refused(
-            f"the sign-in kit could not be installed because {door} could not be run ({error.strerror or error}), so nothing was opened. "
+            f"the sign-in kit could not be installed because {door} could not be run ({error.strerror or error}). "
             "Install uv, then run: factory settings ASSISTANT_DOOR yes"
         )
     if result is None:
         raise Refused(
-            "the sign-in kit could not be installed: fetching it took too long, so nothing was opened. "
+            "the sign-in kit could not be installed: fetching it took too long. "
             "Check the connection, then run: factory settings ASSISTANT_DOOR yes"
         )
     said = f"{result.stdout}\n{result.stderr}"
     if "usage: assistant-door" not in said:
         first = next((line.strip() for line in result.stderr.splitlines() if line.strip()), "no answer")
         raise Refused(
-            f"the sign-in kit could not be installed ({first[:200]}), so nothing was opened. "
+            f"the sign-in kit could not be installed ({first[:200]}). "
             "Check the connection, then run: factory settings ASSISTANT_DOOR yes"
         )
 
@@ -549,28 +551,125 @@ def _close_steps(launchctl, local_port):
         _wait_until_closed(local_port)
     _remove_plist()
 
+    problems, _facts, _missing = _what_stands(launchctl, local_port)
+    return problems
+
+
+def _what_stands(launchctl, local_port):
+    """What stands now, read as the closing reads its residue: (problems, facts, missing).
+
+    The problems are closing's sentences, in its order, for whatever is still there: the
+    public port, the login job, an answering server, the job file. The facts are what
+    _standing_sentence words from: `published` (True, False where Tailscale answered
+    that 8443 is off, or None where that answer never arrived), `own_job` (this home's
+    job loaded), `door_answers` (this door itself answering on the loopback port) and
+    `job_unread` (the job could not be read: launchctl did not answer, or fetching it
+    for the reading was refused, launchctl None). An answer that never arrived is
+    missing -- named in `missing` -- never read as an answer. Nothing here touches
+    anything.
+    """
     problems = []
+    missing = []
+    published = None
     tailscale = _tailscale_bin()
     if os.access(tailscale, os.X_OK):
         status = _funnel_status(tailscale)
         if status is None:
             problems.append(f"port {PUBLIC_PORT} could not be checked (Tailscale did not answer), so it is not known off the internet")
+            missing.append(f"port {PUBLIC_PORT} could not be checked (Tailscale did not answer)")
         elif _funnel_published(status):
+            published = True
             problems.append(f"port {PUBLIC_PORT} may still be public")
-    state, loaded_path = _loaded_from(launchctl)
-    if state == "missing":
-        problems.append("launchctl did not answer whether the door's login job is loaded")
-    elif state == "loaded":
-        if _is_own_plist(loaded_path):
-            problems.append("its login job is still loaded")
         else:
-            problems.append(f"a {LABEL} job loaded from {loaded_path} is another home's and was left alone")
+            published = False
+    own_job = False
+    job_unread = launchctl is None
+    if launchctl is not None:
+        state, loaded_path = _loaded_from(launchctl)
+        if state == "missing":
+            job_unread = True
+            problems.append("launchctl did not answer whether the door's login job is loaded")
+            missing.append("launchctl did not answer whether the door's login job is loaded")
+        elif state == "loaded":
+            if _is_own_plist(loaded_path):
+                own_job = True
+                problems.append("its login job is still loaded")
+            else:
+                problems.append(f"a {LABEL} job loaded from {loaded_path} is another home's and was left alone")
+    else:
+        state = "unknown"
+        missing.append("the door's login job could not be read")
     answers = _answers_as_door(local_port) if state == "absent" else _responds(local_port)
     if answers:
         problems.append(f"a server still answers on 127.0.0.1:{local_port}")
     if os.path.exists(_plist_path()):
         problems.append(f"its login job file at {_plist_path()} still stands and will start it at the next login")
-    return problems
+    # door_answers is always what the loopback port answered as this door, whatever
+    # launchctl said; a loaded job is never taken as a running server. Where the job
+    # is absent, `answers` already is that reading.
+    if state == "absent":
+        door_answers = answers
+    else:
+        door_answers = _answers_as_door(local_port)
+    facts = {
+        "published": published,
+        "own_job": own_job,
+        "door_answers": door_answers,
+        "job_unread": job_unread,
+    }
+    return problems, facts, missing
+
+
+def _standing_sentence(local_port):
+    """How the door stands, read without touching anything, as one sentence.
+
+    The reading is `_what_stands`, the one closing reads its residue by. launchctl is
+    fetched here only for the reading, where the opening has not fetched it yet; where
+    that fetch itself is refused, the refusal is named beside what else never arrived.
+    Closed is said only where the job was read and no server answers as the door: an
+    answer that never arrived is reported as not known, whatever Tailscale answered,
+    a running server is claimed only where this door itself answers, and a loaded
+    job alone never counts as a running server.
+    """
+    refused = None
+    try:
+        launchctl = _launchctl_bin()
+    except Refused as error:
+        launchctl = None
+        refused = str(error)
+    _problems, facts, missing = _what_stands(launchctl, local_port)
+    named = list(missing)
+    if refused:
+        named.append(refused)
+    not_known = f"Whether the door is open is not known: {'; '.join(named)}."
+    if facts["door_answers"] and facts["published"] is not False:
+        return "The door is still open as it was."
+    if facts["door_answers"]:
+        return (
+            f"The door is not open to the assistant: its server answers on the loopback port, "
+            f"but port {PUBLIC_PORT} is not published."
+        )
+    if facts["published"]:
+        return f"Port {PUBLIC_PORT} is published, but no door server answers on the loopback port."
+    if facts["job_unread"]:
+        if facts["published"] is False:
+            return f"Port {PUBLIC_PORT} is not published, but whether the door is open is not known: {'; '.join(named)}."
+        return not_known
+    if facts["own_job"]:
+        if facts["published"] is False:
+            return (
+                f"The door is not open to the assistant: port {PUBLIC_PORT} is not published "
+                f"and nothing answers on the loopback port."
+            )
+        return "The door is not open to the assistant: nothing answers on the loopback port."
+    return "The door is closed."
+
+
+def _with_standing(message, local_port):
+    """A pre-opening refusal closed with what stands, as its own sentence."""
+    if not message.endswith("."):
+        message += "."
+    return f"{message} {_standing_sentence(local_port)}"
 
 
 def _left_sentence(problems):
@@ -583,15 +682,24 @@ def _left_sentence(problems):
 def open_door():
     """Opens the door, or refuses before opening.
 
-    Checks first (Tailscale, entry, kit), port free before the job loads, and
-    8443 published only once the port answers as this door. From the first
+    Checks first (Tailscale, entry, the launchctl home, kit), port free before
+    the job loads, and 8443 published only once the port answers as this door.
+    Each of those checks, failing before anything is touched, refuses having
+    read what stands — through `_what_stands`, the reading closing uses — so
+    its words say how the door stands, or that this is not known and what did
+    not answer, and the reading touches nothing. Two refusals say less: a bad
+    loopback port name, refused before the checks, says only that; a job
+    loaded from another home says this home opened nothing. From the first
     refusal on, and before starting afresh on a reopening, `_close_steps` runs.
     """
     local_port = _local_port()
-    dns_name = _tailscale_name()
-    _require_sign_in_entry(dns_name)
-    launchctl = _launchctl_bin()
-    _install_kit()
+    try:
+        dns_name = _tailscale_name()
+        _require_sign_in_entry(dns_name)
+        launchctl = _launchctl_bin()
+        _install_kit()
+    except Refused as error:
+        raise Refused(_with_standing(str(error), local_port)) from error
 
     def refuse(reason, after="", answer_named=False):
         # Every refusal from here on undoes through the one closing first, then
@@ -611,7 +719,7 @@ def open_door():
         )
     if state == "loaded" and not _is_own_plist(loaded_path):
         raise Refused(
-            f"a {LABEL} job is already loaded from {loaded_path}, so nothing was opened. "
+            f"a {LABEL} job is already loaded from {loaded_path}, so this home opened nothing. "
             "That job is another home's; close the door from that home's Profile instead"
         )
 

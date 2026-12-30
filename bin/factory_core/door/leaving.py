@@ -1,9 +1,9 @@
 """The one place facts leave this Mac through the assistant door.
 
-Every tool's answer passes through `leave` before it is sent: owner, author and assignee fields
-are dropped at any depth, text shaped like a password or key is blanked, and the answer is stamped
-with the time its facts were read. No tool blanks or stamps by itself, so a later tool inherits all
-three by going through here.
+Every tool's answer passes through `leave` before it is sent: owner, author, assignee and
+created_by fields are dropped at any depth, text shaped like a password or key is blanked, and
+the answer is stamped with the time its facts were read. No tool blanks or stamps by itself, so
+a later tool inherits all three by going through here.
 
 Blanking runs the ready-made detector detect-secrets (1.5.0) and, beside it, the shapes it does
 not know but a Mac running the Factory is likely to hold. Each of those but one is matched by the
@@ -95,9 +95,9 @@ EXTRA_SHAPES = [
     re.compile(r"(?P<head>[A-Za-z][A-Za-z0-9+.-]{0,20}://:)(?P<password>(?![0-9]+(?:[/\",]|$))[^@\s]+)(?P<tail>@)"),
 ]
 
-# The fields that name who owns a piece of work. They never leave: the assistant needs the work, not
-# the person's addresses on it.
-DROPPED = {"owner", "author", "assignee"}
+# The fields that name who owns a piece of work, and created_by, which holds the person's name. They
+# never leave: the assistant needs the work, not the person's addresses or name on it.
+DROPPED = {"owner", "author", "assignee", "created_by"}
 
 # What one blanked secret stands as.
 BLANKED = "[REDACTED]"
