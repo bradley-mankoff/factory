@@ -102,7 +102,7 @@ function section(key, parent, headerText, position, waiting, incomplete) {
     const title = document.createElement('span');
     // How many questions wait inside, as a red counter beside the words and
     // ahead of the header's other controls: the facts counted it (a project's
-    // `open_asks`, an Epic's `ask_count`), so this span only ever shows the
+    // `open_ask_count`, an Epic's `ask_count`), so this span only ever shows the
     // number it is handed, and shows nothing where nothing waits.
     const badge = document.createElement('span');
     badge.className = 'waiting-count';
@@ -1975,8 +1975,8 @@ function render(data) {
     // The header's words stop where its priority control stands, and the
     // project's counts follow the controls: name, waiting number, priority,
     // go, counts.
-    const projectEntry = section(project.project, main, project.project + ' ·', projectPosition++, project.open_asks, project.asks_incomplete);
-    heldSections.push({ header: projectEntry.header, words: project.project, waiting: project.open_asks, section: projectEntry.section, parentSection: null });
+    const projectEntry = section(project.project, main, project.project + ' ·', projectPosition++, project.open_ask_count, project.asks_incomplete);
+    heldSections.push({ header: projectEntry.header, words: project.project, waiting: project.open_ask_count, section: projectEntry.section, parentSection: null });
     const controls = projectControls(project.project, projectEntry.header, project.priority);
     // The project's information icon (fac-as77.24.2): every Run of this
     // project, and no other project's.

@@ -94,6 +94,8 @@ VERBS = {
     "update": ("upkeep", "update", "[--extensions]", "bring this Mac to the newest release"),
     "release": ("release", "release", "<version>", "cut a release from main and bring the other Mac to it"),
     "gm-send": ("gm_link", "gm_send", '"<line>" [files...]', "send a line to the other Mac's GM"),
+    "gm-reply": ("door.messages", "gm_reply", '<id> "<words>"', "keep the GM's reply to a message the person sent through his assistant"),
+    "mail": ("mail", "mail", '"<note>" <file>...', "mail files to the person's own address, and to nobody else"),
     "sessions": ("record", "sessions", "[--all] [--run <run id>]... [--json]", "what every running agent is on"),
     "costs": ("record", "costs", "[--days <n>] [--by epic|role|project|login|model]... [--json]", "what the model calls came to at list price"),
     "guides": ("record", "guides", "[--days <n>] [--json]", "which playbooks and guides each recent build's builder opened"),

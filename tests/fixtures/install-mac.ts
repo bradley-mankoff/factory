@@ -150,6 +150,7 @@ const profileKeys = [
 	"CONNECTORS",
 	"DEMOS_URL",
 	"DEMOS_SERVE",
+	"ASSISTANT_DOOR",
 	"GM_PEER",
 	"LIBRARY_REPO",
 	"CLAUDE",
@@ -941,12 +942,16 @@ exit 0`,
 	// tailscale, as far as install can tell: each call is logged and accepted, and
 	// `status --json` answers as a signed-in Mac's does, naming the person's login
 	// as the owner of this machine (User[Self.UserID].LoginName) and this Mac's own
-	// Tailscale DNS name (Self.DNSName, trailing dot and all, as Tailscale writes it).
+	// Tailscale DNS name (Self.DNSName, trailing dot and all, as Tailscale writes it),
+	// with Funnel allowed on its three ports, as a Mac that allowed it answers.
+	// `funnel status --json` answers {} as this Mac's does where nothing is configured
+	// for Funnel, which the door's closing reads as nothing published on its port.
 	stub(
 		join(bin, "tailscale"),
 		String.raw`printf "%s\n" "$*" >> "$TAILSCALE_LOG"
 case "$*" in
-"status --json") printf '{"Self":{"UserID":7,"DNSName":"macbook.tailnet-name.ts.net."},"User":{"7":{"LoginName":"person@example.com"}}}\n' ;;
+"status --json") printf '{"Self":{"UserID":7,"DNSName":"macbook.tailnet-name.ts.net.","Capabilities":["funnel","https://tailscale.com/cap/funnel-ports?ports=443,8443,10000"]},"User":{"7":{"LoginName":"person@example.com"}}}\n' ;;
+"funnel status --json") printf '{}\n' ;;
 esac`,
 	);
 	// uv, as far as install can tell: each call is logged, and a code-review-graph install

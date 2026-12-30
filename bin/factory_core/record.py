@@ -357,6 +357,27 @@ def costs(argv):
         else:
             sys.exit(f"factory: costs does not take '{flag}'\n{verb_usage('costs')}")
     by = by or ["login", "epic"]
+    data = costs_data(days, by)
+    if as_json:
+        print(json.dumps(data, indent=2))
+        return
+    print(f"API list prices, last {data['days']:g} days. A subscription does not charge these.")
+    for each in data["rows"]:
+        unpriced = f", {each['without_price']} calls with no known price" if each["without_price"] else ""
+        print(
+            f"${each['dollars']:.2f}  {'  '.join(str(each[part]) for part in data['by'])}  {each['calls']} calls, "
+            f"{each['input']:,} in, {each['output']:,} out, {each['cache_read']:,} read from cache, {each['cache_write']:,} written to it{unpriced}"
+        )
+
+
+def costs_data(days, by):
+    """What the model calls of the last `days` came to, grouped by the parts named in `by`, as data.
+
+    The one reading behind `factory costs` above and the assistant door's costs tool, so the two
+    cannot answer differently for the same days: `{days, by, rows}`, each row carrying its grouping
+    values and its calls, dollars, unpriced count and token counts. `days` and `by` stand as given:
+    the caller names the grouping, as `--by` does for the verb.
+    """
     since = _since(days)
     rows = read(
         "SELECT calls.*, sessions.epic, sessions.role, sessions.project FROM calls LEFT JOIN sessions USING (session_id) WHERE calls.at >= ?", (since,)
@@ -386,16 +407,7 @@ def costs(argv):
         else:
             total["dollars"] += dollars
     listed = [{**dict(zip(by, key)), **total} for key, total in sorted(totals.items(), key=lambda each: -each[1]["dollars"])]
-    if as_json:
-        print(json.dumps({"days": days, "by": by, "rows": listed}, indent=2))
-        return
-    print(f"API list prices, last {days:g} days. A subscription does not charge these.")
-    for each in listed:
-        unpriced = f", {each['without_price']} calls with no known price" if each["without_price"] else ""
-        print(
-            f"${each['dollars']:.2f}  {'  '.join(str(each[part]) for part in by)}  {each['calls']} calls, "
-            f"{each['input']:,} in, {each['output']:,} out, {each['cache_read']:,} read from cache, {each['cache_write']:,} written to it{unpriced}"
-        )
+    return {"days": days, "by": list(by), "rows": listed}
 
 
 def guide(fields):

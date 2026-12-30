@@ -148,7 +148,7 @@ void test("each project with something open or going has a section, in the perso
 	assert.deepEqual(first.epics.map((each) => each.id), ["alpha-1", "alpha-3", "alpha-2"], "Epic sections stand by the Epic's priority, then by name");
 	const [held, third, second] = first.epics;
 	assert.deepEqual([held.name, held.run_count, held.asks.map((each) => each.question)], ["mobile page", 2, ["Should the second Bead start today?"]], "one section for the Epic, named by its short name, its question under it whoever asked it");
-	assert.deepEqual([first.open_asks, first.epics.map((each) => each.ask_count)], [2, [1, 0, 0]], "the facts hold how many questions wait in each section, the project's with its Epics'");
+	assert.deepEqual([first.open_ask_count, first.epics.map((each) => each.ask_count)], [2, [1, 0, 0]], "the facts hold how many questions wait in each section, the project's with its Epics'");
 	assert.deepEqual([held.manager?.pane, held.manager?.on], ["eo-alpha-alpha-1", "owner-model/high"], "the section carries its Epic Owner's facts — its model and thinking level only — never its Epic Manager's");
 	assert.deepEqual(Object.keys(held.manager ?? {}).sort(), ["on", "pane", "role"], "no login, no time of its last answer and no usage stands in an Epic Owner's facts");
 	assert.ok(!JSON.stringify(held.manager).includes("owner-login"), "the Epic Owner's login is not in its facts at all");
@@ -606,7 +606,7 @@ void test("a quick re-read keeps the gates' own unfinished flag from the entry i
 	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "8" });
 	const first = await page.data();
 
-	assert.deepEqual([first.projects.find((each) => each.project === "alpha")?.open_asks, first.projects.find((each) => each.project === "alpha")?.asks_incomplete], [0, true], "the server starts while Archon refuses, so alpha's gate is not known whole");
+	assert.deepEqual([first.projects.find((each) => each.project === "alpha")?.open_ask_count, first.projects.find((each) => each.project === "alpha")?.asks_incomplete], [0, true], "the server starts while Archon refuses, so alpha's gate is not known whole");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
 	slow(beta, { list: 20 });
@@ -626,7 +626,7 @@ void test("a quick re-read keeps the gates' own unfinished flag from the entry i
 	const patched = await page.until("the quick re-read", (each) => (asksOf(each, "alpha").some((one) => one.question === "Now?") && asksOf(each, "alpha").length === 1 ? each : false));
 	const alphaEntry = patched.projects.find((each) => each.project === "alpha");
 
-	assert.deepEqual([alphaEntry?.open_asks, alphaEntry?.asks_incomplete, alphaEntry?.epics[0]?.asks_incomplete], [1, true, true], "the patched entry's gates were not read whole, and the newer build that read them whole has not landed yet");
+	assert.deepEqual([alphaEntry?.open_ask_count, alphaEntry?.asks_incomplete, alphaEntry?.epics[0]?.asks_incomplete], [1, true, true], "the patched entry's gates were not read whole, and the newer build that read them whole has not landed yet");
 
 	const landed = await page.until("the newer build landed", (each) => (asksOf(each, "alpha").length === 2 && !each.projects.find((one) => one.project === "alpha")?.asks_incomplete ? each : false));
 
@@ -648,13 +648,13 @@ void test("a gate that arrives after a whole read and cannot be described is not
 
 	const refused = await page.until("the arriving gate refused", (each) => (each.projects[0]?.asks_incomplete ? each : false));
 
-	assert.deepEqual([refused.projects[0].project, refused.projects[0].open_asks, asksOf(refused, "alpha")], ["alpha", 0, []], "Archon listed the gate but could not describe it and nothing was kept for it: not whole, beside a number of none read");
+	assert.deepEqual([refused.projects[0].project, refused.projects[0].open_ask_count, asksOf(refused, "alpha")], ["alpha", 0, []], "Archon listed the gate but could not describe it and nothing was kept for it: not whole, beside a number of none read");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
 
 	const read = await page.until("the gate described", (each) => (asksOf(each, "alpha").length === 1 && !each.projects[0]?.asks_incomplete ? each : false));
 
-	assert.deepEqual([read.projects[0].open_asks, read.projects[0].asks_incomplete], [1, false]);
+	assert.deepEqual([read.projects[0].open_ask_count, read.projects[0].asks_incomplete], [1, false]);
 });
 
 void test("a project that was not on the page is not put there by a comments read that could not finish, by the quick re-read or by the build after it", async () => {
@@ -679,7 +679,7 @@ void test("a project that was not on the page is not put there by a comments rea
 
 	const read = await page.until("the question read", (each) => (asksOf(each, "alpha").length === 1 ? each : false));
 
-	assert.deepEqual([read.projects[0]?.open_asks, read.projects[0]?.asks_incomplete], [1, false], "once the comments can be read the question stands, and alpha with it");
+	assert.deepEqual([read.projects[0]?.open_ask_count, read.projects[0]?.asks_incomplete], [1, false], "once the comments can be read the question stands, and alpha with it");
 });
 
 void test("a project whose only standing reason is a question that cannot be read keeps its place when the Beads themselves cannot be read next", async () => {
@@ -700,7 +700,7 @@ void test("a project whose only standing reason is a question that cannot be rea
 
 	const unread = await page.until("the second question unread", (each) => (each.projects[0]?.asks_incomplete ? each : false));
 
-	assert.deepEqual([unread.projects.map((each) => each.project), unread.projects[0]?.open_asks, asksOf(unread, "alpha")], [["alpha"], 0, []], "the first question is answered and the second could not be read: alpha, already there, keeps its place with nothing read");
+	assert.deepEqual([unread.projects.map((each) => each.project), unread.projects[0]?.open_ask_count, asksOf(unread, "alpha")], [["alpha"], 0, []], "the first question is answered and the second could not be read: alpha, already there, keeps its place with nothing read");
 
 	writeFileSync(join(folder, ".beads", "broken"), "");
 	// A changed manifest, so the cached Beads read is not served again and the build really does fall back.
@@ -710,14 +710,14 @@ void test("a project whose only standing reason is a question that cannot be rea
 	const landed = await page.until("a build landed", (each) => (each.built_at !== unread.built_at ? each : false));
 	const still = await page.until("the next build landed under the broken Beads", (each) => (each.built_at !== landed.built_at ? each : false));
 
-	assert.deepEqual([still.projects.map((each) => each.project), still.projects[0]?.open_asks, still.projects[0]?.asks_incomplete], [["alpha"], 0, true], "the Beads themselves cannot be read now, through the fallback read: alpha still keeps its place, said not known");
+	assert.deepEqual([still.projects.map((each) => each.project), still.projects[0]?.open_ask_count, still.projects[0]?.asks_incomplete], [["alpha"], 0, true], "the Beads themselves cannot be read now, through the fallback read: alpha still keeps its place, said not known");
 
 	rmSync(join(folder, ".beads", "broken"));
 	slow(folder, {});
 
 	const read = await page.until("both reads whole again", (each) => (asksOf(each, "alpha").map((one) => one.question).includes("Two?") && !each.projects[0]?.asks_incomplete ? each : false));
 
-	assert.deepEqual([read.projects[0]?.open_asks, asksOf(read, "alpha").map((each) => each.question)], [1, ["Two?"]], "once the reads finish the second question stands and the words go");
+	assert.deepEqual([read.projects[0]?.open_ask_count, asksOf(read, "alpha").map((each) => each.question)], [1, ["Two?"]], "once the reads finish the second question stands and the words go");
 });
 
 void test("a resting project is not put on the page by a gates read that could not finish, while a project already there keeps its place and the words", async () => {
@@ -752,14 +752,14 @@ void test("a cut-off comments read followed by a refusing Archon keeps the Bead 
 	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "2" });
 	const first = await page.data();
 
-	assert.deepEqual([first.projects[0].open_asks, first.projects[0].asks_incomplete], [0, true], "the comments could not be read and nothing was kept");
+	assert.deepEqual([first.projects[0].open_ask_count, first.projects[0].asks_incomplete], [0, true], "the comments could not be read and nothing was kept");
 
 	slow(folder, {});
 	mac.stand("archon-broken", "");
 
 	const refused = await page.until("the Bead question read while Archon refuses", (each) => (asksOf(each, "alpha").length === 1 && each.projects[0]?.asks_incomplete ? each : false));
 
-	assert.deepEqual([refused.projects[0].open_asks, refused.projects[0].epics[0]?.asks_incomplete, asksOf(refused, "alpha").map((each) => each.question)], [1, true, ["Now?"]], "the Bead question counts again, and the gates' failed read is said beside it");
+	assert.deepEqual([refused.projects[0].open_ask_count, refused.projects[0].epics[0]?.asks_incomplete, asksOf(refused, "alpha").map((each) => each.question)], [1, true, ["Now?"]], "the Bead question counts again, and the gates' failed read is said beside it");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
 
@@ -775,21 +775,21 @@ void test("a cut-off comments read followed by a quick re-read keeps the shown q
 	ask(mac, folder, "alpha-1", "decision", "One?");
 	const page = await servePage(mac, { HUB_BD_TIMEOUT_SECONDS: "2", HUB_CACHE_SECONDS: "600" });
 
-	assert.deepEqual([(await page.data()).projects[0].open_asks, (await page.data()).projects[0].asks_incomplete], [1, false]);
+	assert.deepEqual([(await page.data()).projects[0].open_ask_count, (await page.data()).projects[0].asks_incomplete], [1, false]);
 
 	slow(folder, { comments: 6 });
 	ask(mac, folder, "alpha-2", "decision", "Two?");
 
 	const patched = await page.until("the quick re-read with cut-off comments", (each) => (asksOf(each, "alpha").length === 1 && each.projects[0]?.asks_incomplete ? each : false));
 
-	assert.deepEqual([patched.projects[0].open_asks, asksOf(patched, "alpha").map((each) => each.question)], [1, ["One?"]], "the shown question is kept whole, and the unread Bead's question is said beside its number");
+	assert.deepEqual([patched.projects[0].open_ask_count, asksOf(patched, "alpha").map((each) => each.question)], [1, ["One?"]], "the shown question is kept whole, and the unread Bead's question is said beside its number");
 
 	slow(folder, {});
 	assert.equal(mac.run("factory", ["ask", "alpha-2", "decision", "--replace", "Two again?"], { cwd: folder }).status, 0);
 
 	const read = await page.until("both questions read", (each) => (asksOf(each, "alpha").length === 2 && !each.projects[0]?.asks_incomplete ? each : false));
 
-	assert.deepEqual(read.projects[0].open_asks, 2);
+	assert.deepEqual(read.projects[0].open_ask_count, 2);
 });
 
 void test("after an answer, the next poll waits at most the fresh wait for its build and serves the last state without the answered question", async () => {
@@ -878,7 +878,7 @@ void test("an answer that is refused keeps its still-open question in the last s
 	const served = await page.data();
 
 	assert.ok(Date.now() - began < 4000, "the poll after the refusal is bounded like one after a recorded answer");
-	assert.deepEqual([asksOf(served, "alpha").map((each) => each.question), served.projects[0].open_asks, served.stale], [["Right?"], 1, true], "nothing was recorded, so the question stays, and the state is said to be as of its taken time");
+	assert.deepEqual([asksOf(served, "alpha").map((each) => each.question), served.projects[0].open_ask_count, served.stale], [["Right?"], 1, true], "nothing was recorded, so the question stays, and the state is said to be as of its taken time");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
@@ -911,7 +911,7 @@ void test("an answer recorded on a Bead whose Notice could not be left leaves th
 	const served = await page.data();
 
 	assert.ok(Date.now() - began < 4000, "the poll after the recorded answer is bounded");
-	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_asks, served.stale], [[], 0, true], "a recorded answer's question is not put back because its Notice failed: factory answer ends 3 there, and the page takes the question out on 3 as on 0");
+	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_ask_count, served.stale], [[], 0, true], "a recorded answer's question is not put back because its Notice failed: factory answer ends 3 there, and the page takes the question out on 3 as on 0");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
 
@@ -943,7 +943,7 @@ void test("a gate Archon took whose Bead comment Beads refused leaves the last s
 
 	const served = await page.data();
 
-	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_asks, marks(served), served.stale], [[], 0, [false], true], "Archon took the gate's answer, so its question and its Run's mark leave the kept state though Beads refused the comment: factory answer ends 3 there");
+	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_ask_count, marks(served), served.stale], [[], 0, [false], true], "Archon took the gate's answer, so its question and its Run's mark leave the kept state though Beads refused the comment: factory answer ends 3 there");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
 	mac.stand("archon-broken", "");
@@ -1088,7 +1088,7 @@ void test("an answered Bead question does not come back through the fallback rea
 
 	const unread = await page.until("a build through the fallback read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
 
-	assert.deepEqual([asksOf(unread, "alpha"), unread.projects[0]?.open_asks], [[], 0], "the fallback read merged what was last shown beside what it could not read, but the answered question is not among what was last shown any more");
+	assert.deepEqual([asksOf(unread, "alpha"), unread.projects[0]?.open_ask_count], [[], 0], "the fallback read merged what was last shown beside what it could not read, but the answered question is not among what was last shown any more");
 
 	rmSync(join(folder, ".beads", "broken"));
 
@@ -1120,7 +1120,7 @@ void test("a round answered by number leaves the last state whole, with nothing 
 	const served = await page.data();
 
 	assert.ok(Date.now() - began < 4000, "the poll after the round answer is bounded");
-	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_asks, served.projects[0].asks_incomplete, served.stale], [[], 0, false, true], "the answered round is not put back, and nothing of it is said to wait: every question of the round was recorded, the unanswered ones as left open");
+	assert.deepEqual([asksOf(served, "alpha"), served.projects[0].open_ask_count, served.projects[0].asks_incomplete, served.stale], [[], 0, false, true], "the answered round is not put back, and nothing of it is said to wait: every question of the round was recorded, the unanswered ones as left open");
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
 
@@ -1352,14 +1352,14 @@ void test("a gate Archon listed but could not describe makes the gates not whole
 	mac.stand("archon-broken-args", "get gate-2");
 	const page = await servePage(mac);
 	const data = await page.data();
-	assert.deepEqual([asksOf(data, "alpha").map((each) => each.question), data.projects[0].open_asks, data.projects[0].asks_incomplete], [["One?"], 1, true], "the read gate keeps its number and the unread one is said beside it, though nothing was kept for it");
+	assert.deepEqual([asksOf(data, "alpha").map((each) => each.question), data.projects[0].open_ask_count, data.projects[0].asks_incomplete], [["One?"], 1, true], "the read gate keeps its number and the unread one is said beside it, though nothing was kept for it");
 
 	mac.runs(gates("One again?"));
 	const again = await page.until("the changed first gate on a still unfinished read", (each) => (asksOf(each, "alpha")[0]?.question === "One again?" ? each : false));
-	assert.deepEqual([again.projects[0].open_asks, again.projects[0].asks_incomplete], [1, true], "a later unfinished read is still not whole, not read whole because a gate stands last shown");
+	assert.deepEqual([again.projects[0].open_ask_count, again.projects[0].asks_incomplete], [1, true], "a later unfinished read is still not whole, not read whole because a gate stands last shown");
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
 	const read = await page.until("both gates described", (each) => (asksOf(each, "alpha").length === 2 ? each : false));
-	assert.deepEqual([read.projects[0].open_asks, read.projects[0].asks_incomplete], [2, false], "once Archon describes both, the words go");
+	assert.deepEqual([read.projects[0].open_ask_count, read.projects[0].asks_incomplete], [2, false], "once Archon describes both, the words go");
 });
 
 void test("a question read whole keeps its number when a later Archon read fails, with more may wait beside it", async () => {
@@ -1368,10 +1368,10 @@ void test("a question read whole keeps its number when a later Archon read fails
 	ask(mac, folder, "alpha-1.1", "decision", "Now?");
 	const page = await servePage(mac);
 	const first = await page.data();
-	assert.deepEqual([first.projects[0].open_asks, first.projects[0].asks_incomplete, first.projects[0].epics[0]?.asks_incomplete], [1, false, false]);
+	assert.deepEqual([first.projects[0].open_ask_count, first.projects[0].asks_incomplete, first.projects[0].epics[0]?.asks_incomplete], [1, false, false]);
 	mac.stand("archon-broken", "");
 	const failed = await page.until("the failed gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
-	assert.deepEqual([failed.projects[0].open_asks, failed.projects[0].epics[0]?.ask_count, failed.projects[0].epics[0]?.asks_incomplete, asksOf(failed, "alpha").map((each) => each.question)], [1, 1, true, ["Now?"]], "the question just read keeps its red number, and the failed read is said beside it");
+	assert.deepEqual([failed.projects[0].open_ask_count, failed.projects[0].epics[0]?.ask_count, failed.projects[0].epics[0]?.asks_incomplete, asksOf(failed, "alpha").map((each) => each.question)], [1, 1, true, ["Now?"]], "the question just read keeps its red number, and the failed read is said beside it");
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken"));
 	const read = await page.until("the gates read whole again", (each) => (asksOf(each, "alpha").length === 1 && !each.projects[0]?.asks_incomplete ? each : false));
 	assert.equal(read.projects[0].asks_incomplete, false);
@@ -1394,7 +1394,7 @@ void test("questions from a fallback read that did not finish are not read whole
 	assert.equal(again.projects.find((each) => each.project === "alpha")?.asks_incomplete, true, "nothing was ever read whole in between, so the count is still not whole");
 	slow(alpha, {});
 	slow(beta, {});
-	const read = await page.until("both projects read whole", (each) => (each.projects.find((one) => one.project === "alpha")?.open_asks === 2 && !each.projects.find((one) => one.project === "alpha")?.asks_incomplete ? each : false));
+	const read = await page.until("both projects read whole", (each) => (each.projects.find((one) => one.project === "alpha")?.open_ask_count === 2 && !each.projects.find((one) => one.project === "alpha")?.asks_incomplete ? each : false));
 	assert.deepEqual([read.projects.find((one) => one.project === "alpha")?.epics[0]?.ask_count, read.projects.some((one) => one.project === "beta")], [2, false], "the Epic holds both questions once read, and beta, now known to hold nothing open, leaves");
 });
 
@@ -1506,7 +1506,7 @@ void test("a gates read cut off at the page's limit ends the build there and kee
 	void page.data();
 	const cut = await page.until("the cut-off gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
 	assert.ok(Date.now() - began < 3500, "the build ended at the page's limit for its gates read, not at the slow queue's answer");
-	assert.deepEqual([asksOf(cut, "alpha").map((each) => each.question), cut.projects[0].open_asks], [["Alpha?"], 1], "the gates last shown stand beside the words that the read did not finish");
+	assert.deepEqual([asksOf(cut, "alpha").map((each) => each.question), cut.projects[0].open_ask_count], [["Alpha?"], 1], "the gates last shown stand beside the words that the read did not finish");
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-slow"));
 	await page.until("the changed gate once the read finishes", (each) => (asksOf(each, "alpha")[0]?.question === "Alpha again?" && !each.projects[0]?.asks_incomplete ? each : false));
 });
@@ -2263,7 +2263,7 @@ void test("a server whose files an install has changed starts again on them, onc
 	writeFileSync(server, `#!/usr/bin/env python3
 import sys
 sys.path.insert(0, ${JSON.stringify(join(root, "bin"))})
-from factory_core.page.server import start_again_when_replaced
+from factory_core.restart import start_again_when_replaced
 print("up", file=open(${JSON.stringify(ran)}, "a"))
 start_again_when_replaced(${JSON.stringify(folder)}, 0.2)
 `, { mode: 0o755 });

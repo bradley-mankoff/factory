@@ -12,7 +12,7 @@ import type { PictureFile } from "./fixtures/page-browser.ts";
 
 const ask = (more: Partial<Ask> = {}): Ask => ({ id: "q-1", bead: "alpha-1", run: null, kind: "decision", question: "Which one?", video: null, asking_pane: "pm-alpha", ...more });
 const epic = (id: string, name: string, more: Partial<Epic> = {}): Epic => ({ id, name, run_count: 0, ask_count: more.asks?.length ?? 0, asks: [], runs: [], manager: null, ...more });
-const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, open_epics: 0, open_asks: (more.asks?.length ?? 0) + (more.epics ?? []).reduce((total, each) => total + (each.asks?.length ?? 0), 0), run_count: 0, asks: [], runs: [], epics: [], ...more });
+const project = (name: string, more: Partial<Project> = {}): Project => ({ project: name, priority: 2, open_epics: 0, open_ask_count: (more.asks?.length ?? 0) + (more.epics ?? []).reduce((total, each) => total + (each.asks?.length ?? 0), 0), run_count: 0, asks: [], runs: [], epics: [], ...more });
 const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData => ({ counts: { projects: projects.length, epics: 0, runs: 0 }, projects, ...more });
 
 /** A time of today, as the server writes one. */
@@ -297,7 +297,7 @@ void test("a heading whose questions could not all be read keeps the red number 
 	const heading = (what: string) => section(screen.body, what).kids[0];
 	const words = (what: string) => withClass(heading(what), "asks-may-wait")[0];
 	assert.deepEqual([[words("alpha ·")?.textContent ?? "", words("alpha ·")?.hidden ?? true], [words("The page")?.textContent ?? "", words("The page")?.hidden ?? true]], [["", true], ["", true]], "no words stand beside a number read whole");
-	await screen.show(facts([project("alpha", { open_asks: 1, asks_incomplete: true, asks: [ask()], epics: [epic("alpha-1", "The page", { asks: [], ask_count: 0, asks_incomplete: true })] })]));
+	await screen.show(facts([project("alpha", { open_ask_count: 1, asks_incomplete: true, asks: [ask()], epics: [epic("alpha-1", "The page", { asks: [], ask_count: 0, asks_incomplete: true })] })]));
 	assert.deepEqual([withClass(heading("alpha ·"), "waiting-count")[0].textContent, words("alpha ·")?.textContent, words("The page")?.textContent], ["1", "more may wait", "questions not known"], "the number stays for what was read, and Epic with nothing read says its questions are not known");
 	await screen.show(withAsks([ask()], []));
 	assert.deepEqual([words("alpha ·")?.hidden ?? true, words("The page")?.hidden ?? true], [true, true], "once the reads finish the words go");

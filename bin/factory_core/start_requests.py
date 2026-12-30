@@ -59,19 +59,45 @@ def remove(request, keep_log=False):
             os.unlink(path_of(request, "log"))
 
 
-def waiting():
-    """Every request, in the build order."""
+def waiting_checked():
+    """(The requests that could be read, in the build order, why any of them could not or None).
+
+    A folder that is not there yet answers no requests and no trouble. A folder that is there and
+    cannot be listed is named, so a caller that must not mistake unreadable waiting starts for no
+    starts waiting can tell the two apart. One request file that is still there and cannot be read
+    (permissions above all, or holding no whole request) is named the same way, and the requests
+    that could be read still come: one bad file must never hold back the real queue, as it would
+    if the whole list were dropped. A caller that reads only the list (`waiting()`) still passes
+    such a file over, as ever; only a caller that must name what it could not read sees the reason.
+    """
     try:
         names = os.listdir(FOLDER)
-    except OSError:
-        return []
-    found = []
+    except FileNotFoundError:
+        return [], None
+    except OSError as error:
+        return [], f"the waiting starts at {FOLDER} could not be read: {error.strerror or error}"
+    found, problems = [], []
     for name in names:
-        if name.endswith(".json"):
-            try:
-                with open(os.path.join(FOLDER, name), encoding="utf8") as handle:
-                    found.append(json.load(handle))
-            except (OSError, ValueError):
-                # It was started or taken back since the folder was listed.
-                continue
-    return sorted(found, key=build_order.queue_key)
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(FOLDER, name)
+        try:
+            with open(path, encoding="utf8") as handle:
+                found.append(json.load(handle))
+        except FileNotFoundError:
+            # It was started or taken back since the folder was listed.
+            continue
+        except OSError as error:
+            # Still there but unreadable: named, never passed over as taken, and never discarding
+            # the requests that could be read beside it.
+            problems.append(f"the waiting start at {path} could not be read: {error.strerror or error}")
+        except ValueError as error:
+            # Still there but no whole request: named beside the readable ones, never discarding
+            # them. `waiting()` below still passes it over, as ever, because it reads only the list.
+            problems.append(f"the waiting start at {path} is no whole request and could not be read: {error}")
+    return sorted(found, key=build_order.queue_key), "; ".join(problems) or None
+
+
+def waiting():
+    """Every request, in the build order."""
+    return waiting_checked()[0]
