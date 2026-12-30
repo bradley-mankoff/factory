@@ -11,14 +11,18 @@ import { promised } from "./factory-home.ts";
 import type { Home, Json } from "./factory-home.ts";
 
 export type Run = {
-	id: string;
+	/** Whether an open question waits for it. */
 	waiting: boolean;
-	/** What it builds, by name, and the short name of the Epic that holds it where no heading above it says so. */
+	/** Whether it is paused, for a question or for anything else. */
+	paused?: boolean;
+	/** What it builds, by name. */
 	title: string;
-	epic: string;
-	detail: string;
-	/** Its Bead's id and its Workflow. */
-	note: string;
+	/** The step it is on, as read: “work” or “work, round 2”. */
+	step: string;
+	/** What that step runs on: its model and thinking level, no login. */
+	on: string;
+	/** The Factory role its session recorded, or null where it recorded none or one the Factory does not have; where the list of the Factory's roles could not be read, the recorded role stands unchecked. */
+	role: string | null;
 };
 
 export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
@@ -47,24 +51,38 @@ export type Ask = {
 	landing_context_unread?: boolean;
 };
 
-export type Window = { left: number; resets_at: string | null };
+export type ManagerFacts = { pane: string; /** The model and thinking level it runs on, in one string: no login, no time, no usage. */ on: string; /** The Factory role its session recorded, or null where it recorded none or one the Factory does not have; where the list of the Factory's roles could not be read, the recorded role stands unchecked. */ role: string | null };
 
-export type ManagerFacts = { pane: string; model: string; at: string; usage?: { five_hour?: Window; weekly?: Window } };
-
-export type EpicManager = { epic: string; epic_title: string | null; label: string; run_count: number; asks: Array<Ask>; runs?: Array<Run>; manager?: ManagerFacts | null };
+export type Epic = {
+	id: string;
+	name: string;
+	/** Its Runs going, or null while Archon cannot say which Runs are going. */
+	run_count: number | null;
+	/** Whether a read that could have found more of its questions did not finish. */
+	asks_incomplete?: boolean;
+	/** Its open questions, as its heading shows them. */
+	ask_count: number;
+	asks: Array<Ask>;
+	runs?: Array<Run>;
+	manager?: ManagerFacts | null;
+};
 
 export type Project = {
 	project: string;
 	priority: number | null;
 	due?: string | null;
-	open_epics?: number;
+	open_epics?: number | null;
 	open_asks?: number;
-	em_count: number;
-	run_count: number;
+	/** Whether a read that could have found more of its questions did not finish. */
+	asks_incomplete?: boolean;
+	/** Whether the gates it shows were read whole. */
+	gates_incomplete?: boolean;
+	/** Its Runs going, or null while Archon cannot say which Runs are going. */
+	run_count: number | null;
 	asks: Array<Ask>;
 	runs?: Array<Run>;
 	manager?: ManagerFacts | null;
-	epic_managers: Array<EpicManager>;
+	epics: Array<Epic>;
 };
 
 /** A mistyped setting the main page warns about at its top, linking to that setting on the Settings page. */
@@ -107,6 +125,25 @@ export type ApplyFacts = {
 	ended: { at: string; worked: boolean; last_lines: Array<string> } | null;
 };
 
+/** One provider in use on the main page: its name, and its usage-bar meters section where the snapshot knows it. */
+export type ProviderFacts = {
+	name: string;
+	section: {
+		kind?: string;
+		id?: string;
+		title?: string;
+		subtitle?: string;
+		items?: Array<{
+			id?: string;
+			name?: string;
+			fraction?: number | null;
+			value?: { text?: string; value?: number | null; unit?: string; color?: string };
+			resetsAt?: string;
+			note?: string;
+		}>;
+	} | null;
+};
+
 /** The Settings page's facts. */
 export type SettingsData = {
 	pages: Array<{ title: string; href: string; current: boolean }>;
@@ -115,8 +152,16 @@ export type SettingsData = {
 };
 
 export type PageData = {
-	counts: { projects: number; ems: number; runs: number };
+	/** Runs is null while Archon cannot say which Runs are going, never 0 for them. */
+	counts: { projects: number; epics: number; runs: number | null };
+	/** When the build behind this answer was taken, and whether it is older than the page's stale limit. */
+	built_at?: string;
+	stale?: boolean;
 	pages?: Array<{ title: string; href: string; current: boolean }>;
+	/** The GM's facts for the row at the top, null where no GM runs or none has answered yet. */
+	gm?: ManagerFacts | null;
+	/** The providers in use for the panel under the counts, and whether the Runs' providers are not known. */
+	providers?: { in_use: Array<ProviderFacts>; runs_not_known?: boolean };
 	priority_floor?: number | null;
 	/** Mistyped settings, this Mac's and each project's, to warn about at the top of the main page. */
 	setting_warnings?: Array<SettingWarning>;
@@ -139,7 +184,9 @@ export type RunFacts = {
 	step: string;
 	/** The login, model and thinking level its step runs on. */
 	on: string;
-	steps: Array<{ name: string; on: string; state: "done" | "now" | "next"; since?: string }>;
+	/** The Factory role its step's session recorded, or null where it recorded none or one the Factory does not have; where the list of the Factory's roles could not be read, the recorded role stands unchecked. */
+	role: string | null;
+	steps: Array<{ name: string; on: string; role: string | null; state: "done" | "now" | "next"; since?: string }>;
 };
 
 export type RunsData = {
@@ -169,11 +216,11 @@ export type PageServer = {
 	stop: () => Promise<void>;
 };
 
-/** Every Ask a project's section shows, at its own level and under its Epic Managers. */
+/** Every Ask a project's section shows, at its own level and under its Epics. */
 export const asksOf = (data: PageData, project: string): Array<Ask> => {
 	const entry = data.projects.find((each) => each.project === project);
 
-	return [...(entry?.asks ?? []), ...(entry?.epic_managers.flatMap((manager) => manager.asks) ?? [])];
+	return [...(entry?.asks ?? []), ...(entry?.epics.flatMap((epic) => epic.asks) ?? [])];
 };
 
 function isAddress(value: AddressInfo | string | null): value is AddressInfo {

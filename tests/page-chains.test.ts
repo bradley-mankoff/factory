@@ -15,6 +15,7 @@ import type { Home, Json } from "./fixtures/factory-home.ts";
 import { all, button, keyIn, openScreen, seen, tap, the, withClass } from "./fixtures/page-browser.ts";
 import type { PageElement } from "./fixtures/page-browser.ts";
 import { servePage } from "./fixtures/page-server.ts";
+import { openPage, until } from "./fixtures/chrome.ts";
 import type { PageServer } from "./fixtures/page-server.ts";
 
 
@@ -524,26 +525,47 @@ const workFacts = (): ScreenChains => ({
 const headingOf = (name: string): string => ({ gm: "GM", pm: "Project Manager", eo: "Epic Owner", em: "Epic Manager" })[name] ?? name.split("-").map((word, place) => (place === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word)).join(" ");
 
 const roleSection = (screen: { body: PageElement }, name: string): PageElement =>
-	the(screen.body, `the ${name} role`, (each) => each.className.split(" ").includes("chain-role") && each.kids.some((kid) => kid.tagName === "H2" && kid.textContent === headingOf(name)));
+	the(screen.body, `the ${name} role`, (each) => each.className.split(" ").includes("chain-role") && all(each).some((kid) => kid.className.split(" ").includes("chain-role-name") && kid.textContent === headingOf(name)));
 
 const entryOf = (screen: { body: PageElement }, role: string, model: string): PageElement =>
-	the(roleSection(screen, role), `the ${model} entry`, (each) => each.className.split(" ").includes("chain-entry") && (each.kids[0]?.textContent ?? "").includes(model));
+	the(roleSection(screen, role), `the ${model} entry`, (each) => each.className.split(" ").includes("chain-entry") && seen(each).join(" ").includes(model));
 
 const findBox = (entry: PageElement): PageElement => the(entry, "its model finder", (each) => each.tagName === "INPUT");
 
 /** Every button standing in an entry, by the words on it. */
-const moveWords = (entry: PageElement) => all(entry).filter((each) => each.tagName === "BUTTON").map((each) => each.textContent);
+const moveWords = (entry: PageElement) => all(entry).filter((each) => each.tagName === "BUTTON" && !each.hidden && !each.className.split(" ").includes("chain-model")).map((each) => each.textContent);
+
+/** The button that folds and opens a role, by the class the page gives it. */
+const foldButton = (section: PageElement): PageElement => the(section, "its fold button", (each) => each.tagName === "BUTTON" && each.className.split(" ").includes("chain-fold"));
+
+/** Whether a role stands open, by its fold button's expanded state. */
+const isOpen = (section: PageElement): boolean => foldButton(section).attributes.get("aria-expanded") === "true";
+
+/** Taps a role's folded row, opening it or folding it again as a thumb would. */
+const tapRole = async (screen: { body: PageElement }, name: string): Promise<void> => {
+	await tap(foldButton(roleSection(screen, name)));
+};
+
+/** Whether an entry's model finder is showing: the box that holds it stands unhidden. */
+const finderShown = (entry: PageElement): boolean => !withClass(entry, "chain-find-box")[0]?.hidden;
+
+/** Taps a model's name so its finder shows, as the page asks. */
+const revealFinder = async (entry: PageElement): Promise<void> => {
+	if (!finderShown(entry)) {await tap(the(entry, "its model name", (each) => each.tagName === "BUTTON" && each.className.split(" ").includes("chain-model")));}
+};
 
 const pickModel = async (entry: PageElement, words: string, model: string): Promise<void> => {
+	await revealFinder(entry);
 	const box = findBox(entry);
 	box.value = words;
 	box.oninput?.();
 
-	await tap(button(entry, model));
+	await tap(button(withClass(entry, "chain-matches")[0], model));
 };
 
 void test("the Chains screen shows every role with its models in order and each thinking level, seats and fast switch in words, an unusable model marked, and a role with none saying so", async () => {
 	const screen = await openScreen("chains", { "data.json": () => screenFacts(workFacts()) }, "http://mac.test/chains/");
+	await tapRole(screen, "work");
 	const work = roleSection(screen, "work");
 	assert.deepEqual(withClass(work, "chain-model").map((each) => each.textContent), ["test-provider/alpha", "test-provider/seat-model", "gone-provider/old"]);
 	assert.deepEqual(withClass(work, "chain-entry").map((each) => the(each, "its thinking choice", (part) => part.tagName === "SELECT").value), ["high", "medium", "low"]);
@@ -564,7 +586,8 @@ void test("a role with one model shows no move buttons at all, only Remove", asy
 	const facts: ScreenChains = { models: offeredModels, thinking: thinkingLevels, roles: [{ name: "work", label: "Work", entries: [{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false }] }] };
 
 	const screen = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/");
-	assert.deepEqual(all(entryOf(screen, "work", "test-provider/alpha")).filter((each) => each.tagName === "BUTTON").map((each) => each.textContent), ["Remove"], "nowhere to move, so nothing dead to tap");
+	await tapRole(screen, "work");
+	assert.deepEqual(moveWords(entryOf(screen, "work", "test-provider/alpha")), ["Remove"], "nowhere to move, so nothing dead to tap");
 });
 
 void test("every role is headed by its plain name, never a code, and a hyphenated role reads as words", async () => {
@@ -589,6 +612,7 @@ void test("moving, thinking, finding by typing and removing on one role, then sa
 		"save": () => savedAnswer,
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "work");
 	const seat = entryOf(screen, "work", "test-provider/seat-model");
 	await tap(button(seat, "Move up"));
 	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/seat-model", "test-provider/alpha", "gone-provider/old"], "moved up");
@@ -623,10 +647,11 @@ void test("adding a model to a role with none, the model found by typing part of
 		"save": () => ({ message: "Project Manager saved." }),
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "pm");
 	await tap(button(roleSection(screen, "pm"), "Add model"));
 	const added = withClass(roleSection(screen, "pm"), "chain-entry")[0];
 	assert.ok(added);
-	assert.equal(added.kids[0]?.textContent, "No model chosen yet.", "a model nobody chose is never put in as a finished entry");
+	assert.equal(withClass(added, "chain-model")[0]?.textContent, "No model chosen yet.", "a model nobody chose is never put in as a finished entry");
 	assert.ok(added.className.split(" ").includes("chain-entry-empty"), "and its edge is the empty state's, not the in-use green it would wear as first entry");
 	await pickModel(added, "bet", "test-provider/beta");
 	const thinking = the(entryOf(screen, "pm", "test-provider/beta"), "its thinking choice", (part) => part.tagName === "SELECT");
@@ -647,6 +672,7 @@ void test("a refused save says why beside the role and keeps what the person edi
 		"save": () => ({ status: 409, message: reason }),
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "work");
 	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
 	await tap(button(roleSection(screen, "work"), "Save"));
 	assert.match(seen(roleSection(screen, "work")).join(" "), /not a model every pi folder/);
@@ -661,6 +687,7 @@ void test("a save refused because the role changed elsewhere shows what is there
 		"save": () => ({ status: 409, message: "That role changed since this page was opened, so nothing was saved.", chains: now }),
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "work");
 	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
 	await tap(button(roleSection(screen, "work"), "Save"));
 	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/beta"], "what is there now is shown in its place");
@@ -674,6 +701,7 @@ void test("a save that refuses to leave a role with no model says so beside it a
 		"save": () => ({ status: 400, message: "A role keeps at least one model, so nothing was saved." }),
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "work");
 	const alpha = entryOf(screen, "work", "test-provider/alpha");
 	await tap(button(alpha, "Remove"));
 	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Remove"));
@@ -715,10 +743,12 @@ void test("saving one role leaves another role's unsaved edits, and the refusal 
 		"save": () => answers.shift() ?? { message: "saved." },
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "work");
 	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
 	await pickModel(entryOf(screen, "work", "test-provider/seat-model"), "gamma", "test-provider/gamma");
 	await tap(button(roleSection(screen, "work"), "Save"));
 	assert.match(seen(roleSection(screen, "work")).join(" "), /does not know/, "the refusal stands beside the edited role");
+	await tapRole(screen, "pm");
 	await tap(button(roleSection(screen, "pm"), "Add model"));
 	await pickModel(withClass(roleSection(screen, "pm"), "chain-entry")[0], "bet", "test-provider/beta");
 	await tap(button(roleSection(screen, "pm"), "Save"));
@@ -764,7 +794,9 @@ void test("the model finder says when more models match than it shows, and typin
 	const facts: ScreenChains = { models, thinking: thinkingLevels, roles: [{ name: "work", label: "Work", entries: [{ model: models[0], thinking: "high", seats: [], fast: false }] }] };
 
 	const screen = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/");
+	await tapRole(screen, "work");
 	const entry = entryOf(screen, "work", models[0]);
+	await revealFinder(entry);
 	const finder = findBox(entry);
 	finder.value = "model";
 	finder.oninput?.();
@@ -779,6 +811,7 @@ void test("when no model is offered, the page says so instead of offering an emp
 	const facts: ScreenChains = { models: [], thinking: thinkingLevels, roles: [{ name: "work", label: "Work", entries: [] }] };
 
 	const screen = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/");
+	await tapRole(screen, "work");
 	assert.match(seen(screen.body).join(" "), /No models to choose from are shown right now/);
 	assert.match(seen(roleSection(screen, "work")).join(" "), /No models yet\./);
 });
@@ -801,7 +834,9 @@ void test("while a role's save is on its way every control of that role is disab
 
 	const controlsOf = (role: string) => all(roleSection(screen, role)).filter((each) => ["BUTTON", "SELECT", "INPUT"].includes(each.tagName));
 
+	await tapRole(screen, "work");
 	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
+	await revealFinder(entryOf(screen, "work", "test-provider/alpha"));
 	const alphaFinder = findBox(entryOf(screen, "work", "test-provider/alpha"));
 	alphaFinder.value = "bet";
 	alphaFinder.oninput?.();
@@ -875,7 +910,10 @@ void test("a role no longer in the file is shown as gone, and every other role's
 		"save": () => answers.shift() ?? { message: "saved." },
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "work");
 	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
+	await tapRole(screen, "extra");
+	await tap(button(entryOf(screen, "extra", "test-provider/beta"), "Remove"));
 	await tap(button(roleSection(screen, "extra"), "Save"));
 	assert.match(seen(roleSection(screen, "extra")).join(" "), /no longer in the Chains file/, "the role that left the file says so where it stood");
 	assert.equal(withClass(roleSection(screen, "extra"), "chain-role-actions")[0]?.hidden, true, "and its Add model and Save buttons are hidden");
@@ -885,7 +923,7 @@ void test("a role no longer in the file is shown as gone, and every other role's
 	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/alpha"], "and editing it goes on from what is shown");
 	await tap(button(roleSection(screen, "work"), "Save"));
 	assert.deepEqual(screen.sent.map((each) => each.body), [
-		{ role: "extra", expected: [{ model: "test-provider/beta", thinking: "medium", seats: [], fast: false }], entries: [{ model: "test-provider/beta", thinking: "medium", seats: [], fast: false }] },
+		{ role: "extra", expected: [{ model: "test-provider/beta", thinking: "medium", seats: [], fast: false }], entries: [] },
 		{
 			role: "work",
 			expected: [
@@ -944,49 +982,60 @@ void test("a role's sentence goes at its next edit and another role's sentence s
 	const pmWords = () => seen(roleSection(screen, "pm")).join(" ");
 	const saveWork = async () => { await tap(button(roleSection(screen, "work"), "Save")); };
 
+	await tapRole(screen, "work");
+	const firstThinking = the(entryOf(screen, "work", "test-provider/alpha"), "its thinking choice", (part) => part.tagName === "SELECT");
+	firstThinking.value = "low";
+	await firstThinking.onchange?.();
+
 	const savedWork = () => {
 		assert.match(workWords(), /Work saved\./, "the work role's save is said beside it");
 		assert.ok(withClass(roleSection(screen, "work"), "chain-message")[0]?.className.split(" ").includes("chain-message-saved"), "in the saved colour, as a save answered with the Chains shows it");
 	};
 
-	const editedWork = (what: string) => {
+	const editedWork = async (what: string) => {
 		assert.doesNotMatch(workWords(), /Work saved\./, what);
 		assert.ok(!withClass(roleSection(screen, "work"), "chain-message")[0]?.className.split(" ").includes("chain-message-saved"), what + ", and not in the saved colour");
+
+		if (!isOpen(roleSection(screen, "pm"))) {await tapRole(screen, "pm");}
+
 		assert.match(pmWords(), /Project Manager saved\./, "the other role's sentence stays");
 	};
 
 	await saveWork();
 	savedWork();
+
+	await tapRole(screen, "pm");
 	await tap(button(roleSection(screen, "pm"), "Add model"));
 	await pickModel(withClass(roleSection(screen, "pm"), "chain-entry")[0], "bet", "test-provider/beta");
 	await tap(button(roleSection(screen, "pm"), "Save"));
 	assert.match(pmWords(), /Project Manager saved\./, "and the other role's save is said beside it");
 	assert.ok(withClass(roleSection(screen, "pm"), "chain-message")[0]?.className.split(" ").includes("chain-message-saved"), "in the saved colour beside it too");
 
+	await tapRole(screen, "work");
 	const alphaThinking = the(entryOf(screen, "work", "test-provider/alpha"), "its thinking choice", (part) => part.tagName === "SELECT");
 	alphaThinking.value = "low";
 	await alphaThinking.onchange?.();
-	editedWork("changing a thinking level takes the edited role's sentence away");
+	await editedWork("changing a thinking level takes the edited role's sentence away");
 	await saveWork();
 	savedWork();
 
 	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
-	editedWork("moving a model takes the edited role's sentence away");
+	await editedWork("moving a model takes the edited role's sentence away");
 	await saveWork();
 	savedWork();
 
 	await pickModel(entryOf(screen, "work", "test-provider/seat-model"), "gamma", "test-provider/gamma");
-	editedWork("choosing another model takes the edited role's sentence away");
+	await editedWork("choosing another model takes the edited role's sentence away");
 	await saveWork();
 	savedWork();
 
 	await tap(button(entryOf(screen, "work", "gone-provider/old"), "Remove"));
-	editedWork("removing a model takes the edited role's sentence away");
+	await editedWork("removing a model takes the edited role's sentence away");
 	await saveWork();
 	savedWork();
 
 	await tap(button(roleSection(screen, "work"), "Add model"));
-	editedWork("adding a model takes the edited role's sentence away");
+	await editedWork("adding a model takes the edited role's sentence away");
 	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/gamma", "test-provider/alpha", "No model chosen yet."]);
 	await saveWork();
 	assert.match(workWords(), /needs its name and a thinking level/, "the refusal is said beside the role");
@@ -1018,9 +1067,13 @@ void test("choosing the model an entry already holds keeps its logins and its fa
 		"save": () => answers.shift() ?? { message: "Work saved." },
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "work");
 	await pickModel(entryOf(screen, "work", "test-provider/seat-model"), "seat", "test-provider/seat-model");
 	assert.match(seen(entryOf(screen, "work", "test-provider/seat-model")).join(" "), /several logins/, "choosing the model it already holds keeps the logins it takes turns between");
 	assert.match(seen(entryOf(screen, "work", "test-provider/seat-model")).join(" "), /[Ff]ast switch on/, "and its fast switch");
+	const goneThinking = the(entryOf(screen, "work", "gone-provider/old"), "its thinking choice", (part) => part.tagName === "SELECT");
+	goneThinking.value = "medium";
+	await goneThinking.onchange?.();
 	await tap(button(roleSection(screen, "work"), "Save"));
 	assert.deepEqual(screen.sent[0]?.body, {
 		role: "work",
@@ -1032,7 +1085,7 @@ void test("choosing the model an entry already holds keeps its logins and its fa
 		entries: [
 			{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
 			{ model: "test-provider/seat-model", thinking: "medium", seats: ["test-provider", "other-provider"], fast: true },
-			{ model: "gone-provider/old", thinking: "low", seats: [], fast: false },
+			{ model: "gone-provider/old", thinking: "medium", seats: [], fast: false },
 		],
 	}, "the save the screen sends keeps the logins and the fast switch, exactly as they stood");
 
@@ -1063,6 +1116,7 @@ void test("Move down puts a model one place lower, and the save sends it there",
 		"save": () => ({ message: "Work saved." }),
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "work");
 	await tap(button(entryOf(screen, "work", "test-provider/alpha"), "Move down"));
 	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/seat-model", "test-provider/alpha", "gone-provider/old"], "the first model falls one place, and the one below it rises into its place");
 	await tap(button(entryOf(screen, "work", "test-provider/alpha"), "Move down"));
@@ -1101,6 +1155,7 @@ void test("a save that gets no answer keeps the edits, says so, and gives the co
 		},
 	}, "http://mac.test/chains/");
 
+	await tapRole(screen, "work");
 	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
 	await tap(button(roleSection(screen, "work"), "Save"));
 	assert.match(seen(roleSection(screen, "work")).join(" "), /Chains could not be saved right now\./, "the unanswered save is said beside the role");
@@ -1131,4 +1186,228 @@ void test("when the server sends no Chains, the screen shows the server's senten
 	}, "http://mac.test/chains/");
 
 	assert.match(seen(screen.body).join(" "), /The list of the Factory's roles could not be read, so the Chains are not shown\./, "the server's own sentence stands where the Chains would, not a plainer one of the screen's");
+});
+
+void test("folded, the page is a list to read: each role's name, first model and thinking level, how many more follow, an unusable model marked wherever it stands, and no editing controls showing", async () => {
+	const facts: ScreenChains = {
+		models: offeredModels,
+		thinking: thinkingLevels,
+		roles: [
+			{ name: "work", label: "Work", entries: [
+				{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false },
+				{ model: "test-provider/beta", thinking: "medium", seats: [], fast: false },
+				{ model: "test-provider/gamma", thinking: "low", seats: [], fast: false, unavailable: true },
+			] },
+			{ name: "eo", label: "Epic Owner", entries: [{ model: "gone-provider/old", thinking: "max", seats: [], fast: false, unavailable: true }] },
+			{ name: "pm", label: "Project Manager", entries: [] },
+		],
+	};
+
+	const screen = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/");
+	const workWords = seen(roleSection(screen, "work")).join("");
+	assert.match(workWords, /Work/);
+	assert.match(workWords, /test-provider\/alpha/);
+	assert.match(workWords, /high/);
+	assert.match(workWords, /2 more/, "three models are said as the first and two more");
+	assert.match(workWords, /1 unavailable/, "a later model this Mac cannot use is counted in the folded row, without opening the role");
+	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-summary-unavailable").map((each) => each.textContent), [" · 1 unavailable"], "in the mark's own span, where the refused colour stands");
+	assert.doesNotMatch(workWords, /test-provider\/beta/, "the models after the first are not shown folded");
+	assert.equal(isOpen(roleSection(screen, "work")), false, "every role starts folded");
+	const eoWords = seen(roleSection(screen, "eo")).join("");
+	assert.match(eoWords, /Epic Owner/);
+	assert.match(eoWords, /gone-provider\/old/);
+	assert.match(eoWords, /max/);
+	assert.match(eoWords, /1 unavailable/, "a first model this Mac cannot use is marked in the folded row");
+	assert.match(seen(roleSection(screen, "pm")).join(" "), /No models/);
+
+	for (const name of ["work", "eo", "pm"]) {
+		const words = seen(roleSection(screen, name)).join(" ");
+		assert.doesNotMatch(words, /Add model|Remove|Move up|Move down/, `${name} shows no editing controls while folded`);
+		assert.ok(withClass(roleSection(screen, name), "chain-save").every((each) => each.hidden), `${name} shows no Save while folded`);
+	}
+});
+
+void test("a tap opens a role and closes the clean one that was open, a role with unsaved changes stays open, and folding it by its own tap says so in its row with its edits standing", async () => {
+	const screen = await openScreen("chains", { "data.json": () => screenFacts(workFacts()) }, "http://mac.test/chains/");
+	await tapRole(screen, "work");
+	assert.ok(isOpen(roleSection(screen, "work")), "a tap opens the tapped role");
+	await tapRole(screen, "pm");
+	assert.ok(isOpen(roleSection(screen, "pm")), "the tapped role opens");
+	assert.equal(isOpen(roleSection(screen, "work")), false, "and the clean role that was open closes");
+	await tap(button(roleSection(screen, "pm"), "Add model"));
+	assert.match(seen(roleSection(screen, "pm")).join(" "), /No model chosen yet\./, "the added model stands in the open role");
+	await tapRole(screen, "work");
+	assert.ok(isOpen(roleSection(screen, "work")), "the other role opens");
+	assert.ok(isOpen(roleSection(screen, "pm")), "but the role with unsaved changes stays open");
+	await tapRole(screen, "pm");
+	assert.equal(isOpen(roleSection(screen, "pm")), false, "a tap on the dirty role itself folds it");
+	assert.match(seen(roleSection(screen, "pm")).join(" "), /Unsaved changes/, "and its folded row says changes are not saved");
+	await tapRole(screen, "pm");
+	assert.ok(isOpen(roleSection(screen, "pm")), "tapping it again reopens it");
+	assert.match(seen(roleSection(screen, "pm")).join(" "), /No model chosen yet\./, "with the unsaved edit still standing");
+	await tapRole(screen, "pm");
+	assert.equal(isOpen(roleSection(screen, "pm")), false, "folded again");
+});
+
+void test("Save and Undo changes show only while a role differs from what is saved, and Undo brings back what was saved", async () => {
+	const screen = await openScreen("chains", { "data.json": () => screenFacts(workFacts()) }, "http://mac.test/chains/");
+	await tapRole(screen, "work");
+	const saveShown = () => !withClass(roleSection(screen, "work"), "chain-save")[0]?.hidden;
+	const undoShown = () => !withClass(roleSection(screen, "work"), "chain-undo")[0]?.hidden;
+	assert.equal(saveShown(), false, "no Save stands before any change");
+	assert.equal(undoShown(), false, "and no Undo changes");
+	assert.doesNotMatch(seen(roleSection(screen, "work")).join(" "), /Undo changes/);
+	await tap(button(entryOf(screen, "work", "test-provider/seat-model"), "Move up"));
+	assert.equal(saveShown(), true, "Save shows once a model moves");
+	assert.equal(undoShown(), true, "Undo changes shows beside it");
+	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/seat-model", "test-provider/alpha", "gone-provider/old"]);
+	await tap(button(roleSection(screen, "work"), "Undo changes"));
+	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/alpha", "test-provider/seat-model", "gone-provider/old"], "Undo brings back what was saved");
+	assert.equal(saveShown(), false, "and Save goes once nothing differs");
+	assert.equal(undoShown(), false, "and Undo changes goes with it");
+	const alphaThinking = the(entryOf(screen, "work", "test-provider/alpha"), "its thinking choice", (part) => part.tagName === "SELECT");
+	alphaThinking.value = "low";
+	await alphaThinking.onchange?.();
+	assert.equal(saveShown(), true, "changing a thinking level shows Save");
+	alphaThinking.value = "high";
+	await alphaThinking.onchange?.();
+	assert.equal(saveShown(), false, "changing it back to what is saved hides Save again");
+	assert.equal(undoShown(), false, "and hides Undo changes");
+	await tap(button(entryOf(screen, "work", "gone-provider/old"), "Move up"));
+	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-model").map((each) => each.textContent), ["test-provider/alpha", "gone-provider/old", "test-provider/seat-model"]);
+	await tap(button(roleSection(screen, "work"), "Undo changes"));
+	const gone = entryOf(screen, "work", "gone-provider/old");
+	assert.ok(gone.className.split(" ").includes("chain-entry-unavailable"), "undo brings back what was saved, the unusable model's mark included");
+	assert.match(seen(gone).join(" "), /can no longer be used on this Mac/);
+});
+
+void test("the model finder shows only after a tap on the model's name, and an added model's finder shows at once", async () => {
+	const screen = await openScreen("chains", { "data.json": () => screenFacts(workFacts()) }, "http://mac.test/chains/");
+	await tapRole(screen, "work");
+	const alpha = entryOf(screen, "work", "test-provider/alpha");
+	assert.equal(finderShown(alpha), false, "no finder stands before any tap on a model");
+	assert.equal(withClass(alpha, "chain-find-box")[0]?.hidden, true, "the finder itself is hidden");
+	await revealFinder(alpha);
+	assert.equal(finderShown(alpha), true, "a tap on the model's name shows its finder");
+	await tapRole(screen, "pm");
+	await tap(button(roleSection(screen, "pm"), "Add model"));
+	const added = withClass(roleSection(screen, "pm"), "chain-entry")[0];
+	assert.ok(added);
+	assert.equal(finderShown(added), true, "Add model shows the new model's finder at once");
+	await pickModel(added, "bet", "test-provider/beta");
+	const picked = entryOf(screen, "pm", "test-provider/beta");
+	assert.equal(finderShown(picked), false, "choosing a model puts its finder away");
+});
+
+void test("chains/#eo opens the Epic Owner's role and scrolls to it, and an unknown name opens the page with every role folded", async () => {
+	const facts: ScreenChains = {
+		models: offeredModels,
+		thinking: thinkingLevels,
+		roles: [
+			{ name: "work", label: "Work", entries: [{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false }] },
+			{ name: "eo", label: "Epic Owner", entries: [{ model: "test-provider/beta", thinking: "xhigh", seats: [], fast: false }] },
+			{ name: "pm", label: "Project Manager", entries: [] },
+		],
+	};
+
+	const linked = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/#eo");
+	assert.ok(isOpen(roleSection(linked, "eo")), "the named role stands open");
+	assert.equal(isOpen(roleSection(linked, "work")), false, "and the others stay folded");
+	assert.equal(isOpen(roleSection(linked, "pm")), false);
+	assert.ok(roleSection(linked, "eo").scrolls > 0, "and the page scrolled to it");
+	assert.match(seen(roleSection(linked, "eo")).join(" "), /test-provider\/beta/);
+	const unknown = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/#nosuchrole");
+
+	for (const name of ["work", "eo", "pm"]) {
+		assert.equal(isOpen(roleSection(unknown, name)), false, `${name} stays folded for an unknown address`);
+		assert.equal(roleSection(unknown, name).scrolls, 0, "and nothing scrolls");
+	}
+});
+
+void test("in Chrome at 375 by 812, eleven folded roles fit one screen, each showing its first model and thinking level, the three-model role saying how many more follow", async (t) => {
+	const mac = factoryHome();
+	const roles = factoryRoles().slice(0, 11);
+	assert.equal(roles.length, 11, "the eleven roles this Mac lists");
+	const scratch = scratchChains(mac, factoryRoles());
+	const held: Record<string, Json> = {};
+	roles.forEach((role, place) => {
+		held[role] = place === 0
+			? [{ model: "test-provider/alpha", thinking: "high" }, { model: "test-provider/beta", thinking: "medium" }, { model: "test-provider/gamma", thinking: "low" }]
+			: [{ model: "test-provider/alpha", thinking: "high" }];
+	});
+	writeFileSync(scratch.file, `${JSON.stringify(held, null, 2)}\n`);
+	const { page } = await serveChains(mac, scratch.program);
+	const opened = await openPage(t, `http://127.0.0.1:${page.port}/chains/`);
+
+	if (opened === null) {return;}
+
+	const chromePage = opened.page;
+	await until("the eleven folded roles", async () => (await chromePage.locator(".chain-role").count()) === 11);
+
+	type Measured = { height: number; modelsAt: Array<number>; sections: Array<{ bottom: number; text: string }>; visibleSaves: number };
+
+	const measured: Measured = await chromePage.evaluate((_before: string) => ({
+		height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+		modelsAt: [...new Set([...document.querySelectorAll(".chain-summary")].map((summary) => Math.round(summary.getBoundingClientRect().left)))],
+		sections: [...document.querySelectorAll(".chain-role")].map((section) => {
+			const box = section.getBoundingClientRect();
+
+			return { bottom: box.bottom, text: section.textContent ?? "" };
+		}),
+		visibleSaves: [...document.querySelectorAll(".chain-save")].filter((button) => button.getClientRects().length > 0).length,
+	}), "");
+
+	assert.ok(measured.height <= 812, `the folded page is no higher than one phone screen: ${measured.height}px`);
+	assert.equal(measured.modelsAt.length, 1, "the models of all roles begin at one line down the page, to be read as a column");
+	assert.ok(measured.sections.every((section) => section.bottom <= 812), "every role stands within the one screen, nothing below the fold");
+	roles.forEach((role, place) => {
+		assert.ok(measured.sections[place]?.text.includes(headingOf(role)), `${role} is named in its folded row`);
+		assert.ok(measured.sections[place]?.text.includes("test-provider/alpha"), `${role} shows its first model folded`);
+		assert.ok(measured.sections[place]?.text.includes("high"), `${role} shows its first model's thinking level`);
+	});
+	assert.match(measured.sections[0]?.text ?? "", /2 more/, "the role with three models says how many more follow");
+	assert.equal(measured.visibleSaves, 0, "and no Save stands anywhere folded");
+	await chromePage.goto("about:blank");
+	await chromePage.goto(`http://127.0.0.1:${page.port}/chains/#eo`);
+	await until("the Epic Owner folded row open", async () => (await chromePage.locator("#eo .chain-fold").evaluate((button) => button.getAttribute("aria-expanded") === "true")) === true);
+	const eoBox = await chromePage.locator("#eo").boundingBox();
+	assert.ok(eoBox && eoBox.y >= 0 && eoBox.y < 812, "chains/#eo lands on the Epic Owner's role in view");
+	assert.ok(await chromePage.locator("#eo .chain-entry .chain-model").first().isVisible(), "its models stand open there");
+});
+
+void test("in Chrome, an open role with ten models keeps its folded row at the top while its later entries scroll under it", async (t) => {
+	const mac = factoryHome();
+	const roles = factoryRoles();
+	const scratch = scratchChains(mac, roles);
+	const held: Record<string, Json> = {};
+
+	for (const role of roles) {
+		held[role] = role === "eo"
+			? Array.from({ length: 10 }, (_each, place) => ({ model: offeredModels[place % offeredModels.length], thinking: "high" }))
+			: [{ model: "test-provider/alpha", thinking: "high" }];
+	}
+
+	writeFileSync(scratch.file, `${JSON.stringify(held, null, 2)}\n`);
+	const { page } = await serveChains(mac, scratch.program);
+	const opened = await openPage(t, `http://127.0.0.1:${page.port}/chains/#eo`);
+
+	if (opened === null) {return;}
+
+	const chromePage = opened.page;
+	await until("the Epic Owner's ten models", async () => (await chromePage.locator("#eo .chain-entry").count()) === 10);
+	const seventh = chromePage.locator("#eo .chain-entry").nth(6);
+	const seventhBox = await seventh.boundingBox();
+	assert.ok(seventhBox, "the seventh entry stands on the page");
+
+	await chromePage.evaluate((where: string) => window.scrollTo(0, window.scrollY + Number(where)), String(seventhBox.y - 250));
+
+	const foldBox = await until("the open role's row held at the top", async () => {
+		const box = await chromePage.locator("#eo .chain-fold").boundingBox();
+
+		return box && box.y >= 0 && box.y <= 2 ? {y: box.y} : false;
+	}, 5);
+
+	assert.ok(foldBox.y >= 0 && foldBox.y <= 2, "the row naming the role stands at the top, not scrolled away");
+	const shownSeventh = await seventh.boundingBox();
+	assert.ok(shownSeventh && shownSeventh.y > foldBox.y && shownSeventh.y < 812, "the seventh entry reads under the held row");
 });

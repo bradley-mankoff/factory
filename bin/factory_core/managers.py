@@ -60,7 +60,15 @@ class ManagerStartedNotReady(ManagerNotStarted):
 
 @dataclass
 class Manager:
-    """One Manager process, as its launcher and the Manager itself recorded it."""
+    """One Manager process, as its launcher and the Manager itself recorded it.
+
+    `role` is the Manager's own kind (gm, pm, em or eo), from its launcher's row.
+    `session_role`, with `login`, `model`, `thinking_level` and `last_answer_at`, is
+    its conversation's session row: the role that session ran under — its Chain's
+    role where it ran on a Chain, the Manager's own role where it ran on a model
+    picked by hand. The two differ where a Manager's session ran on another
+    role's Chain.
+    """
 
     label: str
     role: str
@@ -81,6 +89,7 @@ class Manager:
     model: str = ""
     thinking_level: str = ""
     last_answer_at: str = ""
+    session_role: str = ""
 
 
 def project_of_folder(folder):
@@ -115,7 +124,7 @@ def _manager_rows(label=None):
     """Every record row for a Manager label, or for all Managers, oldest first, each with
     whether its process still runs."""
     statement = (
-        "SELECT managers.*, sessions.login, sessions.model, sessions.thinking_level, sessions.last_answer_at "
+        "SELECT managers.*, sessions.login, sessions.model, sessions.thinking_level, sessions.last_answer_at, sessions.role AS session_role "
         "FROM managers LEFT JOIN sessions USING (session_id)"
     )
     values = ()
@@ -136,7 +145,7 @@ def _manager_from(row, projects):
         state_at=row["state_at"], started_at=row["started_at"], session_id=row["session_id"],
         session_file=row["session_file"], running=row["running"], ended=bool(row["ended_at"]),
         login=row["login"] or "", model=row["model"] or "", thinking_level=row["thinking_level"] or "",
-        last_answer_at=row["last_answer_at"] or "",
+        last_answer_at=row["last_answer_at"] or "", session_role=row["session_role"] or "",
     )
 
 
