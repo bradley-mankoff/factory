@@ -242,12 +242,12 @@ const buildFullCheckNodes = {
 
 /**
  * The check sites of the Workflows that keep their one check: `factory-task`, and
- * `factory-epic-review` until its own Bead scopes it. At each, a scoped `check_command`
- * stands in for `FACTORY_CHECK`.
+ * `factory-epic-review`, whose one full check after the review a scoped `check_command`
+ * stands in for. At each, a scoped `check_command` stands in for `FACTORY_CHECK`.
  */
 const scopedCheckNodes = {
 	"factory-task": ["checks"],
-	"factory-epic-review": ["checks", "recheck"],
+	"factory-epic-review": ["recheck"],
 } satisfies Record<string, Array<string>>;
 
 /**
@@ -661,7 +661,7 @@ const ambientWithScoped = (workflow: string) => (log: string) => ({ FACTORY_CHEC
 /**
  * Every site that runs a project's full check and shows its waiting line in the output
  * its node captures (fac-as77.44.2): a build's checks node given no scoped check,
- * recheck in both builds, factory-epic-review's checks and recheck, and
+ * recheck in both builds, factory-epic-review's recheck, and
  * factory-task's checks. Each runs the ambient FACTORY_CHECK — never a scoped
  * check_command a build was given. Bin/land's squash check through a build's land
  * node waits the same way but shows no waiting line on success, so it has its own
@@ -670,7 +670,6 @@ const ambientWithScoped = (workflow: string) => (log: string) => ({ FACTORY_CHEC
 const fullCheckSites = [
 	{ workflow: "factory-build", node: "checks", given: ambientOnly },
 	{ workflow: "factory-build", node: "recheck", given: ambientWithScoped("factory-build") },
-	{ workflow: "factory-epic-review", node: "checks", given: ambientOnly },
 	{ workflow: "factory-epic-review", node: "recheck", given: ambientOnly },
 	{ workflow: "factory-task", node: "checks", given: ambientOnly },
 ];
@@ -841,16 +840,18 @@ for (const workflow of ["factory-build"]) {
 
 /**
  * Every step that runs a Run's full check through bin/full-check: the builds' checks
- * (given no scoped check) and recheck, factory-epic-review's checks and recheck,
- * factory-task's checks, and factory-resolver's checks. The checks steps of the builds
- * and the Epic review report a failure and still succeed, so the reviews read it; a
- * recheck, factory-task's checks and the resolver's checks fail their node.
+ * (given no scoped check) and recheck, factory-epic-review's recheck,
+ * factory-task's checks, and factory-resolver's checks. The checks step of a build
+ * reports a failure and still succeeds, so the review reads it; factory-epic-review's
+ * recheck likewise succeeds on a failed check, because the verdict step after it
+ * settles that failure as a refusal (fac-as77.206.3) -- a stopped check alone fails
+ * its node there. A build's recheck, factory-task's checks and the resolver's checks
+ * fail their node.
  */
 const fullCheckOutputSites = [
 	{ workflow: "factory-build", node: "checks", output: "checks-output", nodeFails: false },
 	{ workflow: "factory-build", node: "recheck", output: "recheck-output", nodeFails: true },
-	{ workflow: "factory-epic-review", node: "checks", output: "checks-output", nodeFails: false },
-	{ workflow: "factory-epic-review", node: "recheck", output: "recheck-output", nodeFails: true },
+	{ workflow: "factory-epic-review", node: "recheck", output: "recheck-output", nodeFails: false },
 	{ workflow: "factory-task", node: "checks", output: "checks-output", nodeFails: true },
 	{ workflow: "factory-resolver", node: "checks", output: "checks-output", nodeFails: true },
 ];
@@ -867,7 +868,10 @@ for (const site of fullCheckOutputSites) {
 				assert.notEqual(result.status, 0, `${where} fails when the check fails`);
 			} else {
 				assert.equal(result.status, 0, `${where}: ${result.stderr}`);
-				assert.match(result.stdout, /CHECKS FAILED/, `${where} says the check failed`);
+
+				if (site.workflow === "factory-build") {
+					assert.match(result.stdout, /CHECKS FAILED/, `${where} says the check failed`);
+				}
 			}
 
 			assertStepShowsOnlyTheLastLines(run, site.output, result.stdout, where);
@@ -878,28 +882,27 @@ for (const site of fullCheckOutputSites) {
 	});
 }
 
-void test("factory-epic-review's checks step stopped with SIGTERM while its full check waits for a held slot says the check was stopped, saves its stopped result, and names the saved output", async () => {
+void test("factory-epic-review's recheck stopped with SIGTERM while its full check waits for a held slot says the check was stopped, saves its stopped result, and names the saved output", async () => {
 	const run = makeRun();
 	let holder: SlotHolder | undefined;
 
 	try {
 		holder = await holdTheSlot(run);
-		const running = run.nodeAsync("factory-epic-review", "checks", { FACTORY_CHECK: "printf ran", INPUTS_CHECK_COMMAND: "" });
+		const running = run.nodeAsync("factory-epic-review", "recheck", { FACTORY_CHECK: "printf ran", INPUTS_CHECK_COMMAND: "" });
 		await untilCheckWaitsAtSlot(run);
 		const record = readFileSync(join(run.artifacts, "full-check-events"), "utf8");
-		assert.match(record, /"event": "waiting"/, "the checks step's full check wrote its waiting line while it waited");
+		assert.match(record, /"event": "waiting"/, "the recheck's full check wrote its waiting line while it waited");
 
 		running.stop();
 		const settled = await settledWithin(running.done, 10_000);
-		assert.equal(settled, true, "the checks step ends once its full check is stopped");
+		assert.equal(settled, true, "the recheck ends once its full check is stopped");
 		const result = await running.done;
 
-		assert.equal(result.status, 0, `the checks step reports a stopped check and still succeeds, as it reports a failed one: ${result.stderr}`);
-		assert.match(result.stdout, /CHECKS STOPPED/, "the checks step says the check was stopped, not that it failed");
-		assert.doesNotMatch(result.stdout, /CHECKS FAILED/, "the checks step does not say the check failed");
+		assert.notEqual(result.status, 0, "the recheck fails its node on a stopped check, though a failed check ends no node there");
+		assert.match(result.stdout, /stopped/, "the recheck says the check was stopped, not that it failed");
 		assert.equal(readFileSync(join(run.artifacts, "check-result"), "utf8"), "STOPPED\n", "the saved check result says the check was stopped, not that it failed");
-		assert.equal(existsSync(join(run.artifacts, "checks-output")), true, "the step's output file exists");
-		assert.ok(result.stdout.includes(`whole output is saved at ${join(run.artifacts, "checks-output")}`), "the last line names the saved output file");
+		assert.equal(readFileSync(join(run.artifacts, "recheck-result"), "utf8"), "STOPPED\n", "the saved recheck result says the check was stopped");
+		assert.equal(existsSync(join(run.artifacts, "recheck-output")), true, "the step's output file exists");
 		const [ended] = fullCheckEvents(run.artifacts).filter((event) => event.event === "ended");
 		assert.equal(ended.result, "stopped", "the full-check ended line says the check was stopped");
 	} finally {

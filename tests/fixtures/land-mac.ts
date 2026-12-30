@@ -403,7 +403,7 @@ export const finishMac = (dir: string, options: MacOptions): Mac => {
 	};
 
 	// The epic review's approval, as its Workflow's approval node writes it: a label
-	// naming the Epic branch head both reviews approved, and the landing-used mark
+	// naming the Epic branch head the review approved, and the landing-used mark
 	// of an earlier landing taken off, as a fresh landing Ask takes it off. Where a
 	// base is named, the second label naming the head and base branch together
 	// (`epic-review-approved-on:<base>:<head>`) stands beside it, as approve-epic

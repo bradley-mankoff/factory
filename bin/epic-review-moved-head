@@ -1,6 +1,6 @@
 #!/bin/sh
 # epic-review-moved-head <epic branch> <reviewed head>: prints whether the Epic
-# branch head moved since the reviews judged it, and the head it now stands at
+# branch head moved since the review judged it, and the head it now stands at
 # (fac-as77.75.2).
 #
 # The one reckoning of a moved Epic head, so approve-epic and record-verdict
