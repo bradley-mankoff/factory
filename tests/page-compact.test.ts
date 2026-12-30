@@ -1,7 +1,9 @@
 /**
  * The main page is compact at phone size (fac-as77.144.3), in a real browser at 375 by 812:
  * Menu and the page's title share one line, the GM's line stands under the priority floor
- * with the two limits, the first project's heading begins within 230 pixels of the top and
+ * with the two limits, the folded providers panel stands under the counts (fac-as77.183.1),
+ * and the first project's heading begins within 265 pixels of the top — the 230 it stood
+ * within before that one folded line was added above it, and no more — and
  * stands whole on one line for a name as long as "archon-bar" with a red waiting number,
  * and no information icon's drawn box is larger than 30 pixels either way. Layout is
  * Chrome's to show; what the lines say is tested in tests/page-view.test.ts, and what the
@@ -51,7 +53,8 @@ type Compact = {
 
 /** Where the top of the main page stands: menu and title, the first heading and its parts, every information icon, the GM's line, each small control, and the priority chevron's clearance. */
 const compact = async (page: Page): Promise<Compact> => page.evaluate(async (_before: string) => {
-	const heading = document.querySelector("summary");
+	// The first project's heading summary, not the providers panel's folded summary above the projects.
+	const heading = document.querySelector("#projects summary");
 	const summarySelect = heading?.querySelector("select") ?? null;
 	const summaryGo = heading?.querySelector("button") ?? null;
 	const floorSelect = document.querySelector("#global select") ?? null;
@@ -135,7 +138,7 @@ const compact = async (page: Page): Promise<Compact> => page.evaluate(async (_be
 
 const centre = (box: Box): [number, number] => [box.x + box.width / 2, box.y + box.height / 2];
 
-void test("at 375 by 812 the top is compact: Menu shares the title's line, the GM's line stands under the floor, and the first project's whole heading is one line under 230 pixels with no icon box over 30 pixels", async (t) => {
+void test("at 375 by 812 the top is compact: Menu shares the title's line, the GM's line stands under the floor, and the first project's whole heading is one line under 265 pixels with no icon box over 30 pixels", async (t) => {
 	const mac = factoryHome();
 	const resting = Array.from({ length: 11 }, (_each, place) => epic(`archon-bar-${place + 2}`, `resting ${place + 2}`, 2));
 	const folder = mac.project("archon-bar", { priority: 0, beads: [epic("archon-bar-1", "the chains page", 1), task("archon-bar-1.1", "archon-bar-1"), ...resting] });
@@ -163,7 +166,7 @@ void test("at 375 by 812 the top is compact: Menu shares the title's line, the G
 	assert.ok(shown.menu && shown.title, `Menu and the title stand on the page: ${JSON.stringify({ menu: shown.menu, title: shown.title })}`);
 	assert.ok(Math.abs(shown.menu.y - shown.title.y) <= 2, `Menu and the page's title share one line: Menu at ${Math.round(shown.menu.y)}, title at ${Math.round(shown.title.y)}`);
 	assert.match(shown.gmLine ?? "", /^GM muse-ember-1\.1\/xhigh$/, "the GM's line stands at the top, starting with GM, showing only its model and thinking level");
-	assert.ok(shown.firstHeading && shown.firstHeading.y < 230, `the first project's heading begins within 230 pixels of the top: ${JSON.stringify(shown.firstHeading)}`);
+	assert.ok(shown.firstHeading && shown.firstHeading.y < 265, `the first project's heading begins within 265 pixels of the top, the providers panel's folded line included: ${JSON.stringify(shown.firstHeading)}`);
 	assert.ok(shown.firstHeading && shown.firstHeading.height <= 48, `the whole heading stands on one line for "archon-bar" with its red number: height ${shown.firstHeading?.height}, parts ${JSON.stringify(shown.headingParts.map((each) => [each.text, Math.round(each.box.y), Math.round(each.box.height)]))}`);
 	assert.deepEqual(shown.headingParts.map((each) => /^P\d/.test(each.text) ? "SELECT" : each.text), ["archon-bar ·", "1", "SELECT", "go", "12 Epics · 1 Run", "ⓘ"], "name, red number, priority, go, counts and the information icon all stand in the heading");
 	assert.ok(shown.icons.length >= 2 && shown.icons.every((each) => each.width <= 30 && each.height <= 30), `no information icon's box is higher or wider than 30 pixels: ${JSON.stringify(shown.icons)}`);
@@ -179,7 +182,7 @@ void test("at 375 by 812 the top is compact: Menu shares the title's line, the G
 	}, selector + "\0" + String(index));
 
 	const sectionOpen = async (): Promise<boolean> => page.evaluate((_where: string) => {
-		const parent = document.querySelector("summary")?.parentElement;
+		const parent = document.querySelector("#projects summary")?.parentElement;
 
 		return parent?.tagName === "DETAILS" ? parent.hasAttribute("open") : false;
 	}, "");

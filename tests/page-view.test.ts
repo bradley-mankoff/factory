@@ -21,6 +21,9 @@ const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([
 const withRuns = (runs: Array<Run>): PageData => facts([project("alpha", { epics: [epic("alpha-1", "The page", { runs })] })]);
 const answeredNow = (more: Partial<ManagerFacts>): ManagerFacts => ({ pane: "pm-alpha", on: "claude-opus-5-6/high", ...more });
 
+/** One meters item at the fraction used named, coloured as usage-bar colours it. */
+const meterItem = (name: string, fraction: number, color: string) => ({ name, fraction, value: { text: `${Math.round(fraction * 100)}% used`, value: Math.round(fraction * 100), unit: "%", color }, resetsAt: "2099-01-01T00:00:00Z" });
+
 /** The main screen on facts the test can change, with what the server answers to an act. */
 const open = async (first: PageData, said: { status?: number; message: string } = { message: "done" }, address?: string) => {
 	let now = first;
@@ -170,6 +173,46 @@ void test("the GM's line starts with GM at the top beside the priority floor, th
 	assert.ok(rows()[0] && global.kids.includes(rows()[0]), "the first Manager line on the page is the GM's, inside the top section");
 	await screen.show(facts([project("alpha", { manager: answeredNow({}) })], { gm: null }));
 	assert.deepEqual(rows().map((each) => seen(each)), [["claude-opus-5-6/high"]], "a GM that does not run shows no line at the top");
+});
+
+void test("the providers panel stands folded under the counts on the first load and stays as left across refreshes, naming a login the snapshot does not know with its usage not known and the Runs' providers not known while Archon cannot be read", async () => {
+	const unknown = { name: "Mystery", section: null };
+	const screen = await open(facts([project("alpha")], { providers: { in_use: [unknown], runs_not_known: true } }));
+	const panel = () => section(screen.body, "Providers in use");
+	assert.equal(panel().open, false, "the panel is folded when the page first opens");
+	assert.match(panel().kids[0]?.textContent ?? "", /Providers in use \u00b7 1/, "its heading says providers in use and how many");
+	assert.match(panel().kids[0]?.textContent ?? "", /Runs' providers not known/, "and that the Runs' providers are not known");
+	assert.deepEqual([seen(panel()).includes("Mystery"), seen(panel()).some((each) => each.includes("usage not known"))], [true, true], "a login the snapshot does not know stands with its name and usage not known");
+	const counts = screen.document.getElementById("counts");
+	const providersEl = screen.document.getElementById("providers");
+	const global = screen.document.getElementById("global");
+	assert.ok(counts && providersEl && global && screen.body.kids.indexOf(providersEl) > screen.body.kids.indexOf(counts) && screen.body.kids.indexOf(providersEl) < screen.body.kids.indexOf(global), "the panel stands under the counts and above the top section");
+	panel().open = true;
+	await screen.show(facts([project("alpha")], { providers: { in_use: [unknown, { name: "Claude", section: null }], runs_not_known: false } }));
+	assert.equal(panel().open, true, "once opened, the panel stays open across a refresh");
+	assert.match(panel().kids[0]?.textContent ?? "", /Providers in use \u00b7 2$/, "its heading follows the providers in use, and the Runs words go once Archon can say");
+	panel().open = false;
+	await screen.refresh();
+	assert.equal(panel().open, false, "and folded again it stays folded");
+});
+
+void test("a limit with 19% left is amber in the panel and counted in its folded heading, one with 20% left is green and not counted, and nothing in the panel is red", async () => {
+	const claude = { name: "Claude", section: { kind: "meters", id: "claude", title: "Claude", items: [meterItem("5 Hour", 0.81, "red"), meterItem("Weekly", 0.8, "orange")] } };
+	const balance = { name: "OpenRouter", section: { kind: "meters", id: "openrouter", title: "OpenRouter", subtitle: "credits", items: [{ name: "Balance", fraction: 0.82, value: { text: "$3.60 left of $20.00", value: 3.6, color: "orange" } }] } };
+	const screen = await open(facts([project("alpha")], { providers: { in_use: [claude, balance], runs_not_known: false } }));
+	const panel = () => section(screen.body, "Providers in use");
+	const low = withClass(panel().kids[0], "providers-runs-low")[0];
+	assert.deepEqual([low?.textContent, low?.hidden], ["2 run low", false], "the folded heading says in amber words that two limits run low, the percent limit below a fifth left and the money balance below a fifth left");
+	const meters = withClass(panel(), "snapshot-meter");
+	assert.equal(meters.length, 3, "each limit stands as a meter, as on the Usage page");
+	const coloursOf = (meterEl: typeof meters[number]) => withClass(meterEl, "snapshot-meter-fill")[0]?.className ?? "";
+	const valueColoursOf = (meterEl: typeof meters[number]) => withClass(meterEl, "snapshot-meter-value")[0]?.className ?? "";
+	assert.deepEqual([coloursOf(meters[0]), valueColoursOf(meters[0])], ["snapshot-meter-fill snapshot-color-yellow", "snapshot-meter-value snapshot-color-yellow"], "19% left (81% used, red on the Usage page) is amber here, in its bar and its words");
+	assert.deepEqual([coloursOf(meters[1]), valueColoursOf(meters[1])], ["snapshot-meter-fill snapshot-color-green", "snapshot-meter-value snapshot-color-green"], "20% left (80% used, orange there) is green here and not counted above");
+	assert.deepEqual([coloursOf(meters[2]), valueColoursOf(meters[2])], ["snapshot-meter-fill snapshot-color-yellow", "snapshot-meter-value snapshot-color-yellow"], "a money balance with 18% left (82% used, orange on the Usage page until usage-bar turns red at 85%) is amber here, as every limit below a fifth left is");
+	assert.deepEqual(withClass(panel(), "snapshot-color-red"), [], "nothing in the panel is red");
+	assert.ok(seen(meters[0]).some((each) => each.startsWith("resets ")), "the limit's reset time stands under it");
+	assert.ok(seen(panel()).includes("Claude") && seen(panel()).includes("OpenRouter"), "each provider is named as the Usage page names it");
 });
 
 void test("a folded project and an Epic inside it show in their headings how many questions they hold, the project's with its Epics', and a section where nothing waits shows none", async () => {

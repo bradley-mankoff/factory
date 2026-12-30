@@ -118,6 +118,25 @@ export type ApplyFacts = {
 	ended: { at: string; worked: boolean; last_lines: Array<string> } | null;
 };
 
+/** One provider in use on the main page: its name, and its usage-bar meters section where the snapshot knows it. */
+export type ProviderFacts = {
+	name: string;
+	section: {
+		kind?: string;
+		id?: string;
+		title?: string;
+		subtitle?: string;
+		items?: Array<{
+			id?: string;
+			name?: string;
+			fraction?: number | null;
+			value?: { text?: string; value?: number | null; unit?: string; color?: string };
+			resetsAt?: string;
+			note?: string;
+		}>;
+	} | null;
+};
+
 /** The Settings page's facts. */
 export type SettingsData = {
 	pages: Array<{ title: string; href: string; current: boolean }>;
@@ -134,6 +153,8 @@ export type PageData = {
 	pages?: Array<{ title: string; href: string; current: boolean }>;
 	/** The GM's facts for the row at the top, null where no GM runs or none has answered yet. */
 	gm?: ManagerFacts | null;
+	/** The providers in use for the panel under the counts, and whether the Runs' providers are not known. */
+	providers?: { in_use: Array<ProviderFacts>; runs_not_known?: boolean };
 	priority_floor?: number | null;
 	/** Mistyped settings, this Mac's and each project's, to warn about at the top of the main page. */
 	setting_warnings?: Array<SettingWarning>;

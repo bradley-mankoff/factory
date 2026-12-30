@@ -79,6 +79,25 @@ def _steps_known(going):
     return found
 
 
+def current_step_logins(going):
+    """The login each going Run's current step runs on, from the record, one per Run that has one.
+
+    A step that is over contributes nothing: only the row of the step the Run
+    is on now is read, so a login a finished step ran on is not in use. Where
+    Archon cannot say which Runs are going (`going` None) there are none to
+    read, and the caller says the Runs' providers are not known.
+    """
+    if not going:
+        return []
+    known = _steps_known(going)
+    logins = []
+    for run in going:
+        login = (known.get(run.id, {}).get(run.step, {}) or {}).get("login")
+        if login:
+            logins.append(login)
+    return logins
+
+
 def _on(step, with_login=True):
     """What a step or a Manager runs on as the person asked to read it: login/model/thinking level, or
     model/thinking level alone where `with_login` is false, as the main page shows it. "" where the

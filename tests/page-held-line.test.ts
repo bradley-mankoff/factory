@@ -64,7 +64,8 @@ const held = async (page: Page): Promise<Held> => page.evaluate((_before: string
 		return rect.height > 0 && rect.bottom > 0 && rect.top < 160;
 	}).length;
 
-	const summaries = [...document.querySelectorAll("summary")].map((each) => {
+	// Project and Epic summaries: the providers panel above them is no held section.
+	const summaries = [...document.querySelectorAll("#projects summary")].map((each) => {
 		const rect = each.getBoundingClientRect();
 		const box = each.parentElement?.getBoundingClientRect();
 
@@ -89,7 +90,7 @@ const held = async (page: Page): Promise<Held> => page.evaluate((_before: string
 const placeAt = async (page: Page, kind: string, index: number, at: number): Promise<void> => {
 	await page.evaluate((where: string) => {
 		const [what, place, top] = where.split(":");
-		const elements = document.querySelectorAll(what === "summary" ? "summary" : ".ask");
+		const elements = document.querySelectorAll(what === "summary" ? "#projects summary" : ".ask");
 		const element = elements[Number(place)];
 
 		if (!element) {throw new Error(`no ${what} at ${place}`);}
@@ -107,7 +108,7 @@ const scrollTo = async (page: Page, y: number): Promise<void> => {
 
 /** Opens every section, as a tap on each heading leaves them. */
 const openAll = async (page: Page): Promise<void> => {
-	await until("the six headings", async () => (await page.locator("summary").count()) === 6);
+	await until("the six headings", async () => (await page.locator("#projects summary").count()) === 6);
 	await page.evaluate((_before: string) => {
 		for (const section of document.querySelectorAll("details")) {section.open = true;}
 	}, "");
@@ -215,7 +216,7 @@ void test("while scrolling an open page it holds one line naming the project and
 	// At the project's own level, between its heading passing the top and its first Epic's
 	// heading reaching it, the line names the project alone.
 	await placeAt(page, "summary", 1, 70);
-	const alphaSummaryTop = await page.locator("summary").nth(0).boundingBox();
+	const alphaSummaryTop = await page.locator("#projects summary").nth(0).boundingBox();
 	assert.ok(alphaSummaryTop && alphaSummaryTop.y < 40, "the project's heading has passed the line's bottom, its first Epic's heading still below it");
 
 	const atProject = await until("the held line naming alpha alone", async () => {
@@ -269,12 +270,12 @@ void test("while scrolling an open page it holds one line naming the project and
 		});
 		await page.locator("#held-line").click();
 		await pause(0.5);
-		const top = await page.locator("summary").nth(tapCase.summary).boundingBox();
+		const top = await page.locator("#projects summary").nth(tapCase.summary).boundingBox();
 		const afterTap = await held(page);
 
 		assert.equal(afterTap.words, tapCase.label, `a tap in ${tapCase.label} leaves the line naming that section`);
 		assert.ok(top && afterTap.box.y + afterTap.box.height - 2 <= top.y && top.y <= afterTap.box.y + afterTap.box.height + 60, `the tap leaves ${tapCase.label}'s heading in view below the held line: ${JSON.stringify(top)}`);
-		assert.equal(await page.evaluate((_before: string) => [...document.querySelectorAll("details")].filter((each) => each.open).length, ""), 6, "the tap folds nothing");
+		assert.equal(await page.evaluate((_before: string) => [...document.querySelectorAll("#projects details")].filter((each) => each.open).length, ""), 6, "the tap folds nothing");
 	}
 
 	// The message about an answer whose question is gone stays readable above the held
@@ -321,7 +322,7 @@ void test("with long names the held line stays one line high with its red number
 
 	const page = opened.page;
 
-	await until("the two headings", async () => (await page.locator("summary").count()) === 2);
+	await until("the two headings", async () => (await page.locator("#projects summary").count()) === 2);
 	await page.evaluate((_before: string) => {
 		for (const section of document.querySelectorAll("details")) {section.open = true;}
 	}, "");
@@ -342,7 +343,7 @@ void test("with long names the held line stays one line high with its red number
 	// The project's heading wraps over more than one line at this width, and "0 Runs" in
 	// it — the count with no Runs going — is one unbroken piece of text (one client rect).
 	const heading = await page.evaluate((_before: string) => {
-		const summary = document.querySelector("summary");
+		const summary = document.querySelector("#projects summary");
 
 		if (summary === null) {return { height: 0, runs: [], epics: [] };}
 
@@ -410,7 +411,7 @@ void test("over folded sections nothing is held, and a folded Epic inside an ope
 
 	const page = opened.page;
 
-	await until("the forty-three headings", async () => (await page.locator("summary").count()) === 43);
+	await until("the forty-three headings", async () => (await page.locator("#projects summary").count()) === 43);
 	assert.equal(await page.evaluate((_before: string) => [...document.querySelectorAll("details")].filter((each) => each.open).length, ""), 0, "every section starts folded");
 
 	// With nothing open, scrolling past folded headings holds nothing over them.
@@ -430,7 +431,7 @@ void test("over folded sections nothing is held, and a folded Epic inside an ope
 	// top, just past the held line's bottom, where the project box still spans the line:
 	// compact headings and a shorter held line (fac-as77.144.3) leave it no room at -60.
 	await page.evaluate((_before: string) => {
-		const sections = document.querySelectorAll("details");
+		const sections = document.querySelectorAll("#projects details");
 
 		sections[0].open = true;
 	}, "");
@@ -448,7 +449,7 @@ void test("over folded sections nothing is held, and a folded Epic inside an ope
 	// to the top: opening grew the page above everything after it, and Chrome kept that
 	// following content still instead.
 	await page.evaluate((_before: string) => {
-		const sections = document.querySelectorAll("details");
+		const sections = document.querySelectorAll("#projects details");
 
 		sections[1].open = true;
 	}, "");
@@ -464,7 +465,7 @@ void test("over folded sections nothing is held, and a folded Epic inside an ope
 
 	// Folding it again hands the line back to the project alone.
 	await page.evaluate((_before: string) => {
-		const sections = document.querySelectorAll("details");
+		const sections = document.querySelectorAll("#projects details");
 
 		sections[1].open = false;
 	}, "");
@@ -482,7 +483,7 @@ void test("over folded sections nothing is held, and a folded Epic inside an ope
 	// folded: he is back at the project's own level, and the line says so, not the Epic
 	// he has left.
 	await page.evaluate((_before: string) => {
-		const sections = document.querySelectorAll("details");
+		const sections = document.querySelectorAll("#projects details");
 
 		sections[1].open = true;
 	}, "");

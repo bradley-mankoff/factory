@@ -1,16 +1,16 @@
-"""What each Manager last answered on: its model and thinking level.
+"""What each Manager last answered on: its login, model and thinking level.
 
-The main page shows that and nothing with it — no login, no time, no usage.
-Reading a login's usage out of usage-bar's snapshot (`usage_account_section`
-below) stands here for the panel fac-as77.183.1 shows at the top of the main
-page; until that panel lands, nothing calls it.
+The main page's Manager lines show the model and thinking level and nothing
+with it — no login, no time, no usage there. The login a Manager last answered
+on stands in its turn here for the panel at the top of the main page, which
+shows the usage of each account in use and nowhere else on that page.
 """
 from factory_core import managers
 from factory_core.page.runs_facts import _on
 
 
 def latest_manager_turns(up=None):
-    """What each running Manager last answered on, by its label: {label: {model, thinking_level}}.
+    """What each running Manager last answered on, by its label: {label: {login, model, thinking_level}}.
 
     A Manager that has not answered yet has no turn here, though the record
     already names its model and thinking level: its section shows no line
@@ -19,7 +19,7 @@ def latest_manager_turns(up=None):
     build or a re-read reads the record once for both answers (fac-as77.24.16).
     """
     return {
-        manager.label: {"model": manager.model, "thinking_level": manager.thinking_level}
+        manager.label: {"login": manager.login, "model": manager.model, "thinking_level": manager.thinking_level}
         for manager in (managers.running() if up is None else up)
         if manager.last_answer_at and manager.model
     }
@@ -54,6 +54,37 @@ def usage_account_section(provider, snapshot):
         if section.get("id") in (provider, account, f"codex:{provider}"):
             return section
     return None
+
+
+def providers_in_use(logins, snapshot):
+    """Each account in use once, by name, with its meters section where the snapshot knows it, or no section.
+
+    `logins` are the logins in use handed in by the caller: those running
+    Managers last answered on and those going Runs' current steps run on.
+    Several logins of one account — the snapshot sections one of them names,
+    under its id or its title — show that account once, under the section's
+    title where it has one. A login no section names stands under its own
+    name with no section, where the panel says its usage is not known;
+    logins the known mapping (`PROVIDER_ACCOUNT_IDS`) names as one account
+    still show that account once there. The
+    accounts stand A to Z by the name shown, so the panel reads the same way
+    whichever login of an account was met first.
+    """
+    found = {}
+    for login in logins:
+        if not isinstance(login, str) or not login:
+            continue
+        section = usage_account_section(login, snapshot)
+        if section is None:
+            key, name = ("login", PROVIDER_ACCOUNT_IDS.get(login, login)), login
+        else:
+            section_id = section.get("id")
+            title = section.get("title")
+            title = title if isinstance(title, str) and title else None
+            key = ("section", section_id if isinstance(section_id, str) and section_id else title or login)
+            name = title or login
+        found.setdefault(key, {"name": name, "section": section})
+    return [found[key] for key in sorted(found, key=lambda key: found[key]["name"].casefold())]
 
 
 def manager_fact(pane, turns):

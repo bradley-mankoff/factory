@@ -9,7 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from factory_core import managers, runs as runs_reader, settings, waking
 from factory_core.asks import named_manager_pane
 from factory_core.managers import label_for
-from factory_core.page.manager_facts import latest_manager_turns, manager_fact
+from factory_core.page.bars import app_pages, bar_snapshot
+from factory_core.page.manager_facts import latest_manager_turns, manager_fact, providers_in_use
 from factory_core.page.questions import (
     ask_context, bead_asks, fallback_asks, gate_asks_by_repo, gates_reader_covers,
     merged_gates_with_last_shown, remember_shown_asks,
@@ -18,7 +19,7 @@ from factory_core.page.reading import (
     PARALLEL_LIMIT, archon_timeout_seconds, beads_by_id, beads_folder, earliest_root_bead,
     last_successful_beads, name_order, project_beads_with_signature,
 )
-from factory_core.page.runs_facts import _epic_named, run_lines_by_project
+from factory_core.page.runs_facts import _epic_named, current_step_logins, run_lines_by_project
 from factory_core.projects import listed_repos, priority_floor, project_name, project_roadmap
 
 
@@ -331,7 +332,12 @@ def build_data(standing_projects=frozenset()):
     floor for the global section's control, and beside it the Run limit with how many
     Runs build now, as bin/run-slots counts them, and the project limit with how many
     projects hold a place, as `factory motion` counts them. A count Archon could not
-    answer is None, shown as nothing.
+    answer is None, shown as nothing. Beside the counts stand the providers in use
+    for the panel under them: each account a running Manager last answered on or
+    a going Run's current step runs on, with its usage-bar section where the
+    snapshot knows it, read without waiting and without telling the app
+    somebody looks (`bar_snapshot` with `wanted` false), and whether the Runs'
+    providers are not known while Archon cannot say which Runs are going.
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
     up = managers.running()
@@ -361,6 +367,21 @@ def build_data(standing_projects=frozenset()):
         places_held = waking.places(going=going_runs, up=up) if going_runs is not None else None
         runs_by_project, runs_known = run_lines_by_project(going_runs, beads_by_project)
         turns = turns_read.result()
+    # The providers panel's accounts, from the turns and Runs already read for
+    # this build: the snapshot is read without waiting, so a slow usage-bar
+    # program renews what stands in the background for the next build and
+    # holds this one up for nothing. Where Archon cannot say which Runs are
+    # going, only the Managers' logins are in use here and the Runs' are not
+    # known; a login the snapshot does not know stands with no section.
+    usage_page = next(page for page in app_pages() if page["source"] == "usage-bar")
+    usage_snapshot, _usage_message = bar_snapshot(usage_page, wanted=False)
+    providers = {
+        "in_use": providers_in_use(
+            [turn.get("login") for turn in turns.values()] + current_step_logins(going_runs),
+            usage_snapshot,
+        ),
+        "runs_not_known": not runs_known,
+    }
 
     ordered = []
     bead_reads = {}
@@ -432,6 +453,7 @@ def build_data(standing_projects=frozenset()):
     gm_label = next((manager.label for manager in up if manager.role == "gm"), None)
     return {
         "gm": manager_fact(gm_label, turns),
+        "providers": providers,
         "counts": counts_of(projects, runs_known),
         "priority_floor": priority_floor(),
         "run_limit": waking.limit_number(settings.get_value("MAX_RUNS")),

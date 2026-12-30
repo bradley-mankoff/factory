@@ -1473,6 +1473,121 @@ function clearAsks(shown) {
   }
 }
 
+// The providers panel under the counts: a folded section, folded on the first
+// load and kept as he left it across refreshes, one entry for the panel itself
+// standing across polls while its body is drawn anew each poll, so the reset
+// times under its limits tick as they do on the Usage page. Its heading says
+// how many accounts are in use, in amber words how many of their limits have
+// less than a fifth left, and — while Archon cannot say which Runs are going —
+// that the Runs' providers are not known. Opened, each account stands as the
+// Usage page draws its section (drawSnapshotSection in shared.js, the one
+// drawing), with this page's colours put on its limits before it is drawn: red
+// here means something waits for him, so a limit that runs low is amber where
+// the Usage page has red, the orange middle band is green, a fifth or more
+// left is green, and nothing in the panel is red. Every limit is coloured by
+// its fraction used here, a balance in money included: usage-bar colours a
+// balance orange from 60% used and red only from 85%, so following its word
+// would draw a balance with 15 to 20 percent left green while the heading
+// counted it as running low; below a fifth left it is amber here whatever
+// word usage-bar gave it, and red shown as amber where it gave red. A login
+// the snapshot does not know stands with its name and its usage not known,
+// there being no section to draw. The facts carry the sections; this counts a
+// limit running low once, here, from its fraction used, and nothing else is
+// counted a second way.
+let providersEntry = null;
+
+// One limit's colour word on this page, for drawSnapshotSection to draw: green
+// with a fifth or more left and amber with less where the snapshot sized the
+// limit by its fraction used; without a fraction, the snapshot's own word put
+// into this page's meanings — red as amber, the orange middle band as green.
+function panelColorWord(item) {
+  const value = item && item.value && typeof item.value === 'object' ? item.value : null;
+  const word = value && SNAPSHOT_COLORS.has(value.color) ? value.color : '';
+
+  if (word === 'gray') {return 'gray';}
+
+  const fraction = item ? item.fraction : undefined;
+
+  if (typeof fraction === 'number' && Number.isFinite(fraction)) {return fraction > 0.8 ? 'yellow' : 'green';}
+
+  return word === 'red' ? 'yellow' : word === 'orange' ? 'green' : word;
+}
+
+// Whether one limit has less than a fifth left: its fraction used stands over
+// four fifths, a money balance's dollars spent proportion included. A limit
+// with no readable fraction, or one standing gray as unavailable, runs low in
+// no count here.
+function itemRunsLow(item) {
+  return Boolean(item && typeof item.fraction === 'number' && Number.isFinite(item.fraction) && item.fraction > 0.8 && !(item.value && item.value.color === 'gray'));
+}
+
+// One provider's section as this panel draws it: a copy carrying this page's
+// colour words and the provider's name where the section names none, so the
+// facts as handed over are never written on.
+function panelSection(provider) {
+  const section = provider.section;
+
+  const items = (Array.isArray(section.items) ? section.items : []).map((item) => {
+    if (!item || typeof item !== 'object') {return item;}
+
+    const value = item.value && typeof item.value === 'object' ? {...item.value, color: panelColorWord(item)} : item.value;
+
+    return {...item, value};
+  });
+
+  return {...section, title: typeof section.title === 'string' && section.title ? section.title : provider.name || '', items};
+}
+
+function renderProviders(data, container) {
+  if (!container) {return;}
+
+  const providers = data.providers;
+
+  if (!providers || !Array.isArray(providers.in_use)) {
+    if (providersEntry) {providersEntry.panel.remove(); providersEntry = null;}
+
+    return;
+  }
+
+  if (!providersEntry) {
+    const panel = document.createElement('details');
+    const header = document.createElement('summary');
+    const title = document.createElement('span');
+    const low = document.createElement('span');
+    low.className = 'providers-runs-low';
+    const runsUnknown = document.createElement('span');
+    runsUnknown.className = 'providers-runs-not-known';
+    const body = document.createElement('div');
+    header.append(title, low, runsUnknown);
+    panel.append(header, body);
+    container.append(panel);
+    providersEntry = { panel, title, low, runsUnknown, body };
+  }
+
+  const inUse = providers.in_use;
+  const runsLow = inUse.reduce((total, provider) => total + (provider && provider.section && Array.isArray(provider.section.items) ? provider.section.items.filter(itemRunsLow).length : 0), 0);
+  providersEntry.title.textContent = 'Providers in use \u00b7 ' + inUse.length;
+  providersEntry.low.textContent = runsLow ? (runsLow === 1 ? '1 runs low' : runsLow + ' run low') : '';
+  providersEntry.low.hidden = !runsLow;
+  providersEntry.runsUnknown.textContent = providers.runs_not_known ? "Runs' providers not known" : '';
+  providersEntry.runsUnknown.hidden = !providers.runs_not_known;
+  const body = providersEntry.body;
+  body.textContent = '';
+
+  if (!inUse.length) {body.append(makeElement('div', 'snapshot-note', 'No provider is in use right now.'));}
+
+  for (const provider of inUse) {
+    if (!provider || !provider.section) {
+      const box = makeElement('section', 'snapshot-section');
+      box.append(makeElement('div', 'snapshot-section-title', provider ? provider.name || '' : ''));
+      box.append(makeElement('div', 'snapshot-note', 'usage not known'));
+      body.append(box);
+    } else {
+      drawSnapshotSection(panelSection(provider), body);
+    }
+  }
+}
+
 // The global section at the top of the page (fac-ook.14): only this Mac's
 // priority floor control, the two limits beside it — how many Runs may build
 // at once and how many projects may be going at once, each with how many
@@ -1780,6 +1895,7 @@ function renderSettingWarnings(data) {
 function render(data) {
   renderSidebar(data.pages);
   renderSettingWarnings(data);
+  renderProviders(data, document.getElementById('providers'));
   renderGlobal(data, document.getElementById('global'));
   // A build older than the page's stale limit — and the last state kept after an action,
   // whatever its age — is served with the time it was taken (its `built_at`, set by the

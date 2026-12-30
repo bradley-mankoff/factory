@@ -64,8 +64,9 @@ const gatePage = async (demo: (demos: string) => void): Promise<PageServer> => {
 
 /** Taps the folded project's heading, opening the section the question stands in, as he does to reach it: sections stay folded, their red number saying what waits inside. */
 const openSection = async (page: Page): Promise<void> => {
-	await until("the project's heading", async () => (await page.locator("summary").count()) > 0);
-	await page.locator("summary span").first().click();
+	// The first project's heading, below the providers panel whose folded summary stands above the projects.
+	await until("the project's heading", async () => (await page.locator("#projects summary").count()) > 0);
+	await page.locator("#projects summary span").first().click();
 };
 
 /** The slideshow frame, once the page shows it. */

@@ -187,8 +187,8 @@ def _refresh_bar_cache(source):
 
     The one run both waiting paths share: a background refresh for a reader
     that must not wait runs it in a thread of its own (bar_snapshot with
-    `wanted` false; no screen reads that way today, and the main page's panel
-    for fac-as77.183.1 will), and a bar's own page runs it in place and waits. The
+    `wanted` false, as the main page's providers panel reads it), and a bar's
+    own page runs it in place and waits. The
     program's answer lands in the cache either way, so the next build serves
     it inside its refresh window. A program that cannot answer caches
     nothing, and the attempt already recorded keeps another run from
@@ -232,9 +232,9 @@ def bar_snapshot(page, wanted=True):
     """One bar page's snapshot and its plain line: (snapshot or None, line or None).
 
     While the page is open the wanted marker is touched, unless the caller
-    reads without signalling that somebody looks (`wanted` false), as
-    fac-as77.183.1's panel on the main page will: such a reader needs only a
-    bar's cheap facts, so it never asks the bar for its expensive detail. A fresh file is
+    reads without signalling that somebody looks (`wanted` false), as the
+    main page's providers panel does: such a reader needs only a bar's cheap
+    facts, so it never asks the bar for its expensive detail. A fresh file is
     read as it stands and no process is started for it. A missing or stale
     file runs the snapshot program once — a fresh answer is served from
     that one run until the snapshot's own refreshSeconds pass, and a

@@ -265,6 +265,95 @@ void test("the GM, the Project Manager and the Epic Owner each carry only the mo
 	assert.ok(!JSON.stringify([data.gm, alphaEntry?.manager, alphaEntry?.epics[0]?.manager]).includes("-login"), "no Manager's login is in the facts the main page is given");
 });
 
+void test("providers in use name each account a running Manager last answered on and a going Run's current step runs on, once per account, with its limits, and no login of a step that is over", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1"), task("alpha-1.1", { parent: "alpha-1" })] });
+	const at = new Date().toISOString();
+
+	const answered = (label: string, folder: string, role: string, epicId: string, login: string, model: string, thinking: string) => {
+		const manager = mac.manager(label, { role, folder, epic: epicId || undefined, state: "idle" });
+		assert.equal(mac.run("record", ["manager-state", String(manager.pid), "idle", `${label}-session`, ""]).status, 0);
+		assert.equal(mac.run("record", ["session", `${label}-session`, "manager", label, folder, role, epicId, "", "", "", "", login, model, thinking, String(manager.pid), "x", at, at, at, ""]).status, 0);
+	};
+
+	// The GM on claude-bridge and the Project Manager on anthropic reach one Claude account between them.
+	answered("gm", mac.home, "gm", "", "claude-bridge", "gm-model", "high");
+	answered("pm-alpha", alpha, "pm", "", "anthropic", "pm-model", "medium");
+	const bars = join(mac.home, ".local", "state", "bars");
+	mkdirSync(bars, { recursive: true });
+	writeFileSync(join(bars, "usage-bar.json"), JSON.stringify({
+		schema: "bar-snapshot/1", title: "Usage", generatedAt: "2026-12-13T18:00:00Z", refreshSeconds: 60,
+		sections: [
+			{ kind: "meters", id: "claude", title: "Claude", subtitle: "Max plan", items: [{ id: "five_hour", name: "5 Hour", fraction: 0.12, value: { text: "12% used", value: 12, unit: "%", color: "green" }, resetsAt: "2099-01-01T00:00:00Z" }] },
+			{ kind: "meters", id: "opencode-go", title: "OpenCode Go", items: [{ id: "rolling", name: "5 Hour", fraction: 0.5, value: { text: "50% used", value: 50, unit: "%", color: "orange" }, resetsAt: "2099-01-01T00:00:00Z" }] },
+		],
+	}));
+	mac.runs([{
+		id: "run-1", status: "running", workflow_name: "factory-build", codebase_name: "x/alpha", working_path: alpha,
+		user_message: "pm-alpha \u00b7 alpha-1.1", active_nodes: ["work"], started_at: "2026-12-25T10:00:00Z",
+		metadata: { terminal_graph: { node_ids: ["review", "work"] } },
+	}]);
+
+	const stepSession = (node: string, login: string, started: string) => {
+		assert.equal(mac.run("record", ["session", `s-${node}`, "run-step", "", "alpha", "work", "", "alpha-1.1", "run-1", "factory-build", node, login, "step-model", "high", "1", "x", started, "", "", ""]).status, 0);
+	};
+
+	stepSession("review", "previous-login", "2026-12-25T09:00:00Z");
+	stepSession("work", "opencode-go", "2026-12-25T10:00:00Z");
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.equal(data.providers?.runs_not_known, false, "Archon answered which Runs are going");
+	assert.deepEqual(data.providers?.in_use.map((each) => [each.name, each.section?.items?.map((item) => item.name)]), [["Claude", ["5 Hour"]], ["OpenCode Go", ["5 Hour"]]], "the two accounts stand once each, with their limits");
+	assert.deepEqual(data.providers?.in_use[0]?.section?.items?.[0]?.value, { text: "12% used", value: 12, unit: "%", color: "green" }, "Claude stands with the limits the snapshot gives it");
+	assert.ok(!JSON.stringify(data.providers).includes("previous-login"), "a login of a step that is over is not among them");
+	assert.ok(!JSON.stringify(data.providers).includes("claude-bridge") && !JSON.stringify(data.providers).includes("anthropic"), "the raw logins of a known account are not the name shown for it");
+});
+
+void test("a login the snapshot does not know, on a Mac with no snapshot, stands with its name and no section, two logins of one known account stand once, and the Runs' providers are not known while Archon cannot be read", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1")] });
+	const at = new Date().toISOString();
+
+	const answered = (label: string, folder: string, role: string, epicId: string, login: string, model: string) => {
+		const manager = mac.manager(label, { role, folder, epic: epicId || undefined, state: "idle" });
+		assert.equal(mac.run("record", ["manager-state", String(manager.pid), "idle", `${label}-session`, ""]).status, 0);
+		assert.equal(mac.run("record", ["session", `${label}-session`, "manager", label, folder, role, epicId, "", "", "", "", login, model, "high", String(manager.pid), "x", at, at, at, ""]).status, 0);
+	};
+
+	answered("gm", mac.home, "gm", "", "claude-bridge", "gm-model");
+	answered("pm-alpha", alpha, "pm", "", "mystery-provider", "pm-model");
+	answered("em-alpha-alpha-1", alpha, "em", "alpha-1", "anthropic", "em-model");
+	mac.stand("archon-broken", "");
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.deepEqual(data.providers, { in_use: [{ name: "claude-bridge", section: null }, { name: "mystery-provider", section: null }], runs_not_known: true }, "each unknown login stands with its name and no usage, the GM's and the Epic Manager's one account once, and the Runs' are said to be not known");
+});
+
+void test("a login a snapshot that stands does not name stands beside the known account with its name and no section", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [epic("alpha-1")] });
+	const at = new Date().toISOString();
+
+	const answered = (label: string, folder: string, role: string, login: string, model: string) => {
+		const manager = mac.manager(label, { role, folder, state: "idle" });
+		assert.equal(mac.run("record", ["manager-state", String(manager.pid), "idle", `${label}-session`, ""]).status, 0);
+		assert.equal(mac.run("record", ["session", `${label}-session`, "manager", label, folder, role, "", "", "", "", "", login, model, "high", String(manager.pid), "x", at, at, at, ""]).status, 0);
+	};
+
+	answered("gm", mac.home, "gm", "claude-bridge", "gm-model");
+	answered("pm-alpha", alpha, "pm", "mystery-provider", "pm-model");
+	const bars = join(mac.home, ".local", "state", "bars");
+	mkdirSync(bars, { recursive: true });
+	writeFileSync(join(bars, "usage-bar.json"), JSON.stringify({
+		schema: "bar-snapshot/1", title: "Usage", generatedAt: "2026-12-13T18:00:00Z", refreshSeconds: 60,
+		sections: [{ kind: "meters", id: "claude", title: "Claude", items: [{ id: "five_hour", name: "5 Hour", fraction: 0.12, value: { text: "12% used", value: 12, unit: "%", color: "green" }, resetsAt: "2099-01-01T00:00:00Z" }] }],
+	}));
+	const page = await servePage(mac);
+	const data = await page.data();
+	assert.equal(data.providers?.runs_not_known, false, "Archon answered which Runs are going");
+	assert.deepEqual(data.providers?.in_use.map((each) => [each.name, each.section?.title ?? null]), [["Claude", "Claude"], ["mystery-provider", null]], "the known account stands with its section and the login no section names stands with its name and no section, though a snapshot stands");
+});
+
 void test("a Manager that has not answered yet and a GM that does not run show no line", async () => {
 	const mac = factoryHome();
 	const alpha = mac.project("alpha", { beads: [epic("alpha-1")] });

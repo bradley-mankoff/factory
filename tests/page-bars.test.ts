@@ -121,12 +121,17 @@ void test("a fresh snapshot is read as it stands, and one that is old or missing
 
 void test("the main page never tells an app somebody looks, and does not wait for a slow one", async () => {
 	const mac = macWithPages();
-	mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
+	const folder = mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
+	const at = new Date().toISOString();
+	const pm = mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	assert.equal(mac.run("record", ["manager-state", String(pm.pid), "idle", "pm-session", ""]).status, 0);
+	assert.equal(mac.run("record", ["session", "pm-session", "manager", "pm-alpha", folder, "pm", "", "", "", "", "", "opencode-go", "pm-model", "high", String(pm.pid), "x", at, at, at, ""]).status, 0);
 	program(mac, "usage-bar-snapshot", `sleep 4; cat <<'END'\n${example("usage-bar")}\nEND`);
 	const page = await servePage(mac);
 	const began = Date.now();
-	await page.data();
-	assert.ok(Date.now() - began < 3500);
+	const data = await page.data();
+	assert.ok(Date.now() - began < 3500, "the providers panel did not wait for the slow snapshot program");
+	assert.deepEqual(data.providers, { in_use: [{ name: "opencode-go", section: null }], runs_not_known: false }, "while the program is still running, the Manager's provider stands with its usage not known");
 	assert.ok(!existsSync(join(barsFolder(mac), "usage-bar.wanted")));
 });
 
@@ -142,6 +147,7 @@ void test("while an app's snapshot program runs slowly for its own page, the mai
 	const data = await page.data();
 	assert.ok(Date.now() - began < 4000, "the main page did not wait behind the lock the slow program held");
 	assert.deepEqual(data.projects.map((each) => each.project), ["alpha"]);
+	assert.deepEqual(data.providers, { in_use: [], runs_not_known: false }, "and the providers panel stands empty rather than waiting behind it");
 	assert.equal((await ownPage).snapshot?.title, "Usage", "and the app's own page gets its fresh snapshot when the program answers");
 });
 
