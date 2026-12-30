@@ -315,6 +315,8 @@ summary button::after, #global button::after, #menu-button::after, .control-reac
 .step-name { min-width: 0; }
 .step-next .step-name { color: var(--muted); }
 .step .run-on { flex: 1; min-width: 0; }
+/* Room between the model buttons of two steps in a row, so a thumb hits the one it means. */
+.step .on-link { margin-block: var(--size-1); }
 .step .run-time { margin-left: auto; }
 .run-note { margin-top: var(--size-1); }
 .snapshot-section { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
