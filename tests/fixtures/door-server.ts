@@ -4,14 +4,18 @@
  * The real program starts as a person starts it (its own shebang, `bin/assistant-door <port>`), on the loopback
  * address, with the stand-in GitHub named through the door's own environment. The stand-in answers only
  * the calls GitHubProvider makes of GitHub: the authorize redirect, the token exchange (which it refuses
- * unless the PKCE verifier the door forwards matches the challenge it was given), and the two API reads
- * the token verifier makes. Which GitHub account authorizes is the test's to set, so the allowed account
- * and another account can each be tried against the same running door.
+ * unless the PKCE verifier the door forwards matches the challenge it was given, and which grants the
+ * scopes that authorize address asked for), and the two API reads the token verifier makes. Which GitHub
+ * account authorizes is the test's to set, so the allowed account and another account can each be tried
+ * against the same running door. Named a public host, the door is begun under that public address and
+ * every client request rides to its loopback port carrying that host, as a request through the tunnel
+ * in front of a real door does; the sign-in a client performs asks for the scopes the door's discovery
+ * documents offer.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { createServer as httpServer } from "node:http";
+import { createServer as httpServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -79,14 +83,26 @@ export type Door = {
 		as: (login: string) => void;
 		authorizes: Array<Record<string, string>>;
 	};
+	/** The loopback port the door listens on. */
+	port: number;
+	/** The public host and port a client sends when this door was begun under a public address, and that address itself. */
+	publicHost?: string;
+	publicBaseUrl?: string;
 	/** Registers a client, signs in with PKCE through the consent screen and GitHub, and gives back the access token. Throws, naming the step, when the sign-in does not complete. */
 	signIn: () => Promise<string>;
 	/** The tool list an MCP client is shown, with the HTTP status it was shown with. */
-	tools: (token?: string) => Promise<{ status: number; names: Array<string>; body: string }>;
+	tools: (token?: string) => Promise<{ status: number; names: Array<string>; body: string; wwwAuthenticate: string }>;
 	/** Calls factory_state and gives back its structured answer, or the status it was refused with. */
 	callState: (token: string) => Promise<{ status: number; state: DoorState | null; body: string }>;
 	/** One plain HTTP request to the door, for the discovery documents a client reads before it signs in. */
 	raw: (path: string) => Promise<{ status: number; body: string }>;
+	/** One plain HTTP request to the door under a Host header of the caller's choosing, for a request that arrives through a public address put in front of the door. */
+	rawWithHost: (host: string, path: string) => Promise<{ status: number; body: string }>;
+};
+
+export type ServeDoorOptions = {
+	/** A public host name, such as door.example: the door is begun with FACTORY_DOOR_BASE_URL at https://<this host>:<its port>, and every client request rides to its loopback port carrying that host. */
+	publicHost?: string;
 };
 
 function isAddress(value: AddressInfo | string | null): value is AddressInfo {
@@ -138,7 +154,8 @@ export const doorEnv = (mac: Home, githubPort: number, doorPort: number, overrid
 const serveGithub = async () => {
 	let authorizing = DOOR_ALLOWED_LOGIN;
 	let issued = 0;
-	const codes = new Map<string, { login: string; challenge: string }>();
+	const codes = new Map<string, { login: string; challenge: string; scopes: Array<string> }>();
+	const tokenScopes = new Map<string, Array<string>>();
 	const authorizes: Array<Record<string, string>> = [];
 
 	const github = httpServer((request, reply) => {
@@ -154,7 +171,8 @@ const serveGithub = async () => {
 			authorizes.push(query);
 			issued += 1;
 			const code = `standin-code-${issued}`;
-			codes.set(code, { login: authorizing, challenge: query["code_challenge"] ?? "" });
+			// GitHub grants the scopes the address it was sent to asks for, and no others: that grant rides the code to the token exchange, as it does in life.
+			codes.set(code, { login: authorizing, challenge: query["code_challenge"] ?? "", scopes: (query["scope"] ?? "").split(/[\s,]+/).filter(Boolean) });
 			const back = new URL(query["redirect_uri"] ?? "");
 			back.searchParams.set("code", code);
 
@@ -196,7 +214,9 @@ const serveGithub = async () => {
 				}
 
 				codes.delete(code);
-				send(200, JSON.stringify({ access_token: tokenFor(grant.login), token_type: "bearer", scope: "user" }));
+				const accessToken = tokenFor(grant.login);
+				tokenScopes.set(accessToken, grant.scopes);
+				send(200, JSON.stringify({ access_token: accessToken, token_type: "bearer", scope: grant.scopes.join(" ") }));
 			});
 
 			return;
@@ -224,7 +244,8 @@ const serveGithub = async () => {
 				return;
 			}
 
-			send(200, "[]", { "x-oauth-scopes": "user" });
+			// The scopes this token was granted, as GitHub reports them, so the door's verifier sees the grant the authorize address asked for.
+			send(200, "[]", { "x-oauth-scopes": (tokenScopes.get(tokenFor(login)) ?? []).join(",") });
 
 			return;
 		}
@@ -251,15 +272,23 @@ const dataLine = (body: string): string => {
 	return lines.at(-1)?.slice("data:".length).trim() ?? body;
 };
 
-export const serveDoor = async (mac: Home, overrides: Record<string, string> = {}): Promise<Door> => {
+export const serveDoor = async (mac: Home, overrides: Record<string, string> = {}, options: ServeDoorOptions = {}): Promise<Door> => {
 	const github = await serveGithub();
 	const port = await freeDoorPort();
 	const baseUrl = `http://127.0.0.1:${port}`;
+	// Under a public address the door itself is still begun with that address as its base URL, and a client still speaks to its loopback port: in life a tunnel in front of the door carries the public host to it, and here the request's Host header does. The https of the public address is the tunnel's, so the ride to the loopback port is plain HTTP under that Host.
+	const publicHost = options.publicHost ? `${options.publicHost}:${port}` : undefined;
+	const publicBaseUrl = publicHost ? `https://${publicHost}` : undefined;
+	const clientBaseUrl = publicBaseUrl ?? baseUrl;
+
+	const doorOverrides = { ...overrides };
+
+	if (publicBaseUrl) {doorOverrides["FACTORY_DOOR_BASE_URL"] = publicBaseUrl;}
 
 	// detached, so the door is killed as its whole group: uv stays the python server's parent, and
 	// killing uv alone leaves the server holding this process's pipes (and its port) behind.
 	const child = spawn(join(root, "bin", "assistant-door"), [String(port)], {
-		env: doorEnv(mac, github.port, port, overrides),
+		env: doorEnv(mac, github.port, port, doorOverrides),
 		stdio: ["pipe", "ignore", "pipe"],
 		detached: true,
 	});
@@ -287,8 +316,54 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 		await pause(1);
 	}
 
+	// One request to the door: to its loopback port whatever address the client named, carrying the Host header that address names (the public host under a public address, the caller's own where a test asks for another host). An address someplace else is fetched as named, so the stand-in GitHub is still reached where it stands.
+	const doorFetch = async (input: string | URL, init: RequestInit = {}, forcedHost?: string): Promise<Response> => {
+		const url = new URL(String(input));
+		const isDoor = url.port === String(port) && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || (options.publicHost !== undefined && url.hostname === options.publicHost));
+
+		if (!isDoor && !forcedHost) {return fetch(url, init);}
+
+		const headers = new Headers(init.headers);
+		headers.set("host", forcedHost ?? publicHost ?? url.host);
+		const body = init.body === undefined || init.body === null ? undefined : String(init.body);
+
+		if (body !== undefined) {headers.set("content-length", String(Buffer.byteLength(body)));}
+
+		return new Promise<Response>((resolve, reject) => {
+			const riding = httpRequest({ host: "127.0.0.1", port, method: init.method ?? "GET", path: `${url.pathname}${url.search}`, headers: Object.fromEntries(headers.entries()) }, (ridingReply) => {
+				const chunks: Array<Buffer> = [];
+				ridingReply.on("data", (chunk: Buffer) => chunks.push(chunk));
+				ridingReply.on("end", () => {
+					const replyHeaders = new Headers();
+
+					for (const [name, value] of Object.entries(ridingReply.headers)) {
+						if (name === "set-cookie" && Array.isArray(value)) {
+							for (const each of value) {replyHeaders.append(name, each);}
+						} else if (value !== undefined) {
+							replyHeaders.set(name, Array.isArray(value) ? value.join(", ") : value);
+						}
+					}
+
+					resolve(new Response(Buffer.concat(chunks), { status: ridingReply.statusCode ?? 0, headers: replyHeaders }));
+				});
+			});
+
+			riding.on("error", reject);
+
+			if (body !== undefined) {riding.write(body);}
+
+			riding.end();
+		});
+	};
+
 	const raw: Door["raw"] = async (path) => {
-		const reply = await fetch(`${baseUrl}${path}`, { redirect: "manual" });
+		const reply = await doorFetch(`${clientBaseUrl}${path}`);
+
+		return { status: reply.status, body: await reply.text() };
+	};
+
+	const rawWithHost: Door["rawWithHost"] = async (host, path) => {
+		const reply = await doorFetch(`${clientBaseUrl}${path}`, {}, host);
 
 		return { status: reply.status, body: await reply.text() };
 	};
@@ -296,17 +371,26 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 	const signIn: Door["signIn"] = async () => {
 		const redirectUri = "http://127.0.0.1:9999/callback";
 
-		const registered = await fetch(`${baseUrl}/register`, {
+		// As a real client does: read the scopes the door's own sign-in metadata offers, and ask for those, so the address the person is sent to carries the scopes the door chose.
+		const discovered = await doorFetch(`${clientBaseUrl}/.well-known/oauth-authorization-server`);
+		assert.equal(discovered.status, 200, `the sign-in metadata was not served: ${discovered.status}`);
+		const offeredScopes = promised<{ scopes_supported?: Array<string> }>(await discovered.text()).scopes_supported ?? [];
+		const scope = offeredScopes.join(" ");
+
+		// An empty scope stringifies to no scope property at all, as a client offered no scopes sends none.
+		const registration = {
+			client_name: "door test client",
+			redirect_uris: [redirectUri],
+			response_types: ["code"],
+			grant_types: ["authorization_code", "refresh_token"],
+			scope: scope || undefined,
+			token_endpoint_auth_method: "none",
+		};
+
+		const registered = await doorFetch(`${clientBaseUrl}/register`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				client_name: "door test client",
-				redirect_uris: [redirectUri],
-				response_types: ["code"],
-				grant_types: ["authorization_code", "refresh_token"],
-				scope: "user",
-				token_endpoint_auth_method: "none",
-			}),
+			body: JSON.stringify(registration),
 		});
 
 		const registeredBody = await registered.text();
@@ -315,15 +399,17 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 
 		const verifier = randomBytes(32).toString("base64url");
 		const challenge = createHash("sha256").update(verifier).digest("base64url");
-		const authorize = new URL(`${baseUrl}/authorize`);
+		const authorize = new URL(`${clientBaseUrl}/authorize`);
 		authorize.searchParams.set("response_type", "code");
 		authorize.searchParams.set("client_id", clientId);
 		authorize.searchParams.set("redirect_uri", redirectUri);
-		authorize.searchParams.set("scope", "user");
+
+		if (scope) {authorize.searchParams.set("scope", scope);}
+
 		authorize.searchParams.set("state", "door-test-state");
 		authorize.searchParams.set("code_challenge", challenge);
 		authorize.searchParams.set("code_challenge_method", "S256");
-		authorize.searchParams.set("resource", `${baseUrl}/mcp`);
+		authorize.searchParams.set("resource", `${clientBaseUrl}/mcp`);
 
 		// The door's sign-in rides on cookies it sets along the way, as a browser would carry them:
 		// the consent screen's cookie goes back with the approval, and the callback is answered
@@ -341,12 +427,12 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 
 		const cookieHeader = (): string => [...jar.entries()].map(([name, value]) => `${name}=${value}`).join("; ");
 
-		const asked = await fetch(authorize, { redirect: "manual" });
+		const asked = await doorFetch(authorize);
 		keepCookies(asked);
 		assert.equal(asked.status, 302, `authorize was not answered with the consent screen: ${asked.status} ${await asked.text()}`);
-		const consentUrl = new URL(asked.headers.get("location") ?? "", baseUrl);
+		const consentUrl = new URL(asked.headers.get("location") ?? "", clientBaseUrl);
 
-		const consentPage = await fetch(consentUrl, { redirect: "manual" });
+		const consentPage = await doorFetch(consentUrl);
 		keepCookies(consentPage);
 		assert.equal(consentPage.status, 200, `the consent screen was not shown: ${consentPage.status}`);
 		const fields: Record<string, string> = {};
@@ -360,7 +446,7 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 
 		if (cookieHeader()) {approvedHeaders.set("Cookie", cookieHeader());}
 
-		const approved = await fetch(consentUrl, {
+		const approved = await doorFetch(consentUrl, {
 			method: "POST",
 			redirect: "manual",
 			headers: approvedHeaders,
@@ -373,13 +459,13 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 		const atGithub = await fetch(approved.headers.get("location") ?? "", { redirect: "manual" });
 		assert.equal(atGithub.status, 302, `the stand-in GitHub did not send the code back: ${atGithub.status} ${await atGithub.text()}`);
 
-		const callback = await fetch(atGithub.headers.get("location") ?? "", { redirect: "manual", headers: { Cookie: cookieHeader() } });
+		const callback = await doorFetch(atGithub.headers.get("location") ?? "", { headers: { Cookie: cookieHeader() } });
 		assert.equal(callback.status, 302, `the door refused the GitHub sign-in at its callback: ${callback.status} ${await callback.text()}`);
 		const back = new URL(callback.headers.get("location") ?? "");
 		const code = back.searchParams.get("code");
 		assert.ok(code, `the door sent no code back to the client: ${back}`);
 
-		const tokenReply = await fetch(`${baseUrl}/token`, {
+		const tokenReply = await doorFetch(`${clientBaseUrl}/token`, {
 			method: "POST",
 			headers: { "Content-Type": "application/x-www-form-urlencoded" },
 			body: new URLSearchParams({
@@ -387,7 +473,7 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 				code,
 				redirect_uri: redirectUri,
 				code_verifier: verifier,
-				resource: `${baseUrl}/mcp`,
+				resource: `${clientBaseUrl}/mcp`,
 				client_id: clientId,
 			}).toString(),
 		});
@@ -409,18 +495,17 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 		if (token) {headers.set("Authorization", `Bearer ${token}`);}
 
 		try {
-			const reply = await fetch(`${baseUrl}/mcp`, {
+			const reply = await doorFetch(`${clientBaseUrl}/mcp`, {
 				method: "POST",
-				redirect: "manual",
 				headers,
 				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
 			});
 
 			const body = await reply.text();
 
-			return { status: reply.status, sessionId: reply.headers.get("mcp-session-id") ?? sessionId, body };
+			return { status: reply.status, sessionId: reply.headers.get("mcp-session-id") ?? sessionId, body, wwwAuthenticate: reply.headers.get("www-authenticate") ?? "" };
 		} catch (error) {
-			return { status: 0, sessionId, body: String(error) };
+			return { status: 0, sessionId, body: String(error), wwwAuthenticate: "" };
 		}
 	};
 
@@ -431,7 +516,7 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 			clientInfo: { name: "door test client", version: "0" },
 		});
 
-		if (began.status !== 200) {return { status: began.status, sessionId: undefined, body: began.body };}
+		if (began.status !== 200) {return { status: began.status, sessionId: undefined, body: began.body, wwwAuthenticate: began.wwwAuthenticate };}
 
 		const headers = new Headers({
 			"Content-Type": "application/json",
@@ -442,19 +527,19 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 
 		if (token) {headers.set("Authorization", `Bearer ${token}`);}
 
-		await fetch(`${baseUrl}/mcp`, {
+		await doorFetch(`${clientBaseUrl}/mcp`, {
 			method: "POST",
 			headers,
 			body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
 		});
 
-		return { status: 200, sessionId: began.sessionId, body: began.body };
+		return { status: 200, sessionId: began.sessionId, body: began.body, wwwAuthenticate: began.wwwAuthenticate };
 	};
 
 	const tools: Door["tools"] = async (token) => {
 		const began = await session(token);
 
-		if (began.status !== 200) {return { status: began.status, names: [], body: began.body };}
+		if (began.status !== 200) {return { status: began.status, names: [], body: began.body, wwwAuthenticate: began.wwwAuthenticate };}
 
 		const listed = await rpc(token, "tools/list", {}, began.sessionId);
 		const names: Array<string> = [];
@@ -465,7 +550,7 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 			for (const tool of result?.tools ?? []) {names.push(tool.name);}
 		}
 
-		return { status: listed.status, names, body: listed.body };
+		return { status: listed.status, names, body: listed.body, wwwAuthenticate: listed.wwwAuthenticate };
 	};
 
 	const callState: Door["callState"] = async (token) => {
@@ -485,11 +570,20 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 		return { status: called.status, state, body: called.body };
 	};
 
-	return {
+	const door: Door = {
 		github: { as: github.as, authorizes: github.authorizes },
+		port,
 		signIn,
 		tools,
 		callState,
 		raw,
+		rawWithHost,
 	};
+
+	if (publicHost && publicBaseUrl) {
+		door.publicHost = publicHost;
+		door.publicBaseUrl = publicBaseUrl;
+	}
+
+	return door;
 };

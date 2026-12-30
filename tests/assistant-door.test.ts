@@ -932,6 +932,65 @@ void test("ready work kept by signature is read again once its deferral passes, 
 	assert.ok(!(second.state.out_of_work ?? []).includes("alpha"), `alpha's child is ready once the deferral passes, with nothing written between the answers: ${JSON.stringify(second.state.out_of_work)}`);
 });
 
+void test("under its public address, a client gets the sign-in metadata, the 401 pointing to it and the state after signing in, and any other host is refused with 421", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	const door = await serveDoor(mac, {}, { publicHost: "door.example" });
+	assert.ok(door.publicHost?.startsWith("door.example:"), `the public host carries its port: ${door.publicHost}`);
+	assert.ok(door.publicBaseUrl?.startsWith("https://door.example:"), `the public address carries its port: ${door.publicBaseUrl}`);
+
+	const discovered = await door.raw("/.well-known/oauth-authorization-server");
+	assert.equal(discovered.status, 200, "the sign-in metadata is served under the public address");
+	const metadata = promised<{ registration_endpoint?: string; authorization_endpoint?: string; token_endpoint?: string }>(discovered.body);
+	assert.ok(metadata.registration_endpoint?.startsWith(`${door.publicBaseUrl}/`), "registration is named under the public address");
+	assert.ok(metadata.authorization_endpoint?.startsWith(`${door.publicBaseUrl}/`), "signing in is named under the public address");
+	assert.ok(metadata.token_endpoint?.startsWith(`${door.publicBaseUrl}/`), "the token exchange is named under the public address");
+
+	const anonymous = await door.tools();
+	assert.equal(anonymous.status, 401, "without a token the public address answers the 401 that points to its sign-in metadata, not a refusal");
+	assert.ok(anonymous.wwwAuthenticate.includes(`${door.publicBaseUrl}/.well-known/oauth-protected-resource`), `the 401 points to the metadata under the public address: ${anonymous.wwwAuthenticate}`);
+
+	const token = await door.signIn();
+	const listed = await door.tools(token);
+	assert.equal(listed.status, 200, "the signed-in client lists the tools under the public address");
+	assert.deepEqual(listed.names, ["factory_state"]);
+
+	const { status, state, body } = await door.callState(token);
+	assert.equal(status, 200, body);
+	assert.ok(state?.read_at, "factory_state answers under the public address once signed in");
+
+	for (const path of ["/.well-known/oauth-authorization-server", "/mcp"]) {
+		const refused = await door.rawWithHost("elsewhere.example", path);
+		assert.equal(refused.status, 421, `a request under any other host name is refused with 421: ${path}`);
+	}
+});
+
+void test("with no public address set, only the loopback names are accepted", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	const door = await serveDoor(mac, { FACTORY_DOOR_BASE_URL: "" });
+
+	assert.equal((await door.raw("/.well-known/oauth-authorization-server")).status, 200, "the loopback address is accepted");
+	assert.equal((await door.rawWithHost(`localhost:${door.port}`, "/.well-known/oauth-authorization-server")).status, 200, "the localhost name is accepted");
+	assert.equal((await door.tools()).status, 401, "a loopback client without a token is asked for one, not refused");
+	assert.equal((await door.rawWithHost("door.example", "/.well-known/oauth-authorization-server")).status, 421, "a public host name is refused while no public address is set");
+	assert.equal((await door.rawWithHost(`door.example:${door.port}`, "/.well-known/oauth-authorization-server")).status, 421, "the public host name with a port is refused while no public address is set");
+});
+
+void test("the sign-in sends the person to GitHub asking only to read which account signed in", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	const door = await serveDoor(mac);
+
+	const token = await door.signIn();
+	const listed = await door.tools(token);
+	assert.equal(listed.status, 200, "signing in with the lesser scope still lists the tools");
+	assert.deepEqual(listed.names, ["factory_state"]);
+
+	const authorize = door.github.authorizes.at(-1);
+	assert.equal(authorize?.["scope"], "read:user", `the address the person is sent to asks GitHub only to read the account, nothing that can change it: ${JSON.stringify(authorize)}`);
+});
+
 void test("the server refuses to listen on any address but the loopback one", async () => {
 	const mac = factoryHome();
 	mac.project("alpha");

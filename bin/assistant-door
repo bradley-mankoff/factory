@@ -11,8 +11,10 @@
 One small MCP server (Streamable HTTP with OAuth) on the loopback address, built on FastMCP and its
 GitHub sign-in with exactly one allowed account. It reads the Factory through the Factory's own
 readers (bin/factory_core/door/state.py) and adds no second reader of any fact. A public address put
-in front of it is a separate step, taken by whoever opens the door; this program itself listens on
-the loopback address alone and refuses any other.
+in front of it is a separate step, taken by whoever opens the door; this program itself binds the
+loopback address alone, and accepts a request under the loopback names or under the host name of
+that public address on any port, refusing every other host name. Its sign-in asks GitHub for the
+read:user scope.
 
 Everything it sends passes one place (bin/factory_core/door/leaving.py): owner, author and assignee
 fields are dropped, text shaped like a password or key is blanked, and the answer is stamped with the

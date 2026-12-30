@@ -6,8 +6,11 @@ own tokens). Exactly one GitHub account is allowed through: the verifier the pro
 token behind every door token with, on every request, answers only for that login, so another
 account's token is refused (no tool list, no fact) however the sign-in itself went. The tool is
 `factory_state` (state.py reads the facts; leaving.py is the one place they leave
-this Mac through). The server listens on the loopback address alone and refuses any other; a public
-address is put in front of it separately, by whoever opens the door (a later Bead's setting).
+this Mac through). The server binds the loopback address alone, and accepts a request under the loopback
+names or under the host name of FACTORY_DOOR_BASE_URL on any port, refusing every other host name; a public
+address is put in front of it separately, by whoever opens the door (a later Bead's setting), and the
+address alone is enough — no second setting tells FastMCP to accept it. The sign-in asks GitHub only
+for read:user.
 
 Configuration comes from the environment, so no secret stands in a file the Factory ships:
 FACTORY_DOOR_GITHUB_CLIENT_ID and FACTORY_DOOR_GITHUB_CLIENT_SECRET name the GitHub OAuth app the person
@@ -20,6 +23,7 @@ that names none speaks to github.com itself.
 """
 import os
 import sys
+from urllib.parse import urlsplit
 
 import httpx2
 from fastmcp import FastMCP
@@ -28,6 +32,11 @@ from fastmcp.server.auth.providers.github import GitHubProvider, GitHubTokenVeri
 from factory_core.door import leaving, state
 
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
+
+# The one scope the sign-in asks GitHub for. The door only reads which account signed in — the login
+# and id in GitHub's answer to GET /user — and read:user grants that read and nothing that changes
+# anything, where the user scope FastMCP defaults to would let a token holder change the profile.
+GITHUB_SCOPES = ("read:user",)
 
 INSTRUCTIONS = (
     "This door is the Factory on the person's Mac, and the person is the one speaking through you. "
@@ -109,18 +118,35 @@ class _DoorGitHub(GitHubProvider):
             client_id=os.environ["FACTORY_DOOR_GITHUB_CLIENT_ID"],
             client_secret=os.environ["FACTORY_DOOR_GITHUB_CLIENT_SECRET"],
             base_url=base_url,
+            required_scopes=list(GITHUB_SCOPES),
             http_client=http_client,
         )
         # The verifier GitHubProvider built checks any GitHub account; replace it with the one that
         # answers only for the allowed login. The proxy holds it as _token_validator and validates
         # the GitHub token behind every door token through it on each request.
         self._token_validator = _OnlyAllowedAccount(
-            allowed_login, account_id=allowed_id, required_scopes=["user"], http_client=http_client
+            allowed_login, account_id=allowed_id, required_scopes=list(GITHUB_SCOPES), http_client=http_client
         )
         if github_base_url:
             base = github_base_url.rstrip("/")
             self._upstream_authorization_endpoint = f"{base}/login/oauth/authorize"
             self._upstream_token_endpoint = f"{base}/login/oauth/access_token"
+
+
+def _base_url(port):
+    """The public address clients reach the door at, named in the environment, or the loopback address it listens on."""
+    return os.environ.get("FACTORY_DOOR_BASE_URL") or f"http://127.0.0.1:{port}"
+
+
+def _accepted_hosts(port):
+    """The host name FastMCP accepts beside the loopback names: the host name of the public address.
+
+    FastMCP strips the port from both the Host header and each name it is told before comparing, so
+    naming the address's netloc accepts its host name on any port. With no public address set the
+    netloc is the loopback address's, which the loopback names already cover.
+    """
+    netloc = urlsplit(_base_url(port)).netloc
+    return [netloc] if netloc else []
 
 
 def build(port):
@@ -136,7 +162,7 @@ def build(port):
         missing.append("FACTORY_DOOR_ALLOWED_GITHUB_LOGIN or FACTORY_DOOR_ALLOWED_GITHUB_ID")
     if missing:
         sys.exit(f"assistant-door: not set: {', '.join(missing)} (see the top of bin/assistant-door)")
-    base_url = os.environ.get("FACTORY_DOOR_BASE_URL") or f"http://127.0.0.1:{port}"
+    base_url = _base_url(port)
     auth = _DoorGitHub(
         base_url=base_url,
         allowed_login=os.environ.get("FACTORY_DOOR_ALLOWED_GITHUB_LOGIN", ""),
@@ -178,4 +204,6 @@ def main():
             f"assistant-door refuses to listen on {host}: it listens on the loopback address alone "
             "(127.0.0.1, ::1 or localhost); a public address put in front of it is a separate step"
         )
-    build(int(port)).run(transport="http", host=host, port=int(port), show_banner=False)
+    build(int(port)).run(
+        transport="http", host=host, port=int(port), show_banner=False, allowed_hosts=_accepted_hosts(int(port))
+    )
