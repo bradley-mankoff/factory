@@ -29,12 +29,21 @@ const watchdogLog = (mac: Home): string => {
 	return existsSync(file) ? readFileSync(file, "utf8") : "";
 };
 
-/** The watchdog's fault notes, one per repair it recorded. */
-const faultsOf = (mac: Home): Array<{ kind?: string; trouble?: string; left?: boolean; acted?: boolean }> => {
+/** Every line of faults.jsonl the watchdog wrote, repairs and watchdog-setting lines alike, in the order written. */
+const faultsOf = (mac: Home): Array<{ at?: number; kind?: string; what?: string; said?: string; trouble?: string; left?: boolean; acted?: boolean }> => {
 	const file = join(mac.factory, "watchdog", "faults.jsonl");
 
-	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised<{ kind?: string; trouble?: string }>(line)) : [];
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised<{ at?: number; kind?: string; what?: string; said?: string; trouble?: string; left?: boolean; acted?: boolean }>(line)) : [];
 };
+
+/** The fault notes that say what the watchdog's setting was found to be, in the order written. */
+const settingFaults = (mac: Home): Array<{ at?: number; kind?: string; what?: string; said?: string }> => faultsOf(mac).filter((fault) => fault.kind === "watchdog-setting");
+
+/** Every fault note but the setting ones, so a test counting repairs need not count the setting lines. */
+const otherFaults = (mac: Home) => faultsOf(mac).filter((fault) => fault.kind !== "watchdog-setting");
+
+/** The watchdog's log lines but the setting ones, by the sentence a setting line carries. */
+const repairLogLines = (mac: Home): Array<string> => watchdogLog(mac).trim().split("\n").filter((line) => line && !line.includes("WATCHDOG is now"));
 
 const noticesOf = (mac: Home, label: string): string => {
 	const file = join(mac.factory, "notices", `${label}.md`);
@@ -123,11 +132,11 @@ void test("a dead Manager whose typed start never brings it up is tried again pa
 	mac.run("watchdog");
 	mac.run("watchdog");
 	assert.equal(typed(mac).length, 1, "the second empty look types the start");
-	assert.equal(faultsOf(mac).length, 1);
+	assert.equal(otherFaults(mac).length, 1);
 
 	mac.run("watchdog");
 	assert.equal(typed(mac).length, 1, "nothing again within ten minutes");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1);
+	assert.equal(repairLogLines(mac).length, 1);
 
 	// Eleven minutes pass: the fault note ages past the gate, and the start note is spent too.
 	const elevenMinutesPass = (): void => {
@@ -138,8 +147,8 @@ void test("a dead Manager whose typed start never brings it up is tried again pa
 	elevenMinutesPass();
 	mac.run("watchdog");
 	assert.equal(typed(mac).length, 2, "still dead at an empty prompt past the gate is a failed try, tried again");
-	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", true], ["manager-died", true]], "the new try is a new line");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 2);
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", true], ["manager-died", true]], "the new try is a new line");
+	assert.equal(repairLogLines(mac).length, 2);
 
 	elevenMinutesPass();
 	mac.run("watchdog");
@@ -263,7 +272,7 @@ void test("a hung Manager started again gets no false left-alone line when its l
 	assert.deepEqual(await gone, [null, "SIGTERM"]);
 	assert.equal(typed(mac).length, 1);
 	assert.match(watchdogLog(mac), /started em-app-app-1 again, whose conversation stood still for 36 minutes/);
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "only the hang is written, not a death left alone in the same second");
+	assert.equal(repairLogLines(mac).length, 1, "only the hang is written, not a death left alone in the same second");
 	assert.doesNotMatch(watchdogLog(mac), /left alone/);
 });
 
@@ -301,8 +310,8 @@ void test("a Manager that says it works and whose conversation ends in a tool ca
 
 		assert.equal(answer.status, 0, `${why}: ${answer.stderr}`);
 		assert.deepEqual(typed(mac), [], why);
-		assert.equal(watchdogLog(mac), "", why);
-		assert.deepEqual(faultsOf(mac), [], why);
+		assert.deepEqual(repairLogLines(mac), [], why);
+		assert.deepEqual(otherFaults(mac), [], why);
 		await new Promise((resolve) => {setTimeout(resolve, 100);});
 		assert.equal(stands.exitCode, null, `${why}: its process keeps running`);
 		assert.equal(stands.signalCode, null, why);
@@ -340,23 +349,23 @@ void test("on record, one hang is written once at looks more than ten minutes ap
 	const answer = mac.run("watchdog");
 	assert.equal(answer.status, 0, answer.stderr);
 	assert.match(watchdogLog(mac), /would have: started em-app-app-1 again, whose conversation stood still for 36 minutes/);
-	assert.deepEqual(faultsOf(mac).map((fault) => fault.kind), ["manager-hung"]);
+	assert.deepEqual(otherFaults(mac).map((fault) => fault.kind), ["manager-hung"]);
 	assert.ok(existsSync(join(mac.factory, "watchdog", "seen.json")), "what this look saw is kept for the next");
 
 	ageFaults(mac, 11);
 	assert.equal(mac.run("watchdog").status, 0);
-	assert.equal(faultsOf(mac).length, 1, "the same hang is not written again more than ten minutes later");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1);
+	assert.equal(otherFaults(mac).length, 1, "the same hang is not written again more than ten minutes later");
+	assert.equal(repairLogLines(mac).length, 1);
 
 	ageFaults(mac, 11);
 	assert.equal(mac.run("watchdog").status, 0);
-	assert.equal(faultsOf(mac).length, 1, "nor at a third look at the same silence");
+	assert.equal(otherFaults(mac).length, 1, "nor at a third look at the same silence");
 
 	appendFileSync(session, personMessage());
 	stoodStill();
 	assert.equal(mac.run("watchdog").status, 0);
-	assert.equal(faultsOf(mac).length, 2, "a hang after the conversation grew is a new hang");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 2);
+	assert.equal(otherFaults(mac).length, 2, "a hang after the conversation grew is a new hang");
+	assert.equal(repairLogLines(mac).length, 2);
 });
 
 void test("a hang written down on record is ended and started again once the watchdog is switched on", async () => {
@@ -368,7 +377,7 @@ void test("a hang written down on record is ended and started again once the wat
 	mac.stand("process-info.json", atAShellPrompt);
 
 	assert.equal(mac.run("watchdog").status, 0);
-	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-hung", false]], "on record the hang is only written down");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-hung", false]], "on record the hang is only written down");
 	assert.deepEqual(typed(mac), [], "and nothing is done");
 
 	ageFaults(mac, 11);
@@ -378,7 +387,7 @@ void test("a hang written down on record is ended and started again once the wat
 
 	assert.equal(typed(mac).length, 1, "switched on, the same hang is acted on, not taken as already repaired");
 	assert.deepEqual(await gone, [null, "SIGTERM"]);
-	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-hung", false], ["manager-hung", true]], "the acting try is a new line, marked acted");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-hung", false], ["manager-hung", true]], "the acting try is a new line, marked acted");
 });
 
 void test("a look with a missing seen.json and one with a broken seen.json end without an error and write the hang down", async () => {
@@ -392,13 +401,13 @@ void test("a look with a missing seen.json and one with a broken seen.json end w
 
 	const missing = mac.run("watchdog");
 	assert.equal(missing.status, 0, missing.stderr);
-	assert.equal(faultsOf(mac).length, 1, "a missing seen.json counts as nothing seen");
+	assert.equal(otherFaults(mac).length, 1, "a missing seen.json counts as nothing seen");
 
 	writeFileSync(seen, "not json\n");
 	ageFaults(mac, 11);
 	const broken = mac.run("watchdog");
 	assert.equal(broken.status, 0, broken.stderr);
-	assert.equal(faultsOf(mac).length, 2, "a broken seen.json counts as nothing seen, so the hang is written again");
+	assert.equal(otherFaults(mac).length, 2, "a broken seen.json counts as nothing seen, so the hang is written again");
 	assert.deepEqual(Object.keys(promised<{ hung: unknown }>(readFileSync(seen, "utf8"))), ["hung", "dead"], "the look leaves a seen.json that can be read again");
 });
 
@@ -581,17 +590,17 @@ void test("three looks at a dead Manager whose pane is gone write one log line, 
 	mac.run("watchdog");
 	mac.run("watchdog");
 	mac.run("watchdog");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "one death is written down once");
+	assert.equal(repairLogLines(mac).length, 1, "one death is written down once");
 	assert.match(watchdogLog(mac), /left alone em-app-app-1: it died, and its pane is gone or runs something else/);
-	assert.deepEqual(faultsOf(mac), []);
+	assert.deepEqual(otherFaults(mac), []);
 
 	const back = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "app-1-work", folder, pane: "p7", state: "idle", session });
 	mac.run("watchdog");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "while it is back, nothing is written");
+	assert.equal(repairLogLines(mac).length, 1, "while it is back, nothing is written");
 
 	await died(back);
 	mac.run("watchdog");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 2, "a new death is written again");
+	assert.equal(repairLogLines(mac).length, 2, "a new death is written again");
 });
 
 void test("on record, a death written at an empty prompt is not written again when its pane is busy", async () => {
@@ -607,8 +616,8 @@ void test("on record, a death written at an empty prompt is not written again wh
 	mac.stand("process-info.json", inAnEditor);
 	mac.run("watchdog");
 	mac.run("watchdog");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "one death is written down once, in either order");
-	assert.deepEqual(faultsOf(mac).map((fault) => fault.kind), ["manager-died"]);
+	assert.equal(repairLogLines(mac).length, 1, "one death is written down once, in either order");
+	assert.deepEqual(otherFaults(mac).map((fault) => fault.kind), ["manager-died"]);
 	assert.deepEqual(typed(mac), []);
 });
 
@@ -625,8 +634,8 @@ void test("on record, a death left alone at a busy pane is not written again at 
 	mac.stand("process-info.json", atAShellPrompt);
 	mac.run("watchdog");
 	mac.run("watchdog");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "one death is written down once, in either order");
-	assert.deepEqual(faultsOf(mac), [], "no would-have line follows the left-alone line on record");
+	assert.equal(repairLogLines(mac).length, 1, "one death is written down once, in either order");
+	assert.deepEqual(otherFaults(mac), [], "no would-have line follows the left-alone line on record");
 	assert.deepEqual(typed(mac), []);
 });
 
@@ -637,7 +646,7 @@ void test("a death seen, then its project paused and resumed, is still the same 
 	await died(stands);
 
 	mac.run("watchdog");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1);
+	assert.equal(repairLogLines(mac).length, 1);
 
 	const setRootStatus = (status: string): void => {
 		const beads = mac.beads("app").map((bead) => bead.labels?.includes("project-root") ? { ...bead, status } : bead);
@@ -648,8 +657,8 @@ void test("a death seen, then its project paused and resumed, is still the same 
 	mac.run("watchdog");
 	setRootStatus("open");
 	mac.run("watchdog");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "resumed, the same death is not written again");
-	assert.deepEqual(faultsOf(mac), []);
+	assert.equal(repairLogLines(mac).length, 1, "resumed, the same death is not written again");
+	assert.deepEqual(otherFaults(mac), []);
 });
 
 void test("on record, five looks at a dead Manager at an empty prompt, over more than ten minutes, write one log line and one fault note", async () => {
@@ -666,9 +675,9 @@ void test("on record, five looks at a dead Manager at an empty prompt, over more
 	}
 
 	assert.deepEqual(typed(mac), []);
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "one death is written down once, past the ten-minute gate");
+	assert.equal(repairLogLines(mac).length, 1, "one death is written down once, past the ten-minute gate");
 	assert.match(watchdogLog(mac), /would have: brought em-app-app-1 back in its pane on its own conversation/);
-	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]]);
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]]);
 });
 
 void test("a dead Manager at an empty prompt written down on record is started once the watchdog is switched on, with a new line", async () => {
@@ -680,14 +689,14 @@ void test("a dead Manager at an empty prompt written down on record is started o
 
 	assert.equal(mac.run("watchdog").status, 0);
 	assert.deepEqual(typed(mac), []);
-	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]], "on record the death is only written down");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]], "on record the death is only written down");
 
 	ageFaults(mac, 11);
 	mac.profile("WATCHDOG=on\n");
 	mac.run("watchdog");
 	assert.equal(typed(mac).length, 1, "switched on, the second empty look starts it");
-	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false], ["manager-died", true]], "the acting try is a new line, marked acted");
-	assert.equal(watchdogLog(mac).trim().split("\n").length, 2);
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false], ["manager-died", true]], "the acting try is a new line, marked acted");
+	assert.equal(repairLogLines(mac).length, 2);
 });
 
 /** Runs that ended an hour ago and that no Notice names. */
@@ -827,4 +836,81 @@ void test("a repeated-fault report that report-pm could not leave at all is trie
 	assert.equal(told.length, 1, "the next look that meets the fault tried the report again, and it was left");
 	assert.match(told[0] ?? "", /The watchdog met the same fault 6 times in a day: run-unheard/, "the retried report names the fault and every time it was met");
 	assert.deepEqual(faultsOf(mac).filter((each) => each.kind === "reported").map((each) => each.trouble === ""), [false, true], "the first report could not be left and the retried one was told");
+});
+
+void test("a look on record, two looks on and a look off write exactly three setting lines, in faults.jsonl and in the log, each with its time", () => {
+	const mac = factoryHome();
+	const before = Date.now() / 1000;
+
+	mac.profile("WATCHDOG=record\n");
+	assert.equal(mac.run("watchdog").status, 0);
+	mac.profile("WATCHDOG=on\n");
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0, "a second look on the same setting writes no second line");
+	mac.profile("WATCHDOG=off\n");
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0, "nor does a second look off");
+
+	const after = Date.now() / 1000;
+	const settings = settingFaults(mac);
+	assert.deepEqual(settings.map((fault) => fault.what), ["record", "on", "off"], "the three values written down, in order");
+
+	for (const fault of settings) {
+		assert.ok(fault.at !== undefined && fault.at >= before && fault.at <= after, "each fault note carries the time its look ran");
+	}
+
+	assert.deepEqual(otherFaults(mac), [], "nothing else was written down");
+
+	const lines = watchdogLog(mac).trim().split("\n");
+	assert.equal(lines.length, 3, "exactly three such lines in the log");
+
+	for (const [line, value] of [[lines[0], "record"], [lines[1], "on"], [lines[2], "off"]] as const) {
+		assert.match(line ?? "", new RegExp(`^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} WATCHDOG is now ${value}$`), "each log line carries its time and the new value");
+	}
+});
+
+void test("a look that is off writes nothing else and looks at no Manager and no Run", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.1", codebase_name: "p/app", completed_at: hoursAgo(1) },
+	]);
+	await died(stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+
+	assert.deepEqual(settingFaults(mac).map((fault) => fault.what), ["off"], "the one setting line a first look off writes");
+	assert.deepEqual(otherFaults(mac), [], "and no other fault note");
+	assert.deepEqual(repairLogLines(mac), [], "and no other log line");
+	assert.equal(mac.log("herdr"), "", "no Manager was looked at: herdr was never asked");
+	assert.equal(mac.log("archon"), "", "no Run was looked at: Archon was never asked");
+	assert.deepEqual(typed(mac), [], "nothing was typed into a pane");
+	assert.equal(existsSync(join(mac.factory, "watchdog", "seen.json")), false, "no look was kept for the next");
+	assert.equal(noticesOf(mac, "em-app-app-1"), "", "no Manager was told");
+});
+
+void test("two faults noted on record send no report at the first real repair, and the third real one sends one saying three times", () => {
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory");
+	mac.manager("pm-factory", { role: "pm", folder: factory, state: "idle" });
+
+	mac.profile("WATCHDOG=record\n");
+	mac.runs(unheard(1, 3));
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(faultsOf(mac).filter((fault) => fault.kind === "run-unheard").map((fault) => fault.acted), [false, false], "two faults of a kind noted on record within the day");
+	assert.equal(noticesOf(mac, "pm-factory"), "", "noting them sent no report");
+
+	mac.profile("WATCHDOG=on\n");
+	mac.runs(unheard(1, 4));
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(noticesOf(mac, "pm-factory"), "", "the first real repair of that kind sends no report about the two noted before");
+
+	mac.runs(unheard(1, 6));
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "pm-factory").trim().split("\n");
+	assert.equal(told.length, 1, "the third real repair sends one report");
+	assert.match(told[0] ?? "", /The watchdog met the same fault 3 times in a day: run-unheard/, "and it says three times, counting only the repairs really made");
 });

@@ -40,11 +40,16 @@ brought back at most once in ten minutes. A Manager whose files changed, whose p
 failing, or whose Notice came while it was busy needs nothing from here: it sees to those itself
 (project-manager/factory-manager.ts, project-manager/notices.ts).
 
-Every repair is one line in ~/Library/Logs/factory/watchdog.log and one in watchdog/faults.jsonl. A
-kind of fault that comes three times in a day is a fault in the Factory, so its Project Manager gets
-one report naming each time, at most once a week for a kind. A report that lies in its Notice file
-counts as made for that week, read or not, and the log and the fault note keep the sentence saying
-it is left unread. Only a report that could not be left at all is tried again.
+Every repair is one line in ~/Library/Logs/factory/watchdog.log and one in watchdog/faults.jsonl.
+When a look finds the WATCHDOG setting other than the last one written down, or none written down
+yet, one line with the time and the new value goes to both places, in every mode; a look that is
+off writes that line and looks at no Manager and no Run. So the records can be read as before and
+after the moment it was switched on. A kind of fault that is repaired three times in a day, counting
+only repairs that were really made and not ones only written down on record, is a fault in the
+Factory, so its Project Manager gets one report naming each time, at most once a week for a kind.
+A report that lies in its Notice file counts as made for that week, read or not, and the log and
+the fault note keep the sentence saying it is left unread. Only a report that could not be left
+at all is tried again.
 
 The Profile's WATCHDOG line: `on`, `record` (writes what it would do, and does nothing) or `off`.
 """
@@ -93,6 +98,31 @@ def past_faults():
     except OSError:
         pass
     return found
+
+
+def append_fault(entry):
+    os.makedirs(FOLDER, exist_ok=True)
+    with open(FAULTS, "a", encoding="utf8") as handle:
+        handle.write(json.dumps(entry) + "\n")
+
+
+def setting_written_down(faults):
+    """The last WATCHDOG value a fault note names, or None when no fault note names one yet."""
+    for each in reversed(faults):
+        if each.get("kind") == "watchdog-setting":
+            return each.get("what")
+    return None
+
+
+def write_setting_down(mode, faults):
+    """Writes the WATCHDOG value down when it is not the last one written down, so the log and
+    faults.jsonl say from when on the watchdog acted, only noted, or stood off. A Mac with no such
+    line yet gets one at its first look."""
+    if setting_written_down(faults) == mode:
+        return
+    said = f"WATCHDOG is now {mode}"
+    log(said)
+    append_fault({"at": time.time(), "kind": "watchdog-setting", "what": mode, "said": said})
 
 
 def seen_before():
@@ -235,9 +265,7 @@ class Look:
     def note(self, entry):
         entry = {"at": time.time(), **entry}
         self.faults.append(entry)
-        os.makedirs(FOLDER, exist_ok=True)
-        with open(FAULTS, "a", encoding="utf8") as handle:
-            handle.write(json.dumps(entry) + "\n")
+        append_fault(entry)
 
     def save_seen(self):
         """Keeps what this look saw of hung and dead Managers in watchdog/seen.json, for the next look."""
@@ -256,7 +284,9 @@ class Look:
             trouble = ""
             log(f"would have: {said}")
         self.note({"kind": kind, "what": what, "said": said, "acted": self.acting, "trouble": trouble or ""})
-        same = [each for each in self.faults if each.get("kind") == kind and time.time() - each["at"] < CHRONIC_WITHIN]
+        # Only repairs that were really made count toward the report: a fault only written down
+        # on record must not send one about old news when the watchdog is switched on.
+        same = [each for each in self.faults if each.get("kind") == kind and each.get("acted") and time.time() - each["at"] < CHRONIC_WITHIN]
         if self.acting and len(same) >= CHRONIC_COUNT and not self.reported_lately(kind) and not self.attempted_this_look(kind) and "factory" in self.repos:
             # One try in a look, left or not: the note below lands in self.faults at once, so a
             # later fault of this kind in this look finds it tried here, and a report that could
@@ -453,6 +483,7 @@ def look_at_runs(look):
 
 def main():
     mode = settings.get_value("WATCHDOG")
+    write_setting_down(mode, past_faults())
     if mode == "off":
         return
     look = Look(acting=mode != "record")
