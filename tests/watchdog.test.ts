@@ -12,9 +12,11 @@ import { test } from "node:test";
 import { factoryHome, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
 
-const atAShellPrompt = JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "-zsh" }] } } });
+const atAShellPrompt = JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 4242, foreground_processes: [{ argv0: "-zsh" }] } } });
 
-const inAnEditor = JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "vim" }] } } });
+const inAnEditor = JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 9999, foreground_processes: [{ argv0: "vim" }] } } });
+
+const launcherInFront = JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 7777, foreground_processes: [{ argv0: "/bin/sh" }] } } });
 
 const paneOf = (focused: boolean): string => JSON.stringify({ result: { panes: [{ pane_id: "p7", focused }] } });
 
@@ -93,7 +95,7 @@ const died = async (stands: ReturnType<Home["manager"]>): Promise<void> => {
 	await gone;
 };
 
-void test("a Manager that died with work left is brought back in its own pane, on its own conversation, once", async () => {
+void test("a Manager that died with work left is brought back in its own pane, on its own conversation, by the second look at its empty prompt, and only once", async () => {
 	const mac = factoryHome();
 	const { folder, session, stands } = epicManager(mac, "idle");
 	mac.stand("process-info.json", atAShellPrompt);
@@ -102,11 +104,79 @@ void test("a Manager that died with work left is brought back in its own pane, o
 
 	await died(stands);
 	mac.run("watchdog");
-	assert.equal(typed(mac).length, 1);
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the second look in a row at its empty prompt starts it");
 	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run p7 cd ${folder} && FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=app-1-work \\S+/project-manager/start --session ${session}$`));
 
 	mac.run("watchdog");
 	assert.equal(typed(mac).length, 1, "not again within ten minutes");
+});
+
+void test("a dead Manager whose typed start never brings it up is tried again past the ten-minute gate, with a new line each time", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the second empty look types the start");
+	assert.equal(faultsOf(mac).length, 1);
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "nothing again within ten minutes");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1);
+
+	// Eleven minutes pass: the fault note ages past the gate, and the start note is spent too.
+	const elevenMinutesPass = (): void => {
+		ageFaults(mac, 11);
+		utimesSync(join(mac.factory, "start-locks", "em-app-app-1.starting"), new Date(), new Date(Date.now() - 11 * 60_000));
+	};
+
+	elevenMinutesPass();
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 2, "still dead at an empty prompt past the gate is a failed try, tried again");
+	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", true], ["manager-died", true]], "the new try is a new line");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 2);
+
+	elevenMinutesPass();
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 3, "and again at the next gate while it never comes up");
+});
+
+void test("a busy pane at the look in between starts the count of empty looks again", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first empty look types nothing");
+
+	mac.stand("process-info.json", inAnEditor);
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "nor does a look at a busy pane");
+
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "empty again is a first look again, not a second one in a row");
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the next empty look in a row starts it");
+});
+
+void test("a pane where a shell script runs in front of the pane's own shell is not an empty prompt, and nothing is typed into it", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	// herdr answers with a foreground group that is not the pane's shell: /bin/sh running a launcher there.
+	mac.stand("process-info.json", launcherInFront);
+	await died(stands);
+
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), []);
 });
 
 void test("a stopped Epic Owner whose newest dead record names no conversation is brought back in its pane on its older conversation, and a line after that start names the same file", async () => {
@@ -120,6 +190,9 @@ void test("a stopped Epic Owner whose newest dead record names no conversation i
 	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session }));
 	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle" }));
 	mac.stand("process-info.json", atAShellPrompt);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
 
 	mac.run("watchdog");
 
@@ -159,6 +232,8 @@ void test("a Manager that died in a project below the floor is brought back whil
 	mac.stand("process-info.json", atAShellPrompt);
 	await died(stands);
 	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
+	mac.run("watchdog");
 	assert.equal(typed(mac).length, 1);
 });
 
@@ -172,6 +247,24 @@ void test("a Manager that was quit is not brought back", async () => {
 	await died(stands);
 	mac.run("watchdog");
 	assert.deepEqual(typed(mac), []);
+});
+
+void test("a hung Manager started again gets no false left-alone line when its launcher stands in the pane after the start", async () => {
+	const mac = factoryHome();
+	const { session, stands } = epicManager(mac, "working");
+	mac.stand("process-info.json", atAShellPrompt);
+	// Once a start is typed, herdr answers with the launcher in front of the pane's shell, as it does while a Manager starts.
+	mac.stand("process-info-after-run.json", launcherInFront);
+	utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+
+	const gone = once(stands, "exit");
+	await lookWithoutBlocking(mac);
+
+	assert.deepEqual(await gone, [null, "SIGTERM"]);
+	assert.equal(typed(mac).length, 1);
+	assert.match(watchdogLog(mac), /started em-app-app-1 again, whose conversation stood still for 36 minutes/);
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "only the hang is written, not a death left alone in the same second");
+	assert.doesNotMatch(watchdogLog(mac), /left alone/);
 });
 
 void test("a Manager that says it works while its conversation stands still for 35 minutes is started again", async () => {
@@ -306,7 +399,7 @@ void test("a look with a missing seen.json and one with a broken seen.json end w
 	const broken = mac.run("watchdog");
 	assert.equal(broken.status, 0, broken.stderr);
 	assert.equal(faultsOf(mac).length, 2, "a broken seen.json counts as nothing seen, so the hang is written again");
-	assert.deepEqual(Object.keys(promised<{ hung: unknown }>(readFileSync(seen, "utf8"))), ["hung"], "the look leaves a seen.json that can be read again");
+	assert.deepEqual(Object.keys(promised<{ hung: unknown }>(readFileSync(seen, "utf8"))), ["hung", "dead"], "the look leaves a seen.json that can be read again");
 });
 
 void test("a Manager stuck on a prompt nobody was shown is started again and told so, and one the person may know of is left", async () => {
@@ -406,14 +499,19 @@ void test("a dead Manager brought back in its own pane is not opened again for a
 	// The Epic is open and has an open piece, so the watchdog brings its dead Epic Manager back
 	// in p7 itself; the Run line that follows in the same look must find that start noted and
 	// open nobody: one start typed, and herdr is never asked to focus anything (fac-as77.179.5).
+	// The look before the one judged here only counts the empty prompt: the watchdog types a
+	// start at the second empty look, and that is the look whose Run line must find it noted.
 	const mac = factoryHome();
 	const { folder, stands } = epicManager(mac, "idle");
 	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
+
 	mac.runs([
 		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.1", codebase_name: "p/app", completed_at: hoursAgo(1) },
 	]);
-	await died(stands);
-
 	mac.run("watchdog");
 
 	assert.equal(typed(mac).length, 1, "one start was typed");
@@ -472,6 +570,124 @@ void test("in record mode it writes down what it would do and does nothing, and 
 	const before = mac.log("archon");
 	mac.run("watchdog");
 	assert.equal(mac.log("archon"), before);
+});
+
+void test("three looks at a dead Manager whose pane is gone write one log line, and a Manager that came back and died again gets a new one", async () => {
+	const mac = factoryHome();
+	const { folder, session, stands } = epicManager(mac, "idle");
+	// No process-info stands, so herdr says nothing about the pane: it is gone.
+	await died(stands);
+
+	mac.run("watchdog");
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "one death is written down once");
+	assert.match(watchdogLog(mac), /left alone em-app-app-1: it died, and its pane is gone or runs something else/);
+	assert.deepEqual(faultsOf(mac), []);
+
+	const back = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "app-1-work", folder, pane: "p7", state: "idle", session });
+	mac.run("watchdog");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "while it is back, nothing is written");
+
+	await died(back);
+	mac.run("watchdog");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 2, "a new death is written again");
+});
+
+void test("on record, a death written at an empty prompt is not written again when its pane is busy", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.match(watchdogLog(mac), /would have: brought em-app-app-1 back/);
+
+	mac.stand("process-info.json", inAnEditor);
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "one death is written down once, in either order");
+	assert.deepEqual(faultsOf(mac).map((fault) => fault.kind), ["manager-died"]);
+	assert.deepEqual(typed(mac), []);
+});
+
+void test("on record, a death left alone at a busy pane is not written again at an empty prompt", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", inAnEditor);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.match(watchdogLog(mac), /left alone em-app-app-1: it died/);
+
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "one death is written down once, in either order");
+	assert.deepEqual(faultsOf(mac), [], "no would-have line follows the left-alone line on record");
+	assert.deepEqual(typed(mac), []);
+});
+
+void test("a death seen, then its project paused and resumed, is still the same death when it is seen again", async () => {
+	const mac = factoryHome();
+	const { folder, stands } = epicManager(mac, "idle");
+	// No process-info stands, so herdr says nothing about the pane: it is gone.
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1);
+
+	const setRootStatus = (status: string): void => {
+		const beads = mac.beads("app").map((bead) => bead.labels?.includes("project-root") ? { ...bead, status } : bead);
+		writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(beads));
+	};
+
+	setRootStatus("deferred");
+	mac.run("watchdog");
+	setRootStatus("open");
+	mac.run("watchdog");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "resumed, the same death is not written again");
+	assert.deepEqual(faultsOf(mac), []);
+});
+
+void test("on record, five looks at a dead Manager at an empty prompt, over more than ten minutes, write one log line and one fault note", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	for (let look = 0; look < 5; look++) {
+		assert.equal(mac.run("watchdog").status, 0);
+
+		if (look < 4) {ageFaults(mac, 11);}
+	}
+
+	assert.deepEqual(typed(mac), []);
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 1, "one death is written down once, past the ten-minute gate");
+	assert.match(watchdogLog(mac), /would have: brought em-app-app-1 back in its pane on its own conversation/);
+	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]]);
+});
+
+void test("a dead Manager at an empty prompt written down on record is started once the watchdog is switched on, with a new line", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), []);
+	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]], "on record the death is only written down");
+
+	ageFaults(mac, 11);
+	mac.profile("WATCHDOG=on\n");
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "switched on, the second empty look starts it");
+	assert.deepEqual(faultsOf(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false], ["manager-died", true]], "the acting try is a new line, marked acted");
+	assert.equal(watchdogLog(mac).trim().split("\n").length, 2);
 });
 
 /** Runs that ended an hour ago and that no Notice names. */

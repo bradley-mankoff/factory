@@ -9,7 +9,15 @@ Archon's Runs, never at a pane's screen, and it knows five faults:
 
 - **A Manager that died.** Its process is gone and it never said goodbye, which a Manager that was
   quit does. When its Epic or project still has work, it is brought back in its own pane on its own
-  conversation, if that pane stands at a shell prompt; otherwise it is named in the log.
+  conversation, but only when two looks in a row found it dead with its pane at an empty prompt
+  (the pane's own shell in front), so nothing is typed while herdr is still starting it after a
+  restart, or within ten minutes of a start already typed for it; otherwise it is named in the
+  log. One death is written down once, a left-alone death included (kept in
+  watchdog/seen.json between looks), in either mode. A new line follows only for a try the
+  watchdog really makes once it is on: a death only written down on record is then acted on and
+  written again; a new try after a failed one -- herdr refused it, or the start was typed and
+  never brought it up, so the same death is still there at an empty prompt once the ten minutes
+  are past -- is written again; and a Manager that came back and dies again is a new death.
 - **A Manager that hangs.** It says it is working, and its conversation has not grown for 35
   minutes, which is longer than one command may run. Its process is ended, and it is brought back
   the same way. A Manager whose conversation ends in a tool call with no result yet is waiting
@@ -87,29 +95,47 @@ def past_faults():
     return found
 
 
-def seen_hung():
-    """The hung Managers the last look saw, by label, each with the conversation file, size and
-    last-change moment of the silence it saw, and whether it was acted on -- made, not merely
-    written down on record, and not a try that failed. A missing or
-    unreadable seen.json, or one holding anything else, counts as nothing seen."""
+def seen_before():
+    """What the last look kept in watchdog/seen.json, as two dicts by label. Hung Managers:
+    the conversation file, size and last-change moment of the silence seen, and whether it was
+    acted on -- made, not merely written down on record, and not a try that failed. Dead
+    Managers: the process that died (its number and when it started), whether its pane stood
+    empty at that look, and whether the death was already written down -- a left-alone line
+    counts as written, as a repair does, so neither is written twice. A missing or unreadable
+    seen.json, or an entry holding anything else, counts as nothing seen for that entry."""
     try:
         with open(SEEN, encoding="utf8") as handle:
             held = json.load(handle)
     except (OSError, ValueError):
-        return {}
-    hung = held.get("hung") if isinstance(held, dict) else None
-    if not isinstance(hung, dict):
-        return {}
-    return {
-        label: entry
-        for label, entry in hung.items()
-        if isinstance(entry, dict)
-        and isinstance(entry.get("session_file"), str)
-        and isinstance(entry.get("mtime"), (int, float))
-        and not isinstance(entry.get("mtime"), bool)
-        and isinstance(entry.get("size"), int)
-        and not isinstance(entry.get("size"), bool)
-    }
+        return {}, {}
+    if not isinstance(held, dict):
+        return {}, {}
+    hung = held.get("hung")
+    dead = held.get("dead")
+    return (
+        {
+            label: entry
+            for label, entry in hung.items()
+            if isinstance(entry, dict)
+            and isinstance(entry.get("session_file"), str)
+            and isinstance(entry.get("mtime"), (int, float))
+            and not isinstance(entry.get("mtime"), bool)
+            and isinstance(entry.get("size"), int)
+            and not isinstance(entry.get("size"), bool)
+        }
+        if isinstance(hung, dict)
+        else {},
+        {
+            label: entry
+            for label, entry in dead.items()
+            if isinstance(entry, dict)
+            and isinstance(entry.get("pid"), int)
+            and not isinstance(entry.get("pid"), bool)
+            and isinstance(entry.get("started_at"), str)
+        }
+        if isinstance(dead, dict)
+        else {},
+    )
 
 
 def same_silence(seen, stood):
@@ -122,6 +148,12 @@ def same_silence(seen, stood):
         and seen.get("mtime") == stood["mtime"]
         and seen.get("size") == stood["size"]
     )
+
+
+def same_death(seen, manager):
+    """Whether an entry in seen.json is for the same process of this Manager that died -- the
+    same death, not a new one after the Manager came back and died again."""
+    return seen is not None and seen.get("pid") == manager.pid and seen.get("started_at") == manager.started_at
 
 
 def seconds_since(moment):
@@ -147,8 +179,9 @@ class Look:
         # Where this look's fault notes begin in self.faults, so a report tried in this look
         # is found there however it ended.
         self.faults_at_look_start = len(self.faults)
-        self.seen_before = seen_hung()
+        self.hung_before, self.dead_before = seen_before()
         self.seen_hung = {}
+        self.seen_dead = {}
 
     def left_alone(self, project):
         """Why this project is not to be touched, or ""."""
@@ -207,15 +240,15 @@ class Look:
             handle.write(json.dumps(entry) + "\n")
 
     def save_seen(self):
-        """Keeps what this look saw of hung Managers in watchdog/seen.json, for the next look."""
+        """Keeps what this look saw of hung and dead Managers in watchdog/seen.json, for the next look."""
         os.makedirs(FOLDER, exist_ok=True)
         with open(SEEN, "w", encoding="utf8") as handle:
-            handle.write(json.dumps({"hung": self.seen_hung}) + "\n")
+            handle.write(json.dumps({"hung": self.seen_hung, "dead": self.seen_dead}) + "\n")
 
     def repair(self, kind, what, said, do):
         """Does one repair, or in record mode only writes it down, tells of a kind that keeps
         coming, and hands back what went wrong ('' in record mode and when the repair was made),
-        so a caller acting on a hang can tell a failed try from a made one."""
+        so a caller acting on a hang or a death can tell a failed try from a made one."""
         if self.acting:
             trouble = do()
             log(f"{said}{f', but it failed: {trouble}' if trouble else ''}")
@@ -319,7 +352,7 @@ def look_at_managers(look):
                 still = time.time() - stood.st_mtime
                 if still > HANGS_AFTER and not managers.waits_for_a_tool_result(manager.session_file):
                     silence = {"session_file": manager.session_file, "mtime": stood.st_mtime, "size": stood.st_size}
-                    before = look.seen_before.get(manager.label)
+                    before = look.hung_before.get(manager.label)
                     seen = {**silence, "acted": bool(same_silence(before, silence) and before.get("acted"))}
                     look.seen_hung[manager.label] = seen
                     # The same silence as the last look is the same hang, already written down.
@@ -336,16 +369,44 @@ def look_at_managers(look):
                 look.repair("prompt-unseen", manager.label, f"started {manager.label} again, which had waited {int(seconds_since(manager.state_at) / 60)} minutes on a prompt nobody was shown", lambda one=manager: close_the_prompt(one))
             continue
     for manager in managers.died():
+        # Kept in seen.json between looks, by the process that died, as a hang is above, and
+        # kept even while a gate below sets this look aside (its project held, a reading of
+        # its Beads that failed): dropping it would take the death for a new one at the next
+        # look. `empty` says only what this look saw, so a look that did not observe the pane
+        # starts the count of empty looks again without forgetting what was written. A typed
+        # start that never brought the Manager up is no mark against the death: once the
+        # ten-minute gate below is past, the same death at an empty prompt is tried again.
+        before = look.dead_before.get(manager.label)
+        same = same_death(before, manager)
+        seen = {
+            "pid": manager.pid,
+            "started_at": manager.started_at,
+            "empty": False,
+            "written": bool(same and before.get("written")),
+        }
+        look.seen_dead[manager.label] = seen
         held = "" if manager.role == "gm" else look.left_alone(manager.project)
-        # One ended a moment ago, above, counts as died until its new session is recorded.
-        if held or look.brought_back_lately(manager) or not manager.pane or not os.path.isdir(manager.folder):
+        if held or not manager.pane or not os.path.isdir(manager.folder):
             continue
         if not look.has_work(manager):
             continue
         if not managers.at_a_shell_prompt(manager.pane):
-            log(f"left alone {manager.label}: it died, and its pane is gone or runs something else")
+            # Nothing is written for a death already written down, nor for one brought back a
+            # moment ago above: its launcher stands in the pane now, which is the start
+            # working, not a death to name.
+            if not seen["written"] and not look.brought_back_lately(manager):
+                log(f"left alone {manager.label}: it died, and its pane is gone or runs something else")
+                seen["written"] = True
+            continue
+        seen["empty"] = True
+        if look.brought_back_lately(manager):
+            continue
+        if seen["written"] and not look.acting:
+            continue
+        if look.acting and not (same and before.get("empty")):
             continue
         look.repair("manager-died", manager.label, f"brought {manager.label} back in its pane on its own conversation", lambda one=manager: bring_back(one))
+        seen["written"] = True
 
 
 def notices_naming():

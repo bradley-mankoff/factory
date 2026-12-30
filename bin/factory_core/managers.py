@@ -291,20 +291,24 @@ def pane_place(pane_id):
     return "", ""
 
 
-SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"}
-
-
 def at_a_shell_prompt(pane_id):
-    """Whether only a shell stands in a pane's foreground, so a command typed there starts.
-    False too when herdr does not say, so nothing is typed into a pane nobody could look into."""
+    """Whether the pane's own shell stands in front, so a command typed there starts.
+
+    herdr names the pane's shell and the process group in front by number (shell_pid and
+    foreground_process_group_id), and only when they are the same is nothing else in front: a
+    shell script in front of the pane's shell, such as a Manager's launcher while it starts, is
+    another group and does not count, though it is a shell all the same. False too when herdr
+    does not say, so nothing is typed into a pane nobody could look into."""
     answer, error = run_command([find_herdr() or "herdr", "pane", "process-info", "--pane", pane_id], os.getcwd())
     if error is not None:
         return False
     try:
-        processes = json.loads(answer)["result"]["process_info"]["foreground_processes"]
-        return bool(processes) and all(os.path.basename(each["argv0"]).lstrip("-") in SHELLS for each in processes)
+        info = json.loads(answer)["result"]["process_info"]
+        shell = info["shell_pid"]
+        group = info["foreground_process_group_id"]
     except (ValueError, KeyError, TypeError):
         return False
+    return bool(shell) and shell == group
 
 
 # --- a Manager waiting for its own tool call --------------------------------------------------

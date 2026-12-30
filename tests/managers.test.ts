@@ -107,12 +107,12 @@ void test("the update command of the release before is told which Managers it le
 	epic(mac);
 	const panes = [["p1", "eo-app-app-1"], ["p2", "em-app-app-1"], ["p5", "pm-app"], ["p6", "notes"], ["p8", ""]].map(([id, label]) => ({ pane_id: id, label }));
 	mac.stand("panes.json", JSON.stringify({ result: { panes } }));
-	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "pi" }] } } }));
+	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 9999, foreground_processes: [{ argv0: "pi" }] } } }));
 	const said = mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout;
 	assert.match(said, /^left-alone\tpm-app\tit still runs the release before; type \/quit there and start it again with pm in its project's folder/);
 	assert.equal(said.trim().split("\n").length, 1, "a Manager that restarts itself is not named, nor a pane of the person's own");
 
-	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "-zsh" }] } } }));
+	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 4242, foreground_processes: [{ argv0: "-zsh" }] } } }));
 	assert.equal(mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout, "", "a pane that only kept the label holds no Manager");
 	mac.stand("herdr-broken", "");
 	assert.equal(mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout, "herdr-unreadable\n");
