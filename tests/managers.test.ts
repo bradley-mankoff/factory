@@ -107,12 +107,12 @@ void test("the update command of the release before is told which Managers it le
 	epic(mac);
 	const panes = [["p1", "eo-app-app-1"], ["p2", "em-app-app-1"], ["p5", "pm-app"], ["p6", "notes"], ["p8", ""]].map(([id, label]) => ({ pane_id: id, label }));
 	mac.stand("panes.json", JSON.stringify({ result: { panes } }));
-	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "pi" }] } } }));
+	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 9999, foreground_processes: [{ argv0: "pi" }] } } }));
 	const said = mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout;
 	assert.match(said, /^left-alone\tpm-app\tit still runs the release before; type \/quit there and start it again with pm in its project's folder/);
 	assert.equal(said.trim().split("\n").length, 1, "a Manager that restarts itself is not named, nor a pane of the person's own");
 
-	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "-zsh" }] } } }));
+	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 4242, foreground_processes: [{ argv0: "-zsh" }] } } }));
 	assert.equal(mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout, "", "a pane that only kept the label holds no Manager");
 	mac.stand("herdr-broken", "");
 	assert.equal(mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout, "herdr-unreadable\n");
@@ -926,6 +926,19 @@ void test("herdr brings a pane back as the Manager it held last, on its own conv
 	const unknown = mac.run("manager-resume", [], { env: { HERDR_PANE_ID: "p9" } });
 	assert.equal(unknown.status, 1);
 	assert.match(unknown.stderr, /names no Manager for pane p9/);
+});
+
+void test("a label given to manager-resume does not choose the Manager: the record's Manager for its pane comes back", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle" });
+	mac.manager("gm", { role: "gm", folder, pane: "p1", state: "idle" });
+
+	// The launcher it becomes stops at once where no Profile stands, and says which launcher it is:
+	// the GM's, though the label given is the Project Manager's.
+	rmSync(join(mac.home, ".config", "factory", "profile"));
+	const back = mac.run("manager-resume", ["pm-app"], { env: { HERDR_PANE_ID: "p1" } });
+	assert.match(back.stderr, /gm: no Profile at/);
 });
 
 void test("herdr brings a pane back on the older conversation its newest record does not name", async () => {

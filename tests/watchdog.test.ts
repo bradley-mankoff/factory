@@ -5,16 +5,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { factoryHome, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
 
-const atAShellPrompt = JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "-zsh" }] } } });
+const atAShellPrompt = JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 4242, foreground_processes: [{ argv0: "-zsh" }] } } });
 
-const inAnEditor = JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "vim" }] } } });
+const inAnEditor = JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 9999, foreground_processes: [{ argv0: "vim" }] } } });
+
+const launcherInFront = JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 7777, foreground_processes: [{ argv0: "/bin/sh" }] } } });
 
 const paneOf = (focused: boolean): string => JSON.stringify({ result: { panes: [{ pane_id: "p7", focused }] } });
 
@@ -27,12 +29,21 @@ const watchdogLog = (mac: Home): string => {
 	return existsSync(file) ? readFileSync(file, "utf8") : "";
 };
 
-/** The watchdog's fault notes, one per repair it recorded. */
-const faultsOf = (mac: Home): Array<{ kind?: string; trouble?: string; left?: boolean }> => {
+/** Every line of faults.jsonl the watchdog wrote, repairs and watchdog-setting lines alike, in the order written. */
+const faultsOf = (mac: Home): Array<{ at?: number; kind?: string; what?: string; said?: string; trouble?: string; left?: boolean; acted?: boolean }> => {
 	const file = join(mac.factory, "watchdog", "faults.jsonl");
 
-	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised<{ kind?: string; trouble?: string }>(line)) : [];
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised<{ at?: number; kind?: string; what?: string; said?: string; trouble?: string; left?: boolean; acted?: boolean }>(line)) : [];
 };
+
+/** The fault notes that say what the watchdog's setting was found to be, in the order written. */
+const settingFaults = (mac: Home): Array<{ at?: number; kind?: string; what?: string; said?: string }> => faultsOf(mac).filter((fault) => fault.kind === "watchdog-setting");
+
+/** Every fault note but the setting ones, so a test counting repairs need not count the setting lines. */
+const otherFaults = (mac: Home) => faultsOf(mac).filter((fault) => fault.kind !== "watchdog-setting");
+
+/** The watchdog's log lines but the setting ones, by the sentence a setting line carries. */
+const repairLogLines = (mac: Home): Array<string> => watchdogLog(mac).trim().split("\n").filter((line) => line && !line.includes("WATCHDOG is now"));
 
 const noticesOf = (mac: Home, label: string): string => {
 	const file = join(mac.factory, "notices", `${label}.md`);
@@ -41,6 +52,54 @@ const noticesOf = (mac: Home, label: string): string => {
 };
 
 const hoursAgo = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+/** One assistant message asking for each tool call named, as pi writes it to a conversation file. */
+const callMessage = (ids: Array<string>): string =>
+	JSON.stringify({ type: "message", id: "asking", message: { role: "assistant", content: ids.map((id) => ({ type: "toolCall", id, name: "bash", arguments: { command: "sleep 600" } })) } }) + "\n";
+
+/** The result of one tool call, as pi writes it after the message that asked for it. */
+const resultMessage = (id: string): string =>
+	JSON.stringify({ type: "message", id: `result-${id}`, message: { role: "toolResult", toolCallId: id, toolName: "bash", content: [{ type: "text", text: "done" }] } }) + "\n";
+
+/** A message of the person, as pi writes it to a conversation file. */
+const personMessage = (): string => JSON.stringify({ type: "message", id: "person", message: { role: "user", content: "carry on" } }) + "\n";
+
+/** One line of faults.jsonl, as the watchdog writes it. */
+type FaultNote = { at: number; kind?: string; what?: string; said?: string; acted?: boolean; trouble?: string; left?: boolean };
+
+/** Makes every fault note look `minutes` older, so the next look stands more than ten minutes after the last. */
+const ageFaults = (mac: Home, minutes: number): void => {
+	const file = join(mac.factory, "watchdog", "faults.jsonl");
+
+	const entries = readFileSync(file, "utf8")
+		.trim()
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => promised<FaultNote>(line))
+		.map((entry) => ({ ...entry, at: entry.at - minutes * 60 }));
+
+	writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+};
+
+/** Ages the empty-pane look kept in seen.json by `minutes` — the moment stored in the dead entry and the seen.json file's own time alike — so the next look stands that much later than the look that found the pane empty. */
+const ageSeenEmptyLook = (mac: Home, minutes: number): void => {
+	const file = join(mac.factory, "watchdog", "seen.json");
+	const held = promised<{ dead: Record<string, { empty_at: number }> }>(readFileSync(file, "utf8"));
+
+	for (const entry of Object.values(held.dead)) {
+		entry.empty_at -= minutes * 60;
+	}
+
+	writeFileSync(file, JSON.stringify(held) + "\n");
+	const at = new Date(Date.now() - minutes * 60_000);
+	utimesSync(file, at, at);
+};
+
+/** Gives the root Bead of the project `app` another status between two looks: deferred pauses the project, open resumes it. */
+const setRootStatus = (mac: Home, folder: string, status: string): void => {
+	const beads = mac.beads("app").map((bead) => bead.labels?.includes("project-root") ? { ...bead, status } : bead);
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(beads));
+};
 
 /** An Epic Manager whose Epic has a piece left, and the conversation it held. */
 const epicManager = (mac: Home, state: string, options: Parameters<Home["project"]>[1] = {}) => {
@@ -65,7 +124,7 @@ const died = async (stands: ReturnType<Home["manager"]>): Promise<void> => {
 	await gone;
 };
 
-void test("a Manager that died with work left is brought back in its own pane, on its own conversation, once", async () => {
+void test("a Manager that died with work left is brought back in its own pane, on its own conversation, by the second look at its empty prompt, and only once", async () => {
 	const mac = factoryHome();
 	const { folder, session, stands } = epicManager(mac, "idle");
 	mac.stand("process-info.json", atAShellPrompt);
@@ -74,11 +133,142 @@ void test("a Manager that died with work left is brought back in its own pane, o
 
 	await died(stands);
 	mac.run("watchdog");
-	assert.equal(typed(mac).length, 1);
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the second look in a row at its empty prompt starts it");
 	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run p7 cd ${folder} && FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=app-1-work \\S+/project-manager/start --session ${session}$`));
 
 	mac.run("watchdog");
 	assert.equal(typed(mac).length, 1, "not again within ten minutes");
+});
+
+void test("a dead Manager whose typed start never brings it up is tried again past the ten-minute gate, with a new line each time", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the second empty look types the start");
+	assert.equal(otherFaults(mac).length, 1);
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "nothing again within ten minutes");
+	assert.equal(repairLogLines(mac).length, 1);
+
+	// Eleven minutes pass: the fault note ages past the gate, and the start note is spent too.
+	const elevenMinutesPass = (): void => {
+		ageFaults(mac, 11);
+		utimesSync(join(mac.factory, "start-locks", "em-app-app-1.starting"), new Date(), new Date(Date.now() - 11 * 60_000));
+	};
+
+	elevenMinutesPass();
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 2, "still dead at an empty prompt past the gate is a failed try, tried again");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", true], ["manager-died", true]], "the new try is a new line");
+	assert.equal(repairLogLines(mac).length, 2);
+
+	elevenMinutesPass();
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 3, "and again at the next gate while it never comes up");
+});
+
+void test("a busy pane at the look in between starts the count of empty looks again", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first empty look types nothing");
+
+	mac.stand("process-info.json", inAnEditor);
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "nor does a look at a busy pane");
+
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "empty again is a first look again, not a second one in a row");
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the next empty look in a row starts it");
+});
+
+void test("a dead Manager at an empty prompt is not started by a look more than five minutes after the empty look before it, and is started by the one after that", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first empty look types nothing");
+
+	ageSeenEmptyLook(mac, 6);
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "an empty look more than five minutes old does not count, so this look is a first look again");
+	assert.deepEqual(otherFaults(mac), [], "and no start is written down either");
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the next empty look in a row starts it");
+});
+
+void test("a dead Manager at an empty prompt is not started by a look made since the Mac last started after an empty look from before that start, and is started by the one after that", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.stand("boot-time", "1700000000");
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first empty look types nothing");
+
+	// The Mac starts again between the two looks, less than five minutes after the first.
+	mac.stand("boot-time", "1700003600");
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "an empty look from before the Mac last started does not count, so this look is a first look again");
+	assert.deepEqual(otherFaults(mac), [], "and no start is written down either");
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the next empty look in a row starts it");
+});
+
+void test("on record, a death already written down is not written again after a long gap, and once switched on a fresh empty look starts it", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(otherFaults(mac), [], "the first look at its empty prompt writes nothing down");
+	mac.run("watchdog");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]], "the second look writes the death down once");
+
+	ageFaults(mac, 11);
+	ageSeenEmptyLook(mac, 60 * 24);
+	mac.run("watchdog");
+	assert.equal(repairLogLines(mac).length, 1, "after the gap, still on record, the death already written down is not written again: only the empty pane is forgotten");
+	assert.deepEqual(otherFaults(mac).map((fault) => fault.kind), ["manager-died"]);
+	assert.deepEqual(typed(mac), []);
+
+	mac.profile("WATCHDOG=on\n");
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "switched on, the fresh empty look before it counts and the Manager is started, with a new line");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false], ["manager-died", true]]);
+});
+
+void test("a pane where a shell script runs in front of the pane's own shell is not an empty prompt, and nothing is typed into it", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	// herdr answers with a foreground group that is not the pane's shell: /bin/sh running a launcher there.
+	mac.stand("process-info.json", launcherInFront);
+	await died(stands);
+
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), []);
 });
 
 void test("a stopped Epic Owner whose newest dead record names no conversation is brought back in its pane on its older conversation, and a line after that start names the same file", async () => {
@@ -92,6 +282,9 @@ void test("a stopped Epic Owner whose newest dead record names no conversation i
 	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session }));
 	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle" }));
 	mac.stand("process-info.json", atAShellPrompt);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
 
 	mac.run("watchdog");
 
@@ -131,6 +324,8 @@ void test("a Manager that died in a project below the floor is brought back whil
 	mac.stand("process-info.json", atAShellPrompt);
 	await died(stands);
 	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
+	mac.run("watchdog");
 	assert.equal(typed(mac).length, 1);
 });
 
@@ -144,6 +339,24 @@ void test("a Manager that was quit is not brought back", async () => {
 	await died(stands);
 	mac.run("watchdog");
 	assert.deepEqual(typed(mac), []);
+});
+
+void test("a hung Manager started again gets no false left-alone line when its launcher stands in the pane after the start", async () => {
+	const mac = factoryHome();
+	const { session, stands } = epicManager(mac, "working");
+	mac.stand("process-info.json", atAShellPrompt);
+	// Once a start is typed, herdr answers with the launcher in front of the pane's shell, as it does while a Manager starts.
+	mac.stand("process-info-after-run.json", launcherInFront);
+	utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+
+	const gone = once(stands, "exit");
+	await lookWithoutBlocking(mac);
+
+	assert.deepEqual(await gone, [null, "SIGTERM"]);
+	assert.equal(typed(mac).length, 1);
+	assert.match(watchdogLog(mac), /started em-app-app-1 again, whose conversation stood still for 36 minutes/);
+	assert.equal(repairLogLines(mac).length, 1, "only the hang is written, not a death left alone in the same second");
+	assert.doesNotMatch(watchdogLog(mac), /left alone/);
 });
 
 void test("a Manager that says it works while its conversation stands still for 35 minutes is started again", async () => {
@@ -162,6 +375,201 @@ void test("a Manager that says it works while its conversation stands still for 
 	assert.deepEqual(await gone, [null, "SIGTERM"], "it is asked to end, and not killed");
 	assert.equal(typed(mac).length, 1, "and once only, though the ended one reads as died until the new one is recorded");
 	assert.match(typed(mac)[0] ?? "", /project-manager\/start --session/);
+});
+
+void test("a Manager that says it works and whose conversation ends in a tool call with no result yet keeps its process and gets no line, however long it has stood", async () => {
+	for (const [why, conversation] of [
+		["one call and no result", callMessage(["call-1"])],
+		["two calls in one message and a result for one only", callMessage(["call-1", "call-2"]) + resultMessage("call-1")],
+		["a conversation that cannot be read as JSON", "not a conversation\n"],
+	] as const) {
+		const mac = factoryHome();
+		const { session, stands } = epicManager(mac, "working");
+		writeFileSync(session, conversation);
+		utimesSync(session, new Date(), new Date(Date.now() - 90 * 60_000));
+		mac.stand("process-info.json", atAShellPrompt);
+
+		const answer = mac.run("watchdog");
+
+		assert.equal(answer.status, 0, `${why}: ${answer.stderr}`);
+		assert.deepEqual(typed(mac), [], why);
+		assert.deepEqual(repairLogLines(mac), [], why);
+		assert.deepEqual(otherFaults(mac), [], why);
+		await new Promise((resolve) => {setTimeout(resolve, 100);});
+		assert.equal(stands.exitCode, null, `${why}: its process keeps running`);
+		assert.equal(stands.signalCode, null, why);
+	}
+});
+
+void test("a Manager still for 36 minutes whose conversation ends in a tool result or a message of the person is started again", async () => {
+	for (const [why, ending] of [
+		["ends in a tool result", resultMessage("call-1")],
+		["ends in a message of the person", resultMessage("call-1") + personMessage()],
+	] as const) {
+		const mac = factoryHome();
+		const { session, stands } = epicManager(mac, "working");
+		writeFileSync(session, callMessage(["call-1"]) + ending);
+		utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+		mac.stand("process-info.json", atAShellPrompt);
+
+		const gone = once(stands, "exit");
+		await lookWithoutBlocking(mac);
+
+		assert.deepEqual(await gone, [null, "SIGTERM"], why);
+		assert.equal(typed(mac).length, 1, why);
+	}
+});
+
+void test("on record, one hang is written once at looks more than ten minutes apart, and a hang after the conversation grew is written again", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { session } = epicManager(mac, "working");
+	writeFileSync(session, callMessage(["call-1"]) + resultMessage("call-1"));
+	const stoodStill = (): void => {utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));};
+
+	stoodStill();
+
+	const answer = mac.run("watchdog");
+	assert.equal(answer.status, 0, answer.stderr);
+	assert.match(watchdogLog(mac), /would have: started em-app-app-1 again, whose conversation stood still for 36 minutes/);
+	assert.deepEqual(otherFaults(mac).map((fault) => fault.kind), ["manager-hung"]);
+	assert.ok(existsSync(join(mac.factory, "watchdog", "seen.json")), "what this look saw is kept for the next");
+
+	ageFaults(mac, 11);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(otherFaults(mac).length, 1, "the same hang is not written again more than ten minutes later");
+	assert.equal(repairLogLines(mac).length, 1);
+
+	ageFaults(mac, 11);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(otherFaults(mac).length, 1, "nor at a third look at the same silence");
+
+	appendFileSync(session, personMessage());
+	stoodStill();
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(otherFaults(mac).length, 2, "a hang after the conversation grew is a new hang");
+	assert.equal(repairLogLines(mac).length, 2);
+});
+
+void test("a hang written down on record is ended and started again once the watchdog is switched on", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { session, stands } = epicManager(mac, "working");
+	writeFileSync(session, callMessage(["call-1"]) + resultMessage("call-1"));
+	utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+	mac.stand("process-info.json", atAShellPrompt);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-hung", false]], "on record the hang is only written down");
+	assert.deepEqual(typed(mac), [], "and nothing is done");
+
+	ageFaults(mac, 11);
+	mac.profile("WATCHDOG=on\n");
+	const gone = once(stands, "exit");
+	await lookWithoutBlocking(mac);
+
+	assert.equal(typed(mac).length, 1, "switched on, the same hang is acted on, not taken as already repaired");
+	assert.deepEqual(await gone, [null, "SIGTERM"]);
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-hung", false], ["manager-hung", true]], "the acting try is a new line, marked acted");
+});
+
+void test("on record, a hang seen, then seen while its project is paused, then seen with the project open again leaves one line in the log and one in faults.jsonl", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { folder, session } = epicManager(mac, "working");
+	writeFileSync(session, callMessage(["call-1"]) + resultMessage("call-1"));
+	// The conversation's last change is fixed once, so every look sees the same silence.
+	utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+	mac.stand("process-info.json", atAShellPrompt);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(otherFaults(mac).length, 1, "the first look writes the hang down");
+	assert.equal(repairLogLines(mac).length, 1);
+
+	setRootStatus(mac, folder, "deferred");
+	ageFaults(mac, 11);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(otherFaults(mac).length, 1, "the paused look writes nothing about the hang");
+	assert.equal(repairLogLines(mac).length, 1);
+
+	setRootStatus(mac, folder, "open");
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(otherFaults(mac).length, 1, "resumed, the same silence is not written again");
+	assert.equal(repairLogLines(mac).length, 1, "and neither is a second log line left");
+	assert.deepEqual(typed(mac), []);
+});
+
+void test("a look with the project paused ends no hung Manager and writes nothing about it, with the watchdog on and on record", async () => {
+	for (const mode of ["on", "record"] as const) {
+		const mac = factoryHome();
+		mac.profile(`WATCHDOG=${mode}\n`);
+		const { session, stands } = epicManager(mac, "working", { state: "paused" });
+		writeFileSync(session, callMessage(["call-1"]) + resultMessage("call-1"));
+		utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+		mac.stand("process-info.json", atAShellPrompt);
+
+		if (mode === "on") {
+			await lookWithoutBlocking(mac);
+		} else {
+			assert.equal(mac.run("watchdog").status, 0);
+		}
+
+		await new Promise((resolve) => {setTimeout(resolve, 100);});
+		assert.equal(stands.exitCode, null, `${mode}: the hung Manager's process keeps running`);
+		assert.equal(stands.signalCode, null, mode);
+		assert.deepEqual(typed(mac), [], mode);
+		assert.deepEqual(otherFaults(mac), [], `${mode}: no fault note about the hang`);
+		assert.deepEqual(repairLogLines(mac), [], `${mode}: no log line about the hang`);
+	}
+});
+
+void test("on record, a hang first seen within ten minutes of another fault note about the same Manager is written once those ten minutes are past, and only once", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { session } = epicManager(mac, "working");
+	writeFileSync(session, callMessage(["call-1"]) + resultMessage("call-1"));
+	utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+	mac.stand("process-info.json", atAShellPrompt);
+
+	// Another repair of this Manager was noted just now, so the ten-minute gate holds this hang back at its first look.
+	const faults = join(mac.factory, "watchdog", "faults.jsonl");
+	mkdirSync(join(mac.factory, "watchdog"), { recursive: true });
+	writeFileSync(faults, JSON.stringify({ at: Date.now() / 1000, kind: "manager-died", what: "em-app-app-1", said: "brought em-app-app-1 back in its pane on its own conversation", acted: true, trouble: "" }) + "\n");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(otherFaults(mac).filter((fault) => fault.kind === "manager-hung"), [], "within ten minutes of the other note, the hang is not written yet");
+	assert.deepEqual(repairLogLines(mac), []);
+
+	ageFaults(mac, 11);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(otherFaults(mac).filter((fault) => fault.kind === "manager-hung").map((fault) => [fault.kind, fault.acted]), [["manager-hung", false]], "once those ten minutes are past, the hang is written down");
+	assert.equal(repairLogLines(mac).length, 1);
+
+	ageFaults(mac, 11);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(otherFaults(mac).filter((fault) => fault.kind === "manager-hung").length, 1, "and it is written only once");
+	assert.equal(repairLogLines(mac).length, 1);
+});
+
+void test("a look with a missing seen.json and one with a broken seen.json end without an error and write the hang down", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { session } = epicManager(mac, "working");
+	writeFileSync(session, callMessage(["call-1"]) + resultMessage("call-1"));
+	utimesSync(session, new Date(), new Date(Date.now() - 36 * 60_000));
+	const seen = join(mac.factory, "watchdog", "seen.json");
+	assert.equal(existsSync(seen), false, "no look has kept what it saw yet");
+
+	const missing = mac.run("watchdog");
+	assert.equal(missing.status, 0, missing.stderr);
+	assert.equal(otherFaults(mac).length, 1, "a missing seen.json counts as nothing seen");
+
+	writeFileSync(seen, "not json\n");
+	ageFaults(mac, 11);
+	const broken = mac.run("watchdog");
+	assert.equal(broken.status, 0, broken.stderr);
+	assert.equal(otherFaults(mac).length, 2, "a broken seen.json counts as nothing seen, so the hang is written again");
+	assert.deepEqual(Object.keys(promised<{ hung: unknown }>(readFileSync(seen, "utf8"))), ["hung", "dead"], "the look leaves a seen.json that can be read again");
 });
 
 void test("a Manager stuck on a prompt nobody was shown is started again and told so, and one the person may know of is left", async () => {
@@ -261,14 +669,19 @@ void test("a dead Manager brought back in its own pane is not opened again for a
 	// The Epic is open and has an open piece, so the watchdog brings its dead Epic Manager back
 	// in p7 itself; the Run line that follows in the same look must find that start noted and
 	// open nobody: one start typed, and herdr is never asked to focus anything (fac-as77.179.5).
+	// The look before the one judged here only counts the empty prompt: the watchdog types a
+	// start at the second empty look, and that is the look whose Run line must find it noted.
 	const mac = factoryHome();
 	const { folder, stands } = epicManager(mac, "idle");
 	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
+
 	mac.runs([
 		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.1", codebase_name: "p/app", completed_at: hoursAgo(1) },
 	]);
-	await died(stands);
-
 	mac.run("watchdog");
 
 	assert.equal(typed(mac).length, 1, "one start was typed");
@@ -321,12 +734,171 @@ void test("in record mode it writes down what it would do and does nothing, and 
 
 	mac.run("watchdog");
 	assert.deepEqual(typed(mac), []);
+	assert.deepEqual(repairLogLines(mac), [], "the first look at its empty prompt writes nothing down");
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), []);
 	assert.match(watchdogLog(mac), /would have: brought em-app-app-1 back/);
 
 	mac.profile("WATCHDOG=off\n");
 	const before = mac.log("archon");
 	mac.run("watchdog");
 	assert.equal(mac.log("archon"), before);
+});
+
+void test("three looks at a dead Manager whose pane is gone write one log line, and a Manager that came back and died again gets a new one", async () => {
+	const mac = factoryHome();
+	const { folder, session, stands } = epicManager(mac, "idle");
+	// No process-info stands, so herdr says nothing about the pane: it is gone.
+	await died(stands);
+
+	mac.run("watchdog");
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.equal(repairLogLines(mac).length, 1, "one death is written down once");
+	assert.match(watchdogLog(mac), /left alone em-app-app-1: it died, and its pane is gone or runs something else/);
+	assert.deepEqual(otherFaults(mac), []);
+
+	const back = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "app-1-work", folder, pane: "p7", state: "idle", session });
+	mac.run("watchdog");
+	assert.equal(repairLogLines(mac).length, 1, "while it is back, nothing is written");
+
+	await died(back);
+	mac.run("watchdog");
+	assert.equal(repairLogLines(mac).length, 2, "a new death is written again");
+});
+
+void test("on record, a death written at an empty prompt is not written again when its pane is busy", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(repairLogLines(mac), [], "the first look at its empty prompt writes nothing down");
+	mac.run("watchdog");
+	assert.match(watchdogLog(mac), /would have: brought em-app-app-1 back/);
+
+	mac.stand("process-info.json", inAnEditor);
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.equal(repairLogLines(mac).length, 1, "one death is written down once, in either order");
+	assert.deepEqual(otherFaults(mac).map((fault) => fault.kind), ["manager-died"]);
+	assert.deepEqual(typed(mac), []);
+});
+
+void test("on record, a death left alone at a busy pane is not written again at an empty prompt", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", inAnEditor);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.match(watchdogLog(mac), /left alone em-app-app-1: it died/);
+
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.run("watchdog");
+	mac.run("watchdog");
+	assert.equal(repairLogLines(mac).length, 1, "one death is written down once, in either order");
+	assert.deepEqual(otherFaults(mac), [], "no would-have line follows the left-alone line on record");
+	assert.deepEqual(typed(mac), []);
+});
+
+void test("a death seen, then its project paused and resumed, is still the same death when it is seen again", async () => {
+	const mac = factoryHome();
+	const { folder, stands } = epicManager(mac, "idle");
+	// No process-info stands, so herdr says nothing about the pane: it is gone.
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.equal(repairLogLines(mac).length, 1);
+
+	setRootStatus(mac, folder, "deferred");
+	mac.run("watchdog");
+	setRootStatus(mac, folder, "open");
+	mac.run("watchdog");
+	assert.equal(repairLogLines(mac).length, 1, "resumed, the same death is not written again");
+	assert.deepEqual(otherFaults(mac), []);
+});
+
+void test("on record, a dead Manager at an empty prompt is not written down by the first look and is by the second, and one that is back up before the second look leaves no line", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(otherFaults(mac), [], "the first look at its empty prompt writes nothing down");
+	assert.deepEqual(repairLogLines(mac), []);
+	assert.deepEqual(typed(mac), []);
+
+	mac.run("watchdog");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]], "the second look writes the death down, as a watchdog that is on would start it then");
+	assert.equal(repairLogLines(mac).length, 1);
+	assert.match(watchdogLog(mac), /would have: brought em-app-app-1 back in its pane on its own conversation/);
+	assert.deepEqual(typed(mac), [], "on record nothing is typed");
+
+	mac.run("watchdog");
+	assert.equal(otherFaults(mac).length, 1, "a third look does not write it again");
+	assert.equal(repairLogLines(mac).length, 1);
+
+	const backUp = factoryHome();
+	backUp.profile("WATCHDOG=record\n");
+	const { folder, session, stands: gone } = epicManager(backUp, "idle");
+	backUp.stand("process-info.json", atAShellPrompt);
+	await died(gone);
+
+	backUp.run("watchdog");
+	assert.deepEqual(otherFaults(backUp), [], "the first look at its empty prompt writes nothing down");
+
+	backUp.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "app-1-work", folder, pane: "p7", state: "idle", session });
+	backUp.run("watchdog");
+	assert.deepEqual(otherFaults(backUp), [], "back up before the second look, it leaves no line");
+	assert.deepEqual(repairLogLines(backUp), []);
+	assert.deepEqual(typed(backUp), []);
+});
+
+void test("on record, five looks at a dead Manager at an empty prompt, over more than ten minutes, write one log line and one fault note", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	for (let look = 0; look < 5; look++) {
+		assert.equal(mac.run("watchdog").status, 0);
+
+		if (look < 4) {ageFaults(mac, 11);}
+	}
+
+	assert.deepEqual(typed(mac), []);
+	assert.equal(repairLogLines(mac).length, 1, "one death is written down once, past the ten-minute gate");
+	assert.match(watchdogLog(mac), /would have: brought em-app-app-1 back in its pane on its own conversation/);
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]]);
+});
+
+void test("a dead Manager at an empty prompt written down on record is started once the watchdog is switched on, with a new line", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), []);
+	assert.deepEqual(otherFaults(mac), [], "the first look at its empty prompt writes nothing down");
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), []);
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]], "the second look writes the death down, and only writes it down");
+
+	ageFaults(mac, 11);
+	mac.profile("WATCHDOG=on\n");
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "switched on, the second empty look starts it");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false], ["manager-died", true]], "the acting try is a new line, marked acted");
+	assert.equal(repairLogLines(mac).length, 2);
 });
 
 /** Runs that ended an hour ago and that no Notice names. */
@@ -466,4 +1038,81 @@ void test("a repeated-fault report that report-pm could not leave at all is trie
 	assert.equal(told.length, 1, "the next look that meets the fault tried the report again, and it was left");
 	assert.match(told[0] ?? "", /The watchdog met the same fault 6 times in a day: run-unheard/, "the retried report names the fault and every time it was met");
 	assert.deepEqual(faultsOf(mac).filter((each) => each.kind === "reported").map((each) => each.trouble === ""), [false, true], "the first report could not be left and the retried one was told");
+});
+
+void test("a look on record, two looks on and a look off write exactly three setting lines, in faults.jsonl and in the log, each with its time", () => {
+	const mac = factoryHome();
+	const before = Date.now() / 1000;
+
+	mac.profile("WATCHDOG=record\n");
+	assert.equal(mac.run("watchdog").status, 0);
+	mac.profile("WATCHDOG=on\n");
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0, "a second look on the same setting writes no second line");
+	mac.profile("WATCHDOG=off\n");
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0, "nor does a second look off");
+
+	const after = Date.now() / 1000;
+	const settings = settingFaults(mac);
+	assert.deepEqual(settings.map((fault) => fault.what), ["record", "on", "off"], "the three values written down, in order");
+
+	for (const fault of settings) {
+		assert.ok(fault.at !== undefined && fault.at >= before && fault.at <= after, "each fault note carries the time its look ran");
+	}
+
+	assert.deepEqual(otherFaults(mac), [], "nothing else was written down");
+
+	const lines = watchdogLog(mac).trim().split("\n");
+	assert.equal(lines.length, 3, "exactly three such lines in the log");
+
+	for (const [line, value] of [[lines[0], "record"], [lines[1], "on"], [lines[2], "off"]] as const) {
+		assert.match(line ?? "", new RegExp(`^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} WATCHDOG is now ${value}$`), "each log line carries its time and the new value");
+	}
+});
+
+void test("a look that is off writes nothing else and looks at no Manager and no Run", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.runs([
+		{ id: "22222222-bbbb", status: "failed", workflow_name: "factory-build", user_message: "em-app-app-1 · app-1.1", codebase_name: "p/app", completed_at: hoursAgo(1) },
+	]);
+	await died(stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+
+	assert.deepEqual(settingFaults(mac).map((fault) => fault.what), ["off"], "the one setting line a first look off writes");
+	assert.deepEqual(otherFaults(mac), [], "and no other fault note");
+	assert.deepEqual(repairLogLines(mac), [], "and no other log line");
+	assert.equal(mac.log("herdr"), "", "no Manager was looked at: herdr was never asked");
+	assert.equal(mac.log("archon"), "", "no Run was looked at: Archon was never asked");
+	assert.deepEqual(typed(mac), [], "nothing was typed into a pane");
+	assert.equal(existsSync(join(mac.factory, "watchdog", "seen.json")), false, "no look was kept for the next");
+	assert.equal(noticesOf(mac, "em-app-app-1"), "", "no Manager was told");
+});
+
+void test("two faults noted on record send no report at the first real repair, and the third real one sends one saying three times", () => {
+	const mac = factoryHome();
+	mac.project("app");
+	const factory = mac.project("factory");
+	mac.manager("pm-factory", { role: "pm", folder: factory, state: "idle" });
+
+	mac.profile("WATCHDOG=record\n");
+	mac.runs(unheard(1, 3));
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(faultsOf(mac).filter((fault) => fault.kind === "run-unheard").map((fault) => fault.acted), [false, false], "two faults of a kind noted on record within the day");
+	assert.equal(noticesOf(mac, "pm-factory"), "", "noting them sent no report");
+
+	mac.profile("WATCHDOG=on\n");
+	mac.runs(unheard(1, 4));
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(noticesOf(mac, "pm-factory"), "", "the first real repair of that kind sends no report about the two noted before");
+
+	mac.runs(unheard(1, 6));
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "pm-factory").trim().split("\n");
+	assert.equal(told.length, 1, "the third real repair sends one report");
+	assert.match(told[0] ?? "", /The watchdog met the same fault 3 times in a day: run-unheard/, "and it says three times, counting only the repairs really made");
 });
