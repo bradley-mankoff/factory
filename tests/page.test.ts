@@ -658,16 +658,21 @@ void test("go sets the named project going, the go for all fills the free places
 	assert.equal((await page.data()).priority_floor, null);
 });
 
-void test("go is not refused for the floor while the project has an open P0 Epic", async () => {
+void test("go and go-all judge the floor by the project's own level though it has an open P0 Epic", async () => {
 	const mac = factoryHome();
-	const folder = mac.project("low", { priority: 4, beads: [epic("low-1", { priority: 0 }), task("low-2")] });
+	const low = mac.project("low", { priority: 4, beads: [epic("low-1", { priority: 0 }), task("low-2")] });
+	const ordinary = mac.project("ordinary", { priority: 1, beads: [epic("ordinary-1"), task("ordinary-2")] });
 	mac.profile("PRIORITY_FLOOR=P2\n");
 	mac.runs([]);
-	mac.manager("pm-low", { role: "pm", folder, state: "idle" });
+	mac.manager("pm-low", { role: "pm", folder: low, state: "idle" });
+	mac.manager("pm-ordinary", { role: "pm", folder: ordinary, state: "idle" });
 
 	const page = await servePage(mac);
 	const gone = await page.act("/go", { project: "low" });
-	assert.deepEqual([gone.status, /Get to work/.test(notices(mac, "pm-low"))], [200, true]);
+	assert.deepEqual([gone.status, /below the priority floor P2/.test(gone.message), notices(mac, "pm-low")], [409, true, ""], "go is refused for the floor");
+	const all = await page.act("/go-all", {});
+	assert.equal(all.status, 200, all.message);
+	assert.deepEqual([/Get to work/.test(notices(mac, "pm-ordinary")), notices(mac, "pm-low")], [true, ""], "go-all sets going the project at or above the floor, and not the one below it");
 });
 
 void test("both limits stand in the facts with what goes now, and posting each change writes the Profile", async () => {

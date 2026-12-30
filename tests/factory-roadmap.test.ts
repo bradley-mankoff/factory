@@ -69,6 +69,23 @@ void test("roadmap --json prints the same entries as data in the same order", ()
 	assert.match(String(alphaEntry["due"]), /^2020-03-04/, "the data carries the root Bead's due date");
 });
 
+void test("roadmap says nothing about an open P0 Epic, in its rows or its JSON", () => {
+	const mac = factoryHome();
+	mac.project("alpha", { priority: 4, beads: [{ id: "alpha-1", title: "P0 epic", issue_type: "epic", priority: 0, parent: "alpha-root" }] });
+	mac.project("bravo", { priority: 1 });
+
+	const text = mac.run("factory", ["roadmap"]);
+	assert.equal(text.status, 0, text.stderr || text.stdout);
+	assert.equal(text.stdout, "Active:\nbravo  P1\nalpha  P4\n", "the row carries the project's own priority and nothing about its Epics");
+	assert.doesNotMatch(text.stdout, /P0 Epic/);
+
+	const data = mac.run("factory", ["roadmap", "--json"]);
+	assert.equal(data.status, 0, data.stderr || data.stdout);
+	const parsed = promised<Array<Record<string, Json>>>(data.stdout);
+	const alphaEntry = parsed.find((entry) => entry["project"] === "alpha") ?? {};
+	assert.equal("has_open_p0_epic" in alphaEntry, false, "the JSON carries no has_open_p0_epic key");
+});
+
 void test("roadmap names a project with no root, a missing folder and an unreadable one without stopping", () => {
 	const mac = factoryHome();
 	const good = mac.project("good", { priority: 1 });

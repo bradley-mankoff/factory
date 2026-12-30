@@ -13,12 +13,8 @@ Mac's Profile names a priority floor, the text form draws a line above the first
 project below it in each group, and the JSON form says for each project, as
 `at_or_above_floor`, whether it is at or above the floor: a project's priority is its
 root Bead's, P2 when the root Bead names none, and a project with no root Bead counts
-as at or above the floor. A project with an open Epic at P0 counts as P0, so it is never
-below the floor and never causes the line to be drawn. Its row says it has a P0 Epic,
-and adds that the floor does not hold it when it stands under a line another project
-caused, because the order stays the person's own; its JSON entry carries
-`has_open_p0_epic`. With no floor, or the key missing or empty, no line is drawn and no
-entry carries `at_or_above_floor`.
+as at or above the floor. With no floor, or the key missing or empty, no line is drawn and
+no entry carries `at_or_above_floor`.
 
 `factory floor` shows this Mac's priority floor: the lowest project priority the
 Factory wakes, kept as the PRIORITY_FLOOR line of the Profile (fac-as77.22.1). With
@@ -40,7 +36,7 @@ import re
 import subprocess
 import sys
 
-from factory_core.build_order import project_level
+from factory_core.build_order import priority_level
 from factory_core.reads import bd_json, has_branch, run_bounded
 from factory_core import settings
 from factory_core.place import BIN, file_value, verb_usage
@@ -265,33 +261,11 @@ def roots_among(beads):
     return sorted((bead for bead in beads if is_root_bead(bead)), key=lambda root: str(root.get("created_at", "")))
 
 
-def has_open_p0_epic(beads):
-    """Whether Beads already read hold an open Epic at P0 beside the root Bead.
-
-    Open means neither closed nor deferred. The root Bead itself never counts: it is the
-    project, not an Epic within it, and a P0 root already makes the project P0 by its own
-    priority. A piece at P0 is no Epic either, so it never counts here.
-    """
-    for bead in beads:
-        if not isinstance(bead, dict) or bead.get("issue_type") != "epic":
-            continue
-        if is_root_bead(bead):
-            continue
-        priority = bead.get("priority")
-        if isinstance(priority, bool) or priority != 0:
-            continue
-        if bead.get("status") in ("closed", "deferred"):
-            continue
-        return True
-    return False
-
-
 def project_roadmap(repo, limits=None):
     """One project's roadmap entry, read from its root Bead, or the reason it has none.
 
-    One read of the project's Beads (`bd list --all`) finds both the root Bead and any
-    open Epic at P0, so a project never costs two reads of seconds each. The root Bead
-    is the Epic labelled as the project's root that has no parent (a child
+    One read of the project's Beads (`bd list --all`) finds the root Bead, the Epic
+    labelled as the project's root that has no parent (a child
     that inherited the label is never taken for it, fac-mre8.31); the earliest one wins
     when a project holds more than one, the way the first one kept is the one setup made.
     Its priority orders the project, its due date breaks
@@ -343,38 +317,21 @@ def project_roadmap(repo, limits=None):
         "tags": tags,
         "overdue": overdue,
     }
-    # Left out when there is none, so no other project's JSON entry gains a key.
-    if has_open_p0_epic(listed):
-        entry["has_open_p0_epic"] = True
     return entry
 
 
-def roadmap_row(entry, below_floor_line=False):
-    """One roadmap entry as a text row: the project, its priority, due date and marks.
-
-    `below_floor_line` says whether the floor line stands above this row in its group,
-    where a project with a P0 Epic would read as waiting unless its row said otherwise.
-    """
+def roadmap_row(entry):
+    """One roadmap entry as a text row: the project, its priority, due date and marks."""
     parts = [entry["project"], f"P{entry['priority']}"]
     if entry.get("due"):
         parts.append(f"due {entry['due'][:10]}")
     if entry.get("overdue"):
         parts.append("OVERDUE")
-    if entry.get("has_open_p0_epic"):
-        parts.append("has a P0 Epic, so the floor does not hold it" if below_floor_line else "has a P0 Epic")
     if entry["state"] in ("paused", "retired"):
         parts.append(entry["state"])
     if entry.get("tags"):
         parts.append("tags: " + ", ".join(entry["tags"]))
     return "  ".join(parts)
-
-
-def effective_project_level(entry):
-    """A roadmap entry's project level, from the module that holds the build order.
-
-    The root Bead's priority, counted as P0 while the project has an open Epic at P0.
-    """
-    return project_level(entry.get("priority"), bool(entry.get("has_open_p0_epic")))
 
 
 def below_priority_floor(entry, floor_value):
@@ -384,15 +341,14 @@ def below_priority_floor(entry, floor_value):
     and the line `factory roadmap` draws all ask here, so a project one of them treats as
     above the floor is above it for the next. No floor means nothing stands below it. An
     entry naming no priority — no root Bead, or Beads bd could not read — counts as at or
-    above the floor, so the floor never hides a project nobody could place. While the
-    project has an open Epic at P0 its level is P0, so it never stands below any floor.
+    above the floor, so the floor never hides a project nobody could place.
     """
     if floor_value is None or not isinstance(entry, dict):
         return False
     priority = entry.get("priority")
     if isinstance(priority, bool) or not isinstance(priority, int):
         return False
-    return effective_project_level(entry) > floor_value
+    return priority_level(priority) > floor_value
 
 
 def priority_floor():
@@ -449,7 +405,7 @@ def floor(argv):
         if old is None:
             print("factory: no priority floor (every project is woken)")
         else:
-            print(f"factory: priority floor is P{old} (only projects at or above P{old}, or one with an open P0 Epic, are woken)")
+            print(f"factory: priority floor is P{old} (only projects at or above P{old} are woken)")
         return
     number = priority_number(argv[0])
     if argv[0].lower() == "none":
@@ -485,9 +441,8 @@ def roadmap(argv):
     entries as data, in the same order, for the GM to read. When the Profile names a
     priority floor, the text form draws a line above the first project below it in
     each group (or above the whole group when none sits above it) and the JSON form
-    carries `at_or_above_floor` for each project; what an open P0 Epic changes in both
-    is said at the top of this module. It only reads Beads and the projects file, never
-    writes, and never reaches the network: the GM's first look across projects stays
+    carries `at_or_above_floor` for each project. It only reads Beads and the projects file,
+    never writes, and never reaches the network: the GM's first look across projects stays
     cheap and the same every time.
     """
     as_json = False
@@ -549,7 +504,7 @@ def roadmap(argv):
             if not floor_drawn and below_priority_floor(entry, floor_value):
                 print(f"--- priority floor P{floor_value}: projects below this line wait ---")
                 floor_drawn = True
-            print(roadmap_row(entry, floor_drawn))
+            print(roadmap_row(entry))
     if problems:
         if sections:
             print()

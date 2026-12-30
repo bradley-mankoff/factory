@@ -437,8 +437,7 @@ def why_it_waits(manager, never_ran=False, allow_in_run=False, woken=False):
     a Run, where agents open nothing in the person's herdr, unless `allow_in_run` says the
     sender is a fixed program at a Run's end (bin/finish, the demo-waits step), which may open
     one; and a Manager of a project that is paused, retired, or below this Mac's priority
-    floor, judged by below_priority_floor so a project with an open P0 Epic is opened. A
-    Project Manager that never ran is not refused here: `bring_back` opens it like any other,
+    floor. A Project Manager that never ran is not refused here: `bring_back` opens it like any other,
     on a new conversation. `never_ran` says the Manager has no record on this Mac.
 
     `woken` says the caller has already chosen to open this Manager -- bin/tell-pm --woken, from

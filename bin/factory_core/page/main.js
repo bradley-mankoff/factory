@@ -928,8 +928,7 @@ function clearAsks(shown) {
 // at once and how many projects may be going at once, each with how many
 // there are now — and the one global go button. The button runs factory
 // wake, which sets going only as many projects as there are free places, from
-// those the priority floor does not hold back; an open P0 Epic lifts its
-// project over the floor. No other setting stands here: the full Settings
+// those the priority floor does not hold back. No other setting stands here: the full Settings
 // page is reached elsewhere, and no project stands here, each project's own
 // go rides in its section's header. The controls and the button are kept
 // across refreshes, like an Ask block, so a refusal's message stays beside
