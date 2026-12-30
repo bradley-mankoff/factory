@@ -65,7 +65,7 @@ def group_into_epics(beads, asks, runs, held_epics, owners, incomplete_epics=fro
     its short name else its title, with its Epic Owner's facts (`owners`, by Epic id) or nothing
     where no Owner runs. Each section carries `ask_count`, how many open questions it holds:
     the number its heading shows, counted here once so the view counts nothing a second way (a
-    project's is its `open_asks`, made with its entry, its Epics' questions included), and
+    project's is its `open_ask_count`, made with its entry, its Epics' questions included), and
     `asks_incomplete`, whether a read that could have found more of its questions did not finish
     (`incomplete_epics` by their Beads — an Epic among them has a section for its unread question
     alone — or every section where `incomplete_all` — an unfinished gates or fallback read, which
@@ -285,7 +285,7 @@ def project_state(repo, gates_read=None, beads_read=None):
         "priority": priority,
         "due": due,
         "open_epics": epics,
-        "open_asks": len(asks),
+        "open_ask_count": len(asks),
         "asks": asks,
         "_read_signature": read_signature,
         "_read_taken_at": read_taken_at,
@@ -437,7 +437,7 @@ def build_data(standing_projects=frozenset()):
         # place with the words beside its number; one that was not there before
         # the failed read is not put there by it, by whichever read failed
         # (fac-as77.24.16).
-        if state["open_epics"] is None or state["open_epics"] or epics or runs or state["open_asks"] or (name in standing_projects and state.get("_asks_incomplete")):
+        if state["open_epics"] is None or state["open_epics"] or epics or runs or state["open_ask_count"] or (name in standing_projects and state.get("_asks_incomplete")):
             # The page's order (fac-ook.14): priority, then name A to Z, so
             # the sections read the same way every time — no due date and no
             # projects-file place breaks a tie any more. A to Z ignores case:
@@ -454,7 +454,7 @@ def build_data(standing_projects=frozenset()):
                         "run_count": len(runs) if runs_known else None,
                         "runs": project_runs,
                         "open_epics": state["open_epics"],
-                        "open_asks": state["open_asks"],
+                        "open_ask_count": state["open_ask_count"],
                         "asks": project_asks,
                         "asks_incomplete": bool(state.get("_asks_incomplete")),
                         "gates_incomplete": state.get("_gates_whole") is False,

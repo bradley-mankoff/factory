@@ -107,7 +107,7 @@ def _without_answered(data, answered):
         left = [ask for section in [entry, *(entry.get("epics") or [])] for ask in section["asks"]]
         for section in [entry, *(entry.get("epics") or [])]:
             section["runs"] = runs_marked_waiting(section.get("runs") or [], left)
-        entry["open_asks"] = len(left)
+        entry["open_ask_count"] = len(left)
     previous_counts = data.get("counts") if isinstance(data.get("counts"), dict) else {}
     data["counts"] = counts_of(data.get("projects") or [], previous_counts.get("runs") is not None if "runs" in previous_counts else None)
     return data
@@ -222,7 +222,7 @@ def _patch_project_entry(projects, repo, state, runs_known=None):
         # not join: it was not on the page before that read, the served build this patch
         # applies to is what stood there, and only an entry already standing keeps its
         # place through an unfinished read (fac-as77.24.16).
-        if state["open_epics"] is not None and not state["open_epics"] and not state["open_asks"]:
+        if state["open_epics"] is not None and not state["open_epics"] and not state["open_ask_count"]:
             return
         # The gates this entry shows are the ones the last build read; whether
         # that read was whole is remembered with them, apart from this
@@ -249,7 +249,7 @@ def _patch_project_entry(projects, repo, state, runs_known=None):
                 "run_count": 0 if runs_known else None,
                 "runs": [],
                 "open_epics": state["open_epics"],
-                "open_asks": state["open_asks"],
+                "open_ask_count": state["open_ask_count"],
                 "asks": project_asks,
                 "asks_incomplete": bool(state.get("_bead_asks_incomplete") or gates_incomplete),
                 "gates_incomplete": gates_incomplete,
@@ -307,7 +307,7 @@ def _patch_project_entry(projects, repo, state, runs_known=None):
     entry["priority"] = state["priority"]
     entry["due"] = state["due"]
     entry["open_epics"] = state["open_epics"]
-    entry["open_asks"] = len(asks)
+    entry["open_ask_count"] = len(asks)
     entry["asks"] = project_asks
     entry["asks_incomplete"] = bool(state.get("_bead_asks_incomplete") or gates_incomplete)
     entry["gates_incomplete"] = gates_incomplete

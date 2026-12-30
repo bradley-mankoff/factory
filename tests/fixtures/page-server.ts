@@ -76,7 +76,7 @@ export type Project = {
 	priority: number | null;
 	due?: string | null;
 	open_epics?: number | null;
-	open_asks?: number;
+	open_ask_count?: number;
 	/** Whether a read that could have found more of its questions did not finish. */
 	asks_incomplete?: boolean;
 	/** Whether the gates it shows were read whole. */

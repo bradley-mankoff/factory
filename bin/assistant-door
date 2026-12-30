@@ -1,0 +1,46 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#     "fastmcp==4.2.12",
+#     "detect-secrets==1.5.0",
+# ]
+# ///
+"""The assistant door: the person's own assistant signs in and asks what the Factory is doing.
+
+One small MCP server (Streamable HTTP with OAuth) on the loopback address, built on FastMCP and its
+GitHub sign-in with exactly one allowed account. It reads the Factory through the Factory's own
+readers (bin/factory_core/door/state.py for the state, bin/factory_core/door/lookups.py for looking
+up a project, Epic or Bead, searching Beads and lessons, news since the assistant last asked, and
+costs, bin/factory_core/door/files.py for listing, reading and searching the person's files in his
+home folder, never writing one, and bin/factory_core/door/messages.py for a message the person
+sends the GM through his assistant and the GM's reply to it) and adds no second reader of any
+fact. A public address put in front of it is a separate step, taken by
+factory_core/door/control.py when the ASSISTANT_DOOR setting opens the door; this program itself
+binds the loopback address alone, and accepts a request under the loopback names or under the
+host name of that public address on any port, refusing every other host name. Its sign-in asks GitHub
+for the read:user scope.
+
+Everything it sends passes one place (bin/factory_core/door/leaving.py): owner, author, assignee
+and created_by fields are dropped, text shaped like a password or key is blanked, and the answer
+is stamped with the time its facts were read. Blanking runs a ready-made detector
+(detect-secrets, every shaped-key detector it ships) and, beside it in one list in that file, the
+shapes that detector does not know but a Mac running the Factory is likely to hold, each by the
+fixed beginning its issuer gives it, with an encrypted private key block, a PuTTY-User-Key-File-3
+key and a password in an address with no user name blanked in the same pass. Which shapes those
+are is said once, at the top of that file.
+A password written as an ordinary word (`password = hunter2`) still passes through, because no
+keyword or entropy detector runs here. Every tool goes through the same place.
+
+Configuration is the environment: FACTORY_DOOR_GITHUB_CLIENT_ID, FACTORY_DOOR_GITHUB_CLIENT_SECRET,
+FACTORY_DOOR_ALLOWED_GITHUB_LOGIN or FACTORY_DOOR_ALLOWED_GITHUB_ID (the one account allowed through),
+and FACTORY_DOOR_BASE_URL. The login job control.py writes sources the client id, the client secret
+and the allowed login or id from ~/.config/factory/assistant-door.env, a file only its owner can read,
+so the secret stands in no Profile line, plist or command line. FACTORY_DOOR_BASE_URL instead comes
+from the job file itself, in its EnvironmentVariables.
+FastMCP and the detector are fetched by `uv run --script` when the door first starts; install
+installs neither, so a Mac whose door never opened has neither. See factory_core/door/server.py.
+"""
+from factory_core.door.server import main
+
+main()

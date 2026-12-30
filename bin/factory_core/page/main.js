@@ -102,7 +102,7 @@ function section(key, parent, headerText, position, waiting, incomplete) {
     const title = document.createElement('span');
     // How many questions wait inside, as a red counter beside the words and
     // ahead of the header's other controls: the facts counted it (a project's
-    // `open_asks`, an Epic's `ask_count`), so this span only ever shows the
+    // `open_ask_count`, an Epic's `ask_count`), so this span only ever shows the
     // number it is handed, and shows nothing where nothing waits.
     const badge = document.createElement('span');
     badge.className = 'waiting-count';
@@ -373,12 +373,26 @@ async function sendAnswer(entry, said) {
   }
 }
 
+// What a card's box holds after blanks are trimmed — the one meaning of
+// holding words, which roundAnswers below sends by and this rule switches
+// by, so the two can never disagree on whether words are there.
+function typedWords(card) {
+  return card.typed ? card.typed.value.trim() : '';
+}
+
 // The buttons that answer the question a block shows, off while its answer is
-// being sent, and on the body a refresh draws anew meanwhile too.
+// being sent, and on the body a refresh draws anew meanwhile too. A round's
+// Yes to all is off besides while any of its boxes holds words, however the
+// words got there — typed, kept across a redraw, or left when a send ended —
+// because tapping it would answer yes over words the person took care to type.
 function setSending(entry, sending) {
   entry.sending = sending;
 
   for (const button of entry.buttons) { button.disabled = sending; }
+
+  if (entry.grilling && entry.grilling.yesToAll) {
+    entry.grilling.yesToAll.disabled = sending || entry.grilling.cards.some((card) => typedWords(card));
+  }
 
   // The picture controls are buttons and an input of this question too, so
   // they go off with its answer buttons and a chosen picture cannot change
@@ -403,11 +417,15 @@ function setSending(entry, sending) {
 // another question into this same entry, and an answer must never go to a
 // question he never saw. Either failure stops the send here — the one shared
 // place every send handler waits — with its reason standing where he tapped,
-// and its buttons back on, its typed words still in their box. A picture that
+// and its buttons back on, its typed words still in their box. A caller whose
+// send would answer over words typed during the wait (Yes to all) passes
+// `stopped`, judged only when the reads end against the cards standing then:
+// the sentence it answers stops the send here too, so words typed in the
+// wait are never dropped by a yes tapped before they were typed. A picture that
 // could not be read is counted here when its batch ends and says so, however
 // early in that batch it failed: a failure already made when he taps, in a
 // batch still being read, is still his chosen picture missing from the list.
-function awaitPicturesReading(entry, pickers) {
+function awaitPicturesReading(entry, pickers, stopped) {
   const settling = [];
   const reportedBefore = [];
 
@@ -446,6 +464,14 @@ function awaitPicturesReading(entry, pickers) {
       }
     }
 
+    const sentence = stopped ? stopped() : null;
+
+    if (sentence) {
+      sayMessage(entry.message, sentence, 'error');
+
+      return false;
+    }
+
     return true;
   });
 }
@@ -474,8 +500,9 @@ function picturesTooLarge(groups) {
 // The one step before every send: `send` runs once the chosen pictures are read
 // and fit the limit, and the reason is said beside the question where they do
 // not. With nothing to wait for it runs within the tap itself, so the buttons
-// are off before a second tap can come.
-function sendWithPictures(entry, pickers, send) {
+// are off before a second tap can come. `stopped`, where a caller passes one,
+// is the wait's own stop, judged in awaitPicturesReading above.
+function sendWithPictures(entry, pickers, send, stopped) {
   const unlessTooLarge = () => {
     if (!picturesTooLarge(pickers.map((picker) => picker.pictures))) {return send();}
 
@@ -484,7 +511,7 @@ function sendWithPictures(entry, pickers, send) {
     return null;
   };
 
-  const settling = awaitPicturesReading(entry, pickers);
+  const settling = awaitPicturesReading(entry, pickers, stopped);
 
   return settling ? settling.then((ready) => (ready ? unlessTooLarge() : null)) : unlessTooLarge();
 }
@@ -709,7 +736,7 @@ function roundAnswers(cards) {
   const answers = [];
 
   for (const card of cards) {
-    const words = card.typed.value.trim();
+    const words = typedWords(card);
     const pictures = card.pictures && card.pictures.length ? card.pictures : null;
     let answer = null;
 
@@ -1028,6 +1055,11 @@ function grillingRoundView(entry, round, sameAsk) {
     const picker = kept && sameAsk ? kept.picker : picturePicker((words) => { sayMessage(entry.message, words, 'error'); });
     card.pictures = picker.pictures;
     card.picker = picker;
+    // Typing changes the words in the moment, so each input re-asks
+    // setSending — the one place the round's buttons are decided — rather
+    // than this box keeping a second copy of the rule to decide by.
+    typed.oninput = () => { setSending(entry, entry.sending); };
+
     takePastedPictures(typed, picker);
     controls.append(yes);
     controls.append(typed);
@@ -1051,7 +1083,9 @@ function grillingRoundView(entry, round, sameAsk) {
     }
 
     await sendAnswer(entry, { answer: 'yes', decision: 'yes' });
-  });
+  }, () => (entry.grilling && entry.grilling.cards.some((card) => typedWords(card))
+    ? 'Yes to all was not sent because words were typed while a picture was being read.'
+    : null));
 
   const submit = document.createElement('button');
   submit.textContent = 'Submit answers';
@@ -1072,7 +1106,7 @@ function grillingRoundView(entry, round, sameAsk) {
   container.append(roundControls);
   buttons.push(yesToAll, submit);
 
-  return { container, cards, buttons };
+  return { container, cards, buttons, yesToAll };
 }
 
 // One Ask waiting on the person, in full: its question word for word, its
@@ -2021,8 +2055,8 @@ function render(data) {
     // The header's words stop where its priority control stands, and the
     // project's counts follow the controls: name, waiting number, priority,
     // go, counts.
-    const projectEntry = section(project.project, main, project.project + ' ·', projectPosition++, project.open_asks, project.asks_incomplete);
-    heldSections.push({ header: projectEntry.header, words: project.project, waiting: project.open_asks, section: projectEntry.section, parentSection: null });
+    const projectEntry = section(project.project, main, project.project + ' ·', projectPosition++, project.open_ask_count, project.asks_incomplete);
+    heldSections.push({ header: projectEntry.header, words: project.project, waiting: project.open_ask_count, section: projectEntry.section, parentSection: null });
     const controls = projectControls(project.project, projectEntry.header, project.priority);
     // The project's information icon: this project's Epics, on the Epics page.
     epicsInfoIcon(project.project + '\0epics', projectEntry.header, epicsHref, project.project);

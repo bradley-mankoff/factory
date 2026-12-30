@@ -146,6 +146,20 @@ WATCHDOG=on
 # address with no spaces, or none.
 GM_PEER=
 
+# Address files are mailed to. The one address finished files are mailed to by `factory mail`, the
+# verb the GM uses for a file the person asks for. The verb takes no address, so no request can name
+# another recipient; with none set it sends nothing. It takes one mail address, or none.
+#MAIL_ADDRESS=
+
+# Whether the assistant door is open. Whether the person's own assistant can reach this Mac through
+# the assistant door's public address. Changing it with factory settings opens or closes the door at
+# once: opening installs the sign-in kit, starts the door server at every login and publishes port
+# 8443 with Tailscale Funnel, and closing stops the server and takes port 8443 off the internet.
+# Port 443, which carries the private status page, is never published. The GitHub sign-in entry the
+# door needs stands in ~/.config/factory/assistant-door.env, readable only by its owner, and never
+# in this Profile. It takes yes or no.
+#ASSISTANT_DOOR=no
+
 # --- Landing and review ---
 
 # Whether a Spec waits for review. Whether a Spec waits for the person's review before the planner

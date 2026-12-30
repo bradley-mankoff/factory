@@ -2,8 +2,8 @@
 
 Every event worth telling goes into one feed, ~/.local/share/factory/news.jsonl: a question now
 waiting on the person, an answer the person gave, a project stuck on something outside itself, work that reached main, a
-request one Project Manager sent another, and a project with nothing left to do. Nothing here
-wakes an agent or writes into a pane. Each reader keeps its own bookmark, so the person's
+request one Project Manager sent another, a file mailed to the person, a message the person sent
+the GM through his assistant and the GM's reply to it, and a project with nothing left to do. Nothing here wakes an agent or writes into a pane. Each reader keeps its own bookmark, so the person's
 catch-up and an always-on agent each see every event once, whatever the other has read.
 
     factory news                    what happened since the person was last caught up
@@ -23,12 +23,18 @@ import sys
 from factory_core.place import FACTORY_ROOT, verb_usage
 
 FEED = os.path.join(FACTORY_ROOT, "news.jsonl")
-QUESTION, ANSWERED, STUCK, LANDED, REQUEST, OUT_OF_WORK = "question", "answered", "stuck", "landed", "request", "out-of-work"
+QUESTION, ANSWERED, STUCK, LANDED, REQUEST, OUT_OF_WORK, MAILED, ASSISTANT_MESSAGE, ASSISTANT_REPLY = "question", "answered", "stuck", "landed", "request", "out-of-work", "mailed", "assistant-message", "assistant-reply"
 KEPT_FOR = datetime.timedelta(days=60)
 TRIM_ABOVE_BYTES = 4 * 1024 * 1024
 
 
-def _read(path):
+def _read_reporting(path):
+    """The events a feed file holds, and why it could not be read where it could not.
+
+    A missing file is no trouble: a Mac with no news yet has an empty feed, not a broken one. Any
+    other failure to read a file that is there — permissions above all — is named, so a caller that
+    must not mistake an unreadable feed for an empty one can tell the two apart.
+    """
     events = []
     try:
         with open(path, encoding="utf8") as handle:
@@ -39,9 +45,15 @@ def _read(path):
                     continue
                 if isinstance(event, dict) and event.get("at"):
                     events.append(event)
-    except OSError:
+    except FileNotFoundError:
         pass
-    return events
+    except OSError as error:
+        return [], f"the news feed at {path} could not be read: {error.strerror or error}"
+    return events, None
+
+
+def _read(path):
+    return _read_reporting(path)[0]
 
 
 def happened(kind, project, text):
@@ -71,18 +83,54 @@ def _bookmark(reader):
     return os.path.join(FACTORY_ROOT, f"news.{reader}.read")
 
 
-def since_last(reader, peek=False):
-    """The events this reader has not seen, oldest first; its bookmark moves past them."""
+def since_last_checked(reader, peek=False):
+    """(Events this reader has not seen, oldest first, why the feed could not be read or None).
+
+    The bookmark moves past the events unless peek. A bookmark that cannot be read is named rather
+    than read as nothing seen, so its events are not handed back a second time as new. For a caller
+    that must name an unreadable feed instead of showing it empty: a feed that cannot be read
+    answers ([], a sentence naming it), never the empty list a feed with nothing new answers.
+    """
     try:
         with open(_bookmark(reader), encoding="utf8") as handle:
             seen = handle.read().strip()
-    except OSError:
+    except FileNotFoundError:
         seen = ""
-    events = [event for event in _read(FEED) if event["at"] > seen]
+    except OSError as error:
+        return [], f"the news bookmark for {reader} could not be read: {error.strerror or error}"
+    held, problem = _read_reporting(FEED)
+    if problem is not None:
+        return [], problem
+    events = [event for event in held if event["at"] > seen]
     if events and not peek:
-        with open(_bookmark(reader), "w", encoding="utf8") as handle:
-            handle.write(events[-1]["at"] + "\n")
-    return events
+        mark_seen(reader, events[-1]["at"])
+    return events, None
+
+
+def since(moment):
+    """(Events at or after `moment`, oldest first, why the feed could not be read or None).
+
+    No reader's bookmark is read or moved: the window is the caller's to name, for whoever must
+    answer for a stretch of time rather than for what one reader has not seen — the assistant
+    door's state answer, whose last-24-hours news and stuck must stand however far another tool
+    has moved its reader's bookmark.
+    """
+    held, problem = _read_reporting(FEED)
+    if problem is not None:
+        return [], problem
+    return [event for event in held if event["at"] >= moment], None
+
+
+def mark_seen(reader, at):
+    """Moves one reader's bookmark to `at`, the last event that reader was handed.
+
+    A reader handed its events in parts (the assistant door's news tool) marks only as far as the
+    last event it actually gave out, so an event arriving while later parts are still coming is
+    not marked seen without ever being shown.
+    """
+    os.makedirs(FACTORY_ROOT, exist_ok=True)
+    with open(_bookmark(reader), "w", encoding="utf8") as handle:
+        handle.write(at + "\n")
 
 
 def news(argv):
@@ -98,7 +146,9 @@ def news(argv):
             reader = rest.pop(0)
         else:
             sys.exit(f"factory: news does not take '{flag}'\n{verb_usage('news')}")
-    events = since_last(reader, peek)
+    events, problem = since_last_checked(reader, peek)
+    if problem is not None:
+        sys.exit(f"factory: {problem}")
     if as_json:
         print(json.dumps(events, indent=2))
         return
