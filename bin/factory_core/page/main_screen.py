@@ -336,8 +336,9 @@ def build_data(standing_projects=frozenset()):
     for the panel under them: each account a running Manager last answered on or
     a going Run's current step runs on, with its usage-bar section where the
     snapshot knows it, read without waiting and without telling the app
-    somebody looks (`bar_snapshot` with `wanted` false), and whether the Runs'
-    providers are not known while Archon cannot say which Runs are going.
+    somebody looks (`bar_snapshot` with `wanted` false), when that usage was
+    taken, and whether the Runs' providers are not known while Archon cannot
+    say which Runs are going.
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
     up = managers.running()
@@ -381,6 +382,7 @@ def build_data(standing_projects=frozenset()):
             usage_snapshot,
         ),
         "runs_not_known": not runs_known,
+        "usage_taken_at": usage_snapshot.get("generatedAt") if usage_snapshot else None,
     }
 
     ordered = []

@@ -182,7 +182,7 @@ html:has(#held-line) { scroll-padding-top: var(--held-line-height); }
 #providers { margin: var(--size-1) 0 var(--size-2); }
 #providers:empty { display: none; }
 .providers-runs-low { margin-left: var(--size-2); color: var(--caution); font-weight: var(--font-weight-6); white-space: nowrap; }
-.providers-runs-not-known { margin-left: var(--size-2); color: var(--muted); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-5); }
+.providers-runs-not-known, .providers-usage-old { margin-left: var(--size-2); color: var(--muted); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-5); }
 details { border-top: var(--border-size-1) solid var(--line); padding: var(--size-1) 0; }
 summary { cursor: pointer; font-weight: var(--font-weight-6); padding: var(--size-1) 0; }
 /* How many questions wait in a section, in its heading: a red counter that stands out from the heading's words and reads in either scheme, because --failed and --on-failed are each redefined together in the dark block above (white on the light scheme's dark red, the near-black ground on its light red). Nothing waiting shows no counter (the span is hidden), and it is no button: no border, no shadow, only the number. */

@@ -215,6 +215,21 @@ void test("a limit with 19% left is amber in the panel and counted in its folded
 	assert.ok(seen(panel()).includes("Claude") && seen(panel()).includes("OpenRouter"), "each provider is named as the Usage page names it");
 });
 
+void test("usage older than ten minutes has its time said in the panel's folded heading, and newer usage does not", async () => {
+	const claude = { name: "Claude", section: { kind: "meters", id: "claude", title: "Claude", items: [meterItem("5 Hour", 0.2, "green")] } };
+	const taken = (minutesAgo: number, inUse: Array<unknown> = [claude]) => facts([project("alpha")], { providers: { in_use: inUse, runs_not_known: false, usage_taken_at: new Date(Date.now() - minutesAgo * 60_000).toISOString() } });
+	const screen = await open(taken(1));
+	const old = () => withClass(section(screen.body, "Providers in use").kids[0], "providers-usage-old")[0];
+	assert.deepEqual([old()?.textContent, old()?.hidden], ["", true], "current usage needs no time");
+	await screen.show(taken(11));
+	assert.match(old()?.textContent ?? "", /^usage as of (?:.+ )?\d{2}:\d{2}$/, "old usage says when it was taken");
+	assert.equal(old()?.hidden, false);
+	await screen.show(taken(3 * 24 * 60));
+	assert.match(old()?.textContent ?? "", /^usage as of .+ \d{2}:\d{2}$/, "and names the day when that was not today");
+	await screen.show(taken(11, [{ name: "Mystery", section: null }]));
+	assert.equal(old()?.hidden, true, "no time stands where no usage is shown");
+});
+
 void test("a folded project and an Epic inside it show in their headings how many questions they hold, the project's with its Epics', and a section where nothing waits shows none", async () => {
 	const below = ask({ id: "q-2", bead: "alpha-2", question: "Below?" });
 	const screen = await open(withAsks([ask()], [below]));

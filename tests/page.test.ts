@@ -303,6 +303,7 @@ void test("providers in use name each account a running Manager last answered on
 	const page = await servePage(mac);
 	const data = await page.data();
 	assert.equal(data.providers?.runs_not_known, false, "Archon answered which Runs are going");
+	assert.equal(data.providers?.usage_taken_at, "2026-12-13T18:00:00Z", "the time the usage was taken comes with it");
 	assert.deepEqual(data.providers?.in_use.map((each) => [each.name, each.section?.items?.map((item) => item.name)]), [["Claude", ["5 Hour"]], ["OpenCode Go", ["5 Hour"]]], "the two accounts stand once each, with their limits");
 	assert.deepEqual(data.providers?.in_use[0]?.section?.items?.[0]?.value, { text: "12% used", value: 12, unit: "%", color: "green" }, "Claude stands with the limits the snapshot gives it");
 	assert.ok(!JSON.stringify(data.providers).includes("previous-login"), "a login of a step that is over is not among them");
@@ -326,7 +327,7 @@ void test("a login the snapshot does not know, on a Mac with no snapshot, stands
 	mac.stand("archon-broken", "");
 	const page = await servePage(mac);
 	const data = await page.data();
-	assert.deepEqual(data.providers, { in_use: [{ name: "claude-bridge", section: null }, { name: "mystery-provider", section: null }], runs_not_known: true }, "each unknown login stands with its name and no usage, the GM's and the Epic Manager's one account once, and the Runs' are said to be not known");
+	assert.deepEqual(data.providers, { in_use: [{ name: "claude-bridge", section: null }, { name: "mystery-provider", section: null }], runs_not_known: true, usage_taken_at: null }, "each unknown login stands with its name and no usage, the GM's and the Epic Manager's one account once, and the Runs' are said to be not known");
 });
 
 void test("a login a snapshot that stands does not name stands beside the known account with its name and no section", async () => {

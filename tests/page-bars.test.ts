@@ -131,7 +131,7 @@ void test("the main page never tells an app somebody looks, and does not wait fo
 	const began = Date.now();
 	const data = await page.data();
 	assert.ok(Date.now() - began < 3500, "the providers panel did not wait for the slow snapshot program");
-	assert.deepEqual(data.providers, { in_use: [{ name: "opencode-go", section: null }], runs_not_known: false }, "while the program is still running, the Manager's provider stands with its usage not known");
+	assert.deepEqual(data.providers, { in_use: [{ name: "opencode-go", section: null }], runs_not_known: false, usage_taken_at: null }, "while the program is still running, the Manager's provider stands with its usage not known");
 	assert.ok(!existsSync(join(barsFolder(mac), "usage-bar.wanted")));
 });
 
@@ -147,7 +147,7 @@ void test("while an app's snapshot program runs slowly for its own page, the mai
 	const data = await page.data();
 	assert.ok(Date.now() - began < 4000, "the main page did not wait behind the lock the slow program held");
 	assert.deepEqual(data.projects.map((each) => each.project), ["alpha"]);
-	assert.deepEqual(data.providers, { in_use: [], runs_not_known: false }, "and the providers panel stands empty rather than waiting behind it");
+	assert.deepEqual(data.providers, { in_use: [], runs_not_known: false, usage_taken_at: null }, "and the providers panel stands empty rather than waiting behind it");
 	assert.equal((await ownPage).snapshot?.title, "Usage", "and the app's own page gets its fresh snapshot when the program answers");
 });
 

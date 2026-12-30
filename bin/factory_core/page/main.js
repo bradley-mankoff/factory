@@ -1479,7 +1479,9 @@ function clearAsks(shown) {
 // times under its limits tick as they do on the Usage page. Its heading says
 // how many accounts are in use, in amber words how many of their limits have
 // less than a fifth left, and — while Archon cannot say which Runs are going —
-// that the Runs' providers are not known. Opened, each account stands as the
+// that the Runs' providers are not known. Usage older than ten minutes, as a
+// stopped usage app leaves it, has its time said there too, so old numbers never
+// pass for current ones; the app renews them every minute or so. Opened, each account stands as the
 // Usage page draws its section (drawSnapshotSection in shared.js, the one
 // drawing), with this page's colours put on its limits before it is drawn: red
 // here means something waits for him, so a limit that runs low is amber where
@@ -1506,9 +1508,7 @@ function panelColorWord(item) {
 
   if (word === 'gray') {return 'gray';}
 
-  const fraction = item ? item.fraction : undefined;
-
-  if (typeof fraction === 'number' && Number.isFinite(fraction)) {return fraction > 0.8 ? 'yellow' : 'green';}
+  if (item && typeof item.fraction === 'number' && Number.isFinite(item.fraction)) {return itemRunsLow(item) ? 'yellow' : 'green';}
 
   return word === 'red' ? 'yellow' : word === 'orange' ? 'green' : word;
 }
@@ -1538,6 +1538,20 @@ function panelSection(provider) {
   return {...section, title: typeof section.title === 'string' && section.title ? section.title : provider.name || '', items};
 }
 
+// The words that say when old usage was taken, or none while it is current: the
+// time alone for today's, with its date for an earlier day's.
+const USAGE_OLD_AFTER_MS = 10 * 60 * 1000;
+
+function oldUsageWords(takenAt) {
+  const taken = new Date(takenAt || Number.NaN);
+
+  if (Number.isNaN(taken.getTime()) || Date.now() - taken.getTime() <= USAGE_OLD_AFTER_MS) {return '';}
+
+  const day = taken.toDateString() === new Date().toDateString() ? '' : taken.toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ';
+
+  return 'usage as of ' + day + asOfWhen(takenAt);
+}
+
 function renderProviders(data, container) {
   if (!container) {return;}
 
@@ -1557,11 +1571,13 @@ function renderProviders(data, container) {
     low.className = 'providers-runs-low';
     const runsUnknown = document.createElement('span');
     runsUnknown.className = 'providers-runs-not-known';
+    const old = document.createElement('span');
+    old.className = 'providers-usage-old';
     const body = document.createElement('div');
-    header.append(title, low, runsUnknown);
+    header.append(title, low, runsUnknown, old);
     panel.append(header, body);
     container.append(panel);
-    providersEntry = { panel, title, low, runsUnknown, body };
+    providersEntry = { panel, title, low, runsUnknown, old, body };
   }
 
   const inUse = providers.in_use;
@@ -1571,6 +1587,8 @@ function renderProviders(data, container) {
   providersEntry.low.hidden = !runsLow;
   providersEntry.runsUnknown.textContent = providers.runs_not_known ? "Runs' providers not known" : '';
   providersEntry.runsUnknown.hidden = !providers.runs_not_known;
+  providersEntry.old.textContent = inUse.some((provider) => provider && provider.section) ? oldUsageWords(providers.usage_taken_at) : '';
+  providersEntry.old.hidden = !providersEntry.old.textContent;
   const body = providersEntry.body;
   body.textContent = '';
 
