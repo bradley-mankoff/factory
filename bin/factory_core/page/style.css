@@ -218,16 +218,14 @@ details details details { margin-left: var(--size-4); }
 .demo a { display: block; width: fit-content; margin: var(--size-2) 0; padding: var(--size-2) var(--size-3); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); text-decoration: none; }
 .demo a[hidden] { display: none; }
 .demo-note { font-style: italic; }
-.ask button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; }
+.ask button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-shadow: var(--shadow-2); }
 .ask textarea { font-size: var(--font-size-1); margin: var(--size-1) 0; width: 100%; box-sizing: border-box; display: block; padding: var(--size-2); }
 /* Adding a picture to an answer (fac-as77.24.12): the Add picture button is the tap that opens the phone's picker, with the file input itself hidden beside it, and each chosen picture shown small with its Remove button under it before anything is sent. */
 .answer-pictures { margin: var(--size-1) 0; }
-.picture-button { box-shadow: var(--shadow-2); }
 .picture-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .picture-previews { display: flex; flex-wrap: wrap; gap: var(--size-2); margin-top: var(--size-2); }
 .picture-previews:empty { display: none; }
 .answer-picture { display: flex; flex-direction: column; align-items: flex-start; gap: var(--size-1); }
-.answer-picture button { box-shadow: var(--shadow-2); }
 .answer-picture img { width: 4rem; height: 4rem; object-fit: cover; border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); background: var(--surface); }
 .ask-message:empty { display: none; }
 .grilling-heading { font-weight: var(--font-weight-6); }
@@ -439,7 +437,7 @@ summary button::after, #global button::after, #menu-button::after, #settings-but
 .chain-empty { margin: var(--size-1) 0; }
 .chain-thinking { display: flex; align-items: center; gap: var(--size-2); }
 .chain-thinking-name { color: var(--muted); font-size: var(--font-size-fluid-0); }
-.chain-thinking select { font-size: var(--font-size-fluid-0); padding: var(--size-1) var(--size-2); min-height: 2.5rem; max-width: 100%; box-sizing: border-box; }
+.chain-thinking select { font-size: var(--font-size-fluid-0); padding: var(--size-1) var(--size-2); min-height: var(--control-height); max-width: 100%; box-sizing: border-box; }
 .chain-find-box[hidden] { display: none; }
 .chain-find { font-size: var(--font-size-1); width: 100%; box-sizing: border-box; margin-top: var(--size-2); padding: var(--size-2); }
 .chain-matches button { display: block; width: 100%; box-sizing: border-box; text-align: left; font-family: var(--font-mono); font-size: var(--font-size-fluid-0); overflow-wrap: anywhere; margin-top: var(--size-1); box-shadow: var(--shadow-2); }

@@ -15,6 +15,7 @@ from factory_core.page.manager_facts import latest_manager_turns, manager_fact
 from factory_core.page.questions import _remember_shown_in, last_gates_whole
 from factory_core.page.reading import beads_folder, beads_signature, project_beads_with_signature
 from factory_core.projects import listed_repos, project_name
+from factory_core.reads import _deadline_seconds_from_env
 
 
 def cache_seconds():
@@ -33,26 +34,17 @@ def cache_seconds():
         return 5.0
 
 
-def _env_seconds(name, default):
-    """The seconds the environment names under `name`, or `default` where it names none or nonsense."""
-    try:
-        seconds = float(os.environ.get(name, str(default)))
-    except ValueError:
-        return default
-    return seconds if seconds >= 0 else default
-
-
 def stale_after_seconds():
     """How long nobody need ask the page before the next poll waits for a fresh build instead of
     serving the last one at once, from HUB_STALE_AFTER_SECONDS or a minute (fac-as77.24.16)."""
-    return _env_seconds("HUB_STALE_AFTER_SECONDS", 60.0)
+    return _deadline_seconds_from_env("HUB_STALE_AFTER_SECONDS", 60.0)
 
 
 def fresh_wait_seconds():
     """How long that first poll after a quiet minute waits for its build, from
     HUB_FRESH_WAIT_SECONDS or fifteen seconds, before the last build is served said to be as of
     the time it was taken (fac-as77.24.16)."""
-    return _env_seconds("HUB_FRESH_WAIT_SECONDS", 15.0)
+    return _deadline_seconds_from_env("HUB_FRESH_WAIT_SECONDS", 15.0)
 
 
 _cache = {
