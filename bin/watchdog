@@ -12,8 +12,11 @@ Archon's Runs, never at a pane's screen, and it knows five faults:
   conversation, but only when two looks in a row found it dead with its pane at an empty prompt
   (the pane's own shell in front), so nothing is typed while herdr is still starting it after a
   restart, or within ten minutes of a start already typed for it; otherwise it is named in the
-  log. The earlier of the two looks counts only when it was made at most five minutes ago and
-  since the Mac last started: after a restart, or after the watchdog was off a while, a single
+  log. On record, the line saying it would have started it comes at that second look, under
+  the same condition, so no line is written for a start an acting watchdog would not have
+  made -- a Manager herdr brings back by itself after a restart gets none. The earlier of the
+  two looks counts only when it was made at most five minutes ago and since the Mac last
+  started: after a restart, or after the watchdog was off a while, a single
   look alone would be enough to start a Manager, so that look counts only as the first of the
   two. Only the empty pane
   is forgotten that way — what was already written down still holds, so no death is written twice.
@@ -30,7 +33,11 @@ Archon's Runs, never at a pane's screen, and it knows five faults:
   conversation cannot be read. One hang is written down once while the same silence goes on
   (kept in watchdog/seen.json between looks); a hang after the conversation grew is written
   again; with the watchdog on, a hang only written down on record and a new try after a failed
-  one are acted on and written again.
+  one are acted on and written again. A hang held back by the ten minutes since another repair
+  of the same Manager, and a hang whose project is held, keeps its entry in seen.json, with
+  whether it was written down held beside it, so a hang not yet written is written once when
+  the ten minutes are past or the project opens again, and the same silence is never written
+  twice for want of that entry.
 - **A Manager stuck on a prompt nobody was shown.** pi asks something in its pane and nothing goes on
   until somebody answers there, for ten minutes now. No question of its own is open for the person
   and he is not looking at that pane, so nobody will. It is ended and brought back the same way,
@@ -135,11 +142,15 @@ def write_setting_down(mode, faults):
 def hung_and_dead_before():
     """What the last look kept in watchdog/seen.json, as two dicts by label and the moment
     seen.json last changed. Hung Managers: the conversation file, size and last-change moment
-    of the silence seen, and whether it was acted on -- made, not merely written down on
-    record, and not a try that failed. Dead Managers: the process that died (its number and
-    when it started), whether its pane stood empty at that look and, when it did, when that
-    look was made and since which start of the Mac, and whether the death was already written
-    down -- a left-alone line counts as written, as a repair does, so neither is written twice.
+    of the silence seen, whether it was acted on -- made, not merely written down on
+    record, and not a try that failed -- and whether it was written down at all, so a hang
+    held back at the look that first saw it is written down when the gate passes instead of
+    being taken for already written, and one already written is not written again. An entry
+    kept before `written` was held counts only what it acted on. Dead Managers: the process
+    that died (its number and when it started), whether its pane stood empty at that look and,
+    when it did, when that look was made and since which start of the Mac, and whether the death
+    was already written down -- a left-alone line counts as written, as a repair does, so
+    neither is written twice.
     A missing or unreadable seen.json, or an entry holding anything else, counts as nothing
     seen for that entry; a dead entry written before the empty look's moment and Mac start were
     kept still counts for what was written, and its empty pane counts nowhere."""
@@ -418,12 +429,14 @@ def close_the_prompt(manager):
 
 def look_at_managers(look):
     for manager in managers.running():
-        if manager.state == "working" and not look.left_alone(manager.project):
+        if manager.state == "working":
             # A hang is seen and kept in seen.json before either gate below can set it aside,
             # so a silence written down once is not written again at a later look however far
             # past ten minutes that look stands: otherwise the looks in between, held back by
             # the ten-minute gate, would leave seen.json without it and the next look would
-            # write it again.
+            # write it again. The entry is kept while the project is held, as a dead Manager's
+            # is below, so a pause and a resume do not take the same silence for a new hang;
+            # nothing is repaired or written for a held project.
             try:
                 stood = os.stat(manager.session_file)
             except OSError:
@@ -433,13 +446,26 @@ def look_at_managers(look):
                 if still > HANGS_AFTER and not managers.waits_for_a_tool_result(manager.session_file):
                     silence = {"session_file": manager.session_file, "mtime": stood.st_mtime, "size": stood.st_size}
                     hung_before = look.hung_before.get(manager.label)
-                    hung = {**silence, "acted": bool(same_silence(hung_before, silence) and hung_before.get("acted"))}
+                    same = same_silence(hung_before, silence)
+                    hung = {
+                        **silence,
+                        "acted": bool(same and hung_before.get("acted")),
+                        "written": bool(same and hung_before.get("written")),
+                    }
                     look.seen_hung[manager.label] = hung
-                    # The same silence as the last look is the same hang, already written down.
+                    # The same silence as the last look is the same hang. Already acted on, it
+                    # is done; already written down on record, it is never written again there.
+                    # A hang kept unwritten -- held back by the ten-minute gate, or by its
+                    # project being held, at the look that first saw it -- is written now.
                     # Written down on record is not acted on, and neither is a try that failed:
                     # with the watchdog on, either is acted on now and written again.
-                    if not look.brought_back_lately(manager) and not (same_silence(hung_before, silence) and (hung["acted"] or not look.acting)):
+                    if (
+                        not look.left_alone(manager.project)
+                        and not look.brought_back_lately(manager)
+                        and not (same and (hung["acted"] or (hung["written"] and not look.acting)))
+                    ):
                         trouble = look.repair("manager-hung", manager.label, f"started {manager.label} again, whose conversation stood still for {int(still / 60)} minutes while it said it was working", lambda one=manager: end_and_bring_back(one))
+                        hung["written"] = True
                         hung["acted"] = bool(look.acting and not trouble)
             continue
         if look.brought_back_lately(manager):
@@ -490,7 +516,10 @@ def look_at_managers(look):
             continue
         if dead["written"] and not look.acting:
             continue
-        if look.acting and not empty_look_counts(dead_before, same, look.mac_boot_time, look.seen_file_at):
+        # The second empty look in a row is the condition for the start, and on record for
+        # the line saying it would have been made: at the first look herdr may still bring
+        # the Manager back by itself, so a start written down then would never have been made.
+        if not empty_look_counts(dead_before, same, look.mac_boot_time, look.seen_file_at):
             continue
         look.repair("manager-died", manager.label, f"brought {manager.label} back in its pane on its own conversation", lambda one=manager: bring_back(one))
         dead["written"] = True
