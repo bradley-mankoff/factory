@@ -27,8 +27,16 @@
 # `archon-web` writes the launchd job that starts Archon's web page at login, and
 # `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
-# a path of the Mac's Tailscale address to it, so a neutral Profile's install
-# writes nothing outside the Factory's folders but four jobs: factory.gm
+# a path of the Mac's Tailscale address to it. Installing the Factory also switches off,
+# once for each tool on a Mac, the usage counts Beads and GitHub's command line tool
+# report, through each tool's own saved setting: `bd metrics off`, which changes Beads'
+# ~/.config/bd/config.yaml, and `gh config set telemetry disabled`, which changes
+# GitHub's ~/.config/gh/config.yml (fac-as77.218.2). A small file in the Factory's folder,
+# usage-counts-off, names each tool already switched off, so a later install leaves a
+# count a person turned back on alone. A tool that is missing, or whose command fails, is
+# noted by name and left off that file, so the next install tries it again. No PARTS name
+# turns this off. So a neutral Profile's install writes nothing outside the Factory's
+# folders but four jobs and those two changed settings elsewhere. The jobs are factory.gm
 # (fac-as77.31.4), which starts the GM's pane at login on every Mac with no setting naming
 # it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
 # deletes scratch left in /tmp for two days at login and every six hours; factory.run-look
@@ -228,7 +236,9 @@ ensure_homebrew_env() {
 # Whether the Profile's PARTS names one part. Install writes outside the Factory's folders
 # only for a part PARTS names, except the login jobs of the GM, of the /tmp sweep and of the look
 # that starts waiting Runs, which every install writes with no setting naming them (fac-amz.5,
-# fac-0r6.2, fac-as77.31.4, fac-as77.76.1). A part PARTS does not name is
+# fac-0r6.2, fac-as77.31.4, fac-as77.76.1), and except the two saved settings a full install
+# changes in Beads' and GitHub's own config files, once for each tool on a Mac, to switch
+# their usage counts off, which no part names (fac-as77.218.2). A part PARTS does not name is
 # switched off: drop_unasked_jobs takes its login jobs away, and switch_app_jobs turns an
 # app's job off. PARTS ships empty and setup records the person's ticks there.
 # install_factory has refused any name the settings list does not know; usage-page and
@@ -595,6 +605,35 @@ install_antigravity_bridge() {
 		pi_install "$folder" "$bridge_source" || return 1
 	fi
 	write_antigravity_bridge_settings "${3-$folder}"
+}
+
+# Beads and GitHub's tool each report which commands are used unless a person switches that
+# off, and the Factory installs both, so its users were counted without being asked
+# (fac-as77.218.2). Switch each off once on a Mac through its own saved setting, `bd metrics off`
+# and `gh config set telemetry disabled`, which also covers commands a person types themselves,
+# as an environment variable only a Factory launcher carried never could. Each tool already
+# switched off stands one per line in $factory/usage-counts-off, so a later install leaves a
+# person's own choice to turn a count back on alone. A tool that is missing, or whose command
+# fails, prints one note naming it and is left off that list, so the next install tries it again;
+# neither stops install.
+switch_off_usage_counts() {
+	mkdir -p "$factory"
+	usage_counts_off=$factory/usage-counts-off
+	touch "$usage_counts_off"
+	if ! grep -qxF bd "$usage_counts_off"; then
+		if command -v bd >/dev/null 2>&1 && bd metrics off >/dev/null 2>&1; then
+			printf 'bd\n' >> "$usage_counts_off"
+		else
+			echo "note: Beads (bd) usage counts were not switched off, so they are still reported; turn them off with: bd metrics off — the next install tries again" >&2
+		fi
+	fi
+	if ! grep -qxF gh "$usage_counts_off"; then
+		if command -v gh >/dev/null 2>&1 && gh config set telemetry disabled >/dev/null 2>&1; then
+			printf 'gh\n' >> "$usage_counts_off"
+		else
+			echo "note: GitHub's command line tool (gh) usage counts were not switched off, so they are still reported; turn them off with: gh config set telemetry disabled — the next install tries again" >&2
+		fi
+	fi
 }
 
 # code-review-graph for the reviews' code map (fac-1vm6.2): the tool bin/code-map
@@ -1128,6 +1167,7 @@ install_factory() {
 	touch "$config/projects"
 	install_versions
 	install_code_review_graph
+	switch_off_usage_counts
 	# The wrapper on PATH points Archon at the Profile's Archon home and Workflow library.
 	# It is written into the Factory's own folder and, when the Profile names the commands
 	# part (fac-amz.5), linked into ~/.local/bin, as pm is, so whatever stands at that
