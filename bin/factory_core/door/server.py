@@ -296,8 +296,11 @@ def build(port):
         hits there are in all. It stops when the part is full or after 20 seconds, then says it
         did not look everywhere and that naming a folder narrows it. Hidden folders and
         node_modules are passed over unless the path asked for lies in one, and the answer says
-        so. No line or name from a place that holds only secrets is ever returned — stamped with
-        the time its facts were read, with any part that could not be read named."""
+        so. The text of text files over 20 MB in the place searched is not searched, and the
+        answer says how many it met there and names up to three changed last, leaving out files
+        over 20 MB that are not text. No line or name from a place that holds only secrets is
+        ever returned — stamped with the time its facts were read, with any part that could not
+        be read named."""
         assembled = files.search_files(query, path, offset)
         return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
 

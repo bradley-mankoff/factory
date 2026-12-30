@@ -6,14 +6,17 @@ with the time its facts were read. No tool blanks or stamps by itself, so a late
 three by going through here.
 
 Blanking runs the ready-made detector detect-secrets (1.5.0) and, beside it, the shapes it does
-not know but a Mac running the Factory is likely to hold. Each of those is matched by the fixed
-beginning its issuer gives it (the beginnings stand in one plain list, KEY_BEGINNINGS below),
-followed by 16 or more letters, digits, hyphens and underscores holding at least one digit or
-capital letter, blanked to the end of that run. Where a key and a name that starts like one pull
-apart, the key is blanked: a key that passes does harm and a name blanked by mistake does not.
-What has no such beginning keeps a pattern of its own: an older OpenCode key (sk- with 64 letters
-and digits), a password in an address with no user name (redis://:password@host), and private key
-blocks, two kinds of which the detector's header list misses (an encrypted block, and a
+not know but a Mac running the Factory is likely to hold. Each of those but one is matched by the
+fixed beginning its issuer gives it (the beginnings stand in one plain list, KEY_BEGINNINGS
+below), followed by 16 or more letters, digits, hyphens and underscores holding at least one
+digit or capital letter, blanked to the end of that run. The one apart is hf_: a real Hugging
+Face key is hf_ followed by at least 30 letters and digits with no underscore, and only that is
+blanked, so an ordinary program name such as hf_quantizer_config_v2 stands unchanged. Where
+one of the others and a name that starts like it pull apart, that one is blanked: a key that
+passes does harm and a name blanked by mistake does not. What has no such beginning keeps a
+pattern of its own: an older OpenCode key (sk- with 64 letters and digits), a password in an
+address with no user name (redis://:password@host), and private key blocks, two kinds of which
+the detector's header list misses (an encrypted block, and a
 PuTTY-User-Key-File-3 key, which has no END line). A password written as an ordinary word
 (`password = hunter2`) is still not found: no keyword or entropy detector runs here, because those
 blank ordinary words and identifiers all over honest answers. The person is told so where the door
@@ -62,7 +65,7 @@ DETECTORS = [
 # conversation text (a backslash and an n, as JSON holds a line end) is still matched, and that a
 # ya29. token's later parts also take a full stop. Of the patterns of their own in EXTRA_SHAPES
 # below, the address password alone names its parts, so blanking it leaves the address round the
-# password standing.
+# password standing, and hf_ stands there too, for the reason at the top.
 KEY_BEGINNINGS = [
     "github_pat_",
     "sk-ant-",
@@ -73,7 +76,6 @@ KEY_BEGINNINGS = [
     "sk-or-",
     "sk-proj-",
     "sk-svcacct-",
-    "hf_",
     "GOCSPX-",
     "sk-admin-",
     "xai-",
@@ -88,6 +90,7 @@ EXTRA_SHAPES = [
     )
     for beginning in KEY_BEGINNINGS
 ] + [
+    re.compile(r"hf_[A-Za-z0-9]{30,}"),
     re.compile(r"sk-[A-Za-z0-9]{64}\b"),
     re.compile(r"(?P<head>[A-Za-z][A-Za-z0-9+.-]{0,20}://:)(?P<password>(?![0-9]+(?:[/\",]|$))[^@\s]+)(?P<tail>@)"),
 ]

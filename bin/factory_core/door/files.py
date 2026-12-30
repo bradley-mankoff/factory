@@ -35,7 +35,12 @@ older ones in each. It stops when a part of 25 hits is full, or after 20 seconds
 shorten that through FACTORY_DOOR_SEARCH_TIMEOUT_SECONDS, as control.py's waits are shortened),
 and then says it did not look everywhere and that naming a folder narrows it. It passes over
 hidden folders and node_modules unless the path asked for lies in one, and says so in its answer.
-A part that could not be read is named in `unreadable` and left out, never shown as empty.
+The text of a text file over 20 MB is not searched, and the answer says how many such files stood
+in the place searched — or, where the time limit cut the walk short, how many it had already
+met — and names up to three of them, those changed last; a file over 20 MB that
+shows itself as not text by a zero byte near its start is not counted, so the many films and models
+a home folder holds are not named. A part that could not be read is named in `unreadable` and
+left out, never shown as empty.
 """
 import os
 import re
@@ -123,6 +128,9 @@ CODE_ENDINGS = {
 # A file over this size is named with its size instead of being sent (and its text is not
 # searched): blanking a whole text is the work, and no part of a larger file is worth its cost.
 MAX_TEXT_SIZE = 20 * 1024 * 1024
+
+# How many bytes at a file's start say whether it is text: a zero byte among them means it is not.
+TEXT_SNIFF_BYTES = 8192
 
 # How long one search looks before it stops and says it did not look everywhere.
 SEARCH_TIMEOUT_SECONDS = 20
@@ -372,7 +380,7 @@ def _blanked_text(candidate):
             return kept
     with open(candidate, "rb") as handle:
         data = handle.read()
-    if b"\0" in data[:8192]:
+    if b"\0" in data[:TEXT_SNIFF_BYTES]:
         return None, False
     text = data.decode("utf-8", errors="replace")
     blanked = leaving.blank(text)
@@ -442,6 +450,11 @@ def read_file(path, offset=0):
     return facts
 
 
+def _starts_as_text(handle):
+    """Whether an open file's first TEXT_SNIFF_BYTES hold no zero byte."""
+    return b"\0" not in handle.read(TEXT_SNIFF_BYTES)
+
+
 def _raw_holds(where, shown, words):
     """Whether a file's raw text holds every word: (holds, unreadable part or None).
 
@@ -452,7 +465,7 @@ def _raw_holds(where, shown, words):
     seen, wanted = set(), set(words)
     try:
         with open(where, "rb") as handle:
-            if b"\0" in handle.read(8192):
+            if not _starts_as_text(handle):
                 return False, None
             handle.seek(0)
             for raw in handle:
@@ -467,6 +480,21 @@ def _raw_holds(where, shown, words):
     except OSError as error:
         return False, unreadable("files", f"{shown} could not be read: {error.strerror or error}")
     return False, None
+
+
+def _file_starts_as_text(where, shown):
+    """Whether a file starts as text: (starts as text, unreadable part or None).
+
+    The same near-its-start zero byte `_raw_holds` reads a file that is not text by, so a file
+    over 20 MB is counted as text not searched only where it starts as text.
+    """
+    try:
+        with open(where, "rb") as handle:
+            return _starts_as_text(handle), None
+    except PermissionError as error:
+        return False, unreadable("files", _permission(shown, error))
+    except OSError as error:
+        return False, unreadable("files", f"{shown} could not be read: {error.strerror or error}")
 
 
 def _text_hits(blanked, words, raw_words, shown):
@@ -511,12 +539,16 @@ def search_files(query, path="", offset=0):
     ones, names before lines. A part carries 25 hits; asking again with `offset` set to
     `next_offset` continues where it stopped, and a search that looked everywhere names `total`.
     The search stops when the part is full or after 20 seconds, and then says it did not look
-    everywhere and that naming a folder narrows it. Hidden folders and node_modules are passed
-    over unless the path asked for lies in one, and the answer says so. Excluded places and links
-    met on the way are never opened — no line and no name from them stands in a hit — and a file
-    that is not text or is over 20 MB holds no line hit. A refused root is named in `unreadable`
-    beside no hits; a folder or file inside that could not be read is named there beside the hits
-    that could.
+    everywhere and that naming a folder narrows it; a full part of name hits offers a next part
+    even then, so names matched before the walk was cut short are not dropped. Hidden folders
+    and node_modules are passed over unless the path asked for lies in one, and the answer says
+    so. Excluded places and links met on the way are never opened — no line and no name from
+    them stands in a hit — and a file that is not text holds no line hit, and the text of a
+    text file over 20 MB is not searched: the answer says how many such files stood in the
+    place searched — or, where the time limit cut the walk short, how many it had already
+    met — and names up to three of them, those changed last, leaving out a file over 20 MB
+    that is not text. A refused root is named in `unreadable` beside no hits; a folder
+    or file inside that could not be read is named there beside the hits that could.
     """
     started = read_moment()
     candidate, shown, problem = _resolve(path)
@@ -545,9 +577,13 @@ def search_files(query, path="", offset=0):
         part.startswith(".") or part == "node_modules" for part in shown.split("/")
     )
     pass_over = not lies_in_passed_over
-    incomplete, passed_over = False, False
+    incomplete, passed_over, walk_incomplete = False, False, False
     # Each candidate: (time of change, size, where it stands, path as shown, its name holds every word).
     candidates = []
+    # Text files over 20 MB met on the walk, as (time of change, path as shown): each is peeked
+    # at its start as it is met, so a walk the time limit cuts short still counts and names the
+    # ones it met, where counting after the walk would meet the spent deadline first.
+    oversize = []
 
     def shown_of(where):
         relative = os.path.relpath(where, candidate)
@@ -569,6 +605,12 @@ def search_files(query, path="", offset=0):
         if not stat_mode.S_ISREG(info.st_mode):
             return
         candidates.append((info.st_mtime_ns, info.st_size, where, shown_path, name_holds(folded_name)))
+        if info.st_size > MAX_TEXT_SIZE:
+            starts_as_text, part = _file_starts_as_text(where, shown_path)
+            if part is not None:
+                parts.append(part)
+            elif starts_as_text:
+                oversize.append((info.st_mtime_ns, shown_path))
 
     if os.path.isfile(candidate):
         consider(candidate, shown, os.path.basename(candidate).casefold())
@@ -589,7 +631,7 @@ def search_files(query, path="", offset=0):
         stopped = False
         for dirpath, dirnames, filenames in os.walk(candidate, onerror=on_error, followlinks=False):
             if time.monotonic() > deadline:
-                incomplete, stopped = True, True
+                incomplete, walk_incomplete, stopped = True, True, True
                 break
             # The folder walked from is resolved to where it really stands and linked folders
             # are not entered, so a folder or file met here stands where its walked path says:
@@ -608,7 +650,7 @@ def search_files(query, path="", offset=0):
             dir_folded = dir_relative.casefold()
             for filename in filenames:
                 if time.monotonic() > deadline:
-                    incomplete, stopped = True, True
+                    incomplete, walk_incomplete, stopped = True, True, True
                     break
                 where = os.path.join(dirpath, filename)
                 folded_name = filename.casefold()
@@ -626,6 +668,20 @@ def search_files(query, path="", offset=0):
         parts.append(unreadable("files", f"{shown} is not a file or a folder, so it cannot be searched"))
 
     candidates.sort(key=lambda standing: (-standing[0], standing[3]))
+    # Oversize files are stood changed-last first here, as candidates are, so the first three
+    # named are those changed last among those met. Where the walk was cut short the count is
+    # of those already met only, and says so, rather than standing as the place's whole count.
+    oversize.sort(key=lambda standing: (-standing[0], standing[1]))
+    if oversize:
+        named = ", ".join(standing[1] for standing in oversize[:3])
+        if len(oversize) > 3:
+            named += f" and {len(oversize) - 3} more"
+        met = " already met before the time limit" if walk_incomplete else ""
+        if len(oversize) == 1:
+            detail = f"1 file over 20 MB{met} was not searched for its text: {named}"
+        else:
+            detail = f"{len(oversize)} files over 20 MB{met} were not searched for their text: {named}"
+        parts.append(unreadable("files", detail))
     name_hits = [
         {"path": standing[3], "kind": "name", "name": os.path.basename(standing[2])}
         for standing in candidates
@@ -637,9 +693,9 @@ def search_files(query, path="", offset=0):
     if len(name_hits) > start_at:
         page = name_hits[start_at:start_at + PAGE_SIZE]
         if len(page) == PAGE_SIZE:
-            if not incomplete:
-                # Text hits may stand after the names, so a next part is offered either way.
-                next_offset = start_at + len(page)
+            # Text hits may stand after the names, and names matched before a walk cut short
+            # may stand after this page, so a full part offers the next part either way.
+            next_offset = start_at + len(page)
             return _search_answer(facts, page, total, next_offset, parts, passed_over, incomplete, limit, started)
         text_skip = 0
     else:

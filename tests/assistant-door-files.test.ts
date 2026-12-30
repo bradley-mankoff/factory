@@ -473,6 +473,22 @@ void test("blanking comes first: a secret known by its context is blanked whole 
 	assert.ok(!String(searched.hits?.[0]?.line).includes(awsKey), "the searched line never carries the AWS key");
 });
 
+void test("a Hugging Face key is blanked and an ordinary program name beginning hf_ is not", async () => {
+	const mac = factoryHome();
+
+	const key = `hf_${"Ab1".repeat(12)}`;
+
+	plant(mac, "notes/hf-name.txt", `made-up key ${key} here\nprogram hf_quantizer_config_v2 here\n`);
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+
+	const read = await callTool<FileAnswer>(door, token, "factory_read_file", { path: "notes/hf-name.txt" });
+
+	assert.equal(read.content, "made-up key [REDACTED] here\nprogram hf_quantizer_config_v2 here\n", "only a real Hugging Face key shape is blanked, and an ordinary program name beginning hf_ stands unchanged");
+	assert.ok(!JSON.stringify(read).includes(key), "the made-up key itself never comes back");
+});
+
 void test("a file made of one long line comes in parts, a key in such a line is blanked whole, and a searched long line is cut within a part's size", async () => {
 	const mac = factoryHome();
 
@@ -744,6 +760,150 @@ void test("search passes over hidden folders and node_modules unless the path as
 	assert.deepEqual(pathsOf(inModules), ["notes/node_modules/pkg/index.txt"], "naming node_modules itself searches it");
 });
 
+void test("a search says how many text files over 20 MB it did not look into and names the three changed last, leaving out a file that is not text", async () => {
+	const mac = factoryHome();
+
+	const oversizeText = "needleword in a text file over 20 MB\n".repeat(600_000);
+
+	for (const [name, day] of [["oversize-a", 1], ["oversize-b", 2], ["oversize-c", 3], ["oversize-d", 4]] as const) {
+		const where = plant(mac, `notes/${name}.txt`, oversizeText);
+
+		utimesSync(where, new Date(2026, 0, day), new Date(2026, 0, day));
+	}
+
+	const binaryBytes = Buffer.alloc(20 * 1024 * 1024 + 1, 0x61);
+
+	binaryBytes[10] = 0;
+	writeFileSync(join(mac.home, "notes", "oversize-binary.bin"), binaryBytes);
+	utimesSync(join(mac.home, "notes", "oversize-binary.bin"), new Date(2026, 0, 5), new Date(2026, 0, 5));
+	plant(mac, "notes/small.txt", "needleword in the small file\n");
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+
+	const searched = await callTool<FileAnswer>(door, token, "factory_search_files", { query: "needleword", path: "notes" });
+
+	assert.deepEqual((searched.hits ?? []).map((hit) => hit.path), ["notes/small.txt"], "the text of a file over 20 MB is not searched, so only the small file's line is a hit");
+	assert.equal(searched.total, 1, "the one hit is counted where the search looked everywhere else");
+	const detail = (searched.unreadable ?? []).map((part) => part.detail).join("\n");
+
+	assert.ok(detail.includes("4 files over 20 MB"), `the answer says four such files were not looked into: ${detail}`);
+	assert.ok(!detail.includes("already met before the time limit"), `where the walk looked everywhere, the count stands as the place's count: ${detail}`);
+
+	for (const named of ["notes/oversize-d.txt", "notes/oversize-c.txt", "notes/oversize-b.txt"]) {
+		assert.ok(detail.includes(named), `the answer names ${named}, one of the three changed last: ${detail}`);
+	}
+
+	assert.ok(!detail.includes("notes/oversize-a.txt"), `the answer does not name the oldest of the four: ${detail}`);
+	assert.ok(!detail.includes("notes/oversize-binary.bin"), `a file over 20 MB that is not text is not counted or named: ${detail}`);
+});
+
+void test("a search whose time limit ends its walk after 30 names matched gives 25 and a next part that brings further names", async () => {
+	const mac = factoryHome();
+
+	for (let index = 0; index < 30; index += 1) {
+		const where = plant(mac, `notes/needle-name${String(index).padStart(2, "0")}.txt`, "plain words without the searched word\n");
+		const at = new Date(1_700_000_000_000 + index * 100_000);
+
+		utimesSync(where, at, at);
+	}
+
+	// The thousands of filler folders stand in a folder walked after the notes folder itself, so
+	// the walk reaches its time limit among them, after every name in notes has been matched.
+	mkdirSync(join(mac.home, "notes", "filler"), { recursive: true });
+
+	for (let index = 0; index < 10_000; index += 1) {
+		const filler = join(mac.home, "notes", "filler", `d${String(index).padStart(5, "0")}`);
+
+		mkdirSync(filler);
+		writeFileSync(join(filler, "f.txt"), "ordinary words\n");
+	}
+
+	const door = await serveDoor(mac, { FACTORY_DOOR_SEARCH_TIMEOUT_SECONDS: "0.1" });
+	const token = await door.signIn();
+
+	const first = await callTool<FileAnswer>(door, token, "factory_search_files", { query: "needle", path: "notes" });
+
+	assert.equal(first.hits?.length, 25, "the first part gives 25 of the names matched before the limit");
+	assert.ok((first.hits ?? []).every((hit) => hit.kind === "name"), "the first part holds only name hits");
+	assert.ok((first.unreadable ?? []).some((part) => part.detail.includes("did not look everywhere")), `the answer says the walk did not look everywhere: ${JSON.stringify(first.unreadable)}`);
+	assert.equal(first.next_offset, 25, "the first part offers a next part, though the walk was cut short");
+
+	const second = await callTool<FileAnswer>(door, token, "factory_search_files", { query: "needle", path: "notes", offset: first.next_offset });
+
+	assert.deepEqual(
+		(second.hits ?? []).map((hit) => hit.path),
+		[4, 3, 2, 1, 0].map((index) => `notes/needle-name${String(index).padStart(2, "0")}.txt`),
+		"the next part brings the further names matched before the limit, changed last first",
+	);
+});
+
+void test("a search whose time limit ends its walk still says how many text files over 20 MB it met and did not look into", async () => {
+	const mac = factoryHome();
+
+	for (let index = 0; index < 30; index += 1) {
+		const where = plant(mac, `notes/needle-name${String(index).padStart(2, "0")}.txt`, "plain words without the searched word\n");
+		const at = new Date(1_700_000_000_000 + index * 100_000);
+
+		utimesSync(where, at, at);
+	}
+
+	const oversizeText = "needleword in a text file over 20 MB\n".repeat(600_000);
+
+	for (const [name, day] of [["oversize-a", 1], ["oversize-b", 2], ["oversize-c", 3], ["oversize-d", 4]] as const) {
+		const where = plant(mac, `notes/${name}.txt`, oversizeText);
+
+		utimesSync(where, new Date(2026, 0, day), new Date(2026, 0, day));
+	}
+
+	const binaryBytes = Buffer.alloc(20 * 1024 * 1024 + 1, 0x61);
+
+	binaryBytes[10] = 0;
+	writeFileSync(join(mac.home, "notes", "oversize-binary.bin"), binaryBytes);
+	utimesSync(join(mac.home, "notes", "oversize-binary.bin"), new Date(2026, 0, 5), new Date(2026, 0, 5));
+
+	// The thousands of filler folders stand in a folder walked after the notes folder itself, so
+	// the walk reaches its time limit among them, after the names and the large files in notes
+	// have been met.
+	mkdirSync(join(mac.home, "notes", "filler"), { recursive: true });
+
+	for (let index = 0; index < 10_000; index += 1) {
+		const filler = join(mac.home, "notes", "filler", `d${String(index).padStart(5, "0")}`);
+
+		mkdirSync(filler);
+		writeFileSync(join(filler, "f.txt"), "ordinary words\n");
+	}
+
+	const door = await serveDoor(mac, { FACTORY_DOOR_SEARCH_TIMEOUT_SECONDS: "0.1" });
+	const token = await door.signIn();
+
+	const first = await callTool<FileAnswer>(door, token, "factory_search_files", { query: "needle", path: "notes" });
+
+	assert.equal(first.hits?.length, 25, "the first part gives 25 of the names matched before the limit");
+	assert.ok((first.unreadable ?? []).some((part) => part.detail.includes("did not look everywhere")), `the answer says the walk did not look everywhere: ${JSON.stringify(first.unreadable)}`);
+	const detail = (first.unreadable ?? []).map((part) => part.detail).join("\n");
+
+	assert.ok(detail.includes("4 files over 20 MB"), `the answer says four text files over 20 MB met before the limit were not looked into: ${detail}`);
+	assert.ok(detail.includes("already met before the time limit"), `the count is of the large files already met, not given as the place's whole count: ${detail}`);
+
+	for (const named of ["notes/oversize-d.txt", "notes/oversize-c.txt", "notes/oversize-b.txt"]) {
+		assert.ok(detail.includes(named), `the answer names ${named}, one of the three changed last: ${detail}`);
+	}
+
+	assert.ok(!detail.includes("notes/oversize-a.txt"), `the answer does not name the oldest of the four: ${detail}`);
+	assert.ok(!detail.includes("notes/oversize-binary.bin"), `a file over 20 MB that is not text is not counted or named: ${detail}`);
+	assert.equal(first.next_offset, 25, "the first part offers a next part, though the walk was cut short");
+
+	const second = await callTool<FileAnswer>(door, token, "factory_search_files", { query: "needle", path: "notes", offset: first.next_offset });
+
+	assert.deepEqual(
+		(second.hits ?? []).map((hit) => hit.path),
+		[4, 3, 2, 1, 0].map((index) => `notes/needle-name${String(index).padStart(2, "0")}.txt`),
+		"the next part brings the further names matched before the limit, changed last first",
+	);
+	assert.ok(((second.unreadable ?? []).map((part) => part.detail).join("\n")).includes("4 files over 20 MB"), "the next part still says how many text files over 20 MB it met and did not look into");
+});
+
 void test("a search that reaches its time limit gives the hits it has and says it did not look everywhere", async () => {
 	const mac = factoryHome();
 
@@ -762,7 +922,7 @@ void test("a search that reaches its time limit gives the hits it has and says i
 
 	assert.ok((searched.hits ?? []).length >= 1, "the hits gathered before the limit stand in the answer");
 	assert.ok((searched.hits ?? []).length < 4, "the search stopped rather than reading every long file");
-	assert.equal(searched.next_offset, undefined, "no next part is offered past a search that did not look everywhere");
+	assert.equal(searched.next_offset, undefined, "no next part is offered where these line hits do not fill a part and the search did not look everywhere");
 	assert.ok((searched.unreadable ?? []).some((part) => part.detail.includes("did not look everywhere") && part.detail.includes("naming a folder narrows it")), `the answer says it did not look everywhere and that naming a folder narrows it: ${JSON.stringify(searched.unreadable)}`);
 });
 
