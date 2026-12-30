@@ -81,6 +81,20 @@ const ageFaults = (mac: Home, minutes: number): void => {
 	writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
 };
 
+/** Ages the empty-pane look kept in seen.json by `minutes` — the moment stored in the dead entry and the seen.json file's own time alike — so the next look stands that much later than the look that found the pane empty. */
+const ageSeenEmptyLook = (mac: Home, minutes: number): void => {
+	const file = join(mac.factory, "watchdog", "seen.json");
+	const held = promised<{ dead: Record<string, { empty_at: number }> }>(readFileSync(file, "utf8"));
+
+	for (const entry of Object.values(held.dead)) {
+		entry.empty_at -= minutes * 60;
+	}
+
+	writeFileSync(file, JSON.stringify(held) + "\n");
+	const at = new Date(Date.now() - minutes * 60_000);
+	utimesSync(file, at, at);
+};
+
 /** An Epic Manager whose Epic has a piece left, and the conversation it held. */
 const epicManager = (mac: Home, state: string, options: Parameters<Home["project"]>[1] = {}) => {
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }], ...options });
@@ -174,6 +188,67 @@ void test("a busy pane at the look in between starts the count of empty looks ag
 
 	mac.run("watchdog");
 	assert.equal(typed(mac).length, 1, "the next empty look in a row starts it");
+});
+
+void test("a dead Manager at an empty prompt is not started by a look more than five minutes after the empty look before it, and is started by the one after that", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first empty look types nothing");
+
+	ageSeenEmptyLook(mac, 6);
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "an empty look more than five minutes old does not count, so this look is a first look again");
+	assert.deepEqual(otherFaults(mac), [], "and no start is written down either");
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the next empty look in a row starts it");
+});
+
+void test("a dead Manager at an empty prompt is not started by a look made since the Mac last started after an empty look from before that start, and is started by the one after that", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.stand("boot-time", "1700000000");
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first empty look types nothing");
+
+	// The Mac starts again between the two looks, less than five minutes after the first.
+	mac.stand("boot-time", "1700003600");
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "an empty look from before the Mac last started does not count, so this look is a first look again");
+	assert.deepEqual(otherFaults(mac), [], "and no start is written down either");
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the next empty look in a row starts it");
+});
+
+void test("on record, a death already written down is not written again after a long gap, and once switched on a fresh empty look starts it", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	await died(stands);
+
+	mac.run("watchdog");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false]], "on record the death is written down once");
+
+	ageFaults(mac, 11);
+	ageSeenEmptyLook(mac, 60 * 24);
+	mac.run("watchdog");
+	assert.equal(repairLogLines(mac).length, 1, "after the gap, still on record, the death already written down is not written again: only the empty pane is forgotten");
+	assert.deepEqual(otherFaults(mac).map((fault) => fault.kind), ["manager-died"]);
+	assert.deepEqual(typed(mac), []);
+
+	mac.profile("WATCHDOG=on\n");
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "switched on, the fresh empty look before it counts and the Manager is started, with a new line");
+	assert.deepEqual(otherFaults(mac).map((fault) => [fault.kind, fault.acted]), [["manager-died", false], ["manager-died", true]]);
 });
 
 void test("a pane where a shell script runs in front of the pane's own shell is not an empty prompt, and nothing is typed into it", async () => {

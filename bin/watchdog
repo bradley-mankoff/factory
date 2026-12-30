@@ -12,7 +12,12 @@ Archon's Runs, never at a pane's screen, and it knows five faults:
   conversation, but only when two looks in a row found it dead with its pane at an empty prompt
   (the pane's own shell in front), so nothing is typed while herdr is still starting it after a
   restart, or within ten minutes of a start already typed for it; otherwise it is named in the
-  log. One death is written down once, a left-alone death included (kept in
+  log. The earlier of the two looks counts only when it was made at most five minutes ago and
+  since the Mac last started: after a restart, or after the watchdog was off a while, a single
+  look alone would be enough to start a Manager, so that look counts only as the first of the
+  two. Only the empty pane
+  is forgotten that way — what was already written down still holds, so no death is written twice.
+  One death is written down once, a left-alone death included (kept in
   watchdog/seen.json between looks), in either mode. A new line follows only for a try the
   watchdog really makes once it is on: a death only written down on record is then acted on and
   written again; a new try after a failed one -- herdr refused it, or the start was typed and
@@ -56,6 +61,7 @@ The Profile's WATCHDOG line: `on`, `record` (writes what it would do, and does n
 import datetime
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -64,7 +70,7 @@ import time
 from factory_core import managers, runs, settings
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import below_priority_floor, listed_repos, priority_floor, project_name, project_roadmap
-from factory_core.reads import bd_json
+from factory_core.reads import bd_json, run_bounded
 
 FOLDER = os.path.join(FACTORY_ROOT, "watchdog")
 FAULTS = os.path.join(FOLDER, "faults.jsonl")
@@ -73,6 +79,7 @@ LOG = os.path.join(os.path.expanduser("~"), "Library", "Logs", "factory", "watch
 HANGS_AFTER = 35 * 60
 UNSEEN_AFTER = 10 * 60
 NOT_AGAIN_FOR = 10 * 60
+EMPTY_LOOK_COUNTS_FOR = 5 * 60
 UNHEARD_FROM, UNHEARD_UNTIL = 10 * 60, 24 * 60 * 60
 STILL_AFTER = 60 * 60
 CHRONIC_COUNT, CHRONIC_WITHIN, REPORT_AGAIN_AFTER = 3, 24 * 60 * 60, 7 * 24 * 60 * 60
@@ -125,21 +132,28 @@ def write_setting_down(mode, faults):
     append_fault({"at": time.time(), "kind": "watchdog-setting", "what": mode, "said": said})
 
 
-def seen_before():
-    """What the last look kept in watchdog/seen.json, as two dicts by label. Hung Managers:
-    the conversation file, size and last-change moment of the silence seen, and whether it was
-    acted on -- made, not merely written down on record, and not a try that failed. Dead
-    Managers: the process that died (its number and when it started), whether its pane stood
-    empty at that look, and whether the death was already written down -- a left-alone line
-    counts as written, as a repair does, so neither is written twice. A missing or unreadable
-    seen.json, or an entry holding anything else, counts as nothing seen for that entry."""
+def hung_and_dead_before():
+    """What the last look kept in watchdog/seen.json, as two dicts by label and the moment
+    seen.json last changed. Hung Managers: the conversation file, size and last-change moment
+    of the silence seen, and whether it was acted on -- made, not merely written down on
+    record, and not a try that failed. Dead Managers: the process that died (its number and
+    when it started), whether its pane stood empty at that look and, when it did, when that
+    look was made and since which start of the Mac, and whether the death was already written
+    down -- a left-alone line counts as written, as a repair does, so neither is written twice.
+    A missing or unreadable seen.json, or an entry holding anything else, counts as nothing
+    seen for that entry; a dead entry written before the empty look's moment and Mac start were
+    kept still counts for what was written, and its empty pane counts nowhere."""
+    try:
+        seen_file_at = os.stat(SEEN).st_mtime
+    except OSError:
+        seen_file_at = None
     try:
         with open(SEEN, encoding="utf8") as handle:
             held = json.load(handle)
     except (OSError, ValueError):
-        return {}, {}
+        return {}, {}, seen_file_at
     if not isinstance(held, dict):
-        return {}, {}
+        return {}, {}, seen_file_at
     hung = held.get("hung")
     dead = held.get("dead")
     return (
@@ -165,25 +179,26 @@ def seen_before():
         }
         if isinstance(dead, dict)
         else {},
+        seen_file_at,
     )
 
 
-def same_silence(seen, stood):
+def same_silence(hung_before, stood):
     """Whether what this look saw of a Manager's conversation -- its file, size and last-change
     moment -- is the silence the last look saw, so it is the same hang and not a new one after
     the conversation grew."""
     return (
-        seen is not None
-        and seen.get("session_file") == stood["session_file"]
-        and seen.get("mtime") == stood["mtime"]
-        and seen.get("size") == stood["size"]
+        hung_before is not None
+        and hung_before.get("session_file") == stood["session_file"]
+        and hung_before.get("mtime") == stood["mtime"]
+        and hung_before.get("size") == stood["size"]
     )
 
 
-def same_death(seen, manager):
+def same_death(dead_before, manager):
     """Whether an entry in seen.json is for the same process of this Manager that died -- the
     same death, not a new one after the Manager came back and died again."""
-    return seen is not None and seen.get("pid") == manager.pid and seen.get("started_at") == manager.started_at
+    return dead_before is not None and dead_before.get("pid") == manager.pid and dead_before.get("started_at") == manager.started_at
 
 
 def seconds_since(moment):
@@ -195,6 +210,40 @@ def seconds_since(moment):
     if then.tzinfo is None:
         then = then.replace(tzinfo=datetime.timezone.utc)
     return time.time() - then.timestamp()
+
+
+def mac_started_at():
+    """When this Mac last started, as epoch seconds, or None when sysctl does not answer it --
+    an answer that never arrived is missing, never a moment, so no earlier empty look counts
+    on it and this look stands as a first look."""
+    try:
+        done = run_bounded(["sysctl", "-n", "kern.boottime"], default_timeout=5)
+    except OSError:
+        return None
+    if done is None or done.returncode != 0:
+        return None
+    found = re.search(r"sec\s*=\s*(\d+)", done.stdout or "")
+    return int(found.group(1)) if found else None
+
+
+def empty_look_counts(dead_before, same, boot_time, seen_file_at):
+    """Whether the empty pane the last look saw counts as the first of the two looks that may
+    start a Manager: the same death, its pane seen empty at most five minutes ago and since
+    this same start of the Mac, so one look after a restart or a long gap never starts it alone.
+    How long ago is taken from the earlier of the two moments the last look left behind -- when
+    it saw the pane empty and when it kept that in seen.json -- so the look cannot count as
+    fresh on one moment while the other says it is old. A look kept before these moments were
+    written down, or with no Mac start to match, counts nowhere."""
+    if not (same and dead_before is not None and dead_before.get("empty")):
+        return False
+    empty_at = dead_before.get("empty_at")
+    boot = dead_before.get("boot")
+    if not isinstance(empty_at, (int, float)) or isinstance(empty_at, bool):
+        return False
+    if boot_time is None or not isinstance(boot, (int, float)) or isinstance(boot, bool) or boot != boot_time:
+        return False
+    moment = empty_at if seen_file_at is None else min(empty_at, seen_file_at)
+    return 0 <= time.time() - moment <= EMPTY_LOOK_COUNTS_FOR
 
 
 class Look:
@@ -209,7 +258,8 @@ class Look:
         # Where this look's fault notes begin in self.faults, so a report tried in this look
         # is found there however it ended.
         self.faults_at_look_start = len(self.faults)
-        self.hung_before, self.dead_before = seen_before()
+        self.hung_before, self.dead_before, self.seen_file_at = hung_and_dead_before()
+        self.mac_boot_time = mac_started_at()
         self.seen_hung = {}
         self.seen_dead = {}
 
@@ -382,15 +432,15 @@ def look_at_managers(look):
                 still = time.time() - stood.st_mtime
                 if still > HANGS_AFTER and not managers.waits_for_a_tool_result(manager.session_file):
                     silence = {"session_file": manager.session_file, "mtime": stood.st_mtime, "size": stood.st_size}
-                    before = look.hung_before.get(manager.label)
-                    seen = {**silence, "acted": bool(same_silence(before, silence) and before.get("acted"))}
-                    look.seen_hung[manager.label] = seen
+                    hung_before = look.hung_before.get(manager.label)
+                    hung = {**silence, "acted": bool(same_silence(hung_before, silence) and hung_before.get("acted"))}
+                    look.seen_hung[manager.label] = hung
                     # The same silence as the last look is the same hang, already written down.
                     # Written down on record is not acted on, and neither is a try that failed:
                     # with the watchdog on, either is acted on now and written again.
-                    if not look.brought_back_lately(manager) and not (same_silence(before, silence) and (seen["acted"] or not look.acting)):
+                    if not look.brought_back_lately(manager) and not (same_silence(hung_before, silence) and (hung["acted"] or not look.acting)):
                         trouble = look.repair("manager-hung", manager.label, f"started {manager.label} again, whose conversation stood still for {int(still / 60)} minutes while it said it was working", lambda one=manager: end_and_bring_back(one))
-                        seen["acted"] = bool(look.acting and not trouble)
+                        hung["acted"] = bool(look.acting and not trouble)
             continue
         if look.brought_back_lately(manager):
             continue
@@ -403,18 +453,23 @@ def look_at_managers(look):
         # kept even while a gate below sets this look aside (its project held, a reading of
         # its Beads that failed): dropping it would take the death for a new one at the next
         # look. `empty` says only what this look saw, so a look that did not observe the pane
-        # starts the count of empty looks again without forgetting what was written. A typed
+        # starts the count of empty looks again without forgetting what was written; `empty_at`
+        # and `boot` say when it saw the pane empty and since which start of the Mac, so an
+        # empty look more than five minutes old, or from before the Mac last started, is
+        # forgotten below the same way while `written` still holds. A typed
         # start that never brought the Manager up is no mark against the death: once the
         # ten-minute gate below is past, the same death at an empty prompt is tried again.
-        before = look.dead_before.get(manager.label)
-        same = same_death(before, manager)
-        seen = {
+        dead_before = look.dead_before.get(manager.label)
+        same = same_death(dead_before, manager)
+        dead = {
             "pid": manager.pid,
             "started_at": manager.started_at,
             "empty": False,
-            "written": bool(same and before.get("written")),
+            "empty_at": None,
+            "boot": None,
+            "written": bool(same and dead_before.get("written")),
         }
-        look.seen_dead[manager.label] = seen
+        look.seen_dead[manager.label] = dead
         held = "" if manager.role == "gm" else look.left_alone(manager.project)
         if held or not manager.pane or not os.path.isdir(manager.folder):
             continue
@@ -424,19 +479,21 @@ def look_at_managers(look):
             # Nothing is written for a death already written down, nor for one brought back a
             # moment ago above: its launcher stands in the pane now, which is the start
             # working, not a death to name.
-            if not seen["written"] and not look.brought_back_lately(manager):
+            if not dead["written"] and not look.brought_back_lately(manager):
                 log(f"left alone {manager.label}: it died, and its pane is gone or runs something else")
-                seen["written"] = True
+                dead["written"] = True
             continue
-        seen["empty"] = True
+        dead["empty"] = True
+        dead["empty_at"] = time.time()
+        dead["boot"] = look.mac_boot_time
         if look.brought_back_lately(manager):
             continue
-        if seen["written"] and not look.acting:
+        if dead["written"] and not look.acting:
             continue
-        if look.acting and not (same and before.get("empty")):
+        if look.acting and not empty_look_counts(dead_before, same, look.mac_boot_time, look.seen_file_at):
             continue
         look.repair("manager-died", manager.label, f"brought {manager.label} back in its pane on its own conversation", lambda one=manager: bring_back(one))
-        seen["written"] = True
+        dead["written"] = True
 
 
 def notices_naming():

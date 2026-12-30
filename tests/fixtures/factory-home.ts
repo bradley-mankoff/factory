@@ -1,6 +1,6 @@
 /**
  * A person's home with projects on it, for tests that ask the Factory a question: real `bin/`
- * programs, a real record and feed, and stand-ins only for bd, Archon and herdr. Each stand-in
+ * programs, a real record and feed, and stand-ins only for bd, Archon, herdr and sysctl. Each stand-in
  * answers as the real program does and lives in one file here.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -182,6 +182,19 @@ case "$1 $2" in
 esac
 `;
 
+/** The stand-in sysctl every pretend Mac uses: it answers when the Mac last started with the moment a test stands in `boot-time`, and 1700000000 until one does — so a test can start the Mac again between two looks by standing in a later moment — its core count as four, and every other question as the real sysctl does. */
+export const sysctlStandIn = `#!/bin/sh
+case "$*" in
+	*kern.boottime*)
+		sec=1700000000
+		[ ! -e "$STAND_INS/boot-time" ] || sec=$(cat "$STAND_INS/boot-time")
+		echo "{ sec = $sec, usec = 0 }"
+		;;
+	*hw.nlogicalcpu*|*hw.ncpu*) echo 4 ;;
+	*) [ ! -x /usr/sbin/sysctl ] || exec /usr/sbin/sysctl "$@" ;;
+esac
+`;
+
 export const factoryHome = (): Home => {
 	const dir = realpathSync(scratchDir("factory-home-"));
 	const home = join(dir, "home");
@@ -195,6 +208,7 @@ export const factoryHome = (): Home => {
 	putStandInBd(bin);
 	putProgram(join(bin, "archon"), readFileSync(join(import.meta.dirname, "stand-in-archon.py"), "utf8"));
 	putProgram(join(bin, "herdr"), herdrStandIn);
+	putProgram(join(bin, "sysctl"), sysctlStandIn);
 
 	writeFileSync(join(config, "projects"), "");
 	writeFileSync(join(config, "profile"), "");
