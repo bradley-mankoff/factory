@@ -1,7 +1,8 @@
 /**
  * The status page showing a waiting slideshow, in a real browser (fac-as77.170.3): what only
- * Chrome can show — a slide turned by taps under its question at phone size with the answers
- * still in reach, the link that opens the same file alone, a poll that does not send the
+ * Chrome can show — its folded section opened by a tap on its heading, a slide turned by taps
+ * under its question at phone size with the answers still in reach, the link that opens the
+ * same file alone, a poll that does not send the
  * slideshow back to its first slide, and a script in the slideshow file held apart from the
  * page around it. Everything else about the page is tested in the stand-in browser
  * (tests/page-view.test.ts) and through its server (tests/page.test.ts), as the Epic's shared
@@ -12,9 +13,8 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
-import { launch, png } from "./fixtures/chrome.ts";
-import type { BrowserContext, Colour, FrameLocator, Page } from "./fixtures/chrome.ts";
+import { openPage, png, until } from "./fixtures/chrome.ts";
+import type { Colour, FrameLocator, Page } from "./fixtures/chrome.ts";
 import { factoryHome } from "./fixtures/factory-home.ts";
 import type { ArchonRun } from "./fixtures/factory-home.ts";
 import { pause, servePage } from "./fixtures/page-server.ts";
@@ -62,30 +62,11 @@ const gatePage = async (demo: (demos: string) => void): Promise<PageServer> => {
 	return servePage(mac);
 };
 
-/** Chrome open on the page at 375 by 812, closed when the test ends, or null where `launch` skipped it. */
-const openPage = async (t: TestContext, address: string): Promise<{ page: Page; context: BrowserContext } | null> => {
-	const browser = await launch(t);
-
-	if (browser === null) {return null;}
-
-	t.after(() => browser.close());
-	const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true });
-	const page = await context.newPage();
-
-	await page.goto(address);
-
-	return { page, context };
-};
-
-/** Polls `find` until it holds something, failing with what never came. */
-const until = async <Found>(what: string, find: () => Promise<Found | false | null | undefined>, seconds = 30): Promise<Found> => {
-	for (const end = Date.now() + seconds * 1000; ; await pause(0.2)) {
-		const found = await find();
-
-		if (found) {return found;}
-
-		assert.ok(Date.now() < end, `never saw ${what}`);
-	}
+/** Taps the folded project's heading, opening the section the question stands in, as he does to reach it: sections stay folded, their red number saying what waits inside. */
+const openSection = async (page: Page): Promise<void> => {
+	// The first project's heading, below the providers panel whose folded summary stands above the projects.
+	await until("the project's heading", async () => (await page.locator("#projects summary").count()) > 0);
+	await page.locator("#projects summary span").first().click();
 };
 
 /** The slideshow frame, once the page shows it. */
@@ -133,6 +114,7 @@ void test("a waiting slideshow is turned with taps under its question at phone s
 	if (opened === null) {return;}
 
 	const { page, context } = opened;
+	await openSection(page);
 	const frame = await slideshowFrame(page);
 	const frameBox = await page.locator("iframe").boundingBox();
 
@@ -184,6 +166,7 @@ void test("the page's refresh does not send the slideshow back to its first slid
 	if (opened === null) {return;}
 
 	const { page } = opened;
+	await openSection(page);
 	const frame = await slideshowFrame(page);
 
 	await tapSlideshowTo(page, frame, "2 of 4");
@@ -212,6 +195,7 @@ void test("answering an earlier question does not send the next question's slide
 	if (opened === null) {return;}
 
 	const { page } = opened;
+	await openSection(page);
 	const frames = [page.frameLocator("iframe >> nth=0"), page.frameLocator("iframe >> nth=1")];
 
 	await until("both slideshows", async () => ((await page.locator("iframe").count()) === 2));
@@ -253,6 +237,7 @@ void test("a script in the slideshow file cannot reach the status page around it
 	if (opened === null) {return;}
 
 	const { page } = opened;
+	await openSection(page);
 	const frame = await slideshowFrame(page);
 	const secret = "a secret answer";
 	await page.locator(".ask textarea").fill(secret);

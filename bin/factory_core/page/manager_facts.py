@@ -1,27 +1,39 @@
-"""What each Manager last answered on, and how much of that login is left."""
+"""What each Manager last answered on: its login, model, thinking level and the role
+its session recorded.
+
+The main page's Manager lines show the model and thinking level and nothing
+with it — no login, no time, no usage there. The login a Manager last answered
+on stands in its turn here for the panel at the top of the main page, which
+shows the usage of each account in use and nowhere else on that page.
+"""
 from factory_core import managers
-from factory_core.page.bars import BAR_PAGES, bar_snapshot
+from factory_core.page.chains_screen import factory_roles
+from factory_core.page.runs_facts import _known_role, _on
 
 
-def latest_manager_turns():
-    """What each running Manager last answered on, by its label: {label: {at, model}}."""
+def latest_manager_turns(up=None):
+    """What each running Manager last answered on, by its label: {label: {login, model, thinking_level, role}}.
+
+    `role` is the one its session recorded, where it is a role the Factory has or
+    the list of its roles could not be read, else None (`_known_role` in
+    runs_facts.py, the same check a Run's steps get), read against the Factory's
+    roles once here, not once per Manager.
+
+    A Manager that has not answered yet has no turn here, though the record
+    already names its model and thinking level: its section shows no line
+    until it answers. `up`, the Managers a caller has already read
+    (`managers.running()` in the same breath), stands in for that read, so a
+    build or a re-read reads the record once for both answers (fac-as77.24.16).
+    """
+    roles = factory_roles()
     return {
-        manager.label: {"at": manager.last_answer_at, "model": f"{manager.login}/{manager.model}"}
-        for manager in managers.running()
+        manager.label: {
+            "login": manager.login, "model": manager.model, "thinking_level": manager.thinking_level,
+            "role": _known_role(manager.session_role, roles),
+        }
+        for manager in (managers.running() if up is None else up)
         if manager.last_answer_at and manager.model
     }
-
-
-def manager_usage_snapshot():
-    """usage-bar's snapshot, or None when this Mac has none to read: its Manager sections then show the
-    model and the time alone. An old one is read again in the background, so the main page never waits
-    for the app and never tells it that somebody looks at its own page.
-    """
-    for page in BAR_PAGES:
-        if page["source"] == "usage-bar":
-            snapshot, _message = bar_snapshot(page, wanted=False)
-            return snapshot
-    return None
 
 
 # The account a model's provider names in usage-bar's snapshot when the
@@ -39,7 +51,7 @@ def usage_account_section(provider, snapshot):
     account, as usage-bar writes it. Failing that, the section whose id is
     the provider, its mapped account id, or a Codex seat named for the
     provider (codex:<provider>) is. A provider no section names has no
-    account usage-bar reads, and its Manager shows no usage.
+    account usage-bar reads, and no usage is read for it.
     """
     if not provider or not isinstance(snapshot, dict):
         return None
@@ -55,90 +67,45 @@ def usage_account_section(provider, snapshot):
     return None
 
 
-# How usage-bar names the two windows the main page spreads, by meter id:
-# the five-hour window is five_hour, a Codex seat's primary_window and
-# OpenCode Go's rolling window in older snapshots; the weekly window is
-# weekly, seven_day and secondary_window there. A window's name ("5 Hour",
-# "Weekly") names it too, so either spelling is read.
-FIVE_HOUR_WINDOW_IDS = ("five_hour", "primary_window", "rolling")
+def providers_in_use(logins, snapshot):
+    """Each account in use once, by name, with its meters section where the snapshot knows it, or no section.
 
-
-WEEKLY_WINDOW_IDS = ("weekly", "seven_day", "secondary_window")
-
-
-def usage_window_kind(item):
-    """Which of the two spread windows one usage meter is — five_hour or weekly — or None for any other window."""
-    name = item.get("name").casefold() if isinstance(item.get("name"), str) else ""
-    item_id = item.get("id") if isinstance(item.get("id"), str) else ""
-    if "5 hour" in name or "five" in name or item_id in FIVE_HOUR_WINDOW_IDS:
-        return "five_hour"
-    if "week" in name or "seven" in name or item_id in WEEKLY_WINDOW_IDS:
-        return "weekly"
-    return None
-
-
-def percent_left(item):
-    """How much of one window is left, as a percent: 100 minus the percent usage-bar shows used.
-
-    The meter's value is the percent used, as the Usage page shows it; its
-    fraction (0 to 1 used) says the same when the value names none. A meter
-    with neither — an unavailable window — has no percent left to show. The
-    left percent is rounded to two places, as the Usage page's meter rounds
-    its percent, so a fraction-only meter reads 89% left rather than the
-    88.99999999999999 the subtraction alone would hand the page.
+    `logins` are the logins in use handed in by the caller: those running
+    Managers last answered on and those going Runs' current steps run on.
+    Several logins of one account — the snapshot sections one of them names,
+    under its id or its title — show that account once, under the section's
+    title where it has one. A login no section names stands under its own
+    name with no section, where the panel says its usage is not known;
+    logins the known mapping (`PROVIDER_ACCOUNT_IDS`) names as one account
+    still show that account once there. The
+    accounts stand A to Z by the name shown, so the panel reads the same way
+    whichever login of an account was met first.
     """
-    value = item.get("value") if isinstance(item.get("value"), dict) else {}
-    used = value.get("value")
-    if isinstance(used, bool) or not isinstance(used, (int, float)):
-        fraction = item.get("fraction")
-        if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
-            return None
-        used = fraction * 100
-    elif value.get("unit") not in (None, "%"):
-        return None
-    left = round(max(0, min(100, 100 - used)), 2)
-    return int(left) if float(left).is_integer() else left
-
-
-def manager_usage(model, snapshot):
-    """One model's account usage from usage-bar's snapshot: each spread window's percent left and reset time, or None.
-
-    The account is the model's provider as the activity record names it
-    (claude-bridge to usage-bar's claude, opencode-go to opencode-go). A
-    model naming no provider, or whose account usage-bar does not read,
-    has no usage to show.
-    """
-    if not isinstance(model, str) or "/" not in model:
-        return None
-    section = usage_account_section(model.split("/", 1)[0], snapshot)
-    if section is None:
-        return None
-    windows = {}
-    for item in section.get("items") or []:
-        if not isinstance(item, dict):
+    found = {}
+    for login in logins:
+        if not isinstance(login, str) or not login:
             continue
-        kind = usage_window_kind(item)
-        left = percent_left(item) if kind else None
-        if kind is None or left is None or kind in windows:
-            continue
-        resets_at = item.get("resetsAt") if isinstance(item.get("resetsAt"), str) else None
-        windows[kind] = {"left": left, "resets_at": resets_at}
-    return windows or None
+        section = usage_account_section(login, snapshot)
+        if section is None:
+            key, name = ("login", PROVIDER_ACCOUNT_IDS.get(login, login)), login
+        else:
+            section_id = section.get("id")
+            title = section.get("title")
+            title = title if isinstance(title, str) and title else None
+            key = ("section", section_id if isinstance(section_id, str) and section_id else title or login)
+            name = title or login
+        found.setdefault(key, {"name": name, "section": section})
+    return [found[key] for key in sorted(found, key=lambda key: found[key]["name"].casefold())]
 
 
-def manager_fact(pane, turns, snapshot):
-    """One Manager section's facts: its pane's latest turn, and its account's usage left when usage-bar reads it.
-
-    {pane, model, at} from the activity record, with a usage entry (the
-    five-hour and weekly windows, each a percent left and a reset time)
-    when the model's account is one usage-bar reads. A pane with no turn in
-    the record has no facts, and the section shows none.
-    """
+def manager_fact(pane, turns):
+    """One Manager section's facts: {pane, on, role}, `on` its model and thinking level as `_on` writes them
+    without the login, as the main page shows them, and `role` the role its session recorded
+    where the Factory has it or its list could not be read, else None — the same field a
+    Run's step and a build's line carry,
+    so the screen links the `on` words to that role on the Chains page or leaves them plain
+    text. A pane with no turn in the record has no facts, and the section shows no line."""
     turn = turns.get(pane) if isinstance(pane, str) else None
     if turn is None:
         return None
-    fact = {"pane": pane, "model": turn["model"], "at": turn["at"]}
-    usage = manager_usage(turn["model"], snapshot)
-    if usage:
-        fact["usage"] = usage
-    return fact
+    return {"pane": pane, "on": _on(turn, with_login=False), "role": turn.get("role") or None}

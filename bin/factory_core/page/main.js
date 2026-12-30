@@ -68,8 +68,8 @@ function markdownHtml(markdown) {
 }
 
 // One Ask's key, by the project it belongs to and the Bead and Run it
-// concerns: the one name an Ask block, a section's seen Asks and a refresh's
-// shown Asks all keep it by.
+// concerns: the one name an Ask block and a refresh's shown Asks
+// both keep it by.
 function keyForAsk(projectName, ask) {
   return projectName + '\0' + ask.bead + '\0' + (ask.run || '');
 }
@@ -78,14 +78,18 @@ function keyForAsk(projectName, ask) {
 // so the element itself — and the open or closed state the person chose for
 // it — survives each poll. position is the section's wanted place among its
 // parent's children in this refresh's data — its priority order at the top
-// level, and likewise for Epic Manager sections inside their
+// level, and likewise for Epic sections inside their
 // parent — so sections follow that order however often data arrives, a
 // section that becomes active landing at its place rather than at the
 // bottom, moved only when its place really changed (placeAt above).
-// A section already on the page keeps whatever open or closed state it has,
-// until an Ask new to it arrives (openForNewAsks below) — on first load
-// every Ask it holds is new, so no question is hidden then either.
-function section(key, parent, headerText, position) {
+// A section keeps whatever open or closed state it has across refreshes,
+// first load included: sections start folded, and a question arriving does
+// not open them — the red number in the heading (`waiting`, how many open
+// questions the facts hold for this section, a project's with its Epics')
+// says that something inside waits, one tap away.
+// The one thing that opens sections for him is an address naming a question
+// (showHashTarget below). Nothing waiting shows no number.
+function section(key, parent, headerText, position, waiting, incomplete) {
   let entry = sections.get(key);
 
   if (!entry) {
@@ -96,39 +100,200 @@ function section(key, parent, headerText, position) {
     // the whole header's text each poll would take that control — and any
     // choice open in it — out from under the person every few seconds.
     const title = document.createElement('span');
+    // How many questions wait inside, as a red counter beside the words and
+    // ahead of the header's other controls: the facts counted it (a project's
+    // `open_asks`, an Epic's `ask_count`), so this span only ever shows the
+    // number it is handed, and shows nothing where nothing waits.
+    const badge = document.createElement('span');
+    badge.className = 'waiting-count';
+    // Beside the number, where a read that could have found more questions
+    // for this section did not finish: the number stays the count of those
+    // read, and these words say so. With nothing read they say the
+    // questions are not known instead (fac-as77.24.16).
+    const more = document.createElement('span');
+    more.className = 'asks-may-wait';
     header.append(title);
+    header.append(badge);
+    header.append(more);
     element.append(header);
-    entry = { section: element, header, title };
+    entry = { section: element, header, title, badge, more };
     sections.set(key, entry);
   }
 
   entry.title.textContent = headerText;
+  entry.badge.textContent = waiting ? String(waiting) : '';
+  entry.badge.hidden = !waiting;
+  entry.more.textContent = incomplete ? (waiting ? 'more may wait' : 'questions not known') : '';
+  entry.more.hidden = !incomplete;
   placeAt(parent, entry.section, position);
 
   return entry;
 }
 
-// The Asks each section held at the last refresh, by section key. A section
-// opens when an Ask new to it appears — on first load every Ask is new, and an
-// Ask arriving while the page is open is new to a section that already sits
-// there closed by default, nobody having chosen it closed — and stays as the
-// person left it while the same Asks are merely shown again, so a closed-by-
-// hand section is not wrenched open every five seconds.
-const seenAsks = new Map();
+// The one line held at the top while he scrolls inside an open section
+// (fac-as77.24.10): it names the project he is in, and the Epic when he is
+// inside one — "factory › main page", or the project alone at its own
+// level — with that section's red number, the heading's .waiting-count
+// number it was handed in render() below. Scrolling into the next section
+// replaces its words, so lines never pile up: there is only this one line
+// (style.css .held-line, fixed and one line high), and before the first
+// project it holds nothing. A tap on it brings its section's heading back
+// into view below the line and folds nothing, because the line is a button
+// of its own, never the heading whose tap folds a section. heldSections is
+// rebuilt by every render, in page order, each heading with the words and
+// number the line shows for it.
+const heldSections = [];
+let heldEntry = null;
+let heldCurrent = null;
+let heldHeight = 0;
 
-function openForNewAsks(sectionKey, entry, projectName, asks) {
-  const previous = seenAsks.get(sectionKey);
-  const current = new Set();
+function rectOf(element) {
+  return element && typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect() : null;
+}
 
-  for (const ask of asks || []) {
-    const key = keyForAsk(projectName, ask);
-    current.add(key);
+function heightOf(element) {
+  const rect = rectOf(element);
 
-    if (!previous || !previous.has(key)) { entry.section.open = true; }
+  return rect && typeof rect.height === 'number' ? rect.height : 0;
+}
+
+// The held line itself, made once: its words and its red number, kept so a
+// poll neither rebuilds them nor takes a tap's target away mid-scroll. Its
+// tap goes to its section's top (goToHeldSection below).
+function heldLine() {
+  const line = document.getElementById('held-line');
+
+  if (!line) {return null;}
+
+  if (heldEntry && heldEntry.line === line) {return heldEntry;}
+
+  const words = document.createElement('span');
+  words.className = 'held-words';
+  const badge = document.createElement('span');
+  badge.className = 'waiting-count held-count';
+  badge.hidden = true;
+  line.append(words, badge);
+  line.onclick = () => { goToHeldSection(); };
+
+  heldEntry = { line, words, badge };
+
+  return heldEntry;
+}
+
+// How high the held line stands when it shows: measured while it shows,
+// and while it does not, the height its stylesheet gives it — the one
+// height it ever takes, because its words are cut short rather than
+// wrapped and its number never leaves the line (style.css .held-line).
+function lineHeight(line) {
+  const measured = heightOf(line);
+
+  if (measured) {
+    heldHeight = measured;
+
+    return measured;
   }
 
-  seenAsks.set(sectionKey, current);
+  if (typeof getComputedStyle === 'function') {
+    const specified = Number.parseFloat(getComputedStyle(line).height);
+
+    if (specified > 0) {return specified;}
+  }
+
+  return heldHeight;
 }
+
+// How high the answer message stands at the top, while it stands there:
+// the held line holds below it, so the message stays readable and the
+// line never covers it (fac-as77.24.10).
+function answerHeight() {
+  const line = document.getElementById('answer-message');
+
+  return line && line.textContent ? heightOf(line) : 0;
+}
+
+// Which section the held line names: the deepest open section whose
+// own box spans the line's bottom. The box is measured, not the heading,
+// which stands a few pixels further down: between two open sections the
+// line would otherwise go blank for those pixels. That
+// is the project's own heading while he reads at its level, an Epic's
+// once he has scrolled into it, and the next section's as its heading
+// reaches the line. Counting only sections that stand open, their
+// project included: a folded Epic's heading still lays out inside an
+// open project, and inside a folded project nothing stands open at
+// all, so neither is a section he is in. Past an open section's end
+// — into a folded Epic below it or folded projects after it — its box
+// no longer spans the line and it stops being named: the project
+// alone while its box still spans, and nothing held once it does not.
+// The last pixel on the box's reach is tolerance: a tap's scroll
+// can stop a fraction of a pixel past the line's bottom
+// (goToHeldSection below aims exactly at it). Before the first heading
+// reaches the line, nothing is held. Where no layout can be read (the
+// tests' stand-in browser), nothing is held either.
+function updateHeldLine() {
+  const entry = heldLine();
+
+  if (!entry) {return;}
+
+  const above = answerHeight();
+
+  if (entry.line.style) {entry.line.style.top = above + 'px';}
+
+  const bottom = above + lineHeight(entry.line);
+  let current = null;
+
+  for (const held of heldSections) {
+    if (!held.section.open || (held.parentSection && !held.parentSection.open)) {continue;}
+
+    const box = rectOf(held.section);
+
+    if (box && box.height && box.top <= bottom + 1 && box.bottom > bottom) {current = held;}
+  }
+
+  heldCurrent = current;
+
+  if (!current) {
+    entry.line.hidden = true;
+    entry.words.textContent = '';
+    entry.badge.hidden = true;
+
+    return;
+  }
+
+  entry.words.textContent = current.words;
+  entry.badge.textContent = current.waiting ? String(current.waiting) : '';
+  entry.badge.hidden = !current.waiting;
+  entry.line.hidden = false;
+}
+
+// A tap on the held line: its section's heading comes to stand just below
+// the line, in view, and nothing folds. Where the page cannot scroll by
+// measuring (the tests' stand-in browser), the heading is scrolled to as
+// the page's own address scrolled to its question (showHashTarget below).
+function goToHeldSection() {
+  if (!heldCurrent) {return;}
+
+  const header = heldCurrent.header;
+  const rect = rectOf(header);
+  const entry = heldEntry;
+
+  if (rect && entry && typeof window !== 'undefined' && typeof window.scrollTo === 'function' && typeof window.scrollY === 'number') {
+    window.scrollTo(0, window.scrollY + rect.top - (answerHeight() + lineHeight(entry.line)));
+    updateHeldLine();
+
+    return;
+  }
+
+  if (typeof header.scrollIntoView === 'function') {header.scrollIntoView();}
+}
+
+// Scrolling is when the line's section changes; a resize can move the
+// answer message's height, and folding or opening a section by its
+// heading changes which headings stand at all, with no scroll to say so.
+document.addEventListener('scroll', updateHeldLine, { passive: true });
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {window.addEventListener('resize', updateHeldLine);}
+
+document.addEventListener('toggle', updateHeldLine, true);
 
 // Which questions stood on the page at the last refresh, in their order and
 // each with its id, and when a refresh last changed that. A phone that wakes
@@ -190,6 +355,8 @@ async function sendAnswer(entry, said) {
   };
 
   sayMessage(document.getElementById('answer-message'), '', null);
+  // The held line held below that message while it stood; with it cleared, the line holds at the top again.
+  updateHeldLine();
 
   // What was said before this answer never comes to the top after it.
   for (const other of askEntries.values()) { other.said = ''; other.saidKind = null; }
@@ -212,6 +379,114 @@ function setSending(entry, sending) {
   entry.sending = sending;
 
   for (const button of entry.buttons) { button.disabled = sending; }
+
+  // The picture controls are buttons and an input of this question too, so
+  // they go off with its answer buttons and a chosen picture cannot change
+  // under an answer already being sent.
+  if (entry.picker) { entry.picker.setDisabled(sending); }
+
+  if (entry.grilling) {
+    for (const card of entry.grilling.cards) {
+      if (card.picker) { card.picker.setDisabled(sending); }
+    }
+  }
+}
+
+// A send tapped while chosen pictures are still being read waits for those
+// reads — with the question's buttons off and its Sending words showing, as
+// a send already under way reads — rather than going without the pictures
+// still coming. Where nothing is still being read it returns null and the
+// caller sends at once, exactly as it always has. Where it waited, it answers
+// true only where the question it waited for is still the question standing
+// there and every picture it waited for made it into its list: the id is taken
+// at the tap, before the wait, because a refresh during the wait can put
+// another question into this same entry, and an answer must never go to a
+// question he never saw. Either failure stops the send here — the one shared
+// place every send handler waits — with its reason standing where he tapped,
+// and its buttons back on, its typed words still in their box. A picture that
+// could not be read is counted here when its batch ends and says so, however
+// early in that batch it failed: a failure already made when he taps, in a
+// batch still being read, is still his chosen picture missing from the list.
+function awaitPicturesReading(entry, pickers) {
+  const settling = [];
+  const reportedBefore = [];
+
+  for (const picker of pickers) {
+    reportedBefore.push(picker && picker.reportedFailureCount ? picker.reportedFailureCount() : 0);
+
+    const reading = picker && picker.settled ? picker.settled() : null;
+
+    if (reading) {settling.push(reading);}
+  }
+
+  if (!settling.length) {return null;}
+
+  const wanted = entry.ask ? entry.ask.id : null;
+
+  setSending(entry, true);
+  sayMessage(entry.message, 'Sending…', 'help');
+
+  return Promise.all(settling).then(() => {
+    setSending(entry, false);
+
+    if (entry.ask && entry.ask.id !== wanted) {
+      sayMessage(entry.message, 'The question changed just before your tap, so nothing was sent. Look again, then tap again.', 'error');
+
+      return false;
+    }
+
+    for (let place = 0; place < pickers.length; place++) {
+      const picker = pickers[place];
+
+      if (picker && picker.reportedFailureCount && picker.reportedFailureCount() > reportedBefore[place]) {
+        const words = picker.lastFailure && picker.lastFailure() ? picker.lastFailure() : 'A chosen picture could not be added.';
+        sayMessage(entry.message, words + ' Nothing was sent.', 'error');
+
+        return false;
+      }
+    }
+
+    return true;
+  });
+}
+
+// The pictures standing on the page for one question counted together, as
+// the server counts them: a plain picker's list, or each card's list where
+// this is a round, whose cards each hold their own list but share the one
+// limit for the answer. Counted here alone, when he sends, from the lists
+// as they stand at that moment — choosing a picture is never refused for
+// size, and a picture on a card that has gone is not counted against the
+// cards that stand.
+function picturesTooLarge(groups) {
+  let total = 0;
+
+  for (const pictures of groups) {
+    for (const picture of pictures || []) {
+      total += decodedBytes(picture.data);
+
+      if (total > 20 * 1024 * 1024) {return true;}
+    }
+  }
+
+  return false;
+}
+
+// The one step before every send: `send` runs once the chosen pictures are read
+// and fit the limit, and the reason is said beside the question where they do
+// not. With nothing to wait for it runs within the tap itself, so the buttons
+// are off before a second tap can come.
+function sendWithPictures(entry, pickers, send) {
+  const unlessTooLarge = () => {
+    if (!picturesTooLarge(pickers.map((picker) => picker.pictures))) {return send();}
+
+    sayMessage(entry.message, 'The pictures are more than 20 MB together, so nothing was sent.', 'error');
+
+    return null;
+  };
+
+  const settling = awaitPicturesReading(entry, pickers);
+
+  return settling ? settling.then((ready) => (ready ? unlessTooLarge() : null)) : unlessTooLarge();
 }
 
 // The one line at the top of the page. Two answers can be under way at once, so
@@ -228,6 +503,9 @@ function sayAtTop(words, kind) {
     line.textContent = standing ? standing + ' · ' + words : words;
     markMessage(line, standing && refusedStanding ? 'error' : kind || 'error');
   }
+
+  // The held line holds below these words while they stand, so they stay readable (fac-as77.24.10).
+  updateHeldLine();
 }
 
 // The question a block showed is gone from it: answered, or another stands in
@@ -291,12 +569,12 @@ async function sendProjectLimit(entry, projects) {
 }
 
 // The information icon that opens the Runs page (fac-as77.24.2): one on an
-// Epic Manager section, one on each project section and one at the top of
+// Epic section, one on each project section and one at the top of
 // the page (in the global section), each a tap rather than a hover, a phone
 // having no hover. It stands only where this Mac can serve the Runs page —
 // the sidebar's Runs entry, whose address it opens — and names what it
 // filters by, the project and the Epic that holds the Runs:
-// an Epic Manager icon its project and Epic, a project icon its project
+// an Epic icon its project and Epic, a project icon its project
 // alone, and the top icon neither, so every Run stands. The icon is kept
 // across refreshes like a header's other controls, so a poll neither
 // duplicates it nor drops it; its click stops there, as a header control's
@@ -360,6 +638,13 @@ function projectControls(projectName, header, current) {
 
   if (!entry) {
     const control = document.createElement('select');
+    // A select cannot carry a tappable area past its own box, so a label wrapped
+    // round it does (style.css .control-reach): a tap in the reach is passed to
+    // the choice itself, and does not fold the section it stands in.
+    const controlReach = document.createElement('label');
+    controlReach.className = 'control-reach';
+    controlReach.append(control);
+
     const go = document.createElement('button');
     go.textContent = 'go';
     const goMessage = document.createElement('span');
@@ -367,7 +652,7 @@ function projectControls(projectName, header, current) {
     const counts = document.createElement('span');
     const message = document.createElement('span');
     message.className = 'priority-message small-message';
-    entry = { control, go, goMessage, counts, message, project: projectName, header: null };
+    entry = { control, controlReach, go, goMessage, counts, message, project: projectName, header: null };
     // The go speaks through its own entry, whose message span is where its
     // answer shows, on the line below the header row: not in the priority
     // message, which speaks for the priority control.
@@ -409,7 +694,7 @@ function projectControls(projectName, header, current) {
   entry.control.disabled = current === null;
 
   if (entry.header !== header) {
-    header.append(entry.control);
+    header.append(entry.controlReach);
     header.append(entry.go);
     header.append(entry.counts);
     header.append(entry.message);
@@ -423,18 +708,243 @@ function projectControls(projectName, header, current) {
 // The answers a round's cards hold, by number, as `factory answer --answers`
 // reads them: a card's typed words where it has any — his words as he typed
 // them, with no guess put in front — over its chosen Yes, and each chosen Yes
-// as yes. A card with neither holds no answer here, so it stays open.
+// as yes. A card's pictures go on its own answer, with its words, its Yes or
+// alone where the card has neither, so the server saves them at that card's
+// number. A card with none of these holds no answer here, so it stays open.
 function roundAnswers(cards) {
   const answers = [];
 
   for (const card of cards) {
     const words = card.typed.value.trim();
+    const pictures = card.pictures && card.pictures.length ? card.pictures : null;
+    let answer = null;
 
-    if (words) { answers.push({ number: card.number, words }); }
-    else if (card.accepted) { answers.push({ number: card.number, yes: true }); }
+    if (words) { answer = { number: card.number, words }; }
+    else if (card.accepted) { answer = { number: card.number, yes: true }; }
+    else if (pictures) { answer = { number: card.number }; }
+
+    if (answer) {
+      if (pictures) { answer.pictures = pictures; }
+
+      answers.push(answer);
+    }
   }
 
   return answers;
+}
+
+// The pictures an answer carries, beside its words: present only where he
+// chose any, so an answer with none is sent exactly as it always was.
+function withPictures(body, pictures) {
+  if (pictures && pictures.length) { body.pictures = pictures; }
+
+  return body;
+}
+
+// One chosen file read as the page sends it: its name and the data URL a
+// browser reads it as, which is also the small preview shown for it. A file
+// that cannot be read comes back null and is simply not chosen.
+function readPicture(file) {
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => { resolve({ name: file.name || 'picture', data: reader.result }); };
+
+      reader.onerror = () => { resolve(null); };
+
+      reader.readAsDataURL(file);
+    } catch { resolve(null); }
+  });
+}
+
+// The bytes a picture sent as a data URL holds, counted from its base64.
+function decodedBytes(data) {
+  const text = typeof data === 'string' ? data : '';
+  const comma = text.indexOf(',');
+  const encoded = comma >= 0 ? text.slice(comma + 1) : text;
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+
+  return Math.max(0, Math.floor(encoded.length * 3 / 4) - padding);
+}
+
+// The files a paste carries, as a browser hands them over: the clipboard's
+// files where it holds them, or the file of each pasted item. A paste of
+// plain words carries none, and is left alone.
+function pastedPictures(event) {
+  const clipboard = event && event.clipboardData;
+
+  if (!clipboard) {return [];}
+
+  // A paste carrying words beside a picture — a copied span from a spreadsheet
+  // can carry both — is left to the browser as the words paste it always was:
+  // taking its picture and stopping the paste would lose the words.
+  try {
+    if (clipboard.getData && clipboard.getData('text/plain')) {return [];}
+  } catch { /* fall through to the files it carries */ }
+
+  for (let place = 0; clipboard.items && place < clipboard.items.length; place++) {
+    if (clipboard.items[place] && clipboard.items[place].kind === 'string' && clipboard.items[place].type === 'text/plain') {return [];}
+  }
+
+  if (clipboard.files && clipboard.files.length) {return Array.from(clipboard.files);}
+
+  const files = [];
+
+  for (let place = 0; clipboard.items && place < clipboard.items.length; place++) {
+    const item = clipboard.items[place];
+    const file = item && item.getAsFile ? item.getAsFile() : null;
+
+    if (file) {files.push(file);}
+  }
+
+  return files;
+}
+
+// The kinds a picture can be, by the type a chosen or pasted file states: the
+// picker's own kinds wherever a file states one. Content is still judged by
+// the server, which saves nothing that is no picture whatever its type says.
+const PICTURE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']);
+
+// Where pictures are added to one answer: a button that asks the phone for
+// JPEG, PNG, GIF and WebP files — which is also how an iPhone is asked to
+// turn its own photo format into JPEG — each chosen or pasted picture shown
+// small with a way to take it out again before anything is sent. The pictures
+// themselves stay in the one list this picker holds, so the answer that sends
+// them and a refresh that rebuilds the box read the same chosen pictures.
+function picturePicker(onRejected) {
+  const pictures = [];
+  let failures = 0;
+  let reportedFailures = 0;
+  let failureWords = '';
+  const container = document.createElement('div');
+  container.className = 'answer-pictures';
+  const input = document.createElement('input');
+  input.setAttribute('type', 'file');
+  input.setAttribute('accept', 'image/jpeg,image/png,image/gif,image/webp');
+  input.setAttribute('multiple', '');
+  input.className = 'picture-input';
+  const addButton = makeButton('Add picture', () => { input.click(); });
+  const previews = document.createElement('div');
+  previews.className = 'picture-previews';
+  container.append(addButton);
+  container.append(input);
+  container.append(previews);
+
+  let removeButtons = [];
+
+  const show = () => {
+    previews.textContent = '';
+    removeButtons = [];
+
+    for (const picture of pictures) {
+      const shown = document.createElement('span');
+      shown.className = 'answer-picture';
+      const image = document.createElement('img');
+      image.src = picture.data;
+      image.setAttribute('alt', picture.name || 'Chosen picture');
+
+      const remove = makeButton('Remove', () => {
+        const place = pictures.indexOf(picture);
+
+        if (place >= 0) { pictures.splice(place, 1); }
+
+        show();
+        addButton.focus();
+      }, 'Remove picture');
+
+      removeButtons.push(remove);
+
+      shown.append(image);
+      shown.append(remove);
+      previews.append(shown);
+    }
+  };
+
+  // Chosen and pasted files are read one batch after another, so their order
+  // stands however the reads finish. A file whose own stated type is no picture
+  // kind is not read at all — no broken preview for it — and says which kinds
+  // can be added; a file with no stated type is read and left to the server,
+  // which judges every picture by its content before saving anything.
+  let chain = Promise.resolve();
+  let pendingReads = 0;
+
+  const add = (files) => {
+    // Copied now: the browser empties its own list once the input is cleared for the next choice.
+    const chosen = Array.from(files || []);
+    pendingReads++;
+
+    const task = chain.then(async () => {
+      let refusedWords = '';
+
+      for (const file of chosen) {
+        if (file.type && !PICTURE_TYPES.has(String(file.type).toLowerCase())) {
+          failures++;
+          refusedWords = 'Only JPEG, PNG, GIF or WebP pictures can be added.';
+          failureWords = refusedWords;
+
+          continue;
+        }
+
+        const picture = await readPicture(file);
+
+        if (picture && picture.data) {
+          pictures.push(picture);
+        } else {
+          failures++;
+          refusedWords = 'A picture could not be read, so it was not added.';
+          failureWords = refusedWords;
+        }
+      }
+
+      show();
+      reportedFailures = failures;
+
+      if (refusedWords && onRejected) {onRejected(refusedWords);}
+    });
+
+    const done = () => { pendingReads--; };
+
+    task.then(done, done);
+    chain = task.catch(() => {});
+
+    return task;
+  };
+
+  // The promise of every read still under way, or null where none is: a send
+  // tapped right after choosing waits on this rather than going without them.
+  const settled = () => (pendingReads ? chain : null);
+
+  input.onchange = async () => {
+    await add(input.files);
+    input.value = '';
+  };
+
+  // Every control of this picker off or on together, remove buttons included
+  // as they stand now, for while its answer is being sent.
+  const setDisabled = (disabled) => {
+    addButton.disabled = disabled;
+    input.disabled = disabled;
+
+    for (const button of removeButtons) { button.disabled = disabled; }
+  };
+
+  show();
+
+  return { container, pictures, addFiles: add, setDisabled, settled, reportedFailureCount: () => reportedFailures, lastFailure: () => failureWords };
+}
+
+// A paste of pictures onto the box beside them, taken as pictures instead of
+// as words in the box. A paste carrying none is left to the browser.
+function takePastedPictures(typed, picker) {
+  typed.onpaste = async (event) => {
+    const files = pastedPictures(event);
+
+    if (!files.length) {return;}
+
+    if (event && event.preventDefault) {event.preventDefault();}
+
+    await picker.addFiles(files);
+  };
 }
 
 // One box for a typed answer, on a plain Ask and on each grilling card alike:
@@ -500,7 +1010,7 @@ function grillingRoundView(entry, round, sameAsk) {
 
     cardElement.append(markdownPart('\u27a1\uFE0F ' + question.recommended));
     const kept = previous.get(question.number);
-    const card = { number: question.number, accepted: Boolean(kept && sameAsk && kept.accepted), typed: null };
+    const card = { number: question.number, accepted: Boolean(kept && sameAsk && kept.accepted), typed: null, pictures: [] };
     const controls = document.createElement('div');
     const yes = document.createElement('button');
     const showChosenYes = () => { yes.className = card.accepted ? 'grilling-yes selected' : 'grilling-yes'; };
@@ -517,8 +1027,17 @@ function grillingRoundView(entry, round, sameAsk) {
     if (kept) { typed.value = kept.typed.value; }
 
     card.typed = typed;
+    // While the same round stands, a card keeps its picker itself, its list and
+    // its reads still under way, so a refresh never takes a chosen picture away.
+    // Another round starts without: unlike typed words a picture goes with a
+    // yes, so an old one would ride on the yes to a question it was not for.
+    const picker = kept && sameAsk ? kept.picker : picturePicker((words) => { sayMessage(entry.message, words, 'error'); });
+    card.pictures = picker.pictures;
+    card.picker = picker;
+    takePastedPictures(typed, picker);
     controls.append(yes);
     controls.append(typed);
+    controls.append(picker.container);
     cardElement.append(controls);
     container.append(cardElement);
     cards.push(card);
@@ -528,11 +1047,21 @@ function grillingRoundView(entry, round, sameAsk) {
   const roundControls = document.createElement('div');
   const yesToAll = document.createElement('button');
   yesToAll.textContent = 'Yes to all';
-  yesToAll.onclick = async () => { await sendAnswer(entry, { answer: 'yes', decision: 'yes' }); };
+  yesToAll.onclick = () => sendWithPictures(entry, cards.map((card) => card.picker), async () => {
+    // Pictures chosen on cards ride on their own yes at their numbers, every
+    // card yes either way, rather than being thrown away by the round's yes.
+    if (cards.some((card) => card.pictures && card.pictures.length)) {
+      await sendAnswer(entry, { answers: cards.map((card) => withPictures({ number: card.number, yes: true }, card.pictures)) });
+
+      return;
+    }
+
+    await sendAnswer(entry, { answer: 'yes', decision: 'yes' });
+  });
 
   const submit = document.createElement('button');
   submit.textContent = 'Submit answers';
-  submit.onclick = async () => {
+  submit.onclick = () => sendWithPictures(entry, cards.map((card) => card.picker), async () => {
     const answers = roundAnswers(cards);
 
     if (!answers.length) {
@@ -542,7 +1071,7 @@ function grillingRoundView(entry, round, sameAsk) {
     }
 
     await sendAnswer(entry, { answers });
-  };
+  });
 
   roundControls.append(yesToAll);
   roundControls.append(submit);
@@ -557,8 +1086,9 @@ function grillingRoundView(entry, round, sameAsk) {
 // place, or a video played as before (with its link under it, kept for a
 // screen that cannot show it, and a plain line when the demo is gone) — and a
 // yes button beside a box for typed words.
-// A plain block, never a collapsible section: what waits on the person is
-// never shut away, at the project or Epic Manager level it belongs to.
+// A plain block, never a collapsible section of its own: it stands in full
+// at the project or Epic level it belongs to, inside a section that starts
+// folded and whose heading's red number says what waits in it.
 //
 // The block is kept across refreshes by its Ask's key, the way section()
 // keeps a section's element, so the words typed into its boxes — and the
@@ -567,7 +1097,7 @@ function grillingRoundView(entry, round, sameAsk) {
 // id, kind, question or context changed, keeping what grillingRoundView above says it keeps.
 // position is the Ask's place
 // among its section's Asks this refresh: Asks sit directly under the
-// section's summary, ahead of the Epic Manager sections inside it,
+// section's summary, ahead of the Epic sections inside it,
 // on the first load and after every refresh alike, and a block already
 // sitting in its place is left where it is rather than moved.
 const askEntries = new Map();
@@ -743,32 +1273,51 @@ function showAskBody(entry, ask) {
     entry.grilling = view;
     entry.buttons = view.buttons;
     // The plain box is gone with the plain body, so no stale typed words of
-    // an earlier plain Ask survive into a later one through entry.typed.
+    // an earlier plain Ask survive into a later one through entry.typed,
+    // and no stale chosen pictures through entry.picker either.
     entry.typed = null;
+    entry.picker = null;
     entry.block.insertBefore(view.container, entry.demoBox || entry.message);
   } else {
     entry.grilling = null;
     const question = document.createElement('p');
     question.textContent = ask.question;
     const controls = document.createElement('div');
-    const yes = document.createElement('button');
-    yes.textContent = 'Yes';
-    yes.onclick = async () => { await sendAnswer(entry, { answer: 'yes', decision: 'yes' }); };
-
     // A gate takes Yes, or what to change: words typed beside it always send it back.
     const isGate = ask.kind === 'gate';
     const typed = typedAnswerBox(isGate ? 'What should change?' : 'Type an answer');
     typed.value = keptTyped;
+    // While the same question stands, its picker is kept across a redraw, its
+    // list and its reads still under way. Another question starts without, as
+    // a round's card does (grillingRoundView).
+    const picker = entry.picker && entry.shownId === ask.id ? entry.picker : picturePicker((words) => { sayMessage(entry.message, words, 'error'); });
+    entry.picker = picker;
+    takePastedPictures(typed, picker);
+    const yes = document.createElement('button');
+    yes.textContent = 'Yes';
+    yes.onclick = () => sendWithPictures(entry, [picker], async () => {
+      // A demo's approval carries no words, so a picture cannot ride on its
+      // Yes: nothing is sent, and he is told to send the picture back instead.
+      if (isGate && picker.pictures.length) {
+        sayMessage(entry.message, 'Use Send back to send a picture.', 'error');
+
+        return;
+      }
+
+      await sendAnswer(entry, withPictures({ answer: 'yes', decision: 'yes' }, picker.pictures));
+    });
+
     const send = document.createElement('button');
     send.textContent = isGate ? 'Send back' : 'Answer';
-    send.onclick = async () => {
+    send.onclick = () => sendWithPictures(entry, [picker], async () => {
       const words = typed.value.trim();
 
-      if (words) { await sendAnswer(entry, { answer: words, decision: isGate ? 'no' : '' }); }
-    };
+      if (words || picker.pictures.length) { await sendAnswer(entry, withPictures({ answer: words, decision: isGate ? 'no' : '' }, picker.pictures)); }
+    });
 
     controls.append(yes);
     controls.append(typed);
+    controls.append(picker.container);
     controls.append(send);
     entry.block.insertBefore(question, entry.demoBox || entry.message);
     // The kind's context stands under the question, ahead of the demo and
@@ -895,7 +1444,7 @@ function askBlock(projectName, ask, parent, position) {
     const message = document.createElement('p');
     message.className = 'ask-message small-message';
     block.append(message);
-    entry = { block, question: null, controls: null, context: null, grilling: null, demoBox: null, demoFrame: null, demoVideo: null, demoAddress: null, demoLink: null, demoNote: null, typed: null, message, project: projectName, ask, buttons: [], sending: false, said: '', saidKind: null, shownId: null, shownSignature: null };
+    entry = { block, question: null, controls: null, context: null, grilling: null, demoBox: null, demoFrame: null, demoVideo: null, demoAddress: null, demoLink: null, demoNote: null, typed: null, picker: null, message, project: projectName, ask, buttons: [], sending: false, said: '', saidKind: null, shownId: null, shownSignature: null };
     askEntries.set(key, entry);
   }
 
@@ -923,6 +1472,136 @@ function clearAsks(shown) {
   }
 }
 
+// The providers panel under the counts: a folded section, folded on the first
+// load and kept as he left it across refreshes, one entry for the panel itself
+// standing across polls while its body is drawn anew each poll, so the reset
+// times under its limits tick as they do on the Usage page. Its heading says
+// how many accounts are in use, in amber words how many of their limits have
+// less than a fifth left, and — while Archon cannot say which Runs are going —
+// that the Runs' providers are not known. Usage older than ten minutes, as a
+// stopped usage app leaves it, has its time said there too, so old numbers never
+// pass for current ones; the app renews them every minute or so. Opened, each account stands as the
+// Usage page draws its section (drawSnapshotSection in shared.js, the one
+// drawing), with this page's colours put on its limits before it is drawn: red
+// here means something waits for him, so a limit that runs low is amber where
+// the Usage page has red, the orange middle band is green, a fifth or more
+// left is green, and nothing in the panel is red. Every limit is coloured by
+// its fraction used here, a balance in money included: usage-bar colours a
+// balance orange from 60% used and red only from 85%, so following its word
+// would draw a balance with 15 to 20 percent left green while the heading
+// counted it as running low; below a fifth left it is amber here whatever
+// word usage-bar gave it, and red shown as amber where it gave red. A login
+// the snapshot does not know stands with its name and its usage not known,
+// there being no section to draw. The facts carry the sections; this counts a
+// limit running low once, here, from its fraction used, and nothing else is
+// counted a second way.
+let providersEntry = null;
+
+// One limit's colour word on this page, for drawSnapshotSection to draw: green
+// with a fifth or more left and amber with less where the snapshot sized the
+// limit by its fraction used; without a fraction, the snapshot's own word put
+// into this page's meanings — red as amber, the orange middle band as green.
+function panelColorWord(item) {
+  const value = item && item.value && typeof item.value === 'object' ? item.value : null;
+  const word = value && SNAPSHOT_COLORS.has(value.color) ? value.color : '';
+
+  if (word === 'gray') {return 'gray';}
+
+  if (item && typeof item.fraction === 'number' && Number.isFinite(item.fraction)) {return itemRunsLow(item) ? 'yellow' : 'green';}
+
+  return word === 'red' ? 'yellow' : word === 'orange' ? 'green' : word;
+}
+
+// Whether one limit has less than a fifth left: its fraction used stands over
+// four fifths, a money balance's dollars spent proportion included. A limit
+// with no readable fraction, or one standing gray as unavailable, runs low in
+// no count here.
+function itemRunsLow(item) {
+  return Boolean(item && typeof item.fraction === 'number' && Number.isFinite(item.fraction) && item.fraction > 0.8 && !(item.value && item.value.color === 'gray'));
+}
+
+// One provider's section as this panel draws it: a copy carrying this page's
+// colour words and the provider's name where the section names none, so the
+// facts as handed over are never written on.
+function panelSection(provider) {
+  const section = provider.section;
+
+  const items = (Array.isArray(section.items) ? section.items : []).map((item) => {
+    if (!item || typeof item !== 'object') {return item;}
+
+    const value = item.value && typeof item.value === 'object' ? {...item.value, color: panelColorWord(item)} : item.value;
+
+    return {...item, value};
+  });
+
+  return {...section, title: typeof section.title === 'string' && section.title ? section.title : provider.name || '', items};
+}
+
+// The words that say when old usage was taken, or none while it is current.
+const USAGE_OLD_AFTER_MS = 10 * 60 * 1000;
+
+function oldUsageWords(takenAt) {
+  const taken = new Date(takenAt || Number.NaN);
+
+  if (Number.isNaN(taken.getTime()) || Date.now() - taken.getTime() <= USAGE_OLD_AFTER_MS) {return '';}
+
+  return 'usage as of ' + asOfWhen(takenAt);
+}
+
+function renderProviders(data, container) {
+  if (!container) {return;}
+
+  const providers = data.providers;
+
+  if (!providers || !Array.isArray(providers.in_use)) {
+    if (providersEntry) {providersEntry.panel.remove(); providersEntry = null;}
+
+    return;
+  }
+
+  if (!providersEntry) {
+    const panel = document.createElement('details');
+    const header = document.createElement('summary');
+    const title = document.createElement('span');
+    const low = document.createElement('span');
+    low.className = 'providers-runs-low';
+    const runsUnknown = document.createElement('span');
+    runsUnknown.className = 'providers-runs-not-known';
+    const old = document.createElement('span');
+    old.className = 'providers-usage-old';
+    const body = document.createElement('div');
+    header.append(title, low, runsUnknown, old);
+    panel.append(header, body);
+    container.append(panel);
+    providersEntry = { panel, title, low, runsUnknown, old, body };
+  }
+
+  const inUse = providers.in_use;
+  const runsLow = inUse.reduce((total, provider) => total + (provider && provider.section && Array.isArray(provider.section.items) ? provider.section.items.filter(itemRunsLow).length : 0), 0);
+  providersEntry.title.textContent = 'Providers in use \u00b7 ' + inUse.length;
+  providersEntry.low.textContent = runsLow ? (runsLow === 1 ? '1 runs low' : runsLow + ' run low') : '';
+  providersEntry.low.hidden = !runsLow;
+  providersEntry.runsUnknown.textContent = providers.runs_not_known ? "Runs' providers not known" : '';
+  providersEntry.runsUnknown.hidden = !providers.runs_not_known;
+  providersEntry.old.textContent = inUse.some((provider) => provider && provider.section) ? oldUsageWords(providers.usage_taken_at) : '';
+  providersEntry.old.hidden = !providersEntry.old.textContent;
+  const body = providersEntry.body;
+  body.textContent = '';
+
+  if (!inUse.length) {body.append(makeElement('div', 'snapshot-note', 'No provider is in use right now.'));}
+
+  for (const provider of inUse) {
+    if (!provider || !provider.section) {
+      const box = makeElement('section', 'snapshot-section');
+      box.append(makeElement('div', 'snapshot-section-title', provider ? provider.name || '' : ''));
+      box.append(makeElement('div', 'snapshot-note', 'usage not known'));
+      body.append(box);
+    } else {
+      drawSnapshotSection(panelSection(provider), body);
+    }
+  }
+}
+
 // The global section at the top of the page (fac-ook.14): only this Mac's
 // priority floor control, the two limits beside it — how many Runs may build
 // at once and how many projects may be going at once, each with how many
@@ -941,7 +1620,9 @@ function clearAsks(shown) {
 // limit box calls sendRunLimit or sendProjectLimit — an emptied project box
 // sends no limit. The Runs page's information icon stands here too
 // (fac-as77.24.2), opening every Run: beside the go in the floor's row, above
-// the two limits, kept across refreshes with the controls above.
+// the two limits, kept across refreshes with the controls above. Under the
+// floor row stands the GM's own line, of the same kind as a Manager section's
+// (fac-as77.144.3): GM, then what the GM runs on.
 let globalEntry = null;
 
 // One limit beside the floor, in its own place on its own line: its name,
@@ -966,6 +1647,11 @@ function limitBoxes(name, placeholder, zeroWords) {
   box.setAttribute('inputmode', 'numeric');
   box.setAttribute('aria-label', name);
   box.setAttribute('placeholder', placeholder);
+  // The box's label wrapper carries its tappable reach, as a heading choice's
+  // does: an input cannot carry one past its own box (style.css .control-reach).
+  const boxReach = document.createElement('label');
+  boxReach.className = 'control-reach';
+  boxReach.append(box);
   const now = document.createElement('span');
   now.className = 'limit-now';
   const limitMessage = document.createElement('span');
@@ -973,7 +1659,7 @@ function limitBoxes(name, placeholder, zeroWords) {
   const zero = document.createElement('span');
   zero.className = 'limit-zero small-message small-message-help';
   wrapper.append(limitLabel);
-  wrapper.append(box);
+  wrapper.append(boxReach);
   wrapper.append(now);
   wrapper.append(zero);
   wrapper.append(limitMessage);
@@ -1025,8 +1711,11 @@ function renderGlobal(data, container) {
       await sendProjectLimit(projectsLimit.entry, value === '' ? null : value);
     };
 
+    const controlReach = document.createElement('label');
+    controlReach.className = 'control-reach';
+    controlReach.append(control);
     floorRow.append(label);
-    floorRow.append(control);
+    floorRow.append(controlReach);
     floorRow.append(go);
     floorRow.append(message);
     container.append(floorRow);
@@ -1056,90 +1745,52 @@ function renderGlobal(data, container) {
   // raised; no limit (an emptied project box) is not 0 and says nothing.
   globalEntry.runsLimit.zero.textContent = data.run_limit === 0 ? globalEntry.runsLimit.zeroWords : '';
   globalEntry.projectsLimit.zero.textContent = data.project_limit === 0 ? globalEntry.projectsLimit.zeroWords : '';
+  // The GM's own line, of the same kind as a Manager section's, stands here
+  // directly under the priority floor row, starting with GM: no GM running,
+  // or none answered yet, leaves no line (managerBlock).
+  managerBlock('global\0gm', container, data.gm || null, 1, 'GM ');
   const runsHref = runsPageHref(data);
   runsInfoIcon('global\0runs', globalEntry.floorRow, runsHref, null, null);
 }
 
-// A count with the word that agrees with it: '1 project', '2 projects'.
+// When something shown was taken, as the person reads it on his phone: HH:MM, with the
+// date before it for another day than today.
+function asOfWhen(builtAt) {
+  const taken = new Date(builtAt);
+
+  if (Number.isNaN(taken.getTime())) {return '';}
+
+  const day = taken.toDateString() === new Date().toDateString() ? '' : taken.toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ';
+
+  return day + taken.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+}
+
+// A count with the word that agrees with it: '1 project', '2 projects'. A count that is not
+// known (null) is said in words, never as 0: 'Runs not known'.
 function counted(count, word) {
+  if (count === null || count === undefined) {return word[0].toUpperCase() + word.slice(1) + 's not known';}
+
   return count + ' ' + word + (count === 1 ? '' : 's');
 }
 
-// One Manager section's facts as one compact footer row under its heading
-// (fac-as77.24.6, reworked at the person's gate: footer-like tid-bits, not
-// a plain sentence). The model its latest turn answered with stands as a
-// small muted monospace label (style.css .manager-model), its provider
-// prefix left out as an internal word, as the page's Run lines drop it.
-// When that turn was stands short: the time of day alone for today, the
-// day and time for an earlier day, with the full time on the answered
-// item for hover. Then one small item per account window: its label, a
-// thin bar filled to the percent left and coloured by how much is left
-// (half or more green, a fifth or more orange, less red), the percent
-// left beside the bar, and the window's reset rebuilt from the snapshot's
-// instant the way the Usage page draws it. A Manager with no usage spells
-// only its model and time. The row is styled in style.css; its words
-// are only ever set as text, never as markup.
-function managerModelText(model) {
-  const id = String(model || '').split('/').pop();
-
-  return id || String(model || '');
-}
-
-function managerAnswered(at) {
-  const parsed = Date.parse(at);
-
-  if (Number.isNaN(parsed)) {return {text: 'answered ' + at, title: ''};}
-
-  const date = new Date(parsed);
-  const now = new Date();
-  const time = date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
-  const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-  const sameYear = date.getFullYear() === now.getFullYear();
-  const day = date.toLocaleDateString([], sameYear ? {month: 'short', day: 'numeric'} : {month: 'short', day: 'numeric', year: 'numeric'});
-
-  return {text: 'answered ' + (sameDay ? time : day + ', ' + time), title: date.toLocaleString()};
-}
-
-function managerWindowColor(left) {
-  return left >= 50 ? 'green' : left >= 20 ? 'orange' : 'red';
-}
-
-// The row's items as data first, so one formatting pass serves both the
-// change check in managerBlock and the elements it builds: a model item,
-// an answered item, and one window item per window the snapshot reads.
-function managerRowItems(manager) {
-  const items = [{className: 'manager-model', text: managerModelText(manager.model)}];
-
-  if (manager.at) {
-    const answered = managerAnswered(manager.at);
-    items.push({className: 'manager-answered', text: answered.text, title: answered.title});
-  }
-
-  const usage = manager.usage || {};
-
-  for (const [key, label] of [['five_hour', '5h'], ['weekly', 'week']]) {
-    const facts = usage[key];
-
-    if (!facts || typeof facts.left !== 'number' || !Number.isFinite(facts.left)) {continue;}
-
-    const left = Math.max(0, Math.min(100, facts.left));
-    items.push({className: 'manager-window', label, left, color: managerWindowColor(left), reset: resetText(facts.resets_at)});
-  }
-
-  return items;
-}
-
-// Each section's Manager row and the signature of the items it was built
-// from, kept together across refreshes by the section's key like the
-// section itself, so its items are rebuilt only when they change (a
-// reset's ticking wording counts, so a row shown across a minute redraws
-// then) and stand in place under the summary, ahead of the section's
-// Asks; a Manager with no latest turn leaves no row behind. Returns
-// whether a row stands there, which the Asks and sections below it count
-// in their wanted places.
+// One Manager's line under its heading (fac-as77.24.6, fac-as77.144.3): what
+// it runs on and nothing else — its model and thinking level as written
+// (style.css .manager-on), no login, no time of its last answer and no usage
+// bar. Where the facts name the role its session recorded, those words link
+// to that role on the Chains page (onElement in shared.js); where they name
+// none, they stand plain. The GM's line at the top is a line of this same kind
+// (renderGlobal), prefixed with GM so whose it is needs no asking. The line is
+// styled in style.css; its words are only ever set as text, never as markup.
+//
+// Each section's Manager line and the words it was built from, kept together
+// across refreshes by the section's key like the section itself, so it is
+// rebuilt only when they change and stands in place under the summary, ahead
+// of the section's Asks; a Manager with no latest turn leaves no line behind.
+// Returns whether a line stands there, which the Asks and sections below it
+// count in their wanted places.
 const managerRows = new Map();
 
-function managerBlock(key, parent, manager, position) {
+function managerBlock(key, parent, manager, position, prefix = '') {
   let row = managerRows.get(key);
 
   if (!manager) {
@@ -1156,35 +1807,16 @@ function managerBlock(key, parent, manager, position) {
   }
 
   const entry = row.entry;
-  const items = managerRowItems(manager);
-  const signature = JSON.stringify(items);
+  const signature = JSON.stringify([prefix, String(manager.on || ''), manager.role || null]);
 
   if (row.signature !== signature) {
     entry.textContent = '';
+    const words = makeElement('span', 'manager-on');
 
-    for (const item of items) {
-      if (item.className === 'manager-window') {
-        const windowItem = makeElement('span', 'manager-window', '');
-        windowItem.append(makeElement('span', 'manager-window-label', item.label));
-        const track = makeElement('span', 'manager-window-track', '');
-        const fill = makeElement('span', 'manager-window-fill snapshot-color-' + item.color, '');
-        fill.setAttribute('style', 'width:' + item.left + '%');
-        track.append(fill);
-        windowItem.append(track);
-        windowItem.append(makeElement('span', 'manager-window-left', item.left + '% left'));
+    if (prefix) {words.append(makeElement('span', '', prefix));}
 
-        if (item.reset) {windowItem.append(makeElement('span', 'manager-window-reset', item.reset));}
-
-        entry.append(windowItem);
-      } else {
-        const span = makeElement('span', item.className, item.text);
-
-        if (item.title) {span.setAttribute('title', item.title);}
-
-        entry.append(span);
-      }
-    }
-
+    words.append(onElement(String(manager.on || ''), manager.role, 'chains/#'));
+    entry.append(words);
     row.signature = signature;
   }
 
@@ -1195,13 +1827,15 @@ function managerBlock(key, parent, manager, position) {
 
 // An Epic's or a project's live Runs as lines under its section
 // (fac-as77.24.7), from the page's facts: each line is what the Run builds,
-// its Epic where no heading above names it, the node it is on and that
-// node's model, then its Bead's id and Workflow, with a Run waiting on the
-// person marked. The block and the signature of the lines it was built from
-// are kept by the section's key like the Manager row, so the lines are
-// rebuilt only when they change; a section with no Run leaves no block
-// behind. Returns whether a block stands there, which the sections below it
-// count in their wanted places.
+// the node it is on and what that node runs on, with a Run waiting on the
+// person marked and one paused for anything else said to be paused — no
+// Bead's id and no Workflow name, which the Runs page keeps. Where an Epic
+// heading stands above the line, the Epic is named there and not again on
+// the line. The block and the signature of the lines it was built from are
+// kept by the section's key like the Manager row, so the lines are rebuilt
+// only when they change; a section with no Run leaves no block behind.
+// Returns whether a block stands there, which the sections below it count
+// in their wanted places.
 const runLineBlocks = new Map();
 
 function runLinesBlock(key, parent, runs, position) {
@@ -1220,7 +1854,7 @@ function runLinesBlock(key, parent, runs, position) {
     runLineBlocks.set(key, block);
   }
 
-  const lines = runs.map(({title, epic, detail, note, waiting}) => ({title, epic, detail, note, waiting}));
+  const lines = runs.map(({title, step, on, role, waiting, paused}) => ({title, step: paused && !waiting ? (step ? 'paused at ' + step : 'paused') : step, on, role, waiting}));
   const signature = JSON.stringify(lines);
 
   if (block.signature !== signature) {
@@ -1231,8 +1865,14 @@ function runLinesBlock(key, parent, runs, position) {
       row.className = line.waiting ? 'run-line run-line-waiting' : 'run-line';
       row.append(makeElement('span', 'run-line-title', line.title));
 
-      for (const part of ['epic', 'detail', 'note']) {
-        if (line[part]) {row.append(makeElement('span', 'run-line-' + part, line[part]));}
+      if (line.step || line.on) {
+        const detail = makeElement('span', 'run-line-detail');
+
+        if (line.step) {detail.append(makeElement('span', '', line.on ? line.step + ' \u00b7 ' : line.step));}
+
+        if (line.on) {detail.append(onElement(line.on, line.role, 'chains/#'));}
+
+        row.append(detail);
       }
 
       block.entry.append(row);
@@ -1287,10 +1927,15 @@ function renderSettingWarnings(data) {
 function render(data) {
   renderSidebar(data.pages);
   renderSettingWarnings(data);
+  renderProviders(data, document.getElementById('providers'));
   renderGlobal(data, document.getElementById('global'));
+  // A build older than the page's stale limit — and the last state kept after an action,
+  // whatever its age — is served with the time it was taken (its `built_at`, set by the
+  // server for that answer), never as if it were current.
+  const staleWords = data.stale && data.built_at ? ' · as of ' + asOfWhen(data.built_at) : '';
   document.getElementById('counts').textContent =
-    counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.ems, 'Epic Manager') + ' · ' +
-    counted(data.counts.runs, 'Run') + ' in motion';
+    counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.epics, 'Epic') + ' · ' +
+    (data.counts.runs === null || data.counts.runs === undefined ? counted(data.counts.runs, 'Run') : counted(data.counts.runs, 'Run') + ' in motion') + staleWords;
   const main = document.getElementById('projects');
   const runsHref = runsPageHref(data);
   const shown = new Set();
@@ -1308,42 +1953,47 @@ function render(data) {
 
     for (const ask of project.asks || []) { shownAsks.set(keyForAsk(project.project, ask), ask.id); }
 
-    for (const em of project.epic_managers || []) {
-      shown.add(project.project + '\0' + em.label);
+    for (const epic of project.epics || []) {
+      shown.add(project.project + '\0' + epic.id);
 
-      for (const ask of em.asks || []) { shownAsks.set(keyForAsk(project.project, ask), ask.id); }
+      for (const ask of epic.asks || []) { shownAsks.set(keyForAsk(project.project, ask), ask.id); }
     }
   }
 
   clearAsks(shownAsks);
+  // The held line's sections rebuilt below, in page order (fac-as77.24.10).
+  heldSections.length = 0;
 
   for (const [key, entry] of sections) {
-    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }
+    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }
   }
 
   for (const project of data.projects || []) {
-    // A project section holding an Ask, at its own level or under one of its
-    // Epic Managers, is opened by openForNewAsks below (on first load every
-    // Ask is new to it, so the question is seen); a section already on the
-    // page keeps the person's own choice until an Ask new to it arrives.
+    // Every section starts folded and keeps the person's own choice after
+    // that: a question arriving, at the project's level or under an Epic,
+    // does not open it — the number in its heading grows instead.
     // The header's words stop where its priority control stands, and the
-    // project's counts follow the controls: name, priority, go, counts.
-    const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++);
+    // project's counts follow the controls: name, waiting number, priority,
+    // go, counts.
+    const projectEntry = section(project.project, main, project.project + ' ·', projectPosition++, project.open_asks, project.asks_incomplete);
+    heldSections.push({ header: projectEntry.header, words: project.project, waiting: project.open_asks, section: projectEntry.section, parentSection: null });
     const controls = projectControls(project.project, projectEntry.header, project.priority);
     // The project's information icon (fac-as77.24.2): every Run of this
-    // project, under all its Manager panes, and no other project's.
+    // project, and no other project's.
     runsInfoIcon(project.project + '\0runs', projectEntry.header, runsHref, project.project, null);
-    controls.counts.textContent = ' · ' + counted(project.em_count, 'EM') + ' · ' + counted(project.run_count, 'Run');
-    // New to the project means new at its own level or under any of its Epic
-    // Managers: opening only the Epic Manager section would leave its Ask
-    // hidden inside this closed one.
-    openForNewAsks(project.project, projectEntry, project.project,
-      (project.asks || []).concat(...(project.epic_managers || []).map((em) => em.asks || [])));
-    // The project's own Asks first, at its level and never collapsed, before
-    // the Epic Manager sections inside it: each block is placed by its
+    // An Epic count no finished Beads read has answered is None in the facts
+    // and is said in words here, never as 0.
+    const epicsCount = counted(project.open_epics, 'Epic');
+    // Each count in its own part (.heading-count in style.css never breaks), so a heading
+    // wrapping over two lines on the phone cannot part a number from its word (fac-as77.24.10).
+    controls.counts.textContent = '';
+    controls.counts.append(makeElement('span', 'heading-count', epicsCount));
+    controls.counts.append(makeElement('span', 'heading-count', ' · ' + counted(project.run_count, 'Run')));
+    // The project's own Asks first, at its level, before
+    // the Epic sections inside it: each block is placed by its
     // position among them, so they stay first however often data arrives.
     // The Project Manager's own row stands under the summary, ahead of the
-    // project's Asks: the Asks and Epic Manager sections below it count it
+    // project's Asks: the Asks and Epic sections below it count it
     // in their wanted places.
     const projectManagerShown = managerBlock(project.project, projectEntry.section, project.manager, 1);
     let askPosition = projectManagerShown ? 1 : 0;
@@ -1352,32 +2002,37 @@ function render(data) {
       askBlock(project.project, ask, projectEntry.section, askPosition++);
     }
 
-    // The Runs of no Epic, and any whose Epic has no section here, stand
-    // under the project's Asks, ahead of the Epic Manager sections.
+    // The Runs of no Epic stand under the project's Asks, ahead of the
+    // Epic sections.
     const projectRunsShown = runLinesBlock(project.project, projectEntry.section, project.runs, 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length);
-    let emPosition = 0;
+    let epicPosition = 0;
 
-    for (const em of project.epic_managers || []) {
-      const emKey = project.project + '\0' + em.label;
-      // The Epic Manager sections sit under the summary, the Project
+    for (const epic of project.epics || []) {
+      const epicKey = project.project + '\0' + epic.id;
+      // The Epic sections sit under the summary, the Project
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
-      const emEntry = section(emKey, projectEntry.section, (em.epic_title || em.epic || em.label) + ' · ' + counted(em.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + emPosition++);
+      const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++, epic.ask_count, epic.asks_incomplete);
+      heldSections.push({ header: epicEntry.header, words: project.project + ' \u203a ' + (epic.name || epic.id), waiting: epic.ask_count, section: epicEntry.section, parentSection: projectEntry.section });
       // That section's information icon (fac-as77.24.2): only its Epic's Runs.
-      runsInfoIcon(emKey + '\0runs', emEntry.header, runsHref, project.project, em.epic);
-      openForNewAsks(emKey, emEntry, project.project, em.asks || []);
-      const emManagerShown = managerBlock(emKey, emEntry.section, em.manager, 1);
-      let emAskPosition = emManagerShown ? 1 : 0;
+      runsInfoIcon(epicKey + '\0runs', epicEntry.header, runsHref, project.project, epic.id);
+      // The Epic Owner's own row, where one runs: under the summary, ahead
+      // of the Epic's Asks, as a Manager's row stands in its own section.
+      const epicManagerShown = managerBlock(epicKey, epicEntry.section, epic.manager, 1);
+      let epicAskPosition = epicManagerShown ? 1 : 0;
 
-      for (const ask of em.asks || []) {
-        askBlock(project.project, ask, emEntry.section, emAskPosition++);
+      for (const ask of epic.asks || []) {
+        askBlock(project.project, ask, epicEntry.section, epicAskPosition++);
       }
 
-      runLinesBlock(emKey, emEntry.section, em.runs, 1 + (emManagerShown ? 1 : 0) + (em.asks || []).length);
+      runLinesBlock(epicKey, epicEntry.section, epic.runs, 1 + (epicManagerShown ? 1 : 0) + (epic.asks || []).length);
     }
   }
 
   noteQuestions(shownAsks);
+  // Wherever he has scrolled to by now, the held line is refreshed for the
+  // headings this render placed (fac-as77.24.10).
+  updateHeldLine();
 }
 
 const parentOf = (element) => element.parentNode || element.parent;
@@ -1419,6 +2074,17 @@ function showHashTarget() {
   }
 
   if (typeof target.scrollIntoView === 'function') {target.scrollIntoView();}
+
+  // The page's scroll padding (style.css) leaves room for the held line;
+  // the answer message stands above that line while it stands there, so
+  // landing leaves its height too and the question's first line is not
+  // under either (fac-as77.24.10).
+  const above = answerHeight();
+
+  if (above && typeof window !== 'undefined' && typeof window.scrollBy === 'function') {
+    window.scrollBy(0, -above);
+    updateHeldLine();
+  }
 }
 
 async function load() {

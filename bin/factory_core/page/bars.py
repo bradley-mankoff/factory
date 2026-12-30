@@ -31,6 +31,16 @@ _BAR_PROGRAM_ATTEMPTS = {}
 _BAR_PROGRAM_LOCK = threading.Lock()
 
 
+# The snapshot programs running now, by source, and the condition (over the cache lock) one
+# run signals as it ends: a program runs holding no lock, so the main page, which reads the
+# same cache without waiting, is never held behind a slow program running for its own page,
+# and no second run of one program starts beside it (fac-as77.24.16).
+_BAR_PROGRAM_INFLIGHT = set()
+
+
+_BAR_PROGRAM_CONDITION = threading.Condition(_BAR_PROGRAM_LOCK)
+
+
 def bars_folder():
     """The folder the bars publish their snapshots and wanted markers in."""
     return os.path.join(os.path.expanduser("~"), ".local", "state", "bars")
@@ -173,18 +183,28 @@ def run_bar_snapshot_program(source):
 
 
 def _refresh_bar_cache(source):
-    """Runs one bar's snapshot program in the background and caches its answer.
+    """Runs one bar's snapshot program once, caches its answer, and hands it back.
 
-    The main page's stale-or-missing snapshot refresh (bar_snapshot with
-    `wanted` false): the program's answer lands in the same cache the
-    waiting path fills, so the next build serves it inside its refresh
-    window. A program that cannot answer caches nothing, and the attempt
-    already recorded keeps another run from starting sooner.
+    The one run both waiting paths share: a background refresh for a reader
+    that must not wait runs it in a thread of its own (bar_snapshot with
+    `wanted` false, as the main page's providers panel reads it), and a bar's
+    own page runs it in place and waits. The
+    program's answer lands in the cache either way, so the next build serves
+    it inside its refresh window. A program that cannot answer caches
+    nothing, and the attempt already recorded keeps another run from
+    starting sooner. However the run ends the in-flight mark is cleared and
+    the waiters woken, with the answer stored before the waking.
     """
-    fresh = run_bar_snapshot_program(source)
-    if fresh is not None:
-        with _BAR_PROGRAM_LOCK:
-            _BAR_PROGRAM_CACHE[source] = {"at": time.monotonic(), "wall": time.time(), "snapshot": fresh, "refresh": bar_refresh_seconds(fresh)}
+    try:
+        fresh = run_bar_snapshot_program(source)
+        if fresh is not None:
+            with _BAR_PROGRAM_LOCK:
+                _BAR_PROGRAM_CACHE[source] = {"at": time.monotonic(), "wall": time.time(), "snapshot": fresh, "refresh": bar_refresh_seconds(fresh)}
+        return fresh
+    finally:
+        with _BAR_PROGRAM_CONDITION:
+            _BAR_PROGRAM_INFLIGHT.discard(source)
+            _BAR_PROGRAM_CONDITION.notify_all()
 
 
 def _cached_bar_snapshot_newer_than_file(source):
@@ -212,19 +232,23 @@ def bar_snapshot(page, wanted=True):
     """One bar page's snapshot and its plain line: (snapshot or None, line or None).
 
     While the page is open the wanted marker is touched, unless the caller
-    reads for the main page (`wanted` false): the main page needs only a
-    bar's cheap facts, so it never asks the bar for its expensive detail. A fresh file is
+    reads without signalling that somebody looks (`wanted` false), as the
+    main page's providers panel does: such a reader needs only a bar's cheap
+    facts, so it never asks the bar for its expensive detail. A fresh file is
     read as it stands and no process is started for it. A missing or stale
     file runs the snapshot program once — a fresh answer is served from
     that one run until the snapshot's own refreshSeconds pass, and a
     failing program is not asked again sooner — and a stale readable file
     is served when the program cannot answer. With neither, the one plain
-    line is handed back instead of a snapshot. For the main page the one
-    exception is timing: a stale or missing file serves what stands now
+    line is handed back instead of a snapshot. For a reader that does not
+    wait (`wanted` false) the one exception is timing: a stale or missing file serves what stands now
     (the last program answer while it is fresh or newer than the file, else
     the file) and one background run refreshes the cache for the next build,
-    so a main-page build never waits on a bar program that takes seconds
-    under load (fac-as77.24.14). A bar page itself still waits for its fresh
+    so that build never waits on a bar program that takes seconds
+    under load (fac-as77.24.14). No program runs while the cache lock is
+    held: it runs outside it and takes the lock only to store its answer,
+    so a slow program for a bar's own page holds up no other page
+    (fac-as77.24.16). A bar page itself still waits for its fresh
     answer, and falls back to that same newer cached answer — never the older
     file — when its program cannot answer in time.
     """
@@ -235,21 +259,46 @@ def bar_snapshot(page, wanted=True):
     if snapshot is not None and not needs_fresh:
         return snapshot, None
     if os.path.isfile(bar_snapshot_program(source)):
-        with _BAR_PROGRAM_LOCK:
-            now = time.monotonic()
-            cached = _BAR_PROGRAM_CACHE.get(source)
-            if cached is not None and now - cached["at"] < cached["refresh"]:
-                return cached["snapshot"], None
-            attempted = _BAR_PROGRAM_ATTEMPTS.get(source)
-            if attempted is None or now - attempted >= refresh:
+        claimed = False
+        wait_deadline = time.monotonic() + 16
+        with _BAR_PROGRAM_CONDITION:
+            while True:
+                now = time.monotonic()
+                cached = _BAR_PROGRAM_CACHE.get(source)
+                if cached is not None and now - cached["at"] < cached["refresh"]:
+                    return cached["snapshot"], None
+                if source in _BAR_PROGRAM_INFLIGHT:
+                    # A run is already going for this bar. The main page never
+                    # waits for it; the bar's own page waits for its answer,
+                    # bounded as the run itself is (fifteen seconds).
+                    if not wanted:
+                        break
+                    remaining = wait_deadline - now
+                    if remaining <= 0:
+                        break
+                    _BAR_PROGRAM_CONDITION.wait(timeout=remaining)
+                    continue
+                attempted = _BAR_PROGRAM_ATTEMPTS.get(source)
+                if attempted is not None and now - attempted < refresh:
+                    break
                 _BAR_PROGRAM_ATTEMPTS[source] = now
-                if not wanted:
+                _BAR_PROGRAM_INFLIGHT.add(source)
+                claimed = True
+                break
+        if claimed:
+            # The program runs outside every lock and takes the cache lock
+            # only to store its answer, so no page waits behind it here.
+            if not wanted:
+                try:
                     threading.Thread(target=_refresh_bar_cache, args=(source,), daemon=True).start()
-                else:
-                    fresh = run_bar_snapshot_program(source)
-                    if fresh is not None:
-                        _BAR_PROGRAM_CACHE[source] = {"at": now, "wall": time.time(), "snapshot": fresh, "refresh": bar_refresh_seconds(fresh)}
-                        return fresh, None
+                except RuntimeError:
+                    with _BAR_PROGRAM_CONDITION:
+                        _BAR_PROGRAM_INFLIGHT.discard(source)
+                        _BAR_PROGRAM_CONDITION.notify_all()
+            else:
+                fresh = _refresh_bar_cache(source)
+                if fresh is not None:
+                    return fresh, None
     newer = _cached_bar_snapshot_newer_than_file(source)
     if newer is not None:
         return newer, None

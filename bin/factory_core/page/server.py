@@ -277,8 +277,17 @@ class Hub(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
-        if length < 0 or length > 65536:
-            self.answer(400, "application/json", json.dumps({"message": "the request is too long to be one reply"}).encode())
+        # An answer may carry pictures decoded to 20 MB together (actions.PICTURE_LIMIT), which as
+        # the base64 the page sends them in is under 28 MB; every other request keeps the small
+        # limit it has always had. The refusal still comes before any picture is read or saved.
+        limit = 32 * 1024 * 1024 if path == "/answer" else 65536
+        if length < 0 or length > limit:
+            message = (
+                "The answer is too long to be one reply, and pictures together are more than 20 MB, so nothing was changed."
+                if path == "/answer" and length > limit
+                else "the request is too long to be one reply"
+            )
+            self.answer(400, "application/json", json.dumps({"message": message}).encode())
             return
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else None

@@ -128,6 +128,26 @@ function makeButton(text, onclick, label) {
   return button;
 }
 
+// What an agent runs on, as the words a screen already puts them in carry them: a link to
+// that agent's role on the Chains page (`chainsHref` is that page's address from the screen
+// drawing it, with its `#` — `chains/#` from the main page, `../chains/#` from the Runs
+// page) where the facts name a Factory role for it, and the same words as plain text where
+// they name none. A tap on the link stops there, as a tap on a heading control does, so it
+// never folds or opens the section or Run the words stand in; the link itself still opens
+// the Chains page. Callers wrap these words in the span their line already carries, so the
+// link takes that span's colour and place and is drawn as a small button (style.css
+// .on-link).
+function onElement(text, role, chainsHref) {
+  const element = makeElement(role ? 'a' : 'span', role ? 'on-link' : '', text);
+
+  if (role) {
+    element.href = chainsHref + encodeURIComponent(role);
+    element.onclick = (event) => { if (event && event.stopPropagation) {event.stopPropagation();} };
+  }
+
+  return element;
+}
+
 // The sidebar's pages, drawn fresh with each data arrival so a page this
 // Mac gains or loses appears and goes without a reload: Main itself, and
 // each other page it can serve, each address relative to this page (the
@@ -238,4 +258,196 @@ function keepFresh(load, everySeconds = 5) {
   tick();
 
   return loadAgain;
+}
+
+function displayedText(value) {
+  if (!value || typeof value !== 'object') {return 'Unavailable';}
+
+  const now = Date.now();
+
+  if (value.until) {
+    const at = Date.parse(value.until);
+
+    if (!Number.isNaN(at)) {return tickingText((at - now) / 1000, true);}
+  }
+
+  if (value.since) {
+    const at = Date.parse(value.since);
+
+    if (!Number.isNaN(at)) {return tickingText((now - at) / 1000, false);}
+  }
+
+  return typeof value.text === 'string' ? value.text : 'Unavailable';
+}
+
+const SNAPSHOT_COLORS = new Set(['green', 'yellow', 'orange', 'red', 'gray']);
+
+function colorWordClass(word) {
+  return SNAPSHOT_COLORS.has(word) ? ' snapshot-color-' + word : '';
+}
+
+function valueClass(value) {
+  const word = colorWordClass(value && value.color);
+
+  if (word) {return word;}
+
+  return value && (value.value === null || value.value === undefined) ? ' snapshot-unavailable' : '';
+}
+
+function valueSpan(value, baseClass) {
+  return makeElement('span', baseClass + valueClass(value), displayedText(value));
+}
+
+function openableLink(url, className) {
+  // Only a full web address opens: any other one an app writes stays plain text.
+  const safe = typeof url === 'string' && /^https?:\/\//i.test(url);
+  const element = document.createElement(safe ? 'a' : 'span');
+  element.className = className;
+
+  if (safe) {element.href = url;}
+
+  return element;
+}
+
+function sectionHeader(section, container) {
+  if (section.title) {container.append(makeElement('div', 'snapshot-section-title', section.title));}
+
+  if (section.subtitle) {container.append(makeElement('div', 'snapshot-section-subtitle', section.subtitle));}
+}
+
+function meterFill(item) {
+  const fill = makeElement('div', 'snapshot-meter-fill' + colorWordClass(item.value && item.value.color));
+  const percent = Math.round(Math.min(1, Math.max(0, item.fraction)) * 10_000) / 100;
+  fill.setAttribute('style', 'width:' + percent + '%');
+
+  return fill;
+}
+
+function renderMeters(section, container) {
+  for (const item of section.items || []) {
+    const row = makeElement('div', 'snapshot-meter');
+    const head = makeElement('div', 'snapshot-meter-row');
+    head.append(makeElement('span', 'snapshot-meter-name', item.name || ''));
+    head.append(valueSpan(item.value, 'snapshot-meter-value'));
+    row.append(head);
+
+    if (typeof item.fraction === 'number' && Number.isFinite(item.fraction)) {
+      const track = makeElement('div', 'snapshot-meter-track');
+      track.append(meterFill(item));
+      row.append(track);
+    }
+
+    const resetWording = resetText(item.resetsAt);
+
+    if (resetWording) {
+      row.append(makeElement('div', 'snapshot-meter-reset', resetWording));
+    }
+
+    if (item.note) {row.append(makeElement('div', 'snapshot-meter-note', item.note));}
+
+    container.append(row);
+  }
+}
+
+const alignClass = (column) => column.align === 'right' || column.align === 'center' ? ' snapshot-align-' + column.align : '';
+
+const searchInputs = new Map();
+
+function renderList(section, container, sectionIndex) {
+  const columns = section.columns || [];
+  const rows = [];
+  const searchable = Boolean(section.searchable && section.searchColumn);
+  let search = null;
+
+  if (searchable) {
+    const key = section.id || 'section-' + sectionIndex;
+    search = searchInputs.get(key);
+
+    if (!search) {
+      search = document.createElement('input');
+      search.className = 'snapshot-search';
+      search.setAttribute('type', 'search');
+      search.setAttribute('placeholder', 'Search');
+      searchInputs.set(key, search);
+    }
+
+    container.append(search);
+  }
+
+  const heading = makeElement('div', 'snapshot-columns');
+
+  for (const column of columns) {
+    heading.append(makeElement('span', 'snapshot-column' + alignClass(column), column.title || ''));
+  }
+
+  container.append(heading);
+
+  for (const entry of section.rows || []) {
+    const row = makeElement('div', 'snapshot-row');
+
+    for (const column of columns) {
+      const cell = entry.cells ? entry.cells[column.id] : undefined;
+      row.append(cell ? valueSpan(cell, 'snapshot-cell' + alignClass(column)) : makeElement('span', 'snapshot-cell' + alignClass(column) + ' snapshot-unavailable', 'Unavailable'));
+    }
+
+    container.append(row);
+    const searched = entry.cells && entry.cells[section.searchColumn];
+    rows.push({element: row, text: searched ? displayedText(searched).toLowerCase() : ''});
+  }
+
+  if (search) {
+    const applyFilter = () => {
+      const query = String(search.value || '').toLowerCase();
+
+      for (const row of rows) {row.element.hidden = query !== '' && !row.text.includes(query);}
+    };
+
+    search.oninput = applyFilter;
+    applyFilter();
+  }
+
+  if (section.note) {container.append(makeElement('div', 'snapshot-note', section.note));}
+}
+
+function renderLinks(section, container) {
+  for (const item of section.items || []) {
+    const link = openableLink(item.url, 'snapshot-link');
+    link.append(makeElement('span', 'snapshot-link-title', item.title || ''));
+
+    if (item.subtitle) {link.append(makeElement('span', 'snapshot-link-subtitle', item.subtitle));}
+
+    container.append(link);
+  }
+}
+
+// One snapshot section as every screen that shows one draws it: the menu bar
+// pages (Usage and Memory, bar.js) and the main page's providers panel alike,
+// so a section is drawn one way only and no second drawing stands beside this
+// one. A section of no known kind draws nothing and hands back null.
+function drawSnapshotSection(section, container, sectionIndex) {
+  const box = makeElement('section', 'snapshot-section');
+  sectionHeader(section, box);
+
+  if (section.kind === 'figures') {
+    for (const item of section.items || []) {
+      const row = makeElement('div', 'snapshot-figure');
+      row.append(makeElement('span', 'snapshot-figure-name', item.name || ''));
+      row.append(valueSpan(item.value, 'snapshot-value'));
+      box.append(row);
+    }
+  } else if (section.kind === 'meters') {
+    renderMeters(section, box);
+  } else if (section.kind === 'list') {
+    renderList(section, box, sectionIndex);
+  } else if (section.kind === 'links') {
+    renderLinks(section, box);
+  } else if (section.kind === 'notice') {
+    box.append(makeElement('div', 'snapshot-notice' + colorWordClass(section.color), section.text || ''));
+  } else {
+    return null;
+  }
+
+  container.append(box);
+
+  return box;
 }

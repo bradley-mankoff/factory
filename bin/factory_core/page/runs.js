@@ -99,17 +99,35 @@ function nowLine(run) {
 
   if (run.step) {line.append(makeElement('span', 'run-step', run.step));}
 
-  if (run.on) {line.append(makeElement('span', 'run-on', run.on));}
+  if (run.on) {
+    const on = makeElement('span', 'run-on');
+    const link = onElement(run.on, run.role, '../chains/#');
+    on.append(link);
+
+    // Registered like the fold buttons and the question link, so a redraw with new facts gives
+    // the keyboard back to this link where it stood (draw() below), instead of dropping it.
+    if (run.role) {reachable.set('model:' + run.id, link);}
+
+    line.append(on);
+  }
 
   return line;
 }
 
-function stepLine(step) {
+function stepLine(runId, step) {
   const line = makeElement('div', 'step step-' + step.state);
   line.append(makeElement('span', 'step-name', step.name));
 
   // What the step going now runs on already stands above, under the Run's name.
-  if (step.on && step.state !== 'now') {line.append(makeElement('span', 'run-on', step.on));}
+  if (step.on && step.state !== 'now') {
+    const on = makeElement('span', 'run-on');
+    const link = onElement(step.on, step.role, '../chains/#');
+    on.append(link);
+
+    if (step.role) {reachable.set('model:' + runId + ':' + step.name, link);}
+
+    line.append(on);
+  }
 
   if (step.since) {line.append(timeSpan(step.since));}
 
@@ -125,7 +143,7 @@ function card(key, state, title, atTheEnd, line, opened) {
   return element;
 }
 
-const runCard = (run) => card('run:' + run.id, run.state, run.title, timeSpan(run.since), nowLine(run), [...run.steps.map(stepLine), makeElement('div', 'run-note', run.note)]);
+const runCard = (run) => card('run:' + run.id, run.state, run.title, timeSpan(run.since), nowLine(run), [...run.steps.map((step) => stepLine(run.id, step)), makeElement('div', 'run-note', run.note)]);
 
 // The ones that wait for him first, and the rest in the order they came.
 const cards = (runs) => [...runs].sort((one, other) => Number(other.state === 'asks') - Number(one.state === 'asks')).map(runCard);

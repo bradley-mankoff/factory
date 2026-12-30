@@ -1,14 +1,19 @@
 """What the person may do from the page, and who counts as the person. An action needs the key the page
 was served with, and comes from this Mac itself or over Tailscale from the person's own login.
 """
+import base64
 import functools
 import json
 import os
+import re
 import secrets
 import subprocess
 from factory_core import settings, upkeep as upkeep_module
+from factory_core.answers import RECORDED_BUT
 from factory_core.page.freshness import invalidate_cache
 from factory_core.page.main_screen import roadmap_entry
+from factory_core.asks import bare_yes_or_no
+from factory_core.page.questions import forget_answered_ask
 from factory_core.page.reading import bd_timeout_seconds, earliest_root_bead, profile_value, project_beads, repo_named
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import below_priority_floor, priority_floor
@@ -164,6 +169,118 @@ def refusal(handler, not_the_person):
     return None if from_the_person else not_the_person
 
 
+# Pictures an answer may carry (fac-as77.24.12): how much together, and the one sentence each refusal is
+# said in, so a refused picture changes nothing and says so plainly.
+PICTURE_LIMIT = 20 * 1024 * 1024
+NOT_A_PICTURE = "A picture is not a JPEG, PNG, GIF or WebP picture, so nothing was changed."
+PICTURES_UNREADABLE = "The pictures could not be read, so nothing was changed."
+PICTURES_TOO_LARGE = "The pictures are more than 20 MB together, so nothing was changed."
+# The folder under the Factory's own root that holds one folder for each question's pictures.
+ANSWER_PICTURES = os.path.join(FACTORY_ROOT, "answer-pictures")
+
+
+def _picture_kind(raw):
+    """The extension a picture's content earns — jpg, png, gif or webp — or None when it is none of them.
+
+    Judged by content alone: a name or a type the sender claims is never asked, so a PNG called
+    photo.jpg is saved as a PNG and words called photo.jpg save nothing.
+    """
+    if raw[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _decoded_pictures(raw):
+    """The pictures one `pictures` list carries, as (bytes, extension) pairs, or the one sentence
+    refusing them. Each entry's `data` is base64, bare or as the data URL a browser's FileReader
+    reads a chosen file as; anything else, or content no picture kind matches, is refused whole."""
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list):
+        return [], PICTURES_UNREADABLE
+    decoded = []
+    for entry in raw:
+        data = entry.get("data") if isinstance(entry, dict) else None
+        if not isinstance(data, str) or not data.strip():
+            return [], NOT_A_PICTURE
+        data = data.strip()
+        if data.startswith("data:"):
+            header, comma, data = data.partition(",")
+            if not comma or ";base64" not in header.lower():
+                return [], NOT_A_PICTURE
+        try:
+            picture = base64.b64decode(data, validate=True)
+        except ValueError:
+            return [], NOT_A_PICTURE
+        kind = _picture_kind(picture)
+        if kind is None:
+            return [], NOT_A_PICTURE
+        decoded.append((picture, kind))
+    return decoded, None
+
+
+def _write_pictures(bead, ask_id, groups):
+    """Saves decoded pictures in this question's folder, readable by this account alone, and hands
+    back each group's full paths in the order they were sent. A name already taken is passed
+    over, never written over."""
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{bead}-{ask_id}").strip("-.") or "question"
+    folder = os.path.join(ANSWER_PICTURES, name)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    os.chmod(ANSWER_PICTURES, 0o700)
+    os.chmod(folder, 0o700)
+    paths_by_group = []
+    number = 0
+    for group in groups:
+        paths = []
+        for picture, kind in group:
+            number += 1
+            attempt = 1
+            while True:
+                suffix = "" if attempt == 1 else f"-{attempt}"
+                path = os.path.join(folder, f"picture-{number}{suffix}.{kind}")
+                try:
+                    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError:
+                    attempt += 1
+                    continue
+                break
+            with os.fdopen(descriptor, "wb") as saved:
+                os.fchmod(saved.fileno(), 0o600)
+                saved.write(picture)
+            paths.append(path)
+        paths_by_group.append(paths)
+    return paths_by_group
+
+
+def _words_with_paths(words, paths):
+    """The person's words with each saved picture's full path on a line of its own after them."""
+    if not paths:
+        return words
+    joined = "\n".join(paths)
+    return f"{words}\n{joined}" if words else joined
+
+
+def _answer_with_pictures(entry, paths):
+    """One round answer as it goes to `factory answer --answers`: the pictures the page sent
+    taken out, and the saved paths put in as `pictures`, named as pictures so that command
+    stands each path whole at this card's number — after its words or its yes, or alone where
+    the picture is its whole answer. An entry whose words are not text is left as it stands
+    for that command to refuse."""
+    stands = {key: value for key, value in entry.items() if key != "pictures"}
+    if not paths:
+        return stands
+    if not isinstance(entry.get("words", ""), str):
+        return stands
+    stands["pictures"] = list(paths)
+    return stands
+
+
 def answer_ask(payload):
     """Records one answer the way answering in the asking Manager's pane would.
 
@@ -172,6 +289,18 @@ def answer_ask(payload):
     round, `answers`: its cards' answers by number, each with `yes` true or with typed
     `words`, which go to `factory answer --answers` on standard input so the words are
     recorded by number exactly as the command records a pane answer.
+
+    An answer may also carry pictures: `pictures` beside the words, or on one round
+    card's answer, each a JPEG, PNG, GIF or WebP judged by its content and 20 MB
+    together at most. They are saved first, alone-readable in one folder for this
+    question under the Factory's own folder, and each full path goes after the words
+    (after a card's yes or words, at its number) on a line of its own, so the comment
+    and the Notice the asking Manager gets name them where the words stand. A picture
+    alone is an answer. Every picture is checked before any is saved, and a saved
+    picture is never deleted afterwards — also when the answer it came with is then
+    refused: a spare file costs nothing. A demo's approval takes no words, so a
+    picture on its Yes is refused here as the page refuses it: a picture goes with
+    Send back.
 
     `factory answer --ask` reads the question afresh and records nothing unless it is
     the one that id names, so nothing is looked up here first. It runs in the project's
@@ -206,25 +335,60 @@ def answer_ask(payload):
         # factory answer reads the list and refuses what it cannot record.
         if decision:
             return 400, "answers by number carry their own yes or words, so no decision stands beside them"
-    elif not isinstance(words, str) or not words.strip():
+    elif words is None:
+        words = ""
+    elif not isinstance(words, str):
         return 400, "the answer needs the person's words"
     else:
         words = words.strip()
+    plain_pictures, refused = _decoded_pictures(payload.get("pictures"))
+    if refused:
+        return 400, refused
+    card_pictures = []
+    if isinstance(answers, list):
+        for entry in answers:
+            decoded, refused = _decoded_pictures(entry.get("pictures") if isinstance(entry, dict) else None)
+            if refused:
+                return 400, refused
+            card_pictures.append(decoded)
+    if sum(len(picture) for group in [plain_pictures, *card_pictures] for picture, _kind in group) > PICTURE_LIMIT:
+        return 400, PICTURES_TOO_LARGE
+    if answers is not None and plain_pictures:
+        return 400, "Pictures for a round go on a card, so nothing was changed."
+    if run and decision == "yes" and plain_pictures:
+        return 400, "A picture goes with Send back on a demo, so nothing was changed."
+    if answers is None and not words and not plain_pictures:
+        return 400, "the answer needs the person's words"
     repo = repo_named(project)
     if repo is None:
         return 404, f"no project named {project} is on this Mac's project list"
+    if run and decision not in ("yes", "no"):
+        return 400, "tap Yes to approve it, or Send back with what to change"
+    plain_paths, card_paths = [], [[] for _entry in card_pictures]
+    try:
+        if any(plain_pictures):
+            [plain_paths] = _write_pictures(bead, ask_id, [plain_pictures])
+        elif any(card_pictures):
+            card_paths = _write_pictures(bead, ask_id, card_pictures)
+    except OSError:
+        return 502, "The pictures could not be saved, so the answer was not recorded."
     given = None
     if run:
         if decision == "yes":
             arguments = [run, "approve"]
-        elif decision == "no":
-            arguments = [run, "reject", words]
         else:
-            return 400, "tap Yes to approve it, or Send back with what to change"
+            arguments = [run, "reject", _words_with_paths(words, plain_paths)]
     elif answers is not None:
-        arguments, given = [bead, "--answers"], json.dumps(answers)
+        if isinstance(answers, list):
+            recorded = [_answer_with_pictures(entry, paths) if isinstance(entry, dict) else entry for entry, paths in zip(answers, card_paths)]
+        else:
+            recorded = answers
+        arguments, given = [bead, "--answers"], json.dumps(recorded)
     else:
-        arguments = [*([f"--{decision}"] if decision else []), bead, words]
+        # A typed bare yes or no beside pictures keeps its mark: the paths appended
+        # after it are not his words, so the flag is sent as his Yes tap would send it.
+        marked = decision or (bare_yes_or_no(words) if plain_paths else "")
+        arguments = [*([f"--{marked}"] if marked else []), bead, _words_with_paths(words, plain_paths)]
     env = _as_the_person()
     try:
         result = subprocess.run(
@@ -234,8 +398,21 @@ def answer_ask(payload):
     except OSError as error:
         return 502, f"factory answer could not be run: {error}"
     # The answered Ask is gone, or another stands where the page showed this one, so
-    # the next poll must rebuild rather than serve the build that still shows it.
-    invalidate_cache()
+    # the next poll must rebuild rather than serve the build that still shows it. The
+    # last state is kept behind that rebuild, for a poll that times out on it or finds
+    # it failing (fac-as77.24.16): this Ask is taken out of it where the answer was
+    # recorded — exit 0, or factory answer's own 3 where the answer is in state and
+    # only what followed it failed (its Notice, or the Bead comment behind a gate's
+    # answer) — and left in it on every other exit, where the answer did not get into
+    # state and its still-open question (and the page's typed words under it) stays.
+    # A round answered by number is answered whole, so it leaves with the rest. The
+    # answered question also leaves the memory of questions last shown at the same
+    # moment, by its id, so a build or quick re-read that read it before the answer
+    # cannot write it back, and no unfinished read merges it back while it cannot finish.
+    recorded = result.returncode in (0, RECORDED_BUT)
+    if recorded:
+        forget_answered_ask(repo, bead, run, ask_id)
+    invalidate_cache((project, bead, run) if recorded else None)
     if result.returncode != 0:
         return 409, (result.stderr or result.stdout).strip() or "factory answer refused the answer"
     return 200, result.stderr.strip()

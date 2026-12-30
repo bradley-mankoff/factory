@@ -2,11 +2,14 @@
 Runs page, where each stands under the Epic that holds its Bead and that Epic's project, whichever pane
 started it. name_of is the one place that names a Run, and a build waiting to start, for both.
 """
+import copy
+import threading
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
 from factory_core import epics, record, runs
-from factory_core.page.reading import beads_by_id, beads_of_projects, name_order
+from factory_core.page.chains_screen import factory_roles
+from factory_core.page.reading import archon_timeout_seconds, beads_by_id, beads_of_projects, name_order
 from factory_core.projects import is_root_bead
 
 # What a Runs page's address can keep, by project and by Epic id. The information icons on the main
@@ -70,17 +73,55 @@ def _steps_known(going):
     """
     found = {}
     for row in record.read(
-        f"SELECT run, node, login, model, thinking_level, started_at FROM sessions WHERE kind = 'run-step' AND run IN ({', '.join('?' * len(going))}) ORDER BY started_at",
+        f"SELECT run, node, role, login, model, thinking_level, started_at FROM sessions WHERE kind = 'run-step' AND run IN ({', '.join('?' * len(going))}) ORDER BY started_at",
         [run.id for run in going],
     ) if going else []:
         found.setdefault(row["run"], {})[runs.step_name(row["node"])] = row
     return found
 
 
-def _on(step):
-    """What a step runs on as the person asked to read it, login/model/thinking level, "" where the
+def current_step_logins(going):
+    """The login each going Run's current step runs on, from the record, one per Run that has one.
+
+    A step that is over contributes nothing: only the row of the step the Run
+    is on now is read, so a login a finished step ran on is not in use. Where
+    Archon cannot say which Runs are going (`going` None) there are none to
+    read, and the caller says the Runs' providers are not known.
+    """
+    if not going:
+        return []
+    known = _steps_known(going)
+    logins = []
+    for run in going:
+        login = (known.get(run.id, {}).get(run.step, {}) or {}).get("login")
+        if login:
+            logins.append(login)
+    return logins
+
+
+def _on(step, with_login=True):
+    """What a step or a Manager runs on as the person asked to read it: login/model/thinking level, or
+    model/thinking level alone where `with_login` is false, as the main page shows it. "" where the
     record names nothing yet."""
-    return "/".join(part for part in (step.get("login"), step.get("model"), step.get("thinking_level")) if part)
+    parts = (step.get("login"), step.get("model"), step.get("thinking_level")) if with_login else (step.get("model"), step.get("thinking_level"))
+    return "/".join(part for part in parts if part)
+
+
+def _known_role(role, roles):
+    """The role a recorded session names, where it stands checked or unchecked, else None.
+
+    `roles` is the Factory's roles as `factory_roles` reads them now, or None where
+    that list could not be read. None and "" — a session that recorded no role —
+    give None, as does a recorded role the answered list does not hold, such as one
+    a retired Chain still names in a session row: the screen shows the model
+    without a link for those. Where the list itself never arrived (`roles` None)
+    the recorded role stands as recorded, unchecked: an answer that never arrived
+    is missing, never read as none (docs/conventions/running-other-tools.md
+    rule 2), and the Chains page opens safely folded at a name it does not hold,
+    so one failed read cannot take every link on both pages away with it."""
+    if not isinstance(role, str) or not role:
+        return None
+    return role if roles is None or role in roles else None
 
 
 def _by_project_and_id(beads):
@@ -88,9 +129,13 @@ def _by_project_and_id(beads):
     return {project: beads_by_id(rows) for project, rows in beads.items()}
 
 
-def _facts(going, by_project):
-    """Each Run going, with what both screens show of it."""
+def _facts(going, by_project, with_login=True):
+    """Each Run going, with what both screens show of it: each step's `on` beside its `role`,
+    and the Run's own `on` and `role` from the step it is on now, each role the one its
+    session recorded where the Factory has it or where the list of its roles could not
+    be read — then it stands unchecked — else None (`_known_role`)."""
     known = _steps_known(going)
+    roles = factory_roles() if going else None
     found = []
     for run in going:
         steps = known.get(run.id, {})
@@ -98,7 +143,7 @@ def _facts(going, by_project):
         shown = []
         for place, name in enumerate(run.steps):
             step = steps.get(name, {})
-            entry = {"name": name, "on": _on(step), "state": "now" if name == run.step else "done" if place < done else "next"}
+            entry = {"name": name, "on": _on(step, with_login), "role": _known_role(step.get("role"), roles), "state": "now" if name == run.step else "done" if place < done else "next"}
             if name == run.step:
                 # Archon's start first: the record's may be an earlier round's.
                 entry["since"] = run.step_started_at or step.get("started_at") or run.started_at
@@ -106,21 +151,43 @@ def _facts(going, by_project):
         found.append({
             **name_of(run.bead, run.workflow, run.asked, by_project.get(run.project, {}))._asdict(),
             "id": run.id, "project": run.project, "paused": run.status == "paused", "since": run.started_at,
-            "step": runs.step_label(run), "on": _on(steps.get(run.step, {})), "steps": shown,
+            "step": runs.step_label(run), "on": _on(steps.get(run.step, {}), with_login), "role": _known_role(steps.get(run.step, {}).get("role"), roles), "steps": shown,
         })
     return found
 
 
+# The Run lines last read for each project, by project name: while Archon cannot say which Runs are
+# going, the lines last shown keep their project's place on the page (its counts say the Runs are
+# not known), as an unfinished gates read keeps the gates last shown (fac-as77.24.16).
+_LAST_RUN_LINES = {}
+
+
+_LAST_RUN_LINES_LOCK = threading.Lock()
+
+
 def run_lines_by_project(going, beads):
-    """The main page's Run lines, by project, named from each project's `beads`, the paused ones first.
-    None show while Archon cannot say which Runs are `going`."""
+    """The main page's Run lines, by project, named from each project's `beads`,
+    beside whether `going` was read at all: (lines, known). While Archon cannot say which Runs are
+    going (`going` None) the lines last shown stand and known is False, so no count is made from
+    them. A line shows what the Run builds and what its step runs on only — its
+    step, its model and thinking level, no login — and no Bead id and no Workflow name, which the Runs page keeps.
+    The step, the `on` words and the step session's `role` stand as separate fields, as a step
+    entry and a Manager's facts carry them, so the screen can link the `on` words alone to
+    that role on the Chains page and leave the step's name plain text. Whether a paused Run
+    waits for the person is not known here: `group_into_epics` says it from the questions."""
+    global _LAST_RUN_LINES
+    if going is None:
+        with _LAST_RUN_LINES_LOCK:
+            return copy.deepcopy(_LAST_RUN_LINES), False
     lines = {}
-    for run in sorted(_facts(going or [], _by_project_and_id(beads)), key=lambda run: not run["paused"]):
+    for run in _facts(going, _by_project_and_id(beads), with_login=False):
         lines.setdefault(run["project"], []).append({
-            **{name: run[name] for name in ("id", "epic_id", "epic", "title", "note")},
-            "waiting": run["paused"], "detail": " · ".join(part for part in (run["step"], run["on"]) if part),
+            "id": run["id"], "epic_id": run["epic_id"], "title": run["title"],
+            "paused": run["paused"], "step": run["step"], "on": run["on"], "role": run["role"],
         })
-    return lines
+    with _LAST_RUN_LINES_LOCK:
+        _LAST_RUN_LINES = copy.deepcopy(lines)
+    return lines, True
 
 
 def _keeps(kept, project, epic_id):
@@ -142,7 +209,7 @@ def _starts_waiting(starts, kept, by_project):
 def _run_shown(run, asked):
     """One Run as the page gets it. It `asks` while an open question waits for it, and `asked` holds those Runs."""
     state = "building" if not run["paused"] else "asks" if run["id"] in asked else "paused"
-    return {"state": state, **{name: run[name] for name in ("id", "title", "note", "since", "step", "on", "steps")}}
+    return {"state": state, **{name: run[name] for name in ("id", "title", "note", "since", "step", "on", "role", "steps")}}
 
 
 def _project_shown(project, going, asked):
@@ -164,7 +231,7 @@ def runs_page(query, questions):
     question on the main page waits for."""
     named = parse_qs(query or "")
     kept = {name: named[name][0] for name in FILTERS if named.get(name)}
-    going, starts = runs.going(), runs.waiting()
+    going, starts = runs.going(timeout=archon_timeout_seconds()), runs.waiting()
     projects_named = {run.project for run in going or []} | {start["project"] for start in starts} | {kept.get("project", "")}
     by_project = _by_project_and_id(beads_of_projects(projects_named))
     shown = dict(kept)
