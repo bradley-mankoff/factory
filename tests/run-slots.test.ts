@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised, root, stopManager } from "./fixtures/factory-home.ts";
 import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
-import type { Answer, ArchonRun, Home } from "./fixtures/factory-home.ts";
+import type { Answer, ArchonRun, Home, Json } from "./fixtures/factory-home.ts";
 
 type Start = { folder?: string; env?: NodeJS.ProcessEnv };
 
@@ -81,6 +81,13 @@ const notices = (mac: Home, pane: string): Array<string> => {
 	return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
 };
 
+/** Puts an order on a project's root Bead in its stand-in Beads, as the Epics the Human has placed stand there. */
+const setEpicOrder = (folder: string, order: Array<string>): void => {
+	const path = join(folder, ".beads", "stand-in.json");
+	const beads = promised<Array<{ id: string; labels?: Array<string>; metadata?: Record<string, string> }>>(readFileSync(path, "utf8"));
+	writeFileSync(path, JSON.stringify(beads.map((bead) => bead.labels?.includes("project-root") ? { ...bead, metadata: { ...(bead.metadata ?? {}), epic_order: order.join(",") } } : bead)));
+};
+
 /** A Bead's priority in a project's stand-in Beads, set as bd would store it. */
 const setPriority = (folder: string, id: string, priority: number): void => {
 	const path = join(folder, ".beads", "stand-in.json");
@@ -114,7 +121,7 @@ void test("with no free place a start says that it waits and why it stands where
 	const said = build(mac, appa, "appa-epic1.1");
 
 	assert.match(said, /queued for a free Run slot: factory-build Run for Bead appa-epic1\.1 is place 1 of 1 in the queue/);
-	assert.ok(said.includes("Its project is P2, its Epic is P1 and the piece is P2."), said);
+	assert.ok(said.includes("Its project is P2, its Epic is P1, 1st in its level and the piece is P2."), said);
 	assert.match(said, /1 Run may build at once and 1 already does: factory-research Run for Bead other-1/, "it names what builds");
 	assert.deepEqual(started(mac), []);
 
@@ -322,14 +329,14 @@ void test("requests that stand after a restart start each exactly once, by proje
 	assert.deepEqual(waiting(mac), []);
 });
 
-/** What a person can raise while a start waits, and which start that moves ahead. */
-for (const raised of ["appb-epic1.1", "appb-epic1", "appb-root"]) {
-	void test(`${raised} raised to P0 between two looks changes which start goes next`, () => {
+/** What a person can raise while a start waits, and which start then goes next: the level raised is the level compared, and no other. */
+for (const [raised, appbPriority, next] of [["appb-epic1.1", 2, "appb-epic1.1"], ["appb-epic1", 3, "appa-epic1.2"], ["appb-root", 3, "appb-epic1.1"]] as const) {
+	void test(`${raised} raised to P0 between two looks: ${next} starts next`, () => {
 		const mac = withPlaces(1);
 		mac.runs([otherRun()]);
 		const appa = mac.project("appa", { priority: 2, beads: [epic("appa-epic1", 1), piece("appa-epic1.1", 1, "appa-epic1"), piece("appa-epic1.2", 1, "appa-epic1")] });
-		// The raised piece only leads inside its own project, so its project is not behind the other.
-		const appb = mac.project("appb", { priority: raised === "appb-epic1.1" ? 2 : 3, beads: [epic("appb-epic1", 1), piece("appb-epic1.1", 2, "appb-epic1")] });
+		// The raised piece leads only where project and Epic already tie; the raised root is the project's own level.
+		const appb = mac.project("appb", { priority: appbPriority, beads: [epic("appb-epic1", 1), piece("appb-epic1.1", 2, "appb-epic1")] });
 		build(mac, appa, "appa-epic1.1");
 		build(mac, appa, "appa-epic1.2");
 		build(mac, appb, "appb-epic1.1");
@@ -340,7 +347,7 @@ for (const raised of ["appb-epic1.1", "appb-epic1", "appb-root"]) {
 		setPriority(appb, raised, 0);
 		mac.runs([]);
 		look(mac);
-		assert.deepEqual(started(mac), ["appa-epic1.1", "appb-epic1.1"]);
+		assert.deepEqual(started(mac), ["appa-epic1.1", next]);
 	});
 }
 
@@ -553,32 +560,105 @@ void test("without room Beads are read for a new request, and otherwise only whe
 	look(mac);
 	assert.equal(bdCalls(), asked);
 	look(mac, { FACTORY_RUN_LEVELS_OLD_SECONDS: "0" });
-	assert.equal(waiting(mac)[0]?.why, "Its project is P2, its Epic is P1 and the piece is P4.", "the screens show the level as it is now");
+	assert.equal(waiting(mac)[0]?.why, "Its project is P2, its Epic is P1, 1st in its level and the piece is P4.", "the screens show the level as it is now");
 });
 
-void test("a P0 Epic lifts its builds ahead of every project, and a P0 piece only ahead within its own", () => {
+void test("the Epic that stands first in its level starts first, though the other asked earlier and its piece stands higher in its Epic", () => {
 	const mac = withPlaces(1);
 	mac.runs([otherRun()]);
-	const appb = mac.project("appb", { priority: 1, beads: [epic("appb-epic1", 1), piece("appb-epic1.1", 1, "appb-epic1")] });
-	const appd = mac.project("appd", { priority: 4, beads: [epic("appd-epic0", 0), piece("appd-epic0.1", 3, "appd-epic0")] });
-	const appe = mac.project("appe", { priority: 2, beads: [epic("appe-epic1", 1), piece("appe-epic1.1", 1, "appe-epic1"), epic("appe-epic3", 3), piece("appe-epic3.1", 0, "appe-epic3")] });
-	build(mac, appe, "appe-epic1.1");
-	build(mac, appb, "appb-epic1.1");
-	build(mac, appe, "appe-epic3.1");
-	const lifted = build(mac, appd, "appd-epic0.1");
+	const appa = mac.project("appa", { priority: 2, beads: [epic("appa-first", 1), piece("appa-first.1", 3, "appa-first"), epic("appa-second", 1), piece("appa-second.1", 0, "appa-second")] });
+	setEpicOrder(appa, ["appa-first", "appa-second"]);
+	build(mac, appa, "appa-second.1");
+	build(mac, appa, "appa-first.1");
 
-	const liftedWhy = "Its project is P4, its Epic is P0 and the piece is P3. Its Epic is P0, an emergency, so it goes ahead of every project's ordinary work.";
-	const ordinaryWhy = "Its project is P1, its Epic is P1 and the piece is P1.";
-	assert.match(lifted, /place 1 of 4 in the queue/);
-	assert.ok(lifted.includes(liftedWhy), lifted);
-	assert.deepEqual(waiting(mac).slice(0, 2), [
-		{ project: "appd", asked: "appd-epic0.1", bead: "appd-epic0.1", pane: "pm-appd", workflow: "factory-build", what: "factory-build Run for Bead appd-epic0.1", follows: "", why: liftedWhy },
-		{ project: "appb", asked: "appb-epic1.1", bead: "appb-epic1.1", pane: "pm-appb", workflow: "factory-build", what: "factory-build Run for Bead appb-epic1.1", follows: "", why: ordinaryWhy },
+	assert.deepEqual(waitingBeads(mac), ["appa-first.1", "appa-second.1"], "the first Epic in the project's order goes first, whichever piece asked first or stands higher in its Epic");
+	assert.deepEqual(waiting(mac).map((entry) => entry.why), [
+		"Its project is P2, its Epic is P1, 1st in its level and the piece is P3.",
+		"Its project is P2, its Epic is P1, 2nd in its level and the piece is P0.",
+	], "the words that say why name the Epic's place in its level");
+	assert.deepEqual(goInTurn(mac), ["appa-first.1", "appa-second.1"]);
+});
+
+void test("between two projects at one level, a first Epic's piece starts before a third Epic's, though the third asked first", () => {
+	const mac = withPlaces(1);
+	mac.runs([otherRun()]);
+	const appa = mac.project("appa", { priority: 1, beads: [epic("appa-one", 1), piece("appa-one.1", 2, "appa-one"), epic("appa-two", 1), piece("appa-two.1", 2, "appa-two"), epic("appa-three", 1), piece("appa-three.1", 2, "appa-three")] });
+	setEpicOrder(appa, ["appa-one", "appa-two", "appa-three"]);
+	const appb = mac.project("appb", { priority: 1, beads: [epic("appb-one", 1), piece("appb-one.1", 2, "appb-one")] });
+	build(mac, appa, "appa-three.1");
+	build(mac, appa, "appa-two.1");
+	build(mac, appb, "appb-one.1");
+
+	assert.deepEqual(waitingBeads(mac), ["appb-one.1", "appa-two.1", "appa-three.1"], "first against first, second against second, after the level they share");
+	assert.deepEqual(goInTurn(mac), ["appb-one.1", "appa-two.1", "appa-three.1"]);
+});
+
+void test("Epics that were never placed stand at the end of their level by when they were made, and a deferred Epic stands as an open one does", () => {
+	const mac = withPlaces(1);
+	mac.runs([otherRun()]);
+
+	const appa = mac.project("appa", { priority: 2, beads: [
+		{ ...epic("appa-early", 1), created_at: "2026-01-01T00:00:00Z" }, piece("appa-early.1", 2, "appa-early"),
+		{ ...epic("appa-deferred", 1), created_at: "2026-01-02T00:00:00Z", status: "deferred" }, piece("appa-deferred.1", 2, "appa-deferred"),
+		{ ...epic("appa-late", 1), created_at: "2026-01-03T00:00:00Z" }, piece("appa-late.1", 0, "appa-late"),
+	] });
+
+	build(mac, appa, "appa-late.1");
+	build(mac, appa, "appa-deferred.1");
+	build(mac, appa, "appa-early.1");
+
+	assert.deepEqual(waitingBeads(mac), ["appa-early.1", "appa-deferred.1", "appa-late.1"], "made first goes first among those never placed, a deferred Epic among them, and no piece's own level jumps the place");
+	assert.deepEqual(goInTurn(mac), ["appa-early.1", "appa-deferred.1", "appa-late.1"]);
+});
+
+void test("a waiting request written without a place, as the version before writes it, counts as first in its level and starts without an error", () => {
+	// Both Epics stand at P1, so only the place can put one before the other: the second Epic's
+	// piece asked first and stands higher in its Epic (P0 against P3), and its request carries
+	// place 1. The first Epic's request has its place taken out, as the version before wrote it.
+	const mac = withPlaces(1);
+	mac.runs([otherRun()]);
+	const appa = mac.project("appa", { priority: 2, beads: [epic("appa-first", 1), piece("appa-first.1", 3, "appa-first"), epic("appa-second", 1), piece("appa-second.1", 0, "appa-second")] });
+	setEpicOrder(appa, ["appa-first", "appa-second"]);
+	build(mac, appa, "appa-second.1");
+	build(mac, appa, "appa-first.1");
+	const folder = join(mac.factory, "run-requests");
+
+	for (const name of readdirSync(folder).filter((each) => each.endsWith(".json"))) {
+		const path = join(folder, name);
+		const request = promised<Record<string, Json>>(readFileSync(path, "utf8"));
+
+		if (request.bead === "appa-first.1") {
+			delete request.epic_place;
+			writeFileSync(path, JSON.stringify(request));
+		}
+	}
+
+	// Read while there is no room, before any look re-reads the levels from Beads and writes a place again.
+	assert.deepEqual(waitingBeads(mac), ["appa-first.1", "appa-second.1"], "with no place written it counts as first in its level, ahead of a place of 1 that asked earlier with a higher piece");
+	assert.deepEqual(goInTurn(mac), ["appa-first.1", "appa-second.1"], "both start in their turn, and neither errors on the field that is not there");
+});
+
+void test("P0 is a level like any other: a P0 Epic in a P2 project starts after a P3 Epic in a P1 project, and a P0 piece of a P2 Epic after a P3 piece of a P1 Epic in the same project", () => {
+	const mac = withPlaces(1);
+	mac.runs([otherRun()]);
+	const appa = mac.project("appa", { priority: 1, beads: [epic("appa-epic1", 1), piece("appa-epic1.1", 3, "appa-epic1"), epic("appa-epic2", 2), piece("appa-epic2.1", 0, "appa-epic2"), epic("appa-epic3", 3), piece("appa-epic3.1", 3, "appa-epic3")] });
+	const appb = mac.project("appb", { priority: 2, beads: [epic("appb-epic0", 0), piece("appb-epic0.1", 0, "appb-epic0")] });
+	build(mac, appb, "appb-epic0.1");
+	build(mac, appa, "appa-epic2.1");
+	build(mac, appa, "appa-epic3.1");
+	build(mac, appa, "appa-epic1.1");
+
+	assert.deepEqual(waitingBeads(mac), ["appa-epic1.1", "appa-epic2.1", "appa-epic3.1", "appb-epic0.1"], "project first, then Epic, then piece, and P0 lifts none of them");
+	assert.deepEqual(waiting(mac).map((entry) => entry.why), [
+		"Its project is P1, its Epic is P1, 1st in its level and the piece is P3.",
+		"Its project is P1, its Epic is P2, 1st in its level and the piece is P0.",
+		"Its project is P1, its Epic is P3, 1st in its level and the piece is P3.",
+		"Its project is P2, its Epic is P0, 1st in its level and the piece is P0.",
 	]);
+	assert.doesNotMatch(waiting(mac).map((entry) => entry.why).join("\n"), /emergency|goes ahead/, "the words name the levels and nothing else");
 	const text = mac.run("factory", ["runs"]).stdout;
-	assert.ok(text.includes(`waiting 1  factory-build Run for Bead appd-epic0.1: ${liftedWhy}\n`), text);
-	assert.ok(text.includes(`waiting 2  factory-build Run for Bead appb-epic1.1: ${ordinaryWhy}\n`), text);
-	assert.deepEqual(goInTurn(mac), ["appd-epic0.1", "appb-epic1.1", "appe-epic3.1", "appe-epic1.1"]);
+	assert.ok(text.includes("waiting 1  factory-build Run for Bead appa-epic1.1: Its project is P1, its Epic is P1, 1st in its level and the piece is P3.\n"), text);
+	assert.deepEqual(goInTurn(mac), ["appa-epic1.1", "appa-epic2.1", "appa-epic3.1", "appb-epic0.1"]);
 });
 
 void test("a review of an Epic and a resume of its piece go before a P1 piece of a P2 Epic in the same project", () => {
@@ -594,7 +674,7 @@ void test("a review of an Epic and a resume of its piece go before a P1 piece of
 	assert.deepEqual(goInTurn(mac), ["appc-epic1", "resume", "appc-epic2.1"]);
 });
 
-void test("a piece directly under the root Bead counts as its own Epic and at P0 does not raise its project", () => {
+void test("a piece directly under the root Bead counts as its own Epic at its own level", () => {
 	const mac = withPlaces(1);
 	mac.runs([otherRun()]);
 	const appd = mac.project("appd", { priority: 4, beads: [epic("appd-epic0", 0), piece("appd-epic0.1", 3, "appd-epic0")] });
@@ -604,11 +684,11 @@ void test("a piece directly under the root Bead counts as its own Epic and at P0
 	build(mac, appf, "appf-epic2.1");
 	build(mac, appf, "appf-1");
 	build(mac, appd, "appd-epic0.1");
-	assert.equal(waiting(mac).find((entry) => entry.bead === "appf-1")?.why, "Its project is P1 and the piece is its own Epic at P0. The piece is P0, an emergency, and as its own Epic that does not raise its project.");
-	assert.deepEqual(goInTurn(mac), ["appd-epic0.1", "appf-1", "appf-epic2.1", "appg-epic1.1"]);
+	assert.equal(waiting(mac).find((entry) => entry.bead === "appf-1")?.why, "Its project is P1 and the piece is its own Epic at P0.");
+	assert.deepEqual(goInTurn(mac), ["appf-1", "appf-epic2.1", "appg-epic1.1", "appd-epic0.1"]);
 });
 
-void test("a parentless P0 piece does not raise its project, and a parentless Epic that is not the root is its pieces' Epic", () => {
+void test("a parentless P0 piece stands at its own level, and a parentless Epic that is not the root is its pieces' Epic", () => {
 	const mac = withPlaces(1);
 	mac.runs([otherRun()]);
 	const appn = mac.project("appn", { priority: 1, beads: [epic("appn-epic3", 3), piece("appn-epic3.1", 3, "appn-epic3")] });
@@ -617,8 +697,8 @@ void test("a parentless P0 piece does not raise its project, and a parentless Ep
 	build(mac, appq, "appq-plain1.1");
 	build(mac, appn, "appn-epic3.1");
 	assert.deepEqual(waiting(mac).slice(1).map((entry) => entry.why), [
-		"Its project is P4 and the piece is its own Epic at P0. The piece is P0, an emergency, and as its own Epic that does not raise its project.",
-		"Its project is P4, its Epic is P1 and the piece is P2.",
+		"Its project is P4 and the piece is its own Epic at P0.",
+		"Its project is P4, its Epic is P1, 1st in its level and the piece is P2.",
 	]);
 	assert.deepEqual(goInTurn(mac), ["appn-epic3.1", "appq-orphan0", "appq-plain1.1"]);
 });
@@ -631,7 +711,7 @@ for (const sessionEpic of ["FACTORY_EM_EPIC", "FACTORY_EO_EPIC"]) {
 		// An Epic Manager's own start is of its Epic's Beads; a question names none, so it is not refused.
 		ask(mac, ["run", "factory-research", "pm-appa · which is faster?"], { folder: appa, env: { [sessionEpic]: "appa-epic0" } });
 		assert.deepEqual(waitingBeads(mac), ["", "appa-epic1.1"]);
-		assert.equal(waiting(mac)[0]?.why, "Its project is P2, its Epic is P0 and the piece is P0. Its Epic is P0, an emergency, so it goes ahead of every project's ordinary work.");
+		assert.equal(waiting(mac)[0]?.why, "Its project is P2, its Epic is P0, 1st in its level and the piece is P0.");
 		assert.deepEqual(goInTurn(mac), ["which is faster?", "appa-epic1.1"]);
 	});
 }
@@ -658,7 +738,7 @@ void test("a resume Archon cannot name yet counts as P2, never as the session's 
 
 	mac.runs([otherRun(), paused]);
 	look(mac, { FACTORY_RUN_LEVELS_OLD_SECONDS: "0" });
-	assert.equal(waiting(mac)[1]?.why, "Its project is P2, its Epic is P1 and the piece is P3.");
+	assert.equal(waiting(mac)[1]?.why, "Its project is P2, its Epic is P1, 1st in its level and the piece is P3.");
 });
 
 /** A start that builds a Bead its project's list does not hold: a new Run that names it, and a resume whose Run's message does. */
@@ -674,13 +754,13 @@ for (const { what, args } of ofAMissingBead) {
 		build(mac, appa, "appa-epic1.1");
 		ask(mac, args, { folder: appa, env: { FACTORY_EO_EPIC: "appa-epic0" } });
 		assert.deepEqual(waiting(mac).map((entry) => [entry.bead, entry.why]), [
-			["appa-epic1.1", "Its project is P2, its Epic is P1 and the piece is P2."],
+			["appa-epic1.1", "Its project is P2, its Epic is P1, 1st in its level and the piece is P2."],
 			["appa-epic1.9", "Its project is P2, its Epic counts as P2 until it is answered for and the piece counts as P2 until it is answered for."],
 		]);
 
 		mac.project("appa", { priority: 2, beads: [epic("appa-epic1", 1), epic("appa-epic0", 0), piece("appa-epic1.1", 2, "appa-epic1"), piece("appa-epic1.9", 3, "appa-epic1")] });
 		look(mac, { FACTORY_RUN_LEVELS_OLD_SECONDS: "0" });
-		assert.equal(waiting(mac)[1]?.why, "Its project is P2, its Epic is P1 and the piece is P3.");
+		assert.equal(waiting(mac)[1]?.why, "Its project is P2, its Epic is P1, 1st in its level and the piece is P3.");
 	});
 }
 
@@ -692,7 +772,7 @@ void test("a resume of a Run with no piece takes its session Epic's level, or P2
 	ask(mac, ["resume", plain], { folder: appa });
 	ask(mac, ["resume", fromAnEpic], { folder: appa, env: { FACTORY_EO_EPIC: "appa-epic1" } });
 	assert.deepEqual(waiting(mac).map((entry) => [entry.what, entry.why]), [
-		["resume of Run 33333333", "Its project is P2, its Epic is P1 and the piece is P1."],
+		["resume of Run 33333333", "Its project is P2, its Epic is P1, 1st in its level and the piece is P1."],
 		["resume of Run 22222222", "Its project is P2, its Epic is P2 and the piece is P2."],
 	]);
 });
@@ -749,7 +829,7 @@ for (const { what, silence } of silences) {
 		const said = build(mac, appa, "appa-epic1.1", env);
 		assert.match(said, /Its project counts as P2 until it is answered for, its Epic counts as P2 until it is answered for and the piece counts as P2 until it is answered for\./);
 		assert.doesNotMatch(said, /Traceback/);
-		assert.deepEqual(waiting(mac).map((entry) => entry.why.slice(0, 55)), ["Its project is P2, its Epic is P1 and the piece is P3.", "Its project counts as P2 until it is answered for, its "]);
+		assert.deepEqual(waiting(mac).map((entry) => entry.why.slice(0, 55)), ["Its project is P2, its Epic is P1, 1st in its level and", "Its project counts as P2 until it is answered for, its "]);
 
 		rmSync(join(appa, ".beads", "broken"), { force: true });
 		assert.deepEqual(goInTurn(mac), ["appa-epic1.2", "appa-epic1.1"], "with room, both are read again, and the piece raised meanwhile goes first");

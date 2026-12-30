@@ -11,6 +11,8 @@ import { promised } from "./factory-home.ts";
 import type { Home, Json } from "./factory-home.ts";
 
 export type Run = {
+	/** Its Run's id, as Archon gives it: what an opened line is kept open by. */
+	id?: string;
 	/** Whether an open question waits for it. */
 	waiting: boolean;
 	/** Whether it is paused, for a question or for anything else. */
@@ -23,6 +25,8 @@ export type Run = {
 	on: string;
 	/** The Factory role its session recorded, or null where it recorded none or one the Factory does not have; where the list of the Factory's roles could not be read, the recorded role stands unchecked. */
 	role: string | null;
+	/** The Run's steps in their order, each with what it runs on (no login) and whether it is done, going now or still to come. */
+	steps?: Array<{ name: string; on: string; role: string | null; state: "done" | "now" | "next"; since?: string }>;
 };
 
 export type Round = { heading?: string; questions: Array<{ number: number; title: string; text?: string; recommended: string }> };
@@ -196,7 +200,6 @@ export type RunsData = {
 	starts?: Array<{ place: number; project: string; epic: string; title: string; note: string }>;
 	held_back?: string;
 	message: string | null;
-	filter: { project?: string; epic?: string } | null;
 };
 
 export type Reply = { status: number; headers: IncomingHttpHeaders; body: string };

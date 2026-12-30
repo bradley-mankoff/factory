@@ -228,11 +228,11 @@ void test("Chains stands in the sidebar of every screen, marked on its own page 
 	const scratch = scratchChains(mac, factoryRoles());
 	const { page } = await serveChains(mac, scratch.program);
 	const main = await page.data();
-	assert.deepEqual(main.pages?.map((each) => [each.title, each.href, each.current]), [["Main", "./", true], ["Runs", "runs/", false], ["Settings", "settings/", false], ["Chains", "chains/", false]]);
+	assert.deepEqual(main.pages?.map((each) => [each.title, each.href, each.current]), [["Main", "./", true], ["Epics", "epics/", false], ["Runs", "runs/", false], ["Settings", "settings/", false], ["Chains", "chains/", false]]);
 	const runs = promised<ChainsData>((await page.ask("/runs/data.json")).body);
-	assert.deepEqual(runs.pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Runs", "../runs/", true], ["Settings", "../settings/", false], ["Chains", "../chains/", false]]);
+	assert.deepEqual(runs.pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Epics", "../epics/", false], ["Runs", "../runs/", true], ["Settings", "../settings/", false], ["Chains", "../chains/", false]]);
 	const chains = await chainsAt(page);
-	assert.deepEqual(chains.pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Runs", "../runs/", false], ["Settings", "../settings/", false], ["Chains", "../chains/", true]]);
+	assert.deepEqual(chains.pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Epics", "../epics/", false], ["Runs", "../runs/", false], ["Settings", "../settings/", false], ["Chains", "../chains/", true]]);
 });
 
 void test("the page asks about both of the Factory's pi folders and never passes a pane's PI_CHAINS_FILE on", async () => {

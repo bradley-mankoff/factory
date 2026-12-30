@@ -24,6 +24,18 @@ export type PictureFile = { name: string; type: string; bytes: string | Uint8Arr
 /** A paste onto a box, carrying the files on the clipboard as a browser's paste event does. */
 export type Pasted = { clipboardData?: { files?: Array<PictureFile>; items?: Array<{ kind?: string; type?: string; getAsFile?: () => PictureFile | null }>; getData?: (format: string) => string }; preventDefault?: () => void };
 
+/** One pointer or key event a screen's handler is sent, as a browser holds it: what it touched and where it happened. */
+export type Pointer = {
+	target?: PageElement | null;
+	button?: number;
+	clientX?: number;
+	clientY?: number;
+	key?: string;
+	touches?: Array<{ clientX: number; clientY: number }>;
+	changedTouches?: Array<{ clientX: number; clientY: number }>;
+	preventDefault?: () => void;
+};
+
 export class PageElement {
 	readonly tagName: string;
 	readonly attributes = new Map<string, string>();
@@ -42,6 +54,9 @@ export class PageElement {
 	playsInline = false;
 	autoplay = false;
 	onclick: ((event: Tapped) => Promise<void>) | null = null;
+	onmousedown: ((event: Pointer) => void) | null = null;
+	ontouchstart: ((event: Pointer) => void) | null = null;
+	oncontextmenu: ((event: Pointer) => void) | null = null;
 	onchange: (() => Promise<void>) | null = null;
 	oninput: (() => void) | null = null;
 	onpaste: ((event: Pasted) => Promise<void>) | null = null;
@@ -104,6 +119,8 @@ export class PageElement {
 
 	setAttribute(name: string, value: string): void {this.attributes.set(name, value);}
 
+	getAttribute(name: string): string | null {return this.attributes.get(name) ?? null;}
+
 	get href(): string {return this.document.resolved(this.attributes.get("href"));}
 	set href(address: string) {this.setAttribute("href", address);}
 	get src(): string {return this.document.resolved(this.attributes.get("src"));}
@@ -111,6 +128,35 @@ export class PageElement {
 	set src(address: string) {
 		this.setAttribute("src", address);
 		this.loads++;
+	}
+
+	/** The nearest element at or above this one carrying a class selector (`.name`), or null. */
+	closest(selector: string): PageElement | null {
+		if (!selector.startsWith(".")) {return null;}
+
+		for (let element: PageElement | null = this; element; element = element.parentNode) {
+			if (element.className.split(" ").includes(selector.slice(1))) {return element;}
+		}
+
+		return null;
+	}
+
+	/** A synthetic box, as a browser's rect: each sibling before this one stands one row high (a level bar 17 pixels, anything else 25, the heights the Epics page draws), at a 375 pixel width, summed up through its ancestors so a row's box and its list's box stand in the same measure. A screen that reads rects only for its list's children gets the order they stand in, which is all a stand-in browser can show; real heights are Chrome's test. */
+	getBoundingClientRect() {
+		const heightOf = (element: PageElement): number => element.className.split(" ").includes("epic-bar") ? 17 : element.kids.length ? element.kids.reduce((sum, kid) => sum + heightOf(kid), 0) : 25;
+		let top = 0;
+
+		for (let element: PageElement | null = this; element && element.parentNode; element = element.parentNode) {
+			for (const sibling of element.parentNode.kids) {
+				if (sibling === element) {break;}
+
+				top += heightOf(sibling);
+			}
+		}
+
+		const height = heightOf(this);
+
+		return { x: 0, y: top, width: 375, height, top, left: 0, bottom: top + height, right: 375 };
 	}
 
 	focus(): void {this.document.activeElement = this;}
@@ -123,7 +169,7 @@ export class PageDocument {
 	activeElement: PageElement | null = null;
 	/** Whether the page is out of the person's sight, in another tab or behind a locked screen. */
 	hidden = false;
-	readonly listeners: Array<[event: string, run: () => void]> = [];
+	readonly listeners: Array<[event: string, run: (sent: Pointer) => void]> = [];
 	readonly body: PageElement;
 	readonly address: URL;
 
@@ -141,7 +187,18 @@ export class PageDocument {
 		}
 	}
 
-	addEventListener = (event: string, run: () => void): void => {this.listeners.push([event, run]);};
+	addEventListener = (event: string, run: (sent: Pointer) => void): void => {this.listeners.push([event, run]);};
+	/** Sends one event to the document's listeners, as a browser does; the event's target is the body where the sender named none. */
+	dispatch = (type: string, event: Pointer = {}): Pointer => {
+		event.target ??= this.body;
+		event.preventDefault ??= () => {};
+
+		for (const [named, run] of this.listeners) {
+			if (named === type) {run(event);}
+		}
+
+		return event;
+	};
 	createElement = (tag: string): PageElement => new PageElement(this, tag);
 	getElementById = (id: string): PageElement | null => all(this.body).find((each) => each.attributes.get("id") === id) ?? null;
 	resolved = (address: string | undefined): string => (address === undefined ? "" : new URL(address, this.address).href);
@@ -276,7 +333,8 @@ export const openScreen = async (name: string, answers: Record<string, () => obj
 		}
 	}
 
-	const window = { document, fetch, localStorage, FileReader, location: { pathname: at.pathname, search: at.search, hash: at.hash }, performance: { now: () => now }, setInterval: (run: () => Promise<void>) => { clock.push(run); } };
+	const window = { document, fetch, localStorage, FileReader, location: { pathname: at.pathname, search: at.search, hash: at.hash }, performance: { now: () => now }, setInterval: (run: () => Promise<void>) => { clock.push(run); }, innerHeight: 629, scrollY: 0, scrollBy: () => {} };
+	Object.assign(window, { window });
 
 	const settled = async (): Promise<void> => {
 		for (let quiet = 0; quiet < 3; quiet = going === 0 ? quiet + 1 : 0) {await new Promise((resolve) => { setImmediate(resolve); });}
@@ -290,7 +348,7 @@ export const openScreen = async (name: string, answers: Record<string, () => obj
 	const seenNow = (hides: boolean): void => {
 		document.hidden = hides;
 
-		for (const [event, run] of document.listeners) {if (event === "visibilitychange") {run();}}
+		for (const [event, run] of document.listeners) {if (event === "visibilitychange") {run({});}}
 	};
 
 	return { document, body: document.body, asked, sent, tick, pass: (seconds) => { now += seconds * 1000; }, hide: () => { seenNow(true); }, show: () => { seenNow(false); }, settled, refresh: async () => { tick(); await settled(); } };

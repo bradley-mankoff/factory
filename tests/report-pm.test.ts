@@ -108,14 +108,15 @@ void test("a line left with --now keeps its mark while it waits for a Manager th
 	assert.deepEqual(linesOf(mac, "pm-radio.md"), ["[now] Stop."], "the mark stands in the Notice file while nobody reads it yet");
 });
 
-void test("a project below the floor with an open P0 Epic is opened for a report, and the line does not wait", () => {
+void test("a project below the floor with an open P0 Epic is not opened for a report, and the line waits unread", () => {
 	const mac = factoryHome();
 	mac.profile("PRIORITY_FLOOR=P1\n");
 	const folder = mac.project("radio", { priority: 4, beads: [{ id: "radio-1", issue_type: "epic", priority: 0 }] });
 	mac.panesRun();
 	const left = mac.run("report-pm", [folder, "The archive is out of date."]);
 	assert.equal(left.status, 0, left.stderr);
-	assert.match(opened(mac)[0] ?? "", /^workspace create/);
+	assert.match(left.stdout, /nobody reads it yet: .*below the priority floor P1/, "the floor judges the project by its own level");
+	assert.deepEqual(opened(mac), []);
 	assert.deepEqual(linesOf(mac, "pm-radio.md"), ["The archive is out of date."]);
 });
 

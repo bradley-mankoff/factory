@@ -301,6 +301,22 @@ void test("a stopped Epic Owner whose newest dead record names no conversation i
 	assert.match(typed(mac)[1] ?? "", new RegExp(`--session ${session}$`), "tell-pm names the same conversation file");
 });
 
+void test("a stopped Epic Owner whose Epic is deferred is brought back, a deferred Epic standing as an open one does", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "deferred" }, { id: "app-1.1", parent: "app-1" }] });
+	const session = join(mac.home, "the-owners.jsonl");
+	writeFileSync(session, "{}\n");
+	await died(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p7", state: "idle", session }));
+	mac.stand("process-info.json", atAShellPrompt);
+
+	mac.run("watchdog");
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
+
+	mac.run("watchdog");
+	assert.equal(typed(mac).length, 1, "the second look brings the Owner back, though its Epic is deferred");
+	assert.match(typed(mac)[0] ?? "", /FACTORY_EO_EPIC=app-1/, "in its own pane, for its Epic");
+});
+
 void test("a Manager that died is left alone when nothing is left to do, its pane is used, or its project is paused", async () => {
 	for (const [why, options, pane] of [
 		["its Epic is closed", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }] }, atAShellPrompt],
@@ -317,7 +333,7 @@ void test("a Manager that died is left alone when nothing is left to do, its pan
 	}
 });
 
-void test("a Manager that died in a project below the floor is brought back while its P0 Epic is open", async () => {
+void test("a Manager that died in a project below the floor is left alone though its P0 Epic is open", async () => {
 	const mac = factoryHome();
 	mac.profile("PRIORITY_FLOOR=P1\n");
 	const { stands } = epicManager(mac, "idle", { priority: 4, beads: [{ id: "app-1", issue_type: "epic", priority: 0 }, { id: "app-1.1", parent: "app-1" }] });
@@ -326,7 +342,7 @@ void test("a Manager that died in a project below the floor is brought back whil
 	mac.run("watchdog");
 	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing");
 	mac.run("watchdog");
-	assert.equal(typed(mac).length, 1);
+	assert.deepEqual(typed(mac), [], "the second look brings back no Manager the floor holds back, judged by the project's own level");
 });
 
 void test("a Manager that was quit is not brought back", async () => {

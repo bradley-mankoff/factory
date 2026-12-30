@@ -47,7 +47,7 @@ OPTIONS = {
     "label list": ("", "--json"),
     "label add": ("", ""),
     "label remove": ("", ""),
-    "update": ("--status -s --priority -p --parent --add-label --remove-label", ""),
+    "update": ("--status -s --priority -p --parent --add-label --remove-label --set-metadata --unset-metadata", ""),
     "close": ("--reason", ""),
 }
 # What `init` commits, beside the .gitignore that keeps the store itself out of git.
@@ -447,6 +447,12 @@ elif verb == "update":
         set_status(bead, status)
     if option("--priority", "-p"):
         bead["priority"] = int(option("--priority", "-p"))
+    for written in given.get("--set-metadata", []):
+        key, _equals, value = written.partition("=")
+        bead.setdefault("metadata", {})[key] = value
+    for key in given.get("--unset-metadata", []):
+        if isinstance(bead.get("metadata"), dict):
+            bead["metadata"].pop(key, None)
     bead["updated_at"] = now()
     save()
     print(f"✓ Updated issue: {bead['id']} — {bead.get('title', '')}")
