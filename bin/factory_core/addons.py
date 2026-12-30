@@ -52,7 +52,8 @@ This module reads and changes the Profile only through factory_core/settings.py.
 The command line is install.sh's interface: `carry`, `packages`, `extensions`, `source`
 and `write-packages`, each answering from the shipped list and the Profile's ADDONS, and
 `apps`, which prints each app's switch and login job as <switch>=<label>. The add-ons step
-of scripts/setup uses `parts`, which prints the names in PARTS it offers, `vetted`,
+of scripts/setup uses `parts`, which prints the names in PARTS it offers, `default-parts`,
+which prints the names ticked for a Mac that has not chosen, `vetted`,
 which prints the vetted packages, or with --named only those ADDONS names now, and `choose`,
 which puts one in or takes it out.
 """
@@ -661,6 +662,15 @@ def offered_parts():
     return [name for name in settings_module.entry("PARTS")["choices"] if name not in switches]
 
 
+def default_parts():
+    """The names ticked for a Mac that has not chosen: every offered part but archon-web.
+
+    Archon's web page starts unticked, so a Mac that leaves it off runs no such server. A
+    person ticks it for what it gives them, a Run's page opening from its Bead, and the
+    login job then opens that page on the Mac alone."""
+    return [name for name in offered_parts() if name != "archon-web"]
+
+
 def _listed(words):
     """Words as a sentence lists them: a, b and c."""
     *first, last = words
@@ -815,6 +825,7 @@ def main(argv):
     write.add_argument("--agy", action="store_true")
 
     commands.add_parser("parts")
+    commands.add_parser("default-parts")
     commands.add_parser("apps")
 
     saved = commands.add_parser("saved-parts")
@@ -848,6 +859,8 @@ def main(argv):
             write_packages(args.settings, package_sources(entries, args.pi, conditions, "all"))
         elif args.command == "parts":
             print(*offered_parts())
+        elif args.command == "default-parts":
+            print(*default_parts())
         elif args.command == "apps":
             print(*(f"{page['app_part']}={page['job']}" for page in bars.app_pages()))
         elif args.command == "saved-parts":

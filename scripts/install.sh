@@ -1878,6 +1878,8 @@ PLIST
 # login (fac-mre8.16). A Bead's link to a Run opens that page, so the page has to be
 # running after a reboot on a newcomer's Mac: the job runs the Factory's archon wrapper,
 # so Archon uses the Profile's Archon home, with `serve` at the pinned web port above.
+# HOST pins Archon to this Mac alone beside PATH: with no HOST Archon listens on every
+# address and takes visitors from any device on the same network, with no sign-in asked.
 # Loading the job runs it, so the page is up today. login_job writes the file again and
 # reloads the job only when its text changes, so a second install leaves it running.
 archon_web_job() {
@@ -1890,7 +1892,7 @@ archon_web_job() {
 	<key>ProgramArguments</key>
 	<array><string>$archon_wrapper</string><string>serve</string><string>--port</string><string>$archon_web_port</string></array>
 	<key>EnvironmentVariables</key>
-	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string><key>HOST</key><string>127.0.0.1</string></dict>
 	<key>RunAtLoad</key><true/>
 </dict>
 </plist>
