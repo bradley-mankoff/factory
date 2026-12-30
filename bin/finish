@@ -16,7 +16,8 @@
 #                          which were written before the gate.
 #   demo-failed            the demo left neither slideshow nor video, so the gate never opened.
 #   gate-question-failed   the gate's question could not be read, so no gate opened.
-#   withheld               the review that withheld approval, written once its findings are on the Bead.
+#   withheld               the review that withheld approval, or the full check that failed after an
+#                          approval, written once its findings are on the Bead.
 #                          A build Run's withheld Notice also says which attempt on the Bead it was,
 #                          counted from the refusal comments the Bead holds (fac-as77.45.2); the final
 #                          review of an Epic names no attempt, and a Bead whose comments cannot be
@@ -252,21 +253,25 @@ else
 			*) attempt=" (attempt $attempts on this Bead)" ;;
 			esac
 		fi
+		# A note naming the full check ends at a failure, not at a review withholding approval:
+		# the check ran only after the review approved, and it was the check that failed.
+		withheld_ending="which withheld approval"
+		if [ "$withheld" = "the full check" ]; then withheld_ending="which failed"; fi
 		if [ -n "$what_epic_review_judged" ]; then
-			how="ended at $withheld, which withheld approval, so nothing was landed ($what_epic_review_judged); the findings are on Bead $bead"
+			how="ended at $withheld, $withheld_ending, so nothing was landed ($what_epic_review_judged); the findings are on Bead $bead"
 		else
-			how="ended at $withheld, which withheld approval$attempt; the findings are on Bead $bead"
+			how="ended at $withheld, $withheld_ending$attempt; the findings are on Bead $bead"
 		fi
 	elif [ -n "$review_only" ]; then
-		# Both reviews approved and the check passed, and the landing node stopped
+		# The review approved and the check passed, and the landing node stopped
 		# there because the Profile protects the base the review judged: the Run
 		# completed as a recorded verdict with nothing landed, which the Notice says
 		# alongside the reason the note carries and the identifiers the verdict
 		# covered (fac-as77.51.3).
 		if [ -n "$what_epic_review_judged" ]; then
-			how="ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed ($review_only: $what_epic_review_judged)"
+			how="ended review-only after the review approved the joined tree and the check passed, but nothing was landed ($review_only: $what_epic_review_judged)"
 		else
-			how="ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed ($review_only)"
+			how="ended review-only after the review approved the joined tree and the check passed, but nothing was landed ($review_only)"
 		fi
 		# An approved final review's notes are named here as a landed one's are below, so
 		# whoever receives this Notice — the Epic's Owner, or its Project Manager — hears

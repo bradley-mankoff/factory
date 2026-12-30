@@ -108,6 +108,7 @@ void test("install replaces the core Workflows and leaves the person's own group
 			"factory-research/flows/look-b",
 			"factory-research/flows/combine",
 			"factory-task/flows/task",
+			"factory-epic-review/flows/repair",
 		]) {
 			assert.equal(existsSync(join(home, "workflows", "factory", flow)), true, `${flow} is installed`);
 		}
@@ -151,13 +152,13 @@ void test("the resolver settles a clash on the landing role", () => {
 	assert.match(resolve, /model: \["@landing", medium\]/, "the resolve step runs on the landing role");
 });
 
-void test("every review step runs on the review role: the build's reviewer, both final reviewers and the clash's reviewer", () => {
+void test("every review step runs on the review role: the build's reviewer, the final reviewer and the clash's reviewer", () => {
 	const resolver = readWorkflow("factory-resolver");
 	const clashReview = resolver.slice(resolver.indexOf("  - id: review\n"), resolver.indexOf("  - id: review-withheld\n"));
 	assert.match(clashReview, /model: \["@review", large\]/, "the settled clash's reviewer runs on the review role");
 	assert.match(readWorkflow("factory-build"), /model: \["@review", large\]/, "the build's reviewer runs on the review role");
 	const epicReview = readWorkflow("factory-epic-review");
-	assert.equal(epicReview.match(/model: \["@review", large\]/g)?.length, 2, "both reviewers of an Epic's final review run on the review role");
+	assert.equal(epicReview.match(/model: \["@review", large\]/g)?.length, 1, "the one reviewer of an Epic's final review runs on the review role");
 
 	for (const name of ["factory-build", "factory-epic-review", "factory-resolver"]) {
 		assert.doesNotMatch(readWorkflow(name), /@(spec-review|standards-review)\b/, `${name} names neither old review role`);

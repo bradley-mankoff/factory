@@ -54,12 +54,12 @@ note() {
 
 tool=$(code_map_tool || true)
 if [ -z "$tool" ]; then
-	note "code-map: code-review-graph is not installed on this Mac, so the standards review has no code map report; reviewing from the diff alone."
+	note "code-map: code-review-graph is not installed on this Mac, so the review has no code map report; reviewing from the diff alone."
 	exit 0
 fi
 
 if ! "$tool" build -q >/dev/null 2>&1; then
-	note "code-map: code-review-graph could not rebuild its map in this Run's worktree, so the standards review has no code map report; reviewing from the diff alone."
+	note "code-map: code-review-graph could not rebuild its map in this Run's worktree, so the review has no code map report; reviewing from the diff alone."
 	exit 0
 fi
 if [ -n "${BASE_BRANCH:-}" ]; then
@@ -68,7 +68,7 @@ else
 	set -- --brief
 fi
 if ! brief=$("$tool" detect-changes "$@" 2>/dev/null); then
-	note "code-map: code-review-graph could not read this Run's diff against its base, so the standards review has no code map report; reviewing from the diff alone."
+	note "code-map: code-review-graph could not read this Run's diff against its base, so the review has no code map report; reviewing from the diff alone."
 	exit 0
 fi
 printf '%s\n' "$brief"
