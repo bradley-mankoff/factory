@@ -136,6 +136,16 @@ const create = (name: string, ...options: Array<string>): void => {
 	assert.equal(made[1], made[0], `the id of ${name}`);
 };
 
+/** Defers the Epic, on real bd by its own update and on the stand-in by the store it keeps. */
+const defer = (until: string): void => {
+	assert.equal(real.bd(real.project, "update", withIds(real, "$deferred_epic"), `--defer=${until}`).status, 0);
+	const store = join(standIn.project, ".beads", "stand-in.json");
+	const held = promised<Array<Bead>>(readFileSync(store, "utf8"));
+	const epic = standIn.ids.get("deferred_epic");
+
+	writeFileSync(store, JSON.stringify(held.map((bead) => bead.id === epic ? { ...bead, status: "deferred", defer_until: `${until}T06:00:00Z` } : bead)));
+};
+
 /** Shows a Bead as a person sees it on both, and compares the heading, all that the stand-in prints. */
 const sameHeading = (name: string): void => {
 	const [ours, bds] = [standIn, real].map((side) => String(answer(side, side.project, ["show", `$${name}`]).printed).split("\n")[0]);
@@ -294,4 +304,15 @@ void test("the stand-in bd reads a project from elsewhere as bd does", () => {
 	});
 
 	assert.deepEqual(standInAnswers, realAnswers, "from another repo, with -C");
+});
+
+void test("a child under an Epic deferred to a date is not ready on either bd, and is ready again once the date passes", () => {
+	create("deferred_epic", "--type=epic", "--title=Deferred epic");
+	create("deferred_child", "--title=Held child", "--parent", "$deferred_epic", "--no-inherit-labels");
+
+	defer("2099-01-01");
+	same("ready", "--exclude-type=spike,epic", "--json", "--limit", "0");
+
+	defer("2020-01-01");
+	same("ready", "--exclude-type=spike,epic", "--json", "--limit", "0");
 });

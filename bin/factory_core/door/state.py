@@ -1,23 +1,40 @@
 """The state of the Factory in one answer, through the Factory's own readers.
 
 `factory asks`, `factory runs`, `factory news` and `factory live` each read one part of it, and this
-module adds no second reader of any of them: open Asks come from asks.py's `open_asks` (the same
-grouped, gates-first read the verb makes), Runs and waiting starts from runs.py (`going`, and
-`waiting_checked` so an unreadable start is named beside the readable ones, not listed as none
+module adds no second reader of any of them: open Asks come from asks.py (`asks_for_group` over
+the one export read below, the same grouped, gates-first read the verb makes), Runs and waiting
+starts from runs.py (`going`, and `waiting_checked` so an unreadable start is named beside the
+readable ones, not listed as none
 waiting), news from news.py's `since_last_checked` under the assistant's own reader bookmarks,
 filtered to the last 24 hours (`news_window_hours` in the answer says so; an unreadable feed
 named, not shown empty), how far landed work has travelled from live.py's `waiting_list` (a
-repository git cannot read named, where a merely unreachable origin is not), and out-of-work from
-waking.py's `nothing_to_do`, the one rule `factory out-of-work` also reads.
+repository git cannot read named, where a merely unreachable origin is not), and out-of-work
+from waking.py's `run_out` over bd's own ready answer kept by signature (`ready_work_cached`),
+the rule `factory out-of-work` reads through `nothing_to_do`.
 
-Every Beads and Archon read runs under one Mac-wide AskReadLimits — the same bounds, and the same
-environment names, as `factory asks` — so a bd stuck on a lock cannot hold a tool call without end,
-and a read cut off at the limit is named in `unreadable` for its project. A part that could not be
-read is named there (leaving.unreadable's one shape) and its section is left out, never shown
-empty: an unreadable Archon is not a Mac where nothing builds.
+Each project's Beads are read once, side by side with the others, and the one export read feeds
+both the Asks and the out-of-work rule: `exported_beads_with_signature` in projects.py, over
+`beads_read_with_signature`, the one signature-keyed reader the status page's reader and this
+door share. A project whose store
+stands unchanged since its last finished read in this server answers that reading again, and a
+write in it — a question put between two answers — changes its signature and is read anew. The
+answer is stamped (`read_at`, set at the end of `assemble`) with the start of the oldest reading
+in it, cached readings included, so the time never claims a fact is newer than the reading that
+found it. Every Beads and Archon read runs under one Mac-wide AskReadLimits — the same bounds,
+and the same environment names, as `factory asks` — so a bd stuck on a lock cannot hold a tool
+call without end, and a read cut off at the limit is named in `unreadable` for its project. A
+part that could not be read is named there (leaving.unreadable's one shape) and its section is
+left out, never shown empty: an unreadable Archon is not a Mac where nothing builds.
+
+News repeats nothing the answer already says elsewhere: a stuck event stands in `stuck` instead
+of twice, and a question event whose Ask stands open in full in `asks` is left out of `news`.
+Every event kept — in `news` and in `stuck` alike — carries only its words (`text`), project,
+kind and time (`at`), the fields an assistant has use for; any other field the feed carried is
+left behind.
 """
 import datetime
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
 from factory_core import asks as asks_mod
@@ -25,8 +42,10 @@ from factory_core import live as live_mod
 from factory_core import news as news_mod
 from factory_core import runs as runs_mod
 from factory_core import waking as waking_mod
-from factory_core.door.leaving import unreadable
-from factory_core.projects import listed_repos, not_a_project, project_name, repo_groups
+from factory_core.door.leaving import read_moment, unreadable
+from factory_core.projects import (
+    PARALLEL_LIMIT, exported_beads_with_signature, listed_repos, not_a_project, project_name, repo_groups,
+)
 
 # The news reader whose bookmark the door reads. A peek, so reading the state never moves it:
 # the door reports what stands, it does not catch anybody up.
@@ -38,9 +57,81 @@ READER = "assistant"
 NEWS_HOURS = 24
 
 
-def _asks(facts, parts, limits):
+def _read_beads(groups, limits):
+    """Each readable project's Beads and ready work, read side by side.
+
+    Returns {reader: (exported Beads or None, ready rows or None, oldest taken at, Beads cut off)}.
+    Projects sharing one Beads store are read once, through their group's reader, as every
+    whole-Mac read groups them. Each read runs beside the others under its own copy of the one
+    Mac-wide limits, so a hang in one is cut off at the per-read limit and named for its
+    project while the others still come. The Beads are projects.exported_beads_with_signature
+    and the ready work waking.ready_work_cached — bd's own ready answer, kept by the same
+    store signature until it changes or the earliest deferral in the Beads passes — each
+    with its taken-at moment; a project unreadable in its Beads has no ready answer asked.
+    """
+    readers = [reader for reader, _group in groups if os.path.isdir(reader) and not not_a_project(reader)]
+    if not readers:
+        return {}
+
+    def read_one(reader):
+        job_limits = limits.for_parallel_project()
+        try:
+            rows, taken_at = exported_beads_with_signature(reader, job_limits)
+        except Exception:
+            return reader, None, None, read_moment(), job_limits.cut_off
+        # The cut-off mark the Asks are named by is this read's alone, taken before the
+        # ready read starts: a ready read cut off at the same limits afterwards names
+        # only out-of-work, never Asks that were read whole.
+        export_cut_off = job_limits.cut_off
+        if rows is None:
+            return reader, None, None, taken_at, export_cut_off
+        try:
+            ready, ready_taken = waking_mod.ready_work_cached(
+                reader, limits=job_limits, valid_until=waking_mod.ready_expiry(rows)
+            )
+        except Exception:
+            return reader, rows, None, taken_at, export_cut_off
+        return reader, rows, ready, min(taken_at, ready_taken), export_cut_off
+
+    with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(readers))) as pool:
+        return {
+            reader: (rows, ready, taken_at, cut_off)
+            for reader, rows, ready, taken_at, cut_off in pool.map(read_one, readers)
+        }
+
+
+def _asks(facts, parts, limits, groups, groups_problem, bead_reads):
     """Every open Ask on this Mac, gates first in each project, as `factory asks --open --json` lists them."""
-    found, problems = asks_mod.open_asks(limits)
+    if groups is None:
+        parts.append(unreadable("asks", groups_problem))
+        return
+    paused_in = asks_mod.checkouts_with_a_paused_run(limits)
+    paused_unknown = paused_in is None
+    problems = []
+    if paused_unknown:
+        problems.append("Archon could not say which Runs are paused, so no gate could be read")
+    found = []
+    for reader, group in groups:
+        job_limits = limits.for_parallel_project()
+        entry = bead_reads.get(reader)
+        if entry is None:
+            listed, gates_unreadable, asks_unreadable, cut_off = asks_mod.asks_for_group(
+                reader, group, job_limits, paused_in, open_only=True, paused_only=True
+            )
+            read_cut_off = False
+        else:
+            listed, gates_unreadable, asks_unreadable, cut_off = asks_mod.asks_for_group(
+                reader, group, job_limits, paused_in, open_only=True, paused_only=True, beads=entry[0]
+            )
+            read_cut_off = entry[3]
+        name = project_name(reader)
+        if not paused_unknown and gates_unreadable:
+            problems.append(f"{name}: a gate could not be read")
+        if asks_unreadable:
+            problems.append(f"{name}: its Beads could not be read")
+        if cut_off or read_cut_off:
+            problems.append(f"{name}: its Asks could not be read within the time limit")
+        found.extend(listed)
     facts["asks"] = found
     parts.extend(unreadable("asks", problem) for problem in problems)
 
@@ -78,41 +169,92 @@ def _news_moment(value):
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=datetime.timezone.utc)
 
 
+def _kept_event(event):
+    """One news event with only the fields an assistant has use for: its words, project, kind and time."""
+    return {field: event[field] for field in ("at", "kind", "project", "text") if field in event}
+
+
+def _already_in_asks(event, asks):
+    """Whether a question event is the Ask standing open beside it, word for word under its wrapper.
+
+    `factory ask` writes the event as asks.question_news_text with the question flattened
+    to one line by the feed, so an event is left out only where an open Ask in this answer
+    carries that same project and kind and those same words — never on a near match.
+    """
+    if event.get("kind") != news_mod.QUESTION or not isinstance(event.get("text"), str):
+        return False
+    for ask in asks or []:
+        if not isinstance(ask, dict):
+            continue
+        sentence = asks_mod.question_news_text(ask.get("project"), ask.get("bead"), ask.get("kind"), str(ask.get("question", "")))
+        if event.get("project") == ask.get("project") and event["text"] == " ".join(sentence.split()):
+            return True
+    return False
+
+
 def _news(facts, parts, limits):
     """What happened in the last 24 hours for the assistant reader, and the stuck among it.
 
     `news_window_hours` says the window in the answer itself. An event no reader can date is not
-    shown as recent.
+    shown as recent. A stuck event stands in `stuck` only, and a question event whose Ask stands
+    in `asks` is not repeated here; every other recent event stands in `news` whole.
     """
     events, problem = news_mod.since_last_checked(READER, peek=True)
     if problem is not None:
         parts.append(unreadable("news", problem))
         return
     cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=NEWS_HOURS)
-    recent = [event for event in events if (moment := _news_moment(event.get("at"))) is not None and moment >= cutoff]
+    recent = [
+        _kept_event(event)
+        for event in events
+        if (moment := _news_moment(event.get("at"))) is not None and moment >= cutoff
+    ]
     facts["news_window_hours"] = NEWS_HOURS
-    facts["news"] = recent
+    facts["news"] = [
+        event
+        for event in recent
+        if event.get("kind") != news_mod.STUCK and not _already_in_asks(event, facts.get("asks"))
+    ]
     facts["stuck"] = [event for event in recent if event.get("kind") == news_mod.STUCK]
 
 
-def _live(facts, parts, limits):
+def _live(facts, parts, limits, groups, groups_problem):
     """How far landed work has travelled, as `factory live --json` lists what waits to reach where it goes."""
-    data, unreadable_repos, _views = live_mod.waiting_list(limits=limits)
+    if groups is None:
+        parts.append(unreadable("live", groups_problem))
+        return
+    data, unreadable_repos, _views = live_mod.waiting_list(
+        limits=limits, readers=[reader for reader, _group in groups]
+    )
     facts["live"] = data
     parts.extend(
         unreadable("live", f"{each['project']}: {each['detail']}") for each in unreadable_repos
     )
 
 
-def _out_of_work(facts, parts, limits):
-    """The projects with nothing ready and nothing building, by waking.py's one rule for a run-out project."""
+def _out_of_work(facts, parts, groups, groups_problem, bead_reads):
+    """The projects with nothing ready and nothing building, by waking.py's one rule for a run-out project.
+
+    Building is read from the project's one export — a Bead in progress in it, as
+    `bd list --status=in_progress` finds — and ready is bd's own answer kept by
+    signature (see _read_beads), so the rule stands beside `factory out-of-work`'s
+    `nothing_to_do` without a copy of bd ready's rule of its own.
+    """
+    if groups is None:
+        parts.append(unreadable("out-of-work", groups_problem))
+        return
     found = []
-    for reader, _group in repo_groups(listed_repos(), limits=limits):
+    for reader, _group in groups:
         if not_a_project(reader):
             continue
-        if limits is not None:
-            limits.begin_project()
-        run_out = waking_mod.nothing_to_do(reader, limits=limits)
+        entry = bead_reads.get(reader)
+        # A reader with no entry was never read: its folder is gone, so nothing of it could
+        # be read. A read that could not answer names its project the same way.
+        rows, ready = (None, None) if entry is None else (entry[0], entry[1])
+        building = rows is not None and any(
+            isinstance(bead, dict) and bead.get("status") == "in_progress" for bead in rows
+        )
+        run_out = None if rows is None else waking_mod.run_out(building, ready)
         if run_out is None:
             parts.append(unreadable("out-of-work", f"{project_name(reader)}: its ready or building work could not be read"))
             continue
@@ -121,40 +263,52 @@ def _out_of_work(facts, parts, limits):
     facts["out_of_work"] = found
 
 
-def _missing_projects(facts, parts, limits):
-    """A listed project whose folder is gone, named once: no other section can read it."""
-    for reader, _group in repo_groups(listed_repos(), limits=limits):
-        if not os.path.isdir(reader):
-            parts.append(unreadable(
-                "projects", f"{project_name(reader)}: its folder {reader} is not there, so nothing of it could be read"
-            ))
-
-
 def assemble():
     """The state of the Factory in one answer: what waits on the person, what is building and queued,
     what is stuck, which projects are out of work, and how far landed work has travelled.
 
     Each part is read on its own under one set of time bounds, so one part that cannot be read — or
     is cut off at the bounds — is named in `unreadable` and left out, while the rest still come.
-    Leaving the Mac (dropping, blanking, stamping) is leaving.leave's.
+    Each project's Beads are read once for the Asks and the out-of-work rule together, side by
+    side with the other projects', and its ready work is bd's answer kept by the same
+    signature. Leaving the Mac (dropping, blanking, stamping) is
+    leaving.leave's; the `read_at` this answer carries is the start of its oldest reading.
     """
     limits = asks_mod.mac_wide_limits()
     facts, parts = {}, []
-    # The missing-folder check stands first in this list, under the same guard as every other part:
-    # reading the projects list itself can fail (the list unreadable), and then that source is named
-    # while the parts that do not read it — news above all — still come.
+    oldest = read_moment()
+    # The projects, grouped once for every part that reads them. Reading the list itself can
+    # fail (the list unreadable), and then that source is named while the parts that do not
+    # read it — news above all — still come; the parts that do read it name it in their turn.
+    groups, groups_problem = None, None
+    try:
+        groups = repo_groups(listed_repos(), limits=limits)
+        for reader, _group in groups:
+            if not os.path.isdir(reader):
+                parts.append(unreadable(
+                    "projects", f"{project_name(reader)}: its folder {reader} is not there, so nothing of it could be read"
+                ))
+    except Exception as error:  # a reader that raises has not answered; name it, keep the rest
+        parts.append(unreadable("projects", f"{type(error).__name__}: {error}"))
+        groups, groups_problem = None, f"{type(error).__name__}: {error}"
+    bead_reads = {}
+    if groups is not None:
+        bead_reads = _read_beads(groups, limits)
+        for rows, _ready, taken_at, _cut_off in bead_reads.values():
+            if rows is not None and taken_at < oldest:
+                oldest = taken_at
     for source, fill in (
-        ("projects", _missing_projects),
-        ("asks", _asks),
-        ("runs", _runs),
-        ("news", _news),
-        ("live", _live),
-        ("out-of-work", _out_of_work),
+        ("asks", lambda: _asks(facts, parts, limits, groups, groups_problem, bead_reads)),
+        ("runs", lambda: _runs(facts, parts, limits)),
+        ("news", lambda: _news(facts, parts, limits)),
+        ("live", lambda: _live(facts, parts, limits, groups, groups_problem)),
+        ("out-of-work", lambda: _out_of_work(facts, parts, groups, groups_problem, bead_reads)),
     ):
         try:
-            fill(facts, parts, limits)
+            fill()
         except Exception as error:  # a reader that raises has not answered; name it, keep the rest
             parts.append(unreadable(source, f"{type(error).__name__}: {error}"))
     if parts:
         facts["unreadable"] = parts
+    facts["read_at"] = oldest
     return facts

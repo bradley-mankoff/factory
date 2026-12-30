@@ -21,6 +21,16 @@ const root = join(import.meta.dirname, "..");
 const atHoursAgo = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 60 * 60 * 1000).toISOString().replace("Z", "+00:00");
 const newsEvent = (hoursAgo: number, kind: string, text: string) => JSON.stringify({ at: atHoursAgo(hoursAgo), kind, project: "alpha", text });
 
+/** An ISO moment as `factory asks` stamps the local minute it was asked in. */
+const localMinute = (iso: string) => {
+	const moment = new Date(iso);
+
+	return `${moment.getFullYear()}-${String(moment.getMonth() + 1).padStart(2, "0")}-${String(moment.getDate()).padStart(2, "0")} ${String(moment.getHours()).padStart(2, "0")}:${String(moment.getMinutes()).padStart(2, "0")}`;
+};
+
+/** One news event with only its words, project, kind and time kept, as the door keeps it. */
+const keptEventFields = (event: { at?: string; kind?: string; project?: string; text: string }) => ({ at: event.at, kind: event.kind, project: event.project, text: event.text });
+
 /** Whole landed items with only the waited fields left out: two readings moments apart agree on
  * everything else, waited included in neither by design. */
 const withoutWaited = (items: Array<LiveWaiting>) => items.map((item) => {
@@ -118,7 +128,7 @@ void test("factory_state returns the same asks, Runs, waiting starts, news and l
 	const readAt = Date.parse(String(state.read_at));
 	assert.ok(Number.isFinite(readAt) && readAt >= before - 5000 && readAt <= after + 5000, `read_at names when the facts were read: ${state.read_at}`);
 
-	const verbAsks = promised<Array<Json>>(mac.run("factory", ["asks", "--open", "--json"]).stdout);
+	const verbAsks = promised<Array<{ project: string; bead: string; kind: string; question: string }>>(mac.run("factory", ["asks", "--open", "--json"]).stdout);
 	assert.deepEqual(state.asks, verbAsks, "the asks are the ones factory asks lists");
 
 	const verbRuns = promised<{ runs: Json; waiting: Json; held_back: string }>(mac.run("factory", ["runs", "--json"]).stdout);
@@ -126,8 +136,34 @@ void test("factory_state returns the same asks, Runs, waiting starts, news and l
 	assert.deepEqual(state.waiting_starts, verbRuns.waiting, "the starts waiting are the ones factory runs lists");
 	assert.equal(state.held_back, verbRuns.held_back);
 
-	const verbNews = promised<Json>(mac.run("factory", ["news", "--reader", "assistant", "--peek", "--json"]).stdout);
-	assert.deepEqual(state.news, verbNews, "the news is what factory news reads for the assistant");
+	const verbNews = promised<Array<{ at: string; kind: string; project: string; text: string }>>(mac.run("factory", ["news", "--reader", "assistant", "--peek", "--json"]).stdout);
+
+	// The news is trimmed of what the answer already says elsewhere: a stuck event stands in
+	// `stuck` instead of twice, and a question event whose Ask stands open stands in `asks`
+	// in full, so neither is repeated in `news`. Every other event stands in `news` with its
+	// words, project, kind and time, and no other field.
+	const asksByWrapper = (event: { kind: string; project: string; text: string }) =>
+		verbAsks.find((ask) => {
+
+			return event.kind === "question" && event.project === ask.project &&
+				event.text === `New question waiting in ${ask.project} (${ask.bead}, ${ask.kind}): ${ask.question.split(/\s+/).join(" ")}`;
+		});
+
+	for (const event of verbNews) {
+		if (event.kind === "stuck") {
+			assert.ok((state.stuck ?? []).some((each) => each.text === event.text), `the stuck event stands in stuck: ${event.text}`);
+		} else if (asksByWrapper(event)) {
+			assert.ok((state.asks ?? []).some((each) => each.question && event.text.endsWith(each.question.split(/\s+/).join(" "))), `the question event stands in asks in full: ${event.text}`);
+		} else {
+			assert.ok((state.news ?? []).some((each) => JSON.stringify(each) === JSON.stringify(event)), `the news event stands whole in news: ${event.text}`);
+		}
+	}
+
+	assert.deepEqual(
+		(state.news ?? []).map((each) => String(each.text)),
+		verbNews.filter((event) => event.kind !== "stuck" && !asksByWrapper(event)).map((event) => event.text),
+		"news repeats neither what stuck says nor an open Ask said in full",
+	);
 
 	const verbLive = promised<{ waiting: Array<LiveWaiting>; origin_unreadable: Array<string>; other_mac: Json }>(mac.run("factory", ["live", "--json"]).stdout);
 	const doorLive = state.live;
@@ -336,8 +372,8 @@ void test("with the projects list unreadable, the tool still answers, names that
 		unreadable.some((each) => each.source === "projects"),
 		`the unreadable projects list is named: ${JSON.stringify(unreadable)}`,
 	);
-	assert.ok((state.news ?? []).some((event) => String(event.text).includes("the build farm is down")), "the news still comes");
-	assert.ok((state.stuck ?? []).some((event) => String(event.text).includes("the build farm is down")), "what is stuck still comes");
+	assert.ok("news" in state, "the news still comes, though the projects list could not be read");
+	assert.ok((state.stuck ?? []).some((event) => String(event.text).includes("the build farm is down")), "what is stuck still comes, in stuck where the trim leaves it");
 });
 
 void test("with one waiting start unreadable, the queue still holds the others and the answer names the bad one", async () => {
@@ -411,7 +447,8 @@ void test("news and stuck events older than 24 hours are not in the answer, and 
 	assert.ok(state);
 
 	const newsTexts = (state.news ?? []).map((event) => String(event.text));
-	assert.ok(newsTexts.includes("recent news question") && newsTexts.includes("recent stuck trouble"), `newer news stands: ${JSON.stringify(newsTexts)}`);
+	assert.ok(newsTexts.includes("recent news question"), `newer news stands: ${JSON.stringify(newsTexts)}`);
+	assert.ok(!newsTexts.includes("recent stuck trouble"), `a stuck event is not repeated in news when stuck says it: ${JSON.stringify(newsTexts)}`);
 	assert.ok(!newsTexts.includes("old news question") && !newsTexts.includes("old stuck trouble"), `older news is left out: ${JSON.stringify(newsTexts)}`);
 	const stuckTexts = (state.stuck ?? []).map((event) => String(event.text));
 	assert.deepEqual(stuckTexts, ["recent stuck trouble"], "only the newer stuck event stands as stuck");
@@ -643,6 +680,256 @@ void test("a key planted in the open question is blanked, and no owner, author o
 	for (const address of ["ask-owner@example.com", "ask-author@example.com", "ask-assignee@example.com", "news-owner@example.com", "news-author@example.com", "news-assignee@example.com"]) {
 		assert.ok(!sent.includes(address), `no ${address} leaves through the door`);
 	}
+});
+
+void test("with 24 projects whose Beads reads each take a second, the first answer reads them side by side within 15 seconds and a second answer with nothing changed within 5, reading no project's Beads again", async () => {
+	const mac = factoryHome();
+	const names = Array.from({ length: 24 }, (_each, index) => `proj${String(index + 1).padStart(2, "0")}`);
+
+	const folders = names.map((name) => {
+		const folder = mac.project(name, { beads: [{ id: `${name}-ask`, title: "Ask bead", status: "in_progress" }] });
+		const asked = mac.run("factory", ["ask", `${name}-ask`, "decision", `Question for ${name}?`], { cwd: folder });
+		assert.equal(asked.status, 0, asked.stderr);
+		writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ export: 1, list: 1, ready: 1, show: 1, comments: 1, label: 1 }));
+
+		return folder;
+	});
+
+	assert.equal(folders.length, 24);
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+	const exportsRead = () => mac.log("bd").split("\n").filter((line) => line === "export").length;
+	const readyReads = () => mac.log("bd").split("\n").filter((line) => line.startsWith("ready ")).length;
+
+	const firstStart = Date.now();
+	const first = await door.callState(token);
+	const firstElapsed = Date.now() - firstStart;
+	assert.equal(first.status, 200, first.body);
+	assert.ok(first.state);
+	assert.ok(firstElapsed < 15_000, `the first answer came within 15 seconds though 24 one-second Beads reads stand in it: ${firstElapsed}ms`);
+	assert.deepEqual((first.state.asks ?? []).map((each) => each.project), names, "every project's question stands in the first answer");
+	assert.equal(exportsRead(), 24, "each project's Beads were read once for the whole answer");
+	assert.equal(readyReads(), 24, "each project's ready work was asked of bd once, side by side");
+
+	const secondStart = Date.now();
+	const second = await door.callState(token);
+	const secondElapsed = Date.now() - secondStart;
+	assert.equal(second.status, 200, second.body);
+	assert.ok(second.state);
+	assert.ok(secondElapsed < 5000, `a second answer with nothing changed came within 5 seconds: ${secondElapsed}ms`);
+	assert.deepEqual((second.state.asks ?? []).map((each) => each.project), names, "the second answer carries the same questions");
+	assert.equal(exportsRead(), 24, "no project's Beads were read again while its store stood unchanged");
+	assert.equal(readyReads(), 24, "no project's ready work was asked of bd again while its store stood unchanged");
+});
+
+void test("a question put into one project between two answers stands in the second", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [{ id: "alpha-ask", title: "Ask bead", status: "in_progress" }] });
+	mac.project("beta");
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+	const first = await door.callState(token);
+	assert.equal(first.status, 200, first.body);
+	assert.ok(first.state);
+	assert.deepEqual(first.state.asks ?? [], [], "no question waits at the first answer");
+
+	const asked = mac.run("factory", ["ask", "alpha-ask", "decision", "A question put between the two answers?"], { cwd: alpha });
+	assert.equal(asked.status, 0, asked.stderr);
+
+	const second = await door.callState(token);
+	assert.equal(second.status, 200, second.body);
+	assert.ok(second.state);
+	assert.deepEqual(
+		(second.state.asks ?? []).map((each) => ({ project: each.project, bead: each.bead, question: each.question })),
+		[{ project: "alpha", bead: "alpha-ask", question: "A question put between the two answers?" }],
+		"the question put between the answers stands in the second, from that project's Beads read anew",
+	);
+});
+
+void test("one project whose Beads read hangs is named as unreadable, and the others' facts still come", async () => {
+	const mac = factoryHome();
+
+	for (const name of ["healthyone", "healthytwo", "hanging"]) {
+		const folder = mac.project(name, { beads: [{ id: `${name}-ask`, title: "Ask bead", status: "in_progress" }] });
+		const asked = mac.run("factory", ["ask", `${name}-ask`, "decision", `Question for ${name}?`], { cwd: folder });
+		assert.equal(asked.status, 0, asked.stderr);
+	}
+
+	writeFileSync(join(mac.home, "projects", "hanging", ".beads", "slow.json"), JSON.stringify({ export: 60, list: 60, ready: 60, show: 60, comments: 60, label: 60 }));
+
+	const door = await serveDoor(mac, { FACTORY_ASKS_READ_TIMEOUT_SECONDS: "2" });
+	const started = Date.now();
+	const { status, state, body } = await door.callState(await door.signIn());
+	const elapsed = Date.now() - started;
+	assert.equal(status, 200, body);
+	assert.ok(state);
+	assert.ok(elapsed < 15_000, `the answer came back though one project's Beads read hangs: ${elapsed}ms`);
+	assert.deepEqual((state.asks ?? []).map((each) => each.project), ["healthyone", "healthytwo"], "the other projects' questions still come, and the hanging project's does not stand as none waiting");
+	assert.ok(
+		(state.unreadable ?? []).some((each) => each.detail.includes("hanging")),
+		`the hanging project is named as unreadable: ${JSON.stringify(state.unreadable)}`,
+	);
+});
+
+void test("when only a project's ready read is cut off, its Asks still stand and are not named unreadable", async () => {
+	const mac = factoryHome();
+
+	for (const name of ["slowready", "fastready"]) {
+		const folder = mac.project(name, { beads: [{ id: `${name}-ask`, title: "Ask bead", status: "in_progress" }] });
+		const asked = mac.run("factory", ["ask", `${name}-ask`, "decision", `Question for ${name}?`], { cwd: folder });
+		assert.equal(asked.status, 0, asked.stderr);
+	}
+
+	writeFileSync(join(mac.home, "projects", "slowready", ".beads", "slow.json"), JSON.stringify({ ready: 60 }));
+
+	const door = await serveDoor(mac, { FACTORY_ASKS_READ_TIMEOUT_SECONDS: "2" });
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	assert.deepEqual(
+		(state.asks ?? []).map((each) => each.project),
+		["slowready", "fastready"],
+		"both projects' questions stand: only the ready read was cut off, not the Beads read the Asks come from",
+	);
+	assert.ok(
+		!(state.unreadable ?? []).some((each) => each.source === "asks" && each.detail.includes("slowready")),
+		`its Asks are not named unreadable when they were read: ${JSON.stringify(state.unreadable)}`,
+	);
+	assert.ok(
+		(state.unreadable ?? []).some((each) => each.source === "out-of-work" && each.detail.includes("slowready")),
+		`its cut-off ready work is named under out-of-work: ${JSON.stringify(state.unreadable)}`,
+	);
+});
+
+void test("the time given is not later than the start of the oldest reading in the answer", async () => {
+	const mac = factoryHome();
+
+	for (const name of ["alpha", "beta"]) {
+		const folder = mac.project(name, { beads: [{ id: `${name}-ask`, title: "Ask bead", status: "in_progress" }] });
+		assert.equal(mac.run("factory", ["ask", `${name}-ask`, "decision", `Question for ${name}?`], { cwd: folder }).status, 0);
+	}
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+	const firstStart = Date.now();
+	const first = await door.callState(token);
+	const firstEnd = Date.now();
+	assert.equal(first.status, 200, first.body);
+	assert.ok(first.state);
+
+	await new Promise((resolve) => { setTimeout(resolve, 1200); });
+
+	const secondStart = Date.now();
+	const second = await door.callState(token);
+	assert.equal(second.status, 200, second.body);
+	assert.ok(second.state);
+	const stamp = Date.parse(String(second.state.read_at));
+	assert.ok(Number.isFinite(stamp), `the second answer is stamped: ${second.state.read_at}`);
+	assert.ok(stamp < secondStart, `the stamp is not the second answer's own moment, which would be later than the cached readings it stands on: ${second.state.read_at}`);
+	assert.ok(stamp >= firstStart - 2000 && stamp <= firstEnd + 2000, `the stamp names the first answer's readings, the oldest in the second: ${second.state.read_at}`);
+});
+
+void test("each news event of the last 24 hours keeps its words, project, kind and time, and no field an assistant has no use for", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha", { beads: [{ id: "alpha-ask", title: "Ask bead", status: "in_progress" }] });
+	writeFileSync(join(mac.factory, "news.jsonl"), [
+		JSON.stringify({ at: atHoursAgo(3), kind: "landed", project: "alpha", text: "Work reached main in alpha: alpha-epic landed on main (landed)", note: "a field an assistant has no use for" }),
+		JSON.stringify({ at: atHoursAgo(2), kind: "answered", project: "alpha", text: "The Human answered Ask alpha-ask in alpha: ship it" }),
+		JSON.stringify({ at: atHoursAgo(1), kind: "stuck", project: "alpha", text: "alpha is stuck: the build farm is down" }),
+	].join("\n") + "\n");
+	const asked = mac.run("factory", ["ask", "alpha-ask", "decision", "Which total should ship for the news test?"], { cwd: alpha });
+	assert.equal(asked.status, 0, asked.stderr);
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	type Event = { at: string; kind: string; project: string; text: string };
+
+	const verbNews = promised<Array<Event>>(mac.run("factory", ["news", "--reader", "assistant", "--peek", "--json"]).stdout);
+
+	for (const event of verbNews) {
+		if (event.kind === "stuck") {
+			assert.deepEqual((state.stuck ?? []).map(keptEventFields), [keptEventFields(event)], `the stuck event keeps its words, project, kind and time in stuck: ${event.text}`);
+		} else if (event.kind === "question") {
+			const ask = (state.asks ?? []).find((each) => each.bead === "alpha-ask");
+			assert.ok(ask, "the question event's Ask stands in asks");
+			assert.equal(ask.project, event.project);
+			assert.equal(ask.kind, "decision");
+			assert.equal(ask.question, "Which total should ship for the news test?", "the event's words stand in asks in full");
+			assert.equal(ask.asked, localMinute(event.at), "the event's time stands in asks, in the local words asks gives it");
+		} else {
+			assert.ok(
+				(state.news ?? []).some((each) => JSON.stringify(each) === JSON.stringify(keptEventFields(event))),
+				`the event keeps its words, project, kind and time in news, and no other field: ${event.text}`,
+			);
+		}
+	}
+
+	assert.ok(!(state.news ?? []).some((each) => String(each.text).includes("build farm")), "the stuck event is not repeated in news");
+	assert.ok(!(state.news ?? []).some((each) => String(each.text).includes("Which total should ship")), "the open question is not repeated in news");
+});
+
+void test("a project whose only work sits under a deferred Epic is out of work, as bd ready reads it", async () => {
+	const mac = factoryHome();
+
+	mac.project("alpha", {
+		beads: [
+			{ id: "alpha-epic", title: "Deferred epic", issue_type: "epic", status: "deferred", defer_until: atHoursAgo(-120), parent: "alpha-root" },
+			{ id: "alpha-child", title: "Held child", parent: "alpha-epic" },
+		],
+	});
+	mac.project("beta", {
+		beads: [
+			{ id: "beta-epic", title: "Open epic", issue_type: "epic", parent: "beta-root" },
+			{ id: "beta-child", title: "Ready child", parent: "beta-epic" },
+		],
+	});
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+	assert.ok(state);
+
+	const outOfWork = state.out_of_work ?? [];
+	assert.ok(outOfWork.includes("alpha"), `alpha has nothing ready while its Epic stands deferred, so it is out of work: ${JSON.stringify(outOfWork)}`);
+	assert.ok(!outOfWork.includes("beta"), "beta's child is ready under its open Epic, so beta is not out of work");
+});
+
+void test("ready work kept by signature is read again once its deferral passes, though nothing was written", async () => {
+	const mac = factoryHome();
+
+	const alpha = mac.project("alpha", {
+		beads: [
+			{ id: "alpha-ask", title: "Ask epic", issue_type: "epic" },
+			{ id: "alpha-epic", title: "Soon undeferred epic", issue_type: "epic", status: "deferred", defer_until: atHoursAgo(-1), parent: "alpha-root" },
+			{ id: "alpha-child", title: "Held child", parent: "alpha-epic" },
+		],
+	});
+
+	assert.equal(mac.run("factory", ["ask", "alpha-ask", "decision", "A question?"], { cwd: alpha }).status, 0);
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+
+	const soonDeferred = mac.beads("alpha").map((bead) => bead.id === "alpha-epic" ? { ...bead, defer_until: new Date(Date.now() + 8000).toISOString() } : bead);
+	writeFileSync(join(alpha, ".beads", "stand-in.json"), JSON.stringify(soonDeferred));
+
+	const first = await door.callState(token);
+	assert.equal(first.status, 200, first.body);
+	assert.ok(first.state);
+	assert.ok((first.state.out_of_work ?? []).includes("alpha"), `alpha is out of work while its Epic stands deferred: ${JSON.stringify(first.state.out_of_work)}`);
+
+	await new Promise((resolve) => { setTimeout(resolve, 9000); });
+
+	const second = await door.callState(token);
+	assert.equal(second.status, 200, second.body);
+	assert.ok(second.state);
+	assert.ok(!(second.state.out_of_work ?? []).includes("alpha"), `alpha's child is ready once the deferral passes, with nothing written between the answers: ${JSON.stringify(second.state.out_of_work)}`);
 });
 
 void test("the server refuses to listen on any address but the loopback one", async () => {

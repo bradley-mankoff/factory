@@ -41,6 +41,7 @@ project whose Manager could not be told is taken out of the record again, as is 
 stopped halfway had not told yet.
 """
 import contextlib
+import datetime
 import fcntl
 import json
 import os
@@ -53,8 +54,8 @@ from factory_core import managers as managers_module
 from factory_core import news, runs as runs_module, settings
 from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.projects import (
-    below_priority_floor, effective_project_level, exported_beads, listed_repos, not_a_project, priority_floor,
-    project_name, project_roadmap, repo_groups,
+    beads_read_with_signature, below_priority_floor, due_moment, effective_project_level, exported_beads,
+    listed_repos, not_a_project, priority_floor, project_name, project_roadmap, repo_groups,
 )
 from factory_core.reads import AskReadLimits, _deadline_seconds_from_env, bd_json, stop_reads_when_signalled
 
@@ -432,9 +433,51 @@ def nothing_to_do(repo, limits=None):
     """
     building = bd_json("-C", repo, "list", "--status=in_progress", "--json", "--limit", "1", limits=limits)
     ready = ready_work(repo, limits=limits)
-    if not isinstance(building, list) or ready is None:
+    if not isinstance(building, list):
         return None
-    return not building and not ready
+    return run_out(bool(building), ready)
+
+
+def run_out(building, ready):
+    """Whether nothing building and nothing ready is out of work, from the two answers already read.
+
+    `ready` is `ready_work`'s answer — a list, empty where bd lists nothing ready — or None
+    where bd did not answer, which is never a run-out project. The door takes its building
+    from the project's one export read and its ready from `ready_work_cached`, bd's own
+    answer kept by store signature; `nothing_to_do` takes both from its own reads. Either
+    way what counts as ready is bd ready's answer, never a copy of its rule here.
+    """
+    return None if ready is None else not building and not ready
+
+
+def ready_expiry(beads):
+    """The earliest future deferral in Beads already read, as an ISO moment, or None when none stands.
+
+    A kept ready answer may stand until then: past the earliest deferral bd ready may wake
+    a Bead with no write in the store, so an answer kept by signature alone would outstay
+    the readiness it found.
+    """
+    now = datetime.datetime.now(datetime.timezone.utc)
+    future = [
+        moment
+        for bead in beads or []
+        if isinstance(bead, dict) and (moment := due_moment(bead.get("defer_until"))) is not None and moment > now
+    ]
+    return min(future).isoformat(timespec="seconds") if future else None
+
+
+def ready_work_cached(repo, limits=None, valid_until=None):
+    """The project's ready work with when it was read: (rows or None, taken at), kept by store signature.
+
+    The read is `ready_work` itself — bd's own answer, with Epics and spikes aside — kept
+    by projects.beads_read_with_signature until the store changes or `valid_until`, the
+    earliest future deferral in the project's Beads (see ready_expiry), passes. None, not
+    [], is bd not answering, exactly as ready_work answers.
+    """
+    rows, _signature, _taken_at, taken_iso = beads_read_with_signature(
+        repo, "ready", lambda: ready_work(repo, limits=limits), valid_until=valid_until
+    )
+    return rows, taken_iso
 
 
 def ready_work(repo, limits=None):

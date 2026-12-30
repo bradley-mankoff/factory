@@ -151,8 +151,11 @@ def build(port):
         and queued, what is stuck (news and stuck events of the last 24 hours only), which projects
         are out of work, and how far landed work has travelled — stamped with the time it was read,
         with any part that could not be read named."""
-        # Taken before the reading starts, so the stamp never makes a fact look newer than it is.
-        return leaving.leave(state.assemble(), read_at=leaving.read_moment())
+        # assemble stamps the answer with the start of its oldest reading — a cached Beads
+        # reading may be older than this call — so the stamp never makes a fact look newer
+        # than the reading that found it.
+        assembled = state.assemble()
+        return leaving.leave(assembled, read_at=assembled.get("read_at") or leaving.read_moment())
 
     return mcp
 

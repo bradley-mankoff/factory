@@ -73,7 +73,7 @@ from functools import cached_property
 from factory_core import settings
 from factory_core.epics import bead_record, epic_branch_of, epic_of_bead
 from factory_core.place import FACTORY_ROOT, verb_usage
-from factory_core.projects import has_beads_project, landing_branch, listed_repos, main_checkout, project_name, repo_groups
+from factory_core.projects import PARALLEL_LIMIT, has_beads_project, landing_branch, listed_repos, main_checkout, project_name, repo_groups
 from factory_core.reads import git_at
 from factory_core.release import normalize_version, read_version_record, version_key
 
@@ -585,7 +585,7 @@ def live(argv):
             print(closing)
 
 
-def waiting_list(limits=None):
+def waiting_list(limits=None, readers=None):
     """What landed in the last month and is not yet where it goes, over every listed project.
 
     Returns (facts, unreadable, views): facts is the bare list's --json object — waiting items
@@ -594,11 +594,23 @@ def waiting_list(limits=None):
     {project, detail}, and views are the RepoViews the facts were read through. A project whose
     origin simply cannot be fetched still answers from what this Mac already holds and stands in
     origin_unreadable, never in unreadable: only a repository git cannot read at all is named
-    there, since nothing of its landed work can be known.
+    there, since nothing of its landed work can be known. Readers handed in are the calling
+    server's own grouped readers, taken instead of grouping the projects again. Each repo is
+    read beside the others — the reads are git process waits, not work here — and the views
+    keep the readers' order either way.
     """
-    readers = [reader for reader, _members in repo_groups(listed_repos(), limits=limits) if os.path.isdir(reader)]
+    if readers is None:
+        readers = [reader for reader, _members in repo_groups(listed_repos(), limits=limits)]
+    readers = [reader for reader in readers if os.path.isdir(reader)]
+
+    def read_views():
+        if not readers:
+            return []
+        with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(readers))) as pool:
+            return list(pool.map(RepoView, readers))
+
     (fetched, views), reading = read_beside_peer(
-        readers, lambda: (fetch_origins(readers), [RepoView(repo) for repo in readers])
+        readers, lambda: (fetch_origins(readers), read_views())
     )
     now = int(time.time())
     items = [item for view in views for item in waiting_items(view, fetched[view.repo], now, peer=reading)]

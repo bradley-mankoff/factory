@@ -26,6 +26,7 @@ export type Bead = {
 	parent?: string;
 	description?: string;
 	due_at?: string;
+	defer_until?: string;
 	created_at?: string;
 	waits_for?: Array<string>;
 	metadata?: Record<string, string>;

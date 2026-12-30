@@ -61,13 +61,13 @@ export type LiveWaiting = {
  * empty where its source could not be read, which `unreadable` then names. */
 export type DoorState = {
 	read_at?: string;
-	asks?: Array<{ project: string }>;
+	asks?: Array<{ project: string; bead?: string; kind?: string; question?: string; asked?: string }>; 
 	runs?: Array<Json>;
 	waiting_starts?: Array<Json>;
 	held_back?: string;
 	news?: Array<Json>;
 	news_window_hours?: number;
-	stuck?: Array<{ text: string }>;
+	stuck?: Array<{ at?: string; kind?: string; project?: string; text: string }>; 
 	out_of_work?: Array<string>;
 	live?: { waiting: Array<LiveWaiting>; origin_unreadable: Array<string>; other_mac?: Json };
 	unreadable?: Array<{ source: string; detail: string }>;

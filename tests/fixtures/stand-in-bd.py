@@ -210,13 +210,51 @@ def set_status(bead, status):
         bead.pop("close_reason", None)
 
 
+def defer_moment(bead):
+    """The moment a Bead's deferral names, or None where it names none a reader can date."""
+    import datetime
+
+    try:
+        moment = datetime.datetime.fromisoformat(str(bead.get("defer_until")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=datetime.timezone.utc)
+
+
+def deferred_until(bead, moment):
+    """Whether a Bead stands deferred past `moment`: its deferral names a later moment."""
+    defer = defer_moment(bead)
+    return defer is not None and defer > moment
+
+
 def held_back(bead):
-    """Whether a Bead, or one it is a piece of, waits for a Bead that is not closed."""
+    """Whether a Bead, or one it is a piece of, waits for a Bead that is not closed.
+
+    A deferral to a future moment on the Bead or an ancestor holds it the same way, as bd
+    ready holds a child whose Epic stands deferred."""
+    import datetime
+
+    moment = datetime.datetime.now(datetime.timezone.utc)
     while bead:
+        if deferred_until(bead, moment):
+            return True
         if any(other["id"] in bead.get("waits_for", []) and other.get("status") != "closed" for other in beads):
             return True
         bead = bead_called(bead.get("parent"))
     return False
+
+
+def ready_now(bead):
+    """Whether bd ready counts a Bead claimable now, deferrals included.
+
+    Open, or deferred to a moment already past (bd wakes it again, whatever its stored
+    status still says), and held by nothing: see held_back."""
+    import datetime
+
+    moment = datetime.datetime.now(datetime.timezone.utc)
+    status = bead.get("status", "open")
+    claimable = status == "open" or (status == "deferred" and defer_moment(bead) is not None and not deferred_until(bead, moment))
+    return claimable and not held_back(bead)
 
 
 def record(bead):
@@ -278,7 +316,7 @@ elif verb in ("list", "ready"):
     skipped = option("--exclude-type", default="").split(",")
     found = [bead for bead in beads if bead.get("issue_type", "task") not in skipped]
     if verb == "ready":
-        found = [bead for bead in found if bead.get("status", "open") == "open" and not held_back(bead)]
+        found = [bead for bead in found if ready_now(bead)]
     status, kind, label = option("--status"), option("--type", "-t"), option("--label")
     if status:
         found = [bead for bead in found if bead.get("status", "open") in status.split(",")]
