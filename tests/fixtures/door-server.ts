@@ -5,7 +5,8 @@
  * address, with the stand-in GitHub named through the door's own environment. The stand-in answers only
  * the calls GitHubProvider makes of GitHub: the authorize redirect, the token exchange (which it refuses
  * unless the PKCE verifier the door forwards matches the challenge it was given, and which grants the
- * scopes that authorize address asked for), and the two API reads the token verifier makes. Which GitHub
+ * scopes that authorize address asked for, unless the test names another grant through ServeDoorOptions),
+ * and the two API reads the token verifier makes. Which GitHub
  * account authorizes is the test's to set, so the allowed account and another account can each be tried
  * against the same running door. Named a public host, the door is begun under that public address and
  * every client request rides to its loopback port carrying that host, as a request through the tunnel
@@ -103,6 +104,8 @@ export type Door = {
 export type ServeDoorOptions = {
 	/** A public host name, such as door.example: the door is begun with FACTORY_DOOR_BASE_URL at https://<this host>:<its port>, and every client request rides to its loopback port carrying that host. */
 	publicHost?: string;
+	/** What the stand-in GitHub grants instead of the scopes the address asked for: `user`, as GitHub does for somebody who already authorized wider scopes, or `none`, for a token whose GitHub answers carry no scope list at all, as a GitHub App token's do. Left out, it grants what was asked for. */
+	githubGrants?: "user" | "none";
 };
 
 function isAddress(value: AddressInfo | string | null): value is AddressInfo {
@@ -151,7 +154,7 @@ export const doorEnv = (mac: Home, githubPort: number, doorPort: number, overrid
 });
 
 /** The stand-in for GitHub's sign-in: authorize, token exchange and the verifier's two API reads. */
-const serveGithub = async () => {
+const serveGithub = async (githubGrants?: "user" | "none") => {
 	let authorizing = DOOR_ALLOWED_LOGIN;
 	let issued = 0;
 	const codes = new Map<string, { login: string; challenge: string; scopes: Array<string> }>();
@@ -171,8 +174,10 @@ const serveGithub = async () => {
 			authorizes.push(query);
 			issued += 1;
 			const code = `standin-code-${issued}`;
-			// GitHub grants the scopes the address it was sent to asks for, and no others: that grant rides the code to the token exchange, as it does in life.
-			codes.set(code, { login: authorizing, challenge: query["code_challenge"] ?? "", scopes: (query["scope"] ?? "").split(/[\s,]+/).filter(Boolean) });
+			// GitHub grants the scopes the address it was sent to asks for, and no others: that grant rides the code to the token exchange, as it does in life. Named instead, `user` stands in for a person who already authorized those wider scopes (which include the ones asked for) and `none` for a token carrying no scope list.
+			const askedScopes = (query["scope"] ?? "").split(/[\s,]+/).filter(Boolean);
+			const grantedScopes = githubGrants === "user" ? ["user"] : githubGrants === "none" ? [] : askedScopes;
+			codes.set(code, { login: authorizing, challenge: query["code_challenge"] ?? "", scopes: grantedScopes });
 			const back = new URL(query["redirect_uri"] ?? "");
 			back.searchParams.set("code", code);
 
@@ -216,7 +221,12 @@ const serveGithub = async () => {
 				codes.delete(code);
 				const accessToken = tokenFor(grant.login);
 				tokenScopes.set(accessToken, grant.scopes);
-				send(200, JSON.stringify({ access_token: accessToken, token_type: "bearer", scope: grant.scopes.join(" ") }));
+
+				if (githubGrants === "none") {
+					send(200, JSON.stringify({ access_token: accessToken, token_type: "bearer" }));
+				} else {
+					send(200, JSON.stringify({ access_token: accessToken, token_type: "bearer", scope: grant.scopes.join(" ") }));
+				}
 			});
 
 			return;
@@ -240,6 +250,13 @@ const serveGithub = async () => {
 		if (request.method === "GET" && url.pathname === "/user/repos") {
 			if (login !== DOOR_ALLOWED_LOGIN && login !== DOOR_OTHER_LOGIN) {
 				send(401, JSON.stringify({ message: "Bad credentials" }));
+
+				return;
+			}
+
+			if (githubGrants === "none") {
+				// A token carrying no scope list, as a GitHub App token's answers do: no scope header at all.
+				send(200, "[]");
 
 				return;
 			}
@@ -273,7 +290,7 @@ const dataLine = (body: string): string => {
 };
 
 export const serveDoor = async (mac: Home, overrides: Record<string, string> = {}, options: ServeDoorOptions = {}): Promise<Door> => {
-	const github = await serveGithub();
+	const github = await serveGithub(options.githubGrants);
 	const port = await freeDoorPort();
 	const baseUrl = `http://127.0.0.1:${port}`;
 	// Under a public address the door itself is still begun with that address as its base URL, and a client still speaks to its loopback port: in life a tunnel in front of the door carries the public host to it, and here the request's Host header does. The https of the public address is the tunnel's, so the ride to the loopback port is plain HTTP under that Host.

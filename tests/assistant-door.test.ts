@@ -991,6 +991,60 @@ void test("the sign-in sends the person to GitHub asking only to read which acco
 	assert.equal(authorize?.["scope"], "read:user", `the address the person is sent to asks GitHub only to read the account, nothing that can change it: ${JSON.stringify(authorize)}`);
 });
 
+void test("with GitHub granting user although read:user was asked for, the allowed account signs in and reads the state, and another account is refused", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	const door = await serveDoor(mac, {}, { githubGrants: "user" });
+
+	const token = await door.signIn();
+	const listed = await door.tools(token);
+	assert.equal(listed.status, 200, "the allowed account lists the tools although GitHub granted user");
+	assert.deepEqual(listed.names, ["factory_state"]);
+
+	const { status, state, body } = await door.callState(token);
+	assert.equal(status, 200, body);
+	assert.ok(state?.read_at, "factory_state answers for the allowed account although GitHub granted user");
+
+	const authorize = door.github.authorizes.at(-1);
+	assert.equal(authorize?.["scope"], "read:user", `the address the person was sent to still asked GitHub only for read:user: ${JSON.stringify(authorize)}`);
+
+	door.github.as("someone-else");
+	const otherToken = await door.signIn();
+	const otherListed = await door.tools(otherToken);
+	assert.equal(otherListed.status, 401, "another GitHub account granted user is refused");
+	assert.deepEqual(otherListed.names, [], "another GitHub account gets no tool list");
+	const otherCall = await door.callState(otherToken);
+	assert.equal(otherCall.status, 401, "another GitHub account gets no fact");
+	assert.equal(otherCall.state, null);
+});
+
+void test("with a token whose GitHub answers carry no scope list, the allowed account signs in and reads the state, and another account is refused", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	const door = await serveDoor(mac, {}, { githubGrants: "none" });
+
+	const token = await door.signIn();
+	const listed = await door.tools(token);
+	assert.equal(listed.status, 200, "the allowed account lists the tools although no scope list came back");
+	assert.deepEqual(listed.names, ["factory_state"]);
+
+	const { status, state, body } = await door.callState(token);
+	assert.equal(status, 200, body);
+	assert.ok(state?.read_at, "factory_state answers for the allowed account although no scope list came back");
+
+	const authorize = door.github.authorizes.at(-1);
+	assert.equal(authorize?.["scope"], "read:user", `the address the person was sent to still asked GitHub only for read:user: ${JSON.stringify(authorize)}`);
+
+	door.github.as("someone-else");
+	const otherToken = await door.signIn();
+	const otherListed = await door.tools(otherToken);
+	assert.equal(otherListed.status, 401, "another GitHub account with no scope list is refused");
+	assert.deepEqual(otherListed.names, [], "another GitHub account gets no tool list");
+	const otherCall = await door.callState(otherToken);
+	assert.equal(otherCall.status, 401, "another GitHub account gets no fact");
+	assert.equal(otherCall.state, null);
+});
+
 void test("the server refuses to listen on any address but the loopback one", async () => {
 	const mac = factoryHome();
 	mac.project("alpha");

@@ -36,6 +36,10 @@ LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # The one scope the sign-in asks GitHub for. The door only reads which account signed in — the login
 # and id in GitHub's answer to GET /user — and read:user grants that read and nothing that changes
 # anything, where the user scope FastMCP defaults to would let a token holder change the profile.
+# It asks for read:user and requires none of it: GitHub may answer with wider scopes the person
+# authorized before (user, which includes read:user), and a GitHub App token answers with no scope
+# list at all, so whether a token is let in depends on the account GitHub names for it, never on
+# the names of its scopes.
 GITHUB_SCOPES = ("read:user",)
 
 INSTRUCTIONS = (
@@ -59,7 +63,9 @@ class _OnlyAllowedAccount(GitHubTokenVerifier):
 
     The proxy validates the GitHub token behind a door token through this verifier on every request
     (`load_access_token`), so an account that is not the allowed one is refused every time — no tool
-    list, no fact — while the allowed account's check is GitHub's own, unchanged.
+    list, no fact — while the allowed account's check is GitHub's own, unchanged. No scope is
+    required of the token (the verifier is built with none below): the scopes GitHub lists for it
+    say nothing the door needs, only which account it is.
     """
 
     def __init__(self, login="", account_id=None, **options):
@@ -122,15 +128,30 @@ class _DoorGitHub(GitHubProvider):
             http_client=http_client,
         )
         # The verifier GitHubProvider built checks any GitHub account; replace it with the one that
-        # answers only for the allowed login. The proxy holds it as _token_validator and validates
-        # the GitHub token behind every door token through it on each request.
+        # answers only for the allowed login, and require no scopes of it (see GITHUB_SCOPES). The
+        # proxy holds it as _token_validator and validates the GitHub token behind every door token
+        # through it on each request.
         self._token_validator = _OnlyAllowedAccount(
-            allowed_login, account_id=allowed_id, required_scopes=list(GITHUB_SCOPES), http_client=http_client
+            allowed_login, account_id=allowed_id, http_client=http_client
         )
+        # GitHubProvider also recorded read:user as the scopes every request requires, and
+        # FastMCP's auth middleware refuses a token not listing each of them by that exact name —
+        # the same refusal the verifier's own check made, one layer up. Require none here either:
+        # the scopes to ask GitHub for still stand above and in the discovery documents (both
+        # captured from the provider's own construction), so a person whose client names a scope
+        # when it authorizes is still sent to GitHub asking only for read:user, while letting a
+        # token in is the allowed account's alone. A client that names none carries no scope to
+        # GitHub at all instead of falling back to read:user.
+        self.required_scopes = []
         if github_base_url:
             base = github_base_url.rstrip("/")
             self._upstream_authorization_endpoint = f"{base}/login/oauth/authorize"
             self._upstream_token_endpoint = f"{base}/login/oauth/access_token"
+
+    def get_challenge_scopes(self, required_scopes=None):
+        # The challenge still names read:user — what a client must ask GitHub for at sign-in, as
+        # the discovery documents advertise — although no scope is required of the token itself.
+        return list(GITHUB_SCOPES) if required_scopes is None else required_scopes
 
 
 def _base_url(port):
