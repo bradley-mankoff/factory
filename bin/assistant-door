@@ -12,11 +12,11 @@ One small MCP server (Streamable HTTP with OAuth) on the loopback address, built
 GitHub sign-in with exactly one allowed account. It reads the Factory through the Factory's own
 readers (bin/factory_core/door/state.py for the state, bin/factory_core/door/lookups.py for looking
 up a project, Epic or Bead, searching Beads and lessons, news since the assistant last asked, and
-costs) and adds no second reader of any fact. A public address put
-in front of it is a separate step, taken by whoever opens the door; this program itself binds the
-loopback address alone, and accepts a request under the loopback names or under the host name of
-that public address on any port, refusing every other host name. Its sign-in asks GitHub for the
-read:user scope.
+costs) and adds no second reader of any fact. A public address put in front of it is a separate step,
+taken by factory_core/door/control.py when the ASSISTANT_DOOR setting opens the door; this program
+itself binds the loopback address alone, and accepts a request under the loopback names or under the
+host name of that public address on any port, refusing every other host name. Its sign-in asks GitHub
+for the read:user scope.
 
 Everything it sends passes one place (bin/factory_core/door/leaving.py): owner, author and assignee
 fields are dropped, text shaped like a password or key is blanked, and the answer is stamped with the
@@ -30,7 +30,10 @@ keyword or entropy detector runs here. Every tool goes through the same place.
 
 Configuration is the environment: FACTORY_DOOR_GITHUB_CLIENT_ID, FACTORY_DOOR_GITHUB_CLIENT_SECRET,
 FACTORY_DOOR_ALLOWED_GITHUB_LOGIN or FACTORY_DOOR_ALLOWED_GITHUB_ID (the one account allowed through),
-and FACTORY_DOOR_BASE_URL.
+and FACTORY_DOOR_BASE_URL. The login job control.py writes sources the client id, the client secret
+and the allowed login or id from ~/.config/factory/assistant-door.env, a file only its owner can read,
+so the secret stands in no Profile line, plist or command line. FACTORY_DOOR_BASE_URL instead comes
+from the job file itself, in its EnvironmentVariables.
 FastMCP and the detector are fetched by `uv run --script` when the door first starts; install
 installs neither, so a Mac whose door never opened has neither. See factory_core/door/server.py.
 """

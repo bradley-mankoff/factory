@@ -9,7 +9,7 @@ account's token is refused (no tool list, no fact) however the sign-in itself we
 factory_costs (lookups.py reads those; leaving.py is the one place they leave
 this Mac through). The server binds the loopback address alone, and accepts a request under the loopback
 names or under the host name of FACTORY_DOOR_BASE_URL on any port, refusing every other host name; a public
-address is put in front of it separately, by whoever opens the door (a later Bead's setting), and the
+address is put in front of it separately, by factory_core/door/control.py when the ASSISTANT_DOOR setting opens the door, and the
 address alone is enough — no second setting tells FastMCP to accept it. The sign-in asks GitHub only
 for read:user.
 

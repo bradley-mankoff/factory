@@ -244,6 +244,7 @@ void test("install on a Mac with no Profile gives an install with the defaults, 
 		const expectedDefaults = new Map<string, string>([
 			["ADDONS", ""],
 			["ARCHON_HOME", "$HOME/.local/share/factory/archon"],
+			["ASSISTANT_DOOR", "no"],
 			["BOARD_PORT", "3917"],
 			["CHAINS", "$HOME/.config/factory/chains.json"],
 			["CLAUDE", "no"],

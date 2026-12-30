@@ -35,7 +35,11 @@
 # (fac-as77.172.1), which starts the Runs that wait; factory.daily-promotion (fac-as77.92.6),
 # which runs bin/daily-promotion at 09:00, because every Mac's projects have a develop branch
 # to move onto main (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4). A part
-# taken out of PARTS loses its launchd jobs at the next install. `usage-app` and `memory-app`
+# taken out of PARTS loses its launchd jobs at the next install. The assistant door is no part:
+# its ASSISTANT_DOOR setting opens or closes it at once through factory_core/door/control.py,
+# and install applies the Profile's value through that same module (publish_door), so a neutral
+# Profile's install writes no door job, fetches no sign-in kit and publishes nothing.
+# `usage-app` and `memory-app`
 # turn the login jobs of two menu bar apps on, and install turns them off without those names;
 # it writes neither app nor its job file, which belong to repos of their own. An install into
 # any home but the account's own leaves every login job out (may_change_login_jobs). Project Managers
@@ -257,12 +261,12 @@ read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
 	# Cleared first, so only the Profile, through the list, never the calling shell, says
 	# whether this Mac chose Claude, which parts it has, or where anything stands.
-	unset ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE
+	unset ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE ASSISTANT_DOOR
 	profile_quiet=
 	capture_applied=
 	if [ -n "${install_profile_read-}" ]; then profile_quiet=--quiet; elif [ -n "${want_applied_capture-}" ]; then capture_applied=--capture-applied; fi
 	install_profile_read=1
-	install_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$src/bin" $profile_quiet $capture_applied ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE) || {
+	install_settings=$(python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import main; main(sys.argv[2:])' "$src/bin" $profile_quiet $capture_applied ARCHON_HOME LIBRARY CHAINS CLAUDE PARTS PM_SKILLS_DIR LIBRARY_REPO GIT_NAME GIT_EMAIL DEMOS_SERVE ASSISTANT_DOOR) || {
 		echo "error: the settings could not be read from the settings list in $src/bin, so install stopped" >&2
 		exit 1
 	}
@@ -1031,6 +1035,11 @@ set_login_jobs() {
 	# The hub page's server at login, only where the Profile names the hub part, with
 	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
 	if part_on hub; then publish_hub; fi
+	# The assistant door, as the Profile's one setting says: opened where it is yes, and
+	# taken away where its job file stands and the setting is no longer yes. A closed door
+	# with no job file calls nothing at all — no Funnel, no kit, no server (fac-as77.181.6).
+	if [ "${ASSISTANT_DOOR-}" = yes ]; then publish_door;
+	elif [ -f "$HOME/Library/LaunchAgents/factory.assistant-door.plist" ]; then drop_door; fi
 	drop_unasked_jobs
 	switch_app_jobs
 	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
@@ -1993,6 +2002,28 @@ hub_job() {
 PLIST
 )
 	login_job factory.hub "$new"
+}
+
+# The assistant door's control module, as the settings module above: one Python bootstrap
+# from the tree this install runs in, so install and `factory settings` open and close the
+# door through the same code (fac-as77.181.6). Its refusals print the exact step that is
+# missing, and install carries on with the door closed rather than failing the install.
+door_py() {
+	python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.door.control import main; main(sys.argv[2:])' "$src/bin" "$@"
+}
+
+# Opens the assistant door where the Profile says yes: the kit fetched, the login job
+# written and loaded, and port 8443 — never 443 — published with Tailscale Funnel, all
+# in control.py. Where what only the person can do is missing it opens nothing and
+# prints that step; install notes the door stayed closed and goes on.
+publish_door() {
+	door_py open || echo "note: the assistant door stayed closed; the step above says what to do" >&2
+}
+
+# Takes the assistant door away where its job file stands and the Profile no longer
+# says yes: the job stopped and its file removed, and port 8443 taken off the internet.
+drop_door() {
+	door_py close || echo "note: the assistant door could not be fully closed; the step above says what is left" >&2
 }
 
 # The model catalog refresh, hourly (fac-as77.52): bin/refresh-models runs the Factory's
