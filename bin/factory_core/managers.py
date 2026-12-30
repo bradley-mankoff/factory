@@ -393,13 +393,18 @@ class Telling(NamedTuple):
     own words when the line could not be left at all, and '' in every other ending-well case.
     `reason` is why the line is unread, in the words after that sentence's colon, or None.
     `said` is what the program printed, stripped: '' when it printed nothing, and where no
-    answer came in time. A caller that relays the program's sentence (bin/report-pm, factory
-    answer) reads it there, at this seam, rather than past it."""
+    answer came in time. `answered` is False only where no answer came in time: then `left`
+    is False however far the program got before the limit cut it off, so whether the line
+    stands is not known from its answer; a program that could not be started answered nothing
+    either, but by not starting it left nothing, so `answered` stands there. A caller that
+    relays the program's sentence (bin/report-pm, factory answer) reads it there, at this
+    seam, rather than past it."""
 
     trouble: str
     reason: Optional[str]
     left: bool
     said: str = ""
+    answered: bool = True
 
 
 def telling(answer):
@@ -441,7 +446,7 @@ def leave_line(program, *arguments, cwd=None):
     except OSError as failure:
         return Telling(str(failure), None, False, "")
     if done is None:
-        return Telling(f"bin/{program} did not answer within {timeout:g} seconds", None, False, "")
+        return Telling(f"bin/{program} did not answer within {timeout:g} seconds", None, False, "", False)
     return telling(done)
 
 

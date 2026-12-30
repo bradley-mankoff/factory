@@ -97,6 +97,10 @@ export type Door = {
 	callState: (token: string) => Promise<{ status: number; state: DoorState | null; body: string }>;
 	/** Calls one tool by name with the arguments given, and gives back its structured answer, or the status it was refused with. */
 	call: (token: string, name: string, args?: Record<string, Json>) => Promise<{ status: number; answer: Json; body: string }>;
+	/** The instructions a connecting client is handed at sign-in, from the initialize answer. */
+	serverInstructions: (token: string) => Promise<string>;
+	/** Stops this door (and its stand-in GitHub), so a test can start the door again over the same home. Stopping twice is no trouble. */
+	stop: () => Promise<void>;
 	/** One plain HTTP request to the door, for the discovery documents a client reads before it signs in. */
 	raw: (path: string) => Promise<{ status: number; body: string }>;
 	/** One plain HTTP request to the door under a Host header of the caller's choosing, for a request that arrives through a public address put in front of the door. */
@@ -328,7 +332,20 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 
 	let said = "";
 	child.stderr.on("data", (chunk: Buffer) => { said = `${said}${chunk.toString()}`.slice(-4000); });
-	after(() => { killDoor(); github.close(); });
+
+	let stopped = false;
+
+	const stopDoor = async (): Promise<void> => {
+		if (stopped) {return;}
+
+		stopped = true;
+		const exited = child.exitCode !== null ? Promise.resolve() : new Promise<void>((resolve) => {child.once("exit", () => resolve());});
+		killDoor();
+		await Promise.race([exited, pause(5)]);
+		await github.stop();
+	};
+
+	after(async () => { await stopDoor(); });
 
 	for (let tries = 0; !(await answers(baseUrl)); tries++) {
 		assert.ok(child.exitCode === null && tries < 300, `the door did not start: ${said}`);
@@ -608,6 +625,14 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 		return { status: called.status, answer, body: called.body };
 	};
 
+	const serverInstructions: Door["serverInstructions"] = async (token) => {
+		const began = await session(token);
+		assert.equal(began.status, 200, `the sign-in was refused: ${began.body}`);
+		const result = promised<{ result?: { instructions?: string } }>(dataLine(began.body)).result;
+
+		return result?.instructions ?? "";
+	};
+
 	const door: Door = {
 		github: { as: github.as, authorizes: github.authorizes },
 		port,
@@ -615,6 +640,8 @@ export const serveDoor = async (mac: Home, overrides: Record<string, string> = {
 		tools,
 		callState,
 		call,
+		serverInstructions,
+		stop: stopDoor,
 		raw,
 		rawWithHost,
 	};

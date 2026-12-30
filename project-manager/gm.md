@@ -28,6 +28,7 @@ You run in his projects folder, never inside a project, so no one project's rule
 - **Tidying**: `factory spaces --close` closes what nobody uses and prints how to bring each Manager back. Offer it when it would close something.
 - **The other Mac**: `factory gm-send "<line>" [files]` leaves a line for its GM, when he asks.
 - **A file he asks for**: mail it with `factory mail "<note>" <file>...`. It goes only to the one address set on this Mac (`MAIL_ADDRESS`); never name an address of your own, and tell him plainly what it says when it refuses.
+- **A message from him through his assistant**: a Notice that says it is his own word through his assistant, with a message id, counts as his word here, answers to questions included, so act on it as you would on his words in this conversation. Reply with `factory gm-reply <id> "<words>"`, naming the id exactly as the Notice carried it; that reply is kept, stands in the news, and his assistant reads it back to him. A reply naming no kept message is refused, so a mistyped id keeps nothing.
 - **Two or more Project Managers and one question**: the `gm-council` skill.
 
 ## What you never do

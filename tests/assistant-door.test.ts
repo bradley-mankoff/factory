@@ -85,7 +85,7 @@ void test("the one allowed account registers, signs in with OAuth and PKCE, and 
 
 	const listed = await door.tools(token);
 	assert.equal(listed.status, 200);
-	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs"]);
+	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs", "factory_tell_gm", "factory_gm_reply"]);
 });
 
 void test("factory_state returns the same asks, Runs, waiting starts, news and live facts as the factory verbs, for every project", async () => {
@@ -462,7 +462,7 @@ void test("the allowed account named by its numeric GitHub id signs in, and anot
 
 	const listed = await door.tools(await door.signIn());
 	assert.equal(listed.status, 200);
-	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs"]);
+	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs", "factory_tell_gm", "factory_gm_reply"]);
 
 	door.github.as("someone-else");
 	const otherToken = await door.signIn();
@@ -953,7 +953,7 @@ void test("under its public address, a client gets the sign-in metadata, the 401
 	const token = await door.signIn();
 	const listed = await door.tools(token);
 	assert.equal(listed.status, 200, "the signed-in client lists the tools under the public address");
-	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs"]);
+	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs", "factory_tell_gm", "factory_gm_reply"]);
 
 	const { status, state, body } = await door.callState(token);
 	assert.equal(status, 200, body);
@@ -985,7 +985,7 @@ void test("the sign-in sends the person to GitHub asking only to read which acco
 	const token = await door.signIn();
 	const listed = await door.tools(token);
 	assert.equal(listed.status, 200, "signing in with the lesser scope still lists the tools");
-	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs"]);
+	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs", "factory_tell_gm", "factory_gm_reply"]);
 
 	const authorize = door.github.authorizes.at(-1);
 	assert.equal(authorize?.["scope"], "read:user", `the address the person is sent to asks GitHub only to read the account, nothing that can change it: ${JSON.stringify(authorize)}`);
@@ -999,7 +999,7 @@ void test("with GitHub granting user although read:user was asked for, the allow
 	const token = await door.signIn();
 	const listed = await door.tools(token);
 	assert.equal(listed.status, 200, "the allowed account lists the tools although GitHub granted user");
-	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs"]);
+	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs", "factory_tell_gm", "factory_gm_reply"]);
 
 	const { status, state, body } = await door.callState(token);
 	assert.equal(status, 200, body);
@@ -1026,7 +1026,7 @@ void test("with a token whose GitHub answers carry no scope list, the allowed ac
 	const token = await door.signIn();
 	const listed = await door.tools(token);
 	assert.equal(listed.status, 200, "the allowed account lists the tools although no scope list came back");
-	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs"]);
+	assert.deepEqual(listed.names, ["factory_state", "factory_lookup", "factory_search", "factory_news", "factory_costs", "factory_tell_gm", "factory_gm_reply"]);
 
 	const { status, state, body } = await door.callState(token);
 	assert.equal(status, 200, body);
