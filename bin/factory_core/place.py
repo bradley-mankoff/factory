@@ -75,6 +75,7 @@ VERBS = {
     "managers": ("managers", "managers", "[--json]", "the Managers running, how each is, and on which model"),
     "restart": ("managers", "restart", "<label>|--all [<why>]", "ask Managers to restart themselves once quiet"),
     "epic": ("epics", "epic", "--on <branch> | <id> [<field>] | <id> approve|is-approved <head> --on <base> | <id> move-approval <old> <new> --on <base>", "an Epic's branch, approval and state"),
+    "place": ("projects", "place", "<epic id> <P0-P4> [--first | --after <epic id>]", "put an Epic at its place in a level, on the Human's word"),
     "wake": ("waking", "wake", "[--dry-run | <project>...]", "set the next projects going, or the ones named"),
     "pause": ("upkeep", "pause", '["<why>"]', "start no new Run and wake no project"),
     "resume": ("upkeep", "resume", "", "let Runs start again and set the next projects going"),

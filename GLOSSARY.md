@@ -52,7 +52,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Setting**: one choice about this Mac's Factory, with its meaning and its default in one list (`factory settings`). The **Profile** is the file that holds the ones changed from their default. **Last good value** is the one a running program keeps using when the file holds a value that is not allowed or cannot be read — for a project's own choice, what that project last had.
 - **Run slot**: one of the places a Run may build in at the same moment (`MAX_RUNS`). A start that finds none waits in the **Run queue** as a **request**, one written file, until a **look** finds room and starts the first in the build order. A **full-check slot** is the same for full checks (`FULL_CHECKS`).
 - **Project limit**: how many projects may be going at once (`MAX_PROJECTS`). A project is **going** while one of its Runs builds or one of its Managers works.
-- **Build order**: what the Factory does next, compared one level after another: the project's priority, then the Epic's, then the Bead's, then who asked first.
+- **Build order**: what the Factory does next, compared one level after another: the project's priority, then the Epic's, then the Epic's place in its level, then the Bead's, then who asked first.
 - **P0**: the first of the five priority levels, and a level like any other. The priority guide says what kind of work belongs there.
 - **Priority floor**: the lowest priority the Factory works on by itself. A project below it moves only when the Human names it.
 - **Waking**: setting a project's Manager to work. When a project runs out of work, the next in the Human's order is woken.

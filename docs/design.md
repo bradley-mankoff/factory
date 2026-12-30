@@ -11,8 +11,8 @@ It is made for one person on one computer. A second Mac named by `GM_PEER` recei
 | Agent | One for each | Decides | Asks the Human |
 |---|---|---|---|
 | GM | Mac | where an idea without a project goes | before it makes a new project |
-| Project Manager | project | which Epic an Idea belongs to, its priority, whose plan holds when two Epic Owners cannot agree | to move develop onto main, and which of two such plans holds where he would notice the difference |
-| Epic Owner | Epic | the Spec, its Beads, every question from its Epic Manager, the landing | the grilling, the Spec, a Decision |
+| Project Manager | project | which Epic an Idea belongs to, whose plan holds when two Epic Owners cannot agree | an Epic's level, to move develop onto main, and which of two such plans holds where he would notice the difference |
+| Epic Owner | Epic | the Spec, its Beads, every question from its Epic Manager, the landing | an Epic's level, the grilling, the Spec, a Decision |
 | Epic Manager | Epic | which ready Bead to start, with which Workflow | whether a demo looks and feels right |
 | Agents in a Run | step of a Workflow | the work, or the verdict of a review | nothing |
 
@@ -47,6 +47,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Which add-ons each pi loads | the list in `bin/factory_core/addons.py` and this Mac's `ADDONS` | `factory settings ADDONS` |
 | Which models a role runs on | the Chains file | `/chains`, the status page's Chains page, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
+| A project's order of its Epics | each project's root Bead, metadata `epic_order` | `factory place`, the Run queue |
 | How far landed work has travelled | landing commits, tags, this Mac's `version.json`, the other Mac's over ssh and its last known record | `factory live` |
 
 The questions are answered in `bin/factory_core/`, one module for each. The `factory` command, the status page, the watchdog and the launchers import them. Every verb with `--json` is a promise to programs outside this repo, the menu bar app among them.

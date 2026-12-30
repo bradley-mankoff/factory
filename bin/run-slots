@@ -39,7 +39,8 @@ refreshed for the screens. A request without a mark was never handed to Archon, 
 Archon nothing about it at all: two starts asked for in the same words, in two folders or differing
 only in an `--input`, are therefore both built, each in its turn.
 
-**The order** is the build order (factory_core/build_order.py). With room the look reads the levels of
+**The order** is the build order (factory_core/build_order.py): project, Epic, the Epic's place
+in its level, piece, then who asked first. With room the look reads the levels of
 all that wait from Beads, one listing for each project, and starts the first; a request that waits
 alone needs no order. Without room it reads only for a request whose levels were last asked for over
 five minutes ago, or never, so the screens stay true. A level Beads does not answer for keeps its last
@@ -205,6 +206,12 @@ def answered_levels(archon, request, beads):
     def answer(level, record):
         answers.update({f"{level}_priority": build_order.priority_level(record.get("priority")), f"{level}_known": True})
 
+    def answer_epic(record):
+        # The Epic's place in its level: how many Epics of its project ordered_epics puts before
+        # it at that level. One that stands in no order there (a piece that is its own Epic) is first.
+        answer("epic", record)
+        answers["epic_place"] = projects.epic_places(beads.values()).get(record.get("id"), (0, 0))[1]
+
     roots = projects.roots_among(beads.values())
     answer("project", roots[0] if roots else {})
     if bead:
@@ -219,6 +226,7 @@ def answered_levels(archon, request, beads):
         if piece.get("issue_type") != "epic":
             answer("piece", {})
             answer("epic", {})
+            answers["epic_place"] = -1
             return answers
     answer("piece", piece)
     # The nearest Epic from the piece itself upwards. The root Bead above a piece is its project and not
@@ -227,14 +235,14 @@ def answered_levels(archon, request, beads):
     while above is not None and above["id"] not in seen:
         seen.add(above["id"])
         if above.get("issue_type") == "epic" and (above is piece or not projects.is_root_bead(above)):
-            answer("epic", above)
+            answer_epic(above)
             answers["own_epic"] = False
             return answers
         if not above.get("parent"):
             break
         above = beads.get(above["parent"])
     if above is not None:
-        answer("epic", piece)
+        answer_epic(piece)
         answers["own_epic"] = True
     return answers
 

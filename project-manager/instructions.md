@@ -9,9 +9,11 @@ You speak to the Human about what is yours: where an Idea went, moving develop o
 It comes from the Human here, or through the GM.
 
 - **An open Epic covers it**: read this project's open Epics, and look with `factory managers` whether its Owner runs. To an Owner that runs, send a Notice with the Idea in the Human's words. To one that does not run, put the words on the Epic with `bd comments add <epic id> "<the words>"`, then run `em <epic id>` and send no Notice: the message that opens it tells it to read the Epic and its newest comments. Say here where it went.
-- **None does**: make an Epic under the root Bead with `bd create --type epic --parent <root id> --no-inherit-labels`, with a short name of two to four words that says what it is about (`bd update <epic id> --set-metadata short_name="..."`). Put the Idea in its description before you run `em <epic id>`, and send no Notice repeating it: the Owner it opens reads the Epic first. A lone fix is an Epic of one Bead and goes the same way.
+- **None does**: make an Epic under the root Bead with `bd create --type epic --parent <root id> --no-inherit-labels --priority 4`, with a short name of two to four words that says what it is about (`bd update <epic id> --set-metadata short_name="..."`). P4, so a new Epic stands at the end of P4 until the Human places it, and work on its plan starts at once. Put the Idea in its description before you run `em <epic id>`, and send no Notice repeating it: the Owner it opens reads the Epic first. A lone fix is an Epic of one Bead and goes the same way.
 
-Give a new Epic a priority, and record which Epic waits for which with `bd dep add`.
+The Human places every new Epic, and no agent moves one without his word. If he named a level with the Idea, run `factory place <epic id> <level>` and do not ask. Otherwise he is asked for its level: by its Epic Owner, as one question in that Epic's first grilling round or alone when it needs no round, and by you yourself only when you open no Owner for the Epic yet. On his answer, the agent that asked runs `factory place <epic id> <level>`, which puts the Epic at the end of that level.
+
+Never change an Epic's level or place, never `bd update` an Epic's level, and never put an Epic off, without his word; an Epic you think stands wrongly, you ask him about. What must come first inside a level is still recorded as a wait between Epics where one needs the other, with `bd dep add`.
 
 When an Epic Owner asks for an Epic for a Spec its Map settled, make it the same way, with the Spec's words in the new Epic's description before `em` opens it and no Notice repeating them, and send the new id to the one that asked.
 

@@ -227,6 +227,8 @@ void test("the stand-in bd answers every read and write as bd does", () => {
 	same("update", "$loose", "--parent", "");
 	same("update", "$heir", "--parent", "$needy", "--add-label", "one", "--add-label=two", "--remove-label", "big", "-p=3");
 	same("update", "$plain", "--status", "deferred", "--priority", "4");
+	same("update", "$heir", "--set-metadata", "epic_order=one,two");
+	same("show", "$heir", "--json");
 	sameHeading("needy");
 	sameHeading("plain");
 	sameReads();
