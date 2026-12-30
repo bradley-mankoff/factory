@@ -4,6 +4,7 @@
  * A test is skipped, saying why, where either is missing. What the stand-in browser can show is
  * tested in page-browser.ts.
  */
+import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -114,7 +115,7 @@ export type BrowserContext = {
 
 type Browser = {
 	close: () => Promise<void>;
-	newContext: (options: { viewport: Viewport; hasTouch?: boolean }) => Promise<BrowserContext>;
+	newContext: (options: { viewport: Viewport; hasTouch?: boolean; colorScheme?: "light" | "dark" }) => Promise<BrowserContext>;
 };
 
 type Playwright = { chromium: { launch: (options: { channel: string; headless: boolean }) => Promise<Browser> } };
@@ -156,6 +157,32 @@ export const launch = async (t: TestContext): Promise<Browser | null> => {
 		t.skip(`the installed Chrome cannot be driven headless here: ${error instanceof Error ? error.message : String(error)}`);
 
 		return null;
+	}
+};
+
+/** Chrome open on the page at 375 by 812, closed when the test ends, or null where `launch` skipped it. */
+export const openPage = async (t: TestContext, address: string): Promise<{ page: Page; context: BrowserContext } | null> => {
+	const browser = await launch(t);
+
+	if (browser === null) {return null;}
+
+	t.after(() => browser.close());
+	const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true });
+	const page = await context.newPage();
+
+	await page.goto(address);
+
+	return { page, context };
+};
+
+/** Polls `find` until it holds something, failing with what never came. */
+export const until = async <Found>(what: string, find: () => Promise<Found | false | null | undefined>, seconds = 30): Promise<Found> => {
+	for (const end = Date.now() + seconds * 1000; ; await new Promise((resolve) => {setTimeout(resolve, 200);})) {
+		const found = await find();
+
+		if (found) {return found;}
+
+		assert.ok(Date.now() < end, `never saw ${what}`);
 	}
 };
 

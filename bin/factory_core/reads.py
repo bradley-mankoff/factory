@@ -203,15 +203,15 @@ def bd_folder(command):
     return command[2] if command[:2] == ["bd", "-C"] and os.path.isdir(command[2]) else None
 
 
-def _spawn(command, cwd, stdin=None):
-    """Starts one read or write with its output captured as text.
+def _spawn(command, cwd, env=None, stdin=None):
+    """Starts one read or write with its output captured as text, under `env` where one is given.
 
     With `stdin` given the command's standard input is a pipe for run_bounded to feed; without it the command inherits its caller's, as every read before did.
     """
-    return subprocess.Popen(command, cwd=cwd or bd_folder(command), stdin=subprocess.PIPE if stdin is not None else None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return subprocess.Popen(command, cwd=cwd or bd_folder(command), stdin=subprocess.PIPE if stdin is not None else None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
 
 
-def _launch_read(command, cwd, stdin=None):
+def _launch_read(command, cwd, env=None, stdin=None):
     """Starts one bounded read and registers it, as one step a stop signal cannot break into.
 
     Checking the stopping flag, spawning the read and registering it happen
@@ -233,7 +233,7 @@ def _launch_read(command, cwd, stdin=None):
     with _RUNNING_READS_LOCK:
         process = None
         if not _STOPPING.is_set():
-            process = _spawn(command, cwd, stdin)
+            process = _spawn(command, cwd, env, stdin)
             _RUNNING_READS.add(process)
     if _STOPPING.is_set():
         _finish_stop()
@@ -339,7 +339,7 @@ def stop_reads_when_signalled():
         pass
 
 
-def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None, track=True, input=None):
+def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None, track=True, env=None, input=None):
     """Runs one external read, cut off at a hard deadline, or None when it does not answer.
 
     The one timeout plumbing every bounded read shares — a bd read, an Archon read, a
@@ -356,7 +356,8 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
     the killed read left behind holding those pipes does not hold the read past its limit
     (fac-as77.141.8). While it runs it is registered, unless track=False, where
     `stop_reads_when_signalled` can end it: only reads register, never a bd write
-    (fac-as77.141). An OSError propagates: the caller words its own refusal for the
+    (fac-as77.141). `env`, where given, is the whole environment the command runs
+    under. An OSError propagates: the caller words its own refusal for the
     command it ran. Given `input`, that text is fed to the command's standard input,
     the one way a command whose work arrives there — bin/review-findings reads the
     findings it answers from — can be run through this same plumbing instead of a second.
@@ -371,7 +372,7 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
             return None
     else:
         timeout = default_timeout
-    process = _launch_read(command, cwd, input) if track else _spawn(command, cwd, input)
+    process = _launch_read(command, cwd, env, input) if track else _spawn(command, cwd, env, input)
     try:
         stdout, stderr = process.communicate(input=input, timeout=timeout)
     except subprocess.TimeoutExpired:

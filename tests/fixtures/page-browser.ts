@@ -18,6 +18,12 @@ export type Children = Iterable<PageElement> & { readonly length: number; readon
 
 type Tapped = { stopPropagation: () => void };
 
+/** A file a person picks or pastes, as the page reads it: its name, its claimed type and its bytes. */
+export type PictureFile = { name: string; type: string; bytes: string | Uint8Array; delayMs?: number; failRead?: boolean };
+
+/** A paste onto a box, carrying the files on the clipboard as a browser's paste event does. */
+export type Pasted = { clipboardData?: { files?: Array<PictureFile>; items?: Array<{ kind?: string; type?: string; getAsFile?: () => PictureFile | null }>; getData?: (format: string) => string }; preventDefault?: () => void };
+
 export class PageElement {
 	readonly tagName: string;
 	readonly attributes = new Map<string, string>();
@@ -38,9 +44,13 @@ export class PageElement {
 	onclick: ((event: Tapped) => Promise<void>) | null = null;
 	onchange: (() => Promise<void>) | null = null;
 	oninput: (() => void) | null = null;
+	onpaste: ((event: Pasted) => Promise<void>) | null = null;
+	/** The files chosen in this input, as a browser holds them until the page takes them. */
+	files: Array<PictureFile> = [];
 	onerror: (() => void) | null = null;
 	/** How often a video's source was set, which starts it again, and how often this was scrolled to. */
 	loads = 0;
+	clicks = 0;
 	scrolls = 0;
 	#kids: Array<PageElement> = [];
 	#words = "";
@@ -104,6 +114,8 @@ export class PageElement {
 	}
 
 	focus(): void {this.document.activeElement = this;}
+	/** A programmatic tap, as a button opens a file input: the stand-in browser opens no picker for it. */
+	click(): void {this.clicks++;}
 	scrollIntoView(): void {this.scrolls++;}
 }
 
@@ -241,7 +253,30 @@ export const openScreen = async (name: string, answers: Record<string, () => obj
 	const script = /<script>([\s\S]*)<\/script>/.exec(htmlOf(name))?.[1];
 	assert.ok(script, "the screen carries its script");
 	const localStorage = { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, value: string) => { kept.set(name, value); } };
-	const window = { document, fetch, localStorage, location: { pathname: at.pathname, search: at.search, hash: at.hash }, performance: { now: () => now }, setInterval: (run: () => Promise<void>) => { clock.push(run); } };
+
+	// A browser's FileReader, reading the chosen file's bytes as a data URL, as it does on the phone.
+	class FileReader {
+		onload: (() => void) | null = null;
+		onerror: (() => void) | null = null;
+		result: string | null = null;
+		readAsDataURL(file: PictureFile): void {
+			const finish = (): void => {
+				if (file.failRead) {
+					this.onerror?.();
+
+					return;
+				}
+
+				this.result = `data:${file.type || "application/octet-stream"};base64,${Buffer.from(file.bytes).toString("base64")}`;
+				this.onload?.();
+			};
+
+			if (file.delayMs) {setTimeout(finish, file.delayMs);}
+			else {queueMicrotask(finish);}
+		}
+	}
+
+	const window = { document, fetch, localStorage, FileReader, location: { pathname: at.pathname, search: at.search, hash: at.hash }, performance: { now: () => now }, setInterval: (run: () => Promise<void>) => { clock.push(run); } };
 
 	const settled = async (): Promise<void> => {
 		for (let quiet = 0; quiet < 3; quiet = going === 0 ? quiet + 1 : 0) {await new Promise((resolve) => { setImmediate(resolve); });}
