@@ -145,9 +145,10 @@ def lookup(target, offset=0, children_offset=0):
     briefly in a part of their own (`next_children_offset` where theirs continues). A project is
     named by its folder's name and looked up through its root Bead. Where bd show cannot read a
     Bead the export already read stands in its place and the part is named in `unreadable`; where
-    no project holds the id or the name, `found` is false. The stamp is the start of the oldest
-    reading this answer's facts came from: the found project's export, and the bd show made for
-    the call where it answered.
+    no project holds the id or the name, `found` is false, and where none that could be read holds
+    it but some could not be read, `found` is left out beside their names. The stamp is the start
+    of the oldest reading this answer's facts came from: the found project's export, and the bd
+    show made for the call where it answered.
     """
     limits = asks_mod.mac_wide_limits()
     reads, parts, oldest = _all_exports(limits)
@@ -165,7 +166,7 @@ def lookup(target, offset=0, children_offset=0):
                 if roots:
                     found_reader, found_row = reader, roots[0]
                 break
-    facts = {"id": target, "found": False}
+    facts = {"id": target}
     if found_row is not None:
         rows = reads[found_reader][0] or []
         by_id = {bead.get("id"): bead for bead in rows}
@@ -210,6 +211,8 @@ def lookup(target, offset=0, children_offset=0):
         return facts
     if parts:
         facts["unreadable"] = parts
+    else:
+        facts["found"] = False
     facts["read_at"] = oldest
     return facts
 

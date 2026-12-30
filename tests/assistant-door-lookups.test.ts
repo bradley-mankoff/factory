@@ -336,6 +336,11 @@ void test("with one project unreadable, lookup and search name it and still answ
 	assert.equal(lookup.bead?.description, "the readableword epic");
 	assert.ok((lookup.unreadable ?? []).some((each) => each.detail.includes("beta")), `the broken project is named, not read as holding nothing: ${JSON.stringify(lookup.unreadable)}`);
 
+	const unknown = await callTool<Lookup>(door, token, "factory_lookup", { id: "beta-epic" });
+
+	assert.equal(unknown.found, undefined, "an Epic of the project that could not be read is not said to be absent");
+	assert.ok((unknown.unreadable ?? []).some((each) => each.detail.includes("beta")), `the project that may hold it is named: ${JSON.stringify(unknown.unreadable)}`);
+
 	const searched = await callTool<Page>(door, token, "factory_search", { query: "readableword" });
 
 	assert.deepEqual((searched.hits ?? []).map((each) => each.id), ["alpha-epic"], "search still returns the readable project's Bead");

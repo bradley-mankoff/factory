@@ -277,11 +277,13 @@ def _resolve(given):
     return resolved, shown, None
 
 
-def _refusal(shown, problem, started, extra=None):
-    """One refused or unreadable file answer: its path, the named part, and the time the reading started."""
-    facts = dict(extra or {})
-    facts.update({"path": shown, "unreadable": [unreadable("files", problem)], "read_at": started})
-    return facts
+def _refusal(shown, problem, started):
+    """One refused or unreadable file answer: its path, the named part, and the time the reading started.
+
+    Nothing else stands in it: no empty list, no zero and no `found` false, because what was not
+    read is not known to be empty or absent.
+    """
+    return {"path": shown, "unreadable": [unreadable("files", problem)], "read_at": started}
 
 
 def _stat_problem(candidate, shown, missing):
@@ -408,29 +410,29 @@ def read_file(path, offset=0):
     started = read_moment()
     candidate, shown, problem = _resolve(path)
     if problem is not None:
-        return _refusal(shown, problem, started, {"found": False})
+        return _refusal(shown, problem, started)
     problem = _stat_problem(candidate, shown, f"{shown}: there is no such file in the home folder")
     if problem is not None:
-        return _refusal(shown, problem, started, {"found": False})
+        return _refusal(shown, problem, started)
     if os.path.isdir(candidate):
-        return _refusal(shown, f"{shown} is a folder, not a file, so it cannot be read whole; list it first", started, {"found": False})
+        return _refusal(shown, f"{shown} is a folder, not a file, so it cannot be read whole; list it first", started)
     if not os.path.isfile(candidate):
-        return _refusal(shown, f"{shown} is not a regular file, so it cannot be read", started, {"found": False})
+        return _refusal(shown, f"{shown} is not a regular file, so it cannot be read", started)
     try:
         size = os.path.getsize(candidate)
     except PermissionError as error:
-        return _refusal(shown, _permission(shown, error), started, {"found": False})
+        return _refusal(shown, _permission(shown, error), started)
     except OSError as error:
-        return _refusal(shown, f"{shown} could not be read: {error.strerror or error}", started, {"found": False})
+        return _refusal(shown, f"{shown} could not be read: {error.strerror or error}", started)
     binary = {"path": shown, "found": True, "kind": "file", "binary": True, "size": size, "read_at": started}
     if size > MAX_TEXT_SIZE:
         return binary
     try:
         blanked, _unclosed = _blanked_text(candidate)
     except PermissionError as error:
-        return _refusal(shown, _permission(shown, error), started, {"found": False})
+        return _refusal(shown, _permission(shown, error), started)
     except OSError as error:
-        return _refusal(shown, f"{shown} could not be read: {error.strerror or error}", started, {"found": False})
+        return _refusal(shown, f"{shown} could not be read: {error.strerror or error}", started)
     if blanked is None:
         return binary
     wanted = max(0, offset)
@@ -547,8 +549,9 @@ def search_files(query, path="", offset=0):
     text file over 20 MB is not searched: the answer says how many such files stood in the
     place searched — or, where the time limit cut the walk short, how many it had already
     met — and names up to three of them, those changed last, leaving out a file over 20 MB
-    that is not text. A refused root is named in `unreadable` beside no hits; a folder
-    or file inside that could not be read is named there beside the hits that could.
+    that is not text. A root that is refused or cannot be read is named in `unreadable`, with
+    `hits` and `total` left out; a folder or file inside that could not be read is named there
+    beside the hits that could.
     """
     started = read_moment()
     candidate, shown, problem = _resolve(path)
@@ -556,15 +559,12 @@ def search_files(query, path="", offset=0):
     raw_words = str(query).split()
     facts = {"query": query, "path": shown}
     if problem is not None:
-        facts.update({"hits": [], "total": 0, "unreadable": [unreadable("files", problem)], "read_at": started})
-        return facts
+        return {"query": query, **_refusal(shown, problem, started)}
     home = _home()
     parts = []
     problem = _stat_problem(candidate, shown, f"{shown}: there is no such file or folder in the home folder")
     if problem is not None:
-        parts.append(unreadable("files", problem))
-        facts.update({"hits": [], "total": 0, "unreadable": [parts[0]], "read_at": started})
-        return facts
+        return {"query": query, **_refusal(shown, problem, started)}
     if not words:
         # No words can match nothing: the home folder is not walked to say so.
         facts.update({"hits": [], "total": 0, "read_at": started})
@@ -615,6 +615,12 @@ def search_files(query, path="", offset=0):
     if os.path.isfile(candidate):
         consider(candidate, shown, os.path.basename(candidate).casefold())
     elif os.path.isdir(candidate):
+        try:
+            os.scandir(candidate).close()
+        except PermissionError as error:
+            return {"query": query, **_refusal(shown, _permission(shown, error), started)}
+        except OSError as error:
+            return {"query": query, **_refusal(shown, f"{shown} could not be read: {error.strerror or error}", started)}
         passed_over = pass_over
 
         def on_error(error):
@@ -664,8 +670,8 @@ def search_files(query, path="", offset=0):
                 consider(where, filename if dir_shown == "." else f"{dir_shown}/{filename}", folded_name)
             if stopped:
                 break
-    elif os.path.exists(candidate):
-        parts.append(unreadable("files", f"{shown} is not a file or a folder, so it cannot be searched"))
+    else:
+        return {"query": query, **_refusal(shown, f"{shown} is not a file or a folder, so it cannot be searched", started)}
 
     candidates.sort(key=lambda standing: (-standing[0], standing[3]))
     # Oversize files are stood changed-last first here, as candidates are, so the first three

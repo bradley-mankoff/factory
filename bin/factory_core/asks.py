@@ -767,27 +767,6 @@ def mac_wide_limits():
     return AskReadLimits(whole_seconds, per_read_seconds)
 
 
-def open_ask_read(limits, open_only=False):
-    """Every Ask on this Mac under `limits`, gates first in each project, and what each read met.
-
-    Returns (Asks, groups): groups is [(project, gates_unreadable, asks_unreadable, cut_off)]
-    in listed order, one entry per reader group. Checkouts sharing one Beads database are
-    read once, every read runs under `limits`, and a read cut off at them marks its group.
-    Every checkout's queue is asked for its gates, as the verb has always asked. This loop is
-    the one whole-Mac Ask read: `factory asks` takes its plain Mac-wide list from it.
-    """
-    found, groups = [], []
-    for reader, group in repo_groups(listed_repos(), limits=limits):
-        if limits is not None:
-            limits.begin_project()
-        listed, gates_unreadable, asks_unreadable, cut_off = asks_for_group(
-            reader, group, limits, None, open_only=open_only
-        )
-        groups.append((project_name(reader), gates_unreadable, asks_unreadable, cut_off))
-        found.extend(listed)
-    return found, groups
-
-
 def print_asks(found, as_json):
     """The Asks found, as JSON or as the verb's text list."""
     if as_json:
@@ -874,20 +853,6 @@ def asks(argv):
 
     def asks_for(reader, group, job_limits):
         return asks_for_group(reader, group, job_limits, paused_in, gates_only, open_only)
-
-    if not gates_only and wanted is None:
-        # The plain Mac-wide list, on the one shared loop and its limits: a project cut off at
-        # them is named and ends the command nonzero after the Asks read are printed, as below.
-        found, groups = open_ask_read(limits, open_only=open_only)
-        if open_only:
-            found = [ask for ask in found if ask["status"] == "open"]
-        print_asks(found, as_json)
-        cut_off_projects = [name for name, _gates, _asks, cut_off in groups if cut_off]
-        for project in cut_off_projects:
-            print(f"factory: skipped {project}: its Asks could not be read within the time limit", file=sys.stderr)
-        if cut_off_projects:
-            sys.exit(1)
-        return
 
     jobs = list(repo_groups(repos))
     # The projects a read was cut off for, named again at the end: their lists are

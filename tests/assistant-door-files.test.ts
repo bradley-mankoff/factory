@@ -193,6 +193,11 @@ void test("each excluded place is refused, and none of what stands in it comes b
 
 		assert.ok((answer.unreadable ?? []).some((part) => part.detail.includes("refused")), `listing ${relative} is refused and named: ${JSON.stringify(answer.unreadable)}`);
 		assert.equal(answer.entries, undefined, `listing ${relative} sends no entries`);
+
+		const searched = await callTool<FileAnswer>(door, token, "factory_search_files", { query: "insideplace", path: relative });
+
+		assert.ok((searched.unreadable ?? []).some((part) => part.detail.includes("refused")), `searching ${relative} is refused and named: ${JSON.stringify(searched.unreadable)}`);
+		assert.deepEqual([searched.hits, searched.total], [undefined, undefined], `searching ${relative} does not read as a search that found nothing`);
 	}
 });
 
@@ -953,6 +958,8 @@ void test("when macOS has not allowed access to a folder, the answer says so and
 		assert.ok(detail.includes("System Settings > Privacy & Security") && detail.includes("Files and Folders") && detail.includes("Full Disk Access"), `${tool} Documents says how the person allows it: ${detail}`);
 		assert.ok(!JSON.stringify(answer).includes("private papers"), `${tool} Documents sends none of the file`);
 	}
+
+	assert.deepEqual([listing.entries, read.found, searched.hits, searched.total], [undefined, undefined, undefined, undefined], "nothing that was not read is shown as empty, absent or zero");
 });
 
 /** Every entry under `folder` as a checksum listing: files by the hash of their bytes, links by
