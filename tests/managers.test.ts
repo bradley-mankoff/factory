@@ -107,12 +107,12 @@ void test("the update command of the release before is told which Managers it le
 	epic(mac);
 	const panes = [["p1", "eo-app-app-1"], ["p2", "em-app-app-1"], ["p5", "pm-app"], ["p6", "notes"], ["p8", ""]].map(([id, label]) => ({ pane_id: id, label }));
 	mac.stand("panes.json", JSON.stringify({ result: { panes } }));
-	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "pi" }] } } }));
+	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 9999, foreground_processes: [{ argv0: "pi" }] } } }));
 	const said = mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout;
 	assert.match(said, /^left-alone\tpm-app\tit still runs the release before; type \/quit there and start it again with pm in its project's folder/);
 	assert.equal(said.trim().split("\n").length, 1, "a Manager that restarts itself is not named, nor a pane of the person's own");
 
-	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: "-zsh" }] } } }));
+	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 4242, foreground_processes: [{ argv0: "-zsh" }] } } }));
 	assert.equal(mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout, "", "a pane that only kept the label holds no Manager");
 	mac.stand("herdr-broken", "");
 	assert.equal(mac.run("restart-stale-managers", ["--cutoff", "1"]).stdout, "herdr-unreadable\n");
@@ -664,19 +664,33 @@ void test("a line for a label no Manager ever had is refused, naming the ones th
 	assert.equal(lines(mac, "em-later").length, 1);
 });
 
-void test("a Bead's Epic Owner is named with whether it runs, has run and stopped, or has never run, and with its Epic's status", async () => {
+void test("the Manager that hears of an Epic is its Owner where he qualifies and otherwise its Project Manager, in the one answer bin/finish and a Workflow both ask", async () => {
 	const mac = factoryHome();
 	const cwd = epic(mac);
-	assert.equal(mac.run("epic-owner-pane", ["app-1.1"], { cwd }).stdout, "epic=app-1\npane=eo-app-app-1\nstate=running\nstatus=open\n");
-	assert.equal(mac.run("epic-owner-pane", ["app-9"], { cwd }).status, 1);
+
+	assert.equal(mac.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd }).stdout, "eo-app-app-1\n", "a running Owner is the Owner that qualifies");
+	assert.equal(mac.run("epic-owner-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd }).stdout, "eo-app-app-1\n", "a running Owner hears of its Epic");
 
 	const alone = factoryHome();
-	assert.match(alone.run("epic-owner-pane", ["app-1.1"], { cwd: epic(alone, false) }).stdout, /state=never-ran\nstatus=open\n/, "an Owner this Mac has no record of is not said to have stopped");
+	const aloneFolder = epic(alone, false);
+
+	assert.equal(alone.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd: aloneFolder }).stdout, "", "an Owner this Mac has no record of does not qualify");
+	assert.equal(alone.run("epic-owner-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd: aloneFolder }).stdout, "pm-app\n", "where no Owner qualifies, the Project Manager hears of the Epic");
+
+	const stoppedOpen = factoryHome();
+	const openFolder = stoppedOpen.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
+	await stopManager(stoppedOpen.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: openFolder, pane: "p1", state: "idle" }));
+
+	assert.equal(stoppedOpen.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd: openFolder }).stdout, "eo-app-app-1\n", "a stopped Owner on an Epic that is not closed qualifies");
+	assert.equal(stoppedOpen.run("epic-owner-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd: openFolder }).stdout, "eo-app-app-1\n", "a stopped Owner on an open Epic hears of it");
 
 	const stopped = factoryHome();
 	const stoppedFolder = stopped.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }, { id: "app-1.1", parent: "app-1" }] });
 	await stopManager(stopped.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: stoppedFolder, pane: "p1", state: "idle" }));
-	assert.match(stopped.run("epic-owner-pane", ["app-1.1"], { cwd: stoppedFolder }).stdout, /state=stopped\nstatus=closed\n/);
+
+	assert.equal(stopped.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd: stoppedFolder }).stdout, "", "a stopped Owner on a closed Epic does not qualify");
+	assert.equal(stopped.run("epic-owner-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd: stoppedFolder }).stdout, "pm-app\n", "where the Epic is closed, the Project Manager hears of it");
+	assert.equal(stopped.run("epic-owner-pane", ["--hears", "app-9", "em-app-app-1"], { cwd: stoppedFolder }).stdout, "pm-app\n", "where bd names no Epic, the Project Manager hears of it");
 });
 
 /** Calls factory_core.managers.bring_back for a label's newest record, as a caller that opens a stopped Manager does. */
@@ -912,6 +926,19 @@ void test("herdr brings a pane back as the Manager it held last, on its own conv
 	const unknown = mac.run("manager-resume", [], { env: { HERDR_PANE_ID: "p9" } });
 	assert.equal(unknown.status, 1);
 	assert.match(unknown.stderr, /names no Manager for pane p9/);
+});
+
+void test("a label given to manager-resume does not choose the Manager: the record's Manager for its pane comes back", () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	mac.manager("pm-app", { role: "pm", folder, pane: "p1", state: "idle" });
+	mac.manager("gm", { role: "gm", folder, pane: "p1", state: "idle" });
+
+	// The launcher it becomes stops at once where no Profile stands, and says which launcher it is:
+	// the GM's, though the label given is the Project Manager's.
+	rmSync(join(mac.home, ".config", "factory", "profile"));
+	const back = mac.run("manager-resume", ["pm-app"], { env: { HERDR_PANE_ID: "p1" } });
+	assert.match(back.stderr, /gm: no Profile at/);
 });
 
 void test("herdr brings a pane back on the older conversation its newest record does not name", async () => {

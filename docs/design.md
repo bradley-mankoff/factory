@@ -24,7 +24,7 @@ A question goes from the agent that has it to the one that can answer it, once. 
 2. The Epic Owner grills the Human and writes the Spec into the Epic. A fresh agent, the Spec checker, reads every Spec before it is approved, by the Human or by the Owner as `SPEC_REVIEW` says. Then the Owner splits it into Beads and starts its Epic Manager.
 3. The Epic Manager starts one Run for each ready Bead. Each Run has its own worktree, cut from the Epic's branch.
 4. The Run builds, checks and reviews once in a fresh session (does it do what the Bead asked and keep the project's written rules). The builder then mends any small things that review listed, in one more pass with no review after it. The Run then runs the project's Bead check on the finished tree, or its full check where it names none, and lands on the Epic's branch. A Bead labelled `demo` also makes a demo and waits for the Human's yes.
-5. When every Bead is done the Epic Owner starts the final review, which judges the whole Epic as one change, runs the full check and lands it on the project's landing branch.
+5. When every Bead is done the Epic Owner starts the final review, which runs as a build one level up, in up to three rounds inside one Run: a fresh builder repairs what the round before found (from the second round on), one reviewer, who only reads, judges the whole Epic as one change, a fresh builder mends any small things it lists, the full check runs on the commit that would land, and the round is settled. A refusal or a failed full check goes to the next round's builder; what still stands after the third round, or a finding that would change the Spec or a Bead, goes to the Epic Owner with nothing landed. On an approval and a passed check the Epic lands on the project's landing branch.
 6. The Project Manager moves develop onto main on the Human's word.
 
 ## Where each fact lives
@@ -59,7 +59,7 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 - **Upkeep** (`factory upkeep`): an update, or an install that applies a changed setting, goes in beside the Runs that are going, and no Run starts while the installer works. Only one with another Archon, or with records the version in use cannot share, waits until no Run is going or paused.
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
 - **The watchdog** (`bin/watchdog`) looks every two minutes for a Manager or Run that stopped with work left. It is a plain script, because it must work when every model is out of reach.
-- **Daily promotion** (`bin/daily-promotion`) asks the Human at 09:00 whether develop should move onto main. It is a plain script, so no model is called to ask.
+- **Daily promotion** (`bin/daily-promotion`) asks the Human at 09:00 whether develop should move onto main, through the project's Project Manager, who shows the question in its pane. It is a plain script, so no model is called to ask.
 
 ## The rules the parts follow
 

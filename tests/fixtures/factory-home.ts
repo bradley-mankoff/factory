@@ -1,6 +1,6 @@
 /**
  * A person's home with projects on it, for tests that ask the Factory a question: real `bin/`
- * programs, a real record and feed, and stand-ins only for bd, Archon and herdr. Each stand-in
+ * programs, a real record and feed, and stand-ins only for bd, Archon, herdr and sysctl. Each stand-in
  * answers as the real program does and lives in one file here.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -173,15 +173,29 @@ opened() {
 case "$1 $2" in
 	"pane list") cat "$STAND_INS/panes.json" 2>/dev/null || echo '{"result":{"panes":[]}}' ;;
 	"workspace list") cat "$STAND_INS/workspaces.json" 2>/dev/null || echo '{"result":{"workspaces":[]}}' ;;
-	"pane process-info") cat "$STAND_INS/process-info.json" 2>/dev/null || exit 1 ;;
+	"pane process-info") if [ -e "$STAND_INS/typed" ] && [ -e "$STAND_INS/process-info-after-run.json" ]; then cat "$STAND_INS/process-info-after-run.json"; elif [ -e "$STAND_INS/process-info.json" ]; then cat "$STAND_INS/process-info.json"; else exit 1; fi ;;
 	"workspace create"|"tab create") opened new-pane "$@"; echo '{"result":{"root_pane":{"pane_id":"new-pane"},"tab":{"tab_id":"new-tab"}}}' ;;
 	"pane split") opened split-pane "$@"; echo '{"result":{"pane":{"pane_id":"split-pane"}}}' ;;
 	"pane swap") [ ! -e "$STAND_INS/swap-broken" ] || { echo "swap refused" >&2; exit 1; }; echo '{"result":{"swap":{"changed":true}}}' ;;
 	"pane run")
+		touch "$STAND_INS/typed"
 		# The redirections stand on the subshell, or it would keep the caller's pipe open as long as the pane runs.
 		if [ -e "$STAND_INS/panes-run" ]; then
 			(cd "$(cat "$STAND_INS/cwd-$3")" && HERDR_ENV=1 HERDR_PANE_ID=$3 exec nohup sh -c "$4") </dev/null >"$STAND_INS/pane-$3.out" 2>&1 &
 		fi ;;
+esac
+`;
+
+/** The stand-in sysctl every pretend Mac uses: it answers when the Mac last started with the moment a test stands in `boot-time`, and 1700000000 until one does — so a test can start the Mac again between two looks by standing in a later moment — its core count as four, and every other question as the real sysctl does. */
+export const sysctlStandIn = `#!/bin/sh
+case "$*" in
+	*kern.boottime*)
+		sec=1700000000
+		[ ! -e "$STAND_INS/boot-time" ] || sec=$(cat "$STAND_INS/boot-time")
+		echo "{ sec = $sec, usec = 0 }"
+		;;
+	*hw.nlogicalcpu*|*hw.ncpu*) echo 4 ;;
+	*) [ ! -x /usr/sbin/sysctl ] || exec /usr/sbin/sysctl "$@" ;;
 esac
 `;
 
@@ -198,6 +212,7 @@ export const factoryHome = (): Home => {
 	putStandInBd(bin);
 	putProgram(join(bin, "archon"), readFileSync(join(import.meta.dirname, "stand-in-archon.py"), "utf8"));
 	putProgram(join(bin, "herdr"), herdrStandIn);
+	putProgram(join(bin, "sysctl"), sysctlStandIn);
 
 	writeFileSync(join(config, "projects"), "");
 	writeFileSync(join(config, "profile"), "");

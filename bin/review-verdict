@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Settles one review round: decides what comes next, records a refusal, and briefs the next round.
+
+    review-verdict --approved true|false --feedback <text> [--epic] [--failed-check-output <path>] < findings.json
+
+The findings arrive on standard input as JSON, the review's `approved` and `feedback`
+as arguments, and the Bead a refusal goes on is the one `ARGUMENTS` names, read back
+through bin/bead, as the build's verdict step always read it. bin/review-findings
+answers from the findings alone — its lines for the comment and the briefs, and its
+`next` for what follows — so an approval that lists a finding of a class that sends
+work back is a refusal either way, and no finding's words are ever read for the decision.
+The program prints one JSON document, the verdict the Workflow declares
+(`next`, `approved`, `feedback`, `findings`, `rework_brief`, `earlier_findings`), and
+nothing else reaches its standard output: what another program prints, bd's
+confirmation included, goes to standard error, because Archon requires a step with an
+output_format to print that document whole.
+
+A refusal (`next` is not `done`) is recorded when it happens, in every round: its
+comment goes on the Bead with the words a refusal's comment has always opened with,
+because the attempts on a Bead are counted from those comments. The refusals of this Run
+are counted in `spec-refusal-count`, and the 3 they are compared with is the loop's
+max_iterations: change both together. When another round follows, the start tree
+pi-flows kept for this round goes too, so the next round's work is judged from its own
+start; the withheld note bin/finish reads is written only when no round follows. Only
+after a refusal's comment has succeeded does the program note the commit this review
+judged, in `reviewed-commit`, so a resume after a failed comment does not take the round
+for one already refused, and a later round is never excused for an adopted Run's sake.
+
+For a build (factory-build) nothing changes that a person or an agent can see: the
+comment on the Bead, the notes in the Run's artifacts, the brief for the next builder
+and the earlier findings for the next reviewer are the ones its verdict step wrote.
+With `--epic` the same settling serves a round for a whole Epic: the comment goes on
+the Epic opening with the verdict prefix a final review's refusal opens with today
+(bin/epic-review-verdict-prefix, withheld) and the words that refusal has
+always carried after it, its last line the no-check note the final review saved or the
+place the checks output is saved. A failed full check passed in with
+`--failed-check-output` is a refusal reason of its own, even when the review approved
+(the only way a real caller passes one in, because the full check runs after an
+approval): the round reworks, or heads for the Epic Owner when a finding already
+does, and where the check is the reason the comment, a reworking round's brief and
+the earlier findings for the next reviewer all say the full check failed and name
+where its whole output is saved, under the same opening a refusal carries today;
+with no feedback of its own, the program words the refusal as the full check
+failing, and a withheld note left then names the full check, not the review. An
+empty `--failed-check-output` value is a usage error, never read as no check failed.
+The narrow check command a Run was given (`INPUTS_CHECK_COMMAND`) still joins a
+build's rework brief, as it did in the step this program replaces; an Epic's repair
+runs no required check, so its brief never names one.
+
+This program exists so a build and the final review of a whole Epic settle a round in
+one place: the decision, the comment's wording, the briefs and the artifact notes are
+stated once here, so neither Workflow keeps a copy that can drift. The final review
+keeps no copy of its Epic comment of its own: this program writes that comment when a
+round is refused, in every round it settles.
+`ARTIFACTS_DIR` names the Run's artifacts folder and `WORKFLOW_ID` the Run the comments
+name; an answer that never arrives from a program this one runs is reported as missing
+and fails the round, never read as an empty verdict.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from factory_core.reads import run_bounded
+
+BIN = Path(__file__).resolve().parent
+
+USAGE = "usage: review-verdict --approved true|false --feedback <text> [--epic] [--failed-check-output <path>] < findings.json"
+
+
+def fail(message, status=1):
+    """Ends the program with a failure saying why, before anything further is recorded."""
+    sys.stderr.write(message if message.endswith("\n") else f"{message}\n")
+    sys.exit(status)
+
+
+def run_program(arguments, what, input_text=None, timeout=30, track=True):
+    """Runs one of this repo's programs or tools through the one bounded runner, or ends the round.
+
+    An answer cut off at the limit is missing, so the round fails rather than settling
+    from nothing; a refusal passes its own words and status on, as the shell step did.
+    """
+    try:
+        result = run_bounded(arguments, default_timeout=timeout, track=track, input=input_text)
+    except OSError as error:
+        fail(f"review-verdict: could not run {what}: {error}")
+    if result is None:
+        fail(f"review-verdict: {what} gave no answer in {timeout} seconds")
+    return result
+
+
+def answered(arguments, what, input_text=None, timeout=30, track=True):
+    """Runs one program and hands back its output whole, or ends the round when it refused.
+
+    The command substitution the shell step used strips trailing newlines; this keeps
+    that, so a refusal's comment and briefs hold the same text byte for byte.
+    """
+    result = run_program(arguments, what, input_text=input_text, timeout=timeout, track=track)
+    if result.returncode != 0:
+        if result.stderr:
+            sys.stderr.write(result.stderr)
+        sys.exit(result.returncode or 1)
+    return result.stdout.rstrip("\n")
+
+
+def parse_arguments(argv):
+    """Reads this program's arguments, or ends with the usage its caller must fix."""
+    approved = feedback = failed_check_output = None
+    epic = False
+    at = 0
+    while at < len(argv):
+        argument = argv[at]
+        if argument == "--epic":
+            epic = True
+            at += 1
+            continue
+        if argument not in ("--approved", "--feedback", "--failed-check-output") or at + 1 >= len(argv):
+            fail(USAGE, 2)
+        value = argv[at + 1]
+        if argument == "--approved":
+            approved = value
+        elif argument == "--feedback":
+            feedback = value
+        elif argument == "--failed-check-output" and not value:
+            fail(USAGE, 2)
+        else:
+            failed_check_output = value
+        at += 2
+    if approved not in ("true", "false") or feedback is None:
+        fail(USAGE, 2)
+    return approved, feedback, epic, failed_check_output
+
+
+def main():
+    approved, feedback, epic, failed_check_output = parse_arguments(sys.argv[1:])
+    artifacts_value = os.environ.get("ARTIFACTS_DIR", "")
+    if not artifacts_value:
+        fail("review-verdict: ARTIFACTS_DIR is not set, so there is no folder for the Run's notes")
+    artifacts = Path(artifacts_value)
+    workflow_id = os.environ.get("WORKFLOW_ID", "")
+    check_failed = failed_check_output is not None
+
+    findings_text = sys.stdin.read()
+    findings_program = str(BIN / "review-findings")
+    lines = answered([findings_program], "bin/review-findings", input_text=findings_text)
+    following = answered([findings_program, "next", approved], "bin/review-findings next", input_text=findings_text)
+    if following not in ("done", "rework", "withheld"):
+        fail(f"review-verdict: bin/review-findings next answered {following!r}, which is no ending a round knows")
+    try:
+        findings = json.loads(findings_text.strip() or "[]")
+        if not isinstance(findings, list):
+            raise ValueError("the findings hold no list")
+    except (json.JSONDecodeError, ValueError) as error:
+        fail(f"review-verdict: the findings are not a findings list: {error}")
+
+    if check_failed and not feedback:
+        feedback = "The full check failed."
+    # The check is the reason for the refusal only when the review itself let the round pass;
+    # a review refusal that also arrives with a failed check keeps the review's wording.
+    check_is_reason = check_failed and following == "done"
+    if check_failed:
+        following = "withheld" if following == "withheld" else "rework"
+
+    if following != "done":
+        checks_output = artifacts / "checks-output"
+        if check_failed:
+            last_line = f"The whole output of the failed full check is saved at {failed_check_output}."
+        elif epic:
+            no_check_note = answered(
+                [str(BIN / "epic-review-artifact"), "no-check-note"],
+                "bin/epic-review-artifact",
+            )
+            last_line = no_check_note or f"The whole output of the checks step is saved at {checks_output}."
+        else:
+            last_line = f"The whole output of the checks step is saved at {checks_output}."
+        if epic:
+            prefix = answered(
+                [str(BIN / "epic-review-verdict-prefix"), "withheld"],
+                "bin/epic-review-verdict-prefix",
+            )
+            opening = f"{prefix} Spec review withheld approval in Run {workflow_id}; the Epic branch stays unlanded:"
+        else:
+            opening = f"Spec review withheld approval in Run {workflow_id}; the commits stay on its branch:"
+        comment = f"{opening}\n"
+        if check_is_reason:
+            comment += "The full check failed, although the review approved it.\n"
+        comment += f"{feedback}\n{lines}\n{last_line}"
+        bead_id = answered(
+            [str(BIN / "bead"), "--id", os.environ.get("ARGUMENTS", "")],
+            "bin/bead --id",
+        ).strip()
+        refusal = run_program(
+            ["bd", "comments", "add", bead_id, comment],
+            "bd comments add",
+            timeout=120,
+            track=False,
+        )
+        if refusal.stderr:
+            sys.stderr.write(refusal.stderr)
+        if refusal.stdout:
+            sys.stderr.write(refusal.stdout)
+        if refusal.returncode != 0:
+            sys.exit(refusal.returncode or 1)
+
+        count_file = artifacts / "spec-refusal-count"
+        count = 0
+        if count_file.exists():
+            held = count_file.read_text(encoding="utf-8").strip()
+            try:
+                count = int(held)
+            except ValueError:
+                fail(f"review-verdict: {count_file} holds no refusal count: {held!r}")
+        count += 1
+        count_file.write_text(f"{count}\n", encoding="utf-8")
+        if following == "rework" and count < 3:
+            (artifacts / "flows-start-tree").unlink(missing_ok=True)
+        else:
+            withheld_note = "the full check" if check_is_reason else "the spec review"
+            (artifacts / "withheld").write_text(f"{withheld_note}\n", encoding="utf-8")
+
+    judged = answered(["git", "rev-parse", "HEAD"], "git rev-parse HEAD").strip()
+    if not judged:
+        fail("review-verdict: git rev-parse HEAD answered no commit")
+    (artifacts / "reviewed-commit").write_text(f"{judged}\n", encoding="utf-8")
+
+    rework_brief = ""
+    earlier_findings = ""
+    if following == "rework":
+        if check_is_reason:
+            rework_brief = f"The full check failed on your last round: {feedback}\n\n{lines}"
+            earlier_opening = f"The full check failed after the review approved it: {feedback}"
+        else:
+            rework_brief = f"The spec review withheld approval of your last round: {feedback}\n\n{lines}"
+            earlier_opening = f"The spec review said: {feedback}"
+        # The shell step built this text in command substitutions, which strip trailing
+        # line ends; strip them here too, so a refusal with no findings briefs byte for byte as it did.
+        rework_brief = rework_brief.rstrip("\n")
+        narrow_check = os.environ.get("INPUTS_CHECK_COMMAND", "")
+        if narrow_check and not epic:
+            rework_brief += f"\n\nBefore you finish, run the narrow check for this Bead: {narrow_check}"
+        if check_failed:
+            rework_brief += f"\n\nThe whole output of the failed full check is saved at {failed_check_output}. Open it and settle every failure it names."
+        # When the failed full check is the only reason and the review listed no finding, the
+        # brief ends with that order above: it asks for a repair of the saved output's failures
+        # and speaks of no finding. The sentence below belongs to a brief that has findings to
+        # change a file for (fac-as77.206.3).
+        if not (check_is_reason and not lines.strip()):
+            rework_brief += "\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Owner judges your reasons from the last message."
+        earlier_findings = f"This is a later round. {earlier_opening}\n\n"
+        if check_failed:
+            # The next reviewer only judges: it is told where the output is saved and asked
+            # whether the repair settled its failures, never ordered to settle them itself.
+            # That order stands in the builder's brief above, whose reader may change files.
+            earlier_findings += f"The whole output of the failed full check is saved at {failed_check_output}. Check whether the repair settled the failures it names.\n\n"
+        earlier_findings += (
+            "Check each earlier finding below and what its repair broke. Carry forward, with its class, every earlier finding that still stands, small ones and notes included. "
+            "The same fault in a place the repair left standing counts as found before: name the cause that settles every such case. "
+            "Refuse for a new finding only when it is a reachable_error, because the change loses work a person did or a person would meet it as a crash, or when the repair caused it. "
+            "Every other new finding is a note, or small when it is no more than that.\n\n"
+            f"{lines}"
+        )
+        earlier_findings = earlier_findings.rstrip("\n")
+
+    print(json.dumps({
+        "next": following,
+        "approved": following == "done",
+        "feedback": feedback,
+        "findings": findings,
+        "rework_brief": rework_brief,
+        "earlier_findings": earlier_findings,
+    }))
+
+
+if __name__ == "__main__":
+    main()

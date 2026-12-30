@@ -15,6 +15,7 @@
   --font-system-ui: system-ui, sans-serif;
   --font-sans: var(--font-system-ui);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --font-weight-5: 500;
   --font-weight-6: 600;
   --font-weight-7: 700;
   --font-lineheight-2: 1.375;
@@ -41,7 +42,7 @@
   --radius-round: 1e5px;
 }
 
-/* Open Props shadows (1.7.23 values): the one shadow the rules below use, and the values its dark scheme redefines. */
+/* Open Props shadows (1.7.23 values): the shadows the rules below use — --shadow-2 for things to tap, and --shadow-deep, deeper still, for a model to tap — and the values their dark scheme redefines. --shadow-deep has its own colour because --shadow-color is near black in dark, where the ground behind a model link is near black too: a shadow in that colour would draw nothing there. Its dark colour is therefore lighter than that ground, so the deeper shadow shows in either scheme. */
 :where(html) {
   --shadow-color: 220 3% 15%;
   --shadow-strength: 1%;
@@ -50,12 +51,17 @@
   --shadow-2:
     0 3px 5px -2px hsl(var(--shadow-color) / var(--shadow-strength-4)),
     0 7px 14px -5px hsl(var(--shadow-color) / var(--shadow-strength-6));
+  --shadow-deep-color: var(--shadow-color);
+  --shadow-deep:
+    0 1px 2px hsl(var(--shadow-deep-color) / 34%),
+    0 4px 8px -1px hsl(var(--shadow-deep-color) / 44%);
 }
 
 @media (prefers-color-scheme: dark) {
   :where(html) {
     --shadow-color: 220 40% 2%;
     --shadow-strength: 25%;
+    --shadow-deep-color: 220 15% 32%;
   }
 }
 
@@ -99,9 +105,12 @@
 
 /*
  * The hub pages' own tokens, on the Open Props tokens above: quiet grays for the
- * frame, and a hue only where it means something — waiting on the person,
- * failed, working, and caution. The dark block follows the device's own
- * setting and redefines every token the rules below read, so no rule below
+ * frame, and a hue only where it means something — red (--failed) where
+ * something waits for him or has failed, green (--ok) where a Run is being
+ * built or a login has a fifth or more left, amber (--caution) where a Run
+ * is paused or a login runs low, orange (--orange) where a login on the
+ * Usage page is part used. The dark block follows the device's own setting
+ * and redefines every token the rules below read, so no rule below
  * names a scheme.
  */
 :root {
@@ -115,8 +124,15 @@
   --track: var(--gray-2);
   --ok: var(--green-9);
   --caution: var(--yellow-9);
-  --waiting: var(--orange-8);
+  --orange: var(--orange-8);
   --failed: var(--red-8);
+  --on-failed: #fff;
+  --held-line-height: 2rem;
+  /* The drawn height of the small controls in a heading and in the top block (fac-as77.144.3): every
+     screen takes its compact controls from this one token, so no screen gets sizes of its own. A
+     control drawn at this height reaches further where there is free space around it (see
+     .runs-info-icon), so a thumb still hits it. */
+  --control-height: 1.75rem;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -130,48 +146,70 @@
     --track: var(--gray-8);
     --ok: var(--green-4);
     --caution: var(--yellow-4);
-    --waiting: var(--orange-4);
+    --orange: var(--orange-4);
     --failed: var(--red-4);
+    --on-failed: var(--gray-12);
   }
 }
-body { font-family: var(--font-sans); background: var(--bg); color: var(--ink); margin: var(--size-3); max-width: 720px; display: flex; flex-direction: column; line-height: var(--font-lineheight-2); }
+body { font-family: var(--font-sans); background: var(--bg); color: var(--ink); margin: var(--size-2); max-width: 720px; display: flex; flex-direction: column; line-height: var(--font-lineheight-2); }
 #content { flex: 1; min-width: 0; width: 100%; }
 a { color: var(--ink); }
 :focus-visible { outline: var(--border-size-2) solid var(--ink); outline-offset: 2px; }
-button { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); padding: var(--size-2) var(--size-3); cursor: pointer; }
+button { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-sizing: border-box; min-height: var(--control-height); padding: var(--size-1) var(--size-3); cursor: pointer; }
 button:hover { background: var(--line-soft); }
 button:disabled { opacity: .5; cursor: default; }
 textarea, input, select { font: inherit; color: var(--ink); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); }
-#menu-button { display: none; font-size: var(--font-size-1); margin: 0 0 var(--size-2); align-self: flex-start; }
+#menu-button { display: none; font-size: var(--font-size-1); height: var(--control-height); margin: 0; padding: 0 var(--size-2); line-height: 1; box-shadow: var(--shadow-2); }
+/* Menu and the page title on one line (fac-as77.144.3), in the row every hub page opens with. */
+.page-top { display: flex; align-items: center; gap: var(--size-2); margin-bottom: var(--size-1); }
+.page-top h1 { margin: 0; }
 #sidebar { display: none; }
 #sidebar.open { display: block; }
 #sidebar a { display: block; padding: var(--size-2) var(--size-1); border-radius: var(--radius-2); }
 #sidebar a:hover { background: var(--line-soft); }
 #sidebar a[aria-current="page"] { font-weight: var(--font-weight-7); }
-h1 { font-size: var(--font-size-3); }
+h1 { font-size: var(--font-size-3); margin: var(--size-2) 0 var(--size-1); }
 /* What went wrong with an answer whose question is gone. It stays in view, because he answers far down the page. */
 #answer-message { position: sticky; top: 0; z-index: 1; margin: 0; padding: var(--size-2) 0; background: var(--bg); font-weight: var(--font-weight-6); overflow-wrap: anywhere; }
 #answer-message:empty { display: none; }
-#counts { font-size: var(--font-size-2); margin: var(--size-2) 0 var(--size-3); }
-details { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
+/* The one line held at the top while he scrolls (fac-as77.24.10): fixed, so showing it never pushes the page down, and one line high at --held-line-height, because its words never wrap (they are cut short instead, .held-words below) and its red number never leaves the line. It is a real button with a border and the page's shadow, as something to tap is, and its number is the same red number a heading carries, without the heading's margin beside it. JavaScript sets its top below the answer message when that stands there, so the two never cover each other. At wide widths it aligns with the content column (the body's padding, its 180px sidebar and that sidebar's padding, in a body of at most 1200px), as the media blocks at the foot of this sheet lay that column out. */
+.held-line { position: fixed; left: var(--size-2); right: var(--size-2); top: 0; z-index: 2; display: flex; align-items: center; gap: var(--size-2); box-sizing: border-box; height: var(--held-line-height); margin: 0; padding: var(--size-1) var(--size-2); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); font-size: var(--font-size-1); font-weight: var(--font-weight-6); text-align: left; }
+.held-line[hidden] { display: none; }
+/* Room left for the held line whenever the browser or the page scrolls something into view — a question an address lands on, a field he taps into — so its top is not under the line. Scoped to the page that holds the line, the only page with it. The answer message above the line is left by JavaScript where it stands (main.js showHashTarget). */
+html:has(#held-line) { scroll-padding-top: var(--held-line-height); }
+.held-words { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.held-line .held-count { flex: none; margin-left: 0; }
+@media (min-width: 721px) {
+.held-line { left: clamp(calc(var(--size-3) * 2 + 180px), calc(50% - 600px + var(--size-3) * 2 + 180px), 10000px); right: clamp(var(--size-3), calc(50% - 600px + var(--size-3)), 10000px); }
+}
+#counts { font-size: var(--font-size-2); margin: var(--size-1) 0 var(--size-2); }
+/* The providers panel under the counts: folded on the first load and kept as left across refreshes (main.js), its account sections drawn as the Usage page draws them. A limit running low is amber here, never red -- red on this page means something waits for him -- and the words saying so in its heading carry that amber. Where the providers of going Runs are not known, quiet words beside the heading say so. */
+#providers { margin: var(--size-1) 0 var(--size-2); }
+#providers:empty { display: none; }
+.providers-runs-low { margin-left: var(--size-2); color: var(--caution); font-weight: var(--font-weight-6); white-space: nowrap; }
+.providers-runs-not-known, .providers-usage-old { margin-left: var(--size-2); color: var(--muted); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-5); }
+details { border-top: var(--border-size-1) solid var(--line); padding: var(--size-1) 0; }
 summary { cursor: pointer; font-weight: var(--font-weight-6); padding: var(--size-1) 0; }
+/* How many questions wait in a section, in its heading: a red counter that stands out from the heading's words and reads in either scheme, because --failed and --on-failed are each redefined together in the dark block above (white on the light scheme's dark red, the near-black ground on its light red). Nothing waiting shows no counter (the span is hidden), and it is no button: no border, no shadow, only the number. */
+.waiting-count { margin-left: var(--size-1); padding: 0 var(--size-1); border-radius: var(--radius-round); background: var(--failed); color: var(--on-failed); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-7); font-variant-numeric: tabular-nums; }
+/* Beside that number where a read of the section's questions did not finish: the number counts what was read, and these quiet words say more may wait, or that the questions are not known where nothing was read (fac-as77.24.16). */
+.asks-may-wait { margin-left: var(--size-2); font-size: var(--font-size-fluid-0); font-weight: var(--font-weight-5); color: var(--muted); }
+/* A count in a project's heading ("2 Epics", "0 Runs") never breaks between its number and its word, where the heading wraps over two lines on the phone (fac-as77.24.10). */
+.heading-count { white-space: nowrap; }
+/* The first count after a project's go button takes this margin in place of a separator before it, so the whole heading fits one line at phone width for a long name (fac-as77.144.3). */
+.heading-count:first-child { margin-left: var(--size-1); }
 details details { margin-left: var(--size-3); }
 details details details { margin-left: var(--size-4); }
 .manager-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--size-3); row-gap: var(--size-1); color: var(--muted); font-size: var(--font-size-fluid-0); margin: var(--size-1) 0; min-width: 0; }
-.manager-model { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
-.manager-answered { overflow-wrap: anywhere; min-width: 0; }
-.manager-window { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--size-1); min-width: 0; max-width: 100%; }
-.manager-window-label { font-weight: var(--font-weight-6); }
-.manager-window-track { display: inline-block; flex: none; width: 2.75rem; height: 5px; border-radius: var(--radius-round); background: var(--track); overflow: hidden; }
-.manager-window-fill { display: block; height: 5px; border-radius: var(--radius-round); }
-.manager-window-left { color: var(--ink); font-weight: var(--font-weight-6); white-space: nowrap; }
-.manager-window-reset { font-size: .85em; }
+.manager-on { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
 .run-lines { margin: var(--size-1) 0; min-width: 0; }
-.run-line { display: flex; flex-wrap: wrap; column-gap: var(--size-3); font-size: var(--font-size-fluid-0); min-width: 0; }
+.run-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--size-1) var(--size-3); margin-bottom: var(--size-2); font-size: var(--font-size-fluid-0); min-width: 0; }
 .run-line-title { overflow-wrap: anywhere; min-width: 0; }
-.run-line-detail, .run-line-epic, .run-line-note { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
-.run-line-waiting .run-line-title { color: var(--waiting); font-weight: var(--font-weight-6); }
-.ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
+.run-line-detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.run-line-waiting .run-line-title { color: var(--failed); font-weight: var(--font-weight-6); }
+/* What an agent runs on, where the facts name its role, as a link to that role on the Chains page: a small button in its own words' colour. Its edge is twice as thick, its shadow deeper and the space around its words wider than the Human first saw, because he asked for each (fac-as77.183.2, 2026-12-29), so a line that holds one is as high as the button. A long model name wraps inside it. */
+.on-link { display: inline-block; box-sizing: border-box; max-width: 100%; color: inherit; text-decoration: none; background: var(--surface); border: var(--border-size-2) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-deep); padding: var(--size-1) var(--size-2); }
+.ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; margin-top: var(--size-1); }
 .ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--size-1) 0; }
 .ask a { overflow-wrap: anywhere; }
 .ask video { max-width: 100%; border-radius: var(--radius-2); }
@@ -180,11 +218,18 @@ details details details { margin-left: var(--size-4); }
 .demo a { display: block; width: fit-content; margin: var(--size-2) 0; padding: var(--size-2) var(--size-3); background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); text-decoration: none; }
 .demo a[hidden] { display: none; }
 .demo-note { font-style: italic; }
-.ask button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; }
+.ask button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-shadow: var(--shadow-2); }
 .ask textarea { font-size: var(--font-size-1); margin: var(--size-1) 0; width: 100%; box-sizing: border-box; display: block; padding: var(--size-2); }
+/* Adding a picture to an answer (fac-as77.24.12): the Add picture button is the tap that opens the phone's picker, with the file input itself hidden beside it, and each chosen picture shown small with its Remove button under it before anything is sent. */
+.answer-pictures { margin: var(--size-1) 0; }
+.picture-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.picture-previews { display: flex; flex-wrap: wrap; gap: var(--size-2); margin-top: var(--size-2); }
+.picture-previews:empty { display: none; }
+.answer-picture { display: flex; flex-direction: column; align-items: flex-start; gap: var(--size-1); }
+.answer-picture img { width: 4rem; height: 4rem; object-fit: cover; border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); background: var(--surface); }
 .ask-message:empty { display: none; }
 .grilling-heading { font-weight: var(--font-weight-6); }
-.grilling-question { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
+.grilling-question { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; margin-top: var(--size-1); }
 .grilling-yes.selected { font-weight: var(--font-weight-7); background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .spec-review details { margin: var(--size-1) 0; }
 .closed-beads { margin: var(--size-1) 0; }
@@ -196,22 +241,44 @@ details details details { margin-left: var(--size-4); }
 .small-message.small-message-help { color: var(--muted); }
 .priority-message, .go-message { display: block; font-weight: 400; margin-top: var(--size-1); }
 .priority-message:empty, .global-message:empty, .go-message:empty { display: none; }
-#global { margin: var(--size-2) 0 var(--size-3); }
-#global button, #global select, #global input { font-size: var(--font-size-1); margin-left: var(--size-2); box-shadow: var(--shadow-2); }
-#global select, #global input { padding: var(--size-2); }
+#global { margin: var(--size-1) 0 var(--size-2); }
+#global button, #global select, #global input { font-size: var(--font-size-1); height: var(--control-height); margin-left: var(--size-1); box-shadow: var(--shadow-2); }
+#global button { padding-block: 0; line-height: 1; }
+#global select, #global input { padding: 0 var(--size-2); }
 /* Each limit on its own line under the floor row, its name, box and how many there are now on one line (the box gives way first when a phone is narrow, which keeps them on one line at 375px, though flex-wrap can still drop the count at narrower widths or with much longer counts), a gap before the count, and its refusal on its own line inside its place, never running into the next control. */
-#global .global-limit { display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--size-2); }
+#global .global-limit { display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--size-1); }
 #global .limit-label, #global .limit-now { white-space: nowrap; flex: none; }
 #global .limit-now { margin-left: var(--size-2); }
-#global .global-limit input { box-sizing: border-box; flex: 1 1 2.5rem; min-width: 2.5rem; max-width: 4.5rem; }
+#global .global-limit .control-reach { flex: 1 1 2.5rem; min-width: 2.5rem; max-width: 4.5rem; }
+#global .global-limit input { box-sizing: border-box; width: 100%; }
 #global .global-limit .global-message { flex: 1 1 100%; margin-top: var(--size-1); }
 /* While a limit stands at 0, what that means on its own line under the control, through every refresh. */
 #global .global-limit .limit-zero { flex: 1 1 100%; margin-top: var(--size-1); }
 #global .global-limit .limit-zero:empty { display: none; }
-summary select, summary button { font-size: var(--font-size-1); margin-left: var(--size-2); }
-/* The information icon that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: a tap target beside the heading's words, set off by a thumb's gap. */
-.runs-info-icon { margin-left: var(--size-2); text-decoration: none; }
-#global .runs-info-icon { margin-left: var(--size-3); }
+summary select, summary button { font-size: var(--font-size-1); height: var(--control-height); margin-left: var(--size-1); box-shadow: var(--shadow-2); }
+summary button { padding: 0 var(--size-1); }
+/* The priority choice draws its own chevron: the native arrow and its padding are wider than the
+   heading can spare if a project's whole heading is to stand on one line at phone width
+   (fac-as77.144.3). */
+summary select { appearance: none; padding: 0 calc(var(--size-2) + var(--size-1) + 2px) 0 calc(var(--size-1) / 2); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%23495057' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 3px center; }
+@media (prefers-color-scheme: dark) { summary select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%23ced4da' stroke-width='1.5'/%3E%3C/svg%3E"); } }
+/* The fold mark at the same smaller size, so the heading beside it fits one line. */
+summary::marker { font-size: .75em; }
+/* The control that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: beside the heading's words, looking like something to tap — a border and the page's drop shadow. Drawn no larger than the icon needs, at --control-height like the heading's other controls (fac-as77.144.3, at the person's ask for a compact page), its tappable area reaches into the free space around it without being drawn (the ::after below), so a tap that just misses it does not fold the section instead. The section heading itself stays bare: its fold mark is the tap that opens the section. */
+.runs-info-icon { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; position: relative; width: var(--control-height); height: var(--control-height); margin-left: var(--size-1); padding: 0; font-size: var(--font-size-1); line-height: 1; text-decoration: none; background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); }
+/* The tappable area of a small control reaching into the free space around its drawn box, without
+   being drawn (fac-as77.144.3): a button or the icon carries it itself, through ::after; a select or
+   an input cannot, so main.js wraps each in .control-reach, which carries it for them. */
+summary button, #global button, #menu-button, #settings-button { position: relative; }
+summary button::after, #global button::after, #menu-button::after, #settings-button::after, .control-reach::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1); }
+.control-reach { display: inline-block; position: relative; isolation: isolate; }
+/* The wrapped choice itself stands above the reach layer drawn over the wrapper, so a tap on the
+   choice lands on the choice; a tap in the reach around it lands on the label, which passes it on
+   to the choice. The wrapper keeps that order to itself (isolation), or a lifted choice would
+   stand over the answer message held at the top while the page scrolls under it. */
+.control-reach > * { position: relative; z-index: 1; }
+.runs-info-icon::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1) calc(var(--size-2) * -1); }
+#global .runs-info-icon { margin-left: var(--size-2); }
 /* The filter a filtered Runs page shows (fac-as77.24.2): what it keeps only, and the tap that removes it, on one line under the heading. */
 .runs-filter { margin: var(--size-2) 0 var(--size-3); }
 .runs-filter-clear { margin-left: var(--size-2); }
@@ -246,6 +313,8 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .step-name { min-width: 0; }
 .step-next .step-name { color: var(--muted); }
 .step .run-on { flex: 1; min-width: 0; }
+/* Room between the model buttons of two steps in a row, so a thumb hits the one it means. */
+.step .on-link { margin-block: var(--size-1); }
 .step .run-time { margin-left: auto; }
 .run-note { margin-top: var(--size-1); }
 .snapshot-section { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
@@ -269,16 +338,17 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .snapshot-note, .snapshot-updated { color: var(--muted); font-size: var(--font-size-fluid-0); margin-top: var(--size-1); }
 .snapshot-color-green { color: var(--ok); }
 .snapshot-color-yellow { color: var(--caution); }
-.snapshot-color-orange { color: var(--waiting); }
+.snapshot-color-orange { color: var(--orange); }
 .snapshot-color-red { color: var(--failed); }
 .snapshot-color-gray { color: var(--muted); }
-.snapshot-meter-fill.snapshot-color-green, .manager-window-fill.snapshot-color-green { background-color: var(--ok); }
+.snapshot-meter-fill.snapshot-color-green { background-color: var(--ok); }
 .snapshot-meter-fill.snapshot-color-yellow { background-color: var(--caution); }
-.snapshot-meter-fill.snapshot-color-orange, .manager-window-fill.snapshot-color-orange { background-color: var(--waiting); }
-.snapshot-meter-fill.snapshot-color-red, .manager-window-fill.snapshot-color-red { background-color: var(--failed); }
+.snapshot-meter-fill.snapshot-color-orange { background-color: var(--orange); }
+.snapshot-meter-fill.snapshot-color-red { background-color: var(--failed); }
 .snapshot-meter-fill.snapshot-color-gray { background-color: var(--muted); }
 .snapshot-unavailable { color: var(--muted); }
-#settings-button { align-self: flex-start; font-size: var(--font-size-2); margin: 0 0 var(--size-2); }
+/* On the line of Menu and the title, at its far end, so Menu stands first and at the same place on every page. */
+#settings-button { margin-left: auto; padding: 0 var(--size-2); box-shadow: var(--shadow-2); }
 .settings-window { background: var(--surface); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); padding: var(--size-3); margin: 0 0 var(--size-3); }
 .settings-title { font-size: var(--font-size-2); font-weight: var(--font-weight-7); }
 .settings-group { font-weight: var(--font-weight-7); margin-top: var(--size-3); }
@@ -336,9 +406,19 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .setting-message:empty { display: none; }
 .setting-confirmation { border: var(--border-size-1) solid var(--caution); border-radius: var(--radius-2); background: var(--surface); padding: var(--size-2) var(--size-3); margin: var(--size-2) 0; }
 .setting-confirmation-words { margin: var(--size-1) 0; overflow-wrap: anywhere; }
-/* The Chains screen: one role after another in one column, each entry's model whole on a line of its own, so a long model name wraps inside the screen at a phone width instead of widening it. Its hues mean one thing each, as the Runs page's do: green for the model in use and for a save that landed, yellow for the ones standing by to take over, red for a refusal and for a model this Mac can no longer use, grey for a model nobody has chosen yet and while a save is on its way (--waiting orange stays reserved for what waits on the person). An unavailable or empty entry wears its own state's colour wherever it stands, first included, never the in-use green. */
-.chain-role { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0 var(--size-3); }
-.chain-role-name { position: sticky; top: 0; z-index: 1; background: var(--bg); font-size: var(--font-size-2); margin: 0; padding: var(--size-2) 0; overflow-wrap: anywhere; }
+/* The Chains screen: a folded list to read first — each role one row under a hairline, its plain name beside its first model in mono, so eleven roles stand on one phone screen — and one role open at a time below its row. A long model name wraps inside the screen instead of widening it. Its hues mean one thing each, as the Runs page's do: green for the model in use and for a save that landed, yellow for the ones standing by to take over, red for a refusal, for a model this Mac can no longer use, and for changes not yet saved waiting on him, grey for a model nobody has chosen yet and while a save is on its way. An unavailable or empty entry wears its own state's colour wherever it stands, first included, never the in-use green. The model's name is a button — the tap that shows its finder — bordered and shadowed as everything tappable here is; the fold row keeps the Runs page's bare fold mark, with neither. */
+.chain-role { border-top: var(--border-size-1) solid var(--line); padding: 0; }
+.chain-fold { flex-wrap: wrap; row-gap: 0; position: sticky; top: 0; z-index: 1; background: var(--bg); border-radius: 0; padding: var(--size-1) 0; font-size: var(--font-size-1); }
+.chain-fold:hover { background: var(--bg); }
+.chain-role-body[hidden] { display: none; }
+.chain-role-name { flex: 0 0 8.25rem; font-weight: var(--font-weight-6); }
+.chain-summary { flex: 1; min-width: 0; color: var(--muted); font-family: var(--font-mono); font-size: var(--font-size-fluid-0); overflow-wrap: anywhere; }
+.chain-summary-model { color: var(--ink); }
+.chain-summary-name { display: inline-block; max-width: 100%; }
+.chain-summary-unavailable { color: var(--failed); font-weight: var(--font-weight-6); }
+.chain-dirty { flex: 0 0 100%; box-sizing: border-box; padding-left: calc(.75em + var(--size-2)); color: var(--failed); font-weight: var(--font-weight-6); font-size: var(--font-size-fluid-0); }
+.chain-dirty[hidden] { display: none; }
+.chain-role-body { padding: var(--size-1) 0 var(--size-2); }
 .chain-entry { border-top: var(--border-size-1) solid var(--line-soft); border-left: 4px solid var(--chain-state, var(--line-soft)); padding: var(--size-2) 0 var(--size-2) var(--size-2); min-width: 0; }
 .chain-entry-first { --chain-state: var(--ok); }
 .chain-entry-later { --chain-state: var(--caution); }
@@ -347,20 +427,26 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .chain-entry-empty { --chain-state: var(--muted); }
 .chain-entry-first .chain-model-unavailable { color: var(--failed); }
 .chain-entry-first .chain-model-empty { color: var(--muted); font-weight: 400; }
-.chain-model { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
+.chain-entry-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-2); min-width: 0; }
+.chain-model { flex: 1 1 11rem; min-width: 0; text-align: left; font-family: var(--font-mono); font-size: var(--font-size-fluid-0); overflow-wrap: anywhere; padding: var(--size-1) var(--size-2); box-shadow: var(--shadow-2); }
 .chain-model-unavailable { color: var(--failed); }
 .chain-model-empty { color: var(--muted); font-style: italic; }
 .chain-more { color: var(--muted); font-size: var(--font-size-fluid-0); margin-top: var(--size-1); }
 .chain-note { color: var(--muted); font-size: var(--font-size-fluid-0); margin-top: var(--size-1); overflow-wrap: anywhere; }
 .chain-unavailable { color: var(--failed); }
 .chain-empty { margin: var(--size-1) 0; }
-.chain-thinking { display: flex; align-items: center; gap: var(--size-2); margin-top: var(--size-1); }
-.chain-thinking select { font-size: var(--font-size-1); padding: var(--size-2); min-height: 2.5rem; max-width: 100%; box-sizing: border-box; }
+.chain-thinking { display: flex; align-items: center; gap: var(--size-2); }
+.chain-thinking-name { color: var(--muted); font-size: var(--font-size-fluid-0); }
+.chain-thinking select { font-size: var(--font-size-fluid-0); padding: var(--size-1) var(--size-2); min-height: var(--control-height); max-width: 100%; box-sizing: border-box; }
+.chain-find-box[hidden] { display: none; }
 .chain-find { font-size: var(--font-size-1); width: 100%; box-sizing: border-box; margin-top: var(--size-2); padding: var(--size-2); }
-.chain-matches button { display: block; width: 100%; box-sizing: border-box; text-align: left; font-family: var(--font-mono); overflow-wrap: anywhere; margin-top: var(--size-1); box-shadow: var(--shadow-2); }
-.chain-entry-actions, .chain-role-actions { display: flex; flex-wrap: wrap; gap: var(--size-2); margin-top: var(--size-2); }
+.chain-matches button { display: block; width: 100%; box-sizing: border-box; text-align: left; font-family: var(--font-mono); font-size: var(--font-size-fluid-0); overflow-wrap: anywhere; margin-top: var(--size-1); box-shadow: var(--shadow-2); }
+.chain-entry-actions { display: flex; flex-wrap: wrap; gap: var(--size-2); margin-top: var(--size-1); }
+.chain-role-actions { display: flex; flex-wrap: wrap; gap: var(--size-2); margin-top: var(--size-2); }
 .chain-role-actions[hidden] { display: none; }
-.chain-entry-actions button, .chain-role-actions button { max-width: 100%; box-shadow: var(--shadow-2); }
+.chain-entry-actions button { max-width: 100%; box-shadow: var(--shadow-2); font-size: var(--font-size-fluid-0); padding: var(--size-1) var(--size-2); }
+.chain-role-actions button { max-width: 100%; box-shadow: var(--shadow-2); }
+.chain-save { font-weight: var(--font-weight-6); }
 .chain-message { font-weight: var(--font-weight-6); margin-top: var(--size-2); overflow-wrap: anywhere; }
 .chain-message:empty { display: none; }
 .chain-message-saving { color: var(--muted); }
@@ -368,8 +454,8 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .chain-message-refused { color: var(--failed); }
 .settings-window input, .settings-window select, .settings-window button { font-size: var(--font-size-1); margin: var(--size-1) var(--size-1) var(--size-1) 0; max-width: 100%; box-sizing: border-box; }
 @media (max-width: 720px) {
-#sidebar { display: none; }
-#sidebar.open { display: block; }
+/* The opened pages lie over the page below Menu, so Menu stays under the thumb that opened them and a second tap closes them. */
+#sidebar.open { position: absolute; top: calc(var(--size-2) + var(--control-height) + var(--size-1)); left: var(--size-2); z-index: 3; min-width: 11rem; padding: var(--size-1) var(--size-2); background: var(--bg); border: var(--border-size-1) solid var(--line); border-radius: var(--radius-2); box-shadow: var(--shadow-2); }
 #menu-button { display: block; }
 }
 @media (min-width: 721px) {

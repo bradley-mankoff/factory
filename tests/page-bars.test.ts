@@ -121,13 +121,34 @@ void test("a fresh snapshot is read as it stands, and one that is old or missing
 
 void test("the main page never tells an app somebody looks, and does not wait for a slow one", async () => {
 	const mac = macWithPages();
-	mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
+	const folder = mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
+	const at = new Date().toISOString();
+	const pm = mac.manager("pm-alpha", { role: "pm", folder, state: "idle" });
+	assert.equal(mac.run("record", ["manager-state", String(pm.pid), "idle", "pm-session", ""]).status, 0);
+	assert.equal(mac.run("record", ["session", "pm-session", "manager", "pm-alpha", folder, "pm", "", "", "", "", "", "opencode-go", "pm-model", "high", String(pm.pid), "x", at, at, at, ""]).status, 0);
 	program(mac, "usage-bar-snapshot", `sleep 4; cat <<'END'\n${example("usage-bar")}\nEND`);
 	const page = await servePage(mac);
 	const began = Date.now();
-	await page.data();
-	assert.ok(Date.now() - began < 3500);
+	const data = await page.data();
+	assert.ok(Date.now() - began < 3500, "the providers panel did not wait for the slow snapshot program");
+	assert.deepEqual(data.providers, { in_use: [{ name: "opencode-go", section: null }], runs_not_known: false, usage_taken_at: null }, "while the program is still running, the Manager's provider stands with its usage not known");
 	assert.ok(!existsSync(join(barsFolder(mac), "usage-bar.wanted")));
+});
+
+void test("while an app's snapshot program runs slowly for its own page, the main page is built without waiting for it", async () => {
+	const mac = macWithPages();
+	mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
+	program(mac, "usage-bar-snapshot", `sleep 6; cat <<'END'\n${example("usage-bar")}\nEND`);
+	const page = await servePage(mac);
+	const ownPage = barData(page, "/usage/");
+	await pause(0.6);
+	assert.equal(calls(mac, "usage-bar-snapshot"), 1, "the app's own page has its program running");
+	const began = Date.now();
+	const data = await page.data();
+	assert.ok(Date.now() - began < 4000, "the main page did not wait behind the lock the slow program held");
+	assert.deepEqual(data.projects.map((each) => each.project), ["alpha"]);
+	assert.deepEqual(data.providers, { in_use: [], runs_not_known: false, usage_taken_at: null }, "and the providers panel stands empty rather than waiting behind it");
+	assert.equal((await ownPage).snapshot?.title, "Usage", "and the app's own page gets its fresh snapshot when the program answers");
 });
 
 void test("a Mac without the app has no such page to open, and one whose app fails says so in a line", async () => {
@@ -147,21 +168,6 @@ void test("a Mac without the app has no such page to open, and one whose app fai
 	assert.deepEqual((await barData(page, "/memory/")).pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Memory", "../memory/", true], ["Runs", "../runs/", false], ["Settings", "../settings/", false]]);
 	const down = await openScreen("bar", { "data.json": () => Promise.reject(new Error("down")) }, "http://mac.test/usage/");
 	assert.ok(seen(down.body).includes("Usage is not available right now."));
-});
-
-void test("a Manager on the main page carries what is left of the login it runs on, when the app reads that login", async () => {
-	const mac = factoryHome();
-	const folder = mac.project("alpha", { beads: [{ id: "alpha-1", issue_type: "epic", parent: "alpha-root" }] });
-	snapshot(mac, "usage-bar", example("usage-bar"));
-	const page = await servePage(mac);
-
-	for (const [login, left] of [["claude-bridge", [88, 60]], ["opencode-go", [96, 82]], ["codex:seat@example.com", [38, 69]], ["unknown", null]] as const) {
-		const pm = mac.manager("pm-alpha", { role: "pm", folder, state: "idle", session: "/a" });
-		const at = new Date().toISOString();
-		assert.equal(mac.run("record", ["session", "a-session", "manager", "pm-alpha", folder, "pm", "", "", "", "", "", login, "some-model", "high", String(pm.pid), "x", at, at, at, ""]).status, 0);
-		const facts = await page.until(`the login ${login}`, (data) => (data.projects[0].manager?.model === `${login}/some-model` ? data.projects[0].manager : false));
-		assert.deepEqual(facts.usage ? [facts.usage.five_hour?.left, facts.usage.weekly?.left] : null, left, login);
-	}
 });
 
 /** A project alpha of one Epic called "runs page", with two Beads, and a Bead under no Epic. */
@@ -243,8 +249,8 @@ void test("the Runs page puts every Run under its Epic and project, whichever pa
 	assert.doesNotMatch(served, /(em|eo|pm)-alpha/, "no pane is named");
 	assert.deepEqual([waiting.state, building.state], ["asks", "building"]);
 	assert.deepEqual(building.steps, [
-		{ name: "work", on: "codex-a/gpt-6.1-lumen/high", state: "done" },
-		{ name: "review", on: "codex-a/claude-opus-5-6/high", state: "now", since: "2026-12-25T10:00:00Z" }, { name: "land", on: "", state: "next" },
+		{ name: "work", on: "codex-a/gpt-6.1-lumen/high", role: "work", state: "done" },
+		{ name: "review", on: "codex-a/claude-opus-5-6/high", role: "work", state: "now", since: "2026-12-25T10:00:00Z" }, { name: "land", on: "", role: null, state: "next" },
 	]);
 
 	const one = await runsData(page, "?project=alpha&epic=alpha-1");
@@ -262,7 +268,7 @@ function loopRun(step: string, nodes: Array<ReturnType<typeof loopStep>>) {
 		user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["rounds", `rounds.${step}`], nodes,
 		metadata: { terminal_graph: { node_ids: ["bead", "prompts", "rounds", "standards", "land"] }, workflow_source: { root: mac.capturedWorkflow() }, dispatch: { source: "global", pack: "factory", pack_workflow: "factory-build" } },
 	}]);
-	const session = (node: string, model: string, started: string) => mac.run("record", ["session", `s-${node}`, "run-step", "", "alpha", "work", "", "alpha-1.1", "run-1", "factory-build", node, "codex-a", model, "high", "1", "x", started, "", "", ""]);
+	const session = (node: string, model: string, started: string, role = "work") => mac.run("record", ["session", `s-${node}`, "run-step", "", "alpha", role, "", "alpha-1.1", "run-1", "factory-build", node, "codex-a", model, "high", "1", "x", started, "", "", ""]);
 
 	return { mac, session };
 }
@@ -311,6 +317,18 @@ void test("the Runs page lists every loop step from a first round still on its w
 	]);
 });
 
+void test("the Runs page gives a Run and each of its steps the role its session recorded, and none where the session names none or a role the Factory does not have", async () => {
+	const { mac, session } = loopRun("spec", [loopStep("work", 2), loopStep("git-config", 2), loopStep("checks", 2), loopStep("work-finished", 2), loopStep("spec", 2, "running", "2026-12-25T11:00:00Z"), loopStep("verdict", 1)]);
+	session("rounds.work", "gpt-6.1-lumen", "2026-12-25T09:00:00Z", "work");
+	session("rounds.git-config", "gpt-6.1-lumen", "2026-12-25T09:15:00Z", "standards-review");
+	session("rounds.spec", "claude-opus-5-6", "2026-12-25T09:30:00Z", "review");
+	session("verdict", "gpt-6.1-lumen", "2026-12-25T09:45:00Z", "");
+	const page = await servePage(mac);
+	const [building] = everyRun(await runsData(page));
+	assert.equal(building.role, "review", "the Run's own line gives its current step's recorded role");
+	assert.deepEqual(building.steps.filter((each) => each.on).map((each) => [each.name, each.role ?? null]), [["work", "work"], ["git-config", null], ["spec", "review"], ["verdict", null]], "each step that shows what it runs on gives its session's role, and none where the session names none or a role the Factory does not have");
+});
+
 void test("a Run whose Bead cannot be read is named by the Bead's id, and an Epic without a short name by its title", async () => {
 	const mac = factoryHome();
 	const alpha = mac.project("alpha", { beads: alphaBeads });
@@ -356,6 +374,17 @@ void test("polls of the Runs page read a project's Beads again only once one cha
 	change(mac, folder);
 	await runsData(page);
 	assert.equal(lists(mac), 2);
+});
+
+void test("with an Archon that never answers, the Runs page answers within the page's limit and says Archon could not be read", async () => {
+	const mac = factoryHome();
+	mac.project("alpha", { beads: [{ id: "alpha-1" }] });
+	mac.stand("archon-hang-args", "workflow runs --all");
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1" });
+	const began = Date.now();
+	const data = await runsData(page);
+	assert.ok(Date.now() - began < 4000, "the answer did not wait for a hanging listing");
+	assert.deepEqual([data.projects, /Archon could not be read/.test(data.message ?? "")], [null, true]);
 });
 
 void test("the first answer of the Runs page says which Run waits for him without making the main page's picture", async () => {

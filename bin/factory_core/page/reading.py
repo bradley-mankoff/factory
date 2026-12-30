@@ -3,7 +3,6 @@ and the small readings every part of the page shares.
 """
 import json
 import os
-import subprocess
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from factory_core import settings
@@ -11,7 +10,7 @@ from factory_core.projects import (
     PARALLEL_LIMIT, beads_folder, beads_read_with_signature, beads_signature, is_root_bead,
     last_cached_beads, listed_repos, project_name,
 )
-from factory_core.reads import _deadline_seconds_from_env, bd_folder, text_or_none
+from factory_core.reads import _deadline_seconds_from_env, bd_folder, run_bounded, text_or_none
 
 
 # PARALLEL_LIMIT, beads_folder, beads_signature and the signature-kept read stand in
@@ -65,7 +64,7 @@ def run_json(argv, cwd=None):
     A read that fails — herdr not answering, bd refusing a project — is no
     answer, never an empty list the caller mistakes for one: a broken
     project contributes nothing and hides nothing else. A bd read of this
-    server's own is cut off at bd_timeout_seconds(): subprocess.run ends
+    server's own is cut off at bd_timeout_seconds(): the bounded runner ends
     the bd process it started when the limit passes, and the cut-off read
     answers None, a read that could not answer, like any other failure.
     """
@@ -73,7 +72,7 @@ def run_json(argv, cwd=None):
     return answer if complete else None
 
 
-def run_json_partial(argv, cwd=None):
+def run_json_partial(argv, cwd=None, timeout=None, env=None):
     """A command's JSON answer with whether it finished: (answer or None, complete, stderr).
 
     `factory asks --project` can fail a read inside it and still print every
@@ -86,12 +85,28 @@ def run_json_partial(argv, cwd=None):
     printed no JSON — hands back (None, False, stderr): nothing was read.
     The command's standard error rides along for the one caller that reads
     it: the bulk gates read names each reader repo whose gates read did not
-    finish there (fac-as77.24.14).
+    finish there (fac-as77.24.14). `timeout`, where a caller names the page's
+    own limit for a read that reaches Archon (the gates and fallback reads
+    through bin/factory, fac-as77.24.16), cuts the command off at it through
+    the one bounded runner; the limits inside bin/factory asks themselves
+    stand as they are for everybody else who calls it. `env` overrides stand
+    in the environment the command runs under, whole values for the names
+    given: the gates and fallback reads hand bin/factory asks the page's
+    limit through the FACTORY_ASKS_* names it already reads, so the command
+    ends its own Archon reads at that limit — reaping them itself — ahead
+    of this runner's backstop, which would kill it outright and orphan
+    the Archon read under it with no limit at all (fac-as77.24.16).
     """
-    timeout = bd_timeout_seconds() if argv and argv[0] == "bd" else None
+    if timeout is None and argv and argv[0] == "bd":
+        timeout = bd_timeout_seconds()
     try:
-        result = subprocess.run(argv, cwd=cwd or bd_folder(argv), capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
+        result = run_bounded(
+            argv, cwd=cwd or bd_folder(argv), default_timeout=timeout,
+            env={**os.environ, **env} if env else None,
+        )
+    except OSError:
+        return None, False, ""
+    if result is None:
         return None, False, ""
     try:
         answer = json.loads(result.stdout)
@@ -193,13 +208,16 @@ def project_beads(repo):
 
 
 def last_successful_beads(repo):
-    """The Beads of a project's last read that finished, or [] when none ever did.
+    """The Beads of a project's last read that finished, or None when none ever did.
+
+    None, not [], is no read finished: a store a finished read answered
+    with no Beads holds [], and the two must not be read as one another.
 
     The kept reads hold only finished reads, signature and all, and a
     failed read never replaces the entry it could not match, so this is
     the last successful read however old its signature now is. A build
     whose own read of the project could not finish stands its priority,
-    due date, open-Epic count, an Epic Manager section's title and a
+    due date, open-Epic count, an Epic section's name and a
     landing Ask's closed Beads and branch from this read, instead of
     from no Beads at all (fac-as77.24.14). Which questions are open is
     never taken from it: that still comes from the fallback read alone.
@@ -230,7 +248,7 @@ def beads_of_projects(projects, wait_seconds=2.0):
         reads = {project: _READS_STARTED[repo] for project, repo in repos.items()}
     wait(reads.values(), timeout=wait_seconds)
     found = {project: read.result() if read.done() else None for project, read in reads.items()}
-    return {project: last_successful_beads(repos[project]) if beads is None else beads for project, beads in found.items()}
+    return {project: (last_successful_beads(repos[project]) or []) if beads is None else beads for project, beads in found.items()}
 
 
 def earliest_root_bead(beads):
@@ -259,8 +277,8 @@ def closed_beads_under(beads, epic_id):
     counts here exactly when its parent is the Epic the Ask sits on: an open
     sibling is work not done, a closed Bead elsewhere is another Epic's work,
     and a Bead under one of these Beads is that Bead's own work, not the Epic's.
-    A Bead with no title rides along under its id, the way an Epic Manager whose
-    Epic cannot be read is headed by its id. Earliest made first — the order
+    A Bead with no title rides along under its id, the way an Epic section
+    whose Epic cannot be read is headed by its id. Earliest made first — the order
     the Beads were built in — rather than bd's list order, which closing a
     Bead can shuffle between builds.
     """

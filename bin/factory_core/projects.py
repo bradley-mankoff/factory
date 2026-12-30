@@ -279,7 +279,9 @@ def beads_read_with_signature(repo, key, read, valid_until=None):
 
 
 def last_cached_beads(repo, key):
-    """The rows of a project's last finished read of this kind, or [] when none ever finished.
+    """The rows of a project's last finished read of this kind, or None when none ever finished.
+
+    None, not [], is no finished read: a store a finished read answered with no Beads holds [].
 
     A finished read is never replaced by a failed one, so this is the last successful read
     however old its signature now is, for a caller standing what it can on it while its own
@@ -287,7 +289,7 @@ def last_cached_beads(repo, key):
     """
     with _BEADS_CACHE_LOCK:
         cached = _BEADS_CACHE.get((beads_folder(repo), key))
-    return cached[3] if cached is not None else []
+    return cached[3] if cached is not None else None
 
 
 def exported_beads_with_signature(repo, limits=None):

@@ -145,7 +145,7 @@ import zlib
 
 from factory_core.reads import (
     ASK_PROJECT_TIMEOUT_SECONDS, ASK_READ_TIMEOUT_SECONDS, ASK_TIMEOUT_SECONDS, AskReadLimits,
-    _deadline_seconds_from_env, archon_list, bd_json, bd_write, local_date, run_bounded,
+    _deadline_seconds_from_env, archon_list, bd_json, bd_write, local_date, run_bd, run_bounded,
     stop_reads_when_signalled,
 )
 from factory_core.place import BIN, FACTORY_DEMOS, FACTORY_ROOT, file_value, verb_usage
@@ -1193,6 +1193,23 @@ def gate_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
     return [found_by_key[key] for key in order if key in found_by_key], complete
 
 
+def bare_yes_or_no(words):
+    """yes or no where the words are the bare word — nothing but yes or no, with
+    spaces and closing punctuation stripped and case folded — else "".
+
+    The one place that rule stands: `factory answer` marks a bare typed yes or
+    no with it, and the status page sends that same mark as a flag where it
+    appends saved picture paths after the words, so a typed yes means the same
+    with a picture beside it as without.
+    """
+    if not isinstance(words, str):
+        return ""
+
+    bare = words.strip(" .!").lower()
+
+    return bare if bare in ("yes", "no") else ""
+
+
 def answer_comment(text, mark=""):
     """An answer as the Bead records it, dated, for every kind of Ask, with its yes or no beside
     the date where it has one. It opens "The Human's answer".
@@ -1205,11 +1222,20 @@ def record_answer(bead, words, mark=""):
     """Writes an answer into state: the dated comment, then the label swap.
 
     The answer goes on the Bead before the label moves, so an Ask labelled answered always
-    carries the words its status promises.
+    carries the words its status promises. Hands back whether that last label landed: where
+    bd refused only it, the comment stands and waiting-on-human is already off, so the answer
+    is recorded in everything but its label — False, for the caller to tell the Manager still
+    and end as recorded-but (answers.py). A refusal of the comment or of taking
+    waiting-on-human off ends the command as bd_write always has: the question still stands.
     """
     bd_write(bead, "comments", "add", bead, answer_comment(words, mark))
     bd_write(bead, "label", "remove", bead, LABEL)
-    bd_write(bead, "label", "add", bead, ANSWERED)
+    written = run_bd("label", "add", bead, ANSWERED, track=False)
+    if written.returncode != 0:
+        sys.stderr.write(written.stderr)
+        sys.stderr.write(f"factory: could not write to {bead}: bd label add failed\n")
+        return False
+    return True
 
 
 def comment_text(comment):

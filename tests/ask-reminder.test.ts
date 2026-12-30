@@ -30,6 +30,7 @@ import {
 	closesBead,
 	lastParagraphHasQuestionMark,
 	runsFactoryAsk,
+	showsOwnWaitingQuestion,
 } from "../project-manager/ask-reminder.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -121,6 +122,79 @@ void test("the answered Asks a closing command names as whole words are the ones
 	assert.deepEqual(named('echo "bd close fac-1"'), [], "bd close mentioned in prose gets no notice");
 });
 
+/** A question already waiting in the Manager's own name, as a program put it. */
+const WAITING_QUESTION = "Move develop onto main? Develop carries Build the Epic work that main does not.";
+
+/** The open Asks a stand-in `factory asks` lists for the waiting-question tests. */
+const ownWaitingAsk = (overrides: { question?: string; asking_pane?: string | null; status?: string } = {}) => ({
+	bead: "fac-1",
+	kind: "landing",
+	status: "open",
+	question: WAITING_QUESTION,
+	asking_pane: "pm-calc",
+	...overrides,
+});
+
+void test("a final message showing whole a question that waits in its own name is read as showing it", () => {
+	const asks = [ownWaitingAsk()];
+
+	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, asks, "pm-calc"), true, "the question shown whole in its own words");
+	assert.equal(showsOwnWaitingQuestion(`One question:\n\n${WAITING_QUESTION}`, asks, "pm-calc"), true, "a lead-in line before the question shown whole");
+	assert.equal(
+		showsOwnWaitingQuestion("> **Move develop onto main?**\n> Develop carries Build the Epic\n> work that main does not.", asks, "pm-calc"),
+		true,
+		"bold marks, a quote bar and different line breaks are ignored",
+	);
+	assert.equal(showsOwnWaitingQuestion("Move  develop\nonto main?   Develop carries Build the Epic work\nthat main does not.", asks, "pm-calc"), true, "spacing and line breaks are ignored");
+	assert.equal(showsOwnWaitingQuestion("Should I delete the files on the T7?", asks, "pm-calc"), false, "a different question is not the waiting one shown");
+	assert.equal(showsOwnWaitingQuestion(`${WAITING_QUESTION}\n\nShould I delete the files on the T7?`, asks, "pm-calc"), false, "the waiting question shown beside a different question still earns the reminder");
+	assert.equal(showsOwnWaitingQuestion("Move develop onto main?", asks, "pm-calc"), false, "only part of the waiting question shown is not the whole of it");
+	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [ownWaitingAsk({ asking_pane: "pm-other" })], "pm-calc"), false, "a question asked by another Manager is not in its own name");
+	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [ownWaitingAsk({ asking_pane: null })], "pm-calc"), false, "a question naming no asking Manager is not in its own name");
+	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [ownWaitingAsk({ status: "answered" })], "pm-calc"), false, "an answered question no longer waits");
+	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [], "pm-calc"), false, "no waiting question means nothing is shown");
+	assert.equal(
+		showsOwnWaitingQuestion(`You asked: why is the hand raised? A program put this question.\n\n${WAITING_QUESTION}`, asks, "pm-calc"),
+		true,
+		"a question mark in an earlier paragraph does not hide the waiting question shown in the last",
+	);
+	const listed = [ownWaitingAsk({ question: "Which should win?\n1. The list.\n2. The table?" })];
+
+	assert.equal(
+		showsOwnWaitingQuestion("Which should win?\n**1.** The list.\n**2.** The table?", listed, "pm-calc"),
+		true,
+		"bold marks around list numbers are ignored",
+	);
+	assert.equal(
+		showsOwnWaitingQuestion("Which should win? 1. The list. 2. The table?", listed, "pm-calc"),
+		true,
+		"a list written on one line is the list written line by line",
+	);
+	assert.equal(
+		showsOwnWaitingQuestion("Move to version 4. Shall I?", [ownWaitingAsk({ question: "Move to version 3. Shall I?" })], "pm-calc"),
+		false,
+		"a different number ending a sentence is a different question",
+	);
+	assert.equal(
+		showsOwnWaitingQuestion("Which wins?\n1. The list.\n2. The table?", [ownWaitingAsk({ question: "Which wins? 1. The list. 2. The table?" })], "pm-calc"),
+		true,
+		"a list recorded on one line is the list written line by line",
+	);
+
+	const dashed = [ownWaitingAsk({ question: "Keep the list - or the table? Choose one." })];
+
+	assert.equal(
+		showsOwnWaitingQuestion("Keep the list\n- or the table? Choose one.", dashed, "pm-calc"),
+		true,
+		"a line broken before a dash does not lose the dash from one text only",
+	);
+	assert.equal(
+		showsOwnWaitingQuestion("Keep the list - or the table? Choose one.", [ownWaitingAsk({ question: "Keep the list\n- or the table? Choose one." })], "pm-calc"),
+		true,
+		"a dash recorded at a line break is the dash written in one line",
+	);
+});
+
 type Step = { text: string } | { bash: string } | { bashes: Array<string> };
 
 type Machine = {
@@ -144,7 +218,7 @@ type Machine = {
 
 /** What the stand-in `factory asks` answers, and whether it fails, for one test. */
 type MachineOptions = {
-	asks?: Array<{ bead: string; kind: string; status: string }>;
+	asks?: Array<{ bead: string; kind: string; status: string; question?: string; asking_pane?: string | null }>;
 	asksFails?: boolean;
 	asksSleepSeconds?: number;
 	workflowId?: string;
@@ -761,6 +835,126 @@ void test("a Manager closing a Bead while factory asks fails sees the command's 
 		assert.ok(seen.includes("bd close fac-1 done"), `the command's own output still reaches the model: ${seen}`);
 		assert.ok(!seen.includes("still carries an answered"), "no line is added when factory asks fails");
 		assert.ok(!seen.includes("factory asks cannot be read"), "the failure of factory asks does not leak into the output");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager that ends its turn showing whole a question already waiting in its own name is sent no reminder", async () => {
+	const machine = makeMachine([{ text: WAITING_QUESTION }], "pm-calc", { asks: [ownWaitingAsk()] });
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Show the morning question.");
+		await pi.waitForRequests(1);
+		await pi.waitForSettled(1);
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 1, "no reminder follow-up starts for a question already waiting in its own name and shown whole");
+		assert.match(fs.readFileSync(machine.factoryLog, "utf8"), /asks --project .* --json/, "the open Asks were read to know the question waits");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager that ends its turn showing its own waiting question with bold marks, a quote bar and different line breaks is sent no reminder", async () => {
+	const shown = "> **Move develop onto main?**\n> Develop carries Build the Epic\n> work that main does not.";
+	const machine = makeMachine([{ text: shown }], "pm-calc", { asks: [ownWaitingAsk()] });
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Show the morning question.");
+		await pi.waitForRequests(1);
+		await pi.waitForSettled(1);
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 1, "no reminder follow-up starts where line breaks and Markdown marks differ");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager that ends its turn asking a different question while its own waiting question stands is sent the reminder", async () => {
+	const machine = makeMachine([{ text: "Should I delete the files on the T7?" }, { text: "answered" }], "pm-calc", { asks: [ownWaitingAsk()] });
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("What did you find on the T7?");
+		const [, reminded] = await pi.waitForRequests(2);
+		await pi.waitForSettled(2);
+		assert.ok(conversation(reminded).includes("put it in with factory ask"), "the reminder is sent for the different question");
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 2, "exactly one reminder follow-up was sent");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager that ends its turn showing whole a waiting question asked by another Manager is sent the reminder", async () => {
+	const machine = makeMachine([{ text: WAITING_QUESTION }, { text: "answered" }], "pm-calc", {
+		asks: [ownWaitingAsk({ asking_pane: "pm-other" })],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Show the morning question.");
+		const [, reminded] = await pi.waitForRequests(2);
+		await pi.waitForSettled(2);
+		assert.ok(conversation(reminded).includes("put it in with factory ask"), "the reminder is sent where the waiting question was asked by another Manager");
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 2, "exactly one reminder follow-up was sent");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager that ends its turn showing a waiting question is sent the reminder where the open questions cannot be read", async () => {
+	const machine = makeMachine([{ text: WAITING_QUESTION }, { text: "answered" }], "pm-calc", {
+		asks: [ownWaitingAsk()],
+		asksFails: true,
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Show the morning question.");
+		const [, reminded] = await pi.waitForRequests(2);
+		await pi.waitForSettled(2);
+		assert.ok(conversation(reminded).includes("put it in with factory ask"), "the reminder is sent as today where factory asks cannot be read");
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 2, "exactly one reminder follow-up was sent");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager that ends its turn with a question mark in an earlier paragraph and its own waiting question shown whole in the last is sent no reminder", async () => {
+	const shown = `You asked: why is the hand raised? A program put this question.\n\n${WAITING_QUESTION}`;
+	const machine = makeMachine([{ text: shown }], "pm-calc", { asks: [ownWaitingAsk()] });
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Show the morning question.");
+		await pi.waitForRequests(1);
+		await pi.waitForSettled(1);
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 1, "no reminder follow-up starts where an earlier paragraph carries a question mark");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager that ends its turn showing its own waiting question with bold list numbers is sent no reminder", async () => {
+	const question = "Which should win?\n1. The list.\n2. The table?";
+	const shown = "Which should win?\n**1.** The list.\n**2.** The table?";
+	const machine = makeMachine([{ text: shown }], "pm-calc", { asks: [ownWaitingAsk({ question })] });
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Show the clash question.");
+		await pi.waitForRequests(1);
+		await pi.waitForSettled(1);
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 1, "no reminder follow-up starts where bold list numbers differ");
 	} finally {
 		await pi.stop();
 	}

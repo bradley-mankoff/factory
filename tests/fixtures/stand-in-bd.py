@@ -22,9 +22,9 @@ the Beads as a list under "beads", with two hooks a test names in the same objec
 (Bead ids whose `show` fails, as a broken Beads read does) and "waitingExtras" (raw entries a
 `list --label waiting-on-human` answers beside the Beads, malformed ones included). The
 contributor routing above does not apply then: the file is the store, wherever the caller stands.
-Three environment hooks stand in for a bd that refuses one write: BD_FAIL_LABEL (the label whose
-add or removal fails), BD_FAIL_LABEL_PREFIX (every label starting so fails to add or remove) and
-BD_FAIL_CLOSE (the Bead whose close fails).
+Four environment hooks stand in for a bd that refuses one write: BD_FAIL_LABEL (the label whose
+add or removal fails), BD_FAIL_LABEL_PREFIX (every label starting so fails to add or remove),
+BD_FAIL_CLOSE (the Bead whose close fails) and BD_FAIL_COMMENTS (the Bead whose comment add fails).
 """
 import fcntl
 import json
@@ -422,6 +422,9 @@ elif verb == "show":
     print(json.dumps([row(bead) for bead in found]) if "--json" in given else "\n".join(heading(bead) for bead in found))
 elif verb == "comments add":
     bead = the_bead(words[0], 'Error: resolving {id}: no issue found matching "{id}"')
+    if os.environ.get("BD_FAIL_COMMENTS") == words[0]:
+        sys.stderr.write(f"bd: could not add a comment to {words[0]}\n")
+        sys.exit(1)
     bead.setdefault("comments", []).append({"text": words[1], "created_at": "2026-12-25T00:00:00Z"})
     save()
     print(f"Comment added to {bead['id']}")

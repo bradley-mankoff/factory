@@ -20,7 +20,7 @@ import { putProgram, putStandInBd } from "./fixtures/copy-template.ts";
 import { herdrStandIn, recordManagers, stopManager } from "./fixtures/factory-home.ts";
 import type { Bead } from "./fixtures/factory-home.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
-import { commitHome, nodeBlock } from "./fixtures/workflow.ts";
+import { commitHome } from "./fixtures/workflow.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 const finish = join(repoRoot, "bin", "finish");
@@ -252,19 +252,6 @@ function noticeText(h: Harness, pane = "pm-factory"): string {
 	assert.equal(lines.length, 1, "a Run leaves one Notice line");
 
 	return lines[0].replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "");
-}
-
-/**
- * The `withheld` note one of a build's withheld nodes leaves bin/finish: the review that
- * withheld approval. Archon fills in the review's feedback before the shell runs, so the
- * note the node writes holds the review's name and nothing else.
- */
-function withheldNote(workflow: string, id: string): string {
-	const node = nodeBlock(join(repoRoot, "workflows", "factory", workflow, `${workflow}.yaml`), id);
-	const written = node.match(/"([^"]+)" >"\$ARTIFACTS_DIR\/withheld"/);
-	assert.ok(written, `${workflow}'s ${id} leaves the withheld note bin/finish reads`);
-
-	return written[1];
 }
 
 /**
@@ -618,37 +605,26 @@ void test("a build whose spec review withheld approval for the first time says s
 	);
 });
 
-void test("the final review's standards withholding names that review", () => {
+void test("the final review's withholding names that review", () => {
 	const h = makeHarness();
-	h.note("withheld", "the standards review\n");
+	h.note("withheld", "the spec review\n");
 
 	const result = h.run("factory-epic-review", h.beadComments([
-		"Standards review withheld approval in Run run-123; the Epic branch stays unlanded:\nA wrong sentence.\nThe whole output of the checks step is saved at /tmp/checks-output.",
+		"Spec review withheld approval in Run run-123; the Epic branch stays unlanded:\nA wrong sentence.\nNo check ran before the review.",
 	]));
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the standards review, which withheld approval; the findings are on Bead fac-1.",
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the spec review, which withheld approval; the findings are on Bead fac-1.",
 	);
-});
-
-// The note is the interface: bin/finish can report a review stop only when the node that
-// ended the Run leaves `withheld`, and the Notice names whichever review the note names.
-// A node that stops writing it reports the stop as a broken Run (fac-8yb).
-void test("factory-build's verdict node, which records a spec refusal inside the loop, leaves bin/finish the spec review's name", () => {
-	assert.equal(withheldNote("factory-build", "verdict"), "the spec review");
-});
-
-void test("the final review's standards-withheld node leaves bin/finish the standards review's name", () => {
-	assert.equal(withheldNote("factory-epic-review", "standards-withheld"), "the standards review");
 });
 
 void test("a Bead refused twice in one Run and once in an earlier one gives a withheld Notice that says attempt 3 (fac-as77.45.2)", () => {
 	// Each round's refusal is a comment on the Bead as it happens, opening with the words
 	// the build Workflow gives it, so the attempts on the Bead are counted from those
-	// comments over every Run: one standards refusal in an earlier Run and two spec
-	// refusals in this one make this the third attempt.
+	// comments over every Run: one refusal an earlier version's standards review
+	// left, and two spec refusals in this one, make this the third attempt.
 	const h = makeHarness();
 	h.note("withheld", "the spec review\n");
 
@@ -735,6 +711,22 @@ void test("a withheld epic review's Notice names no attempts (fac-as77.45.2)", (
 	assert.equal(
 		noticeText(h),
 		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the spec review, which withheld approval, so nothing was landed (base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the findings are on Bead fac-1.",
+	);
+});
+
+void test("a withheld note naming the full check says the check failed, not that a review withheld approval (fac-as77.206.1)", () => {
+	const h = makeHarness();
+	h.note("withheld", "the full check\n");
+	epicIdentifiers(h);
+
+	const result = h.run("factory-epic-review", h.beadComments([
+		"Epic review verdict in Run run-123 (factory-epic-review): base branch review-base at commit base-commit-1. Spec review withheld approval in Run run-123; the Epic branch stays unlanded:\nThe full check failed, although the review approved it.",
+	]));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the full check, which failed, so nothing was landed (base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the findings are on Bead fac-1.",
 	);
 });
 
@@ -1052,7 +1044,7 @@ const resolverEndings: Array<{ ending: string; notes: Record<string, string>; sa
 	{ ending: "failed", notes: {}, says: /^Run run-123 \(factory-resolver\) for Bead fac-1 ended without a landing;/ },
 	{
 		ending: "asked the person",
-		notes: { "resolver-ending": "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were\n" },
+		notes: { "resolver-ending": "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n" },
 		says: /^Run run-123 \(factory-resolver\) for Bead fac-1 put one decision Ask on Bead fac-1 and landed nothing/,
 	},
 	{
@@ -1081,6 +1073,11 @@ for (const { ending, notes, says, landed } of resolverEndings) {
 			assert.equal(result.status, 0, result.stderr);
 			const hears = ownerRuns && !landed ? owner : projectManager;
 			assert.match(noticeText(h, hears), says);
+
+			if (ending === "asked the person") {
+				assert.match(noticeText(h, hears), /the question is to be shown in full in the Manager's pane/, "the Notice carries the ending note's words saying the question is to be shown in full in the Manager's pane, to the Epic Owner or, where the Epic has no Owner that has run, to the Project Manager");
+			}
+
 			assert.deepEqual([starter, owner, projectManager].filter((pane) => h.hasNotice(pane)), [hears]);
 		}
 	});
@@ -1091,7 +1088,7 @@ void test("a resolver that did not land leaves its Notice for its Epic's stopped
 	// Owner whose record stands, and tell-pm opens him from inside the Run (fac-as77.179.5).
 	const h = makeHarness();
 	h.branch("factory-resolver-1795000000046");
-	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were\n");
+	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n");
 	const [starter, owner, projectManager] = [h.managerPane("fac-1"), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
 	await h.stoppedPanes([owner]);
 
@@ -1103,6 +1100,7 @@ void test("a resolver that did not land leaves its Notice for its Epic's stopped
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(noticeText(h, owner), /^Run run-123 \(factory-resolver\) for Bead fac-1 put one decision Ask on Bead fac-1 and landed nothing/);
+	assert.match(noticeText(h, owner), /the question is to be shown in full in the Manager's pane/, "the Owner's Notice carries the words saying the question is to be shown in full in the Manager's pane");
 	assert.equal(h.hasNotice(projectManager), false, "the Project Manager gets no copy where the Owner stands in the record");
 	assert.match(result.stdout, new RegExp(`started ${owner} in pane`), "the stopped Owner was opened");
 	assert.match(h.herdrLog(), /^pane run /m);
@@ -1111,7 +1109,7 @@ void test("a resolver that did not land leaves its Notice for its Epic's stopped
 void test("a resolver that did not land leaves its Notice for the Project Manager where its Epic is closed, though its Owner has run and stopped", async () => {
 	const h = makeHarness();
 	h.branch("factory-resolver-1795000000047");
-	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were\n");
+	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n");
 	const [starter, owner, projectManager] = [h.managerPane("fac-1"), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
 	await h.stoppedPanes([owner]);
 
@@ -1123,6 +1121,7 @@ void test("a resolver that did not land leaves its Notice for the Project Manage
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(noticeText(h, projectManager), /^Run run-123 \(factory-resolver\) for Bead fac-1 put one decision Ask on Bead fac-1 and landed nothing/);
+	assert.match(noticeText(h, projectManager), /the question is to be shown in full in the Manager's pane/, "the Project Manager's Notice, where its Epic is closed, carries the words saying the question is to be shown in full in the Manager's pane");
 	assert.equal(h.hasNotice(owner), false, "a closed Epic's stopped Owner is not addressed");
 });
 
@@ -1357,7 +1356,7 @@ void test("an epic review whose landing was refused names the bare removal, beca
 	// because the branch duplicates the Epic head by construction.
 	const h = makeHarness();
 	h.branchAtPushedHead("factory-epic-review-1795000000056");
-	h.note("landing", "refused to land: the Epic branch has moved since the reviews approved it\n");
+	h.note("landing", "refused to land: the Epic branch has moved since the review approved it\n");
 
 	const result = h.run("factory-epic-review");
 
@@ -1458,7 +1457,7 @@ void test("a clean build Run with nothing unpushed still names the bare removal,
 	assertBareRemoval(line, "factory-build-1795000000053");
 });
 
-void test("an approved review-only epic review's Notice says both reviews approved, that nothing was landed, and names the base commit, Epic head and joined tree", () => {
+void test("an approved review-only epic review's Notice says the review approved, that nothing was landed, and names the base commit, Epic head and joined tree", () => {
 	// land-epic leaves `review-only` instead of calling factory land when the base is
 	// one the Profile protects: the Run completes with its verdict recorded and
 	// nothing landed, and the Notice has to tell that ending apart from a landing
@@ -1472,7 +1471,7 @@ void test("an approved review-only epic review's Notice says both reviews approv
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1).",
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after the review approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1).",
 	);
 });
 
@@ -1508,7 +1507,7 @@ void test("a clean approved review-only epic review says its worktree goes with 
 	const line = noticeText(h);
 	assert.equal(
 		line,
-		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1). Its worktree goes with the Run, so no removal is needed.",
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after the review approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1). Its worktree goes with the Run, so no removal is needed.",
 	);
 	assert.doesNotMatch(line, /archon complete/);
 });
@@ -1524,7 +1523,7 @@ void test("a review-only approved epic review whose spec review left one note sa
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the spec review left 1 note on Bead fac-1.",
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after the review approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the spec review left 1 note on Bead fac-1.",
 	);
 });
 
@@ -1741,7 +1740,7 @@ void test("a resumed epic review still names what it judged when its identifiers
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1).",
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after the review approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1).",
 	);
 });
 

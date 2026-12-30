@@ -15,8 +15,8 @@ Begin from the nearest one in `$LIBRARY/factory/`, by copying its folder. The YA
 
 ## What has held here
 
-- **An agent's prompt starts with the Factory's convention for its kind**, `$prompts.output.work`, `.task`, `.review_spec` or `.review_standards`, from a first step that runs `bin/node-prompts` as `factory-build`'s does. What is particular to this Workflow follows.
-- **A review is its own step in a fresh session** (`context: fresh`). The spec review only reads. The final review of an Epic keeps a second reviewer, which may fix what it is handed and what would hold the Epic up. Code that will be built on gets the spec review; a single `task` step gets none.
+- **An agent's prompt starts with the Factory's convention for its kind**, `$prompts.output.work`, `.task` or `.review_spec`, from a first step that runs `bin/node-prompts` as `factory-build`'s does. What is particular to this Workflow follows.
+- **A review is its own step in a fresh session** (`context: fresh`). The spec review only reads, in a build and in the final review of an Epic alike; there a fresh builder on the work role repairs what a refusal or a failed full check named, in rounds inside the Run, and mends only the small things an approving review listed, in a fresh session likewise. Code that will be built on gets the spec review; a single `task` step gets none.
 - **Name a role, never a model or a login**: `model: ["@work", medium]`, `["@landing", medium]` for the step that settles a clash, `["@review", large]`, `["@demo", medium]` or `["@scout", medium]`. The Mac's Chains decide the rest, and move down when a login runs out, so no step checks usage.
 - **What an agent must have done before it may finish** is a file in `flows/` named after its step, one check a line: `changed-files`, `check-passes`, `closing-account`, `file-exists <path>`, `no-changes`. A failing check sends the agent back, twice at most. Reviews get none. A Bead that needs other checks gets a fork, never a sentence in the Bead.
 - **Run the check with `bin/run-check checks` and `bin/run-check recheck`**, which know the base, the slots and what already passed.

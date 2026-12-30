@@ -41,15 +41,15 @@ LANDING_USED = "landing-used"
 AFTER_LANDING = "after-landing"
 
 
-# The label prefix the epic review's approval carries, naming the Epic branch head both
-# of its reviews approved: `epic-review-approved:<head sha>` (fac-mre8.28). `factory land`
+# The label prefix the epic review's approval carries, naming the Epic branch head its
+# review approved: `epic-review-approved:<head sha>` (fac-mre8.28). `factory land`
 # lands only the head this label names, so a head that moved after the review landed
 # nothing until a fresh review approves it.
 EPIC_REVIEW_APPROVED = "epic-review-approved:"
 
 
 # The second label the same approval node writes beside that one, naming the base branch
-# the reviews compared the Epic with together with the head they approved:
+# the review compared the Epic with together with the head it approved:
 # `epic-review-approved-on:<base branch>:<head sha>` (fac-as77.51.1). `factory land --onto
 # <branch>` reads it back: it lands only where a label names both the branch it was asked
 # for and the Epic branch's current head, so a verdict for one comparison is never used
@@ -209,15 +209,15 @@ def epic_review_labels(epic, record):
 def require_head_label(epic, head, labels):
     """Ends the command unless `labels` holds the epic review's approval of this head.
 
-    The approval node labels the Epic `epic-review-approved:<head sha>` once its spec
-    and standards reviews both approve, so a branch head that moved after the review
+    The approval node labels the Epic `epic-review-approved:<head sha>` once its one
+    review approves, so a branch head that moved after the review
     carries no such label and refuses, saying the review has not approved this head,
     and lands nothing.
     """
     if f"{EPIC_REVIEW_APPROVED}{head}" not in labels:
         sys.exit(
             f"factory: the epic review has not approved this head ({head}) of {epic}, so nothing was landed. "
-            "Start factory-epic-review on the Epic and let both of its reviews approve this head first."
+            "Start factory-epic-review on the Epic and let its review approve this head first."
         )
 
 
