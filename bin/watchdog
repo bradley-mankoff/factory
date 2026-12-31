@@ -54,7 +54,8 @@ failing, or whose Notice came while it was busy needs nothing from here: it sees
 
 Every repair is one line in ~/Library/Logs/factory/watchdog.log and one in watchdog/faults.jsonl.
 After its own look, the same script tidies (factory_core/tidying.py): a Manager nobody needs is
-asked to close itself and its pane goes after it, under the TIDYING setting, read apart from
+asked to close itself and its pane goes after it, and once a day each finished worktree is
+removed with the command its row gives, under the TIDYING setting, read apart from
 WATCHDOG -- either works whatever the other says, and a failure in the tidying is one line here
 and never stops the look above. A look that is off for tidying reads nothing for it.
 

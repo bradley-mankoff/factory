@@ -158,6 +158,55 @@ const standingPanes = (mac: Home, panes: Array<StandingPane>): void => {
 	mac.stand("panes.json", JSON.stringify({ result: { panes } }));
 };
 
+/** Every line of news.jsonl on this Mac, in the order written. */
+const newsOf = (mac: Home): Array<{ kind?: string; project?: string; text?: string }> => {
+	const file = join(mac.factory, "news.jsonl");
+
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised<{ kind?: string; project?: string; text?: string }>(line)) : [];
+};
+
+/** How often this Mac's Archon was asked for every Run at once, as the worktree report asks. */
+const reportRuns = (mac: Home): number => mac.log("archon").split("\n").filter((line) => line.includes('"workflow", "runs", "--all"')).length;
+
+type LandedSetup = { folder: string; wt: string; branch: string };
+
+/** gh at the edge for one of these projects: its pull requests read successfully as none, standing in for GitHub as the Archon stand-in stands in for Archon. */
+const noPullRequests = (mac: Home): void => {
+	putProgram(join(dirname(mac.home), "bin", "gh"), "#!/bin/sh\necho '[]'\n");
+};
+
+/** Adds a linked worktree on `branch` to a project whose work is then squashed into main and pushed, aged two days at the moment git made it. */
+const addLandedWorktree = (mac: Home, folder: string, branch: string, wtName: string): string => {
+	const wt = join(mac.home, "projects", wtName);
+	mac.git(folder, "worktree", "add", "-q", "-b", branch, wt);
+	writeFileSync(join(wt, "file.txt"), `one\nlanded on ${branch}\n`);
+	mac.git(wt, "add", "-A");
+	mac.git(wt, "commit", "-qm", "change");
+	mac.git(wt, "push", "-q", "-u", "origin", branch);
+	mac.git(folder, "merge", "-q", "--squash", branch);
+	mac.git(folder, "commit", "-qm", `squash ${branch}`);
+	mac.git(folder, "push", "-q", "origin", "main");
+	const twoDaysAgo = new Date(Date.now() - 2 * 24 * 3_600_000);
+	utimesSync(join(wt, ".git"), twoDaysAgo, twoDaysAgo);
+
+	return wt;
+};
+
+/** A real linked worktree of a real project whose work was squashed into main and pushed, aged two days at the moment git made it. With `completed`, a completed Run of it is reported, so its row's command is `archon complete`; without one, only its age can finish it, and git removes it. */
+const landedWorktree = (mac: Home, branch: string, wtName: string, options: { completed?: boolean; priority?: number; state?: string } = {}): LandedSetup => {
+	const folder = mac.project("app", options);
+	mac.origin("app", ["main"]);
+	// As a clone leaves it: the remote's HEAD branch is known, which a bare `remote add`
+	// and push does not set.
+	mac.git(folder, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+	noPullRequests(mac);
+	const wt = addLandedWorktree(mac, folder, branch, wtName);
+
+	if (options.completed) {mac.runs([{ id: "run-old-1", status: "completed", working_path: wt, metadata: { dispatch: { base_branch: "main" } } }]);}
+
+	return { folder, wt, branch };
+};
+
 void test("a Manager that died with work left is brought back in its own pane, on its own conversation, by the second look at its empty prompt, and only once", async () => {
 	const mac = factoryHome();
 	const { folder, session, stands } = epicManager(mac, "idle");
@@ -1713,4 +1762,157 @@ void test("a bd that never answers show does not hold the tidying look when a li
 	assert.equal(typed(mac).length, 1, "the Manager was still opened again, on a tab named by its Epic's id");
 	assert.match(watchdogLog(mac), /opened em-app-app-1 again/);
 	assert.match(mac.log("herdr"), /workspace close w1/, "and its old pane's space was closed after it");
+});
+
+void test("at the first look a day or more after the last, a clean worktree whose work landed is removed with its row's command, one news line is left for its project, and a look an hour later runs no worktree report", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	// No Run and no pull request ever held this worktree: only its age and its landed
+	// content finish it, and git -- not Archon -- removes it, so its branch stays.
+	const { folder, wt, branch } = landedWorktree(mac, "hand-made-old-1", "hand-made-old-1");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(existsSync(wt), false, "the first daily look removed it with the command its row gave");
+	assert.match(mac.git(folder, "branch", "--list", branch), /hand-made-old-1/, "its branch still exists, because no build made it");
+	assert.match(watchdogLog(mac), new RegExp(`removed ${wt}`), "the removal is one line in the watchdog's log");
+	assert.deepEqual(newsOf(mac).filter((line) => line.project === "app").map((line) => line.text), [`Removed finished worktrees: ${wt}`], "what was removed is one line in the news for the project");
+	assert.equal(reportRuns(mac), 1, "the worktree report ran once");
+
+	// An hour after that daily look, with another finished worktree standing, no report
+	// runs and nothing is removed: the stamp is an hour old, less than a day.
+	const standing = addLandedWorktree(mac, folder, "hand-made-old-1b", "hand-made-old-1b");
+	const stamp = join(mac.factory, "watchdog", "daily-worktrees.json");
+	writeFileSync(stamp, `${JSON.stringify({ last: Date.now() / 1000 - 60 * 60 })}\n`);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(reportRuns(mac), 1, "a look an hour later runs no worktree report, though a finished worktree stands");
+	assert.ok(existsSync(standing), "and it removes nothing");
+	assert.deepEqual(newsOf(mac).filter((line) => line.project === "app").length, 1, "and no second news line is left");
+
+	// A day or more after the stamp, that look is daily again and removes the worktree.
+	writeFileSync(stamp, `${JSON.stringify({ last: Date.now() / 1000 - 2 * 86_400 })}\n`);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(existsSync(standing), false, "the look a day or more after the last removed it");
+	assert.equal(reportRuns(mac), 2, "and the report ran again");
+	assert.deepEqual(
+		newsOf(mac).filter((line) => line.project === "app").map((line) => line.text),
+		[`Removed finished worktrees: ${wt}`, `Removed finished worktrees: ${standing}`],
+		"each daily look left its one news line for the project",
+	);
+});
+
+void test("a clean worktree a completed Run landed is removed once a day with its row's archon complete command", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const { wt } = landedWorktree(mac, "factory-build-old-1", "factory-build-old-1", { completed: true });
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(existsSync(wt), false, "archon complete removed the Run's worktree");
+	assert.match(mac.log("archon"), /"complete", "--force", "factory-build-old-1"/, "it was removed with the exact command its row gave");
+	assert.deepEqual(newsOf(mac).filter((line) => line.project === "app").length, 1);
+});
+
+void test("with TIDYING on record the daily look only writes would-have lines and removes nothing", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=record\n");
+	const { wt } = landedWorktree(mac, "hand-made-old-2", "hand-made-old-2");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "on record nothing is removed");
+	assert.match(watchdogLog(mac), new RegExp(`would have: removed ${wt}`), "only a would-have line is written");
+	assert.deepEqual(newsOf(mac).filter((line) => /Removed finished/.test(line.text ?? "")), [], "and no news line, because nothing was removed");
+	assert.equal(reportRuns(mac), 1);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(reportRuns(mac), 1, "the next look runs no report either, its stamp being fresh");
+});
+
+void test("when git could not reach the remote, the daily look removes nothing", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const { folder, wt } = landedWorktree(mac, "hand-made-old-3", "hand-made-old-3");
+	mac.git(folder, "remote", "set-url", "origin", join(mac.home, "missing.git"));
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "a failed fetch removes nothing that day, though the row reads DEAD on the last fetch");
+	assert.deepEqual(newsOf(mac).filter((line) => /Removed finished/.test(line.text ?? "")), []);
+});
+
+void test("the daily look removes nothing in a paused, retired or below-the-floor project", async () => {
+	for (const [why, profile, options] of [
+		["paused", "WATCHDOG=off\nTIDYING=on\n", { state: "paused" }],
+		["retired", "WATCHDOG=off\nTIDYING=on\n", { state: "retired" }],
+		["below the priority floor", "WATCHDOG=off\nTIDYING=on\nPRIORITY_FLOOR=P1\n", { priority: 4 }],
+	] as const) {
+		const mac = factoryHome();
+		mac.profile(profile);
+		const { wt } = landedWorktree(mac, "hand-made-old-4", "hand-made-old-4", options);
+
+		assert.equal(mac.run("watchdog").status, 0, why);
+		assert.ok(existsSync(wt), why);
+		assert.deepEqual(newsOf(mac).filter((line) => /Removed finished/.test(line.text ?? "")), [], why);
+	}
+});
+
+void test("when the Runs could not be read, the daily look removes nothing", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const { wt } = landedWorktree(mac, "hand-made-old-5", "hand-made-old-5");
+	mac.stand("archon-broken", "");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "an unreadable list of Runs is never taken for no Runs");
+	assert.deepEqual(newsOf(mac).filter((line) => /Removed finished/.test(line.text ?? "")), []);
+});
+
+void test("when the open Epics could not be read, the daily look removes nothing", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const { folder, wt } = landedWorktree(mac, "hand-made-old-6", "hand-made-old-6");
+	writeFileSync(join(folder, ".beads", "broken"), "");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "an unreadable list of Epics is never taken for no open Epic");
+	assert.deepEqual(newsOf(mac).filter((line) => /Removed finished/.test(line.text ?? "")), []);
+});
+
+void test("a removal that failed is one line in the watchdog's log and stops neither the other removal nor the look", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	// The completed Run's worktree is judged first and removed with `archon complete`;
+	// the old hand-made one second, with git. Refusing every complete call fails the
+	// first removal only.
+	const failed = landedWorktree(mac, "factory-build-old-7", "factory-build-old-7", { completed: true });
+	const wt = addLandedWorktree(mac, failed.folder, "hand-made-old-7", "hand-made-old-7");
+	mac.stand("archon-broken-args", "complete --force");
+
+	assert.equal(mac.run("watchdog").status, 0, "the look itself ends");
+	assert.ok(existsSync(failed.wt), "the worktree whose removal failed stays");
+	assert.equal(existsSync(wt), false, "the other removal still happened");
+	const failedLines = watchdogLog(mac).trim().split("\n").filter((line) => line.includes("could not remove"));
+	assert.deepEqual(failedLines.length, 1, "the failed removal is one line in the watchdog's log");
+	assert.ok((failedLines[0] ?? "").includes(failed.wt), "the failed line names the worktree it could not remove");
+	assert.deepEqual(
+		newsOf(mac).filter((line) => line.project === "app").map((line) => line.text),
+		[`Removed finished worktrees: ${wt}`],
+		"the news line names only what was removed",
+	);
+});
+
+void test("a DEAD row whose Archon holds no environment is not reported removed, though Archon exits 0: the worktree stays, one line says the removal failed, and no news is left", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	// An archon/ branch with no Run recorded: its row's command is `archon complete`, and
+	// Archon holds no environment for it, so it answers Not found and exits 0, removing
+	// nothing -- as the real Archon does.
+	const { wt } = landedWorktree(mac, "archon/task-old-9", "archon-task-old-9");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "the worktree is still there, so nothing was removed");
+	const lines = watchdogLog(mac).trim().split("\n");
+	const failedLines = lines.filter((line) => line.includes("could not remove"));
+	assert.deepEqual(failedLines.length, 1, "the failed removal is one line in the watchdog's log");
+	assert.ok((failedLines[0] ?? "").includes(wt), "and it names the worktree");
+	assert.equal(lines.some((line) => line.includes(`removed ${wt}`) && !line.includes("could not remove")), false, "no line says it was removed");
+	assert.deepEqual(newsOf(mac).filter((line) => /Removed finished/.test(line.text ?? "")), [], "and no news line says so either");
 });

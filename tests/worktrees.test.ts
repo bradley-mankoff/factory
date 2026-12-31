@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { copyOf } from "./fixtures/copy-template.ts";
@@ -30,6 +30,9 @@ type Run = { id: string; status: string; path: string; base?: string; adoptedFro
 
 /** One pull request as the stand-in gh answers it, cut to the fields the report reads. */
 type Pr = { number: number; state: string; base: string; url?: string };
+
+/** One Epic as the stand-in bd answers a list of Epics, cut to the fields the report reads. */
+type Epic = { id: string; status?: string; labels?: Array<string> };
 
 /** One row of the report, as `--json` prints it. */
 type Row = {
@@ -60,6 +63,16 @@ type Mac = {
 	runs: (runs: Array<Run>) => void;
 	/** The pull requests the stand-in gh reports, by head branch. */
 	prs: (prs: Record<string, Array<Pr>>) => void;
+	/** The open Epics the stand-in bd reports. */
+	epics: (epics: Array<Epic>) => void;
+	/** Makes the stand-in Archon's Runs answer unreadable. */
+	breakRuns: () => void;
+	/** Makes the stand-in bd's Epic list unreadable. */
+	breakEpics: () => void;
+	/** Makes the stand-in gh's pull-request list unreadable. */
+	breakPrs: () => void;
+	/** Records a running Manager working in a folder, under this test's own process. */
+	managerIn: (folder: string) => void;
 	/** Runs bin/worktrees in a folder of the Mac, as a person or Project Manager would. */
 	report: (options?: { cwd?: string; json?: boolean; all?: boolean }) => { status: number; stdout: string; stderr: string };
 	/** The rows of a --json --all report, run in the main checkout unless a folder is named. */
@@ -109,6 +122,13 @@ head = sys.argv[sys.argv.index("--head") + 1] if "--head" in sys.argv else ""
 prs = json.load(open(os.environ["GH_FIXTURE"])).get(head, [])
 print(json.dumps([{"number": pr["number"], "state": pr["state"], "baseRefName": pr["base"], "url": pr.get("url", "")} for pr in prs]))
 `, { mode: 0o755 });
+	// bd at the edge: it answers a list of Epics from a fixture, so the report can tell a
+	// worktree belonging to an open Epic from one belonging to none. Every other call
+	// answers the same fixture, which only an Epic list is ever asked for here.
+	writeFileSync(join(bin, "bd"), `#!/usr/bin/env -S python3 -E -S
+import os, sys
+sys.stdout.write(open(os.environ["EPICS_FIXTURE"]).read())
+`, { mode: 0o755 });
 
 	return dir;
 };
@@ -121,6 +141,7 @@ function makeMac(): Mac {
 	const main = join(dir, "repo");
 	const fixture = join(dir, "runs.json");
 	const prFixture = join(dir, "prs.json");
+	const epicsFixture = join(dir, "epics.json");
 
 	const git = (args: Array<string>, cwd = main) =>
 		execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -130,6 +151,25 @@ function makeMac(): Mac {
 	};
 
 	prs({});
+
+	const epics = (list: Array<Epic>) => {
+		writeFileSync(epicsFixture, JSON.stringify(list.map((epic) => ({ id: epic.id, issue_type: "epic", status: epic.status ?? "open", labels: epic.labels ?? [] }))));
+	};
+
+	epics([]);
+
+	const breakRuns = () => writeFileSync(fixture, "not json\n");
+	const breakEpics = () => writeFileSync(epicsFixture, "not json\n");
+	const breakPrs = () => writeFileSync(prFixture, "not json\n");
+
+	const managerIn = (folder: string) => {
+		const recorded = spawnSync(join(root, "bin", "record"), ["manager-started", "em-test-app-1", "em", "app-1", "", folder, String(process.pid)], {
+			encoding: "utf8",
+			env: { ...process.env, HOME: home, HERDR_PANE_ID: "p1" },
+		});
+
+		assert.equal(recorded.status, 0, recorded.stderr);
+	};
 
 	const runs = (list: Array<Run>) => {
 		writeFileSync(
@@ -165,6 +205,7 @@ function makeMac(): Mac {
 				PATH: `${bin}:${process.env.PATH ?? ""}`,
 				ARCHON_FIXTURE: fixture,
 				GH_FIXTURE: prFixture,
+				EPICS_FIXTURE: epicsFixture,
 			},
 		});
 
@@ -188,7 +229,7 @@ function makeMac(): Mac {
 		return found;
 	};
 
-	return { dir, home, main, git, worktree, runs, prs, report, rows, row };
+	return { dir, home, main, git, worktree, runs, prs, epics, breakRuns, breakEpics, breakPrs, managerIn, report, rows, row };
 }
 
 /** Squashes a worktree branch into `target` in the main checkout, then pushes it, the way
@@ -814,7 +855,7 @@ void test("a DEAD archon/ worktree carries --force so the status check removes i
 	);
 });
 
-void test("a DEAD worktree not cut by Archon carries the git removal and waits for the Human", () => {
+void test("a DEAD worktree not cut by Archon carries the git removal and the daily tidying removes it", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("hand-made-branch");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -826,8 +867,8 @@ void test("a DEAD worktree not cut by Archon carries the git removal and waits f
 
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "DEAD");
-	assert.match(row.reason, /waits for the Human/, "the DEAD non-Archon row says it waits for the Human");
-	assert.doesNotMatch(row.reason, /without asking/, "it does not go without asking");
+	assert.match(row.reason, /daily tidying removes it/, "the DEAD non-Archon row says the daily tidying removes it");
+	assert.doesNotMatch(row.reason, /waits for the Human/, "no DEAD row calls the worktree the person's to decide");
 	assert.equal(row.command, `git worktree remove --force ${row.path}`, "the non-Archon row is removed by git, with --force like every DEAD row");
 });
 
@@ -853,4 +894,223 @@ void test("an adopted archon/ worktree keeps the git removal before its forced c
 		`git worktree remove --force ${row.path} && archon complete --force archon/task-factory-build-1795000000032`,
 		"the adopted form keeps the git half and the forced complete",
 	);
+});
+
+/** Ages a linked worktree by `milliseconds` ago, at the moment git made it: its `.git` file. */
+const ageWorktree = (folder: string, milliseconds: number): void => {
+	const at = new Date(Date.now() - milliseconds);
+	utimesSync(join(folder, ".git"), at, at);
+};
+
+void test("a worktree belonging to an open Epic is kept, though its work landed and no Run has started for it", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("epic-work-1795000000040");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "epic-work-1795000000040"], wt);
+	squashInto(mac, "main", "epic-work-1795000000040");
+	// A completed Run would make this DEAD on its own, so only the open Epic keeps it: no Run
+	// need have started for the Epic's branch to be in use from the moment it was cut.
+	mac.runs([{ id: "run-40", status: "completed", path: wt, base: "main" }]);
+	mac.epics([{ id: "app-1", labels: ["epic-branch:epic-work-1795000000040"] }]);
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "KEEP", "a worktree of an open Epic is in use");
+	assert.match(row.reason, /Epic app-1 is open/);
+	assert.match(row.command, /wait: Epic app-1 is open/);
+});
+
+void test("a worktree a running Manager works in is kept, though its work landed", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000041");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000041"], wt);
+	squashInto(mac, "main", "factory-build-1795000000041");
+	mac.runs([{ id: "run-41", status: "completed", path: wt, base: "main" }]);
+	mac.managerIn(wt);
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "KEEP", "a running Manager working in the worktree keeps it");
+	assert.match(row.reason, /em-test-app-1 is working in it/);
+	assert.match(row.command, /wait: em-test-app-1 is working in it/);
+});
+
+void test("a clean worktree older than a day, not in use, whose branch holds nothing its destination lacks is DEAD with no pull request and no Run, and its branch stays", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("hand-made-old-1795000000042");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "hand-made-old-1795000000042"], wt);
+	squashInto(mac, "main", "hand-made-old-1795000000042");
+	mac.runs([]);
+	mac.prs({});
+	ageWorktree(wt, 2 * 24 * 3_600_000);
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "DEAD", "an old clean worktree holding nothing its destination lacks is finished without proof");
+	assert.equal(row.content, "landed");
+	assert.deepEqual(row.pull_requests, []);
+	assert.equal(row.command, `git worktree remove --force ${row.path}`);
+
+	execFileSync("/bin/sh", ["-c", row.command], { cwd: mac.main });
+	assert.equal(existsSync(wt), false, "the row's command removes the worktree");
+	assert.match(mac.git(["branch", "--list", "hand-made-old-1795000000042"]), /hand-made-old-1795000000042/, "its branch still exists, because no build made it");
+});
+
+void test("an empty worktree less than a day old stays REVIEW, though it holds nothing its destination lacks", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000043");
+	mac.runs([]);
+	mac.prs({});
+	ageWorktree(wt, 3_600_000);
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "REVIEW", "a young empty worktree is not finished");
+	assert.equal(row.content, "landed", "an empty branch adds nothing to its destination");
+	assert.equal(row.command, "");
+});
+
+void test("when the Runs could not be read nothing is called finished", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000044");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000044"], wt);
+	squashInto(mac, "main", "factory-build-1795000000044");
+	mac.runs([{ id: "run-44", status: "completed", path: wt, base: "main" }]);
+	mac.breakRuns();
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "REVIEW", "an unreadable list of Runs is never taken for no Runs");
+	assert.match(row.reason, /Runs could not be read/);
+	assert.equal(row.command, "");
+});
+
+void test("when the open Epics could not be read nothing is called finished", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000045");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000045"], wt);
+	squashInto(mac, "main", "factory-build-1795000000045");
+	mac.runs([{ id: "run-45", status: "completed", path: wt, base: "main" }]);
+	mac.breakEpics();
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "REVIEW", "an unreadable list of Epics is never taken for no open Epic");
+	assert.match(row.reason, /Epics could not be read/);
+	assert.equal(row.command, "");
+});
+
+void test("a pull-request list that could not be read is never taken for no pull requests: the destination stays unknown and nothing is called finished", () => {
+	const mac = makeMac();
+	mac.git(["branch", "release", "main"]);
+	mac.git(["push", "-q", "-u", "origin", "release"]);
+	const wt = mac.worktree("task-zz1");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded in main only\n");
+	mac.git(["commit", "-qam", "change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "task-zz1"], wt);
+	squashInto(mac, "main", "task-zz1");
+	mac.runs([]);
+	// An open pull request into release: the destination the newest pull request names.
+	mac.prs({ "task-zz1": [{ number: 99, state: "OPEN", base: "release" }] });
+	ageWorktree(wt, 2 * 24 * 3_600_000);
+
+	let row = mac.row(wt);
+	assert.deepEqual(row.destinations, ["release"], "with gh answering, the pull request names the destination");
+	assert.equal(row.content, "unlanded", "the work is not in release, whatever main holds");
+	assert.equal(row.verdict, "REVIEW");
+	assert.match(row.reason, /content not in release/);
+
+	mac.breakPrs();
+	row = mac.row(wt);
+	assert.equal(row.verdict, "REVIEW", "an unreadable pull-request list is never taken for no pull requests");
+	assert.match(row.reason, /pull requests could not be read/);
+	assert.equal(row.command, "", "nothing is offered for removal on a destination nobody read");
+});
+
+void test("a finished worktree whose path holds a space is removed by its row's command, run as a shell line", () => {
+	const mac = makeMac();
+	const wt = join(mac.dir, "my work");
+	mac.git(["worktree", "add", "-q", "-b", "space-branch-1", wt]);
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "space-branch-1"], wt);
+	squashInto(mac, "main", "space-branch-1");
+	mac.runs([]);
+	mac.prs({});
+	ageWorktree(wt, 2 * 24 * 3_600_000);
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "DEAD");
+	assert.equal(row.command, `git worktree remove --force '${row.path}'`, "the path is quoted for the shell, spaces and all");
+
+	execFileSync("/bin/sh", ["-c", row.command], { cwd: mac.main });
+	assert.equal(existsSync(wt), false, "the quoted command really removes it");
+	assert.match(mac.git(["branch", "--list", "space-branch-1"]), /space-branch-1/, "its branch still exists");
+});
+
+void test("when the Managers could not be read nothing is called finished", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000050");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000050"], wt);
+	squashInto(mac, "main", "factory-build-1795000000050");
+	mac.runs([{ id: "run-50", status: "completed", path: wt, base: "main" }]);
+	mkdirSync(join(mac.home, ".local", "share", "factory"), { recursive: true });
+	writeFileSync(join(mac.home, ".local", "share", "factory", "record.db"), "not a database\n");
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "REVIEW", "an unreadable record is never taken for no Manager working in it");
+	assert.match(row.reason, /Managers could not be read/);
+	assert.equal(row.command, "");
+});
+
+void test("a copy of the report standing away from factory_core still answers, with nothing called finished", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000051");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000051"], wt);
+	squashInto(mac, "main", "factory-build-1795000000051");
+	mac.runs([{ id: "run-51", status: "completed", path: wt, base: "main" }]);
+
+	const alone = join(mac.dir, "alone");
+	mkdirSync(alone);
+	const copy = join(alone, "worktrees");
+	copyFileSync(worktreesCommand, copy);
+	chmodSync(copy, 0o755);
+	// The report's own edge stand-ins, and a PYTHONPATH standing in the empty copy folder,
+	// so factory_core cannot be found beside the copy -- as a lone copy would find none.
+
+	const result = spawnSync(copy, ["--all", "--json"], {
+		cwd: mac.main,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			HOME: mac.home,
+			PATH: `${join(mac.dir, "bin")}:${process.env.PATH ?? ""}`,
+			PYTHONPATH: alone,
+			ARCHON_FIXTURE: join(mac.dir, "runs.json"),
+			GH_FIXTURE: join(mac.dir, "prs.json"),
+			EPICS_FIXTURE: join(mac.dir, "epics.json"),
+		},
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+
+	const parsed: unknown = JSON.parse(result.stdout);
+
+	if (!isRowList(parsed)) {
+		throw new Error("the lone report did not print a row list");
+	}
+
+	const row = parsed.find((each) => each.path === realpathSync(wt));
+	assert.ok(row);
+	assert.equal(row.verdict, "REVIEW", "with neither list readable, nothing is called finished");
+	assert.match(row.reason, /Epics could not be read/);
+	assert.match(row.reason, /Managers could not be read/);
+	assert.equal(row.command, "");
 });

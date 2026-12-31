@@ -37,6 +37,20 @@ the watchdog's log for each Manager it would have asked, pane or opening. Closin
 openings are no faults and never go into faults.jsonl. The setting is `TIDYING` in
 `factory_core/settings.py`, read apart from `WATCHDOG` by the watchdog; with it off this
 module is not called and nothing here is read.
+
+Once a day the same look removes finished worktrees (fac-as77.36.1): at the first look a
+day or more after the last daily one -- kept in watchdog/daily-worktrees.json, stamped
+before judging, so an hour later no report runs and a removal that failed waits until
+tomorrow -- whether builds are going or not. Every listed project with more than its main
+checkout is judged by `bin/worktrees --all --json` alone, which also gives the command
+each finished row is removed with; this module holds no rule of its own about a worktree.
+A paused, retired or below-the-floor project is left out, and so is one whose report could
+not be read or whose fetch failed: nothing is removed there. Each removal is one line in
+the watchdog's log (`would have: removed ...` on record, and no news line then), a failed
+removal is one line naming its trouble and stops neither the other removals nor the look,
+and what was removed is one line in the news for each project. A failure in the Managers'
+part is one line here and never stops the daily part, nor the daily part the look above it
+(the watchdog calls this module after its own look, and catches whatever it raises).
 """
 import datetime
 import hashlib
@@ -44,10 +58,12 @@ import json
 import os
 import time
 
-from factory_core import managers
+from factory_core import managers, news
 from factory_core import runs as runs_module
 from factory_core.asks import mac_wide_limits, project_asks
-from factory_core.projects import listed_repos, main_checkout, project_name, project_roadmap
+from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.projects import below_priority_floor, listed_repos, main_checkout, priority_floor, project_name, project_roadmap
+from factory_core.reads import run_bounded
 
 # How long a Manager must have stood idle before the tidying may ask it to close. Inside two
 # minutes it has only just settled, and the person may still be about to speak to it.
@@ -57,6 +73,15 @@ IDLE_FOR = 2 * 60
 # `delivered` record older than its deliveredTtlMs, a day, as acted on, and so does the
 # waiting check here.
 DELIVERED_FOR = 24 * 60 * 60
+
+# How often the worktrees are judged: at the first look a day or more after the last daily
+# look's stamp.
+DAILY_FOR = 24 * 60 * 60
+DAILY_STAMP = os.path.join(FACTORY_ROOT, "watchdog", "daily-worktrees.json")
+# The report fetches and asks after every branch, so it gets minutes; one removal gets
+# two, which is longer than any of its commands takes.
+REPORT_TIMEOUT = 300
+REMOVAL_TIMEOUT = 120
 
 
 def _idle_seconds(manager):
@@ -340,10 +365,147 @@ def _close_panes(everyone, panes, acting, log):
             done.add(pane_id)
 
 
-def run(acting, log):
-    """One tidying look: asks each Manager nobody needs to close itself, then closes the panes
-    of those that already have. `log` is the watchdog's one log line writer, so every line
-    lands in the watchdog's log beside its own."""
+def _daily_due():
+    """Whether a day or more has passed since the last daily look's stamp, or none was ever
+    stamped (or it cannot be read): then this look is a daily one."""
+    try:
+        with open(DAILY_STAMP, encoding="utf8") as handle:
+            held = json.load(handle)
+        last = held.get("last") if isinstance(held, dict) else None
+    except (OSError, ValueError):
+        return True
+    if isinstance(last, bool) or not isinstance(last, (int, float)):
+        return True
+    return time.time() - last >= DAILY_FOR
+
+
+def _stamp_daily():
+    """Notes this daily look before judging, so a look an hour later runs no report and a
+    removal that failed is not retried until tomorrow's look."""
+    os.makedirs(os.path.dirname(DAILY_STAMP), exist_ok=True)
+    with open(DAILY_STAMP, "w", encoding="utf8") as handle:
+        handle.write(json.dumps({"last": time.time()}) + "\n")
+
+
+def _worktree_count(main):
+    """How many worktrees git lists for a repo, or None when git could not answer."""
+    try:
+        shown = run_bounded(["git", "-C", main, "worktree", "list", "--porcelain"], cwd=main, default_timeout=30)
+    except OSError:
+        return None
+    if shown is None or shown.returncode != 0:
+        return None
+    return sum(1 for line in shown.stdout.splitlines() if line.startswith("worktree "))
+
+
+def _remove(command, main):
+    """Runs one finished row's removal command in the main checkout, as a shell line as the
+    row gives it, and hands back what went wrong ("" when it was removed)."""
+    try:
+        done = run_bounded(["/bin/sh", "-c", command], cwd=main, default_timeout=REMOVAL_TIMEOUT, track=False)
+    except OSError as failure:
+        return str(failure)
+    if done is None:
+        return "the removal did not answer in time"
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip().splitlines()
+        return detail[-1] if detail else f"exit {done.returncode}"
+    return ""
+
+
+def _daily_project(repo, acting, log, floor):
+    """One project's daily look: judges its worktrees by the report and removes each DEAD
+    row with its command. A project with no worktree past its main checkout, a paused,
+    retired or below-the-floor project, and one whose report could not be read or whose
+    fetch failed have nothing removed and no line here beyond a removal's own."""
+    if not os.path.isdir(repo):
+        return
+    main = main_checkout(repo)
+    if not os.path.isdir(main):
+        return
+    count = _worktree_count(main)
+    if count is None or count <= 1:
+        return
+    project = project_name(repo)
+    entry = project_roadmap(repo, limits=mac_wide_limits())
+    if entry.get("state") != "active" or below_priority_floor(entry, floor):
+        return
+    try:
+        shown = run_bounded([os.path.join(BIN, "worktrees"), "--all", "--json"], cwd=main, default_timeout=REPORT_TIMEOUT)
+    except OSError as failure:
+        log(f"could not judge {project}'s worktrees: {failure}")
+        return
+    if shown is None:
+        log(f"could not judge {project}'s worktrees: the report did not answer in time")
+        return
+    if shown.returncode != 0:
+        detail = (shown.stderr or shown.stdout or "").strip().splitlines()
+        log(f"could not judge {project}'s worktrees: {detail[-1] if detail else f'exit {shown.returncode}'}")
+        return
+    try:
+        rows = json.loads(shown.stdout)
+    except ValueError:
+        log(f"could not judge {project}'s worktrees: the report answered nothing that could be read")
+        return
+    if not isinstance(rows, list):
+        log(f"could not judge {project}'s worktrees: the report answered nothing that could be read")
+        return
+    if any(isinstance(row, dict) and row.get("fetch") == "failed" for row in rows):
+        return
+
+    removed = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("verdict") != "DEAD":
+            continue
+        path = str(row.get("path") or "")
+        command = str(row.get("command") or "")
+        if not command:
+            log(f"could not remove {path}: its row gave no removal command")
+            continue
+        if not acting:
+            log(f"would have: removed {path}")
+            continue
+        trouble = _remove(command, main)
+        # An exit code alone is not a removal: Archon's complete exits 0 with a Not found
+        # line when it holds no environment for the branch, removing nothing. A worktree
+        # still standing after its command is a failed removal, whatever it answered.
+        if not trouble and os.path.exists(path):
+            trouble = "it is still there, so the removal command removed nothing"
+        if trouble:
+            log(f"could not remove {path}: {trouble}")
+        else:
+            log(f"removed {path}")
+            removed.append(path)
+    if removed:
+        news.happened(news.REMOVED, project, f"Removed finished worktrees: {', '.join(removed)}")
+
+
+def _daily_worktrees(acting, log):
+    """The daily part: at the first look a day or more after the last, judges every listed
+    project with more than its main checkout. One project's failure is one line here and
+    stops neither the other projects nor the look."""
+    if not _daily_due():
+        return
+    # The floor and the project list are read before stamping, so a failure there is
+    # retried at the next look instead of costing the whole day.
+    floor = priority_floor()
+    repos = listed_repos()
+    try:
+        _stamp_daily()
+    except OSError as failure:
+        log(f"could not note the daily worktree look: {failure}")
+        return
+    for repo in repos:
+        try:
+            _daily_project(repo, acting, log, floor)
+        except Exception as failure:
+            log(f"could not judge {project_name(repo)}'s worktrees: {failure}")
+
+
+def _tidy_managers(acting, log):
+    """Asks each Manager nobody needs to close itself, then closes the panes of those that
+    already have. `log` is the watchdog's one log line writer, so every line lands in the
+    watchdog's log beside its own."""
     everyone = managers.every()
     preliminary = who_is_needed(everyone, [], {}, set())
     candidates = [manager for manager in everyone if manager.running and manager.label not in preliminary]
@@ -403,3 +565,17 @@ def run(acting, log):
             log(f"would have: asked {manager.label} to close")
 
     _close_panes(everyone, panes, acting, log)
+
+
+def run(acting, log):
+    """One tidying look: the Managers part, then the daily worktrees part. A failure in
+    either is one line in the watchdog's log and stops neither the other part nor the
+    watchdog's own look, which has already run."""
+    try:
+        _tidy_managers(acting, log)
+    except Exception as failure:
+        log(f"tidying failed: {failure}")
+    try:
+        _daily_worktrees(acting, log)
+    except Exception as failure:
+        log(f"tidying failed: {failure}")

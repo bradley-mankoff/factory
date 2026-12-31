@@ -138,9 +138,9 @@ PRIORITY_FLOOR=
 WATCHDOG=on
 
 # Whether the watchdog tidies idle Managers. Whether the watchdog asks Managers nobody needs to
-# close themselves, and closes their panes after them. on acts, record writes what it would have
-# done to its log and does nothing, and off looks at nothing. It is read apart from WATCHDOG: either
-# works whatever the other says. It takes on, record, off.
+# close themselves and closes their panes after them, and once a day removes finished worktrees. on
+# acts, record writes what it would have done to its log and does nothing, and off looks at nothing.
+# It is read apart from WATCHDOG: either works whatever the other says. It takes on, record, off.
 TIDYING=on
 
 # --- Phone and peer ---
