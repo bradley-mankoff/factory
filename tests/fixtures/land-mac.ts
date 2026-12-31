@@ -223,9 +223,9 @@ if [ "$1 $2" = "pane list" ] && [ "$HERDR_FAIL_PANE_LIST" = "1" ]; then
 fi
 if [ "$1 $2" = "pane list" ]; then
 	if [ "$HERDR_NO_TAB_ID" = "1" ]; then
-		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"}${ownerPaneNoTab},{"label":"em-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1"}]}}\\n'
+		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"}${ownerPaneNoTab},{"label":"eo-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1"}]}}\\n'
 	else
-		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"}${ownerPaneWithTab},{"label":"em-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1","tab_id":"w1:t9"}]}}\\n'
+		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"}${ownerPaneWithTab},{"label":"eo-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1","tab_id":"w1:t9"}]}}\\n'
 	fi
 fi
 exit 0

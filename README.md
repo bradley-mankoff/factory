@@ -29,18 +29,16 @@ flowchart TD
         Human["You"]
         GM["GM: all projects"]
         PM["Project Manager: one project"]
-        EO["Epic Owner: plans one Epic"]
-        EM["Epic Manager: builds that Epic"]
+        EO["Epic Owner: plans one Epic, starts its builds"]
         Run["Run: builds, checks and reviews one Bead"]
         Human --> GM
         Human --> PM
         GM -->|"your idea, in your words"| PM
         PM -->|"opens an Epic"| EO
         EO -->|"questions, a Spec to approve"| Human
-        EO -->|"starts, and answers its questions"| EM
-        EM -->|"starts one for each Bead"| Run
-        Run -->|"says how it ended"| EM
-        EM -->|"a demo to judge"| Human
+        EO -->|"starts one for each Bead"| Run
+        Run -->|"says how it ended"| EO
+        Run -->|"a demo to judge"| Human
     end
 ```
 

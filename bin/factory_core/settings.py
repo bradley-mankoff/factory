@@ -186,11 +186,6 @@ SETTINGS = [
         "text", "chain/pm", "Models", "when a Manager next starts",
     ),
     _entry(
-        "EM_MODEL", "Chain an Epic Manager starts on",
-        "The model an Epic Manager starts on, naming the role's Chain in the Chains file the same way PM_MODEL does.",
-        "text", "chain/em", "Models", "when a Manager next starts",
-    ),
-    _entry(
         "EO_MODEL", "Chain an Epic Owner starts on",
         "The model an Epic Owner starts on, naming the role's own Chain in the Chains file the same way PM_MODEL does.",
         "text", "chain/eo", "Models", "when a Manager next starts",
@@ -2261,7 +2256,7 @@ def replace_old_keys(profile, old_keys, key, value_from):
 
 # The keys a new Profile sets rather than only shows, because a person changes them first.
 _SET_IN_A_NEW_PROFILE = {
-    "PM_MODEL", "EM_MODEL", "EO_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "PARTS",
+    "PM_MODEL", "EO_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "PARTS",
     "ADDONS", "PHONE", "LANDING", "FULL_CHECKS", "MAX_RUNS", "MAX_PROJECTS", "PRIORITY_FLOOR",
     "WATCHDOG", "TIDYING", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
 }

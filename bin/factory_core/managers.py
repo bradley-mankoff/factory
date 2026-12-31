@@ -24,7 +24,6 @@ import json
 import os
 import re
 import shlex
-import socket
 import subprocess
 import sys
 import time
@@ -67,7 +66,7 @@ class ManagerStartedNotReady(ManagerNotStarted):
 class Manager:
     """One Manager process, as its launcher and the Manager itself recorded it.
 
-    `role` is the Manager's own kind (gm, pm, em or eo), from its launcher's row.
+    `role` is the Manager's own kind (gm, pm or eo), from its launcher's row.
     `session_role`, with `login`, `model`, `thinking_level` and `last_answer_at`, is
     its conversation's session row: the role that session ran under — its Chain's
     role where it ran on a Chain, the Manager's own role where it ran on a model
@@ -272,8 +271,8 @@ def empty_look_counts(dead_before, same, boot_time, seen_file_at):
 _labels = {}
 
 
-def label_for(folder, epic="", role="em"):
-    """The label of a project's Project Manager, or of an Epic's Epic Manager or Epic Owner,
+def label_for(folder, epic="", role="eo"):
+    """The label of a project's Project Manager, or of an Epic's Epic Owner,
     from bin/pm-pane, the one place that knows the names; '' when it can print none."""
     asked = (folder, epic, role)
     if not _labels.get(asked):
@@ -286,9 +285,9 @@ def label_for(folder, epic="", role="em"):
 
 
 def role_of(label):
-    """The role a label names, `gm`, `pm`, `em` or `eo`, or None, by the same names."""
+    """The role a label names, `gm`, `pm` or `eo`, or None, by the same names."""
     head = label.split("-", 1)[0]
-    return head if head in ("pm", "em", "eo") and "-" in label else "gm" if head == "gm" else None
+    return head if head in ("pm", "eo") and "-" in label else "gm" if head == "gm" else None
 
 
 def checkout_for_label(repos, label):
@@ -483,8 +482,7 @@ def command_to_bring_back(manager, first_message=""):
         return f"{shlex.quote(START_GM)}{opening}"
     if manager.role == "pm":
         return f"{shlex.quote(START)}{opening}"
-    variable = "FACTORY_EM_EPIC" if manager.role == "em" else "FACTORY_EO_EPIC"
-    return f"{variable}={shlex.quote(manager.epic)} FACTORY_PM_BRANCH={shlex.quote(manager.branch)} {shlex.quote(START)}{opening}"
+    return f"FACTORY_EO_EPIC={shlex.quote(manager.epic)} FACTORY_PM_BRANCH={shlex.quote(manager.branch)} {shlex.quote(START)}{opening}"
 
 
 def refusal_inside_a_run(name):
@@ -495,29 +493,26 @@ def refusal_inside_a_run(name):
     return None if error is None else error
 
 
-def why_it_waits(manager, never_ran=False, allow_in_run=False, woken=False):
+def why_it_waits(manager, allow_in_run=False, woken=False):
     """Why this Manager is not to be opened for a Notice, as words that follow its label, or "".
 
     The one rule bin/tell-pm and bin/report-pm ask, so a Manager one of them would open is
-    opened by the other: the GM, whose start belongs to other work; an Epic Manager that never
-    ran, which its Epic Owner starts with em; a Manager whose folder is gone; a sender inside
+    opened by the other: the GM, whose start belongs to other work; a Manager whose folder is gone; a sender inside
     a Run, where agents open nothing in the person's herdr, unless `allow_in_run` says the
     sender is a fixed program at a Run's end (bin/finish, the demo-waits step), which may open
     one; and a Manager of a project that is paused, retired, or below this Mac's priority
     floor. A Project Manager that never ran is not refused here: `bring_back` opens it like any other,
-    on a new conversation. `never_ran` says the Manager has no record on this Mac.
+    on a new conversation.
 
     `woken` says the caller has already chosen to open this Manager -- bin/tell-pm --woken, from
     bin/report-pm --woken (factory wake, and the watchdog's daily tidying naming an unfinished
     worktree) and from factory answer carrying the person's own words about that very project --
     so the GM, a paused or retired project and the priority floor do
     not hold it, as a project below the floor moves when the Human names it. What no choosing
-    can open still waits: an Epic Manager that never ran, a folder that is gone, and a sender
+    can open still waits: a folder that is gone, and a sender
     inside a Run."""
     if manager.role == "gm" and not woken:
         return "is the GM, whose start belongs to other work"
-    if never_ran and manager.role == "em":
-        return f"has never run, and its Epic Owner starts it with em {manager.epic}"
     if not os.path.isdir(manager.folder):
         return f"has a folder that is gone ({manager.folder})"
     if not allow_in_run and refusal_inside_a_run("tell-pm"):
@@ -757,81 +752,6 @@ def made_pane(what, *arguments):
         raise ManagerNotStarted(f"herdr could not {what}: it named no pane")
 
 
-def _focused_place():
-    """The space, tab and pane the person is looking at, or ('', '', '') when herdr does not say."""
-    for pane in herdr_list("panes", "pane", "list") or []:
-        if isinstance(pane, dict) and pane.get("focused"):
-            return str(pane.get("workspace_id") or ""), str(pane.get("tab_id") or ""), str(pane.get("pane_id") or "")
-    return "", "", ""
-
-
-def _focus_pane(pane_id):
-    """Focuses one pane by herdr's socket method pane.focus, which no CLI command offers:
-    it puts that exact pane in front of the person, in its space and tab. False when the
-    socket cannot be reached or herdr answers with an error, so the caller falls back to
-    focusing the space and tab over the CLI. The socket is the one HERDR_SOCKET_PATH names
-    (every pane's processes carry it), else the default server's."""
-    path = os.environ.get("HERDR_SOCKET_PATH") or os.path.expanduser(os.path.join("~", ".config", "herdr", "herdr.sock"))
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(5)
-            sock.connect(path)
-            sock.sendall((json.dumps({"id": "factory-focus-pane", "method": "pane.focus", "params": {"pane_id": pane_id}}) + "\n").encode())
-            data = b""
-            while b"\n" not in data:
-                chunk = sock.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
-    except OSError:
-        return False
-    try:
-        answer = json.loads(data)
-    except ValueError:
-        return False
-    return isinstance(answer, dict) and "result" in answer and "error" not in answer
-
-
-def _restore_focus(place):
-    """Puts the focus back where it was before a swap took it, best effort: the exact pane
-    over herdr's socket when it answers, else the space and tab over the CLI. The CLI
-    fallback leaves the focus in the person's space and tab, but in the swap's source
-    pane when he was in another pane of that same tab, because herdr remembers a tab's
-    pane only until the swap moves it."""
-    space, tab, pane = place
-    if pane and _focus_pane(pane):
-        return
-    if not space:
-        return
-    calls = [("workspace", "focus", space)] + ([("tab", "focus", tab)] if tab else [])
-    for arguments in calls:
-        try:
-            _run_herdr(*arguments)
-        except ManagerNotStarted:
-            pass
-
-
-def put_above(label, counterpart, pane, say_pane=False):
-    """Puts the started Epic Owner with this label above its Epic Manager, and says what became of it.
-
-    herdr's swap focuses its source pane and the space holding it, and the swap has no
-    --no-focus. The source is the person's own pane when he is already in the Owner's new
-    pane, else the Epic Manager's: the focus lands where the person already is, or beside
-    it. The place read before the swap is focused again after it (_restore_focus), which
-    also covers a third pane of the same tab. The two panes' order is only their placing,
-    so a swap herdr refuses or does not answer never undoes the start: the words say the
-    Owner stands below its Epic Manager instead."""
-    place = _focused_place()
-    source, target = (pane, counterpart.pane) if place[2] == pane else (counterpart.pane, pane)
-    words = ""
-    try:
-        _run_herdr("pane", "swap", "--source-pane", source, "--target-pane", target)
-    except ManagerNotStarted as failure:
-        words = f", but it stands below {counterpart.label} because herdr would not put it above: {failure}"
-    _restore_focus(place)
-    return f"started {label}{' in pane ' + pane if say_pane else ''}{words}"
-
-
 def _start_note(label):
     """Names the file noting a typed start for this Manager, beside its start lock."""
     return os.path.join(START_LOCKS, f"{label}.starting")
@@ -917,13 +837,10 @@ def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT, wait=True, 
     record of this Manager started later than the note, or once it is older than
     SESSION_TIMEOUT.
 
-    The new pane opens in a split beside the other Manager of the same Epic when
-    that one runs (an Epic Owner above its Epic Manager, by put_above once it has
-    started), else in a tab in the herdr space where another Manager of the project runs,
+    The new pane opens in a tab in the herdr space where another Manager of the project runs,
     named with the Epic's short name. A new space is made, through open_in_new_space, only
     when no Manager of the project runs, and its tab is named the same way. Every herdr call
-    that makes a pane carries --no-focus, and the one swap an Owner above its Epic Manager
-    needs hands the focus back (put_above), so opening a Manager never takes the person's
+    that makes a pane carries --no-focus, so opening a Manager never takes the person's
     focus.
     """
     with _locked_start(manager.label):
@@ -971,40 +888,26 @@ def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run, first_mes
             raise ManagerNotStarted(refusal)
     command = command_to_bring_back(manager, first_message)
     running_now = running()
-    other = {"eo": "em", "em": "eo"}.get(manager.role)
-    counterpart = next(
-        (each for each in running_now if each.role == other and each.epic == manager.epic and each.project == manager.project),
-        None,
+    others = [each for each in running_now if each.project == manager.project and each.label != manager.label]
+    if not others:
+        pane = open_in_new_space(manager.folder, manager.label, command, asked_as, timeout, tab_label=_tab_label(manager), space_label=manager.project, wait=wait, allow_in_run=allow_in_run)
+        return f"started {manager.label}" if wait else f"started {manager.label} in pane {pane}"
+    # The Project Manager's space first, then the others': a running Manager herdr
+    # cannot place (one started in a plain terminal, say) has no space to open in,
+    # but another of the project's Managers may well have one.
+    space = ""
+    for each in [one for one in others if one.role == "pm"] + [one for one in others if one.role != "pm"]:
+        space, _tab = pane_place(each.pane)
+        if space:
+            break
+    if not space:
+        raise ManagerNotStarted(f"herdr did not say which space any running Manager of {manager.project} is in, so {manager.label} was not opened in it")
+    opened_at = time.time()
+    pane = made_pane(
+        "open a tab", "tab", "create", "--workspace", space, "--cwd", manager.folder,
+        "--label", _tab_label(manager), "--no-focus",
     )
-    if counterpart:
-        opened_at = time.time()
-        pane = made_pane(
-            "split a pane beside its Epic's other Manager", "pane", "split", counterpart.pane,
-            "--direction", "down", "--cwd", manager.folder, "--no-focus",
-        )
-    else:
-        others = [each for each in running_now if each.project == manager.project and each.label != manager.label]
-        if not others:
-            pane = open_in_new_space(manager.folder, manager.label, command, asked_as, timeout, tab_label=_tab_label(manager), space_label=manager.project, wait=wait, allow_in_run=allow_in_run)
-            return f"started {manager.label}" if wait else f"started {manager.label} in pane {pane}"
-        # The Project Manager's space first, then the others': a running Manager herdr
-        # cannot place (one started in a plain terminal, say) has no space to open in,
-        # but another of the project's Managers may well have one.
-        space = ""
-        for each in [one for one in others if one.role == "pm"] + [one for one in others if one.role != "pm"]:
-            space, _tab = pane_place(each.pane)
-            if space:
-                break
-        if not space:
-            raise ManagerNotStarted(f"herdr did not say which space any running Manager of {manager.project} is in, so {manager.label} was not opened in it")
-        opened_at = time.time()
-        pane = made_pane(
-            "open a tab", "tab", "create", "--workspace", space, "--cwd", manager.folder,
-            "--label", _tab_label(manager), "--no-focus",
-        )
     _start_in(pane, manager.label, command, opened_at, timeout, wait)
-    if counterpart and manager.role == "eo":
-        return put_above(manager.label, counterpart, pane, say_pane=not wait)
     return f"started {manager.label}" if wait else f"started {manager.label} in pane {pane}"
 
 

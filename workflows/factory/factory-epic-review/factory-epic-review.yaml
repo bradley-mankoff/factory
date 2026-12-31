@@ -10,8 +10,9 @@ description: |
   commit that would land. On an approval and a passed full check the approval is recorded on the Epic and
   `factory land` lands it on that base, unless this Mac's Profile protects the base: then the Run ends
   with its verdict. Three rounds without an approval and a passed check, or a finding the Epic Owner
-  must decide, end the Run with nothing landed and every refusal on the Epic. The Epic's Owner starts
-  it when the Epic Manager says the Epic is ready to land:
+  must decide, end the Run with nothing landed and every refusal on the Epic. The building program
+  starts it when nothing blocks the landing; the Epic's Owner starts it again with
+  `factory build <epic id>` after a rework:
   archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"
   The person is asked nothing here: what he judges by looking, he judged at each piece's demo.
 provider: pi
@@ -317,7 +318,11 @@ nodes:
             Read each one (`bd list --parent <the Epic's id>`, then `bd show <child id>`) and
             judge the diff criterion by criterion against the Spec and every child's
             acceptance criteria together: no less than the Spec asks, no more than it asks,
-            and nothing left half-done in one Bead that another was to finish.
+            and nothing left half-done in one Bead that another was to finish. Also read the
+            notes the earlier reviews left as comments on the pieces (`bd show <child id>`
+            shows each one's comments): make a finding of each note that holds in the tree
+            under review, judged by the same rules as any other finding, so nothing an
+            earlier review saw is lost because nobody was woken for it.
 
             You are the only reviewer of this Epic, and you change nothing: approve or refuse
             the Epic as it stands, broken written rules included. A fault you find is listed,

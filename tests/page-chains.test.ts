@@ -340,7 +340,7 @@ void test("plain names are written for the roles a Chains file holds, whatever t
 	assert.equal(labelOf("gm"), "GM", "gm reads GM");
 	assert.equal(labelOf("pm"), "Project Manager", "pm reads Project Manager");
 	assert.equal(labelOf("eo"), "Epic Owner", "eo reads Epic Owner");
-	assert.equal(labelOf("em"), "Epic Manager", "em reads Epic Manager");
+	assert.equal(labelOf("em"), undefined, "the gone role is not listed even where the file still holds its line");
 	assert.equal(labelOf("spec-review"), "Spec review", "spec-review reads Spec review");
 	assert.equal(labelOf("extra-role"), undefined, "a role the file no longer holds is not listed");
 	const saved = await save(page, { role: "pm", expected: [], entries: [{ model: "test-provider/beta", thinking: "low", seats: [], fast: false }] });
@@ -522,7 +522,7 @@ const workFacts = (): ScreenChains => ({
 });
 
 /** A role's plain name as the Bead writes it, for finding its section by its heading. */
-const headingOf = (name: string): string => ({ gm: "GM", pm: "Project Manager", eo: "Epic Owner", em: "Epic Manager" })[name] ?? name.split("-").map((word, place) => (place === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word)).join(" ");
+const headingOf = (name: string): string => ({ gm: "GM", pm: "Project Manager", eo: "Epic Owner" })[name] ?? name.split("-").map((word, place) => (place === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word)).join(" ");
 
 const roleSection = (screen: { body: PageElement }, name: string): PageElement =>
 	the(screen.body, `the ${name} role`, (each) => each.className.split(" ").includes("chain-role") && all(each).some((kid) => kid.className.split(" ").includes("chain-role-name") && kid.textContent === headingOf(name)));
@@ -595,13 +595,12 @@ void test("every role is headed by its plain name, never a code, and a hyphenate
 		{ name: "gm", label: "GM", entries: [] },
 		{ name: "pm", label: "Project Manager", entries: [] },
 		{ name: "eo", label: "Epic Owner", entries: [] },
-		{ name: "em", label: "Epic Manager", entries: [] },
 		{ name: "spec-review", label: "Spec review", entries: [] },
 	] };
 
 	const screen = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/");
-	assert.deepEqual(withClass(screen.body, "chain-role-name").map((each) => each.textContent), ["GM", "Project Manager", "Epic Owner", "Epic Manager", "Spec review"]);
-	assert.doesNotMatch(seen(screen.body).join("\n"), /(^|\n)(gm|pm|eo|em|spec-review)(\n|$)/, "no heading is a code");
+	assert.deepEqual(withClass(screen.body, "chain-role-name").map((each) => each.textContent), ["GM", "Project Manager", "Epic Owner", "Spec review"]);
+	assert.doesNotMatch(seen(screen.body).join("\n"), /(^|\n)(gm|pm|eo|spec-review)(\n|$)/, "no heading is a code");
 });
 
 void test("moving, thinking, finding by typing and removing on one role, then saving, sends that role's new Chain with what it held when the page opened", async () => {
@@ -1324,10 +1323,10 @@ void test("chains/#eo opens the Epic Owner's role and scrolls to it, and an unkn
 	}
 });
 
-void test("in Chrome at 375 by 812, eleven folded roles fit one screen, each showing its first model and thinking level, the three-model role saying how many more follow", async (t) => {
+void test("in Chrome at 375 by 812, ten folded roles fit one screen, each showing its first model and thinking level, the three-model role saying how many more follow", async (t) => {
 	const mac = factoryHome();
-	const roles = factoryRoles().slice(0, 11);
-	assert.equal(roles.length, 11, "the eleven roles this Mac lists");
+	const roles = factoryRoles().slice(0, 10);
+	assert.equal(roles.length, 10, "the ten roles this Mac lists");
 	const scratch = scratchChains(mac, factoryRoles());
 	const held: Record<string, Json> = {};
 	roles.forEach((role, place) => {
@@ -1342,7 +1341,7 @@ void test("in Chrome at 375 by 812, eleven folded roles fit one screen, each sho
 	if (opened === null) {return;}
 
 	const chromePage = opened.page;
-	await until("the eleven folded roles", async () => (await chromePage.locator(".chain-role").count()) === 11);
+	await until("the ten folded roles", async () => (await chromePage.locator(".chain-role").count()) === 10);
 
 	type Measured = { height: number; modelsAt: Array<number>; sections: Array<{ bottom: number; text: string }>; visibleSaves: number };
 

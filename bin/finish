@@ -368,7 +368,7 @@ else
 		if [ -n "$(note landed)" ]; then
 			landed=1
 			# A landed build's Run closes its own Bead, or leaves it open for the steps the
-			# Epic Manager has after the landing (fac-enj).
+			# Epic Owner has after the landing (fac-enj).
 			[ -z "$bead_state" ] || how="$how, and $bead_state"
 			# How many notes the approved spec review left, and where, for whoever this Notice reaches.
 			# A final review's line ends in a full stop, which comes off first.

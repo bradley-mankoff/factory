@@ -4,8 +4,8 @@ A script decides this, never an agent: the GM, the live page's button and the en
 work all run the same `factory wake`, and a clock or an always-on agent can later.
 
 A project holds one of this Mac's places (the Profile's MAX_PROJECTS: four unless it says
-otherwise, `none` for no limit, and 0 for no project set going by itself) while an Epic Manager of it is up, a Run of it is going, its Project Manager or an Epic
-Owner is working, or it was woken in the last few minutes and has not started yet. A project goes
+otherwise, `none` for no limit, and 0 for no project set going by itself) while a Run of it is going or waiting to start, its Project Manager or an Epic
+Owner is working, or it was woken in the last few minutes and has not started yet. An idle Epic Owner holds no place on its own account. A project goes
 next when all of these hold: it is active on the roadmap, its priority is at or above the floor,
 it holds no place, it was not woken in the last three hours, and it has something to do, which is
 ready work in its Beads or an answer of the person's nobody has acted on. The next ones go by
@@ -166,12 +166,19 @@ def free_places(held, limit):
     return len(listed_repos()) if limit is None else max(0, limit - len(held))
 
 
-def places(going=None, up=None, limits=None):
-    """Who holds a place and why: {project name: {reasons, in_motion, epic_managers_up, runs_in_motion}},
-    or None when Archon could not say which Runs are going, a read cut off at `limits` included."""
+def places(going=None, up=None, limits=None, waiting=None):
+    """Who holds a place and why: {project name: {reasons, in_motion, runs_in_motion}},
+    or None when Archon could not say which Runs are going, a read cut off at `limits` included,
+    or the starts waiting in the Run queue could not be read: a queued build holds its project's
+    place like a going one, and a queue nobody could read is missing, never no starts waiting.
+    `waiting` given is that list already read, as `runs_module.waiting_checked` lists it."""
     going = runs_module.going(limits=limits) if going is None else going
     if going is None:
         return None
+    if waiting is None:
+        waiting, problem = runs_module.waiting_checked()
+        if problem is not None:
+            return None
     up = managers_module.running() if up is None else up
     names = {project_name(repo) for repo in listed_repos()}
     held = {}
@@ -179,19 +186,20 @@ def places(going=None, up=None, limits=None):
     def hold(project, reason, **facts):
         if project not in names:
             return
-        entry = held.setdefault(project, {"reasons": [], "in_motion": False, "epic_managers_up": 0, "runs_in_motion": 0})
+        entry = held.setdefault(project, {"reasons": [], "in_motion": False, "runs_in_motion": 0})
         if reason not in entry["reasons"]:
             entry["reasons"].append(reason)
         for fact, amount in facts.items():
             entry[fact] = entry[fact] or amount if isinstance(amount, bool) else entry[fact] + amount
 
     for manager in up:
-        if manager.role == "em":
-            hold(manager.project, "an Epic Manager is up", in_motion=True, epic_managers_up=1)
-        elif manager.role in ("pm", "eo") and manager.state == "working":
+        if manager.role in ("pm", "eo") and manager.state == "working":
             hold(manager.project, "its Project Manager is working" if manager.role == "pm" else "an Epic Owner is working")
     for run in going:
-        hold(run.project, "a Run is paused" if run.status == "paused" else "a Run is going", in_motion=True, runs_in_motion=1)
+        reason = "a Run is paused" if run.status == "paused" else "a Run is waiting to start" if run.status == "pending" else "a Run is going"
+        hold(run.project, reason, in_motion=True, runs_in_motion=1)
+    for queued in waiting:
+        hold(queued.get("project", ""), "a Run is waiting to start", in_motion=True, runs_in_motion=1)
     for project, woken_at in _kept(WOKEN).items():
         if time.time() - woken_at < STARTING_FOR:
             hold(project, "it was just set going")
@@ -361,7 +369,7 @@ def wake(argv):
             since = _kept(WOKEN)
             held = places(limits=limits)
             if held is None:
-                sys.exit("factory: Archon could not be read, so nothing was set going")
+                sys.exit("factory: which Runs are going or waiting could not be read, so nothing was set going")
             limit = project_limit()
             next_ones = going_next(held, limit, limits)
             if dry_run:
@@ -388,7 +396,7 @@ def motion(argv):
         sys.exit(verb_usage('motion'))
     held = places(limits=_read_limits())
     if held is None:
-        sys.exit("factory: Archon could not be read, so no count of free places was given")
+        sys.exit("factory: which Runs are going or waiting could not be read, so no count of free places was given")
     limit = project_limit()
     free = None if limit is None else free_places(held, limit)
     if argv:

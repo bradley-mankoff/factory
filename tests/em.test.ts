@@ -30,7 +30,7 @@ const epic = (branches = ["main", "develop"], bead: Partial<Bead> = {}): Epic =>
 	};
 };
 
-/** The environment of the Epic Owner's own pane, where it starts its Epic Manager. */
+/** The environment of the Epic Owner's own pane, where `em` must open no second pane. */
 const inTheOwnersPane = { FACTORY_EO_EPIC: "app-1", FACTORY_PM_AGENT: "eo-app-app-1", HERDR_PANE_ID: "new-pane" };
 
 const herdrMade = (mac: Home): Array<string> => mac.log("herdr").split("\n").filter((line) => /^(?:tab create|pane split|pane swap)/.test(line));
@@ -99,94 +99,22 @@ void test("an Epic with no short name shows its id, and em says how to give it o
 	assert.equal(mac.git(join(mac.factory, "epics", "app", "app-1"), "log", "-1", "--format=%s"), "work on main", "a project with no develop starts from main");
 });
 
-void test("the Owner starts its Epic Manager below it in the same worktree, once", () => {
-	const { mac, worktree, em } = epic();
+void test("the Owner running em in its own pane opens no second pane, and neither does anyone running it again", () => {
+	const { mac, em } = epic();
 	em();
+	const runsBefore = mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length;
+	const madeBefore = herdrMade(mac).length;
+
 	const opened = em(["app-1"], inTheOwnersPane);
 
-	assert.equal(opened.stdout, "em-app-app-1\n", opened.stderr);
-	assert.equal(herdrMade(mac).at(-1), `pane split new-pane --direction down --cwd ${worktree} --no-focus`);
-	const { args, env, folder } = mac.started("em-app-app-1");
-	assert.deepEqual([folder, env.FACTORY_EM_EPIC, env.FACTORY_EO_EPIC], [worktree, "app-1", undefined]);
-	assert.match(args.at(-1) ?? "", /build its Beads/);
-
-	const made = herdrMade(mac).length;
-	assert.equal(em(["app-1"], inTheOwnersPane).stdout, "em-app-app-1\n");
-	assert.equal(em().stdout, "eo-app-app-1\n", "from elsewhere it is the Owner that is found");
-	assert.equal(herdrMade(mac).length, made, "nothing more was opened");
+	assert.equal(opened.stdout, "eo-app-app-1\n", opened.stderr);
+	assert.equal(herdrMade(mac).length, madeBefore, "no tab or split was made for a second pane");
+	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length, runsBefore, "no second start was typed");
+	assert.equal(em().stdout, "eo-app-app-1\n", "from elsewhere it is the same Owner that is found");
+	assert.equal(herdrMade(mac).length, madeBefore, "nothing more was opened");
 });
 
-void test("an Epic Manager that stopped, brought back by its Owner, comes back on its conversation with the get-to-work message", async () => {
-	const { mac, worktree, em } = epic();
-	const conversation = join(mac.home, "..", "stand-ins", "em-app-app-1.jsonl");
-	em();
-	em(["app-1"], inTheOwnersPane);
-
-	const pid = Number(mac.record("SELECT max(pid) AS pid FROM managers WHERE label = 'em-app-app-1'")[0]?.pid);
-	process.kill(pid, "SIGKILL");
-
-	for (let tries = 0; tries < 100; tries += 1) {
-		try {process.kill(pid, 0);} catch {break;}
-
-		await new Promise((resolve) => {setTimeout(resolve, 100);});
-	}
-
-	const runsBefore = mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length;
-
-	const back = em(["app-1"], inTheOwnersPane);
-
-	assert.equal(back.stdout, "em-app-app-1\n", back.stderr);
-
-	const runs = mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run "));
-	assert.equal(runs.length, runsBefore + 1, "one start command was typed");
-	assert.match(runs.at(-1) ?? "", new RegExp(`--session ${conversation}`), "the one start command names its conversation file");
-	assert.match(runs.at(-1) ?? "", /\*Epic app-1: get to work\. Read the Epic with bd show app-1, then build its Beads in this worktree\./, "and the message to get to work");
-	const { args, folder } = mac.started("em-app-app-1");
-	assert.equal(folder, worktree);
-	assert.equal(args[args.indexOf("--session") + 1], conversation);
-	assert.match(args.at(-1) ?? "", /^\*Epic app-1: get to work\..*build its Beads in this worktree\./);
-});
-
-void test("an Owner that stopped comes back above its Epic Manager, on its own conversation", async () => {
-	const { mac, folder, em } = epic();
-	const conversation = join(mac.home, "the-owners.jsonl");
-	writeFileSync(conversation, "{}\n");
-	em();
-	const owner = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", folder, pane: "p5", state: "idle", session: conversation });
-	em(["app-1"], inTheOwnersPane);
-	await stopManager(owner);
-	process.kill(Number(mac.record("SELECT max(pid) AS pid FROM managers WHERE label = 'eo-app-app-1' AND herdr_pane = 'new-pane'")[0]?.pid), "SIGKILL");
-	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "split-pane", workspace_id: "w1", tab_id: "t1", focused: true }] } }));
-
-	const back = em();
-
-	assert.equal(back.stdout, "eo-app-app-1\n", back.stderr);
-	assert.equal(herdrMade(mac).at(-1), "pane swap --source-pane split-pane --target-pane split-pane");
-	const log = mac.log("herdr").split("\n");
-	assert.ok(log.indexOf("workspace focus w1") > log.lastIndexOf("pane swap --source-pane split-pane --target-pane split-pane"), "the space the person was in is focused again after the swap, which takes the focus in real herdr");
-	assert.match(mac.log("herdr"), /^tab focus t1$/m);
-	const { args } = mac.started("eo-app-app-1");
-	assert.equal(args[args.indexOf("--session") + 1], conversation);
-});
-
-void test("em says where the Owner stands when herdr would not put it above its Epic Manager", async () => {
-	const { mac, folder, em } = epic();
-	const conversation = join(mac.home, "the-owners.jsonl");
-	writeFileSync(conversation, "{}\n");
-	em();
-	const owner = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", folder, pane: "p5", state: "idle", session: conversation });
-	em(["app-1"], inTheOwnersPane);
-	await stopManager(owner);
-	process.kill(Number(mac.record("SELECT max(pid) AS pid FROM managers WHERE label = 'eo-app-app-1' AND herdr_pane = 'new-pane'")[0]?.pid), "SIGKILL");
-	mac.stand("swap-broken", "");
-
-	const back = em();
-
-	assert.equal(back.stdout, "eo-app-app-1\n", back.stderr);
-	assert.match(back.stderr, /started eo-app-app-1, but it stands below em-app-app-1 because herdr would not put it above: swap refused/);
-});
-
-void test("an Owner that stopped, with no Epic Manager running, comes back on its newest conversation in its project's space, told to read what is new on its Epic", async () => {
+void test("an Owner that stopped comes back on its newest conversation in its project's space, told to read what is new on its Epic", async () => {
 	const { mac, folder, worktree, em } = epic();
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
@@ -234,17 +162,6 @@ void test("an Owner whose conversation file is gone starts again on the first me
 	const { args } = mac.started("eo-app-app-1");
 	assert.equal(args.includes("--session"), false);
 	assert.match(args.at(-1) ?? "", /^\*Epic app-1: get to work\..*plan it/);
-});
-
-void test("an Owner whose conversation file is gone starts above its running Epic Manager, and the person's focus comes back", async () => {
-	const { mac, worktree, em } = epic();
-	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: join(mac.home, "gone.jsonl") }));
-	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p2", state: "working" });
-	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p7", workspace_id: "w3", tab_id: "t3", focused: true }] } }));
-
-	assert.equal(em().stdout, "eo-app-app-1\n");
-	assert.match(mac.log("herdr"), /^pane run split-pane [^]*^pane swap --source-pane p2 --target-pane split-pane$[^]*^workspace focus w3$/m);
-	assert.match(mac.started("eo-app-app-1").args.at(-1) ?? "", /^\*Epic app-1: get to work\./);
 });
 
 void test("an Owner that stopped while no Manager of its project runs gets a new space, on its conversation", async () => {

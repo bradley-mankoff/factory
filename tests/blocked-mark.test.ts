@@ -338,7 +338,6 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 
 	// The Epic this session leads, when the fixture names one, under the variable its role carries.
 	if (machine.fixtures.epic && machine.fixtures.paneName?.startsWith("eo-")) {child.FACTORY_EO_EPIC = machine.fixtures.epic;}
-	else if (machine.fixtures.epic && machine.fixtures.paneName?.startsWith("em-")) {child.FACTORY_EM_EPIC = machine.fixtures.epic;}
 
 	// The tab the session is in, when the fixture names one: the inherited HERDR_TAB_ID was
 	// cleared above, so a session names no tab unless the test chose one.
@@ -740,11 +739,11 @@ void test("no open Ask raises no event at all", async () => {
 });
 
 void test("an open Ask another pane asked does not mark this pane", async () => {
-	// An Epic Manager's Ask waits on the Human in its own pane, not the Project Manager's, so
+	// An Epic Owner's Ask waits on the Human in its own pane, not the Project Manager's, so
 	// the PM's pane stays unblocked and its view stays clean (fac-as77.1.1).
 	const machine = makeMachine({
 		paneName: "pm-calc",
-		asks: [{ ...OPEN_ASK[0], asking_pane: "em-calc-fac-9" }],
+		asks: [{ ...OPEN_ASK[0], asking_pane: "eo-calc-fac-9" }],
 	});
 
 	const pi = startPi(machine);
@@ -763,7 +762,7 @@ void test("with another pane's Ask open beside its own, the mark names this pane
 	const machine = makeMachine({
 		paneName: "pm-calc",
 		asks: [
-			{ ...OPEN_ASK[0], bead: "fac-9", question: "Which feed_id wins?", asking_pane: "em-calc-fac-9" },
+			{ ...OPEN_ASK[0], bead: "fac-9", question: "Which feed_id wins?", asking_pane: "eo-calc-fac-9" },
 			{ ...OPEN_ASK[0], asking_pane: "pm-calc" },
 		],
 	});
@@ -1132,55 +1131,7 @@ void test("when the Ask is answered the waiting mark comes off the tab label, le
 	}
 });
 
-void test("an Epic Manager's open Ask leaves the raised hand on the shared tab when the Epic Owner checks", async () => {
-	// An Epic Owner and its Epic Manager share one tab (bin/pm-pane), and the Manager's check
-	// raised the hand on it. The Owner has no Ask of its own, so its pane stays unmarked, but
-	// its check must not take the hand off while the Manager in the same tab still waits
-	// (fac-as77.179.7).
-	const machine = makeMachine({
-		paneName: "eo-calc-fac-9",
-		epic: "fac-9",
-		tabId: "w1:t1",
-		tabLabel: "\u270b fac-9",
-		asks: [{ ...OPEN_ASK[0], bead: "fac-9.1", asking_pane: "em-calc-fac-9" }],
-	});
-
-	const pi = startPi(machine);
-
-	try {
-		await pi.turn("plan the next Bead");
-
-		assert.deepEqual(await quietEvents(machine), [], "the Owner's own pane is not marked for the Manager's Ask");
-		assert.equal(tabLabelOf(machine), "\u270b fac-9", "the shared tab keeps its raised hand while the Epic Manager waits");
-	} finally {
-		await pi.stop();
-	}
-});
-
-void test("an Epic Owner's open Ask leaves the raised hand on the shared tab when the Epic Manager checks", async () => {
-	// The same shared tab with the roles exchanged: the Owner's Ask waits, the Manager has
-	// none of its own, and the Manager's check leaves the hand standing (fac-as77.179.7).
-	const machine = makeMachine({
-		paneName: "em-calc-fac-9",
-		epic: "fac-9",
-		tabId: "w1:t1",
-		tabLabel: "\u270b fac-9",
-		asks: [{ ...OPEN_ASK[0], bead: "fac-9", asking_pane: "eo-calc-fac-9" }],
-	});
-
-	const pi = startPi(machine);
-
-	try {
-		await pi.turn("build the next Bead");
-
-		assert.deepEqual(await quietEvents(machine), [], "the Manager's own pane is not marked for the Owner's Ask");
-		assert.equal(tabLabelOf(machine), "\u270b fac-9", "the shared tab keeps its raised hand while the Epic Owner waits");
-	} finally {
-		await pi.stop();
-	}
-});
-
-void test("when neither Manager of an Epic has an open Ask, a session restarted since the hand went up takes it off the shared tab", async () => {
+void test("when this pane has no open Ask, a session restarted since the hand went up takes it off its tab", async () => {
 	// The hand stands on the tab from before this session -- the Manager it belongs to ran
 	// before a restart, and this fresh session never raised its own pane mark. With no open
 	// Ask from either Manager sharing the tab, this session's first check takes the hand off
@@ -1205,7 +1156,7 @@ void test("when neither Manager of an Epic has an open Ask, a session restarted 
 	}
 });
 
-void test("an open Ask from another Epic's Manager does not keep the raised hand on this shared tab", async () => {
+void test("an open Ask from another Epic's Owner does not keep the raised hand on this tab", async () => {
 	// A different Epic has its own tab: its Manager's Ask leaves this tab's hand to be taken
 	// off by a check here that finds neither of this Epic's Managers waiting (fac-as77.179.7).
 	const machine = makeMachine({
@@ -1213,7 +1164,7 @@ void test("an open Ask from another Epic's Manager does not keep the raised hand
 		epic: "fac-9",
 		tabId: "w1:t1",
 		tabLabel: "\u270b fac-9",
-		asks: [{ ...OPEN_ASK[0], bead: "fac-10.1", asking_pane: "em-calc-fac-10" }],
+		asks: [{ ...OPEN_ASK[0], bead: "fac-10.1", asking_pane: "eo-calc-fac-10" }],
 	});
 
 	const pi = startPi(machine);
@@ -1228,7 +1179,7 @@ void test("an open Ask from another Epic's Manager does not keep the raised hand
 	}
 });
 
-void test("an open Ask from the Project Manager does not keep the raised hand on an Epic's shared tab", async () => {
+void test("an open Ask from the Project Manager does not keep the raised hand on an Epic Owner's tab", async () => {
 	// The Project Manager sits in its own tab (its label reads PM): its Ask is not a question
 	// from either Manager sharing this Epic's tab, so it does not hold this tab's hand up
 	// (fac-as77.179.7).
@@ -1252,56 +1203,7 @@ void test("an open Ask from the Project Manager does not keep the raised hand on
 	}
 });
 
-void test("an Epic Manager's Ask leaves the hand on the shared tab when their pane names took pm-pane's hashed long form", async () => {
-	// For a long Epic id bin/pm-pane names the pair in its hashed form, which shares no
-	// suffix between eo- and em- (these are the names it prints for this Epic id and project):
-	// the other Manager's Ask, on a Bead of this session's Epic, still holds this tab's hand
-	// up (fac-as77.179.7).
-	const machine = makeMachine({
-		paneName: "eo-calc-fac-as77-179-long-d16f36",
-		epic: "fac-as77.179-long-epic-identifier-42",
-		tabId: "w1:t1",
-		tabLabel: "\u270b fac-42long",
-		asks: [{ ...OPEN_ASK[0], bead: "fac-as77.179-long-epic-identifier-42.1", asking_pane: "em-calc-fac-as77-179-long-2d6bf5" }],
-	});
-
-	const pi = startPi(machine);
-
-	try {
-		await pi.turn("plan the next Bead");
-
-		assert.deepEqual(await quietEvents(machine), [], "the Owner's own pane is not marked for the Manager's Ask");
-		assert.equal(tabLabelOf(machine), "\u270b fac-42long", "the shared tab keeps its raised hand while the Epic Manager waits");
-	} finally {
-		await pi.stop();
-	}
-});
-
-void test("when neither Manager of an Epic has an open Ask, the Epic Manager's check takes the hand off their shared tab too", async () => {
-	// Criterion 2 with the roles exchanged: a fresh Epic Manager session, a hand left on the
-	// tab from before its restart and no open Ask from either Manager sharing it, takes the
-	// hand off (fac-as77.179.7).
-	const machine = makeMachine({
-		paneName: "em-calc-fac-9",
-		epic: "fac-9",
-		tabId: "w1:t1",
-		tabLabel: "\u270b fac-9",
-		asks: [],
-	});
-
-	const pi = startPi(machine);
-
-	try {
-		await pi.turn("build the next Bead");
-		await waitForTabLabel(machine, "fac-9");
-
-		assert.deepEqual(await quietEvents(machine), [], "no Ask of either Manager is open, so no pane is marked");
-	} finally {
-		await pi.stop();
-	}
-});
-
-void test("an open Ask from an Epic nested under this one does not keep the raised hand on this shared tab", async () => {
+void test("an open Ask from an Epic nested under this one does not keep the raised hand on this tab", async () => {
 	// fac-9.51 is an Epic of its own, nested under fac-9: its Beads' ids start with fac-9.,
 	// but its Manager is not the Manager sharing this tab. The hand already on this tab comes
 	// off at this check, which finds neither of this Epic's Managers waiting (fac-as77.179.7).
@@ -1310,7 +1212,7 @@ void test("an open Ask from an Epic nested under this one does not keep the rais
 		epic: "fac-9",
 		tabId: "w1:t1",
 		tabLabel: "\u270b fac-9",
-		asks: [{ ...OPEN_ASK[0], bead: "fac-9.51.2", asking_pane: "em-calc-fac-9-51" }],
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.51.2", asking_pane: "eo-calc-fac-9-51" }],
 	});
 
 	const pi = startPi(machine);
@@ -1325,7 +1227,7 @@ void test("an open Ask from an Epic nested under this one does not keep the rais
 	}
 });
 
-void test("an open Ask from an Epic nested under this one puts no hand on this shared tab", async () => {
+void test("an open Ask from an Epic nested under this one puts no hand on this tab", async () => {
 	// The same nested Epic's Ask, on the nested Epic itself, with this tab unmarked: this
 	// check raises nothing here (fac-as77.179.7).
 	const machine = makeMachine({
@@ -1333,7 +1235,7 @@ void test("an open Ask from an Epic nested under this one puts no hand on this s
 		epic: "fac-9",
 		tabId: "w1:t1",
 		tabLabel: "fac-9",
-		asks: [{ ...OPEN_ASK[0], bead: "fac-9.51", asking_pane: "em-calc-fac-9-51" }],
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9.51", asking_pane: "eo-calc-fac-9-51" }],
 	});
 
 	const pi = startPi(machine);
@@ -1344,42 +1246,6 @@ void test("an open Ask from an Epic nested under this one puts no hand on this s
 		assert.deepEqual(await quietEvents(machine), [], "the nested Epic's Ask marks no pane here");
 		assert.equal(tabLabelOf(machine), "fac-9", "no hand goes up on this tab for another Epic's question");
 	} finally {
-		await pi.stop();
-	}
-});
-
-void test("when the other Manager's name cannot be read, a check with no Ask of its own leaves the shared tab as it stands", async () => {
-	// Naming the counterpart reads the session's folder (its main checkout, then bin/pm-pane),
-	// and that naming can fail or run past its limit, as on a Mac too busy to start the
-	// programs in time. That is not word that nobody waits in this tab: with no Ask of this
-	// pane's own, the check leaves the hand on it rather than clearing the mark on a guess.
-	// The folder goes away while the first lookup is held, before any check has named the
-	// counterpart, so naming fails while herdr still answers (fac-as77.179.7).
-	const machine = makeMachine({
-		paneName: "eo-calc-fac-9",
-		epic: "fac-9",
-		tabId: "w1:t1",
-		tabLabel: "\u270b fac-9",
-		asks: [{ ...OPEN_ASK[0], bead: "fac-9.1", asking_pane: "em-calc-fac-9" }],
-		factoryHolds: "every",
-	});
-
-	const pi = startPi(machine);
-
-	try {
-		fs.writeFileSync(machine.replyHold, "");
-		pi.send("plan the next Bead");
-		await waitForLines(machine.factoryRead, 1);
-		fs.rmSync(machine.repo, { recursive: true, force: true });
-		release(machine.factoryHold);
-		release(machine.replyHold);
-		await pi.waitForSettled(1);
-
-		assert.deepEqual(await quietEvents(machine), [], "the Owner's own pane is not marked for the Manager's Ask");
-		assert.equal(tabLabelOf(machine), "\u270b fac-9", "an unread name never takes the hand off a tab whose other Manager may still wait");
-	} finally {
-		release(machine.replyHold);
-		release(machine.factoryHold);
 		await pi.stop();
 	}
 });

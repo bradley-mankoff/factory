@@ -6,11 +6,10 @@ What each word means, in two or three sentences. Every file in this repo uses th
 
 - **Human**: the person who owns every project and decides what matters. The Factory asks him only what he alone can answer.
 - **Agent**: a model session with its own instructions, tools and lifetime. The agent in a step of a Run is named by its work: the work agent, the spec review agent, the demo agent, the Scout.
-- **Manager**: an agent the Human can talk to, in a herdr pane of its own: the GM, a Project Manager, an Epic Owner or an Epic Manager.
+- **Manager**: an agent the Human can talk to, in a herdr pane of its own: the GM, a Project Manager or an Epic Owner.
 - **GM**: the agent over all of a Mac's Project Managers. It keeps the Human's roadmap, takes an Idea to the right project and catches him up when he asks.
 - **Project Manager**: the agent that leads one project. It takes each new Idea to an Epic, answers other projects, and moves develop onto main on the Human's word.
-- **Epic Owner**: the agent that plans one Epic and answers for it, from the grilling to the landing. It decides every question its Epic Manager brings.
-- **Epic Manager**: the agent that gets one Epic's Beads built, in the pane below its Epic Owner. It starts Runs and decides nothing the Beads do not already say.
+- **Epic Owner**: the agent that plans one Epic and answers for it, from the grilling to the landing. It has the Epic built by the program (`factory build <epic id>`) and decides what needs a decision when a build does not land.
 - **Scout**: an agent that looks something up and hands back a short answer and a findings file.
 - **Council**: the GM settling one question with two or more Project Managers, so the Human decides once. Each of them is a **member**, and writes one reply.
 
@@ -68,7 +67,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 
 ## Models
 
-- **Role**: a kind of agent work with a Chain of its own, such as `em` or `review`. `bin/archon-roles` lists them.
+- **Role**: a kind of agent work with a Chain of its own, such as `eo` or `review`. `bin/archon-roles` lists them.
 - **Chain**: the models one role runs on, in order, each at its thinking level. When a model's logins are used up, the next one takes over.
 - **Account**: one login to a provider, whose models share its usage limit. An `opencode-go` login has two: one for its paid models, and one for models whose names end in `-free`. A **seat** is a model reached through one account; a Chain entry can name several, and they take turns.
 - **Reset time**: when a used-up account comes back.

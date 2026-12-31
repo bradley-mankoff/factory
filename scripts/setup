@@ -292,8 +292,7 @@ github_step() {
 role_purpose() {
 	case "$1" in
 	pm) echo "leads one project: takes each idea to an Epic and moves finished work to main" ;;
-	em) echo "builds one Epic, starting its Runs" ;;
-	eo) echo "plans one Epic and starts its Epic Manager" ;;
+	eo) echo "plans one Epic and has it built" ;;
 	gm) echo "looks after the whole Mac: admin, the roadmap and questions about the Factory" ;;
 	work) echo "builds each Bead" ;;
 	work-advisor) echo "advises a builder that knows it is stuck, and changes nothing" ;;

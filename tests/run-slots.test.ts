@@ -606,7 +606,7 @@ void test("the Run gets the folder, PATH and FACTORY_ variables of the call that
 	assert.ok(readdirSync(requests).every((name) => !readFileSync(join(requests, name), "utf8").includes("a-secret-of-the-pane")), "no other variable is written down");
 
 	mac.runs([]);
-	look(mac, { FACTORY_EM_EPIC: "of-the-look", FROM_THE_LOOK: "yes" });
+	look(mac, { FACTORY_EO_EPIC: "of-the-look", FROM_THE_LOOK: "yes" });
 	const { env, folder } = promised<{ env: Record<string, string>; folder: string }>(readFileSync(join(mac.env.STAND_INS ?? "", "started-00000000-1111-1111-1111-111111111111.json"), "utf8"));
 	assert.equal(folder, appa);
 	assert.equal(env.PWD, appa);
@@ -785,18 +785,16 @@ void test("a parentless P0 piece stands at its own level, and a parentless Epic 
 	assert.deepEqual(goInTurn(mac), ["appn-epic3.1", "appq-orphan0", "appq-plain1.1"]);
 });
 
-/** What names the Epic a start was asked for from: an Epic Manager's session, and an Epic Owner's. */
-for (const sessionEpic of ["FACTORY_EM_EPIC", "FACTORY_EO_EPIC"]) {
-	void test(`a start with no piece takes the level of the Epic ${sessionEpic} names`, () => {
-		const { mac, appa } = fullMac();
-		build(mac, appa, "appa-epic1.1");
-		// An Epic Manager's own start is of its Epic's Beads; a question names none, so it is not refused.
-		ask(mac, ["run", "factory-research", "pm-appa · which is faster?"], { folder: appa, env: { [sessionEpic]: "appa-epic0" } });
-		assert.deepEqual(waitingBeads(mac), ["", "appa-epic1.1"]);
-		assert.equal(waiting(mac)[0]?.why, "Its project is P2, its Epic is P0, 1st in its level and the piece is P0.");
-		assert.deepEqual(goInTurn(mac), ["which is faster?", "appa-epic1.1"]);
-	});
-}
+/** What names the Epic a start was asked for from: the Epic Owner's session. */
+void test("a start with no piece takes the level of the Epic FACTORY_EO_EPIC names", () => {
+	const { mac, appa } = fullMac();
+	build(mac, appa, "appa-epic1.1");
+	// The Epic Owner's own start is of its Epic's Beads; a question names none, so it is not refused.
+	ask(mac, ["run", "factory-research", "pm-appa · which is faster?"], { folder: appa, env: { FACTORY_EO_EPIC: "appa-epic0" } });
+	assert.deepEqual(waitingBeads(mac), ["", "appa-epic1.1"]);
+	assert.equal(waiting(mac)[0]?.why, "Its project is P2, its Epic is P0, 1st in its level and the piece is P0.");
+	assert.deepEqual(goInTurn(mac), ["which is faster?", "appa-epic1.1"]);
+});
 
 void test("a start with no piece and no Epic named stands by its project's level, its Epic and piece settled at P2", () => {
 	const { mac, appa } = fullMac();
@@ -834,7 +832,8 @@ for (const { what, args } of ofAMissingBead) {
 		const { mac, appa } = fullMac();
 		mac.runs([otherRun(), { id: "22222222-2222-2222-2222-222222222222", status: "paused", user_message: "pm-appa · appa-epic1.9" }]);
 		build(mac, appa, "appa-epic1.1");
-		ask(mac, args, { folder: appa, env: { FACTORY_EO_EPIC: "appa-epic0" } });
+		// A new Run naming a Bead takes no session Epic (and the Epic Owner guard refuses a start for a Bead bd cannot place under its Epic); a resume names none, so its session Epic is asked and must not win over P2.
+		ask(mac, args, { folder: appa, env: args[0] === "run" ? {} : { FACTORY_EO_EPIC: "appa-epic0" } });
 		assert.deepEqual(waiting(mac).map((entry) => [entry.bead, entry.why]), [
 			["appa-epic1.1", "Its project is P2, its Epic is P1, 1st in its level and the piece is P2."],
 			["appa-epic1.9", "Its project is P2, its Epic counts as P2 until it is answered for and the piece counts as P2 until it is answered for."],
@@ -859,13 +858,13 @@ void test("a resume of a Run with no piece takes its session Epic's level, or P2
 	]);
 });
 
-/** Who types a start in a folder that is gone: a person, and an Epic Manager, whose start is checked against its Epic first. */
+/** Who types a start in a folder that is gone: a person, and an Epic Owner, whose start is checked against its Epic first. */
 for (const session of ["", "appa-epic1"]) {
-	void test(`a start asked for in a deleted folder ${session ? "by an Epic Manager " : ""}is refused in one plain line`, () => {
+	void test(`a start asked for in a deleted folder ${session ? "by an Epic Owner " : ""}is refused in one plain line`, () => {
 		const { mac } = fullMac();
 		const gone = join(mac.home, "gone");
 		mkdirSync(gone);
-		const call = spawnSync("/bin/sh", ["-c", 'cd "$1" && rmdir "$1" && shift && exec "$@"', "sh", gone, join(root, "bin", "run-slots"), "--", archonOf(mac), "workflow", "run", "factory-build", "pm-appa · appa-epic1.1"], { cwd: mac.home, env: { ...mac.env, FACTORY_EM_EPIC: session }, encoding: "utf8" });
+		const call = spawnSync("/bin/sh", ["-c", 'cd "$1" && rmdir "$1" && shift && exec "$@"', "sh", gone, join(root, "bin", "run-slots"), "--", archonOf(mac), "workflow", "run", "factory-build", "pm-appa · appa-epic1.1"], { cwd: mac.home, env: { ...mac.env, FACTORY_EO_EPIC: session }, encoding: "utf8" });
 		assert.equal(call.status, 1);
 		assert.match(call.stderr, /^archon: .*folder.*deleted.*\n$/);
 		assert.deepEqual(waiting(mac), []);

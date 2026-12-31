@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, test } from "node:test";
@@ -63,19 +63,21 @@ type Motion = { count: number; free: number; limit: number; paused: string | nul
 
 const motion = (mac: Home): Motion => promised<Motion>(mac.run("factory", ["motion", "--json"]).stdout);
 
-void test("a project holds a place while a Run of it is going, its Epic Manager is up or its Manager works", () => {
+void test("a project holds a place while a Run of it is going or waiting or its Manager works, and an idle Epic Owner alone holds none", () => {
 	const mac = factoryHome();
 	mac.project("builds");
 	mac.project("waits");
+	mac.project("pausedp");
 	const led = mac.project("led");
 	const busy = withManager(mac, "busy");
 	withManager(mac, "idle");
-	mac.manager("em-led-1", { role: "em", epic: "led-1", folder: led, state: "idle" });
+	mac.manager("eo-led-1", { role: "eo", epic: "led-1", folder: led, state: "idle" });
 	mac.manager("eo-busy-1", { role: "eo", epic: "busy-1", folder: busy, state: "working" });
 	mac.runs([
 		{ id: "r1", status: "running", codebase_name: "person/builds" },
-		{ id: "r2", status: "paused", codebase_name: "person/waits" },
+		{ id: "r2", status: "pending", codebase_name: "person/waits" },
 		{ id: "r3", status: "completed", codebase_name: "person/idle" },
+		{ id: "r4", status: "paused", codebase_name: "person/pausedp" },
 	]);
 
 	const now = motion(mac);
@@ -83,11 +85,37 @@ void test("a project holds a place while a Run of it is going, its Epic Manager 
 	assert.deepEqual(now.projects.map(({ project, reasons }) => [project, reasons]), [
 		["builds", ["a Run is going"]],
 		["busy", ["an Epic Owner is working"]],
-		["led", ["an Epic Manager is up"]],
-		["waits", ["a Run is paused"]],
-	]);
+		["pausedp", ["a Run is paused"]],
+		["waits", ["a Run is waiting to start"]],
+	], "led, with only an idle Epic Owner and no build going or waiting, holds no place");
 	assert.equal(now.limit, 4);
 	assert.equal(now.free, 0);
+});
+
+void test("a project holds a place while a build of it waits in the Run queue, and an unreadable queue reads as missing", () => {
+	const mac = factoryHome();
+	mac.profile("MAX_RUNS=0\n");
+	const folder = mac.project("queued", { beads: [{ id: "queued-epic", issue_type: "epic", priority: 0 }, { id: "queued-1", title: "something to build" }] });
+	const archon = join((mac.env.PATH ?? "").split(":")[0] ?? "", "archon");
+
+	const asked = mac.run("run-slots", ["--", archon, "workflow", "run", "factory-build", "--detach", "eo-queued-queued-epic \u00b7 queued-1"], {
+		cwd: folder,
+		env: { FACTORY_RUN_SPACING_SECONDS: "0" },
+	});
+
+	assert.equal(asked.status, 0, asked.stderr);
+	assert.deepEqual(promised<{ waiting: Array<{ bead: string }> }>(mac.run("factory", ["runs", "--json"]).stdout).waiting.map((each) => each.bead), ["queued-1"], "the start waits in the queue");
+
+	assert.deepEqual(motion(mac).projects, [{ project: "queued", reasons: ["a Run is waiting to start"], in_motion: true, runs_in_motion: 1 }], "a queued build holds its project's place");
+
+	const requests = join(mac.factory, "run-requests");
+	chmodSync(requests, 0o000);
+	const blind = mac.run("factory", ["motion", "--json"]);
+	chmodSync(requests, 0o700);
+
+	assert.notEqual(blind.status, 0, "an unreadable queue is missing, never no starts waiting");
+	assert.match(blind.stderr, /which Runs are going or waiting could not be read/, "and it is said");
+	assert.doesNotMatch(blind.stderr, /Archon could not be read/, "the unreadable queue is not blamed on Archon");
 });
 
 void test("a wake fills the free places in the person's order, and leaves out what should not go", () => {
@@ -258,7 +286,7 @@ void test("when Archon cannot be read nothing is set going, and no count is give
 	for (const verb of ["wake", "motion"]) {
 		const answer = mac.run("factory", [verb]);
 		assert.equal(answer.status, 1, verb);
-		assert.match(answer.stderr, /Archon could not be read/, verb);
+		assert.match(answer.stderr, /which Runs are going or waiting could not be read/, verb);
 	}
 
 	assert.equal(noticesOf(mac, "one"), "");

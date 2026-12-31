@@ -902,18 +902,16 @@ void test("factory land on an Epic whose tab holds an Epic Owner and an Epic Man
 	});
 });
 
-void test("factory land closes both the Epic Owner's pane and the Epic Manager's pane when herdr names no tab for them", () => {
-	// Neither pane carries a tab id in herdr's list, so there is no tab to close by id:
-	// both panes standing in the Epic's tab are closed themselves, where closing only
-	// the Epic Manager's pane would leave its Epic Owner standing (fac-as77.81.6).
+void test("factory land closes the Epic Owner's pane when herdr names no tab for it", () => {
+	// The Epic Owner's pane carries no tab id in herdr's list, so there is no tab to close
+	// by id: its pane is closed itself (fac-as77.81.6, fac-as77.189.8).
 	landEpicHeldByOwnerAndManager({ HERDR_NO_TAB_ID: "1" }, (mac, result) => {
 		assert.deepEqual(
 			new Set(mac.herdrCalls().filter((call) => call.startsWith("tab close") || call.startsWith("pane close"))),
-			new Set(["pane close w1:p8", "pane close w1:p9"]),
-			"herdr is asked to close the Epic Owner's pane and the Epic Manager's pane, and no tab by an id herdr never named",
+			new Set(["pane close w1:p8"]),
+			"herdr is asked to close the Epic Owner's pane, and no tab by an id herdr never named",
 		);
 		assert.match(result.stdout, /closed the Epic's pane w1:p8 \(eo-repo-fac-9\)/, "the output names the Epic Owner's closed pane");
-		assert.match(result.stdout, /closed the Epic's pane w1:p9 \(em-repo-fac-9\)/, "the output names the Epic Manager's closed pane");
 	});
 });
 

@@ -18,7 +18,7 @@ const root = join(import.meta.dirname, "..");
 const script = join(root, "bin", "missing-model-roles");
 
 /** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2). */
-const allRoles = ["pm", "em", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
+const allRoles = ["pm", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 /** What the script reported: its exit code and its output lines. */
 type ScriptResult = { status: number | null; lines: Array<string> };

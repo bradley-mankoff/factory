@@ -83,13 +83,11 @@ each REVIEW worktree it could judge to the Manager it belongs to, at most once a
 before removing anything (project-manager/worktree-check.md).
 
 Gate (fac-cnb.3): on a status check the Project Manager may remove a DEAD worktree with
-its row's exact command, and reports what was removed, when no Epic Manager for its Epic
-is running; a DEAD worktree whose branch opens with archon/ goes under that condition
-directly, with `archon complete --force`, and without asking. A live Epic Manager clears
-its own Runs' worktrees, so a row it owns is proposed as that Epic Manager's step 10 work
-instead of being run by the Project Manager (fac-as77.35). KEEP, REVIEW and LANE rows are
-never removed on a status check. The daily tidying removes DEAD rows besides, once a day
-(above), whether or not an Epic Manager is running.
+its row's exact command, and reports what was removed; a DEAD worktree whose branch
+opens with archon/ goes directly, with `archon complete --force`, and without asking.
+The building program clears a landed build's worktree itself (fac-as77.189.8), so no
+live agent's step is taken from it. KEEP, REVIEW and LANE rows are
+never removed on a status check. The daily tidying removes DEAD rows besides, once a day.
 
 Ignored files are printed under their row and never counted as work: every Factory repo
 carries build output, and counting it would make every worktree live forever.
@@ -713,9 +711,9 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, epics, 
         # of two or more commits even after it landed, and Archon 0.19.0 refuses a bare
         # complete when it cannot tell whether a pull request is still open, while the
         # content proof behind a DEAD row has already earned the force. A DEAD row whose
-        # branch opens with archon/ is removed without asking when no Epic Manager for
-        # its Epic is running; a live Epic Manager's own rows are its step 10 work and
-        # the status check proposes them to it instead (fac-as77.35). The watchdog's daily
+        # branch opens with archon/ is removed without asking on a status check; the
+        # building program clears a landed build's worktree itself (fac-as77.189.8).
+        # The watchdog's daily
         # tidying removes every DEAD row once a day with this command (fac-as77.36.1);
         # the command the person himself types still asks him first.
         is_archon_branch = bool(branch and branch.startswith("archon/"))
@@ -737,7 +735,7 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, epics, 
         else:
             removal = archon_command
         if is_archon_branch:
-            row["reason"] += "; the status check removes it without asking when no Epic Manager for its Epic is running; the daily tidying removes it too"
+            row["reason"] += "; the status check removes it without asking; the daily tidying removes it too"
         else:
             row["reason"] += "; the daily tidying removes it"
         row["command"] = f"archon workflow abandon {shlex.quote(failed_id)} && {removal}" if failed_id else removal

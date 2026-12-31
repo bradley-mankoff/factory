@@ -1,8 +1,8 @@
 """The rules for starting a Run, before it asks for a place (bin/run-slots).
 
-An Epic Manager starts Runs only for its own Epic: a Bead named at the end of the Run's message must
-be that Epic or sit under it, at any depth, or nothing starts, because its Epic Owner plans the rest.
-A bd that cannot answer refuses too, rather than guess. A Run an Epic Manager or Epic Owner starts
+An Epic Owner starts Runs only for its own Epic: a Bead named at the end of the Run's message must
+be that Epic or sit under it, at any depth, or nothing starts, because another Epic's Owner plans the rest.
+A bd that cannot answer refuses too, rather than guess. A Run an Epic Owner starts
 lands on its Epic's branch: `--base` is added to a fresh Run unless the caller chose where it starts
 or lands.
 
@@ -50,7 +50,7 @@ def prepared(arguments):
     """The call as Archon gets it, or the end of it with the reason."""
     if arguments[:2] != ["workflow", "run"]:
         return arguments
-    epic, branch = os.environ.get("FACTORY_EM_EPIC", ""), os.environ.get("FACTORY_PM_BRANCH", "")
+    epic, branch = os.environ.get("FACTORY_EO_EPIC", ""), os.environ.get("FACTORY_PM_BRANCH", "")
     if epic:
         refuse_outside_epic(arguments, epic)
     chosen = any(word.split("=", 1)[0] in CHOOSES_ITS_BASE for word in arguments)

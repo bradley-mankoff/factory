@@ -12,19 +12,18 @@ It is made for one person on one computer. A second Mac named by `GM_PEER` recei
 |---|---|---|---|
 | GM | Mac | where an idea without a project goes | before it makes a new project |
 | Project Manager | project | which Epic an Idea belongs to, whose plan holds when two Epic Owners cannot agree | an Epic's level, to move develop onto main, and which of two such plans holds where he would notice the difference |
-| Epic Owner | Epic | the Spec, its Beads, every question from its Epic Manager, the landing | an Epic's level, the grilling, the Spec, a Decision |
-| Epic Manager | Epic | which ready Bead to start, with which Workflow | whether a demo looks and feels right |
-| Agents in a Run | step of a Workflow | the work, or the verdict of a review | nothing |
+| Epic Owner | Epic | the Spec, its Beads, the landing | an Epic's level, the grilling, the Spec, a Decision |
+| Agents in a Run | step of a Workflow | the work, or the verdict of a review | whether a demo looks and feels right, where the Bead carries the demo label |
 
 A question goes from the agent that has it to the one that can answer it, once. Nobody passes it along.
 
 ## An Idea's way through
 
 1. The Project Manager gives the Idea to the Owner of the Epic that covers it, or opens a new Epic with `em <epic id>`.
-2. The Epic Owner grills the Human and writes the Spec into the Epic. A fresh agent, the Spec checker, reads every Spec before it is approved, by the Human or by the Owner as `SPEC_REVIEW` says. Then the Owner splits it into Beads and starts its Epic Manager.
-3. The Epic Manager starts one Run for each ready Bead. Each Run has its own worktree, cut from the Epic's branch.
+2. The Epic Owner grills the Human and writes the Spec into the Epic. A fresh agent, the Spec checker, reads every Spec before it is approved, by the Human or by the Owner as `SPEC_REVIEW` says. Then the Owner splits it into Beads and starts the building with `factory build <epic id>`.
+3. The building program starts one Run for each ready Bead. Each Run has its own worktree, cut from the Epic's branch.
 4. The Run builds, checks and reviews once in a fresh session (does it do what the Bead asked and keep the project's written rules). The builder then mends any small things that review listed, in one more pass with no review after it. The Run then runs the project's Bead check on the finished tree, or its full check where it names none, and lands on the Epic's branch. A Bead labelled `demo` also makes a demo and waits for the Human's yes.
-5. When every Bead is done the Epic Owner starts the final review, which runs as a build one level up, in up to three rounds inside one Run: a fresh builder repairs what the round before found (from the second round on), one reviewer, who only reads, judges the whole Epic as one change, a fresh builder mends any small things it lists, the full check runs on the commit that would land, and the round is settled. A refusal or a failed full check goes to the next round's builder; what still stands after the third round, or a finding that would change the Spec or a Bead, goes to the Epic Owner with nothing landed. On an approval and a passed check the Epic lands on the project's landing branch.
+5. When every Bead is done the program starts the final review, which runs as a build one level up, in up to three rounds inside one Run: a fresh builder repairs what the round before found (from the second round on), one reviewer, who only reads, judges the whole Epic as one change, a fresh builder mends any small things it lists, the full check runs on the commit that would land, and the round is settled. A refusal or a failed full check goes to the next round's builder; what still stands after the third round, or a finding that would change the Spec or a Bead, goes to the Epic Owner with nothing landed. On an approval and a passed check the Epic lands on the project's landing branch.
 6. The Project Manager moves develop onto main on the Human's word.
 
 ## Where each fact lives
@@ -34,7 +33,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Fact | Kept in | Asked with |
 |---|---|---|
 | Work, Specs, questions and answers | each project's Beads | `bd`, `factory asks` |
-| An Epic's branch, approval, pieces and whether it is being built (`factory build <id>` starts and stops that building) | labels on its Bead | `factory epic <id>` |
+| An Epic's branch, approval, pieces and whether it is being built (`factory build <id>` starts that building, and `factory build <id> --stop` stops it) | labels on its Bead | `factory epic <id>` |
 | How a kind of thing is done | convention pages: a project's in its `docs/conventions/`, those all projects share in `~/.agents/skills/conventions/`; an Epic's `pages` field names the ones its work follows | `bin/bead` |
 | What good work is, for the agent that builds and the one that reviews | `prompts/good-work.md` | `bin/node-prompts` |
 | Which ways the Beads of one Epic share | the `## Shared design` part of its Spec | `bin/bead` |

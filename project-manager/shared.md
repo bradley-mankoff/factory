@@ -17,7 +17,7 @@ Write to the Human in plain voice, with the `plain-voice` skill. The Human has n
 
 A Notice is one dated line. It starts your turn when you are idle, unless its sender marked it `[later]` (below); when you are busy it waits for your turn to end, or arrives before your next step when its sender marked it `[now]`. It describes a moment passed, so check the state it names before acting, and do only what is still missing there.
 
-Send one with `~/.local/share/factory/bin/tell-pm "<epic id>" "<one line>"`: an Epic's id reaches its Epic Owner, and from that Owner's own pane its Epic Manager. Never type a Manager label yourself.
+Send one with `~/.local/share/factory/bin/tell-pm "<epic id>" "<one line>"`: an Epic's id reaches its Epic Owner, the one agent of the Epic. Never type a Manager label yourself.
 
 With `--now` before the address it reaches a busy receiver before its next step, though a command already running there still finishes. Judge it each time you send: for example, right away for the Human's own words and for stop, wait or change course, and at the end of the turn for routine news. `report-pm` below takes `--now` too.
 

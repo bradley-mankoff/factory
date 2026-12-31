@@ -19,7 +19,7 @@
 # instead, so a gate's message can still name where the demo is.
 #
 # Nothing is printed when the folder holds no such demo for the Run: an address to a
-# missing file would fail the Human's tap. The Epic Manager deletes the demo once the
+# missing file would fail the Human's tap. The Epic Owner deletes the demo once the
 # gate's answer has been acted on, so a gate's link stops working after its answer, as
 # it should. The exit status is 0 with a demo or without, so a caller that only wants the
 # address reads empty output as "none".

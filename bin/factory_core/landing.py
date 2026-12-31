@@ -15,7 +15,7 @@ unused:
 No question goes to the Human for an Epic: the demos he approved were its pieces. One approval lands
 once, so the next landing needs a new review.
 
-The Epic Manager's worktree lands through bin/land, the way the project lands. A landing that does not
+The Epic Owner's worktree lands through bin/land, the way the project lands. A landing that does not
 apply cleanly to the destination's newest tip is no failure: a factory-resolver Run starts on the Epic
 branch, settles the clash and lands the Epic through this command again, and the approval waits. The
 same happens when the two join cleanly, each passes the project's check, and the joined tree fails it.
@@ -190,11 +190,11 @@ def require_no_open_ask(repo, epic):
 def require_epic_ready(repo, epic):
     """Ends the command unless factory_core.epic_ready passes for the Epic.
 
-    The check is the one `bin/epic-ready` answers for an Epic Manager
-    before its ready-to-land Notice, so the Manager's word and this landing
-    cannot disagree about whether anything under the Epic still blocks closing
-    it. It runs before any git command moves a branch and before the epic
-    review's approval is spent: a failure prints the check's own lines naming
+    The check is the one `bin/epic-ready` answers for the Epic Owner and
+    `factory_core/building.py` asks before it starts an Epic's final review, so
+    those callers and this landing cannot disagree about whether anything under
+    the Epic still blocks closing it. It runs before any git command moves a
+    branch and before the epic review's approval is spent: a failure prints the check's own lines naming
     each blocking child by id, title and status — or its one sentence when the
     Epic branch's local and origin tips differ, or its one sentence saying origin
     could not be fetched when its fetch from origin fails — and leaves the approval
@@ -446,7 +446,7 @@ def start_resolver(main, epic, branch, target, pane, follows=""):
     the clash and, on its review's approval, moves the Epic's approval to the resolved
     head and lands the Epic through this command again (fac-as77.92.2). It starts from
     the Epic branch against that destination, named the way an
-    epic review starts, with the Epic Manager's pane and the Epic id as the Run's
+    epic review starts, with the Epic Owner's pane and the Epic id as the Run's
     message, so bin/finish can compose its Notice. True only when Archon accepted the
     start or queued it; a start Archon refuses, or no Archon to ask, is False, and the
     caller reports the landing's own refusal instead of a start that never happened.
@@ -504,10 +504,10 @@ def resolver_under_way(project, follows):
 def close_epic_tab(main, epic):
     """Closes the Epic's whole tab through herdr, or says plainly why it did not.
 
-    The tab is the one whose panes carry the Epic Manager's or the Epic Owner's name, found in the one
-    `herdr pane list` its launcher reads panes from: closing that tab closes both
-    panes with it, so neither Manager is left standing over a landed Epic
-    (fac-as77.81.6). Each distinct tab those panes name is closed once; a pane
+    The tab is the one whose pane carries the Epic Owner's name, found in the one
+    `herdr pane list` its launcher reads panes from: closing that tab closes its pane
+    with it, so no Manager is left standing over a landed Epic
+    (fac-as77.81.6, fac-as77.189.8). Each distinct tab that pane names is closed once; a pane
     herdr named no tab for is closed itself. A tab already gone is no failure:
     the Epic has landed either way, and the line says so. Returns True when every tab
     or pane that stood was closed or was already gone, and False when no herdr was
@@ -516,9 +516,8 @@ def close_epic_tab(main, epic):
     cannot be read is not a tab already gone: herdr may hold the tab open still, so
     it is a failure like a refused close, never evidence the tab stands closed.
     """
-    em_pane = label_for(main, epic)
     eo_pane = label_for(main, epic, "eo")
-    wanted = [pane for pane in (em_pane, eo_pane) if pane]
+    wanted = [eo_pane] if eo_pane else []
     pane_names = ", ".join(wanted) or f"none bin/pm-pane could name for {epic}"
     herdr = find_herdr()
     if not herdr:
@@ -546,8 +545,8 @@ def close_epic_tab(main, epic):
         if label in wanted and label not in found:
             found[label] = entry
     if not found:
-        named = " or ".join(pane for pane in (eo_pane, em_pane) if pane) or f"for {epic} that bin/pm-pane could name"
-        print(f"factory: no running Epic Owner or Epic Manager pane named {named}, so no tab was closed.")
+        named = eo_pane or f"for {epic} that bin/pm-pane could name"
+        print(f"factory: no running Epic Owner pane named {named}, so no tab was closed.")
         return True
 
     def close_one(kind, target, names):
@@ -681,7 +680,7 @@ def land_epic(epic, onto=None):
     if not branch:
         sys.exit(
             f"factory: {epic} names no Epic branch, so nothing was landed. "
-            f"Open its Epic Manager first: em {epic}."
+            f"Open its Epic Owner first: em {epic}."
         )
     # Before any git command moves a branch and before the epic review's approval is
     # spent: an open Ask on the Epic or a Bead under it refuses the landing, so the
@@ -694,7 +693,7 @@ def land_epic(epic, onto=None):
     git_at(main, "fetch", "-q", "origin")
     target = onto or project_landing_branch(main)
     # The approval gate reads the branch's head where the repo names it, before the
-    # Epic Manager's worktree is consulted: a landing that already happened removed
+    # Epic Owner's worktree is consulted: a landing that already happened removed
     # that worktree, and the refusal for landing again on the spent approval must
     # still name the approval, not the missing worktree.
     head = branch_head(main, branch)
@@ -708,7 +707,7 @@ def land_epic(epic, onto=None):
     worktree = epic_worktree(main, epic)
     if not os.path.exists(os.path.join(worktree, ".git")):
         sys.exit(
-            f"factory: approval is recorded, but {epic}'s Epic Manager worktree is gone at "
+            f"factory: approval is recorded, but {epic}'s Epic Owner worktree is gone at "
             f"{worktree}, so its branch {branch} cannot land from it and nothing was landed"
         )
     _, worktree_branch = git_at(worktree, "branch", "--show-current")
@@ -730,18 +729,18 @@ def land_epic(epic, onto=None):
     # Read now, before bin/land moves origin's refs, and used after the landing
     # below: commits origin does not have then (fac-as77.71.2).
     unpushed = commits_origin_does_not_have(worktree)
-    # The Run message bin/land reads the Bead from names the Epic Manager's pane before
+    # The Run message bin/land reads the Bead from names the Epic Owner's pane before
     # the Epic; where bin/pm-pane names no pane it is the Epic alone.
-    epic_manager_pane = label_for(main, epic)
+    owner_pane = label_for(main, epic, "eo")
     landing = run_bin_land(
-        worktree, target, run_message(epic_manager_pane, epic), title=landing_title
+        worktree, target, run_message(owner_pane, epic), title=landing_title
     )
     if landing.status != 0:
         # A landing that does not apply cleanly to the destination's latest tip — the
         # squash landing's refusal, or the pull-request landing's same one for the
         # merge it tests before pushing or again after GitHub refuses it — is a
         # clash for the resolver agent, not a landing that failed: the resolver merges
-        # that tip into the Epic branch and settles it, so no Epic Manager stops and no
+        # that tip into the Epic branch and settles it, so no Epic Owner stops and no
         # person merges by hand. The approval stands unused and the Epic stays open
         # here; the resolver's approval moves it to the resolved head when it lands
         # the Epic through this command again (fac-as77.92.2). Two sides that pass the
@@ -761,7 +760,7 @@ def land_epic(epic, onto=None):
                 "of the two passes it by itself. The failing check's whole output is saved at "
                 f"{os.path.join(landing.folder, 'squash-check-output')}"
             ))
-        if misfit and start_resolver(main, epic, branch, target, epic_manager_pane):
+        if misfit and start_resolver(main, epic, branch, target, owner_pane):
             print(
                 f"factory: {epic}'s branch onto {target} {misfit}, so factory land started "
                 f"the factory-resolver Workflow on {branch} against {target}; the Epic stays open with "

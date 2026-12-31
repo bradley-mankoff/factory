@@ -71,7 +71,7 @@ type Harness = {
 	/** What the stand-in herdr was asked, or nothing when it was asked nothing. */
 	herdrLog: () => string;
 	/** The pane bin/pm-pane names for this Epic's Epic Manager, or its Epic Owner where `eo` is given. */
-	managerPane: (epic: string, role?: "em" | "eo") => string;
+	managerPane: (epic: string, role?: "eo") => string;
 	/** The pane bin/pm-pane names for this project's Project Manager. */
 	projectManagerPane: () => string;
 	/** Whether any Notice line has been left for this pane. */
@@ -193,8 +193,8 @@ function makeHarness(): Harness {
 		return existsSync(path) ? readFileSync(path, "utf8") : "";
 	};
 
-	const managerPane = (epic: string, role?: "em" | "eo") => {
-		const args = role ? [dir, epic, role] : [dir, epic];
+	const managerPane = (epic: string, role?: "eo") => {
+		const args = [dir, epic, role ?? "eo"];
 
 		return execFileSync(join(repoRoot, "bin", "pm-pane"), args, { encoding: "utf8" }).trim();
 	};
@@ -430,64 +430,64 @@ void test("a rejected gated Run whose Human gave no reason still says it was rej
 });
 
 /**
- * A gated Run of this workflow, started from the Epic Manager pane of Epic fac-1 for its Bead
- * fac-1.1, run through bin/finish while the Epic Manager's pane runs, with the Epic Owner's
- * too when `running` is "both". Returns the result and the two pane names.
+ * A gated Run of this workflow, started from the Epic Owner pane of Epic fac-1 for its Bead
+ * fac-1.1 (the building program starts it there, fac-as77.189.8), run through bin/finish while
+ * the Epic Owner's pane runs, with the Project Manager's too when `running` is "both". Returns
+ * the result and the pane names.
  */
 function runGatedUnderEpic(h: Harness, workflow: string, running: "both" | "manager") {
 	const ownerPane = h.managerPane("fac-1", "eo");
-	const emPane = h.managerPane("fac-1");
+	const pmPane = h.projectManagerPane();
 
-	h.runningPanes(running === "both" ? [emPane, ownerPane] : [emPane]);
+	h.runningPanes(running === "both" ? [ownerPane, pmPane] : [ownerPane]);
 
 	const result = h.run(workflow, {
-		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
+		ARGUMENTS: `${ownerPane} \u00b7 fac-1.1`,
 		...h.beads([
 			{ id: "fac-1", issue_type: "epic" },
 			{ id: "fac-1.1", issue_type: "task", parent: "fac-1" },
 		]),
 	});
 
-	return { result, ownerPane, emPane };
+	return { result, ownerPane, pmPane };
 }
 
-void test("a rejected gated Run's Notice goes to its Epic's running Epic Owner and nothing to its Epic Manager", () => {
-	// A rejection needs judgment about the rework, so it goes to the Epic Owner rather
-	// than back to the Epic Manager that started the Run, which hears nothing until
-	// the Owner tells it the next step (fac-as77.81.4). The Epic Manager started this
-	// Run from its own pane, and its Epic's Owner pane is running beside it.
+void test("a rejected gated Run's Notice goes to its Epic's running Epic Owner and nothing to its Project Manager", () => {
+	// A rejection needs judgment about the rework, so it goes to the Epic Owner, the one agent
+	// of the Epic that started the Run, and the Project Manager hears nothing (fac-as77.81.4,
+	// fac-as77.189.8).
 	const h = makeHarness();
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build", "both");
+	const { result, ownerPane, pmPane } = runGatedUnderEpic(h, "factory-build", "both");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h, ownerPane),
 		"Run run-123 (factory-build) for Bead fac-1.1 was rejected at the gate and did not land: The output format feels wrong.",
 	);
-	assert.equal(h.hasNotice(emPane), false, "the Epic Manager gets no copy of its rejected Run's Notice");
+	assert.equal(h.hasNotice(pmPane), false, "the Project Manager gets no copy of its rejected Run's Notice");
 });
 
-void test("an approved gated Run's Notice goes to its Epic Manager even while its Epic Owner runs", () => {
-	// An approval needs no judgment about rework, so the ending goes to the Epic
-	// Manager that started the Run, as it always has, and the running Owner gets no
-	// copy (fac-as77.81.4). The gate approved, the land node landed, and the landing
-	// note is the ending the Notice reports.
+void test("an approved gated Run's Notice goes to the Epic Owner that started it, even while its Project Manager runs", () => {
+	// An approval needs no judgment about rework, so the ending goes to the pane that started
+	// the Run -- the Epic Owner, the program having started it there -- and the Project Manager
+	// gets no copy (fac-as77.81.4, fac-as77.189.8). The gate approved, the land node landed,
+	// and the landing note is the ending the Notice reports.
 	const h = makeHarness();
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landed", "yes\n");
 
-	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build", "both");
+	const { result, ownerPane, pmPane } = runGatedUnderEpic(h, "factory-build", "both");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
-		noticeText(h, emPane),
+		noticeText(h, ownerPane),
 		"Run run-123 (factory-build) for Bead fac-1.1 merged pull request https://github.com/example/factory/pull/7 into main.",
 	);
-	assert.equal(h.hasNotice(ownerPane), false, "the Epic Owner gets no copy of an approved Run's Notice");
+	assert.equal(h.hasNotice(pmPane), false, "the Project Manager gets no copy of an approved Run's Notice");
 });
 
 void test("a rejected gated Run's Notice goes to its Epic's stopped Epic Owner and opens it", async () => {
@@ -499,16 +499,15 @@ void test("a rejected gated Run's Notice goes to its Epic's stopped Epic Owner a
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 	const ownerPane = h.managerPane("fac-1", "eo");
-	const emPane = h.managerPane("fac-1");
+	const pmPane = h.projectManagerPane();
 	await h.stoppedPanes([ownerPane]);
 
 	const result = h.run("factory-build", {
-		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
+		ARGUMENTS: `${ownerPane} \u00b7 fac-1.1`,
 		...h.beads([
 			{ id: "fac-1", issue_type: "epic" },
 			{ id: "fac-1.1", issue_type: "task", parent: "fac-1" },
 		]),
-		...h.runningPanes([emPane]),
 	});
 
 	assert.equal(result.status, 0, result.stderr);
@@ -516,55 +515,52 @@ void test("a rejected gated Run's Notice goes to its Epic's stopped Epic Owner a
 		noticeText(h, ownerPane),
 		"Run run-123 (factory-build) for Bead fac-1.1 was rejected at the gate and did not land: The output format feels wrong.",
 	);
-	assert.equal(h.hasNotice(emPane), false, "the Epic Manager gets no copy of its rejected Run's Notice");
+	assert.equal(h.hasNotice(pmPane), false, "the Project Manager gets no copy of its rejected Run's Notice");
 	assert.match(result.stdout, new RegExp(`started ${ownerPane} in pane`), "the stopped Owner was opened");
 	assert.match(h.herdrLog(), /^pane run /m);
 });
 
-void test("a rejected gated Run's Notice stays with its Epic Manager when its Epic is closed, though its Owner has run and stopped", async () => {
+void test("a rejected gated Run's Notice goes to the pane that started it when its Epic is closed, though its Owner has run and stopped", async () => {
 	const h = makeHarness();
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 	const ownerPane = h.managerPane("fac-1", "eo");
-	const emPane = h.managerPane("fac-1");
+	const pmPane = h.projectManagerPane();
 	await h.stoppedPanes([ownerPane]);
 
 	const result = h.run("factory-build", {
-		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
+		ARGUMENTS: `${ownerPane} \u00b7 fac-1.1`,
 		...h.beads([
 			{ id: "fac-1", issue_type: "epic", status: "closed" },
 			{ id: "fac-1.1", issue_type: "task", parent: "fac-1" },
 		]),
-		...h.runningPanes([emPane]),
 	});
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
-		noticeText(h, emPane),
+		noticeText(h, ownerPane),
 		"Run run-123 (factory-build) for Bead fac-1.1 was rejected at the gate and did not land: The output format feels wrong.",
 	);
-	assert.equal(h.hasNotice(ownerPane), false, "a closed Epic's stopped Owner is not addressed");
+	assert.equal(h.hasNotice(pmPane), false, "the Project Manager gets no copy of a closed Epic's rejected Run's Notice");
 });
 
-void test("a rejected gated Run's Notice stays with its Epic Manager when its Epic has never had an Owner", () => {
-	// An Epic opened before Owners existed has never had an Owner, so its rejected
-	// Run's Notice keeps the routing it always had: the pane the Run started from,
-	// its Epic Manager, which decides the rework as it did before Owners existed
-	// (fac-as77.81.4).
+void test("a rejected gated Run's Notice goes to the pane that started it when only that pane runs", () => {
+	// Only the pane that started the Run runs -- the Epic Owner's, the program having
+	// started it there -- so the rejection goes to that pane (fac-as77.81.4, fac-as77.189.8).
 	const h = makeHarness();
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build", "manager");
+	const { result, ownerPane, pmPane } = runGatedUnderEpic(h, "factory-build", "manager");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
-		noticeText(h, emPane),
+		noticeText(h, ownerPane),
 		"Run run-123 (factory-build) for Bead fac-1.1 was rejected at the gate and did not land: The output format feels wrong.",
 	);
-	assert.equal(h.hasNotice(ownerPane), false, "no Owner has ever run, so no Owner pane gets the Notice");
+	assert.equal(h.hasNotice(pmPane), false, "the Project Manager gets no copy of its rejected Run's Notice");
 });
 
 void test("a rejected Run of a person's own gated Workflow leaves its Notice for its Epic's running Epic Owner", () => {
@@ -576,14 +572,14 @@ void test("a rejected Run of a person's own gated Workflow leaves its Notice for
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "calc-build-gated", "both");
+	const { result, ownerPane, pmPane } = runGatedUnderEpic(h, "calc-build-gated", "both");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h, ownerPane),
 		"Run run-123 (calc-build-gated) for Bead fac-1.1 was rejected at the gate and did not land: The output format feels wrong.",
 	);
-	assert.equal(h.hasNotice(emPane), false, "the Epic Manager gets no copy of its rejected Run's Notice");
+	assert.equal(h.hasNotice(pmPane), false, "the Project Manager gets no copy of its rejected Run's Notice");
 });
 
 void test("a build whose spec review withheld approval for the first time says so and points at the findings on the Bead", () => {
@@ -1062,12 +1058,12 @@ for (const { ending, notes, says, landed } of resolverEndings) {
 
 			for (const [name, text] of Object.entries(notes)) {h.note(name, text);}
 
-			const [starter, owner, projectManager] = [h.managerPane("fac-1"), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
+			const [starter, owner, projectManager] = [h.projectManagerPane(), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
 
 			const result = h.run("factory-resolver", {
 				ARGUMENTS: `${starter} \u00b7 fac-1`,
 				...h.beads([{ id: "fac-1", issue_type: "epic" }]),
-				...h.runningPanes(ownerRuns ? [projectManager, starter, owner] : [projectManager, starter]),
+				...h.runningPanes(ownerRuns ? [starter, owner] : [starter]),
 			});
 
 			assert.equal(result.status, 0, result.stderr);
@@ -1078,7 +1074,7 @@ for (const { ending, notes, says, landed } of resolverEndings) {
 				assert.match(noticeText(h, hears), /the question is to be shown in full in the Manager's pane/, "the Notice carries the ending note's words saying the question is to be shown in full in the Manager's pane, to the Epic Owner or, where the Epic has no Owner that has run, to the Project Manager");
 			}
 
-			assert.deepEqual([starter, owner, projectManager].filter((pane) => h.hasNotice(pane)), [hears]);
+			assert.deepEqual([owner, projectManager].filter((pane) => h.hasNotice(pane)), [hears]);
 		}
 	});
 }
@@ -1089,13 +1085,12 @@ void test("a resolver that did not land leaves its Notice for its Epic's stopped
 	const h = makeHarness();
 	h.branch("factory-resolver-1795000000046");
 	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n");
-	const [starter, owner, projectManager] = [h.managerPane("fac-1"), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
+	const [starter, owner, projectManager] = [h.projectManagerPane(), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
 	await h.stoppedPanes([owner]);
 
 	const result = h.run("factory-resolver", {
 		ARGUMENTS: `${starter} \u00b7 fac-1`,
 		...h.beads([{ id: "fac-1", issue_type: "epic" }]),
-		...h.runningPanes([projectManager, starter]),
 	});
 
 	assert.equal(result.status, 0, result.stderr);
@@ -1110,13 +1105,13 @@ void test("a resolver that did not land leaves its Notice for the Project Manage
 	const h = makeHarness();
 	h.branch("factory-resolver-1795000000047");
 	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n");
-	const [starter, owner, projectManager] = [h.managerPane("fac-1"), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
+	const [starter, owner, projectManager] = [h.projectManagerPane(), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
 	await h.stoppedPanes([owner]);
 
 	const result = h.run("factory-resolver", {
 		ARGUMENTS: `${starter} \u00b7 fac-1`,
 		...h.beads([{ id: "fac-1", issue_type: "epic", status: "closed" }]),
-		...h.runningPanes([projectManager, starter]),
+		...h.runningPanes([starter]),
 	});
 
 	assert.equal(result.status, 0, result.stderr);

@@ -332,7 +332,6 @@ def _asked(archon, arguments, folder, env):
 def _env(repo, epic, branch):
     """The environment of the Owner's pane, as a start asked for here carries it."""
     env = dict(os.environ)
-    env.pop("FACTORY_EM_EPIC", None)
     env["FACTORY_PM_AGENT"] = _owner(repo, epic)
     env["FACTORY_EO_EPIC"] = epic
     env["FACTORY_PM_BRANCH"] = branch

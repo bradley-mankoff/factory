@@ -23,10 +23,6 @@
 # it. It takes any text on one line.
 PM_MODEL=chain/pm
 
-# Chain an Epic Manager starts on. The model an Epic Manager starts on, naming the role's Chain in
-# the Chains file the same way PM_MODEL does. It takes any text on one line.
-EM_MODEL=chain/em
-
 # Chain an Epic Owner starts on. The model an Epic Owner starts on, naming the role's own Chain in
 # the Chains file the same way PM_MODEL does. It takes any text on one line.
 EO_MODEL=chain/eo

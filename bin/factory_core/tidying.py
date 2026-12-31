@@ -18,8 +18,7 @@ works or has a prompt open, when a Run it started is going or waits at a gate, w
 of its own is open, when a line in its Notice file still waits for it (`_waiting_notice`: one
 never taken in, or one it took in less than a day ago but has not acted on), when it has been
 idle for less than two minutes, when its pane is in the tab on screen, and when it is the GM,
-which always stays. Above a staying Epic Manager stand its
-Epic Owner and its Project Manager; above a staying Epic Owner stands its Project Manager. A
+which always stays. Above a staying Epic Owner stands its Project Manager. A
 read that could not be made keeps everything it would have decided about: Archon unreadable
 asks nobody to close and opens nobody; herdr unreadable does the same whenever the panes must
 be read to decide -- a Manager to ask to close, a pane to settle, or a needed Manager that
@@ -48,9 +47,8 @@ going Run, the one whose question is open, and those above each. This holds in a
 below-the-floor project; a retired project is left out by this module itself, as above. The
 openings are taken one after another, each waited for until its Manager is ready -- so the
 seconds in its log line are the true time, and the next opening finds it on record and opens
-in its space beside it -- the Managers above first: Project Manager, Epic Owner, then Epic
-Manager, so one project's Managers share one space, named after the project, with the Epic
-Owner above its Epic Manager in one tab. A look that has spent ninety seconds on openings
+in its space beside it -- the Managers above first: Project Manager, then Epic Owner, so
+one project's Managers share one space, named after the project. A look that has spent ninety seconds on openings
 starts no further one and leaves the rest to the next look. The openings made while a closed
 Manager's pane is settled, for a line still waiting there, stand in that same list under the
 same ninety seconds and ten-minute note, so no Manager is started twice in one look for two
@@ -159,10 +157,9 @@ OPENED_AGAIN_FOR = 10 * 60
 # the other deadlines in this Mac's programs do.
 OPENINGS_FOR = 90
 # The order openings are taken in, the Managers above first, so one project's Managers share one
-# space and its Epic Owner stands above its Epic Manager: a Manager opened after another of the
-# project's is up is opened in that one's space, and the Epic Manager below its Owner. Any other
-# role follows, by label.
-ABOVE_FIRST = {"pm": 0, "eo": 1, "em": 2}
+# space: a Manager opened after another of the project's is up is opened in that one's space.
+# Any other role follows, by label.
+ABOVE_FIRST = {"pm": 0, "eo": 1}
 # This tidying's own sightings of died Managers' panes between looks, in the shape the
 # watchdog keeps in seen.json, judged by the same `managers.empty_look_counts`.
 SEEN_STAMP = os.path.join(FACTORY_ROOT, "watchdog", "tidying-seen.json")
@@ -208,8 +205,8 @@ def who_is_needed(everyone, going, asks_by_project, focused_panes, waiting=()):
     holds a line that still waits for a session to act on it (`_waiting_notice`, read by the
     caller, so this stays a pure function of its arguments); the Manager that started each
     going Run; the Manager each open question names in `asks_by_project` (project name to its
-    open Asks, as `asks.project_asks` answers them); and above each of those, its Epic Owner
-    and Project Manager, or its Project Manager. Pure, so the closing and the opening decide
+    open Asks, as `asks.project_asks` answers them); and above each of those, its Project
+    Manager where it is an Epic Owner. Pure, so the closing and the opening decide
     by the same rule: a project missing from `asks_by_project` simply offers no question
     here, and its caller keeps that project's Managers itself when their questions could not
     be read."""
@@ -232,14 +229,10 @@ def who_is_needed(everyone, going, asks_by_project, focused_panes, waiting=()):
                 needed.add(ask["asking_pane"])
 
     def above(manager):
-        """The labels standing above this Manager: its Epic Owner and Project Manager, or its
-        Project Manager alone."""
+        """The labels standing above this Manager: its Project Manager, where it is an Epic
+        Owner, and nothing above that."""
         labels = []
-        if manager.role == "em":
-            owner = next((each for each in people if each.role == "eo" and each.project == manager.project and each.epic == manager.epic), None)
-            if owner:
-                labels.append(owner.label)
-        if manager.role in ("em", "eo"):
+        if manager.role == "eo":
             project = next((each for each in people if each.role == "pm" and each.project == manager.project), None)
             if project:
                 labels.append(project.label)

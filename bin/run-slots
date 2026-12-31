@@ -55,7 +55,7 @@ five minutes ago, or never, so the screens stay true. A level Beads does not ans
 answer, or counts as P2 when it never had one. A folder that holds no Beads is no project: its starts
 are settled at P2 and bd is not asked. A resume's Bead, message and Workflow are read from its Run in
 Archon. A start that names no Bead, such as research, takes the level of the Epic the asking session
-names (FACTORY_EO_EPIC or FACTORY_EM_EPIC), or P2 with none. A start that names one never does, even while
+names (FACTORY_EO_EPIC), or P2 with none. A start that names one never does, even while
 its Bead cannot be read.
 
 **The answer.** Only Archon's own output accepts a start: the line that names the new Run's id, or the
@@ -239,7 +239,7 @@ def answered_levels(archon, request, beads):
         return answers
     else:
         asked_from = request["environment"]
-        piece = beads.get(asked_from.get("FACTORY_EO_EPIC") or asked_from.get("FACTORY_EM_EPIC") or "", {})
+        piece = beads.get(asked_from.get("FACTORY_EO_EPIC") or "", {})
         if piece.get("issue_type") != "epic":
             answer("piece", {})
             answer("epic", {})

@@ -989,16 +989,16 @@ void test("a store that cannot be written fails no turn", async () => {
 	}
 });
 
-void test("an Epic Manager's session row carries its Epic and its role", async () => {
+void test("an Epic Owner's session row carries its Epic and its role", async () => {
 	const machine = makeMachine();
-	const pi = startManagerSession(machine, { FACTORY_PM_AGENT: "em-calc-fac-9", FACTORY_EM_EPIC: "fac-9" });
+	const pi = startManagerSession(machine, { FACTORY_PM_AGENT: "eo-calc-fac-9", FACTORY_EO_EPIC: "fac-9" });
 
 	try {
 		await pi.ready();
-		const row = await waitForRow(() => sessionRecords(machine), (candidate) => candidate.kind === "manager", "the Epic Manager's session row");
-		assert.equal(row.pane, "em-calc-fac-9");
+		const row = await waitForRow(() => sessionRecords(machine), (candidate) => candidate.kind === "manager", "the Epic Owner's session row");
+		assert.equal(row.pane, "eo-calc-fac-9");
 		assert.equal(row.epic, "fac-9");
-		assert.equal(row.role, "em");
+		assert.equal(row.role, "eo");
 	} finally {
 		await pi.stop();
 		removeMachine(machine);
@@ -1900,15 +1900,15 @@ void test("a Project Manager session ends its turn with the out-of-work check fo
 	}
 });
 
-void test("an Epic Manager session ends its turn with no out-of-work check", async () => {
-	// The event is the Project Manager's: an Epic Manager sees only its own Epic, so
+void test("an Epic Owner session ends its turn with no out-of-work check", async () => {
+	// The event is the Project Manager's: an Epic Owner sees only its own Epic, so
 	// its turns never run the project's check (fac-as77.31.6).
 	const machine = makeMachine();
 	const stub = stubFactory(machine);
 
 	const pi = startManagerSession(
 		machine,
-		{ FACTORY_PM_AGENT: "em-calc-fac-9", FACTORY_STUB_LOG: stub.log, PATH: stub.childPath },
+		{ FACTORY_PM_AGENT: "eo-calc-fac-9", FACTORY_STUB_LOG: stub.log, PATH: stub.childPath },
 		outOfWorkExtension,
 	);
 

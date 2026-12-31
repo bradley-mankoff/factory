@@ -255,7 +255,7 @@ export default function record(pi: ExtensionAPI): void {
 
 		return [
 			sessionId, who.kind, "label" in who ? who.label : "", ctx.cwd, identity.role,
-			process.env.FACTORY_EO_EPIC ?? process.env.FACTORY_EM_EPIC ?? "", work.bead, "run" in who ? who.run : "", work.workflow, "node" in who ? who.node : "",
+			process.env.FACTORY_EO_EPIC ?? "", work.bead, "run" in who ? who.run : "", work.workflow, "node" in who ? who.node : "",
 			identity.login, identity.model, identity.thinking, String(process.pid), pidStarted(), startedAt, new Date().toISOString(), lastAnswerAt, endedAt,
 		];
 	};

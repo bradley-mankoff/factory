@@ -15,7 +15,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-export type Role = "gm" | "pm" | "eo" | "em";
+export type Role = "gm" | "pm" | "eo";
 
 export type Who =
 	| { kind: "manager"; label: string; role: Role; epic: string }
@@ -54,7 +54,7 @@ function runNode(): string {
 function roleOf(label: string): Role {
 	const head = label.split("-", 1)[0];
 
-	return head === "gm" || head === "eo" || head === "em" ? head : "pm";
+	return head === "gm" || head === "eo" ? head : "pm";
 }
 
 export function whoAmI(): Who {
@@ -74,5 +74,5 @@ export function whoAmI(): Who {
 	// its number -- inherited mismatch and unset alike -- is an agent the Manager sent.
 	if (process.env.FACTORY_MANAGER_PID !== own) {return { kind: "helper", label, run, node: "" };}
 
-	return { kind: "manager", label, role: roleOf(label), epic: process.env.FACTORY_EO_EPIC ?? process.env.FACTORY_EM_EPIC ?? "" };
+	return { kind: "manager", label, role: roleOf(label), epic: process.env.FACTORY_EO_EPIC ?? "" };
 }

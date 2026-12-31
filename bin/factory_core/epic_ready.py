@@ -1,11 +1,12 @@
 """Whether an Epic is ready to land, answered in seconds with no model call.
 
-bin/epic-ready asks `ready_to_land` for an Epic Manager and `factory land` asks it in
-its own process. It answers True, and says nothing, only when every child Bead of the
+bin/epic-ready asks `ready_to_land` for the Epic Owner, `factory land` asks it in
+its own process, and `factory_core/building.py` asks it before it starts an
+Epic's final review. It answers True, and says nothing, only when every child Bead of the
 Epic is closed or carries the `after-landing` label, the label `factory land` already
 leaves open on purpose for steps that follow the landing (fac-mre8.49), and -- where the
 Epic names an Epic branch in its `epic-branch:` label -- that branch's local tip and
-origin's tip name the same commit, fetched fresh from origin: an Epic Manager never
+origin's tip name the same commit, fetched fresh from origin: the Epic Owner never
 reports an Epic ready that origin does not hold, nor one whose local copy stands behind
 what origin holds (fac-as77.75).
 
@@ -15,10 +16,10 @@ origin could not be fetched; or, when the two tips differ, one naming the branch
 tips and saying to push or pull it until they match. A Beads read that cannot answer fails
 too, naming the Epic: a check that cannot see does not pass by guessing.
 
-The Epic Manager runs this before its ready-to-land Notice and sends that Notice
-only on a pass, and `factory land` runs the same check before it moves any branch,
-so a landing never half happens when a child still blocks closing the Epic
-(fac-as77.70.1). Deleting it would put the ready rule back into both callers.
+`factory_core/building.py` runs this before it starts an Epic's final review, and
+`factory land` runs the same check before it moves any branch, so a landing never
+half happens when a child still blocks closing the Epic (fac-as77.70.1). Deleting
+it would put the ready rule back into its callers.
 """
 import json
 import os
@@ -133,7 +134,7 @@ def ready_to_land(repo, epic):
         )
         return False
     # A stale or unpushed Epic branch is caught first, in its one sentence, so an
-    # Epic Manager never has to read a blocking-child list to learn the copy it
+    # Epic Owner never has to read a blocking-child list to learn the copy it
     # reports ready is not the copy origin holds (fac-as77.75).
     if report_epic_branch_not_ready(repo, epic, epic_branch_of(epic_bead)):
         return False

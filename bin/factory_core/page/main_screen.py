@@ -27,8 +27,8 @@ def managers_of_epics_up(repos, up):
     """Each listed project's Managers of Epics that run, as {label, epic, role} each, whatever their role,
     from the Managers already read for this build (`up`).
 
-    An Epic Manager and an Epic Owner alike: either running is something going on in its Epic,
-    and the page's Epic sections are for Epics, never for the Manager that happens to run there.
+    An Epic Owner running is something going on in its Epic, and the page's Epic sections
+    are for Epics, never for the Manager that happens to run there.
     """
     names = {project_name(repo) for repo in repos}
     by_project = {}
@@ -412,9 +412,7 @@ def build_data(standing_projects=frozenset()):
         bead_reads[beads_folder(repo)] = (state.get("_read_signature"), state.get("_read_taken_at"))
         name = project_name(repo)
         runs = runs_by_project.get(name, [])
-        # An Epic section's Manager row comes from its Epic Owner alone: an Epic
-        # Manager up gives the Epic a section but no row, as the page has no
-        # Epic Manager section to put one in any more.
+        # An Epic section's Manager row comes from its Epic Owner alone.
         panes = managers_by_project.get(name, [])
         held_epics = {pane["epic"] for pane in panes if pane["epic"]}
         owners = {

@@ -2081,130 +2081,6 @@ void test("factory answer for a linked checkout's Project Manager that is not ru
 	}
 });
 
-void test("factory answer for an Epic Manager that is not running starts that Epic Manager when its Epic is open", () => {
-	// The asking pane is em-calc-fac-epic and fac-9 sits under the open Epic fac-epic: the
-	// Epic Manager is told first, then started in its worktree, with its Epic and branch
-	// exported (fac-mre8.35, fac-as77.179.6).
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.beads({
-			[repo]: {
-				list: [],
-				comments: {
-					"fac-9": [
-						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "em-calc-fac-epic") },
-					],
-				},
-				labels: { "fac-9": ["waiting-on-human"] },
-				show: {
-					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
-					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "open", labels: ["epic-branch:fac-epic-work"] }],
-				},
-			},
-		});
-		makeGitRepo(repo);
-		const worktree = join(mac.dir, "home", ".local", "share", "factory", "epics", "calc", "fac-epic");
-		addLinkedWorktree(repo, worktree);
-		mac.stoppedManager("em-calc-fac-epic", { role: "em", folder: worktree, epic: "fac-epic", branch: "fac-epic-work" });
-		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
-		mac.setEnv({
-			HERDR_PANES: "[]",
-			HERDR_STATUS_FILE: join(noticesDir, "em-calc-fac-epic.status"),
-			HERDR_NOTICE_FILE: join(noticesDir, "em-calc-fac-epic.md"),
-		});
-
-		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
-
-		assert.equal(result.status, 0, result.stderr);
-		const calls = mac.herdrCalls();
-		assert.ok(calls.includes(`workspace create --cwd ${realpathSync(worktree)} --label calc --no-focus`), "the space opens in the Epic's worktree and is named after the project");
-		assert.ok(
-			calls.some(
-				(call) =>
-					call.startsWith("pane run w9-1 FACTORY_EM_EPIC=fac-epic FACTORY_PM_BRANCH=fac-epic-work ") &&
-					call.includes("project-manager/start"),
-			),
-			"the Epic Manager starts as its Epic's Manager, on its branch",
-		);
-		assert.equal(calls.some((call) => call.startsWith("pane wait-output")), false, "no footer wait: the session taking its Notices is the readiness proof, whatever role its footer shows");
-		assert.equal(calls.filter((call) => call.startsWith("workspace create")).length, 1, "one space is opened, by the one function that opens Managers");
-		assert.ok(calls.includes("notice lines when ready: 1"), "the line was in the file before herdr was asked to start the Epic Manager");
-		assert.match(result.stdout, /started em-calc-fac-epic/, "the command prints which Manager it started");
-		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["em-calc-fac-epic.md"], "only the Epic Manager is told");
-		assert.match(mac.notice("em-calc-fac-epic").trim(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \[now\] The Human answered Ask fac-9 in calc: feed_id wins\.$/);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory answer for a stopped Epic Manager beside its running Project Manager writes the line first, then opens it in a tab in their space, on its conversation", () => {
-	// The asking Epic Manager has stopped, and the project's Project Manager runs in space
-	// w1: the answer's [now] line is in the Epic Manager's Notice file before herdr is
-	// asked, and tell-pm's one opening function puts it in a tab in w1, started on its last
-	// conversation (--session), not in a new space of its own (fac-as77.179.6).
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.beads({
-			[repo]: {
-				list: [],
-				comments: {
-					"fac-9": [
-						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "em-calc-fac-epic") },
-					],
-				},
-				labels: { "fac-9": ["waiting-on-human"] },
-				show: {
-					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
-					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "open", labels: ["epic-branch:fac-epic-work"] }],
-				},
-			},
-		});
-		makeGitRepo(repo);
-		const worktree = join(mac.dir, "home", ".local", "share", "factory", "epics", "calc", "fac-epic");
-		addLinkedWorktree(repo, worktree);
-		const conversation = join(mac.dir, "em-conversation.jsonl");
-		writeFileSync(conversation, "{}\n");
-		mac.stoppedManager("em-calc-fac-epic", { role: "em", folder: worktree, epic: "fac-epic", branch: "fac-epic-work", session: conversation });
-		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
-		mac.setEnv({
-			HERDR_PANES: JSON.stringify([{ label: "pm-calc", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "t1" }]),
-			HERDR_STATUS_FILE: join(noticesDir, "em-calc-fac-epic.status"),
-			HERDR_NOTICE_FILE: join(noticesDir, "em-calc-fac-epic.md"),
-		});
-
-		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.equal(result.stderr, "", "a plain success warns of nothing");
-		const calls = mac.herdrCalls();
-		assert.ok(
-			calls.includes(`tab create --workspace w1 --cwd ${realpathSync(worktree)} --label fac-epic --no-focus`),
-			"the Epic Manager opens in a tab in its project's space, where its Project Manager runs",
-		);
-		assert.equal(calls.some((call) => call.startsWith("workspace create")), false, "no new space is made beside the project's own");
-		assert.ok(
-			calls.some(
-				(call) =>
-					call.startsWith("pane run w9-1 FACTORY_EM_EPIC=fac-epic FACTORY_PM_BRANCH=fac-epic-work ") &&
-					call.includes("project-manager/start") &&
-					call.includes(`--session ${conversation}`),
-			),
-			"the Epic Manager starts on its last conversation",
-		);
-		assert.ok(calls.includes("notice lines when ready: 1"), "the line was in the file before herdr was asked to start the Epic Manager");
-		assert.match(result.stdout, /started em-calc-fac-epic/, "the command prints which Manager it started");
-		assert.match(mac.notice("em-calc-fac-epic").trim(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \[now\] The Human answered Ask fac-9 in calc: feed_id wins\.$/);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
 for (const { what, root, profileLines } of [
 	{ what: "paused", root: { id: "calc-root", issue_type: "epic", status: "deferred", priority: 2, labels: ["project-root"] }, profileLines: [] },
 	{ what: "below the priority floor", root: { id: "calc-root", issue_type: "epic", status: "open", priority: 2, labels: ["project-root"] }, profileLines: ["PRIORITY_FLOOR=P1"] },
@@ -2406,7 +2282,7 @@ void test("factory answer for an Epic Owner that is not running starts that Epic
 	// The asking pane is eo-calc-fac-epic and fac-9 sits under the open Epic
 	// fac-epic: the Epic Owner is started in its worktree, as an Owner with its
 	// Epic and branch exported, and told first -- not the Project Manager
-	// (fac-as77.81.3, fac-as77.179.6), as an em- pane is handled.
+	// (fac-as77.81.3, fac-as77.179.6).
 	const mac = makeMac();
 
 	try {
@@ -2508,10 +2384,10 @@ void test("factory answer for an Epic Owner whose newest record names no convers
 	}
 });
 
-// Starting an Epic Manager or Epic Owner for a closed Epic would resume finished work:
+// Starting an Epic Owner for a closed Epic would resume finished work:
 // the otherwise case, the project's Project Manager, is started and told instead
 // (fac-mre8.35, fac-as77.81.3).
-for (const role of ["em", "eo"]) {
+for (const role of ["eo"]) {
 	void test(`factory answer for an ${role}- pane whose Epic is closed starts the project's Project Manager instead`, () => {
 		const mac = makeMac();
 

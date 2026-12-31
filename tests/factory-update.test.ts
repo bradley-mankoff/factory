@@ -97,7 +97,7 @@ const releaseTree = (releases: string, version: string, marker: string): void =>
 const setupModelsCommand = "~/.local/share/factory/release/scripts/setup models --yes";
 
 /** Every role the Factory uses, written out as a literal, so a test does not agree with the code by construction. */
-const allFactoryRoles = ["pm", "em", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
+const allFactoryRoles = ["pm", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 /** Writes the stand-in Mac's Chains file — the file its Profile names — holding one model for every role but the ones given. */
 const writeMacChains = (mac: Mac, missing: Array<string>): void => {

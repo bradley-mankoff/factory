@@ -64,8 +64,9 @@ void test("install seeds landing from work, review from the old spec-review line
 
 		installOk(mac);
 
+		const { em: _gone, ...rolesBeforeEm } = rolesBefore;
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {
-			...rolesBefore,
+			...rolesBeforeEm,
 			landing: [
 				{ model: "test/work", thinking: "medium" },
 				{ model: "test/work-fallback", thinking: "low" },
@@ -73,14 +74,14 @@ void test("install seeds landing from work, review from the old spec-review line
 			review: [{ model: "test/spec-review", thinking: "high" }],
 			"work-advisor": [{ model: "test/spec-review", thinking: "high" }],
 			"spec-check": [{ model: "test/spec-review", thinking: "high" }],
-		}, "landing holds what work holds, review holds what the old spec-review line holds, and work-advisor and spec-check hold what review holds, the old lines still stand, and every other key is unchanged");
+		}, "landing holds what work holds, review holds what the old spec-review line holds, and work-advisor and spec-check hold what review holds; the gone em line is taken out, the other old lines still stand, and every other key is unchanged");
 
 		const missing = spawnSync(join(repoRoot, "bin", "missing-model-roles"), [chainsFile(mac)], { encoding: "utf8" });
 		assert.equal(missing.status, 0, "no role is reported missing after the seeding");
 		assert.equal(missing.stdout, "", "no role is named as missing");
 
 		const changed = writeChains(mac, {
-			...rolesBefore,
+			...rolesBeforeEm,
 			work: [{ model: "test/new-work", thinking: "low" }],
 			landing: [{ model: "test/new-landing", thinking: "high" }],
 			review: [{ model: "test/new-review", thinking: "low" }],

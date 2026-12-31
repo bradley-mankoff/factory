@@ -44,7 +44,7 @@ LANDING_USED = "landing-used"
 
 
 # The label a Bead carries when its steps follow its landing, so the landing leaves it
-# open for the Epic Manager's steps after it (bin/close-bead reads the same label
+# open for the Epic Owner's steps after it (bin/close-bead reads the same label
 # for a Bead's own Run; fac-enj). A landing `factory land` reads it on an Epic's
 # children: every open child carrying it means the Epic itself stays open for them
 # (fac-mre8.49).
