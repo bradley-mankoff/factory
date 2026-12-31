@@ -1,6 +1,6 @@
 /**
  * The page that tells a newcomer what the Factory runs, contacts and records before
- * saying yes (fac-as77.218.3): one Markdown file at the repo root, named by the
+ * saying yes (fac-as77.218.3, fac-as77.218.4): one Markdown file at the repo root, named by the
  * installer, the README and the setup guide. The seam is installation, as for the
  * other install tests: scripts/install.sh runs on a stand-in Mac with every part
  * on, and the test reads the login jobs it leaves behind, the ports install pins
@@ -81,6 +81,57 @@ void test("every login job install leaves with every part on is named on the pag
 /** Every Markdown link in `file` that leads to the page, as written. */
 const pageLinksIn = (file: string): Array<string> =>
 	[...readFileSync(join(repoRoot, file), "utf8").matchAll(/\]\(([^)]*PRIVACY\.md[^)]*)\)/g)].map((match) => match[1]);
+
+/** The page between two headings, the first heading included. */
+const section = (text: string, from: string, to: string): string => {
+	const start = text.indexOf(from);
+	assert.ok(start >= 0, `the page has the part starting ${from}`);
+	const end = text.indexOf(to, start);
+	assert.ok(end > start, `the page has the part starting ${to}`);
+
+	return text.slice(start, end);
+};
+
+void test("the page names the Factory's public GitHub repo in what leaves this Mac", () => {
+	const leaves = section(page(), "## What leaves this Mac, and when", "## What is recorded, and where");
+	assert.ok(leaves.includes("github.com/bradley-mankoff/factory"), "what leaves this Mac names the Factory's public GitHub repo");
+});
+
+void test("the page names ~/.claude/projects in what is recorded and in what install changes outside the Factory's folders, with Claude Code's directory documentation linked", () => {
+	const text = page();
+	const recorded = section(text, "## What is recorded, and where", "### Whether you are at the Mac");
+	assert.ok(recorded.includes("~/.claude/projects"), "what is recorded names ~/.claude/projects");
+	assert.ok(recorded.includes("https://code.claude.com/docs/en/claude-directory"), "Claude Code's directory documentation is linked");
+	const outside = section(text, "## What install changes outside the Factory's own folders", "## Turning things off");
+	assert.ok(outside.includes("~/.claude/projects"), "what install changes outside the Factory's folders names ~/.claude/projects");
+});
+
+void test("the page links GitHub's telemetry page in the GitHub tool's usage-count entry", () => {
+	const leaves = section(page(), "## What leaves this Mac, and when", "## What is recorded, and where");
+	const entry = leaves.slice(leaves.indexOf("*The GitHub tool* \u2014 switched off"), leaves.indexOf("*Archon* \u2014 off"));
+	assert.ok(entry.includes("https://docs.github.com/en/github-cli/github-cli/github-cli-telemetry"), "the entry links GitHub's telemetry page");
+});
+
+void test("the page names the variable the pinned Claude bridge sets in Claude Code's usage-count entry", () => {
+	const leaves = section(page(), "## What leaves this Mac, and when", "## What is recorded, and where");
+	const entry = leaves.slice(leaves.indexOf("*Claude Code* \u2014"), leaves.indexOf("- **Only when you ask"));
+	assert.ok(entry.includes("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"), "the entry names the variable the pinned bridge sets");
+});
+
+void test("the page names the code-review-graph and demo picture packages in its downloads entry", () => {
+	const leaves = section(page(), "## What leaves this Mac, and when", "## What is recorded, and where");
+	const entry = leaves.slice(leaves.indexOf("- **Installing and updating, the downloads themselves.**"), leaves.indexOf("- **Update checks"));
+	assert.match(entry, /code-review-graph/, "the downloads entry names code-review-graph");
+	assert.match(entry, /playwright-core/, "the downloads entry names the playwright-core package");
+	assert.match(entry, /@xterm\/xterm/, "the downloads entry names the xterm package");
+	assert.match(entry, /@xterm\/addon-unicode11/, "the downloads entry names the xterm Unicode add-on package");
+});
+
+void test("the page names where council files and soft-delete copies are kept in what is recorded", () => {
+	const recorded = section(page(), "## What is recorded, and where", "### Whether you are at the Mac");
+	assert.ok(recorded.includes("~/.local/state/factory/gm/councils/"), "what is recorded names where council files are kept");
+	assert.ok(recorded.includes("~/.local/share/soft-delete/"), "what is recorded names where soft-delete copies are kept");
+});
 
 void test("the README's install part and the setup guide's add-ons step link to the page, and the file it leads to exists", () => {
 	page();
