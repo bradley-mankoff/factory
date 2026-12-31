@@ -453,13 +453,97 @@ void test("a call whose look starts a request ahead of its own says that its own
 	assert.equal(notices(mac, "pm-appa").length, 1, "the pane whose start waited hears of it");
 });
 
-void test("a look with no request asks neither Archon nor bd", () => {
+void test("a look with no request asks Archon nothing, and asks Beads only whether an Epic is being built", () => {
 	const mac = withPlaces(1);
 	mac.project("appa");
 	const bdCalls = countBd(mac);
 	look(mac);
-	assert.equal(mac.log("archon"), "");
-	assert.equal(bdCalls(), 0);
+	assert.equal(mac.log("archon"), "", "no Epic is being built, so Archon is asked nothing");
+	assert.equal(bdCalls(), 1, "one listing of Beads says so");
+	look(mac);
+	assert.equal(bdCalls(), 1, "a second look inside two minutes asks Beads nothing at all");
+});
+
+/** An Epic being built on its branch, in a project, with the Epic's own worktree made. */
+const buildingEpic = (state?: string) => {
+	const mac = factoryHome();
+
+	const options: Parameters<Home["project"]>[1] = {
+		beads: [
+			{ id: "app-1", issue_type: "epic", parent: "app-root", labels: ["building", "epic-branch:app-1-work"] },
+			piece("app-1.1", 2, "app-1"),
+			piece("app-1.2", 2, "app-1"),
+		],
+	};
+
+	if (state) {options.state = state;}
+
+	const folder = mac.project("app", options);
+
+	mac.origin("app", ["main", "app-1-work"]);
+	const worktree = join(mac.factory, "epics", "app", "app-1");
+	mac.git(folder, "worktree", "add", "-q", worktree, "app-1-work");
+	mac.runs([]);
+
+	return { mac, folder };
+};
+
+void test("one look hands Archon the start of a ready piece of an Epic being built, and a second look inside two minutes asks nothing about Epics", () => {
+	const { mac } = buildingEpic();
+	const bdCalls = countBd(mac);
+
+	look(mac);
+
+	assert.deepEqual(started(mac), ["app-1.1"], "the first ready piece was handed to Archon");
+	const asked = bdCalls();
+
+	look(mac);
+
+	assert.deepEqual(started(mac), ["app-1.1"], "the second look started nothing more");
+	assert.equal(bdCalls(), asked, "and it asked Beads nothing about Epics");
+});
+
+void test("one project whose Beads cannot be read does not stop the look for another project's Epic", () => {
+	const { mac } = buildingEpic();
+	const broken = mac.project("bad");
+	writeFileSync(join(broken, ".beads", "broken"), "");
+	const bdCalls = countBd(mac);
+
+	look(mac);
+
+	assert.deepEqual(started(mac), ["app-1.1"], "the healthy project's Epic was handed to Archon");
+	const asked = bdCalls();
+
+	look(mac);
+
+	assert.deepEqual(started(mac), ["app-1.1"], "the second look started nothing more");
+	assert.equal(bdCalls(), asked, "and the broken project was not listed again inside two minutes");
+});
+
+for (const mode of ["record", "off"]) {
+	void test(`with the watchdog ${mode}, one look still hands Archon the start of a ready piece of an Epic being built`, () => {
+		const { mac } = buildingEpic();
+		mac.profile(`WATCHDOG=${mode}\n`);
+
+		look(mac);
+
+		assert.deepEqual(started(mac), ["app-1.1"], "the building look does not wait on the watchdog's setting");
+	});
+}
+
+void test("in a project made active again after a pause, the look hands Archon the start of a ready piece", () => {
+	const { mac, folder } = buildingEpic("paused");
+
+	look(mac);
+	assert.deepEqual(started(mac), [], "a paused project starts nothing");
+
+	// The project is made active again, as unpausing it does: its root Bead stands open.
+	const beads = mac.beads("app").map((bead) => bead.labels?.includes("project-root") ? { ...bead, status: "open" } : bead);
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(beads));
+
+	look(mac, { FACTORY_BUILDING_LOOK_SECONDS: "0" });
+
+	assert.deepEqual(started(mac), ["app-1.1"], "the building look goes on by itself");
 });
 
 void test("two starts are spaced, whether a call or the login job looks", () => {
@@ -550,6 +634,10 @@ void test("without room Beads are read for a new request, and otherwise only whe
 	const asked = bdCalls();
 	assert.ok(asked > 0, "a new request is read for at once");
 	setPriority(appa, "appa-epic1.1", 4);
+	// The building look's two minutes are already spent in this look, so it asks Beads nothing:
+	// only the queue look's reading of levels is judged here.
+	mkdirSync(join(mac.factory, "building"), { recursive: true });
+	writeFileSync(join(mac.factory, "building", "last-look"), "");
 	look(mac);
 	assert.equal(bdCalls(), asked);
 	look(mac, { FACTORY_RUN_LEVELS_OLD_SECONDS: "0" });

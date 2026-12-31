@@ -69,14 +69,20 @@
 # git setting and the Human's no to a demo send today's Notice and then go on with the next piece;
 # a failure that is neither a refusal nor a refused landing -- a failed node, a demo that never
 # opened its gate -- is resumed once, silently, and only once this Run has ended: Archon refuses
-# a resume of a Run still running, and this node runs inside it, so a detached
-# factory_core.resuming program asks for the resume when Archon no longer calls the Run running,
-# and, where Archon refuses it, never answers it or the wait runs out, sends today's Notice
-# instead -- saying so where the answer is missing -- and goes on with the next piece from the
-# project's main checkout, which it is handed because this Run's own worktree may be gone by
-# then. The resume is marked in the Run's own `building-resume` note so its second
-# failure is told and not resumed; a changed git setting is told instead of either, then and
-# there. An Epic that is not
+# a resume of a Run still running, and this node runs inside it, so this node starts no program
+# and asks for no resume itself. It only leaves a `building-resume` note in this Run's artifacts
+# -- the Run, the pane today's Notice would have been told to, and that Notice -- and ends. A
+# later `factory build <epic> --next`, under the Epic's lock, finds the Run ended, marks the retry
+# used in a `building-resumed` note, and asks Archon for the one resume; where Archon refuses it
+# that stored Notice is told and the next piece goes on, and where the answer is not known the
+# Notice is told saying so. `building-resumed` stands for good, so a failure in a Run holding
+# either note from an earlier pass is told, whoever resumed it on this pass or an earlier one. A
+# silent ending (a landed build that closed its piece) leaves a `building-silent` note beside
+# them, which bin/watchdog reads instead of working out from labels or times that no Notice was
+# due. Every other ending here takes the pending and silent notes away, whatever the Epic's mark
+# then says -- a note left by an earlier pass must never be read as this pass's ending -- before
+# the next piece is handed over.
+# A changed git setting is told instead of either, then and there. An Epic that is not
 # being built keeps every line above, and a final review or a resolver never takes this path.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -493,55 +499,9 @@ fi
 # failure the reviews judged.
 [ -z "$failures" ] || printf 'failed checks:\n%s\n' "$failures"
 
-# A building Epic hears only what needs its judgment (see the header): a silent ending hands
-# Archon the next thing and leaves no Notice; a failure without a refusal resumes this Run
-# once, marked in its own artifacts so the resumed pass's same failure is told, not resumed
-# again; a told ending sends today's Notice below and then goes on with the next thing.
-# `factory build --next` decides what comes next and is itself silent for its own call, and a
-# nonzero end from it (a waiting resume Archon cannot name, say) says nothing here about this
-# Epic's own start, so it is never read as a failure of this ending.
-tell_and_next=
-if [ -n "${building_epic:-}" ]; then
-	case ${building_action:-tell_next} in
-	resume)
-		# Once only: a second failure is told, and a changed git setting is told on this pass
-		# rather than carried silently into a resumed one, whose notes would then be stale.
-		if [ -e "$artifacts/building-resume" ] || [ -n "$config_changed" ]; then
-			tell_and_next=1
-		else
-			printf '%s\n' "$run" >"$artifacts/building-resume"
-			archon_bin=$(command -v archon || true)
-			main_dir=$("$here/epic-owner-pane" --main-checkout) || main_dir=$PWD
-			# factory_core.resuming asks Archon itself, through run_bounded, once this Run has
-			# ended, and tells today's Notice and goes on with the next piece where Archon
-			# refuses that resume, never answers it or the wait runs out. It is handed the
-			# project's main checkout, from where it asks for the next piece, because this
-			# Run's own worktree -- its working folder -- may be gone by then. Started
-			# detached in a session of its own, as bin/run-slots starts Archon, so this
-			# node's ending does not end it.
-			if [ -n "$archon_bin" ] && PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
-import subprocess, sys
-subprocess.Popen([sys.executable, "-m", "factory_core.resuming", *sys.argv[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-' "$run" "$archon_bin" "$pane" "$epic_id" "$notice" "$main_dir"; then
-				exit 0
-			fi
-			rm -f "$artifacts/building-resume"
-			tell_and_next=1
-		fi
-		;;
-	silent_next)
-		"$here/factory" build "$epic_id" --next --ignore-run "$run" || true
-		exit 0
-		;;
-	*)
-		tell_and_next=1
-		;;
-	esac
-fi
-
-printf '%s\n' "$notice"
 # Where the Notice goes, as the header says: tell-pm opens a stopped Owner it is allowed to open,
-# and finish's --allow-in-run below allows it.
+# and finish's --allow-in-run below allows it. It is worked out here, before any ending is left
+# silent, so a `building-resume` note holds the pane today's Notice would have been told to.
 epic_owner() {
 	# The Owner where he qualifies, else nothing: bin/epic-owner-pane holds that rule.
 	"$here/epic-owner-pane" --owner "$bead" 2>/dev/null || true
@@ -564,6 +524,47 @@ elif [ -n "$rejected_ending" ]; then
 elif [ "$workflow" = factory-epic-review ] && [ -n "$landed" ] && [ "$("$here/pm-pane" --kind "$pane")" = eo ]; then
 	notice_pane=$(project_manager)
 fi
+
+# A building Epic hears only what needs its judgment (see the header): a silent ending leaves
+# its `building-silent` note and hands Archon the next thing; a failure without a refusal
+# leaves its `building-resume` note, with the pane and Notice above, and ends -- no program is
+# started from inside this still-running Run, and `factory build --next` makes the one retry
+# once the Run has ended; a told ending sends today's Notice below and then goes on with the
+# next thing. `factory build --next` decides what comes next and is itself silent for its own
+# call, and a nonzero end from it says nothing here about this Epic's own start, so it is never
+# read as a failure of this ending.
+tell_and_next=
+if [ -n "${building_epic:-}" ]; then
+	case ${building_action:-tell_next} in
+	resume)
+		# Once only: a Run holding either resume note from an earlier pass has had its one
+		# retry, whoever made it, and a changed git setting is told on this pass rather than
+		# carried silently into a resumed one, whose notes would then be stale.
+		if [ -e "$artifacts/building-resume" ] || [ -e "$artifacts/building-resumed" ] || [ -n "$config_changed" ]; then
+			tell_and_next=1
+		else
+			printf '%s\n%s\n%s\n' "$run" "$notice_pane" "$notice" >"$artifacts/building-resume"
+			exit 0
+		fi
+		;;
+	silent_next)
+		rm -f "$artifacts/building-resume"
+		printf '%s\n' "$run" >"$artifacts/building-silent"
+		"$here/factory" build "$epic_id" --next --ignore-run "$run" || true
+		exit 0
+		;;
+	*)
+		tell_and_next=1
+		;;
+	esac
+fi
+
+# Every pass that reaches here ended otherwise than by leaving those notes (the two endings
+# above end the node first): a pending or silent note still standing is an earlier pass's,
+# whatever the Epic's mark says now, and goes before today's Notice is told.
+rm -f "$artifacts/building-resume" "$artifacts/building-silent"
+
+printf '%s\n' "$notice"
 # --known: a program named this pane, so tell-pm does not check it for a typing mistake.
 # --allow-in-run: finish is a fixed program and not an agent, so it may open the closed Manager
 # its Notice goes to from inside a Run, where an agent may open nothing (fac-as77.179.5).

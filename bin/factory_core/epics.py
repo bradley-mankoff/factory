@@ -410,6 +410,22 @@ def is_building(bead):
     return BUILDING in (bead.get("labels") or [])
 
 
+def building_epics(repo, hard_deadline=None):
+    """The ids of a project's Epics marked as being built, or None where Beads could not answer.
+
+    One listing by the building label, as `root_beads` lists by the root label: the look of
+    bin/run-slots asks it for each project on this Mac, so an Epic being built goes on after a
+    missed ending or a restart, whatever the watchdog's setting."""
+    listed = bd_json("-C", repo, "list", "--all", "--label", BUILDING, "--json", "--limit", "0", hard_deadline=hard_deadline)
+    if not isinstance(listed, list):
+        return None
+    return [
+        str(each["id"])
+        for each in listed
+        if isinstance(each, dict) and each.get("id") and each.get("issue_type") in (None, "epic") and is_building(each)
+    ]
+
+
 def as_data(bead):
     """An Epic's facts, from its Bead."""
     labels = bead.get("labels") or []

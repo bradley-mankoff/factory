@@ -17,9 +17,18 @@ look's own FACTORY_ variables.
 
 **A look** starts one Run at most. It holds the one lock over the requests from its choice until
 Archon has accepted or refused the start: a detached start is listed as running once its call returns,
-so the next look counts it. The login job factory.run-look makes a look every twenty seconds, and with
-no request on the list it asks nobody anything. A call writes its request and makes its look under the
-same lock, so no other look can answer a start whose caller still listens.
+so the next look counts it. The login job factory.run-look makes a look every twenty seconds; with
+no request on the list the look at the queue asks nobody anything. A call writes its request and
+makes its look under the same lock, so no other look can answer a start whose caller still listens.
+
+The login job's look also, at most once in two minutes and outside the requests lock -- a start
+`factory build --next` hands Archon takes that lock itself, through this same program -- calls
+`factory build <epic> --next` for each Epic being built, and for each Epic whose final review
+was asked for while it is open (until a closed Epic's landed work is cleared), from its project's
+main checkout, whatever the watchdog's setting: so an Epic being built goes on after an ending
+nobody caught, a restart of the Mac, or a project made active again after a pause. That call holds no rule of its own about what
+comes next (factory_core/building.py decides), and it removes the worktree and demo recording of
+each build of such an Epic that has landed.
 
 **Room** is there when nothing holds starts back (`factory pause`, or upkeep), the last start is twenty
 seconds old, and fewer Runs build than MAX_RUNS. `building` in factory_core/runs.py says which Runs
@@ -67,9 +76,10 @@ starts inherits it, so builds give way to the person's own work. Where taskpolic
 be started, the start runs plain: a clamp that cannot be set never stops a Run.
 
 MAX_RUNS is read through the settings module, which keeps the last good value when the file holds a
-mistyped one; that is said on stderr. Four variables exist for tests alone:
-FACTORY_RUN_SPACING_SECONDS, FACTORY_RUN_LEVELS_OLD_SECONDS, FACTORY_RUN_START_TIMEOUT_SECONDS
-and FACTORY_TASKPOLICY, which names another taskpolicy program.
+mistyped one; that is said on stderr. Five variables exist for tests alone:
+FACTORY_RUN_SPACING_SECONDS, FACTORY_RUN_LEVELS_OLD_SECONDS, FACTORY_RUN_START_TIMEOUT_SECONDS,
+FACTORY_BUILDING_LOOK_SECONDS (the two minutes above) and FACTORY_TASKPOLICY, which names another
+taskpolicy program.
 """
 import os
 import re
@@ -82,8 +92,9 @@ from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple
 
-from factory_core import build_order, projects, runs, settings, start_requests, starting, waking
-from factory_core.reads import bd_json
+from factory_core import build_order, building, epics, projects, runs, settings, start_requests, starting, waking
+from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.reads import bd_json, run_bounded
 
 LOOK = ["factory", "look"]
 SPACING_SECONDS = 20.0
@@ -96,10 +107,16 @@ ASK_SECONDS = 60.0
 # How long a start Archon is asked for may take to answer, because the lock is held meanwhile.
 START_SECONDS = 120.0
 LAST_START = os.path.join(start_requests.FOLDER, "last-start")
+# When the building look last ran: the login job looks every twenty seconds, and the part that calls
+# `factory build --next` for each Epic being built runs at most once in two minutes.
+LAST_BUILDING_LOOK = os.path.join(FACTORY_ROOT, "building", "last-look")
+BUILDING_LOOK_SECONDS = 120.0
+BUILDING_NEXT_SECONDS = 600.0
 # FACTORY_ variables that are about the call itself and not about the Run it asks for.
 NOT_FOR_THE_RUN = (
     "FACTORY_TASKPOLICY", "FACTORY_FULL_CHECK_HELD", "FACTORY_FULL_CHECK_BY_HAND",
     "FACTORY_RUN_SPACING_SECONDS", "FACTORY_RUN_LEVELS_OLD_SECONDS", "FACTORY_RUN_START_TIMEOUT_SECONDS",
+    "FACTORY_BUILDING_LOOK_SECONDS",
 )
 # Archon's own acceptance: a start names its new Run in the transcript path or Run id line,
 # and a detached resume says it started the Run in the background.
@@ -471,6 +488,41 @@ def ask(archon, arguments, spacing):
     return 0
 
 
+def building_look():
+    """Calls `factory build <epic> --next` for each Epic being built, at most once in two minutes.
+
+    Outside the requests lock, which the look above holds: a start the call hands Archon comes
+    back through this program and takes that lock itself. The moment of the last building look
+    is kept in LAST_BUILDING_LOOK and stamped once every listed project has been asked, answered
+    or not, so a look inside the two minutes asks nothing about Epics and a broken project is
+    listed again only at the next building look. A project Beads could not read is passed over:
+    its Epics wait for a look that reads it, and every other project's Epic is called for all the
+    same. Epics whose final review was asked for are called too, though the review took the
+    building label off, so their landed last pieces are still cleared. The watchdog's setting is
+    never read here."""
+    interval = seconds_from_environment("FACTORY_BUILDING_LOOK_SECONDS", BUILDING_LOOK_SECONDS)
+    try:
+        if interval > 0 and time.time() - os.stat(LAST_BUILDING_LOOK).st_mtime < interval:
+            return
+    except OSError:
+        pass
+    repos = projects.listed_repos()
+    ahead = []
+    for repo in repos:
+        found = epics.building_epics(repo, hard_deadline=time.monotonic() + ASK_SECONDS)
+        if found is None:
+            continue
+        ahead.extend((repo, epic) for epic in found)
+    for repo, epic in building.review_pending():
+        if repo in repos and (repo, epic) not in ahead:
+            ahead.append((repo, epic))
+    os.makedirs(os.path.dirname(LAST_BUILDING_LOOK), exist_ok=True)
+    Path(LAST_BUILDING_LOOK).touch()
+    for repo, epic in ahead:
+        with suppress(OSError):
+            run_bounded([os.path.join(BIN, "factory"), "build", epic, "--next"], cwd=repo, default_timeout=BUILDING_NEXT_SECONDS)
+
+
 def main(argv):
     if len(argv) < 3 or argv[1] != "--":
         say("usage: run-slots -- <archon> <args...>")
@@ -480,6 +532,7 @@ def main(argv):
     if arguments == LOOK:
         with start_requests.locked():
             look(archon, spacing - JOB_COMES_EARLY_BY)
+        building_look()
         return 0
     if starting.goes_straight_through(arguments):
         os.execv(archon, [archon, *arguments])

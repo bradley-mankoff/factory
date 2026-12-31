@@ -54,7 +54,7 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 ## What runs with nobody asking
 
 - **The status page** (`bin/hub-serve`) shows what is going and what waits on the Human, takes his answers, and shows and changes this Mac's settings.
-- **The Run queue** (`bin/run-slots`): a start that has to wait is a written request. Every twenty seconds a look starts the first of them in the build order (`bin/factory_core/build_order.py`), when there is room.
+- **The Run queue** (`bin/run-slots`): a start that has to wait is a written request. Every twenty seconds a look starts the first of them in the build order (`bin/factory_core/build_order.py`), when there is room. At most once in two minutes the same look calls `factory build --next` for each Epic being built, whatever the watchdog's setting, and for each Epic whose final review was asked for while it is open, until a closed Epic's landed work is cleared, and that call removes the worktree and demo recording of each of its builds that has landed.
 - **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order, counting one with an open Epic at P0 as P0. It offers the place again at the end of each of its Manager's turns, and `factory resume` hands out the free places after a pause.
 - **Upkeep** (`factory upkeep`): an update, or an install that applies a changed setting, goes in beside the Runs that are going, and no Run starts while the installer works. Only one with another Archon, or with records the version in use cannot share, waits until no Run is going or paused.
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.

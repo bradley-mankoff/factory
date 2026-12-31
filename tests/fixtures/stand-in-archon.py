@@ -24,11 +24,14 @@ it records its Run, prints nothing and hangs; holding anything else, it hangs be
 anything; either way it writes its process number to $STAND_INS/archon-hang.pid first. While
 $STAND_INS/archon-hold-start stands, a start waits until the file is removed, however long that
 takes, which is a test's to decide. Each start's environment and folder are written to
-$STAND_INS/started-<run id>.json.
+$STAND_INS/started-<run id>.json. `archon complete [--force] <branch>` removes the worktree
+standing on that branch and leaves the Run listed, as the real command does.
 """
 import fcntl
 import json
 import os
+import shutil
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -183,5 +186,20 @@ elif args[:2] in (["workflow", "run"], ["workflow", "resume"]):
         json.dump({"env": dict(os.environ), "folder": os.getcwd()}, handle)
     if hanging:
         hang()
+elif args[:1] == ["complete"]:
+    # `archon complete [--force] <branch>`: removes the worktree standing on that branch, as the
+    # real command does, leaving the Run in the list and the branch standing.
+    branch = args[-1]
+    for run in runs:
+        folder = run.get("working_path") or ""
+        if not folder or not os.path.isdir(folder):
+            continue
+        shown_branch = subprocess.run(["git", "-C", folder, "branch", "--show-current"], capture_output=True, text=True)
+        if shown_branch.stdout.strip() == branch:
+            common = subprocess.run(["git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True).stdout.strip()
+            shutil.rmtree(folder, ignore_errors=True)
+            if common:
+                subprocess.run(["git", "--git-dir", common, "worktree", "prune"], capture_output=True)
+            break
 else:
     sys.exit(f"stand-in archon: no answer for {' '.join(args)}")

@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { putProgram } from "./fixtures/copy-template.ts";
@@ -73,26 +73,11 @@ const finishArtifacts = (mac: Home, name: string, notes: Record<string, string>)
 };
 
 /** Runs the real ending program, bin/finish, in the Epic's worktree as Archon runs its last node. */
-const runFinish = (mac: Home, worktree: string, artifacts: string, pieceId: string, extraEnv: Record<string, string> = {}): Answer => mac.run("finish", ["factory-build"], { cwd: worktree, env: { ARGUMENTS: `${OWNER} · ${pieceId}`, WORKFLOW_ID: RUN, ARTIFACTS_DIR: artifacts, FACTORY_FINISH_RESUME_WAIT_SECONDS: "60", ...extraEnv } });
+const runFinish = (mac: Home, worktree: string, artifacts: string, pieceId: string, extraEnv: Record<string, string> = {}): Answer => mac.run("finish", ["factory-build"], { cwd: worktree, env: { ARGUMENTS: `${OWNER} · ${pieceId}`, WORKFLOW_ID: RUN, ARTIFACTS_DIR: artifacts, ...extraEnv } });
 
-/** Waits until Archon was handed the starts expected, as a told ending's next start follows its telling. */
-const waitStarts = async (mac: Home, count: number): Promise<void> => {
-	for (let waited = 0; waited < 100 && startsOf(mac).length !== count; waited += 1) {await new Promise((resolve) => {setTimeout(resolve, 200);});}
-};
-
-/** Waits until any Notice file holds the lines expected, as a deferred resume's telling follows its ending. */
-const waitNotices = async (mac: Home, count: number): Promise<void> => {
-	for (let waited = 0; waited < 100 && anyNotices(mac).length !== count; waited += 1) {await new Promise((resolve) => {setTimeout(resolve, 200);});}
-};
-
-/** Waits until Archon was handed the resumes expected, as a deferred resume reaches Archon only once its Run has ended. */
-const waitResumes = async (mac: Home, count: number): Promise<void> => {
-	for (let waited = 0; waited < 75 && resumesOf(mac).length !== count; waited += 1) {await new Promise((resolve) => {setTimeout(resolve, 200);});}
-};
-
-/** Gives a told ending's call for the next piece its moment to start one, where none must start beside a Run that is still going. */
-const waitNoStart = async (mac: Home): Promise<void> => {
-	for (let waited = 0; waited < 25 && startsOf(mac).length === 0; waited += 1) {await new Promise((resolve) => {setTimeout(resolve, 200);});}
+/** Waits until a file written by a program under test holds the text expected, as an ending's deferred resume reaches it only later. */
+const waitFileText = async (path: string, text: string): Promise<void> => {
+	for (let waited = 0; waited < 50 && !(existsSync(path) && readFileSync(path, "utf8").includes(text)); waited += 1) {await new Promise((resolve) => {setTimeout(resolve, 200);});}
 };
 
 /** Every Notice line in any pane's file, without the dates tell-pm adds. */
@@ -132,9 +117,9 @@ const queueStart = (mac: Home, folder: string, bead: string): void => {
 const waitingBeads = (mac: Home): Array<string> => promised<{ waiting: Array<{ bead: string }> }>(mac.run("factory", ["runs", "--json"]).stdout).waiting.map((each) => each.bead);
 
 /** Runs `factory build` without waiting for it, as a second call at the same moment does. */
-const buildInBackground = (mac: Home, folder: string): Promise<Answer> =>
+const buildInBackground = (mac: Home, folder: string, extra: Array<string> = []): Promise<Answer> =>
 	new Promise((resolve, reject) => {
-		const child = spawn(join(root, "bin", "factory"), ["build", EPIC], { cwd: folder, env: mac.env, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(join(root, "bin", "factory"), ["build", EPIC, ...extra], { cwd: folder, env: mac.env, stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
 		child.stdout.on("data", (chunk: Buffer) => (stdout += String(chunk)));
@@ -712,16 +697,15 @@ void test("a landing refused after the person's yes to a demo leaves one line wi
 	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "an independent piece was handed to Archon");
 });
 
-void test("a land node that died after the person's yes is resumed once with no line, and failing again leaves one line", async () => {
-	const { mac, worktree } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, ["demo"], "in_progress"), piece(`${EPIC}.2`)]);
+void test("a land node that died after the person's yes is resumed once with no line, and failing again leaves one line", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, ["demo"], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	writeFileSync(join(artifacts, "held"), "the squash onto app-1-work, held for the gate\n");
+	writeFileSync(join(artifacts, "landing"), "squashed onto app-1-work and checked it, and holds it for the gate\n");
 	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree };
 	mac.runs([going]);
-
-	// The yes came, then the land node died before writing any new note: landing still says the gate holds it, which reaches this node only as a failure.
-	const artifacts = finishArtifacts(mac, "yes-then-died", {
-		held: "the squash onto app-1-work, held for the gate\n",
-		landing: "squashed onto app-1-work and checked it, and holds it for the gate\n",
-	});
 
 	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
 
@@ -730,7 +714,9 @@ void test("a land node that died after the person's yes is resumed once with no 
 	assert.deepEqual(resumesOf(mac), [], "and nothing was resumed while the Run itself still ran");
 
 	mac.runs([{ ...going, status: "failed" }]);
-	await waitResumes(mac, 1);
+	const resumed = build(mac, folder, "--next");
+
+	assert.equal(resumed.status, 0, resumed.stderr);
 
 	assert.deepEqual(anyNotices(mac), [], "still no line once the ended Run was resumed");
 	assert.deepEqual(resumesOf(mac), [RUN], "the build was resumed once");
@@ -829,26 +815,38 @@ void test("a changed git setting leaves one line though the build landed and clo
 	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "an independent piece was handed to Archon");
 });
 
-void test("a build that failed without a refusal is resumed once with no line, and failing again leaves one line and is not resumed", async () => {
-	const { mac, worktree } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
-	// The ending Run itself, still running while bin/finish runs, as Archon lists it then: a resume asked for now is refused there.
+void test("a build that failed without a refusal is resumed once by the next call, and failing again leaves one line and is not resumed", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	// The ending Run itself, still running while bin/finish runs, as Archon lists it then: no call may resume it yet.
 	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree };
 	mac.runs([going]);
-
-	const artifacts = finishArtifacts(mac, "failed", {});
 
 	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
 
 	assert.equal(first.status, 0, first.stderr);
 	assert.deepEqual(anyNotices(mac), [], "no line on the first failure");
 	assert.deepEqual(resumesOf(mac), [], "and nothing was resumed while the Run itself still ran");
+	const note = readFileSync(join(artifacts, "building-resume"), "utf8").trim().split("\n");
+	assert.equal(note[0], RUN, "bin/finish left its note naming the Run");
+	assert.equal(note[1], OWNER, "with the pane the Notice would have been told to");
+	assert.match(note[2] ?? "", /ended without a landing/, "and with the Notice line it would have told");
 
 	mac.runs([{ ...going, status: "failed" }]);
-	await waitResumes(mac, 1);
+	const resumed = build(mac, folder, "--next");
 
+	assert.equal(resumed.status, 0, resumed.stderr);
 	assert.deepEqual(anyNotices(mac), [], "still no line once the ended Run was resumed");
-	assert.deepEqual(resumesOf(mac), [RUN], "the build was resumed once");
+	assert.deepEqual(resumesOf(mac), [RUN], "the build was resumed once, by this call");
 	assert.deepEqual(startsOf(mac), [], "and no other piece was started beside it");
+
+	const again = build(mac, folder, "--next");
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "a look after the resume asks for no second resume");
+	assert.deepEqual(startsOf(mac), [], "and still starts nothing beside the resumed build");
 
 	const second = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
 
@@ -860,15 +858,291 @@ void test("a build that failed without a refusal is resumed once with no line, a
 	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "an independent piece was handed to Archon after the told ending");
 });
 
-void test("a build whose demo left no demo is resumed once with no line, like any failure without a refusal", async () => {
-	const { mac, worktree } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, ["demo"], "in_progress"), piece(`${EPIC}.2`)]);
+void test("stopping names a failed build whose resume was not made yet, and giving the command again makes that resume", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
 	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree };
 	mac.runs([going]);
 
-	const artifacts = finishArtifacts(mac, "demo-failed", {
-		held: "the pull request https://github.com/example/app/pull/7 into app-1-work\n",
-		"demo-failed": "the demo node failed to leave a demo\n",
-	});
+	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+
+	const stopped = build(mac, folder, "--stop");
+
+	assert.equal(stopped.status, 0, stopped.stderr);
+	assert.match(stopped.stdout, new RegExp(RUN), "the stop names the Run whose resume was not made");
+	assert.deepEqual(resumesOf(mac), [], "and the stop itself made no resume");
+	assert.equal(buildingField(mac, folder), "", "and the building mark is off");
+
+	const again = build(mac, folder);
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "the command given again made the one resume");
+	assert.deepEqual(startsOf(mac), [], "and started nothing beside it");
+});
+
+void test("a build refused after the Epic was stopped is not resumed again when building is given again", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree, codebase_name: "app" };
+	mac.runs([going]);
+
+	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+	const stopped = build(mac, folder, "--stop");
+
+	assert.equal(stopped.status, 0, stopped.stderr);
+	assert.match(stopped.stdout, new RegExp(RUN), "the stop names the pending run");
+
+	// The Owner resumes the failed Run by hand while the Epic is stopped, and the resumed pass
+	// is refused: bin/finish tells that ending though the Epic is not marked building.
+	const hand = mac.run("run-slots", ["--", archonOf(mac), "workflow", "resume", RUN, "--detach"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0" } });
+
+	assert.equal(hand.status, 0, hand.stderr);
+	writeFileSync(join(artifacts, "withheld"), "the spec review\n");
+	const refusedPass = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(refusedPass.status, 0, refusedPass.stderr);
+	assert.equal(anyNotices(mac).length, 1, "the refusal was told once");
+	assert.match(anyNotices(mac)[0] ?? "", /withheld approval/, "with the refusal");
+	assert.equal(existsSync(join(artifacts, "building-resume")), false, "and the pending note went with that ending, whatever the Epic's mark");
+
+	mac.runs([{ ...going, status: "completed", completed_at: new Date().toISOString() }]);
+	const again = build(mac, folder);
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "only the Owner's own resume was ever asked for; the refused build was not restarted by itself");
+	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "and the next piece starts instead");
+	assert.equal(anyNotices(mac).length, 1, "and no second line was told for the refused build");
+});
+
+void test("a build that landed after the Epic was stopped is not resumed again when building is given again", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree, codebase_name: "app" };
+	mac.runs([going]);
+
+	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+	const stopped = build(mac, folder, "--stop");
+
+	assert.equal(stopped.status, 0, stopped.stderr);
+
+	// Resumed by hand while stopped, the build lands and closes its piece.
+	const hand = mac.run("run-slots", ["--", archonOf(mac), "workflow", "resume", RUN, "--detach"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0" } });
+
+	assert.equal(hand.status, 0, hand.stderr);
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(mac.beads("app").map((bead) => bead.id === `${EPIC}.1` ? { ...bead, status: "closed" } : bead)));
+	writeFileSync(join(artifacts, "landing"), "squashed onto app-1-work and pushed it\n");
+	writeFileSync(join(artifacts, "landed"), "yes\n");
+	writeFileSync(join(artifacts, "bead-state"), "closed the Bead\n");
+	const landedPass = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(landedPass.status, 0, landedPass.stderr);
+	assert.equal(existsSync(join(artifacts, "building-resume")), false, "the pending note went with the landed ending");
+
+	mac.runs([{ ...going, status: "completed", completed_at: new Date().toISOString() }]);
+	const again = build(mac, folder);
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "only the Owner's own resume was ever asked for; the landed Run was not resumed");
+	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "and the next piece starts instead");
+	assert.doesNotMatch(anyNotices(mac).join("\n"), /ended without a landing/, "and no false line about the first failure was told");
+});
+
+void test("a failed build whose piece another Run has closed is not resumed for that piece", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree, codebase_name: "app" };
+	mac.runs([going]);
+
+	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+
+	// The piece is built and closed by another Run, as when the Owner starts it again with
+	// --adopt after the work step failed: the old failed Run must not be resumed for it.
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(mac.beads("app").map((bead) => bead.id === `${EPIC}.1` ? { ...bead, status: "closed" } : bead)));
+	mac.runs([{ ...going, status: "failed" }]);
+
+	const done = build(mac, folder, "--next");
+
+	assert.equal(done.status, 0, done.stderr);
+	assert.deepEqual(resumesOf(mac), [], "no resume was asked for the closed piece");
+	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "and the next ready piece starts instead");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+});
+
+void test("a failed build holding a landed note from an earlier pass is still resumed once", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree, codebase_name: "app" };
+	mac.runs([going]);
+
+	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+
+	// bin/finish clears no ending note when a Run is resumed, so an earlier pass's `landed`
+	// note still lies in the artifacts -- an hour older than this pass's pending note, whose
+	// piece stayed open. That old note is an earlier pass's ending, not this failure's.
+	mac.runs([{ ...going, status: "failed" }]);
+	const landedNote = join(artifacts, "landed");
+	writeFileSync(landedNote, "yes\n");
+	const earlier = new Date(Date.now() - 3_600_000);
+	utimesSync(landedNote, earlier, earlier);
+
+	const done = build(mac, folder, "--next");
+
+	assert.equal(done.status, 0, done.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "the one resume was asked for, past the earlier pass's landed note");
+	assert.deepEqual(startsOf(mac), [], "and nothing started beside it");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+});
+
+void test("a pending retry on an Epic naming no branch is told once and not used up, and is made once the branch is named", () => {
+	const branchless: Bead = { id: EPIC, title: "An Epic", issue_type: "epic", parent: "app-root", labels: ["building"] };
+	const { mac, folder } = withEpic([branchless, piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree, codebase_name: "app" };
+	mac.runs([going]);
+
+	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+
+	const branchless_call = build(mac, folder, "--next");
+
+	assert.equal(branchless_call.status, 0, branchless_call.stderr);
+	assert.deepEqual(resumesOf(mac), [], "no resume was asked for");
+	const told = noticesOf(mac);
+	assert.equal(told.length, 1, "one line was left for the Epic's agent");
+	assert.match(told[0] ?? "", /names no Epic branch/, "saying the Epic names no branch");
+	assert.match(told[0] ?? "", new RegExp(RUN), "and naming the Run not resumed");
+	assert.equal(existsSync(join(artifacts, "building-resumed")), false, "the retry was not marked used");
+	assert.equal(existsSync(join(artifacts, "building-resume")), true, "and its note still stands");
+
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(mac.beads("app").map((bead) => bead.id === EPIC ? { ...bead, labels: [...(bead.labels ?? []), `epic-branch:${BRANCH}`] } : bead)));
+	const after = build(mac, folder, "--next");
+
+	assert.equal(after.status, 0, after.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "once the branch is named, the one resume is made");
+	assert.deepEqual(startsOf(mac), [], "and nothing starts beside it");
+});
+
+void test("two calls at the same moment on a failed build hand Archon one resume and no start beside it", async () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree, codebase_name: "app" };
+	mac.runs([going]);
+
+	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+
+	const [one, two] = await Promise.all([buildInBackground(mac, folder, ["--next"]), buildInBackground(mac, folder, ["--next"])]);
+
+	assert.equal(one.status, 0, one.stderr);
+	assert.equal(two.status, 0, two.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "exactly one resume was asked for");
+	assert.deepEqual(startsOf(mac), [], "and nothing was started beside it");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+});
+
+void test("a pending retry older than the newest hundred Runs is still named by stop and made by the command given again", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree, codebase_name: "app" };
+	mac.runs([going]);
+
+	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+
+	// A hundred and fifty newer Runs of another project stand ahead of the failed build in
+	// Archon's listing, as after a project paused for days while the Mac went on building.
+	const newer = Array.from({ length: 150 }, (_, index) => ({
+		id: `${String(index + 2).padStart(8, "0")}-2222-2222-2222-222222222222`,
+		status: "completed",
+		workflow_name: "factory-build",
+		user_message: "pm-other \u00b7 other-9.1",
+		codebase_name: "other",
+		completed_at: new Date().toISOString(),
+	}));
+
+	mac.runs([...newer, { ...going, status: "failed", completed_at: new Date().toISOString() }]);
+
+	const stopped = build(mac, folder, "--stop");
+
+	assert.equal(stopped.status, 0, stopped.stderr);
+	assert.match(stopped.stdout, new RegExp(RUN), "the stop still names the old failed Run");
+
+	const again = build(mac, folder);
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "the command given again made the one resume, past the hundred newest Runs");
+	assert.deepEqual(startsOf(mac), [], "and nothing started beside it");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+});
+
+void test("stopping does not name a cancelled Run as awaiting a resume the program will never make", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree, codebase_name: "app" };
+	mac.runs([going]);
+
+	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+	mac.runs([{ ...going, status: "cancelled", completed_at: new Date().toISOString() }]);
+
+	const stopped = build(mac, folder, "--stop");
+
+	assert.equal(stopped.status, 0, stopped.stderr);
+	assert.doesNotMatch(stopped.stdout, /awaits its one resume/, "the stop does not promise a resume for a cancelled Run");
+
+	const again = build(mac, folder);
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(resumesOf(mac), [], "and no resume was asked for it");
+	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "and the next ready piece starts instead");
+});
+
+void test("a build whose demo left no demo is resumed once with no line, like any failure without a refusal", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, ["demo"], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	writeFileSync(join(artifacts, "held"), "the pull request https://github.com/example/app/pull/7 into app-1-work\n");
+	writeFileSync(join(artifacts, "demo-failed"), "the demo node failed to leave a demo\n");
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree };
+	mac.runs([going]);
 
 	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
 
@@ -877,7 +1151,9 @@ void test("a build whose demo left no demo is resumed once with no line, like an
 	assert.deepEqual(resumesOf(mac), [], "and nothing was resumed while the Run itself still ran");
 
 	mac.runs([{ ...going, status: "failed" }]);
-	await waitResumes(mac, 1);
+	const resumed = build(mac, folder, "--next");
+
+	assert.equal(resumed.status, 0, resumed.stderr);
 
 	assert.deepEqual(resumesOf(mac), [RUN], "the build was resumed once");
 
@@ -986,6 +1262,69 @@ void test("a command by hand after Archon gave no answer to the final review doe
 	assert.equal(next.status, 0, next.stderr);
 	assert.equal(startsOf(mac).length, 1, "no later call by itself starts a second review");
 	assert.equal(noticesOf(mac).length, 1, "and no second line is left");
+});
+
+void test("a build that began before the final review was asked for does not take away the mark that it was asked for", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "closed")]);
+	mac.runs([]);
+	mac.stand("archon-hang-args", "factory-epic-review");
+
+	const first = mac.run("factory", ["build", EPIC, "--next"], { cwd: folder, env: { FACTORY_BUILD_START_SECONDS: "2" } });
+
+	assert.equal(first.status, 0, first.stderr);
+	assert.equal(startsOf(mac).length, 1, "the final review's start was handed to Archon once");
+	assert.equal(noticesOf(mac).length, 1, "with one line saying Archon gave no answer");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+
+	// The last piece's own Run, begun an hour before the review was asked for, is still listed as
+	// running when a later call meets it: meeting it started nothing, and it must not take the
+	// review-start mark away.
+	mac.runs([{ id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, started_at: new Date(Date.now() - 3_600_000).toISOString() }]);
+
+	const during = build(mac, folder, "--next");
+
+	assert.equal(during.status, 0, during.stderr);
+	assert.equal(startsOf(mac).length, 1, "nothing was started while that build was listed");
+
+	mac.runs([]);
+
+	const next = build(mac, folder, "--next");
+
+	assert.equal(next.status, 0, next.stderr);
+	assert.equal(startsOf(mac).length, 1, "no second final review was started by itself");
+	assert.equal(noticesOf(mac).length, 1, "and no second line is left");
+});
+
+void test("a build that began after the final review was asked for takes away the mark that it was asked for", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "closed")]);
+	mac.runs([]);
+	mac.stand("archon-hang-args", "factory-epic-review");
+
+	const first = mac.run("factory", ["build", EPIC, "--next"], { cwd: folder, env: { FACTORY_BUILD_START_SECONDS: "2" } });
+
+	assert.equal(first.status, 0, first.stderr);
+	assert.equal(startsOf(mac).length, 1, "the final review's start was handed to Archon once");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
+
+	// A new piece's build, begun after the review was asked for: meeting it takes the mark away.
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify([...mac.beads("app"), piece(`${EPIC}.2`)]));
+	mac.runs([{ id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.2`, started_at: new Date().toISOString() }]);
+
+	const during = build(mac, folder, "--next");
+
+	assert.equal(during.status, 0, during.stderr);
+	assert.equal(startsOf(mac).length, 1, "nothing was started while that build was going");
+
+	// That piece landed and closed; with the mark gone, the program's own call starts the review again.
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(mac.beads("app").map((bead) => bead.id === `${EPIC}.2` ? { ...bead, status: "closed" } : bead)));
+	mac.runs([]);
+
+	const next = build(mac, folder, "--next");
+
+	assert.equal(next.status, 0, next.stderr);
+	const starts = startsOf(mac);
+	assert.equal(starts.length, 2, "the second final review was handed to Archon");
+	assert.equal(starts.at(-1)?.[(starts.at(-1)?.indexOf("run") ?? -1) + 1], "factory-epic-review", "by the program's own call");
 });
 
 void test("a push Archon is never reached for leaves one line, and the same failure at the next call leaves no second", () => {
@@ -1136,100 +1475,575 @@ void test("a line told from inside a Run opens the closed Owner it goes to", asy
 	assert.match(mac.log("herdr"), /^workspace create/m, "and the stopped Owner was opened to read it");
 });
 
-void test("a resume Archon refuses is told with today's line exactly once, and the next piece starts", async () => {
-	const { mac, worktree } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
-	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree };
+/** A Run's Archon worktree in a workspace layout, with one branch of its own, as a build leaves it. */
+const runWorktreeOf = (mac: Home, folder: string, run: string) => {
+	const workspace = join(mac.home, "workspace");
+	const worktree = join(workspace, "worktrees", "archon", `task-factory-build-${run}`);
+	mac.git(folder, "worktree", "add", "-q", "-b", `archon/task-factory-build-${run}`, worktree);
+
+	return { workspace, worktree };
+};
+
+/** Writes one note in a Run's artifacts folder beside its worktrees, as its nodes left it. */
+const noteOfRun = (workspace: string, run: string, name: string, text: string): void => {
+	const artifacts = join(workspace, "artifacts", "runs", run);
+	mkdirSync(artifacts, { recursive: true });
+	writeFileSync(join(artifacts, name), text);
+};
+
+void test("a landed build's worktree and demo recording are gone after the call", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "closed"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	noteOfRun(workspace, RUN, "landed", "yes\n");
+	const demos = join(mac.factory, "demos");
+	mkdirSync(demos, { recursive: true });
+	writeFileSync(join(demos, `${RUN}.html`), "a demo\n");
+	mac.runs([{ id: RUN, status: "completed", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree, completed_at: new Date().toISOString() }]);
+
+	const done = build(mac, folder, "--next");
+
+	assert.equal(done.status, 0, done.stderr);
+	assert.equal(existsSync(worktree), false, "the landed build's worktree is gone");
+	assert.equal(existsSync(join(demos, `${RUN}.html`)), false, "and its demo recording is gone");
+});
+
+void test("after the look, a landed build's worktree and demo recording are gone", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "closed"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	noteOfRun(workspace, RUN, "landed", "yes\n");
+	const demos = join(mac.factory, "demos");
+	mkdirSync(demos, { recursive: true });
+	writeFileSync(join(demos, `${RUN}.html`), "a demo\n");
+	mac.runs([{ id: RUN, status: "completed", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree, completed_at: new Date().toISOString() }]);
+
+	const looked = mac.run("run-slots", ["--", archonOf(mac), "factory", "look"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0", FACTORY_BUILDING_LOOK_SECONDS: "0" } });
+
+	assert.equal(looked.status, 0, looked.stderr);
+	assert.equal(existsSync(worktree), false, "the landed build's worktree is gone after the look");
+	assert.equal(existsSync(join(demos, `${RUN}.html`)), false, "and its demo recording is gone after the look");
+});
+
+void test("a build that did not land keeps its worktree and demo recording after the call", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	noteOfRun(workspace, RUN, "landing", "refused to land: it does not apply\n");
+	const demos = join(mac.factory, "demos");
+	mkdirSync(demos, { recursive: true });
+	writeFileSync(join(demos, `${RUN}.html`), "a demo\n");
+	mac.runs([{ id: RUN, status: "failed", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree, completed_at: new Date().toISOString() }]);
+
+	const done = build(mac, folder, "--next");
+
+	assert.equal(done.status, 0, done.stderr);
+	assert.equal(existsSync(worktree), true, "the unlanded build's worktree stays, holding the only copy");
+	assert.equal(existsSync(join(demos, `${RUN}.html`)), true, "and its demo recording stays");
+});
+
+void test("a build still waiting for the person keeps its worktree and demo recording after the call", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, ["demo"], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	noteOfRun(workspace, RUN, "held", "the squash onto app-1-work, held for the gate\n");
+	const demos = join(mac.factory, "demos");
+	mkdirSync(demos, { recursive: true });
+	writeFileSync(join(demos, `${RUN}.html`), "a demo\n");
+	mac.runs([{ id: RUN, status: "paused", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree }]);
+
+	const done = build(mac, folder, "--next");
+
+	assert.equal(done.status, 0, done.stderr);
+	assert.deepEqual(startsOf(mac), [], "nothing was started beside the waiting build");
+	assert.equal(existsSync(worktree), true, "the waiting build's worktree stays");
+	assert.equal(existsSync(join(demos, `${RUN}.html`)), true, "and its demo recording stays for the person");
+});
+
+void test("a build whose process was killed leaves one line naming its Run for the Epic's agent, and no second line at the next call", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const killed = new Date(Date.now() - 3_600_000).toISOString();
+	mac.runs([{ id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: folder, last_activity_at: killed, owner: "unreachable" }]);
+
+	const first = build(mac, folder, "--next");
+
+	assert.equal(first.status, 0, first.stderr);
+	assert.deepEqual(startsOf(mac), [], "nothing was started beside the killed build");
+	const lines = noticesOf(mac);
+	assert.equal(lines.length, 1, "one line for the Epic's agent");
+	assert.match(lines[0] ?? "", new RegExp(RUN), "the line names the killed Run");
+
+	const second = build(mac, folder, "--next");
+
+	assert.equal(second.status, 0, second.stderr);
+	assert.deepEqual(startsOf(mac), [], "still nothing was started");
+	assert.equal(noticesOf(mac).length, 1, "and the same killed build gives no second line");
+});
+
+void test("a call while a failed build still runs asks for no resume, and the first call after it ended makes the one resume", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: runWorktree };
+	mac.runs([going]);
+
+	const first = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+	assert.deepEqual(anyNotices(mac), [], "no line while the Run itself still runs");
+	assert.equal(existsSync(join(artifacts, "building-resume")), true, "the Run's own note marks its resume pending");
+
+	const during = build(mac, folder, "--next");
+
+	assert.equal(during.status, 0, during.stderr);
+	assert.deepEqual(startsOf(mac), [], "nothing was started beside the still-running build");
+	assert.deepEqual(resumesOf(mac), [], "and no resume was asked for while it ran");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+
+	// The Run has ended in Archon's listing, but its one resume has not been asked for yet: the
+	// Epic looks idle, and this call makes the resume itself and starts nothing beside it.
+	mac.runs([{ ...going, status: "failed" }]);
+
+	const resumed = build(mac, folder, "--next");
+
+	assert.equal(resumed.status, 0, resumed.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "the resume was asked for once, by this call");
+	assert.deepEqual(startsOf(mac), [], "nothing was started beside it");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+
+	const again = build(mac, folder, "--next");
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "a look after the resume asks for no second resume");
+	assert.deepEqual(startsOf(mac), [], "and still starts nothing beside the resumed build");
+});
+
+void test("a failed build whose Mac restarted before any call makes its resume at the first call after, however long ago it ended", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: runWorktree };
+	mac.runs([going]);
+
+	const first = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+
+	// No program stands between bin/finish and the next call now, restarted or not: the note in
+	// the Run's artifacts is all there is, and it has no age limit. The Run ended an hour ago.
+	mac.runs([{ ...going, status: "failed", completed_at: new Date(Date.now() - 3_600_000).toISOString() }]);
+
+	const after = build(mac, folder, "--next");
+
+	assert.equal(after.status, 0, after.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "the one resume was asked for at the first call after the restart");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+	assert.deepEqual(startsOf(mac), [], "and nothing was started beside it");
+
+	const second = build(mac, folder, "--next");
+
+	assert.equal(second.status, 0, second.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "and the same resume is not asked for again");
+	assert.deepEqual(anyNotices(mac), [], "and still no line");
+});
+
+void test("a call under way while a failed build ends starts nothing beside it, and the next call makes its one resume", async () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: runWorktree };
+	mac.runs([going]);
+	// Beads listings take three seconds, so this call is still reading when the failed build ends
+	// and its resume is marked.
+	writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ list: 3 }));
+	const bdLog = join(mac.env.STAND_INS ?? "", "bd-calls.log");
+	mac.env.BD_CALLS_LOG = bdLog;
+
+	const underway = buildInBackground(mac, folder, ["--next"]);
+	await waitFileText(bdLog, "list");
+
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const first = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+
+	const done = await underway;
+
+	assert.equal(done.status, 0, done.stderr);
+	assert.deepEqual(startsOf(mac), [], "nothing was started beside the failed build");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+	rmSync(join(folder, ".beads", "slow.json"));
+
+	const after = build(mac, folder, "--next");
+
+	assert.equal(after.status, 0, after.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "the one resume was asked for exactly once, by the call under way or the next one");
+	assert.deepEqual(startsOf(mac), [], "and nothing was started beside it");
+});
+
+void test("a build resumed once and then landed leaves no line for the Epic's agent", () => {
+	const { mac, folder, worktree } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: runWorktree, codebase_name: "app" };
+	mac.runs([going]);
+
+	const failed = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(failed.status, 0, failed.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+	const resumed = build(mac, folder, "--next");
+
+	assert.equal(resumed.status, 0, resumed.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "the one resume was asked for");
+	assert.deepEqual(anyNotices(mac), [], "no line while the resumed build runs on");
+
+	// The resumed build lands and closes its piece, as its bin/finish found it on the next pass.
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(mac.beads("app").map((bead) => bead.id === `${EPIC}.1` ? { ...bead, status: "closed" } : bead)));
+	noteOfRun(workspace, RUN, "landing", "squashed onto app-1-work and pushed it\n");
+	noteOfRun(workspace, RUN, "landed", "yes\n");
+	noteOfRun(workspace, RUN, "bead-state", "closed the Bead\n");
+
+	const landed = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(landed.status, 0, landed.stderr);
+	assert.deepEqual(anyNotices(mac), [], "no line for the landed piece");
+	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} \u00b7 ${EPIC}.2`, "and the next piece was started");
+
+	// That piece lands too; no later call tells the Epic's agent about the first Run's resume.
+	const second = promised<Array<{ id: string }>>(readFileSync(join(mac.env.STAND_INS ?? "", "runs.json"), "utf8"))[0];
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(mac.beads("app").map((bead) => bead.id === `${EPIC}.2` ? { ...bead, status: "closed" } : bead)));
+
+	const artifacts2 = finishArtifacts(mac, "resumed-landed-2", {
+		landing: "squashed onto app-1-work and pushed it\n",
+		landed: "yes\n",
+		"bead-state": "closed the Bead\n",
+	});
+
+	mac.runs([
+		{ ...going, status: "completed", completed_at: new Date().toISOString() },
+		{ id: second?.id ?? "", status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.2`, working_path: worktree },
+	]);
+
+	const landed2 = runFinish(mac, worktree, artifacts2, `${EPIC}.2`, { WORKFLOW_ID: second?.id ?? "" });
+
+	assert.equal(landed2.status, 0, landed2.stderr);
+	assert.deepEqual(anyNotices(mac), [], "no line about the first Run's resume, ever");
+
+	const again = build(mac, folder, "--next");
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(anyNotices(mac), [], "and a later call leaves no line either");
+});
+
+void test("a build that fails again after its one resume is told, and a third failure is told and not resumed again", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: runWorktree };
+	mac.runs([going]);
+
+	const first = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(first.status, 0, first.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+	const resumed = build(mac, folder, "--next");
+
+	assert.equal(resumed.status, 0, resumed.stderr);
+	assert.deepEqual(resumesOf(mac), [RUN], "the one resume was asked for");
+
+	const second = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(second.status, 0, second.stderr);
+	assert.equal(noticesOf(mac).length, 1, "the second failure is told");
+	assert.deepEqual(resumesOf(mac), [RUN], "and no second resume was asked for");
+
+	// The Owner resumes it by hand and it fails a third time: the program tells again and does
+	// not resume its own build a second time.
+	mac.runs([{ ...going, status: "failed" }]);
+
+	const third = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(third.status, 0, third.stderr);
+	assert.equal(noticesOf(mac).length, 2, "the third failure is told as well");
+	assert.deepEqual(resumesOf(mac), [RUN], "and still only the one resume was ever asked for");
+});
+
+void test("a call whose reads end before a resume is accepted by hand still starts nothing beside it", async () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const other = { id: "22222222-2222-2222-2222-222222222222", status: "running", workflow_name: "factory-build", user_message: "pm-other \u00b7 other-1", working_path: folder };
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: runWorktree };
+	mac.runs([other, going]);
+
+	const failed = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(failed.status, 0, failed.stderr);
+	mac.runs([other, { ...going, status: "failed" }]);
+
+	// Beads takes four seconds over the other Run's Bead while this call walks what is going;
+	// while it does, the failed Run is resumed by hand, so Archon lists it as running again.
+	// The call's fresh listing at the retry must see that and start nothing beside it.
+	writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ "show other-1": 4 }));
+	const bdLog = join(mac.env.STAND_INS ?? "", "bd-calls.log");
+	mac.env.BD_CALLS_LOG = bdLog;
+
+	const underway = buildInBackground(mac, folder, ["--next"]);
+	await waitFileText(bdLog, "show other-1");
+	mac.runs([other, { ...going, status: "running" }]);
+
+	const done = await underway;
+
+	assert.equal(done.status, 0, done.stderr);
+	assert.deepEqual(startsOf(mac), [], "nothing was started beside the resume accepted by hand");
+	assert.deepEqual(resumesOf(mac), [], "and this call asked for no resume of its own");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+});
+
+void test("a call whose listing of recent Runs Archon does not answer starts nothing beside a pending resume", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: runWorktree };
+	mac.runs([going]);
+
+	const failed = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(failed.status, 0, failed.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+	mac.stand("archon-broken-args", "workflow runs --all --limit 5000");
+
+	const during = build(mac, folder, "--next");
+
+	assert.equal(during.status, 0, during.stderr);
+	assert.deepEqual(startsOf(mac), [], "nothing was started on an unanswered listing");
+	assert.deepEqual(resumesOf(mac), [], "and no resume was asked for on an answer that never arrived");
+	assert.deepEqual(anyNotices(mac), [], "and no line was left");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-broken-args"));
+});
+
+void test("a call that cannot read the pending build's Bead starts nothing beside its resume", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: runWorktree };
+	mac.runs([going]);
+
+	const failed = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
+
+	assert.equal(failed.status, 0, failed.stderr);
+	mac.runs([{ ...going, status: "failed" }]);
+	const state = join(mac.home, "bd-state.json");
+	writeFileSync(state, JSON.stringify({ beads: mac.beads("app"), unreadable: [`${EPIC}.1`] }));
+
+	const during = mac.run("factory", ["build", EPIC, "--next"], { cwd: folder, env: { BD_STATE: state } });
+
+	assert.equal(during.status, 0, during.stderr);
+	assert.deepEqual(startsOf(mac), [], "nothing was started on an unreadable Bead");
+	assert.deepEqual(resumesOf(mac), [], "and no resume was asked for it");
+});
+
+void test("after the look, a closed Epic's landed worktree and demo recording are gone and its review mark with them", () => {
+	const { mac, folder } = withEpic([{ ...epicBead(), status: "closed" }, piece(`${EPIC}.1`, ["demo"], "closed")]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	noteOfRun(workspace, RUN, "landed", "yes\n");
+	const demos = join(mac.factory, "demos");
+	mkdirSync(demos, { recursive: true });
+	writeFileSync(join(demos, `${RUN}.html`), "a demo\n");
+	const marks = join(mac.factory, "building");
+	mkdirSync(marks, { recursive: true });
+	writeFileSync(join(marks, `${EPIC}.review-start`), `${Date.now() / 1000}\t${folder}\n`);
+	mac.runs([{ id: RUN, status: "completed", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree, completed_at: new Date().toISOString() }]);
+
+	const looked = mac.run("run-slots", ["--", archonOf(mac), "factory", "look"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0", FACTORY_BUILDING_LOOK_SECONDS: "0" } });
+
+	assert.equal(looked.status, 0, looked.stderr);
+	assert.equal(existsSync(worktree), false, "the closed Epic's landed worktree is gone after the look");
+	assert.equal(existsSync(join(demos, `${RUN}.html`)), false, "and its demo recording is gone after the look");
+	assert.equal(existsSync(join(marks, `${EPIC}.review-start`)), false, "and its review mark is gone, so the look does not call for it again");
+	assert.deepEqual(startsOf(mac), [], "and nothing was started for the closed Epic");
+});
+
+void test("after the look, the last piece's landed worktree and demo recording are gone though the final review took the building mark off", () => {
+	const { mac, folder } = withEpic([epicBead(), piece(`${EPIC}.1`, ["demo"], "closed")]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	noteOfRun(workspace, RUN, "landed", "yes\n");
+	const demos = join(mac.factory, "demos");
+	mkdirSync(demos, { recursive: true });
+	writeFileSync(join(demos, `${RUN}.html`), "a demo\n");
+	// The final review was asked for, which took the building label off this Epic: its mark is
+	// how the look still finds it.
+	const marks = join(mac.factory, "building");
+	mkdirSync(marks, { recursive: true });
+	writeFileSync(join(marks, `${EPIC}.review-start`), `${Date.now() / 1000}\t${folder}\n`);
+	mac.runs([{ id: RUN, status: "completed", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree, completed_at: new Date().toISOString() }]);
+
+	const looked = mac.run("run-slots", ["--", archonOf(mac), "factory", "look"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0", FACTORY_BUILDING_LOOK_SECONDS: "0" } });
+
+	assert.equal(looked.status, 0, looked.stderr);
+	assert.equal(existsSync(worktree), false, "the last piece's worktree is gone after the look");
+	assert.equal(existsSync(join(demos, `${RUN}.html`)), false, "and its demo recording is gone after the look");
+	assert.equal(existsSync(join(marks, `${EPIC}.review-start`)), true, "and its review mark stands while the Epic is open, though everything is cleared");
+	assert.deepEqual(startsOf(mac), [], "and no second final review was started");
+
+	const lookedAgain = mac.run("run-slots", ["--", archonOf(mac), "factory", "look"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0", FACTORY_BUILDING_LOOK_SECONDS: "0" } });
+
+	assert.equal(lookedAgain.status, 0, lookedAgain.stderr);
+	assert.deepEqual(startsOf(mac), [], "a second look starts no second review either");
+	assert.equal(existsSync(join(marks, `${EPIC}.review-start`)), true, "and the mark still stands");
+
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(mac.beads("app").map((bead) => bead.id === EPIC ? { ...bead, status: "closed" } : bead)));
+	const lookedClosed = mac.run("run-slots", ["--", archonOf(mac), "factory", "look"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0", FACTORY_BUILDING_LOOK_SECONDS: "0" } });
+
+	assert.equal(lookedClosed.status, 0, lookedClosed.stderr);
+	assert.equal(existsSync(join(marks, `${EPIC}.review-start`)), false, "once the Epic is closed and nothing is left, the mark goes and the look stops calling");
+});
+
+void test("after the look, a closed Epic's review mark stands while its last build is still listed as going, and goes once that build has ended and been cleared", () => {
+	const { mac, folder } = withEpic([{ ...epicBead(), status: "closed" }, piece(`${EPIC}.1`, ["demo"], "closed")]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	noteOfRun(workspace, RUN, "landed", "yes\n");
+	const demos = join(mac.factory, "demos");
+	mkdirSync(demos, { recursive: true });
+	writeFileSync(join(demos, `${RUN}.html`), "a demo\n");
+	const marks = join(mac.factory, "building");
+	mkdirSync(marks, { recursive: true });
+	writeFileSync(join(marks, `${EPIC}.review-start`), `${Date.now() / 1000}\t${folder}\n`);
+	// The last build still lists as running: its own ending asked for the review and has not
+	// finished, so nothing may be cleared yet and the mark must not go.
+	mac.runs([{ id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree }]);
+
+	const looked = mac.run("run-slots", ["--", archonOf(mac), "factory", "look"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0", FACTORY_BUILDING_LOOK_SECONDS: "0" } });
+
+	assert.equal(looked.status, 0, looked.stderr);
+	assert.equal(existsSync(worktree), true, "the still-going build's worktree stays");
+	assert.equal(existsSync(join(demos, `${RUN}.html`)), true, "and its demo recording stays");
+	assert.equal(existsSync(join(marks, `${EPIC}.review-start`)), true, "and the mark stands");
+
+	mac.runs([{ id: RUN, status: "completed", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree, completed_at: new Date().toISOString() }]);
+	const lookedAgain = mac.run("run-slots", ["--", archonOf(mac), "factory", "look"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0", FACTORY_BUILDING_LOOK_SECONDS: "0" } });
+
+	assert.equal(lookedAgain.status, 0, lookedAgain.stderr);
+	assert.equal(existsSync(worktree), false, "once it has ended, its worktree is gone");
+	assert.equal(existsSync(join(demos, `${RUN}.html`)), false, "and its demo recording is gone");
+	assert.equal(existsSync(join(marks, `${EPIC}.review-start`)), false, "and the closed Epic's mark goes with them");
+});
+
+void test("a closed Epic's review mark stands where a landed build's Bead could not be read, and goes at a later call once nothing is left", () => {
+	const { mac, folder } = withEpic([{ ...epicBead(), status: "closed" }, piece(`${EPIC}.1`, ["demo"], "closed")]);
+	const { workspace, worktree } = runWorktreeOf(mac, folder, RUN);
+	noteOfRun(workspace, RUN, "landed", "yes\n");
+	const demos = join(mac.factory, "demos");
+	mkdirSync(demos, { recursive: true });
+	writeFileSync(join(demos, `${RUN}.html`), "a demo\n");
+	const marks = join(mac.factory, "building");
+	mkdirSync(marks, { recursive: true });
+	writeFileSync(join(marks, `${EPIC}.review-start`), `${Date.now() / 1000}\t${folder}\n`);
+	mac.runs([{ id: RUN, status: "completed", workflow_name: "factory-build", user_message: `${OWNER} \u00b7 ${EPIC}.1`, working_path: worktree, completed_at: new Date().toISOString() }]);
+	const state = join(mac.home, "bd-state.json");
+	writeFileSync(state, JSON.stringify({ beads: mac.beads("app"), unreadable: [`${EPIC}.1`] }));
+
+	const unreadable = mac.run("factory", ["build", EPIC, "--next"], { cwd: folder, env: { BD_STATE: state } });
+
+	assert.equal(unreadable.status, 0, unreadable.stderr);
+	assert.equal(existsSync(worktree), true, "nothing was cleared on an answer that never arrived");
+	assert.equal(existsSync(join(marks, `${EPIC}.review-start`)), true, "and the mark stands, because unreadable counts as something left");
+
+	const cleared = build(mac, folder, "--next");
+
+	assert.equal(cleared.status, 0, cleared.stderr);
+	assert.equal(existsSync(worktree), false, "a later call that can read the Bead clears it");
+	assert.equal(existsSync(join(demos, `${RUN}.html`)), false, "and its demo recording");
+	assert.equal(existsSync(join(marks, `${EPIC}.review-start`)), false, "and only then does the mark go");
+});
+
+void test("a resume Archon refuses is told with today's line exactly once, and the next piece starts", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: runWorktree };
 	mac.runs([going]);
 	mac.stand("archon-refuses", "resume");
-	const artifacts = finishArtifacts(mac, "resume-refused", {});
 
-	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`);
+	const first = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
 
 	assert.equal(first.status, 0, first.stderr);
 	assert.deepEqual(anyNotices(mac), [], "no line while the Run itself still runs");
 
 	mac.runs([{ ...going, status: "failed" }]);
-	await waitNotices(mac, 1);
-	await waitStarts(mac, 1);
+	const refused = build(mac, folder, "--next");
 
+	assert.equal(refused.status, 0, refused.stderr);
 	const lines = anyNotices(mac);
 	assert.equal(lines.length, 1, "one line once the resume was refused");
 	assert.match(lines[0] ?? "", /ended without a landing/, "today's line for the failure");
-	assert.deepEqual(resumesOf(mac), [RUN], "and the resume was asked for exactly once, not retried until the wait ran out");
-	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "an independent piece was handed to Archon after the told ending");
+	assert.deepEqual(resumesOf(mac), [RUN], "and the resume was asked for exactly once");
+	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "an independent piece was handed to Archon after the told refusal");
+
+	const again = build(mac, folder, "--next");
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.equal(anyNotices(mac).length, 1, "and the refused resume's line is not told again");
+	assert.deepEqual(resumesOf(mac), [RUN], "and the resume is not asked for again");
 });
 
-void test("a resume still waiting when its wait ends is told with today's line, and nothing starts beside it", async () => {
-	const { mac, worktree } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
-	mac.runs([{ id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree }]);
-	const artifacts = finishArtifacts(mac, "resume-wait-ended", {});
-
-	// The Run is never flipped to failed: Archon still calls it running when the wait runs out, so
-	// nothing may start beside it, for an Epic never has two builds going.
-	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`, { FACTORY_FINISH_RESUME_WAIT_SECONDS: "3" });
-
-	assert.equal(first.status, 0, first.stderr);
-	await waitNotices(mac, 1);
-	await waitNoStart(mac);
-
-	const lines = anyNotices(mac);
-	assert.equal(lines.length, 1, "one line when the wait ended");
-	assert.match(lines[0] ?? "", /ended without a landing/, "today's line for the failure");
-	assert.deepEqual(resumesOf(mac), [], "and nothing was resumed while the Run still ran");
-	assert.deepEqual(startsOf(mac), [], "and nothing started beside the Run Archon still calls running");
-});
-
-void test("a resume Archon never answered is told as not known, and nothing starts beside the Run it may have resumed", async () => {
-	const { mac, worktree } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
-	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree };
+void test("a resume Archon never answered is told as not known, and nothing starts beside the Run it may have resumed", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: runWorktree };
 	mac.runs([going]);
 	// The stand-in accepts the resume -- the Run stands running again -- and then never answers.
 	mac.stand("archon-hang-start", "accepted");
-	const artifacts = finishArtifacts(mac, "resume-unanswered", {});
 
-	const first = runFinish(mac, worktree, artifacts, `${EPIC}.1`, { FACTORY_FINISH_RESUME_SECONDS: "2" });
+	const first = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
 
 	assert.equal(first.status, 0, first.stderr);
 	assert.deepEqual(anyNotices(mac), [], "no line while the Run itself still runs");
 
 	mac.runs([{ ...going, status: "failed" }]);
-	await waitNotices(mac, 1);
-	await waitNoStart(mac);
+	const unanswered = mac.run("factory", ["build", EPIC, "--next"], { cwd: folder, env: { FACTORY_BUILD_START_SECONDS: "2" } });
 
+	assert.equal(unanswered.status, 0, unanswered.stderr);
 	const lines = anyNotices(mac);
 	assert.equal(lines.length, 1, "one line once the resume went unanswered");
 	assert.match(lines[0] ?? "", /ended without a landing/, "today's line for the failure");
-	assert.match(lines[0] ?? "", /did not answer[^.]*not known/, "and the line says the resume's answer is missing, so whether it began is not known");
+	assert.match(lines[0] ?? "", /did not answer.*not known/, "and the line says the resume's answer is missing, so whether it began is not known");
 	assert.deepEqual(resumesOf(mac), [RUN], "the resume was asked for exactly once");
 	assert.deepEqual(startsOf(mac), [], "and nothing started beside the Run the unanswered resume may have begun again");
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-start"));
 });
 
-void test("a told ending whose Run worktree is gone still hands Archon the next piece, from the project's main checkout", async () => {
-	const { mac, folder, worktree } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
-	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: worktree };
+void test("a refused resume whose Run worktree is gone still hands Archon the next piece, from the project's main checkout", () => {
+	const { mac, folder } = withEpic([epicBead(["building"]), piece(`${EPIC}.1`, [], "in_progress"), piece(`${EPIC}.2`)]);
+	const { workspace, worktree: runWorktree } = runWorktreeOf(mac, folder, RUN);
+	const artifacts = join(workspace, "artifacts", "runs", RUN);
+	mkdirSync(artifacts, { recursive: true });
+	const going = { id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.1`, working_path: runWorktree, codebase_name: "app" };
 	mac.runs([going]);
 	mac.stand("archon-refuses", "resume");
-	// The failed Run's own folder, inside the main checkout as a linked worktree stands to it:
-	// bin/finish runs there, and the deferred resume inherits it.
-	const runFolder = join(folder, "run-worktree");
-	mkdirSync(runFolder, { recursive: true });
-	const artifacts = finishArtifacts(mac, "resume-worktree-gone", {});
 
-	const first = runFinish(mac, runFolder, artifacts, `${EPIC}.1`);
+	const first = runFinish(mac, runWorktree, artifacts, `${EPIC}.1`);
 
 	assert.equal(first.status, 0, first.stderr);
 	assert.deepEqual(anyNotices(mac), [], "no line while the Run itself still runs");
 
-	// The Run's folder is removed before the deferred resume acts on the ended Run.
-	rmSync(runFolder, { recursive: true, force: true });
+	rmSync(runWorktree, { recursive: true, force: true });
 	mac.runs([{ ...going, status: "failed" }]);
-	await waitNotices(mac, 1);
-	await waitStarts(mac, 1);
+	const refused = build(mac, folder, "--next");
 
+	assert.equal(refused.status, 0, refused.stderr);
 	const lines = anyNotices(mac);
 	assert.equal(lines.length, 1, "one line once the resume was refused");
 	assert.match(lines[0] ?? "", /ended without a landing/, "today's line for the failure");
-	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "an independent piece was handed to Archon after the told ending, though the Run's folder is gone");
+	assert.equal(startsOf(mac).at(-1)?.at(-1), `${OWNER} · ${EPIC}.2`, "an independent piece was handed to Archon after the told refusal, though the Run's folder is gone");
 });
 
 void test("a failure told once is not told again after another piece has started and landed in between", () => {
@@ -1352,7 +2166,7 @@ void test("after a withheld final review, a piece whose start Archon never answe
 
 	// That build ran and landed, closing the piece, as its bin/finish found it.
 	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(mac.beads("app").map((bead) => bead.id === `${EPIC}.2` ? { ...bead, status: "closed" } : bead)));
-	mac.runs([{ id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.2`, working_path: worktree }]);
+	mac.runs([{ id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.2`, working_path: worktree, started_at: new Date().toISOString() }]);
 
 	const artifacts = finishArtifacts(mac, "unanswered-piece-landed", {
 		landing: "squashed onto app-1-work and pushed it\n",
@@ -1382,7 +2196,7 @@ void test("after a withheld final review, a piece the Owner started by hand and 
 	// The review withheld approval; the Owner started the finding piece's build by hand,
 	// outside this program, and the command by hand sees that build going and starts nothing.
 	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify([...mac.beads("app"), piece(`${EPIC}.2`)]));
-	mac.runs([{ id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.2`, working_path: worktree }]);
+	mac.runs([{ id: RUN, status: "running", workflow_name: "factory-build", user_message: `${OWNER} · ${EPIC}.2`, working_path: worktree, started_at: new Date().toISOString() }]);
 
 	const byHand = build(mac, folder);
 

@@ -357,8 +357,9 @@ def going(limits=None, statuses=GOING, timeout=None):
     return _named(sorted(found.values(), key=lambda row: GOING.index(row["status"])))
 
 
-def _epoch(value):
-    """The seconds since the epoch an Archon timestamp names, or None when it names none."""
+def epoch_of(value):
+    """The seconds since the epoch an Archon timestamp names, or None when it names none: the one
+    reading of Archon's moments, for when a Run began or ended alike."""
     try:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
@@ -380,7 +381,7 @@ def _is_dead(row, owner, now):
     """Whether a Run's process was killed, though Archon lists it for ever: a running one whose
     owner is unreachable, or a pending one (which has no owner), in which nothing has moved
     for ten minutes. A Run Archon cannot date is never taken as dead."""
-    moved = _epoch(row.get("last_activity_at"))
+    moved = epoch_of(row.get("last_activity_at"))
     if moved is None or now - moved < DEAD_OLD_SECONDS:
         return False
     return row.get("status") == "pending" or (row.get("status") == "running" and owner == "unreachable")
@@ -420,6 +421,18 @@ def asked_of(archon, run, timeout):
     return {"bead": pane_and_bead(message)[1], "message": message, "workflow": str(row.get("workflow_name") or "")}
 
 
+def run_by_id(run_id, timeout):
+    """The one Run named, as `_run` reads it, or None where Archon cannot say within `timeout`
+    seconds -- an answer that never arrived, or no such Run, either way not a Run to act on."""
+    archon = find_archon()
+    if archon is None:
+        return None
+    row = _answer(archon, "get", run_id, timeout=timeout)
+    if row is None or row.get("ok") is False or not row.get("id"):
+        return None
+    return _run(row, _projects_by_folder())
+
+
 def waiting_bead(request, archon, timeout, known=None):
     """Which Bead a waiting start is for, the one reader of that fact for factory_core/building.py
     and for `factory unqueue` below: the Bead the request holds, or for a resume or supersede that
@@ -452,7 +465,7 @@ def _started_after(archon, workflow, since, timeout):
     if rows is None:
         return None
     for row in rows:
-        began = _epoch(row.get("started_at"))
+        began = epoch_of(row.get("started_at"))
         if (row.get("workflow_name") or "") == workflow and began is not None and int(began) >= int(since):
             return str(row["id"])
     return ""
@@ -493,6 +506,33 @@ def recent(limit=RECENT_LIMIT):
     """The newest Runs on this Mac, ended ones included, or None when Archon cannot say."""
     rows = _rows("--limit", str(limit))
     return None if rows is None else _named(rows)
+
+
+def artifacts_of(run):
+    """The artifacts folder of a Run: the `artifacts/runs/<run id>` folder beside the worktrees
+    folder its own worktree stands in, or "" where its folder stands in no worktrees folder.
+
+    Archon keeps a Run's worktree at `<workspace>/worktrees/archon/task-...-<run id>` and the
+    notes its nodes left at `<workspace>/artifacts/runs/<run id>` beside it, so the folder is
+    read off the Run's own folder, as `_project_of` reads its project off the same shape. A Run
+    whose folder is elsewhere has no artifacts folder a caller may guess at."""
+    if not run.folder:
+        return ""
+    parts = os.path.realpath(run.folder).split(os.sep)
+    if "worktrees" not in parts:
+        return ""
+    workspace = os.sep.join(parts[: parts.index("worktrees")]) or os.sep
+    return os.path.join(workspace, "artifacts", "runs", run.id)
+
+
+def landed(run):
+    """Whether a Run's landing happened, as the `landed` note bin/land leaves in its artifacts
+    folder (bin/finish reads the same note for the Run then ending).
+
+    No artifacts folder, or none holding the note, is no landing told: a caller that removes a
+    landed build's worktree leaves the worktree standing then."""
+    folder = artifacts_of(run)
+    return bool(folder) and os.path.isfile(os.path.join(folder, "landed"))
 
 
 def waiting_checked():

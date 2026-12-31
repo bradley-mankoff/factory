@@ -710,6 +710,100 @@ void test("a Run that ended with no Notice is told of once, and one its Manager 
 	assert.match(told[0] ?? "", /Run 22222222-bbbb \(factory-build\) for app-1\.2 ended failed and its own Notice never came/);
 });
 
+void test("a landed build bin/finish left silent writes no line, and a refused build no Notice names still does", () => {
+	const mac = factoryHome();
+	mac.project("app", {
+		beads: [
+			{ id: "app-1", issue_type: "epic", parent: "app-root", labels: ["building", "epic-branch:app-1-work"] },
+			{ id: "app-1.1", parent: "app-1", status: "closed" },
+			{ id: "app-1.2", parent: "app-1", status: "in_progress" },
+			{ id: "app-1.3", parent: "app-1", status: "in_progress" },
+			{ id: "app-1.4", parent: "app-1", status: "closed" },
+			{ id: "app-2", issue_type: "epic", parent: "app-root", labels: ["epic-branch:app-2-work"] },
+			{ id: "app-2.1", parent: "app-2", status: "closed" },
+		],
+	});
+	// Each Run in its Archon worktree with its artifacts beside the worktrees: the silent one's
+	// artifacts hold the `building-silent` note bin/finish leaves on a silent ending and the
+	// `landed` note its landing left; the refused one's hold neither.
+	const workspace = join(mac.home, "workspace");
+	const silentRun = "11111111-1111-1111-1111-111111111111";
+	const refusedRun = "22222222-2222-2222-2222-222222222222";
+	const stepsLeftRun = "33333333-3333-3333-3333-333333333333";
+	const landedRun = "44444444-4444-4444-4444-444444444444";
+	const manualRun = "55555555-5555-5555-5555-555555555555";
+
+	for (const run of [silentRun, refusedRun, stepsLeftRun, landedRun, manualRun]) {
+		mkdirSync(join(workspace, "worktrees", "archon", `task-factory-build-${run}`), { recursive: true });
+		mkdirSync(join(workspace, "artifacts", "runs", run), { recursive: true });
+	}
+
+	writeFileSync(join(workspace, "artifacts", "runs", silentRun, "landed"), "yes\n");
+	writeFileSync(join(workspace, "artifacts", "runs", silentRun, "building-silent"), `${silentRun}\n`);
+	writeFileSync(join(workspace, "artifacts", "runs", stepsLeftRun, "landed"), "yes\n");
+	writeFileSync(join(workspace, "artifacts", "runs", stepsLeftRun, "bead-state"), "left the Bead open for its after-landing steps\n");
+	writeFileSync(join(workspace, "artifacts", "runs", landedRun, "landed"), "yes\n");
+	writeFileSync(join(workspace, "artifacts", "runs", manualRun, "landed"), "yes\n");
+	mac.runs([
+		{ id: silentRun, status: "completed", workflow_name: "factory-build", user_message: "eo-app-app-1 \u00b7 app-1.1", codebase_name: "p/app", working_path: join(workspace, "worktrees", "archon", `task-factory-build-${silentRun}`), completed_at: hoursAgo(1) },
+		{ id: refusedRun, status: "failed", workflow_name: "factory-build", user_message: "eo-app-app-1 \u00b7 app-1.2", codebase_name: "p/app", working_path: join(workspace, "worktrees", "archon", `task-factory-build-${refusedRun}`), completed_at: hoursAgo(1) },
+		{ id: stepsLeftRun, status: "completed", workflow_name: "factory-build", user_message: "eo-app-app-1 \u00b7 app-1.3", codebase_name: "p/app", working_path: join(workspace, "worktrees", "archon", `task-factory-build-${stepsLeftRun}`), completed_at: hoursAgo(1) },
+		{ id: landedRun, status: "completed", workflow_name: "factory-build", user_message: "eo-app-app-1 \u00b7 app-1.4", codebase_name: "p/app", working_path: join(workspace, "worktrees", "archon", `task-factory-build-${landedRun}`), completed_at: hoursAgo(1) },
+		{ id: manualRun, status: "completed", workflow_name: "factory-build", user_message: "eo-app-app-2 \u00b7 app-2.1", codebase_name: "p/app", working_path: join(workspace, "worktrees", "archon", `task-factory-build-${manualRun}`), completed_at: hoursAgo(1) },
+	]);
+
+	mac.run("watchdog");
+
+	const told = noticesOf(mac, "eo-app-app-1");
+	assert.doesNotMatch(told, /11111111/, "no line for the build whose silent note stands");
+	assert.match(told, /Run 22222222-2222-2222-2222-222222222222 \(factory-build\) for app-1\.2 ended failed and its own Notice never came/, "the refused build no Notice names is still told of");
+	assert.doesNotMatch(told, /44444444/, "and no line for a landed build that closed its piece while its Epic is being built");
+	assert.equal(faultsOf(mac).filter((fault) => fault.kind === "run-unheard" && fault.what === silentRun).length, 0, "and no fault note for the silent build");
+	assert.equal(faultsOf(mac).filter((fault) => fault.kind === "run-unheard" && fault.what === refusedRun).length, 1, "with one fault note for the refused build");
+	assert.match(told, /Run 33333333-3333-3333-3333-333333333333 \(factory-build\) for app-1\.3 ended completed and its own Notice never came/, "a landed build whose piece has steps left was told by design, so its lost Notice still gets a line");
+	assert.match(noticesOf(mac, "eo-app-app-2"), /Run 55555555-5555-5555-5555-555555555555 \(factory-build\) for app-2\.1 ended completed and its own Notice never came/, "a landed build of an Epic not being built, holding no silent note, still gets its line");
+});
+
+void test("the last piece of an Epic whose final review took the building mark off still writes no line when it landed and left its silent note", () => {
+	const mac = factoryHome();
+	mac.project("app", {
+		beads: [
+			{ id: "app-1", issue_type: "epic", parent: "app-root", labels: ["epic-branch:app-1-work"] },
+			{ id: "app-1.1", parent: "app-1", status: "closed" },
+			{ id: "app-1.2", parent: "app-1", status: "in_progress" },
+			{ id: "app-2", issue_type: "epic", parent: "app-root", labels: ["epic-branch:app-2-work"] },
+			{ id: "app-2.1", parent: "app-2", status: "closed" },
+		],
+	});
+	// Each last piece landed silent, seconds later its final review was asked for and took the
+	// building label off: neither Epic carries the label or a review mark now, and no review Run
+	// stands in the list. The silent note in a Run's own artifacts is what passes it over.
+	const workspace = join(mac.home, "workspace");
+	const runsOf = (id: string) => join(workspace, "worktrees", "archon", `task-factory-build-${id}`);
+
+	for (const run of ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"]) {
+		mkdirSync(runsOf(run), { recursive: true });
+		mkdirSync(join(workspace, "artifacts", "runs", run), { recursive: true });
+	}
+
+	writeFileSync(join(workspace, "artifacts", "runs", "11111111-1111-1111-1111-111111111111", "landed"), "yes\n");
+	writeFileSync(join(workspace, "artifacts", "runs", "11111111-1111-1111-1111-111111111111", "building-silent"), "11111111-1111-1111-1111-111111111111\n");
+	writeFileSync(join(workspace, "artifacts", "runs", "22222222-2222-2222-2222-222222222222", "landed"), "yes\n");
+	writeFileSync(join(workspace, "artifacts", "runs", "22222222-2222-2222-2222-222222222222", "building-silent"), "22222222-2222-2222-2222-222222222222\n");
+	mac.runs([
+		{ id: "11111111-1111-1111-1111-111111111111", status: "completed", workflow_name: "factory-build", user_message: "eo-app-app-1 \u00b7 app-1.1", codebase_name: "p/app", working_path: runsOf("11111111-1111-1111-1111-111111111111"), completed_at: hoursAgo(2) },
+		{ id: "22222222-2222-2222-2222-222222222222", status: "completed", workflow_name: "factory-build", user_message: "eo-app-app-2 \u00b7 app-2.1", codebase_name: "p/app", working_path: runsOf("22222222-2222-2222-2222-222222222222"), completed_at: hoursAgo(2) },
+		{ id: "33333333-3333-3333-3333-333333333333", status: "failed", workflow_name: "factory-build", user_message: "eo-app-app-1 \u00b7 app-1.2", codebase_name: "p/app", working_path: runsOf("33333333-3333-3333-3333-333333333333"), completed_at: hoursAgo(2) },
+	]);
+
+	mac.run("watchdog");
+
+	assert.doesNotMatch(noticesOf(mac, "eo-app-app-1"), /11111111/, "no line for app-1's landed last piece");
+	assert.doesNotMatch(noticesOf(mac, "eo-app-app-2"), /22222222/, "no line for app-2's landed last piece");
+	assert.match(noticesOf(mac, "eo-app-app-1"), /Run 33333333-3333-3333-3333-333333333333 \(factory-build\) for app-1\.2 ended failed and its own Notice never came/, "the refused build still gets its line");
+	assert.equal(faultsOf(mac).filter((fault) => fault.kind === "run-unheard" && fault.what?.startsWith("11111111")).length, 0, "and no fault note for it");
+});
+
 void test("a Run in which nothing moved for an hour is named to the Manager that started it, and not stopped", () => {
 	const mac = factoryHome();
 	mac.project("app");

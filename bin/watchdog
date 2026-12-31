@@ -43,7 +43,10 @@ Archon's Runs, never at a pane's screen, and it knows five faults:
   and he is not looking at that pane, so nobody will. It is ended and brought back the same way,
   told that the prompt was closed.
 - **A Run that ended unheard.** It ended between ten minutes and a day ago and no Notice names it.
-  The Manager that started it gets one.
+  The Manager that started it gets one. A build bin/finish ended silently on purpose -- a landed
+  build that closed its piece -- leaves a `building-silent` note in its artifacts, and watchdog
+  passes such a Run over, as it does a landed build that closed its piece while its Epic is being
+  built; a build that did not land, or that left its piece's steps to do, still is a fault here.
 - **A Run that stands still.** Archon calls it running and nothing in it has moved for an hour. The
   Manager that started it is told once; a Run is never stopped or started from here.
 
@@ -75,6 +78,7 @@ import sys
 import time
 
 from factory_core import managers, runs, settings
+from factory_core.epics import epic_of_bead, is_building
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import below_priority_floor, listed_repos, priority_floor, project_name, project_roadmap
 from factory_core.reads import bd_json, run_bounded
@@ -271,6 +275,50 @@ class Look:
         self.mac_boot_time = mac_started_at()
         self.seen_hung = {}
         self.seen_dead = {}
+        self.epic_of = {}
+        self.building_marks = {}
+        self.piece_closed = {}
+
+    def was_silent(self, run):
+        """Whether bin/finish ended this Run silently on purpose, so no Notice was ever due for it.
+
+        Its artifacts holding the `building-silent` note bin/finish leaves on a silent ending
+        says so outright, whatever has become of its Epic since. A landed build that closed its
+        piece while its Epic is still being built is likewise no fault; a landed build that left
+        its piece's steps to do was told by design, so it is not passed over either way. Nothing
+        is worked out from a review's mark or from times. Each Bead's Epic, and whether its piece
+        closed, are read once in this look."""
+        folder = runs.artifacts_of(run)
+        if folder and os.path.isfile(os.path.join(folder, "building-silent")):
+            return True
+        if not run.bead or not runs.landed(run):
+            return False
+        bead_state = ""
+        if folder:
+            try:
+                with open(os.path.join(folder, "bead-state"), encoding="utf8") as handle:
+                    bead_state = handle.readline().strip()
+            except OSError:
+                bead_state = ""
+        if bead_state.startswith("left the Bead open"):
+            return False
+        repo = self.repos.get(run.project)
+        if not repo:
+            return False
+        if run.bead not in self.epic_of:
+            epic = epic_of_bead(repo, run.bead)
+            self.epic_of[run.bead] = str(epic.get("id") or "") if epic else ""
+            if epic:
+                self.building_marks[self.epic_of[run.bead]] = is_building(epic)
+        if not self.building_marks.get(self.epic_of[run.bead], False):
+            return False
+        if bead_state.startswith("closed"):
+            return True
+        if run.bead not in self.piece_closed:
+            shown = bd_json("-C", repo, "show", run.bead, "--json")
+            row = shown[0] if isinstance(shown, list) and shown else shown
+            self.piece_closed[run.bead] = isinstance(row, dict) and row.get("status") == "closed"
+        return self.piece_closed[run.bead]
 
     def left_alone(self, project):
         """Why this project is not to be touched, or ""."""
@@ -550,6 +598,8 @@ def look_at_runs(look):
                 continue
             said = notices_naming() if said is None else said
             if run.id in said or run.id[:8] in said:
+                continue
+            if look.was_silent(run):
                 continue
             line = f"Run {run.id} ({run.workflow}) for {run.bead or 'no Bead'} ended {run.status} and its own Notice never came: read it with archon workflow get {run.id}"
             look.repair("run-unheard", run.id, f"told {run.pane} that Run {run.id[:8]} ended {run.status} unheard", lambda one=run, text=line: tell(one.pane, text))
