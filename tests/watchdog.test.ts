@@ -1728,6 +1728,26 @@ void test("a line left while a Manager closes is not opened again in a retired p
 	assert.equal(existsSync(closeRequest(mac, stands)), false, "its close request is taken away with its pane");
 });
 
+void test("a Manager in a retired project is asked to close although its own question is still open, and so are the Managers above it", async () => {
+	const mac = factoryHome();
+	const { folder, stands } = epicManager(mac, "idle");
+	const owner = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "app-1-work", folder, pane: "p8", state: "idle" });
+	const project = mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Which?"], { cwd: folder, env: { FACTORY_PM_AGENT: "em-app-app-1" } });
+	assert.equal(asked.status, 0, asked.stderr);
+	setRootStatus(mac, folder, "closed");
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+
+	assert.ok(existsSync(closeRequest(mac, stands)), "its open question does not keep it in a retired project");
+	assert.ok(existsSync(closeRequest(mac, owner)), "nor the Epic Owner above it");
+	assert.ok(existsSync(closeRequest(mac, project)), "nor the Project Manager above it");
+	assert.match(watchdogLog(mac), /asked em-app-app-1 to close/);
+	assert.match(watchdogLog(mac), /asked eo-app-app-1 to close/);
+	assert.match(watchdogLog(mac), /asked pm-app to close/);
+});
+
 void test("a line left while a Manager closes is not opened again when its folder is gone, and its pane is closed", async () => {
 	const mac = factoryHome();
 	const { folder, stands } = epicManager(mac, "idle");

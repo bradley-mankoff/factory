@@ -25,7 +25,10 @@ asks nobody to close and opens nobody; herdr unreadable does the same whenever t
 be read to decide -- a Manager to ask to close, a pane to settle, or a needed Manager that
 died -- while a Manager that closed with a goodbye and is needed is still opened then, herdr
 refusing that start being its one log line; and a project's questions unreadable keep every
-Manager of that project. A project's questions are read only when a Manager of it may be asked
+Manager of that project. A retired project's questions are left out altogether, though: the
+person has put the project away, so its Managers close when idle, and an open question there,
+still on the status page, keeps none of them -- nor the Managers above the one it names --
+open, and opens none of them. A project's questions are read only when a Manager of it may be asked
 to close or opened: a running Manager that the first pass,
 before Runs and questions are read, does not name as needed, or a closed Manager on record,
 since only the read can say whether a going Run or an
@@ -127,7 +130,7 @@ from factory_core import managers, news
 from factory_core import runs as runs_module
 from factory_core.asks import mac_wide_limits, project_asks
 from factory_core.place import BIN, FACTORY_ROOT
-from factory_core.projects import below_priority_floor, listed_repos, main_checkout, priority_floor, project_name, project_roadmap
+from factory_core.projects import below_priority_floor, exported_beads, listed_repos, main_checkout, priority_floor, project_name, project_roadmap, roots_among
 from factory_core.reads import _deadline_seconds_from_env, run_bounded
 
 # How long a Manager must have stood idle before the tidying may ask it to close. Inside two
@@ -1130,7 +1133,11 @@ def _tidy_managers(acting, log):
     # opened, and a read that failed keeps every Manager of that project as it is. A project
     # on no list, and one whose listed folder is gone, are reads that never arrived -- never
     # no questions -- so both keep their Managers too, each under the reason that is true of
-    # it. Every read runs under the Mac-wide Ask limits, fresh for each project.
+    # it. Every read runs under the Mac-wide Ask limits, fresh for each project. The one
+    # export read supplies the root Bead too, whose closed status is the retired project
+    # `project_roadmap` names: a retired project's questions are left out, so they keep
+    # nobody here and open nobody -- they stand only on the status page -- and no second
+    # read is made to tell the project retired.
     repositories = {project_name(repo): repo for repo in listed_repos()}
     asks_by_project, unreadable, unlisted = {}, set(), set()
     for project in sorted({manager.project for manager in candidates} | {manager.project for manager in closed}):
@@ -1141,7 +1148,13 @@ def _tidy_managers(acting, log):
         if not os.path.isdir(repo):
             unreadable.add(project)
             continue
-        asks, failed = project_asks(repo, open_only=True, limits=mac_wide_limits())
+        limits = mac_wide_limits()
+        beads = exported_beads(repo, limits=limits)
+        if beads is not None:
+            roots = roots_among(beads)
+            if roots and roots[0].get("status") == "closed":
+                continue
+        asks, failed = project_asks(repo, open_only=True, limits=limits, beads=beads)
         if failed:
             unreadable.add(project)
         else:
