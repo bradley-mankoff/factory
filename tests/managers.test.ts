@@ -316,6 +316,52 @@ void test("a Manager tell-pm opened that recorded itself running and ended again
 	assert.deepEqual(lines(mac, "eo-app-app-1").map((line) => line.slice(17)), ["first line", "second line"]);
 });
 
+void test("tell-pm --later to a stopped Manager leaves its line in the Notice file and opens no pane", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle" }));
+
+	const told = mac.run("tell-pm", ["--later", "pm-app", "The landing is done."], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["[later] The landing is done."]);
+	assert.doesNotMatch(mac.log("herdr"), /workspace create|tab create|pane split|pane run/, "no pane was opened and no start was typed");
+});
+
+void test("a --later line arriving while its Manager closes opens it neither then nor after", async () => {
+	// tell-pm decides on `--later` before it looks at whether the Manager runs, so the moment of
+	// closing makes no difference: the line is left in its file with no pane opened, whether the
+	// Manager is still recorded running as it closes or gone once it has closed.
+	const mac = factoryHome();
+	const folder = mac.project("app");
+	const manager = mac.manager("pm-app", { role: "pm", folder, pane: "p5", state: "idle" });
+
+	const whileClosing = mac.run("tell-pm", ["--later", "pm-app", "while it closes"], { cwd: folder });
+	assert.equal(whileClosing.status, 0, whileClosing.stderr);
+	assert.doesNotMatch(mac.log("herdr"), /workspace create|tab create|pane split|pane run/, "no pane was opened while it closes");
+
+	await stopManager(manager);
+
+	const afterClose = mac.run("tell-pm", ["--later", "pm-app", "after it closed"], { cwd: folder });
+	assert.equal(afterClose.status, 0, afterClose.stderr);
+	assert.doesNotMatch(mac.log("herdr"), /workspace create|tab create|pane split|pane run/, "and none after it closed");
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["[later] while it closes", "[later] after it closed"]);
+});
+
+void test("tell-pm --later for a closed Epic leaves its line in the Project Manager's file, tells the sender where it went, and opens nobody", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }, { id: "app-1.1", parent: "app-1" }] });
+	await stopManager(mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" }));
+	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle" }));
+
+	const told = mac.run("tell-pm", ["--later", "app-1", "the news"], { cwd: folder });
+
+	assert.equal(told.status, 0, told.stderr);
+	assert.match(told.stdout, /Epic app-1 is closed, so the line naming Epic app-1 is in pm-app's Notice file\./, "the sender is told where the later line went");
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["[later] For Epic app-1: the news"]);
+	assert.doesNotMatch(mac.log("herdr"), /workspace create|tab create|pane split|pane run/, "nobody was opened for it");
+});
+
 void test("a line for a closed Epic goes to the Project Manager naming the Epic, and the sender is told", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }, { id: "app-1.1", parent: "app-1" }] });

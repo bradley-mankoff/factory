@@ -32,8 +32,7 @@ down" for "nothing is building".
     factory unqueue <bead id>
                           take the waiting start for a Bead out of the queue, and say which it was.
                           A request a cut-off look marked as being started is settled first: when
-                          its Run exists this says so and names it, and the pane that asked is told
-                          the Run's id as a look would tell it, and when Archon cannot say
+                          its Run exists this says so and names it, and when Archon cannot say
                           whether it exists the request stays. A waiting resume or supersede holding
                           no Bead is looked up by waiting_bead below, which says which Bead the
                           start is for out of the Run it continues, as factory build --stop asks
@@ -643,16 +642,10 @@ def runs(argv):
 
 
 def tell_pane(pane, line, *options):
-    """Leaves a Notice for the Manager pane that asked for a start, through bin/tell-pm, best
-    effort: what it is told of has already happened either way. `--no-open` goes with a start that
-    began, which nobody has to act on, so it opens no closed Manager."""
+    """Leaves a Notice for a Manager pane through bin/tell-pm, best effort: what it is told of
+    has already happened either way."""
     if pane:
         managers.leave_line("tell-pm", "--known", *options, pane, line)
-
-
-def begun_notice(request, run_id):
-    """What the pane that asked is told when its request, no longer on the list, became a Run."""
-    return f"run-slots: the {request['description']} you queued is now Run {run_id}, holding a Run slot."
 
 
 def unqueue(argv):
@@ -689,10 +682,6 @@ def unqueue(argv):
                 taken.append(each)
         for each in [*taken, *(request for request, _ in begun)]:
             start_requests.remove(each)
-    if begun:
-        # Told here, whoever ran this command, because no later look will find the request.
-        for each, run_id in begun:
-            tell_pane(each["pane"], begun_notice(each, run_id), "--no-open")
     took = "took out of the queue: " + "; ".join(each["description"] for each in taken) if taken else ""
     if taken and not begun and not unsettled and not unknown:
         print(took)

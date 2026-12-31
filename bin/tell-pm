@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Leaves a Notice where its Manager will read it, and opens that Manager when it has stopped.
 
-    tell-pm [--now] "<epic id, or a Bead under it>" "<line>"
-    tell-pm [--now] "<manager label>" "<line>"
+    tell-pm [--now | --later] "<epic id, or a Bead under it>" "<line>"
+    tell-pm [--now | --later] "<manager label>" "<line>"
 
 An Epic's id reaches its Epic Owner, and from that Owner's own pane it reaches the Epic Manager
 below it. So an Epic Manager writes to its Owner, an Owner to its Epic Manager, and everyone else to
@@ -20,7 +20,12 @@ whether a stopped Manager's project may be opened -- so nothing is lost when ope
 or is cut off. A line break becomes a space. It waits
 for the end of a busy Manager's turn, unless the sender chose --now: then `[now]` stands after its
 date, and that session brings it in before the Manager's next step. The mark is all that session goes
-by, so words that themselves begin with `[now]` arrive the same way.
+by, so words that themselves begin with `[now]` arrive the same way. `--later` is the opposite
+timing: `[later]` stands after its date instead, tell-pm opens nobody for such a line -- an idle
+Manager is given no turn by it and a closed one no pane -- and that session gives it no turn of its
+own: the next line without the option brings it into the conversation together with that line, in
+the order sent (into a running turn when that line is `--now`), and the person's prompt does the same.
+`--now` and `--later` together are refused and nothing is written, because they ask opposite timings.
 
 Then, when the Manager has stopped but has run before, tell-pm opens it on its last conversation
 with factory_core.managers.bring_back, without waiting for it to be ready because the line is
@@ -48,9 +53,10 @@ that Manager's record -- given with --known, a closed Epic's Project Manager, an
 Owner's Epic Manager, or a typed label with a status file -- the line is written before the record
 is read, so a record that cannot be read does not stop the line either: it is left, and the sender
 is told in one sentence that nobody could be opened and why.
---no-open leaves the line and opens nobody, for a line nobody has to act on (bin/run-slots, when a
-queued Run has started). --allow-in-run is for the two fixed programs at a Run's end, bin/finish and
-the step that says a demo waits: they are programs and not agents, so they may open a Manager from
+--no-open leaves the line and opens nobody, for a line nobody has to act on now. A `--later` line
+likewise opens nobody, for the timing reason above. --allow-in-run is for the two fixed programs at
+a Run's end, bin/finish and the step that says a demo waits: they are programs and not agents, so
+they may open a Manager from
 inside a Run, where an agent may open nothing in the person's herdr. --woken, from bin/report-pm
 --woken (factory wake, and the watchdog's daily tidying naming an unfinished worktree) and from
 factory answer carrying the person's own words, says the caller has already chosen to open this
@@ -94,11 +100,12 @@ class Addressee(NamedTuple):
     unread: Optional[str]
 
 
-def write_line(label, text, now):
+def write_line(label, text, now, later=False):
     """Writes one dated line in a Manager's Notice file, which that Manager's session takes from."""
     os.makedirs(NOTICES, exist_ok=True)
+    mark = "[now] " if now else "[later] " if later else ""
     with open(os.path.join(NOTICES, f"{label}.md"), "a", encoding="utf8") as handle:
-        handle.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M} {'[now] ' if now else ''}{text}\n")
+        handle.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M} {mark}{text}\n")
 
 
 def given_folder_for(label):
@@ -137,14 +144,17 @@ def project_manager(folder, labelled=None):
 
 def main(argv):
     options = set()
-    while argv[:1] and argv[0] in ("--known", "--now", "--no-open", "--allow-in-run", "--open-new", "--woken"):
+    while argv[:1] and argv[0] in ("--known", "--now", "--later", "--no-open", "--allow-in-run", "--open-new", "--woken"):
         options.add(argv[0])
         argv = argv[1:]
     known = "--known" in options
     allow_in_run = "--allow-in-run" in options
     now = "--now" in options
+    later = "--later" in options
+    if now and later:
+        sys.exit("tell-pm: --now and --later cannot both be given, so nothing was left.")
     if len(argv) != 2 or not argv[0] or not argv[1].strip():
-        sys.exit('usage: tell-pm [--now] "<epic id or manager label>" "<line>"')
+        sys.exit('usage: tell-pm [--now | --later] "<epic id or manager label>" "<line>"')
     address, line = argv[0], " ".join(argv[1].split())
 
     def resolve():
@@ -164,7 +174,7 @@ def main(argv):
             """The ending for a line already left whose Manager's record could not be read,
             in the nobody-reads-it-yet words telling() reads for every caller, unless nobody
             was to be opened at all."""
-            if "--no-open" not in options:
+            if "--no-open" not in options and not later:
                 print(f"tell-pm: the line is in {failure.label}'s Notice file, but nobody reads it yet: nobody could be opened: {failure.reason.strip().rstrip('.')}.")
             return None
 
@@ -183,7 +193,7 @@ def main(argv):
             if os.environ.get("FACTORY_PM_AGENT") == owner:
                 label = managers.label_for(repo, epic_id, "em")
                 if label:
-                    write_line(label, line, now)
+                    write_line(label, line, now, later)
                 try:
                     target = recorded(label)
                 except ManagersRecordUnreadable as failure:
@@ -194,7 +204,7 @@ def main(argv):
             elif epic.get("status") == "closed":
                 fallback = f"Epic {epic_id} is closed"
                 try:
-                    label, target, never_ran = project_manager(repo, labelled=lambda pm: write_line(pm, f"For Epic {epic_id}: {line}", now))
+                    label, target, never_ran = project_manager(repo, labelled=lambda pm: write_line(pm, f"For Epic {epic_id}: {line}", now, later))
                 except ManagersRecordUnreadable as failure:
                     return unreadable(failure)
             else:
@@ -203,12 +213,12 @@ def main(argv):
                 target = managers.owner_of(repo, epic_id)
                 if target is not None:
                     label = owner
-                    write_line(label, line, now)
+                    write_line(label, line, now, later)
                     never_ran = False
                 else:
                     fallback = f"Epic {epic_id} has never had an Owner"
                     try:
-                        label, target, never_ran = project_manager(repo, labelled=lambda pm: write_line(pm, f"For Epic {epic_id}: {line}", now))
+                        label, target, never_ran = project_manager(repo, labelled=lambda pm: write_line(pm, f"For Epic {epic_id}: {line}", now, later))
                     except ManagersRecordUnreadable as failure:
                         return unreadable(failure)
             if not label:
@@ -218,7 +228,7 @@ def main(argv):
         label = address
         if known:
             # The name is given, so the file is known before the record is read at all.
-            write_line(label, line, now)
+            write_line(label, line, now, later)
             try:
                 target = recorded(label)
             except ManagersRecordUnreadable as failure:
@@ -235,11 +245,11 @@ def main(argv):
             # without one a typed label cannot be told from a wrong one, so it stays refused.
             if not os.path.exists(os.path.join(NOTICES, f"{label}.status")):
                 raise
-            write_line(label, line, now)
+            write_line(label, line, now, later)
             return unreadable(ManagersRecordUnreadable(label, str(failure)))
         never_ran, unread = False, None
         if target is None and "--open-new" in options:
-            write_line(label, line, now)
+            write_line(label, line, now, later)
             target, never_ran = managers.never_run(label, "pm", managers.folder_for_label(label, os.getcwd())), True
         elif target is None:
             if not os.path.exists(os.path.join(NOTICES, f"{label}.status")):
@@ -255,7 +265,7 @@ def main(argv):
             # stands in is not this Manager's project folder, and with no listed folder at
             # all the line is left unread, with the reason told, so silence never reads as
             # "it was read".
-            write_line(label, line, now)
+            write_line(label, line, now, later)
             folder = listed_folder_for(label)
             if folder is None and managers.checkout_for_label(listed_repos(), label) is not None:
                 folder = given_folder_for(label)
@@ -264,7 +274,7 @@ def main(argv):
             else:
                 unread = f"{label} has no record on this Mac"
         else:
-            write_line(label, line, now)
+            write_line(label, line, now, later)
         return Addressee(label, target, never_ran, None, None, unread)
 
     addressed = resolve()
@@ -283,11 +293,13 @@ def main(argv):
         folder = given if given is not None and managers.label_for(target.folder) == label else listed_folder_for(label)
         if folder is not None:
             target = replace(target, folder=folder)
-    if "--no-open" in options or target is None:
+    where = f"{fallback}, so the line naming Epic {epic_id} is in {label}'s Notice file" if fallback else f"the line is in {label}'s Notice file"
+    if "--no-open" in options or later or target is None:
         if unread:
             print(f"tell-pm: the line is in {label}'s Notice file, but nobody reads it yet: {unread}.")
+        elif fallback:
+            print(f"tell-pm: {where}.")
         return
-    where = f"{fallback}, so the line naming Epic {epic_id} is in {label}'s Notice file" if fallback else f"the line is in {label}'s Notice file"
     if managers.find(label):
         if fallback:
             print(f"tell-pm: {where}.")

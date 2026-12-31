@@ -417,17 +417,18 @@ void test("a request Archon refuses leaves the list, and the pane that asked get
 	assert.match(readFileSync(log, "utf8"), /refuses appa-epic1\.1/, "the log it names is there");
 });
 
-void test("a request that starts gives the pane that asked the Run's id", () => {
+void test("a waiting start that begins leaves no line in any Notice file", () => {
 	const { mac, appa } = fullMac();
 	build(mac, appa, "appa-epic1.1");
 	mac.runs([]);
 	look(mac);
-	const told = notices(mac, "pm-appa");
-	assert.equal(told.length, 1, told.join("\n"));
-	assert.match(told[0], /factory-build Run for Bead appa-epic1\.1 you queued is now Run 00000000-1111-1111-1111-111111111111/);
+	assert.deepEqual(started(mac), ["appa-epic1.1"], "the waiting start began");
+	const folder = join(mac.factory, "notices");
+	const lines = existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith(".md")).flatMap((name) => notices(mac, name.slice(0, -3))) : [];
+	assert.deepEqual(lines, [], "no Notice file holds a line saying the start has begun");
 });
 
-void test("a request that starts tells its pane without opening its stopped Manager, and one Archon refuses opens it", async () => {
+void test("a request that starts leaves no line and opens no stopped Manager, and one Archon refuses leaves one and opens it", async () => {
 	for (const refused of [false, true]) {
 		const { mac, appa } = fullMac();
 		await stopManager(mac.manager("pm-appa", { role: "pm", folder: appa, pane: "p1", state: "idle" }));
@@ -437,7 +438,7 @@ void test("a request that starts tells its pane without opening its stopped Mana
 
 		mac.runs([]);
 		look(mac);
-		assert.equal(notices(mac, "pm-appa").length, 1);
+		assert.equal(notices(mac, "pm-appa").length, refused ? 1 : 0, refused ? "the refused start leaves its line" : "the begun start leaves none");
 		assert.equal(/workspace create/.test(mac.log("herdr")), refused, mac.log("herdr"));
 	}
 });
@@ -450,7 +451,7 @@ void test("a call whose look starts a request ahead of its own says that its own
 	assert.match(said, /Bead appa-epic1\.2 is place 1 of 1 in the queue/);
 	assert.match(said, /Bead appa-epic1\.1 stood ahead/);
 	assert.deepEqual(started(mac), ["appa-epic1.1"]);
-	assert.equal(notices(mac, "pm-appa").length, 1, "the pane whose start waited hears of it");
+	assert.deepEqual(notices(mac, "pm-appa"), [], "the start ahead of it began without leaving a line");
 });
 
 void test("a look with no request asks Archon nothing, and asks Beads only whether an Epic is being built", () => {
@@ -1013,9 +1014,7 @@ void test("a look killed after Archon accepted a fresh start is followed by look
 	await lookAfterAKilledLook(mac);
 	assert.deepEqual(waiting(mac), [], "the request is deleted");
 	assert.deepEqual(started(mac), ["appa-1.1"], "Archon was asked to start it once, by the look that was killed");
-	const told = notices(mac, "pm-appa");
-	assert.equal(told.length, 1, told.join("\n"));
-	assert.match(told[0], /factory-build Run for Bead appa-1\.1 you queued is now Run 00000000-1111-1111-1111-111111111111/);
+	assert.deepEqual(notices(mac, "pm-appa"), [], "the begun start leaves no line");
 });
 
 void test("a look killed after Archon accepted a resume is followed by looks that delete the request and start nothing again", async () => {
@@ -1139,7 +1138,7 @@ void test("when Archon does not answer about a marked request, the request and i
 	look(mac);
 	assert.deepEqual(waiting(mac), [], "once Archon answers, the marked request is only deleted");
 	assert.deepEqual(started(mac), ["appa-1.1"], "and it is not started again");
-	assert.equal(notices(mac, "pm-appa").length, 1, "and its pane is told the Run's id then");
+	assert.deepEqual(notices(mac, "pm-appa"), [], "and still no pane is told the begun start");
 });
 
 void test("a look killed after Archon accepted a fresh start deletes its request even when another request has moved ahead of it since", async () => {
@@ -1164,7 +1163,7 @@ void test("a look killed after Archon accepted a fresh start deletes its request
 	look(mac);
 	assert.deepEqual(waitingBeads(mac), ["appa-1.2"], "the marked request is deleted wherever it stands, and the one ahead of it still waits");
 	assert.deepEqual(started(mac), ["appa-1.1"], "and it is not started again");
-	assert.match(notices(mac, "pm-appa")[0] ?? "", /factory-build Run for Bead appa-1\.1 you queued is now Run 00000000-1111-1111-1111-111111111111/);
+	assert.deepEqual(notices(mac, "pm-appa"), [], "the begun start leaves no line");
 
 	mac.runs([]);
 	look(mac);
@@ -1211,9 +1210,7 @@ void test("factory unqueue of a marked request whose Run exists says that it has
 	assert.doesNotMatch(result.stderr, /took out of the queue/, "it never says it took out a start that is building");
 	assert.deepEqual(waiting(mac), [], "the marked request is deleted");
 	assert.deepEqual(started(mac), ["appa-1.1"], "and it is not started again");
-	const told = notices(mac, "pm-appa");
-	assert.equal(told.length, 1, told.join("\n"));
-	assert.match(told[0] ?? "", /factory-build Run for Bead appa-1\.1 you queued is now Run 00000000-1111-1111-1111-111111111111, holding a Run slot\./);
+	assert.deepEqual(notices(mac, "pm-appa"), [], "the begun start leaves no line, though unqueue named its Run to its caller");
 });
 
 void test("factory unqueue of a marked resume whose Run builds again says that it has started and names the Run", async () => {
@@ -1233,9 +1230,7 @@ void test("factory unqueue of a marked resume whose Run builds again says that i
 	assert.doesNotMatch(result.stderr, /took out of the queue/, "it never says it took out a start that is building");
 	assert.deepEqual(waiting(mac), [], "the marked request is deleted");
 	assert.deepEqual(started(mac), ["resume"], "and it is not resumed again");
-	const told = notices(mac, "pm-appa");
-	assert.equal(told.length, 1, told.join("\n"));
-	assert.match(told[0] ?? "", new RegExp(`resume of Run 22222222 you queued is now Run ${paused}, holding a Run slot\\.`));
+	assert.deepEqual(notices(mac, "pm-appa"), [], "the begun resume leaves no line, though unqueue named its Run to its caller");
 });
 
 void test("a waiting request holds the message of its start, and a resume its Run's once Archon has said it", () => {
@@ -1377,9 +1372,7 @@ void test("a start Archon hangs on is ended at the limit and counts as accepted 
 
 	assert.deepEqual(waiting(mac), [], "the request leaves the list");
 	assert.deepEqual(started(mac), ["appa-1.1"], "Archon was asked once");
-	const told = notices(mac, "pm-appa");
-	assert.equal(told.length, 1, told.join("\n"));
-	assert.match(told[0], /you queued is now Run 00000000-1111-1111-1111-111111111111/);
+	assert.deepEqual(notices(mac, "pm-appa"), [], "the begun start leaves no line");
 
 	clearHang(mac);
 	mac.runs([]);

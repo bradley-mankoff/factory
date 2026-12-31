@@ -41,8 +41,8 @@ calls Archon it writes `starting_at` into the request, under the one lock it alr
 request carrying that mark when a look begins was cut off in that gap, and the look settles it
 before anything else starts, wherever it stands in the order: for a fresh start it asks Archon for a
 Run of that Workflow begun since the mark, and for a resume, whether that Run builds again. When
-there is one, the request is deleted as one an earlier look started, its pane is told the Run's id,
-and nothing starts. When there is none, the mark is taken off and the request waits like any other.
+there is one, the request is deleted as one an earlier look started, and nothing starts. When
+there is none, the mark is taken off and the request waits like any other.
 When Archon does not answer, the mark stays, nothing starts, and only the levels of what waits are
 refreshed for the screens. A request without a mark was never handed to Archon, so a look asks
 Archon nothing about it at all: two starts asked for in the same words, in two folders or differing
@@ -61,8 +61,9 @@ its Bead cannot be read.
 **The answer.** Only Archon's own output accepts a start: the line that names the new Run's id, or the
 one a detached resume prints. A call whose own request started says so with the Run's id, one Archon
 refused ends nonzero with Archon's words, and any other says that its start waits and why it stands
-where it does. The pane of a request that another look started or refused gets one Notice. What Archon
-said to a refused start is kept beside the requests as <id>.log.
+where it does. The pane of a request that another look refused gets one Notice; a start that begins
+leaves no line in any Notice file, to anybody. What Archon said to a refused start is kept beside
+the requests as <id>.log.
 
 **A start that hangs.** A look holds the one lock while it starts a request, so a start Archon hangs
 on would hold every later look and start behind it without a word. A start gets two minutes (a
@@ -348,16 +349,15 @@ def look(archon, spacing, own=None):
     if not requests:
         return Looked()
 
-    def tell(request, line, *options):
+    def tell(request, line):
         if own is None or request["id"] != own["id"]:
-            runs.tell_pane(request["pane"], line, *options)
+            runs.tell_pane(request["pane"], line)
 
     def accepted(request, run_id):
         # The request goes first: a look cut off after this must not find it again.
         start_requests.remove(request)
         Path(LAST_START).touch()
         os.utime(LAST_START, (began, began))
-        tell(request, runs.begun_notice(request, run_id), "--no-open")
         return Looked(request, run_id=run_id)
 
     def refresh_stale():
@@ -490,7 +490,7 @@ def ask(archon, arguments, spacing):
     say(
         f"archon: queued for a free Run slot: {description} is place {place} of {len(queue)} in the queue. "
         f"{build_order.why(queue[place - 1])} It does not start yet: {ahead or looked.no_room}. "
-        "It starts by itself when its turn comes, and a Notice then names its Run."
+        "It starts by itself when its turn comes."
     )
     return 0
 
