@@ -273,6 +273,7 @@ void test("install on a Mac with no Profile gives an install with the defaults, 
 			["PROJECTS_DIR", "$HOME/Projects"],
 			["PROTECTED_TARGETS", ""],
 			["SPEC_REVIEW", "ask"],
+			["TIDYING", "on"],
 			["WATCHDOG", "on"],
 		]);
 

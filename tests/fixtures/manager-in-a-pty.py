@@ -61,7 +61,8 @@ def profile_model(model):
 stamp("one")
 env = {
     "HOME": home, "PATH": os.environ["PATH"], "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
-    "FACTORY_MANAGER_QUIET_MS": "1000", "FACTORY_MANAGER_SPREAD_MS": "0", "FACTORY_MANAGER_LOOK_MS": "200",
+    "FACTORY_MANAGER_QUIET_MS": "1000", "FACTORY_MANAGER_CLOSE_QUIET_MS": "10000", "FACTORY_MANAGER_SPREAD_MS": "0", "FACTORY_MANAGER_LOOK_MS": "200",
+    "REPLY_TEST_HOLD": os.path.join(home, "hold-reply"),
     "PI_SKIP_VERSION_CHECK": "1", "PI_OFFLINE": "1", "PI_TELEMETRY": "0",
 }
 children = []
@@ -280,9 +281,130 @@ try:
     stamp("sixteen")
     stage("after the hand-picked model on the chain again", fifteenth)
     args["after the hand-picked model on the chain again"] = pi_args()
+    # Closing itself (fac-as77.36.2): a request older than two minutes is dropped, and a fresh
+    # one is not acted on over words in the box, with a prompt open or at work, or idle while a
+    # message stands queued -- each held longer than the close's ten seconds after the last
+    # key, so that condition alone keeps the Manager standing -- or within those ten seconds
+    # of a key pressed for /new or just before its own restart. The queued message is the one
+    # /compact leaves behind when it aborts a held turn, below. Once the box is empty and it
+    # is quiet with nothing queued the Manager quits itself and its
+    # record holds its goodbye, leaving the request for the tidying to take away.
+    close_dir = os.path.join(factory, "close")
+    os.makedirs(close_dir, exist_ok=True)
+    close_file = os.path.join(close_dir, str(child))
+
+    def leave_close_request(age_seconds=0):
+        with open(close_file, "w") as handle:
+            handle.write("gm\n")
+        if age_seconds:
+            old = time.time() - age_seconds
+            os.utime(close_file, (old, old))
+
+    def take_close_request():
+        try:
+            os.unlink(close_file)
+        except OSError:
+            pass
+
+    hold_file = os.path.join(home, "hold-reply")
+    current = seen["after the hand-picked model on the chain again"]
+    leave_close_request(180)
+    look(1.5)
+    seen["stale close dropped"] = wait_for(lambda row: True)
+    seen["close requests after the stale one"] = os.listdir(close_dir)
+    # A key pressed for /new still counts after the reload it makes: no key is pressed after
+    # it, so a Manager that had forgotten it would close at once instead of standing.
+    os.write(screen, b"/new\r")
+    look(3)
+    current = wait_for(lambda row: row["state"] == "idle")
+    seen["after /new for closing"] = current
+    leave_close_request()
+    look(2)
+    seen["close after /new, a recent key"] = wait_for(lambda row: True)
+    take_close_request()
+    # A key pressed just before a stamp restart still counts in the process that follows it.
+    os.write(screen, b"x\x15")
+    stamp("seventeen")
+    current = stage("after a restart that followed a key", current)
+    leave_close_request()
+    look(2)
+    seen["close after a restart, a recent key"] = wait_for(lambda row: True)
+    take_close_request()
     look(0.5)
-    os.write(screen, b"/quit\r")
-    seen["quit"] = wait_for(lambda row: row["state"] == "ended")
+    # A prompt open is not quiet, although the box behind it is empty: held open longer than
+    # the close's ten seconds after the last key that opened it.
+    os.write(screen, b"/reply-test-prompt\r")
+    current = wait_for(lambda row: row["state"] == "asking")
+    seen["with a prompt open"] = current
+    leave_close_request()
+    look(12)
+    seen["close with a prompt open"] = wait_for(lambda row: True)
+    take_close_request()
+    os.write(screen, b"\x1b")
+    current = wait_for(lambda row: row["state"] == "idle")
+    # A turn starting drops a close request left while the Manager stood idle.
+    with open(hold_file, "w") as handle:
+        handle.write("hold\n")
+    leave_close_request()
+    os.write(screen, b"start please\r")
+    current = wait_for(lambda row: row["state"] == "working")
+    seen["working after a close request"] = current
+    look(1)
+    seen["close requests after agent start"] = os.listdir(close_dir)
+    os.unlink(hold_file)
+    current = wait_for(lambda row: row["state"] == "idle")
+    # A Manager at work is not quiet: held at work longer than the close's ten seconds after
+    # the last key that started the turn, so the work alone keeps it standing. A message sent
+    # behind that turn queues in pi, and /compact below shows that queue outliving the turn:
+    # compacting aborts the held turn, the aborted run ends without draining the queue, and
+    # the Manager stands idle with the message still queued -- the state where the queued
+    # check alone, held past the close's ten seconds after the last key (/compact's), keeps
+    # it standing. The hold file stays through the compact, or the turn would answer and
+    # drain the queue before /compact could abort it.
+    with open(hold_file, "w") as handle:
+        handle.write("hold\n")
+    os.write(screen, b"hold please\r")
+    current = wait_for(lambda row: row["state"] == "working")
+    leave_close_request()
+    look(12)
+    seen["close while working"] = wait_for(lambda row: True)
+    os.write(screen, b"queued please\r")
+    look(1)
+    seen["close while queued"] = wait_for(lambda row: True)
+    take_close_request()
+    os.write(screen, b"/compact\r")
+    look(3)
+    current = wait_for(lambda row: row["state"] == "idle")
+    leave_close_request()
+    look(20)
+    seen["close while queued and idle"] = wait_for(lambda row: True)
+    seen["close requests while queued and idle"] = os.listdir(close_dir)
+    take_close_request()
+    os.unlink(hold_file)
+    # The queued message is restored to the text box (alt+up) and the box emptied, so no
+    # message stays queued for the stages after this one.
+    os.write(screen, b"\x1bp")
+    look(0.5)
+    os.write(screen, b"\x15")
+    look(0.5)
+    current = wait_for(lambda row: row["state"] == "idle")
+    look(0.5)
+    # Words in the box hold the close past the full fifteen minutes (ten seconds here, against
+    # the restart's one second above): held there longer than those ten seconds after the last
+    # key, so the words alone keep the Manager standing. Emptying the box is then a recent key.
+    os.write(screen, b"half written")
+    look(0.5)
+    leave_close_request()
+    look(12)
+    seen["close with words in its box"] = wait_for(lambda row: True)
+    seen["close requests with words in its box"] = os.listdir(close_dir)
+    os.write(screen, b"\x15")
+    look(2)
+    seen["close just after its box was emptied"] = wait_for(lambda row: True)
+    seen["closed"] = wait_for(lambda row: row["state"] == "ended")
+    seen["close requests after closing"] = os.listdir(close_dir)
+    seen["before closing"] = seen["after the hand-picked model on the chain again"]
+    seen["before the final close"] = current
 finally:
     kill_started()
-print(json.dumps({"rows": {key: value for key, value in seen.items() if isinstance(value, dict)}, "args": args, "child": child, "said": seen.get("said", ""), "requests_left": seen.get("requests left", [])}))
+print(json.dumps({"rows": {key: value for key, value in seen.items() if isinstance(value, dict)}, "args": args, "child": child, "said": seen.get("said", ""), "requests_left": seen.get("requests left", []), "close_requests_after_the_stale_one": seen.get("close requests after the stale one", []), "close_requests_with_words_in_its_box": seen.get("close requests with words in its box", []), "close_requests_after_closing": seen.get("close requests after closing", []), "close_requests_after_agent_start": seen.get("close requests after agent start", []), "close_requests_while_queued_and_idle": seen.get("close requests while queued and idle", [])}))

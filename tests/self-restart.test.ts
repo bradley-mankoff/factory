@@ -2,7 +2,15 @@
  * A Manager restarts itself (project-manager/factory-manager.ts), seen in a real pi in a real terminal:
  * in its own pane, never over words in its text box, not at all once quit, after /new and /reload
  * as well as on a stamp change alone, once per stamp, and back on the model the Profile names now
- * unless the person picked another by hand, whose thinking level is kept too.
+ * unless the person picked another by hand, whose thinking level is kept too. Beside the restart,
+ * its closing itself: a stale close request dropped, a fresh one not acted on over words in its
+ * box, with a prompt open or at work, or idle with a message still queued -- each held past
+ * the close's quiet time after the last key, so that condition alone keeps it standing -- or
+ * within fifteen minutes of a key pressed for /new or just before its own restart (ten seconds
+ * here, against the restart's one), a turn starting drops the request, and once the box is
+ * empty and it is quiet it quits with its goodbye in the record. The queued-while-idle state
+ * is reached as a person reaches it: a message queued behind a held turn, then /compact,
+ * whose abort ends the turn without draining the queue.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -32,8 +40,8 @@ void test("a Manager told that what it runs on has changed restarts in its own p
 	assert.ok(pi, "this Mac has a pi to start");
 	const home = realpathSync(scratchDir("factory-restart-"));
 
-	const seen: { rows: Record<string, Row>; args: Record<string, string>; child?: number; said?: string; requests_left?: Array<string> } = JSON.parse(
-		execFileSync("python3", [join(root, "tests", "fixtures", "manager-in-a-pty.py"), root, join(home, "home"), pi, join(root, "tests", "fixtures", "reply-test-provider.ts"), join(home, "home", "projects"), `gm=${join(home, "home")}=`, "restart"], { encoding: "utf8", timeout: 120_000 }),
+	const seen: { rows: Record<string, Row>; args: Record<string, string>; child?: number; said?: string; requests_left?: Array<string>; close_requests_after_the_stale_one?: Array<string>; close_requests_with_words_in_its_box?: Array<string>; close_requests_after_closing?: Array<string>; close_requests_after_agent_start?: Array<string>; close_requests_while_queued_and_idle?: Array<string> } = JSON.parse(
+		execFileSync("python3", [join(root, "tests", "fixtures", "manager-in-a-pty.py"), root, join(home, "home"), pi, join(root, "tests", "fixtures", "reply-test-provider.ts"), join(home, "home", "projects"), `gm=${join(home, "home")}=`, "restart"], { encoding: "utf8", timeout: 210_000 }),
 	);
 
 	const at = (when: string): Row => {
@@ -83,7 +91,25 @@ void test("a Manager told that what it runs on has changed restarts in its own p
 	assert.equal(startedWith("after the hand-picked model on the chain", "--thinking"), "high", "and so is its thinking level");
 	assert.equal(startedWith("after the hand-picked model on the chain again", "--model"), "reply-test/reply-two", "and still kept at the next restart, not only the first");
 	assert.equal(startedWith("after the hand-picked model on the chain again", "--thinking"), "high", "and so is its thinking level, again");
-	assert.equal(at("quit").state, "ended");
+	assert.equal(at("stale close dropped").started_at, at("before closing").started_at, "a close request older than two minutes is dropped, and the Manager stands");
+	assert.deepEqual(seen.close_requests_after_the_stale_one ?? [], [], "the dropped request is taken away");
+	assert.equal(at("close with words in its box").started_at, at("before the final close").started_at, "a fresh close request is not acted on while words stand in its box, held there past ten seconds after the last key");
+	assert.equal((seen.close_requests_with_words_in_its_box ?? []).length, 1, "the fresh request stands while the box holds words");
+	assert.equal(at("close after /new, a recent key").state, "idle", "a key pressed for /new still counts after the reload, so the Manager stands");
+	assert.equal(at("close after /new, a recent key").started_at, at("after /new for closing").started_at, "and is the same process, not one that closed and came back");
+	assert.equal(at("close after a restart, a recent key").state, "idle", "a key pressed just before its own restart still counts in the process after it");
+	assert.equal(at("close after a restart, a recent key").started_at, at("after a restart that followed a key").started_at, "and that process stands, although fifteen minutes at this scale is ten seconds and the restart's quiet is one");
+	assert.equal(at("close with a prompt open").state, "asking", "a fresh close request is not acted on while a prompt is open, held open past ten seconds after the last key");
+	assert.deepEqual(seen.close_requests_after_agent_start ?? [], [], "a turn starting drops a close request left while the Manager stood idle");
+	assert.equal(at("close while working").state, "working", "a fresh close request is not acted on while the Manager works, held at work past ten seconds after the last key");
+	assert.equal(at("close while queued").state, "working", "nor with a message queued behind that held turn");
+	assert.equal(at("close while queued and idle").state, "idle", "nor idle with that message still queued, left there when /compact aborted the turn: past ten seconds after the last key, the queued message alone keeps it standing");
+	assert.equal(at("close while queued and idle").pid, seen.child, "and it is the same process, not one that closed and came back");
+	assert.equal((seen.close_requests_while_queued_and_idle ?? []).length, 1, "the close request stands while the message queues, for the tidying to take away once it has gone");
+	assert.equal(at("close just after its box was emptied").started_at, at("before the final close").started_at, "emptying the box is itself a key: two seconds later, past the restart's one second of quiet, the Manager still stands");
+	assert.equal(at("close just after its box was emptied").state, "idle", "and stands idle, not ended");
+	assert.equal(at("closed").state, "ended", "once the box is empty and it is quiet for the close's fifteen minutes, the Manager closes itself with its goodbye in the record");
+	assert.equal((seen.close_requests_after_closing ?? []).length, 1, "the request it acted on stands for the tidying to take away");
 });
 
 void test("two Managers in one folder report two different resume commands to herdr, each holding its own label", () => {

@@ -15,8 +15,9 @@ same moment. A Project Manager that has never run is opened too (--open-new), an
 beside the project's other Managers where one runs, and otherwise in a new space.
 
 A line one Manager sends another also goes into the news, for the person's catch-up. When the line
-cannot be left the command says why and exits nonzero. --woken marks the Factory's own waking
-(factory_core/waking.py), which is no news and has chosen the project already.
+cannot be left the command says why and exits nonzero. --woken marks a caller that has chosen
+the project already and makes no news of its line: factory wake (factory_core/waking.py) and the
+watchdog's daily tidying naming an unfinished worktree (factory_core/tidying.py).
 """
 import os
 import subprocess
