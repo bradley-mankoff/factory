@@ -153,9 +153,11 @@ reads it.
 
 ## 5. Add-ons
 
+Before asking them to change any tick, point them to [what the Factory runs, contacts and records](PRIVACY.md): it lists every login job, server, scheduled contact and record, and which of them can be turned off.
+
 Say: "The Factory has a few add-ons of its own, and there are two vetted packages that work
-well with it but are not part of it. The Factory's add-ons are ticked; the vetted packages
-are not."
+well with it but are not part of it. The Factory's add-ons are ticked except Archon's web
+page; the vetted packages are not."
 
 Show the two lists by running:
 
@@ -164,8 +166,10 @@ Show the two lists by running:
 ```
 
 The first list is the Factory's own add-ons: the commands, login jobs, Archon's web page
-and the hub page install.sh writes outside the Factory's folders. They are all ticked on a
-Mac that has not chosen yet; after that the list shows what this Mac has saved.
+and the hub page install.sh writes outside the Factory's folders. All but Archon's web page
+are ticked on a Mac that has not chosen yet, so Archon's web page does not run
+unless the person ticks it. Tick it to start Archon's web page at login on this Mac alone,
+so a Run's page opens from its Bead. After a Mac has chosen, the list shows what it has saved.
 The second is two vetted packages, all unticked: pi-herdr-ding, which the Managers would
 load, and pi-soft-delete, which the Managers and the Runs would. Ask which ones to change,
 then run:

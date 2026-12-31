@@ -594,11 +594,15 @@ void test("the projects step with the chooser changes nothing when the person ca
 	});
 });
 
-void test("the add-ons step shows the Factory's add-ons ticked and the vetted ones unticked", () => {
+void test("the add-ons step shows the Factory's add-ons ticked except Archon's web page, and the vetted ones unticked", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const result = setup(mac, "addons");
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
-		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
+		assert.match(
+			result.stdout,
+			/\[ \] archon-web — starts Archon's web page at login on this Mac alone, so a Run's page opens from its Bead/,
+			"Archon's web page is unticked on a Mac that has not chosen, with the one line saying what ticking it gives",
+		);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
 		assert.match(result.stdout, /\[x\] hub — starts the hub page at login/);
 		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes/);
@@ -608,18 +612,25 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 	});
 });
 
-void test("the add-ons step records every Factory add-on and no vetted package by default", () => {
+void test("the add-ons step records the Factory's add-ons except Archon's web page, and no vetted package by default", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons");
-		assert.equal(profile(mac, "PARTS"), "commands login-jobs archon-web hub", "the Factory's add-ons are ticked");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs hub", "every Factory add-on but Archon's web page is ticked");
 		assert.equal(profile(mac, "ADDONS"), "", "no vetted package is ticked");
+	});
+});
+
+void test("a Mac that has not chosen can tick Archon's web page with --on archon-web", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		setupWithYes(mac, "addons", "--on", "archon-web");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs hub archon-web", "the ticked web page is saved with the other Factory add-ons");
 	});
 });
 
 void test("the add-ons step records the ticks and unticks the person asks for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "hub");
-		assert.equal(profile(mac, "PARTS"), "commands login-jobs archon-web", "the Factory add-on the person unticked is off");
+		assert.equal(profile(mac, "PARTS"), "commands login-jobs", "the Factory add-on the person unticked is off, and Archon's web page, unticked by default, stays off");
 		assert.equal(profile(mac, "ADDONS"), "git:github.com/bradley-mankoff/pi-soft-delete managers runs person", "the vetted package the person ticked is an add-on");
 	});
 });
@@ -646,6 +657,16 @@ void test("the add-ons step starts from the parts this Mac has saved, and changi
 		assert.equal(profile(mac, "PARTS"), "commands login-jobs", "and so does a change to a vetted package");
 		setupWithYes(mac, "addons", "--on", "hub", "--off", "commands");
 		assert.equal(profile(mac, "PARTS"), "login-jobs hub", "a change to a part changes that part alone");
+	});
+});
+
+void test("a Mac that already ticked Archon's web page keeps it, and its PARTS line is unchanged by a yes", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		withParts(mac, "PARTS='commands login-jobs archon-web hub'");
+
+		assert.match(setup(mac, "addons").stdout, /\[x\] archon-web/, "the saved tick still shows");
+		setupWithYes(mac, "addons");
+		assert.equal(readFileSync(mac.profile, "utf8"), "PARTS='commands login-jobs archon-web hub'\n", "the line stands as the person wrote it");
 	});
 });
 
@@ -865,7 +886,6 @@ void test("SETUP.md asks for the projects folder, Projects suggested, and the tw
 	assert.ok(guide.includes("scripts/setup projects --yes"), "SETUP.md runs the projects step");
 	assert.match(guide, /`~\/Projects`/, "SETUP.md suggests Projects");
 	assert.ok(guide.includes("scripts/setup addons"), "SETUP.md shows the add-on lists");
-	assert.match(guide, /all ticked/, "SETUP.md says the Factory add-ons start ticked");
 	assert.match(guide, /all unticked/, "SETUP.md says the vetted packages start unticked");
 });
 
