@@ -128,6 +128,15 @@ if args[0] == "bootout":
 sys.exit(0)
 `;
 
+/** The shell line for a program that hangs, then answers as itself: one process sleeps
+ * for `seconds`, then becomes `realProgram` (exec, never a child), so the answer after
+ * the sleep is the healthy stand-in's own. An empty answer would read the same as no
+ * answer, and a case could then pass with its limit taken away. `afterSleep`, where a
+ * case gives one, is a python statement run just before becoming it: the funnel-status
+ * hang takes its marker away there, so becoming itself does not hang again. */
+const hangsThenBecomes = (realProgram: string, seconds = 60, afterSleep = ""): string =>
+	`exec python3 -c 'import os,sys,time; time.sleep(${seconds});${afterSleep ? ` ${afterSleep};` : ""} os.execv(sys.argv[1], sys.argv[1:])' "${realProgram}" "$@"`;
+
 /** A Tailscale stand-in: logs every call, answers `status --json` as this Mac's does
  * (its DNS name and, while the funnel-allowed marker stands, the funnel capability),
  * and keeps the ports it was told to publish in a state file a test can compare.
@@ -146,7 +155,7 @@ status)
 	printf '{"Self":{"DNSName":"${PUBLIC_HOST}.","Capabilities":[%s]}}\\n' "$caps" ;;
 funnel)
 	if [ "$2" = status ]; then
-		if [ -e "$STAND_INS/funnel-status-hangs" ]; then exec python3 -c 'import os,sys,time; time.sleep(60); os.path.exists(os.path.join(os.environ["STAND_INS"],"funnel-status-hangs")) and os.unlink(os.path.join(os.environ["STAND_INS"],"funnel-status-hangs")); os.execv(sys.argv[1], sys.argv[1:])' "$0" "$@"; fi
+		if [ -e "$STAND_INS/funnel-status-hangs" ]; then ${hangsThenBecomes("$0", 60, 'os.path.exists(os.path.join(os.environ["STAND_INS"],"funnel-status-hangs")) and os.unlink(os.path.join(os.environ["STAND_INS"],"funnel-status-hangs"))')}; fi
 		if [ -e "$STAND_INS/funnel-status-empty" ]; then printf '{}\\n'; exit 0; fi
 		tcp=''; web=''; allow=''
 		if grep -q '^serve 443 ' "$state" 2>/dev/null || grep -q '^funnel 443 ' "$state" 2>/dev/null; then
@@ -478,7 +487,7 @@ void test("closing it when launchctl does not answer takes the port off the inte
 	try {
 		await openedViaSettings(door);
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
-		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then exec sleep 60; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
+		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"))}; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
 
 		// print hangs, so its limit is shortened for this closing only; bootout is
 		// the healthy call on the same limit, and 6 seconds leaves it room on a
@@ -510,14 +519,23 @@ void test("closing it when the bootout is cut off after stopping the job still c
 	try {
 		await openedViaSettings(door);
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
-		program(door.launchctl, `#!/bin/sh\n"${join(door.standIns, "launchctl-real")}" "$@"\ncode=$?\nif [ "$1" = bootout ]; then exec sleep 60; fi\nexit $code\n`);
+		// The hang is 120 seconds, far past the 6-second limit below, so a busy
+		// Mac cannot blur a cut-off bootout with one whose sleep merely ran
+		// out: taking the limit away would hold the closing for the full hang,
+		// and the elapsed assertion below would fail there instead of passing.
+		const bootoutHangSeconds = 120;
+
+		program(door.launchctl, `#!/bin/sh\n"${join(door.standIns, "launchctl-real")}" "$@"\ncode=$?\nif [ "$1" = bootout ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"), bootoutHangSeconds)}; fi\nexit $code\n`);
 
 		// bootout hangs after the real one stopped the job; print is the healthy
 		// call on the same limit, so it likewise stays at 6 seconds here.
+		const started = Date.now();
 		const closed = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: { ...door.env, FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS: "6" } });
+		const elapsed = Date.now() - started;
 		const said = `${closed.stdout}\n${closed.stderr}`;
 
 		assert.equal(closed.status, 0, closed.stderr || closed.stdout);
+		assert.ok(elapsed < bootoutHangSeconds * 500, `the closing ended at its launchctl limit, well before the hanging bootout's ${bootoutHangSeconds} seconds could end (${Math.round(elapsed / 1000)}s), not when the sleep ran out and the real answer followed`);
 		assert.match(said, /door is closed/i, "the job was gone, the port closed and 8443 off at the final reading, so the cut-off bootout answer is not read as still loaded");
 		assert.ok(await notAnswering(door.port), "checked directly after the command returned: nothing answers on the loopback port");
 		assert.equal(existsSync(doorPlist(door.mac.home)), false, "and the job file was taken away");
@@ -967,7 +985,7 @@ void test("opening it walked through every failing step leaves nothing public an
 
 		writeFileSync(entry, `${readFileSync(entry, "utf8")}# corrected\n`);
 		chmodSync(entry, 0o600);
-		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then exec sleep 60; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
+		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"))}; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
 		// print hangs, so its limit is shortened for this attempt only; bootout
 		// is the healthy call on the same limit, so it stays at 6 seconds.
 		const saidPrint = await checkClosed("step 6, launchctl does not answer print while reopening", /did not answer/, false, { ...door.env, FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS: "6" });
@@ -1110,10 +1128,10 @@ void test("opening it when Tailscale and launchctl do not answer says whether th
 		program(join(door.standIns, "tailscale-real"), tailscaleStandIn);
 		// Hangs a minute, then answers as the real stand-in does: one process, read
 		// as missing only where a wait cuts it off.
-		program(door.tailscale, `#!/bin/sh\nexec python3 -c 'import os,sys,time; time.sleep(60); os.execv(sys.argv[1], sys.argv[1:])' "${join(door.standIns, "tailscale-real")}" "$@"\n`);
+		program(door.tailscale, `#!/bin/sh\n${hangsThenBecomes(join(door.standIns, "tailscale-real"))}\n`);
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
 		program(door.launchctl, `#!/bin/sh
-if [ "$1" = print ]; then exec sleep 60; fi
+if [ "$1" = print ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"))}; fi
 exec "${join(door.standIns, "launchctl-real")}" "$@"
 `);
 
@@ -1152,7 +1170,7 @@ void test("opening it when only launchctl does not answer, with port 8443 known 
 	try {
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
 		program(door.launchctl, `#!/bin/sh
-if [ "$1" = print ]; then exec sleep 60; fi
+if [ "$1" = print ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"))}; fi
 exec "${join(door.standIns, "launchctl-real")}" "$@"
 `);
 
@@ -1372,7 +1390,7 @@ exit 0
 		mac.env.UV_PYTHON_INSTALL_DIR = join(uvHome, "python");
 
 		const hangingTailscale = `#!/bin/sh
-if [ "$1" = status ]; then exec python3 -c 'import os,sys,time; time.sleep(60); os.execv(sys.argv[1], sys.argv[1:])' "${tailscalePath}-real" "$@"; fi
+if [ "$1" = status ]; then ${hangsThenBecomes(tailscalePath + "-real")}; fi
 exec "${tailscalePath}-real" "$@"
 `;
 
