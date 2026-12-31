@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { putProgram } from './fixtures/copy-template.ts';
 import { factoryHome, promised } from './fixtures/factory-home.ts';
-import type { Home } from './fixtures/factory-home.ts';
+import type { Bead, Home } from './fixtures/factory-home.ts';
 
 const atAShellPrompt = JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 4242, foreground_processes: [{ argv0: "-zsh" }] } } });
 
@@ -107,6 +107,60 @@ const ageSeenEmptyLook = (mac: Home, minutes: number): void => {
 	writeFileSync(file, JSON.stringify(held) + "\n");
 	const at = new Date(Date.now() - minutes * 60_000);
 	utimesSync(file, at, at);
+};
+
+/** Ages every Epic standstill kept in seen.json by `minutes`, so the next look stands that much later than the look that first saw the Epic still. */
+const ageEpicStill = (mac: Home, minutes: number): void => {
+	const file = join(mac.factory, "watchdog", "seen.json");
+
+	if (!existsSync(file)) {return;}
+
+	const held = promised<{ still?: Record<string, { since: number }> }>(readFileSync(file, "utf8"));
+
+	for (const entry of Object.values(held.still ?? {})) {
+		entry.since -= minutes * 60;
+	}
+
+	writeFileSync(file, JSON.stringify(held) + "\n");
+};
+
+/** An Epic marked as being built whose claimed piece has no Run going, nothing waiting and no question open: from the first look at it, it stands still. */
+const stillEpic = (mac: Home): string => mac.project("app", {
+	beads: [
+		{ id: "app-1", issue_type: "epic", parent: "app-root", labels: ["building", "epic-branch:app-1-work"] },
+		{ id: "app-1.1", parent: "app-1", status: "closed" },
+		{ id: "app-1.2", parent: "app-1", status: "in_progress" },
+		{ id: "app-2", issue_type: "epic", parent: "app-root", labels: ["epic-branch:app-2-work"] },
+		{ id: "app-2.1", parent: "app-2", status: "in_progress" },
+		{ id: "app-1.3", issue_type: "epic", parent: "app-1" },
+		{ id: "app-1.3.1", parent: "app-1.3", status: "in_progress" },
+		{ id: "app-9", parent: "app-root", status: "in_progress" },
+	],
+});
+
+/** A still Epic first looked at and aged past the hour in seen.json, as an hour of looks would leave it. */
+const stillAgedPastHour = (mac: Home): string => {
+	const folder = stillEpic(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	ageEpicStill(mac, 61);
+
+	return folder;
+};
+
+/** Two further looks, neither of which writes a standstill line. */
+const assertNoStillWritten = (mac: Home, why: string): void => {
+	assert.equal(mac.run("watchdog").status, 0, why);
+	assert.equal(mac.run("watchdog").status, 0, why);
+	assert.deepEqual(faultsOf(mac).filter((fault) => fault.kind === "epic-still"), [], why);
+	assert.doesNotMatch(watchdogLog(mac), /Epic app-1 stands still/, why);
+	assert.doesNotMatch(noticesOf(mac, "eo-app-app-1"), /Epic app-1 is marked as being built/, why);
+};
+
+/** Changes one Bead in the Beads stand-in bd reads for `app` between two looks, as bd itself would between them. */
+const setBead = (mac: Home, folder: string, id: string, change: (bead: Bead) => Bead): void => {
+	const beads = mac.beads("app").map((bead) => bead.id === id ? change({ ...bead }) : bead);
+	writeFileSync(join(folder, ".beads", "stand-in.json"), JSON.stringify(beads));
 };
 
 /** Gives the root Bead of the project `app` another status between two looks: deferred pauses the project, open resumes it. */
@@ -710,7 +764,7 @@ void test("a look with a missing seen.json and one with a broken seen.json end w
 	const broken = mac.run("watchdog");
 	assert.equal(broken.status, 0, broken.stderr);
 	assert.equal(otherFaults(mac).length, 2, "a broken seen.json counts as nothing seen, so the hang is written again");
-	assert.deepEqual(Object.keys(promised<{ hung: unknown }>(readFileSync(seen, "utf8"))), ["hung", "dead"], "the look leaves a seen.json that can be read again");
+	assert.deepEqual(Object.keys(promised<{ hung: unknown }>(readFileSync(seen, "utf8"))), ["hung", "dead", "still"], "the look leaves a seen.json that can be read again, now holding Epic standstills beside hung and dead Managers");
 });
 
 void test("a Manager stuck on a prompt nobody was shown is started again and told so, and one the person may know of is left", async () => {
@@ -958,6 +1012,230 @@ void test("a Run in which nothing moved for an hour is named to the Manager that
 	assert.doesNotMatch(noticesOf(mac, "em-app-app-1"), /66666666/);
 	assert.doesNotMatch(mac.log("archon"), /cancel|resume/);
 	assert.doesNotMatch(mac.log("archon"), /--verbose/, "the watchdog asks without --verbose, as it does every two minutes");
+});
+
+void test("an Epic that stands still for over an hour writes one log line on record over several looks, and none in a Notice file", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	stillEpic(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	ageEpicStill(mac, 30);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(faultsOf(mac).filter((fault) => fault.kind === "epic-still"), [], "half an hour still is no fault yet");
+	ageEpicStill(mac, 31);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0);
+
+	const faults = faultsOf(mac).filter((fault) => fault.kind === "epic-still");
+
+	assert.equal(faults.length, 1, "one standstill is written once over several looks");
+	assert.deepEqual([faults[0]?.what, faults[0]?.acted], ["app-1", false]);
+	assert.match(watchdogLog(mac), /would have: told eo-app-app-1 that Epic app-1 stands still/);
+	assert.equal(noticesOf(mac, "eo-app-app-1"), "", "on record no line reaches a Notice file");
+	assert.equal(noticesOf(mac, "em-app-app-1"), "");
+});
+
+void test("an Epic that stands still for over an hour tells its agent once when the watchdog is on", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\n");
+	stillEpic(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(noticesOf(mac, "eo-app-app-1"), "", "nothing at the first look");
+	ageEpicStill(mac, 61);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0);
+
+	const told = noticesOf(mac, "eo-app-app-1").trim().split("\n").filter(Boolean);
+
+	assert.equal(told.length, 1, "its agent gets one line for that standstill");
+	assert.match(told[0] ?? "", /Epic app-1 is marked as being built and has stood still for \d+ minutes/);
+	const faults = faultsOf(mac).filter((fault) => fault.kind === "epic-still");
+
+	assert.deepEqual(faults.map((fault) => [fault.what, fault.acted]), [["app-1", true]]);
+});
+
+void test("no standstill line is written while a build of the Epic is going", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\n");
+	stillAgedPastHour(mac);
+	mac.runs([
+		{ id: "11111111-1111-1111-1111-111111111111", status: "running", workflow_name: "factory-build", user_message: "eo-app-app-1 \u00b7 app-1.2", codebase_name: "p/app", last_activity_at: hoursAgo(0.1) },
+	]);
+
+	assertNoStillWritten(mac, "a build is going");
+});
+
+void test("no standstill line is written while a build paused at a gate is older than the newest hundred Runs", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\n");
+	stillEpic(mac);
+
+	// A hundred and one newer ended Runs crowd the paused gate Run for app-1.2 out of the
+	// newest hundred: asking Archon by status still finds it, as a list of the newest does not.
+	const ended = Array.from({ length: 101 }, (_, index) => ({
+		id: `${2000 + index}-0000-0000`, status: "completed", workflow_name: "factory-build",
+		user_message: "eo-app-app-1 \u00b7 app-1.2", codebase_name: "p/app", completed_at: hoursAgo(0.05),
+	}));
+
+	mac.runs([
+		...ended,
+		{ id: "11111111-1111-1111-1111-111111111111", status: "paused", workflow_name: "factory-build", user_message: "eo-app-app-1 \u00b7 app-1.2", codebase_name: "p/app", last_activity_at: hoursAgo(50), question: "Approve the demo?" },
+	]);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	ageEpicStill(mac, 61);
+	assertNoStillWritten(mac, "a paused build older than the newest hundred Runs");
+});
+
+void test("no standstill line is written while a build of the Epic is waiting", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\n");
+	const folder = stillAgedPastHour(mac);
+	// A start queued through the real run-slots, its one place taken by a Run of another piece.
+	mac.profile("MAX_RUNS=1\nWATCHDOG=on\n");
+	mac.runs([
+		{ id: "99999999-9999-9999-9999-999999999999", status: "running", workflow_name: "factory-research", user_message: "pm-app \u00b7 app-9", codebase_name: "p/app" },
+	]);
+	const archon = join((mac.env.PATH ?? "").split(":")[0] ?? "", "archon");
+	const queued = mac.run("run-slots", ["--", archon, "workflow", "run", "factory-build", "--detach", "eo-app-app-1 \u00b7 app-1.2"], { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0" } });
+
+	assert.equal(queued.status, 0, queued.stderr);
+	assertNoStillWritten(mac, "a build is waiting");
+});
+
+void test("no standstill line is written while a piece of the Epic is ready", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\n");
+	const folder = stillAgedPastHour(mac);
+	setBead(mac, folder, "app-1.2", (bead) => ({ ...bead, status: "open" }));
+
+	assertNoStillWritten(mac, "a piece is ready");
+});
+
+void test("no standstill line is written while a question to the person is open on a piece of the Epic", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\n");
+	const folder = stillAgedPastHour(mac);
+	const asked = mac.run("factory", ["ask", "app-1.2", "decision", "Which?"], { cwd: folder, env: { FACTORY_PM_AGENT: "eo-app-app-1" } });
+
+	assert.equal(asked.status, 0, asked.stderr);
+	assertNoStillWritten(mac, "a question is open");
+});
+
+void test("no standstill line is written while a piece waits for another Epic", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\n");
+	const folder = stillAgedPastHour(mac);
+	setBead(mac, folder, "app-1.2", (bead) => ({ ...bead, status: "open", waits_for: ["app-2.1"] }));
+
+	assertNoStillWritten(mac, "a piece waits for another Epic");
+});
+
+void test("no standstill line is written while the Epic itself waits for another Epic", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\n");
+	const folder = stillAgedPastHour(mac);
+	setBead(mac, folder, "app-1", (bead) => ({ ...bead, waits_for: ["app-2"] }));
+	setBead(mac, folder, "app-1.2", (bead) => ({ ...bead, status: "open" }));
+
+	assertNoStillWritten(mac, "the Epic itself waits for another Epic");
+});
+
+void test("no standstill line is written while a piece under a sub-Epic waits for another Epic", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\n");
+	const folder = stillAgedPastHour(mac);
+	setBead(mac, folder, "app-1.3.1", (bead) => ({ ...bead, status: "open", waits_for: ["app-2.1"] }));
+
+	assertNoStillWritten(mac, "a piece under a sub-Epic waits for another Epic");
+});
+
+void test("a standstill is written while a piece waits for a Bead that sits in no Epic", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const folder = stillAgedPastHour(mac);
+	// app-9 hangs directly under the project root, which is an Epic by type but no other Epic.
+	setBead(mac, folder, "app-1.2", (bead) => ({ ...bead, status: "open", waits_for: ["app-9"] }));
+
+	assert.equal(mac.run("watchdog").status, 0);
+	const faults = faultsOf(mac).filter((fault) => fault.kind === "epic-still");
+
+	assert.equal(faults.length, 1, "waiting on a loose Bead is no exemption: the Epic stands still");
+	assert.deepEqual([faults[0]?.what, faults[0]?.acted], ["app-1", false]);
+	assert.match(watchdogLog(mac), /would have: told eo-app-app-1 that Epic app-1 stands still/);
+});
+
+void test("a standstill written on record is told once the watchdog is switched on", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	stillEpic(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	ageEpicStill(mac, 61);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(faultsOf(mac).filter((fault) => fault.kind === "epic-still").map((fault) => fault.acted), [false], "written on record, and only written");
+	assert.equal(noticesOf(mac, "eo-app-app-1"), "");
+
+	mac.profile("WATCHDOG=on\n");
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0);
+
+	const told = noticesOf(mac, "eo-app-app-1").trim().split("\n").filter(Boolean);
+
+	assert.equal(told.length, 1, "switched on, its agent is told once");
+	assert.match(told[0] ?? "", /Epic app-1 is marked as being built and has stood still/);
+	assert.deepEqual(faultsOf(mac).filter((fault) => fault.kind === "epic-still").map((fault) => fault.acted), [false, true]);
+});
+
+void test("after the Epic moved and stood still again a second standstill line is written", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const folder = stillEpic(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	ageEpicStill(mac, 61);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(faultsOf(mac).filter((fault) => fault.kind === "epic-still").length, 1);
+
+	// The Epic moves: its claimed piece stands open and ready again.
+	setBead(mac, folder, "app-1.2", (bead) => ({ ...bead, status: "open" }));
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(faultsOf(mac).filter((fault) => fault.kind === "epic-still").length, 1, "and while it has moved no new line is written");
+
+	// Still again: claimed, with nothing going, waiting or ready.
+	setBead(mac, folder, "app-1.2", (bead) => ({ ...bead, status: "in_progress" }));
+	assert.equal(mac.run("watchdog").status, 0);
+	ageEpicStill(mac, 61);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0);
+
+	const faults = faultsOf(mac).filter((fault) => fault.kind === "epic-still");
+
+	assert.equal(faults.length, 2, "a new standstill after the Epic moved is written again");
+	assert.equal(repairLogLines(mac).filter((line) => line.includes("Epic app-1 stands still")).length, 2);
+	assert.equal(noticesOf(mac, "eo-app-app-1"), "", "on record still no Notice");
+});
+
+void test("a standstill in a held project writes nothing, and its hour runs again when the project opens", () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\n");
+	const folder = stillEpic(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	setRootStatus(mac, folder, "deferred");
+	ageEpicStill(mac, 61);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(faultsOf(mac).filter((fault) => fault.kind === "epic-still"), [], "a paused project's Epic stands still on purpose");
+
+	setRootStatus(mac, folder, "open");
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(faultsOf(mac).filter((fault) => fault.kind === "epic-still"), [], "and the held hour does not count when it opens again");
+	ageEpicStill(mac, 61);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(faultsOf(mac).filter((fault) => fault.kind === "epic-still").length, 1, "still for a full hour once open, it is written");
 });
 
 void test("in record mode it writes down what it would do and does nothing, and off looks at nothing", async () => {
