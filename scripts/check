@@ -147,7 +147,10 @@ for entry in "$sweep_tmp"/factory-check-*; do
 	if in_use "$pid" "$entry"; then
 		continue
 	fi
-	rm -rf "$entry" || true
+	# Silently: a folder still being written in, or one rm may not delete, stays for the
+	# next check to remove, so its message helps nobody and must not reach the output
+	# (fac-as77.225.2), where a reader of the joined streams took it for the closing report.
+	rm -rf "$entry" 2>/dev/null || true
 done
 find "$sweep_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
 factory_check_tmp=$(mktemp -d "$outer_tmp/factory-check-$$-XXXXXX")
