@@ -5,7 +5,8 @@
  * port off the internet before the command returns. Port 443, which carries the
  * private status page, is never touched. The seam is the factory command and install,
  * against stand-ins for Tailscale and launchd: real programs only where the Mac itself
- * is the system under test (the door server the login job starts, uv fetching its kit).
+ * is the system under test (the door server the login job starts, real uv running
+ * offline on the proved copy of the door's packages).
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -1298,7 +1299,8 @@ void test("an install whose Profile opens the door writes its login job, publish
 		chmodSync(entry, 0o600);
 
 		// stand-ins that behave as launchd and uv do at the door's edge: launchd starts
-		// the door job it bootstraps, and uv fetches the door's kit through the real uv.
+		// the door job it bootstraps, and real uv installs the door's packages from
+		// the proved copy, offline (UV_OFFLINE=1), when the door starts.
 		program(String(mac.env.FACTORY_LAUNCHCTL), launchctlStandIn);
 		program(join(dirname(mac.home), "bin", "uv"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$UV_LOG"
