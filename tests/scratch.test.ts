@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -83,6 +83,46 @@ function runChild(source: string, timeout?: number): ChildRun {
 	return { result, made, left };
 }
 
+/** Seed in `folder` a folder with no permissions holding a file and, inside it, a folder
+ * with no permissions holding a file — as a test that takes a folder's permissions away and is
+ * killed or fails before giving them back leaves it (fac-as77.225.3) — and return the outer
+ * locked folder's path. When `linkTarget` is named, a link to it stands inside the locked
+ * folder, made before its permissions are taken away: the folder is readable only once the
+ * removal walk has given access again, so that walk meets the link there and must not follow
+ * it — a link in the readable folder around it would already be gone with the first rm. */
+const seedLockedFolder = (folder: string, linkTarget?: string): string => {
+	const locked = join(folder, "locked");
+	mkdirSync(join(locked, "inner"), { recursive: true });
+	writeFileSync(join(locked, "file"), "left locked\n");
+	writeFileSync(join(locked, "inner", "file"), "left locked deeper\n");
+
+	if (linkTarget !== undefined) {symlinkSync(linkTarget, join(locked, "escape"));}
+
+	chmodSync(join(locked, "inner"), 0o000);
+	chmodSync(locked, 0o000);
+
+	return locked;
+};
+
+/** Give a seeded locked folder its owner's permissions back, so a failed check's leftovers can
+ * be removed by hand: a no-op once the folder is already gone. Only the seeded folders
+ * themselves are chmodded, never a link inside the outer one. */
+const releaseLockedFolder = (locked: string): void => {
+	if (!existsSync(locked)) {return;}
+
+	try {
+		chmodSync(locked, 0o700);
+	} catch {
+		return;
+	}
+
+	try {
+		chmodSync(join(locked, "inner"), 0o700);
+	} catch {
+		// No folder inside it, as the one seeded folder with nothing in it has none.
+	}
+};
+
 void test("the scratch helper removes its folders when a test file ends, pass or fail", () => {
 	const helper = join(root, "tests", "fixtures", "scratch.ts");
 
@@ -116,6 +156,45 @@ void test("the scratch helper removes its folders when a test file ends, pass or
 	}
 
 	assert.deepEqual(left, [], "nothing factory-* is left under the child's tmpdir()");
+});
+
+void test("the scratch helper removes its folders when a test file ends, though a folder in one has no permissions", () => {
+	// As a check's own parent at its end: a test that took a folder's permissions away and
+	// failed before giving them back must not keep its scratch folder standing.
+	const helper = join(root, "tests", "fixtures", "scratch.ts");
+
+	const child = [
+		`import { scratchDir } from ${JSON.stringify(helper)};`,
+		'import assert from "node:assert/strict";',
+		'import { appendFileSync, chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";',
+		'import { join } from "node:path";',
+		'import { test } from "node:test";',
+		"const dir = scratchDir(\"factory-scratch-child-\");",
+		String.raw`appendFileSync(process.env.SCRATCH_MARKER, dir + "\n");`,
+		"const locked = join(dir, \"locked\");",
+		"mkdirSync(locked);",
+		String.raw`writeFileSync(join(locked, "file"), "left locked\n");`,
+		"chmodSync(locked, 0o000);",
+		"void test(\"a passing test leaves a locked folder in its scratch folder\", () => {",
+		"\tassert.ok(existsSync(dir));",
+		"});",
+		"",
+	].join("\n");
+
+	const { made, left } = runChild(child);
+	const dir = made[0] ?? "";
+
+	try {
+		assert.equal(made.length, 1, "one folder from the passing test");
+		assert.equal(existsSync(dir), false, "the scratch folder holding a folder with no permissions is removed when the file ends");
+		assert.deepEqual(left, [], "nothing factory-* is left under the child's tmpdir()");
+	} finally {
+		if (dir) {
+			releaseLockedFolder(join(dir, "locked"));
+			rmSync(dir, { recursive: true, force: true });
+			rmSync(dirname(dir), { recursive: true, force: true });
+		}
+	}
 });
 
 /** What a check started from a Manager's pane inside a Run may inherit: none of it may reach a test. */
@@ -574,6 +653,47 @@ void test("the next test file sweeps a direct factory folder that has stood six 
 	assert.deepEqual(readdirSync(childTmp).filter((name) => checkParentName.test(name)), [], "the next file's own check parent is removed when it ends");
 });
 
+void test("the next test file sweeps a dead check's folder and a folder that has stood six hours, each holding a folder with no permissions, as scripts/check does, and follows no link out of them", () => {
+	// The bare run's own sweep, for a folder neither scripts/check nor this helper's file-end
+	// pass removed: a dead check's parent, and a direct folder stood six hours. Each holds a
+	// locked folder, so neither goes until the owner is given access again; a link inside the
+	// locked folder in the dead parent points outside it, and the folder it names keeps its
+	// permissions and file.
+	const holder = holderOutsideLiveChecks();
+	const childTmp = join(holder, "tmp");
+	mkdirSync(childTmp, { recursive: true });
+	const deadParent = seedDeadParent(childTmp);
+	const victim = join(holder, "victim");
+	mkdirSync(victim, { recursive: true });
+	writeFileSync(join(victim, "file"), "still outside\n");
+	chmodSync(victim, 0o500);
+	const lockedInDead = seedLockedFolder(deadParent, victim);
+	const { stale, fresh } = seedStaleAndFreshFolders(childTmp);
+	const lockedInStale = seedLockedFolder(stale);
+	const lockedInFresh = seedLockedFolder(fresh);
+	// Seeding inside the stale folder refreshed its stamp: stand it seven hours back again.
+	const sevenHoursAgo = new Date(Date.now() - 7 * 3_600_000);
+	utimesSync(stale, sevenHoursAgo, sevenHoursAgo);
+
+	try {
+		const result = importScratchHelper(childTmp);
+
+		assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
+		assert.equal(existsSync(deadParent), false, "a dead check's folder holding a folder with no permissions is swept whole");
+		assert.equal(existsSync(stale), false, "a folder stood six hours holding a folder with no permissions is swept whole");
+		assert.ok(existsSync(lockedInFresh), "a fresh folder holding a folder with no permissions is left standing");
+		assert.equal(statSync(lockedInFresh).mode & 0o777, 0o000, "a fresh folder's locked folder keeps its permissions: the sweep does not touch what it does not take");
+		assert.equal(statSync(victim).mode & 0o777, 0o500, "the folder a link inside a swept folder names keeps its permissions: no link is followed out of the folder removed");
+		assert.equal(readFileSync(join(victim, "file"), "utf8"), "still outside\n", "the folder a link inside a swept folder names keeps its file");
+	} finally {
+		releaseLockedFolder(lockedInDead);
+		releaseLockedFolder(lockedInStale);
+		releaseLockedFolder(lockedInFresh);
+
+		if (existsSync(victim)) {chmodSync(victim, 0o755);}
+	}
+});
+
 /** A small repo with the real scripts/check and the helpers it runs, and a linter that finds nothing. The
  * real one takes 2.5 seconds of processor time over the Factory's own tree, which the check this file
  * runs in has just linted, and none of the two dozen checks started here asks what it finds:
@@ -622,6 +742,9 @@ const checkStandIn = (): CheckStandIn => {
 			// the record can trust the folder is there: under load the two writes are not
 			// one step, and the record alone once raced ahead of the folder.
 			"mkdir -p \"$TMPDIR/factory-from-node\"",
+			// A test of the check's own end-of-check removal seeds a locked folder in the
+			// check's parent, as a test running under the check left one there.
+			"if [ -n \"${CHECK_SEED_LOCKED-}\" ]; then mkdir -p \"$TMPDIR/factory-seeded-locked/locked\"; printf 'left locked\\n' > \"$TMPDIR/factory-seeded-locked/locked/file\"; chmod 000 \"$TMPDIR/factory-seeded-locked/locked\"; fi",
 			String.raw`printf '%s\n' "$TMPDIR" > "$CHECK_TMP_RECORD"`,
 			"[ -n \"${CHECK_ARGS_RECORD-}\" ] && printf '%s\\n' \"$*\" >> \"$CHECK_ARGS_RECORD\"",
 			"[ -n \"${CHECK_ENV_RECORD-}\" ] && env > \"$CHECK_ENV_RECORD\"",
@@ -964,6 +1087,101 @@ void test("the next scripts/check sweeps a direct factory folder that has stood 
 	assert.equal(code, 0, `the check passes: ${output()}`);
 	assert.equal(existsSync(stale), false, "the direct factory folder stood six hours is swept at the check's start");
 	assert.equal(readFileSync(join(fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct factory folder is left alone, with its contents");
+});
+
+void test("the next scripts/check removes an ended check's folder holding a folder with no permissions, and follows no link out of it", { timeout: 120_000 }, async () => {
+	// The start sweep at an ended check's folder: a folder a killed check's test left with no
+	// permissions, and a file inside it, go whole once the owner is given access again. A link
+	// inside the locked folder names a folder outside the ended one, which keeps its
+	// permissions and file.
+	const standIn = checkStandIn();
+	const deadParent = join(standIn.outerTmp, "factory-check-999999-seeded0");
+	mkdirSync(deadParent, { recursive: true });
+	const victim = join(dirname(standIn.tmpdirRecord), "victim");
+	mkdirSync(victim, { recursive: true });
+	writeFileSync(join(victim, "file"), "still outside\n");
+	chmodSync(victim, 0o500);
+	const locked = seedLockedFolder(deadParent, victim);
+
+	try {
+		const { child, output } = spawnCheck(standIn, "pass");
+		const { code } = await waitForExit(child);
+		assert.equal(code, 0, `the check passes: ${output()}`);
+		assert.equal(existsSync(deadParent), false, "an ended check's folder holding a folder with no permissions is removed whole");
+		assert.equal(statSync(victim).mode & 0o777, 0o500, "the folder a link inside the removed folder names keeps its permissions: no link is followed out of the folder removed");
+		assert.equal(readFileSync(join(victim, "file"), "utf8"), "still outside\n", "the folder a link inside the removed folder names keeps its file");
+	} finally {
+		releaseLockedFolder(locked);
+
+		if (existsSync(victim)) {chmodSync(victim, 0o755);}
+	}
+});
+
+void test("scripts/check leaves nothing of a folder with no permissions held in its own parent when it ends", { timeout: 120_000 }, async () => {
+	// The check's own parent at its end, through the trap: the stand-in node seeds a locked
+	// folder in the parent the check gave its tests, and the ending check takes the whole
+	// parent, locked folder included, rather than leaving it for the next check to fail on.
+	const standIn = checkStandIn();
+	let parent = "";
+
+	try {
+		const { child, output } = startCheck({ ...standInEnv(standIn, "pass", { CHECK_SEED_LOCKED: "1" }), FACTORY_FULL_CHECK_HELD: "1" });
+		const { code } = await waitForExit(child);
+		assert.equal(code, 0, `the check passes: ${output()}`);
+
+		parent = (await waitForMarker(standIn.tmpdirRecord)).trim();
+		assert.equal(existsSync(join(parent, "factory-seeded-locked", "locked")), false, "the locked folder seeded in the check's own parent is gone when the check ends");
+		assert.equal(existsSync(parent), false, "the check's own parent is gone when the check ends");
+	} finally {
+		if (parent) {
+			releaseLockedFolder(join(parent, "factory-seeded-locked", "locked"));
+			rmSync(parent, { recursive: true, force: true });
+		}
+	}
+});
+
+void test("the next scripts/check removes a folder that has stood six hours holding a folder with no permissions, and leaves a fresh one as it is", { timeout: 120_000 }, async () => {
+	// The six-hour sweep at the check's start, for a direct folder an ended bare test run
+	// left: stood six hours and holding a locked folder, it goes whole; the same folder
+	// fresh, its locked folder included, stands untouched.
+	const standIn = checkStandIn();
+	const { stale, fresh } = seedStaleAndFreshFolders(standIn.outerTmp);
+	const lockedInStale = seedLockedFolder(stale);
+	const lockedInFresh = seedLockedFolder(fresh);
+	const sevenHoursAgo = new Date(Date.now() - 7 * 3_600_000);
+	utimesSync(stale, sevenHoursAgo, sevenHoursAgo);
+
+	try {
+		const { child, output } = spawnCheck(standIn, "pass");
+		const { code } = await waitForExit(child);
+		assert.equal(code, 0, `the check passes: ${output()}`);
+		assert.equal(existsSync(stale), false, "a folder stood six hours holding a folder with no permissions is removed whole at the check's start");
+		assert.ok(existsSync(lockedInFresh), "a fresh folder holding a folder with no permissions is left standing");
+		assert.equal(statSync(lockedInFresh).mode & 0o777, 0o000, "a fresh folder's locked folder keeps its permissions: the sweep does not touch what it does not take");
+	} finally {
+		releaseLockedFolder(lockedInStale);
+		releaseLockedFolder(lockedInFresh);
+	}
+});
+
+void test("the next scripts/check leaves a running check's folder holding a folder with no permissions as it is, permissions included", { timeout: 120_000 }, async () => {
+	// A running check's parent is another check's live scratch: the sweep never looks inside
+	// it, so a locked folder there keeps the exact permissions it had, compared before and after.
+	const standIn = checkStandIn();
+	const liveParent = join(standIn.outerTmp, `factory-check-${process.pid}-seeded0`);
+	mkdirSync(liveParent, { recursive: true });
+	const locked = seedLockedFolder(liveParent);
+	const before = statSync(locked).mode & 0o777;
+
+	try {
+		const { child, output } = spawnCheck(standIn, "pass");
+		const { code } = await waitForExit(child);
+		assert.equal(code, 0, `the check passes: ${output()}`);
+		assert.ok(existsSync(locked), "a running check's locked folder still stands after the next check starts");
+		assert.equal(statSync(locked).mode & 0o777, before, "a running check's locked folder has the same permissions after as before: the sweep did not touch it");
+	} finally {
+		releaseLockedFolder(locked);
+	}
 });
 
 void test("a scripts/check started inside a live check leaves that check's stale-stamped folders standing and sweeps beside it", { timeout: 120_000 }, async () => {
