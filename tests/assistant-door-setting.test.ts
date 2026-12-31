@@ -5,7 +5,8 @@
  * port off the internet before the command returns. Port 443, which carries the
  * private status page, is never touched. The seam is the factory command and install,
  * against stand-ins for Tailscale and launchd: real programs only where the Mac itself
- * is the system under test (the door server the login job starts, uv fetching its kit).
+ * is the system under test (the door server the login job starts, real uv running
+ * offline on the proved copy of the door's packages).
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -19,7 +20,8 @@ import { servePage } from "./fixtures/page-server.ts";
 import type { SettingsData } from "./fixtures/page-server.ts";
 import { makeMac } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
-import { scratchDir } from "./fixtures/scratch.ts";
+import { doorKitEnv } from "./fixtures/door-kit.ts";
+import type { DoorKitEnv } from "./fixtures/door-kit.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -29,8 +31,8 @@ const PUBLIC_HOST = "macbook.test.ts.net";
 const PUBLIC_URL = `https://${PUBLIC_HOST}:8443`;
 const PUBLIC_URL_PATTERN = PUBLIC_URL.split(".").join(String.raw`\.`);
 
-/** One uv cache for every door this file opens, so the kit is fetched once. */
-const uvHome = scratchDir("door-setting-uv-");
+/** The one proved copy of the door's kept packages for every door this file opens, kept on this Mac between checks, fetched afresh after a day or when it stops working, and proved offline before any test uses it. */
+const doorUv: DoorKitEnv = doorKitEnv();
 
 /** A launchd stand-in that starts a bootstrapped door job for real and stops it at
  * bootout, as launchd does: the plist's own program and environment are what runs.
@@ -305,8 +307,9 @@ const doorMac = ({ secret = true, funnel = true }: { secret?: boolean; funnel?: 
 			FACTORY_TAILSCALE: tailscale,
 			FACTORY_LAUNCHCTL: launchctl,
 			FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS: "15",
-			UV_CACHE_DIR: join(uvHome, "cache"),
-			UV_PYTHON_INSTALL_DIR: join(uvHome, "python"),
+			UV_CACHE_DIR: doorUv.UV_CACHE_DIR,
+			UV_PYTHON_INSTALL_DIR: doorUv.UV_PYTHON_INSTALL_DIR,
+			UV_OFFLINE: doorUv.UV_OFFLINE,
 		},
 	};
 };
@@ -361,8 +364,7 @@ void test("opening the door installs the kit, starts it at login and publishes e
 		assert.match(opened.stdout, /password written as an ordinary word is not blanked/, "the person is told an ordinary-word password passes through, because no detector finds it");
 		assert.match(opened.stdout, /Give your assistant/, "and the sentence to give the assistant is printed with the address");
 
-		// The kit is installed by the time the door answers: this file's uv cache was
-		// empty, so a serving door means uv fetched FastMCP and the detector for it.
+		// The kit stands on the proved copy this file runs on: its doors run offline on that copy, so a serving door means FastMCP and the detector are in it.
 		assert.ok(await until(() => answering(door.port)), "the door server the login job started answers on its loopback port");
 
 		// The two addresses the setup text names, read from the running server itself: it
@@ -1297,7 +1299,8 @@ void test("an install whose Profile opens the door writes its login job, publish
 		chmodSync(entry, 0o600);
 
 		// stand-ins that behave as launchd and uv do at the door's edge: launchd starts
-		// the door job it bootstraps, and uv fetches the door's kit through the real uv.
+		// the door job it bootstraps, and real uv installs the door's packages from
+		// the proved copy, offline (UV_OFFLINE=1), when the door starts.
 		program(String(mac.env.FACTORY_LAUNCHCTL), launchctlStandIn);
 		program(join(dirname(mac.home), "bin", "uv"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$UV_LOG"
@@ -1312,8 +1315,9 @@ exit 0
 `);
 		mac.env.FACTORY_DOOR_LOCAL_PORT = String(port);
 		mac.env.FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS = "15";
-		mac.env.UV_CACHE_DIR = join(uvHome, "cache");
-		mac.env.UV_PYTHON_INSTALL_DIR = join(uvHome, "python");
+		mac.env.UV_CACHE_DIR = doorUv.UV_CACHE_DIR;
+		mac.env.UV_PYTHON_INSTALL_DIR = doorUv.UV_PYTHON_INSTALL_DIR;
+		mac.env.UV_OFFLINE = doorUv.UV_OFFLINE;
 		// The Tailscale stand-in of a pretend Mac answers status without naming this
 		// Mac macbook.test.ts.net; the door's address is read from that answer, so
 		// this test reads the funnel line it was actually given.
@@ -1386,8 +1390,9 @@ exit 0
 		writeEntry();
 		mac.env.FACTORY_DOOR_LOCAL_PORT = String(port);
 		mac.env.FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS = "15";
-		mac.env.UV_CACHE_DIR = join(uvHome, "cache");
-		mac.env.UV_PYTHON_INSTALL_DIR = join(uvHome, "python");
+		mac.env.UV_CACHE_DIR = doorUv.UV_CACHE_DIR;
+		mac.env.UV_PYTHON_INSTALL_DIR = doorUv.UV_PYTHON_INSTALL_DIR;
+		mac.env.UV_OFFLINE = doorUv.UV_OFFLINE;
 
 		const hangingTailscale = `#!/bin/sh
 if [ "$1" = status ]; then ${hangsThenBecomes(tailscalePath + "-real")}; fi
