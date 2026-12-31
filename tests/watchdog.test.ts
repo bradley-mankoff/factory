@@ -158,6 +158,24 @@ const standingPanes = (mac: Home, panes: Array<StandingPane>): void => {
 	mac.stand("panes.json", JSON.stringify({ result: { panes } }));
 };
 
+/** An Epic Manager still running on a going Run while the Epic Owner and Project Manager above it have closed with a goodbye, each on a conversation of its own. */
+const runningEmClosedAbove = async (mac: Home, options: Parameters<Home["project"]>[1] = {}) => {
+	const { folder, stands } = epicManager(mac, "idle", options);
+	const ownerSession = join(mac.home, "owner.jsonl");
+	writeFileSync(ownerSession, "{}\n");
+	const ownerStands = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "app-1-work", folder, pane: "p8", state: "idle", session: ownerSession });
+	const projectSession = join(mac.home, "project.jsonl");
+	writeFileSync(projectSession, "{}\n");
+	const projectStands = mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle", session: projectSession });
+	await goodbye(mac, ownerStands);
+	await goodbye(mac, projectStands);
+	mac.runs([{ id: "77777777-aaaa", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 \u00b7 app-1.1", codebase_name: "p/app" }]);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	return { folder, stands, ownerSession, projectSession };
+};
+
 /** Every line of news.jsonl on this Mac, in the order written. */
 const newsOf = (mac: Home): Array<{ kind?: string; project?: string; text?: string }> => {
 	const file = join(mac.factory, "news.jsonl");
@@ -1762,6 +1780,231 @@ void test("a bd that never answers show does not hold the tidying look when a li
 	assert.equal(typed(mac).length, 1, "the Manager was still opened again, on a tab named by its Epic's id");
 	assert.match(watchdogLog(mac), /opened em-app-app-1 again/);
 	assert.match(mac.log("herdr"), /workspace close w1/, "and its old pane's space was closed after it");
+});
+
+void test("with a Run going whose Epic Manager runs while its Epic Owner and Project Manager are closed, one look opens both on their own conversations, without a first message and without taking the focus", async () => {
+	const mac = factoryHome();
+	const { stands, ownerSession, projectSession } = await runningEmClosedAbove(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+
+	const opened = typed(mac);
+	assert.equal(opened.length, 2, "both Managers above the running Epic Manager were opened");
+	assert.ok(opened.some((line) => new RegExp(`^pane run \\S+ FACTORY_EO_EPIC=app-1 FACTORY_PM_BRANCH=app-1-work \\S+/project-manager/start --session ${ownerSession}$`).test(line)), "the Epic Owner was opened on its own conversation and given no first message");
+	assert.ok(opened.some((line) => new RegExp(`^pane run \\S+ \\S+/project-manager/start --session ${projectSession}$`).test(line)), "the Project Manager was opened on its own conversation and given no first message");
+	assert.doesNotMatch(mac.log("herdr"), /^(workspace|tab|pane) focus/m, "no focus was taken");
+	assert.ok(mac.log("herdr").split("\n").filter((line) => line.includes("focus")).every((line) => line.includes("--no-focus")), "every pane made was made without taking the focus");
+	assert.match(watchdogLog(mac), /opened eo-app-app-1 in \d+(\.\d+)? seconds/, "the Epic Owner's opening is one log line with the seconds it took");
+	assert.match(watchdogLog(mac), /opened pm-app in \d+(\.\d+)? seconds/, "the Project Manager's opening is one log line with the seconds it took");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "the running Epic Manager was not asked to close");
+	assert.deepEqual(otherFaults(mac), [], "an opening is no fault and goes in no fault note");
+});
+
+void test("a closed Manager with an open question of its own is opened, and the Project Manager above it too", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
+	const emSession = join(mac.home, "manager.jsonl");
+	writeFileSync(emSession, "{}\n");
+	const emStands = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "app-1-work", folder, pane: "p7", state: "idle", session: emSession });
+	const pmSession = join(mac.home, "project.jsonl");
+	writeFileSync(pmSession, "{}\n");
+	const pmStands = mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle", session: pmSession });
+	await goodbye(mac, emStands);
+	await goodbye(mac, pmStands);
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Which?"], { cwd: folder, env: { FACTORY_PM_AGENT: "em-app-app-1" } });
+	assert.equal(asked.status, 0, asked.stderr);
+
+	assert.equal(mac.run("watchdog").status, 0);
+
+	const opened = typed(mac);
+	assert.equal(opened.length, 2, "the Manager whose question is open and the Project Manager above it were opened");
+	assert.ok(opened.some((line) => new RegExp(`^pane run \\S+ FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=app-1-work \\S+/project-manager/start --session ${emSession}$`).test(line)), "opened on its own conversation, with no first message");
+	assert.ok(opened.some((line) => new RegExp(`^pane run \\S+ \\S+/project-manager/start --session ${pmSession}$`).test(line)), "the Project Manager above it was opened on its own conversation too");
+	assert.match(watchdogLog(mac), /opened em-app-app-1 in \d+(\.\d+)? seconds/);
+	assert.match(watchdogLog(mac), /opened pm-app in \d+(\.\d+)? seconds/);
+});
+
+void test("the look after an opening closes none of the Managers just opened, and the look after that changes nothing", async () => {
+	const mac = factoryHome();
+	const { folder, stands, ownerSession, projectSession } = await runningEmClosedAbove(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 2, "one look opened both Managers above the running Epic Manager");
+
+	// The opened Managers come up on the record, as they do once pi is running in the panes made for them.
+	const ownerBack = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "app-1-work", folder, pane: "split-pane", state: "idle", session: ownerSession });
+	const projectBack = mac.manager("pm-app", { role: "pm", folder, pane: "new-pane", state: "idle", session: projectSession });
+	ageState(mac, 3);
+	const afterOpening = watchdogLog(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 2, "the look after the opening opens nobody again");
+	assert.equal(watchdogLog(mac), afterOpening, "and writes no new line");
+
+	for (const openedStands of [stands, ownerBack, projectBack]) {
+		assert.equal(existsSync(closeRequest(mac, openedStands)), false, "and closes none of the Managers just opened");
+	}
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 2, "the look after that opens nobody");
+	assert.equal(watchdogLog(mac), afterOpening, "and changes nothing");
+
+	for (const openedStands of [stands, ownerBack, projectBack]) {
+		assert.equal(existsSync(closeRequest(mac, openedStands)), false, "and still closes none of them");
+	}
+});
+
+for (const opening of [
+	{ why: "in a paused project a needed Manager is opened", opened: true, options: { state: "paused" }, profile: "", tweak: (_mac: Home, _folder: string) => {} },
+	{ why: "in a project below the priority floor a needed Manager is opened", opened: true, options: { priority: 4 }, profile: "PRIORITY_FLOOR=P1\n", tweak: (_mac: Home, _folder: string) => {} },
+	{ why: "in a retired project no needed Manager is opened, and the log says why once", opened: false, options: {}, profile: "", tweak: (mac: Home, folder: string) => setRootStatus(mac, folder, "closed") },
+	{ why: "when its folder is gone no needed Manager is opened, and the log says why once", opened: false, options: {}, profile: "", tweak: (_mac: Home, folder: string) => renameSync(folder, `${folder}-gone`) },
+] as const) {
+	void test(`the tidying opening holds where it must: ${opening.why}`, async () => {
+		const mac = factoryHome();
+
+		if (opening.profile) {mac.profile(opening.profile);}
+
+		const { folder, stands } = await runningEmClosedAbove(mac, opening.options);
+		opening.tweak(mac, folder);
+
+		assert.equal(mac.run("watchdog").status, 0, opening.why);
+		assert.equal(mac.run("watchdog").status, 0, opening.why);
+
+		if (opening.opened) {
+			assert.equal(typed(mac).length, 2, opening.why);
+			assert.match(watchdogLog(mac), /opened eo-app-app-1 in \d+(\.\d+)? seconds/, opening.why);
+			assert.match(watchdogLog(mac), /opened pm-app in \d+(\.\d+)? seconds/, opening.why);
+		} else {
+			assert.deepEqual(typed(mac), [], opening.why);
+
+			for (const label of ["eo-app-app-1", "pm-app"]) {
+				assert.equal(watchdogLog(mac).split(`did not open ${label}:`).length - 1, 1, `${opening.why}: the reason for ${label} is logged once and not at every look`);
+			}
+		}
+
+		assert.equal(existsSync(closeRequest(mac, stands)), false, opening.why);
+	});
+}
+
+void test("a Manager that died without a goodbye is left to the watchdog's own look when WATCHDOG is on, and is never opened twice", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=on\nTIDYING=on\n");
+	const { folder, stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	mac.runs([{ id: "77777777-aaaa", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 \u00b7 app-1.1", codebase_name: "p/app" }]);
+	await died(stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), [], "the first look at its empty prompt types nothing, in either turn of the look");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "the watchdog's own look brought it back at the second empty look");
+	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run p7 cd ${folder} && FACTORY_EM_EPIC=app-1`), "in its own pane, as the watchdog's look does");
+	assert.doesNotMatch(watchdogLog(mac), /opened em-app-app-1 in \d+(\.\d+)? seconds/, "the tidying did not open it elsewhere");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "and it is never opened twice");
+	assert.deepEqual(otherFaults(mac).map((fault) => fault.kind), ["manager-died"], "the one start is the watchdog's own repair, written down once");
+});
+
+void test("with WATCHDOG on record, a Manager that died without a goodbye is left alone while herdr is starting it again in its old pane, and opened by the tidying once that pane has stood empty at two looks in a row", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\nTIDYING=on\n");
+	const { stands } = epicManager(mac, "idle");
+	// As after a restart of the Mac or of herdr: herdr runs the Manager's launcher again in its
+	// old pane, so the launcher script stands in front of the pane's shell.
+	mac.stand("process-info.json", launcherInFront);
+	mac.runs([{ id: "77777777-aaaa", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 \u00b7 app-1.1", codebase_name: "p/app" }]);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	await died(stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), [], "nothing is typed while its old pane is still being started");
+	assert.doesNotMatch(mac.log("herdr"), /workspace create|pane split|tab create/, "no new space or pane is made for it beside the pane herdr is starting it in");
+	assert.doesNotMatch(watchdogLog(mac), /opened em-app-app-1 in \d+(\.\d+)? seconds/, "the tidying did not open it elsewhere");
+
+	// The pane stands empty at last. The watchdog on record has already written this death down
+	// once as left-alone, so it writes nothing new; the tidying needs the pane seen empty at
+	// two looks in a row before it opens the Manager, as the watchdog's own look judges it.
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), [], "the first empty look types nothing: herdr may still be about to start it there");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "at the second empty look in a row the tidying opens it, the watchdog's look being only on record");
+	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run new-pane FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=app-1-work \\S+/project-manager/start --session \\S+$`), "in a new pane, on its own conversation");
+	assert.match(watchdogLog(mac), /opened em-app-app-1 in \d+(\.\d+)? seconds/);
+	assert.doesNotMatch(mac.log("herdr"), /^(workspace|tab|pane) focus/m, "no focus was taken");
+});
+
+void test("with WATCHDOG off, a Manager that died without a goodbye and is needed is opened by the tidying at once when its pane is gone, and only once", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const { session, stands } = epicManager(mac, "idle");
+	mac.runs([{ id: "77777777-aaaa", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 \u00b7 app-1.1", codebase_name: "p/app" }]);
+	standingPanes(mac, []);
+	await died(stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "its pane is gone, so nothing stands there to race: the tidying opens it at this look");
+	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run new-pane FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=app-1-work \\S+/project-manager/start --session ${session}$`), "on its own conversation, with no first message");
+	assert.match(watchdogLog(mac), /opened em-app-app-1 in \d+(\.\d+)? seconds/);
+	assert.doesNotMatch(mac.log("herdr"), /^(workspace|tab|pane) focus/m, "no focus was taken");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "and not twice");
+});
+
+void test("a start that does not come up is not typed again at the next look, and is tried again once ten minutes have passed", async () => {
+	const mac = factoryHome();
+	const { stands } = await runningEmClosedAbove(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 2, "one look opened both Managers above the running Epic Manager");
+
+	// Neither start comes up on the record -- its launcher exits early, say -- so past the start
+	// note's minute the looks stand two minutes apart with nothing recorded for either Manager.
+	for (const label of ["eo-app-app-1", "pm-app"]) {
+		const note = join(mac.factory, "start-locks", `${label}.starting`);
+		const longAgo = new Date(Date.now() - 125_000);
+		utimesSync(note, longAgo, longAgo);
+	}
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 2, "the next look does not open either again in another new pane");
+	assert.equal(watchdogLog(mac).split("opened eo-app-app-1 in").length - 1, 1, "and does not say so again");
+	assert.equal(watchdogLog(mac).split("opened pm-app in").length - 1, 1);
+
+	// Ten minutes and more after the starts were typed, a look may try each again.
+	const openings = join(mac.factory, "watchdog", "tidying-openings.json");
+	const held = promised<Record<string, number>>(readFileSync(openings, "utf8"));
+
+	for (const label of Object.keys(held)) {
+		held[label] = (held[label] ?? 0) - 601;
+	}
+
+	writeFileSync(openings, `${JSON.stringify(held)}\n`);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 4, "once ten minutes have passed each Manager is tried again");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "the running Epic Manager was never asked to close");
+});
+
+void test("with TIDYING on record each opening is only a would-have line", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=record\n");
+	const { stands } = await runningEmClosedAbove(mac);
+
+	assert.equal(mac.run("watchdog").status, 0);
+
+	assert.deepEqual(typed(mac), [], "on record nothing is typed");
+	assert.match(watchdogLog(mac), /would have: opened eo-app-app-1/, "the Epic Owner's opening is only a would-have line");
+	assert.match(watchdogLog(mac), /would have: opened pm-app/, "and so is the Project Manager's");
+	assert.doesNotMatch(watchdogLog(mac), /opened eo-app-app-1 in \d+(\.\d+)? seconds|opened pm-app in \d+(\.\d+)? seconds/, "no real opening is written down");
+	assert.equal(existsSync(closeRequest(mac, stands)), false);
+	assert.deepEqual(otherFaults(mac), [], "and no fault note");
 });
 
 void test("at the first look a day or more after the last, a clean worktree whose work landed is removed with its row's command, one news line is left for its project, and a look an hour later runs no worktree report", async () => {

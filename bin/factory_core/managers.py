@@ -22,6 +22,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -217,6 +218,53 @@ def died():
         if manager.ended and manager.label in gone and manager.started_at > gone[manager.label].started_at:
             del gone[manager.label]
     return list(gone.values())
+
+
+# How long ago a died Manager's pane may have been seen empty for that sighting to count as
+# the first of the two empty looks that may start it again (see `empty_look_counts` below).
+EMPTY_LOOK_COUNTS_FOR = 5 * 60
+
+
+def same_death(dead_before, manager):
+    """Whether an entry kept between looks is for the same process of this Manager that died --
+    the same death, not a new one after the Manager came back and died again."""
+    return dead_before is not None and dead_before.get("pid") == manager.pid and dead_before.get("started_at") == manager.started_at
+
+
+def mac_started_at():
+    """When this Mac last started, as epoch seconds, or None when sysctl does not answer it --
+    an answer that never arrived is missing, never a moment, so no earlier empty look counts
+    on it and this look stands as a first look."""
+    try:
+        done = run_bounded(["sysctl", "-n", "kern.boottime"], default_timeout=5)
+    except OSError:
+        return None
+    if done is None or done.returncode != 0:
+        return None
+    found = re.search(r"sec\s*=\s*(\d+)", done.stdout or "")
+    return int(found.group(1)) if found else None
+
+
+def empty_look_counts(dead_before, same, boot_time, seen_file_at):
+    """Whether the empty pane the last look saw counts as the first of the two looks that may
+    start a Manager again: the same death, its pane seen empty at most five minutes ago and
+    since this same start of the Mac, so one look after a restart or a long gap never starts
+    it alone. How long ago is taken from the earlier of the two moments the last look left
+    behind -- when it saw the pane empty and when it kept that sighting -- so the look
+    cannot count as fresh on one moment while the other says it is old. A look with no Mac
+    start to match counts nowhere. This is the one judgment of an empty pane seen twice:
+    the watchdog's own look asks it before restarting a Manager in its pane, and the tidying
+    asks it before opening a Manager that died while the watchdog is not on."""
+    if not (same and dead_before is not None and dead_before.get("empty")):
+        return False
+    empty_at = dead_before.get("empty_at")
+    boot = dead_before.get("boot")
+    if not isinstance(empty_at, (int, float)) or isinstance(empty_at, bool):
+        return False
+    if boot_time is None or not isinstance(boot, (int, float)) or isinstance(boot, bool) or boot != boot_time:
+        return False
+    moment = empty_at if seen_file_at is None else min(empty_at, seen_file_at)
+    return 0 <= time.time() - moment <= EMPTY_LOOK_COUNTS_FOR
 
 
 # The labels bin/pm-pane has named, by what it was asked: a name follows from the folder, the Epic

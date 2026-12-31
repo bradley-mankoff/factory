@@ -1,6 +1,6 @@
-"""Tidying: Managers nobody needs close themselves, and their panes go after them.
+"""Tidying: Managers nobody needs close themselves, and Managers who are needed are opened.
 
-    bin/watchdog calls run(acting, log) at every look, after its own look
+    bin/watchdog calls run(acting, log, watchdog_acting) at every look, after its own look
 
 The watchdog's tidying turn (fac-as77.36.2). A Manager the rule below does not name is asked to
 close (`managers.ask_to_close`): the Manager itself acts on the request once it is quiet for
@@ -21,9 +21,12 @@ idle for less than two minutes, when its pane is in the tab on screen, and when 
 which always stays. Above a staying Epic Manager stand its
 Epic Owner and its Project Manager; above a staying Epic Owner stands its Project Manager. A
 read that could not be made keeps everything it would have decided about: Archon unreadable
-asks nobody to close, herdr unreadable does the same, and a project's questions unreadable
-keep every Manager of that project. A project's questions are read only for a project that has
-a Manager about to be asked to close.
+asks nobody to close and opens nobody, herdr unreadable does the same, and a project's
+questions unreadable keep every Manager of that project. A project's questions are read only
+when a Manager of it may be asked to close or opened: a running Manager that the first pass,
+before Runs and questions are read, does not name as needed, or a closed Manager on record,
+since only the read can say whether a going Run or an
+open question names it -- in practice, every project with a closed Manager on record.
 
 A line left in a Manager's Notice file while it closes must not lie unread: at the look that
 would settle its pane, a line that still waits opens the Manager again through
@@ -32,9 +35,31 @@ its pane now is -- gone, holding something else, or behind another program. A Ma
 retired project is not opened: the tidying leaves retired projects out itself. Every other
 way back for a closed Manager already exists (`bin/tell-pm`, `factory answer`, a Run's ending).
 
-On record (`acting` False) nothing is asked and no pane is closed: one `would have:` line in
-the watchdog's log for each Manager it would have asked, pane or opening. Closings and
-openings are no faults and never go into faults.jsonl. The setting is `TIDYING` in
+At each look, every Manager `who_is_needed` names and that is not running is opened the same
+way -- through `managers.bring_back`, asked with `why_it_waits` `woken` as for the person's own
+answer, with no message and no focus taken, so no model is called: the one that started a
+going Run, the one whose question is open, and those above each. This holds in a paused or
+below-the-floor project; a retired project is left out by this module itself, as above. A
+Manager that died without a goodbye is opened here only while the watchdog is not on -- on
+record or off, where its own look types nothing -- and only once it is safe: its pane is gone,
+or its pane has been seen at an empty shell prompt at two looks in a row for the same death.
+That judgment is the watchdog look's own (`managers.empty_look_counts`), asked here with this
+tidying's own sightings kept in `watchdog/tidying-seen.json`; a pane with a launcher in front
+of its shell, as when herdr is starting the Manager there again after a restart of the Mac or
+of herdr, is left alone and starts the count of empty looks anew. While the watchdog is on, a
+died Manager is left to its look alone, which brings it back in its own pane after the same
+two empty looks, so it is never opened twice. A start typed here for a Manager that does not come up on the
+record is not typed again for ten minutes (`watchdog/tidying-openings.json`), so a launcher
+that exits early does not leave a new pane at every look. The GM is never opened here: it
+always stays when it runs, and its start belongs to other work. Why a needed Manager was not opened -- its project retired,
+its folder gone, or its project unreadable -- and why a project's Managers were left alone for
+unreadable questions or no listing are each said once and not at every look, kept between
+looks in `watchdog/tidying-said.json`.
+
+On record (`acting` False) nothing is asked to close, opened or has its pane closed: one `would have:`
+line in the watchdog's log for each Manager it would have asked, pane or opening. A real
+opening is one line with the seconds it took. Closings and openings are no faults and never
+go into faults.jsonl. The setting is `TIDYING` in
 `factory_core/settings.py`, read apart from `WATCHDOG` by the watchdog; with it off this
 module is not called and nothing here is read.
 
@@ -78,6 +103,16 @@ DELIVERED_FOR = 24 * 60 * 60
 # look's stamp.
 DAILY_FOR = 24 * 60 * 60
 DAILY_STAMP = os.path.join(FACTORY_ROOT, "watchdog", "daily-worktrees.json")
+# The reasons this tidying already said once -- a project's Managers left alone, a needed
+# Manager not opened -- kept between looks so the same why is not said at every look.
+SAID_STAMP = os.path.join(FACTORY_ROOT, "watchdog", "tidying-said.json")
+# When this tidying last typed a start for each Manager it opened, kept between looks so a
+# start that did not come up on the record is not typed again for ten minutes.
+OPENED_STAMP = os.path.join(FACTORY_ROOT, "watchdog", "tidying-openings.json")
+OPENED_AGAIN_FOR = 10 * 60
+# This tidying's own sightings of died Managers' panes between looks, in the shape the
+# watchdog keeps in seen.json, judged by the same `managers.empty_look_counts`.
+SEEN_STAMP = os.path.join(FACTORY_ROOT, "watchdog", "tidying-seen.json")
 # The report fetches and asks after every branch, so it gets minutes; one removal gets
 # two, which is longer than any of its commands takes.
 REPORT_TIMEOUT = 300
@@ -234,38 +269,79 @@ def _on_screen_panes(panes):
     }
 
 
-def _open_again(manager, acting, log):
-    """Opens a Manager that closed with a line that still waits, wherever its pane now is.
-    True when its old pane may be settled at this look -- opened elsewhere, or refused here --
-    and False when its close request and pane must stand for a later look: its opening is
-    already under way, herdr refused it for now, or its project's roadmap could not be read.
-    A retired project is left out here, as the shared design says: nothing is opened there."""
+def _open(manager, acting, log, again=False, say_once=None, states=None, blocked=False):
+    """Opens one Manager on its own conversation, with no first message, and says in one log
+    line what became of it. The one opening both callers share -- a Manager that closed with
+    a line still waiting (`again`, wherever its pane now is) and a needed Manager that is not
+    running -- so the rule that nothing opens in a retired project, and every guard around
+    it, stands in one place. Asked with `why_it_waits` `woken`, as for the person's own
+    answer, so a paused or below-the-floor project opens; a retired project is left out here.
+
+    `say_once`, when given, is the caller's writer for a refusal said once and not at every
+    look; without it a refusal is logged plainly. `states`, when given, is the caller's
+    per-project roadmap cache for this look. `blocked` says the caller could not read this
+    Manager's project's questions: after the folder check nothing is opened and nothing is
+    said here, the caller having already said why the project was left alone.
+
+    Hands back "opened" when a start was typed, "refused" when it will not be opened here
+    (its folder is gone, or its project is retired), and "later" when nothing was opened and
+    a later look should try again: on record, its project unreadable or blocked, herdr
+    refused it for now, or its start is already under way."""
     label = manager.label
+    suffix = " again" if again else ""
+    held_line = ", whose pane held a line while it closed" if again else ""
+
+    def refuse(line):
+        """Says why this Manager was not opened, once where the caller keeps said-onces."""
+        if say_once is not None:
+            say_once(f"open:{label}", line)
+        else:
+            log(line)
+
     why = managers.why_it_waits(manager, allow_in_run=True, woken=True)
     if why:
-        log(f"did not open {label} again: {label} {why}")
-        return True
-    state = project_roadmap(main_checkout(manager.folder), limits=mac_wide_limits()).get("state")
+        refuse(f"did not open {label}{suffix}: {label} {why}")
+        return "refused"
+    if blocked:
+        return "later"
+    if states is not None and manager.project in states:
+        state = states[manager.project]
+    else:
+        state = project_roadmap(main_checkout(manager.folder), limits=mac_wide_limits()).get("state")
+        if states is not None:
+            states[manager.project] = state
     if state == "unreadable":
-        log(f"could not read {manager.project}'s project, so {label} was not opened again")
-        return False
+        refuse(f"could not read {manager.project}'s project, so {label} was not opened{suffix}")
+        return "later"
     if state == "retired":
-        log(f"did not open {label} again: its project is retired")
-        return True
+        refuse(f"did not open {label}{suffix}: its project is retired")
+        return "refused"
     if not acting:
-        log(f"would have: opened {label} again, whose pane held a line while it closed")
-        return False
+        log(f"would have: opened {label}{suffix}{held_line}")
+        return "later"
+    began = time.monotonic()
     try:
         started = managers.bring_back(manager, asked_as="watchdog", wait=False, allow_in_run=True)
     except managers.ManagerNotStarted as failure:
-        log(f"could not open {label} again: {failure}")
-        return False
+        log(f"could not open {label}{suffix}: {failure}")
+        return "later"
     if not started.startswith("started "):
         # Already running again, or its start is noted under way: the record then standing
         # settles this pane at a later look, so nothing is said or dropped here.
-        return False
-    log(f"opened {label} again, whose pane held a line while it closed")
-    return True
+        return "later"
+    seconds = f"{time.monotonic() - began:.3f} seconds"
+    tail = f"{held_line}, in {seconds}" if again else f" in {seconds}"
+    log(f"opened {label}{suffix}{tail}")
+    return "opened"
+
+
+def _open_again(manager, acting, log):
+    """Opens a Manager that closed with a line that still waits, wherever its pane now is.
+    True when its old pane may be settled at this look -- opened elsewhere, or refused here --
+    and False when its close request and pane must stand for a later look, which is `_open`'s
+    "later": its opening is already under way, herdr refused it for now, or its project's
+    roadmap could not be read."""
+    return _open(manager, acting, log, again=True) != "later"
 
 
 def _close_panes(everyone, panes, acting, log):
@@ -502,37 +578,197 @@ def _daily_worktrees(acting, log):
             log(f"could not judge {project_name(repo)}'s worktrees: {failure}")
 
 
-def _tidy_managers(acting, log):
-    """Asks each Manager nobody needs to close itself, then closes the panes of those that
-    already have. `log` is the watchdog's one log line writer, so every line lands in the
-    watchdog's log beside its own."""
+def _read_said():
+    """The reasons this tidying already said once, as {key: line}, kept between looks in
+    `watchdog/tidying-said.json`. A file that cannot be read counts as nothing said yet, so
+    the why is said again once rather than never."""
+    try:
+        with open(SAID_STAMP, encoding="utf8") as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(held, dict):
+        return {}
+    return {str(key): value for key, value in held.items() if isinstance(value, str)}
+
+
+def _write_said(held):
+    """Notes the reasons said once at this look, for the next look to read."""
+    os.makedirs(os.path.dirname(SAID_STAMP), exist_ok=True)
+    with open(SAID_STAMP, "w", encoding="utf8") as handle:
+        handle.write(json.dumps(held, sort_keys=True) + "\n")
+
+
+def _read_openings():
+    """When this tidying last typed a start for each Manager it opened, as {label: epoch},
+    kept between looks in `watchdog/tidying-openings.json`. A file that cannot be read
+    counts as nothing opened yet, so a start may be typed again rather than never."""
+    try:
+        with open(OPENED_STAMP, encoding="utf8") as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(held, dict):
+        return {}
+    return {
+        str(key): value
+        for key, value in held.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    }
+
+
+def _write_openings(held):
+    """Notes when each opened Manager's start was typed, for the next look to read."""
+    os.makedirs(os.path.dirname(OPENED_STAMP), exist_ok=True)
+    with open(OPENED_STAMP, "w", encoding="utf8") as handle:
+        handle.write(json.dumps(held, sort_keys=True) + "\n")
+
+
+def _read_sightings():
+    """This tidying's sightings of died Managers' panes, as {label: entry} in the shape
+    `managers.empty_look_counts` judges, kept between looks in `watchdog/tidying-seen.json`.
+    A file that cannot be read counts as nothing seen, so the count of empty looks starts
+    anew rather than standing at two on no evidence."""
+    try:
+        with open(SEEN_STAMP, encoding="utf8") as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(held, dict):
+        return {}
+    return {
+        str(key): value
+        for key, value in held.items()
+        if isinstance(value, dict) and isinstance(value.get("pid"), int) and not isinstance(value.get("pid"), bool) and isinstance(value.get("started_at"), str)
+    }
+
+
+def _write_sightings(held):
+    """Notes this look's sightings of died Managers' panes, for the next look to read."""
+    os.makedirs(os.path.dirname(SEEN_STAMP), exist_ok=True)
+    with open(SEEN_STAMP, "w", encoding="utf8") as handle:
+        handle.write(json.dumps(held, sort_keys=True) + "\n")
+
+
+def _died_pane_safe(manager, pane_ids, boot, sightings, seen_at):
+    """Whether a Manager that died may be opened here while the watchdog is not on: its pane
+    is gone, so nothing stands there for herdr to start it in, or its pane has now been seen
+    at an empty shell prompt at two looks in a row for this same death -- judged by
+    `managers.empty_look_counts`, the one judgment the watchdog's own look asks before it
+    restarts a Manager in its pane. A pane still standing is asked with
+    `managers.at_a_shell_prompt`: a launcher or editor in front of its shell, as while herdr
+    is starting the Manager there again after a restart, counts as not empty and starts the
+    count anew. This look's sighting is left in `sightings` either way."""
+    if not manager.pane or manager.pane not in pane_ids:
+        sightings.pop(manager.label, None)
+        return True
+    if not managers.at_a_shell_prompt(manager.pane):
+        sightings[manager.label] = {"pid": manager.pid, "started_at": manager.started_at, "empty": False, "empty_at": None, "boot": None}
+        return False
+    before = sightings.get(manager.label)
+    safe = managers.empty_look_counts(before, managers.same_death(before, manager), boot, seen_at)
+    sightings[manager.label] = {"pid": manager.pid, "started_at": manager.started_at, "empty": True, "empty_at": time.time(), "boot": boot}
+    return safe
+
+
+def _open_needed(everyone, needed, unreadable, unlisted, acting, watchdog_acting, log, say_once, panes):
+    """Opens each Manager `who_is_needed` names that is not running, through `_open`: one
+    that closed with a goodbye, and -- only while the watchdog is not on -- one that died
+    without a goodbye once `_died_pane_safe` says its pane is safe to leave (see the top of
+    this module). The GM is never opened here. A start typed for a Manager that does not come
+    up on the record is not typed again for ten minutes -- looks are two minutes apart and a
+    typed start is only noted for one, so without this wait each look would leave another
+    pane for it -- but after ten minutes a look may try again. Refusals are said through
+    `say_once`, once."""
+    by_label = _newest_by_label(everyone)
+    running_labels = {manager.label for manager in everyone if manager.running}
+    candidates = sorted(needed - running_labels)
+    holders = [(label, by_label.get(label)) for label in candidates]
+    openings = _read_openings()
+    loaded_openings = dict(openings)
+    sightings = _read_sightings()
+    loaded_sightings = dict(sightings)
+    sighted = set()
+    pane_ids = {str(pane.get("pane_id")) for pane in panes if isinstance(pane, dict) and pane.get("pane_id")}
+    # The Mac's start is read once, only when a died Manager's pane must be judged empty.
+    boot = managers.mac_started_at() if not watchdog_acting and any(manager is not None and manager.role != "gm" and not manager.ended for _label, manager in holders) else None
+    try:
+        seen_at = os.stat(SEEN_STAMP).st_mtime
+    except OSError:
+        seen_at = None
+    states = {}
+    now = time.time()
+    for label, manager in holders:
+        if manager is None or manager.role == "gm":
+            continue
+        if not manager.ended:
+            if watchdog_acting:
+                continue
+            sighted.add(label)
+            if not _died_pane_safe(manager, pane_ids, boot, sightings, seen_at):
+                continue
+        if acting and label in openings and 0 <= now - openings[label] < OPENED_AGAIN_FOR:
+            continue
+        blocked = manager.project in unreadable or manager.project in unlisted
+        if _open(manager, acting, log, say_once=say_once, states=states, blocked=blocked) == "opened":
+            openings[label] = time.time()
+    kept_openings = {label: openings[label] for label in candidates if label in openings}
+    if kept_openings != loaded_openings:
+        try:
+            _write_openings(kept_openings)
+        except OSError as failure:
+            log(f"could not note when Managers were opened: {failure}")
+    kept_sightings = {label: sightings[label] for label in sorted(sighted) if label in sightings}
+    if kept_sightings != loaded_sightings:
+        try:
+            _write_sightings(kept_sightings)
+        except OSError as failure:
+            log(f"could not note the panes seen empty: {failure}")
+
+
+def _tidy_managers(acting, log, watchdog_acting=True):
+    """Asks each Manager nobody needs to close itself, closes the panes of those that already
+    have, then opens each needed Manager that is not running. `log` is the watchdog's one log
+    line writer, so every line lands in the watchdog's log beside its own. `watchdog_acting`
+    says the watchdog's own look is on, so a Manager that died is left to it."""
     everyone = managers.every()
+    by_label = _newest_by_label(everyone)
     preliminary = who_is_needed(everyone, [], {}, set())
     candidates = [manager for manager in everyone if manager.running and manager.label not in preliminary]
     awaiting = [manager for manager in everyone if manager.ended and manager.pane and managers.close_asked(manager)]
-    if not candidates and not awaiting:
+    # Each closed Manager's newest record: one that a going Run started or whose question is
+    # open may be about to be opened, which only the Runs and questions reads below can say,
+    # so its project is among those read. A Manager that died is among them only while the
+    # watchdog is not acting, for then the tidying opens it once its pane is safe (see the
+    # top of this module); while the watchdog is on, its own look opens it in its pane.
+    closed = [
+        manager
+        for manager in by_label.values()
+        if not manager.running and manager.role != "gm" and (manager.ended or not watchdog_acting)
+    ]
+    if not candidates and not awaiting and not closed:
         return
 
     # One listing gets a minute, as the listing bin/run-slots rides on does, so a hung Archon
     # cannot hold the watchdog's next looks: an answer that never arrived is None, never no Runs.
     going = runs_module.going(timeout=60)
     if going is None:
-        log("Archon could not be read, so no Manager was asked to close")
+        log("Archon could not be read, so no Manager was asked to close and none was opened")
         return
     panes = managers.herdr_list("panes", "pane", "list")
     if panes is None:
-        log("herdr could not be read, so no Manager was asked to close")
+        log("herdr could not be read, so no Manager was asked to close and none was opened")
         return
     focused = _on_screen_panes(panes)
 
-    # A project's questions are read only when a Manager of it may be asked to close, and a
-    # read that failed keeps every Manager of that project. A project on no list, and one
-    # whose listed folder is gone, are reads that never arrived -- never no questions -- so
-    # both keep their Managers too, each under the reason that is true of it. Every read runs
-    # under the Mac-wide Ask limits, fresh for each project.
+    # A project's questions are read only when a Manager of it may be asked to close or
+    # opened, and a read that failed keeps every Manager of that project as it is. A project
+    # on no list, and one whose listed folder is gone, are reads that never arrived -- never
+    # no questions -- so both keep their Managers too, each under the reason that is true of
+    # it. Every read runs under the Mac-wide Ask limits, fresh for each project.
     repositories = {project_name(repo): repo for repo in listed_repos()}
     asks_by_project, unreadable, unlisted = {}, set(), set()
-    for project in sorted({manager.project for manager in candidates}):
+    for project in sorted({manager.project for manager in candidates} | {manager.project for manager in closed}):
         repo = repositories.get(project)
         if not project or repo is None:
             unlisted.add(project)
@@ -545,10 +781,23 @@ def _tidy_managers(acting, log):
             unreadable.add(project)
         else:
             asks_by_project[project] = asks
+    said = _read_said()
+    loaded_said = dict(said)
+    active_said = set()
+
+    def say_once(key, line):
+        """Says one why at this look only if the looks before it have not said it still: a
+        project left alone, or a Manager not opened, keeps its reason until the look that
+        no longer meets it, when the key below drops away and the why may be said anew."""
+        active_said.add(key)
+        if said.get(key) != line:
+            log(line)
+            said[key] = line
+
     for project in sorted(unreadable):
-        log(f"could not read {project}'s questions, so its Managers were left alone")
+        say_once(f"questions:{project}", f"could not read {project}'s questions, so its Managers were left alone")
     for project in sorted(unlisted):
-        log(f"{project or 'a project'} is not on this Mac's project list, so its Managers were left alone")
+        say_once(f"unlisted:{project}", f"{project or 'a project'} is not on this Mac's project list, so its Managers were left alone")
 
     # A line that still waits keeps its Manager, and the Managers above it: asking it to close
     # would have a later look open it again for that line. Only a Manager about to be asked
@@ -565,14 +814,23 @@ def _tidy_managers(acting, log):
             log(f"would have: asked {manager.label} to close")
 
     _close_panes(everyone, panes, acting, log)
+    _open_needed(everyone, needed, unreadable, unlisted, acting, watchdog_acting, log, say_once, panes)
+
+    kept_said = {key: said[key] for key in sorted(active_said) if key in said}
+    if kept_said != loaded_said:
+        try:
+            _write_said(kept_said)
+        except OSError as failure:
+            log(f"could not note what the tidying already said: {failure}")
 
 
-def run(acting, log):
+def run(acting, log, watchdog_acting=True):
     """One tidying look: the Managers part, then the daily worktrees part. A failure in
     either is one line in the watchdog's log and stops neither the other part nor the
-    watchdog's own look, which has already run."""
+    watchdog's own look, which has already run. `watchdog_acting` says the watchdog's own
+    look is on, so a Manager that died is left to it rather than opened here."""
     try:
-        _tidy_managers(acting, log)
+        _tidy_managers(acting, log, watchdog_acting)
     except Exception as failure:
         log(f"tidying failed: {failure}")
     try:

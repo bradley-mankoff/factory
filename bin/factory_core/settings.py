@@ -293,7 +293,7 @@ SETTINGS = [
     ),
     _entry(
         "TIDYING", "Whether the watchdog tidies idle Managers",
-        "Whether the watchdog asks Managers nobody needs to close themselves and closes their panes after them, and once a day removes finished worktrees. on acts, record writes what it would have done to its log and does nothing, and off looks at nothing. It is read apart from WATCHDOG: either works whatever the other says.",
+        "Whether the watchdog asks Managers nobody needs to close themselves and closes their panes after them, opens Managers who are needed and not running, and once a day removes finished worktrees. on acts, record writes what it would have done to its log and does nothing, and off looks at nothing. It is read apart from WATCHDOG: either works whatever the other says.",
         "choice", "on", "Runs and checks", "at once",
         choices=["on", "record", "off"],
     ),
