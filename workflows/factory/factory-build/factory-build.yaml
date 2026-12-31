@@ -254,7 +254,8 @@ nodes:
 
   # Tells the Manager the gate is open, or that no demo was left, in which case no gate
   # opens. Which demo the Run left and where it is reached are bin/demos-link's to answer,
-  # so this step looks for no file name of its own.
+  # so this step looks for no file name of its own. A piece in an Epic being built is told
+  # to nobody here: the taste gate itself asks the Human, and its question stands as the Ask.
   # A gate-question note left by a failed gate-question step takes nothing to the Human.
   - id: ask-human
     depends_on: [land-hold, demo, gate-question]
@@ -269,6 +270,9 @@ nodes:
       if [ -z "$demo" ]; then
         printf '%s\n' "the demo node failed to leave a demo" >"$ARTIFACTS_DIR/demo-failed"
         exit 1
+      fi
+      if [ "$("$HOME/.local/share/factory/bin/factory" epic "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" building 2>/dev/null || true)" = yes ]; then
+        exit 0
       fi
       # --allow-in-run: ask-human is a fixed step and not an agent, so it may open the closed Manager it tells, from inside this Run.
       "$HOME/.local/share/factory/bin/tell-pm" --known --allow-in-run "${ARGUMENTS%% · *}" "Run $WORKFLOW_ID (factory-build) for Bead $("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS") waits for the Human's taste-and-fit check of $held. $question Open the demo at $demo and judge from it, without opening a link to the change. Then answer with factory answer $WORKFLOW_ID approve, or factory answer $WORKFLOW_ID reject '<the Human's words>'."

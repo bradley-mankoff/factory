@@ -248,6 +248,27 @@ void test("a Profile that names no DEMOS_URL leaves the Notice naming the slides
 	}
 });
 
+void test("a gate of a piece in an Epic being built sends its Manager no line, and the Human's question stands as the gate's Ask", () => {
+	// The Run asks the Human itself at the taste gate, so while the Epic is being built the
+	// demo's waiting is not also told to the Manager that started the Run: no Notice is left,
+	// and the gate's message is still the Bead's Where, Now and Judge sentences.
+	const mac = makeMac("# This Mac names no DEMOS_URL.\n");
+	writeFileSync(join(mac.demos, "run-123.html"), "<html>the slideshow</html>");
+	writeFileSync(join(mac.dir, ".beads", "stand-in.json"), JSON.stringify([
+		{ id: "fac-9", title: "An Epic", issue_type: "epic", labels: ["building"] },
+		{ id: "fac-1", ...footerBead, parent: "fac-9" },
+	]));
+
+	try {
+		const run = runGate(mac);
+		assert.equal(run.status, 0, run.stderr);
+		assert.equal(run.sentNotice(), false, "no line was left for the Manager while the demo waits");
+		assert.equal(run.gateMessage(), footerSentences, "the gate's Ask still carries the question");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a gate whose demo left neither slideshow nor video ends the Run with a demo-failed note naming the demo, instead of asking the Human", () => {
 	const run = makeRunWithNoDemo("# This Mac names no DEMOS_URL.\n");
 

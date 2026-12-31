@@ -52,10 +52,32 @@
 # names for its Epic (the Owner where he qualifies, otherwise the Project Manager), which is also
 # the Manager its decision Ask is recorded for, so the hand and the telling meet in one pane.
 #
-# This node runs again on each pass of a resumed Run, and each pass sends one Notice. On a resumed
+# This node runs again on each pass of a resumed Run, and each pass sends one Notice, unless
+# its Epic is being built and the ending needs no judgment, as below. On a resumed
 # pass a note older than the resume is an earlier pass's, and is left out; what describes the whole
 # Run (spec-notes, epic-*) is read whatever its age. A cancelled Run runs no further node, and so
 # sends none.
+#
+# An Epic being built (`factory build`, the `building` label on its Epic) changes what this node
+# sends, and `factory build <epic> --next` -- called here, holding no rule of its own -- starts what
+# comes after: a build that landed and closed its piece sends no Notice at all; a build still
+# waiting at its demo gate sends none either, but this node does not run then -- ask-human stays
+# silent for a building Epic and the gate's Ask stands, so a `held` note reaching this node with
+# neither a landing nor a rejection is a failure, not a hold: the landing was refused (told, with
+# bin/land's reason; the hold it followed is left behind in the notes and means nothing now) or
+# the land node died after the yes (resumed once, below). A refusal, a refused landing, a landing that left its piece's steps to do, a changed
+# git setting and the Human's no to a demo send today's Notice and then go on with the next piece;
+# a failure that is neither a refusal nor a refused landing -- a failed node, a demo that never
+# opened its gate -- is resumed once, silently, and only once this Run has ended: Archon refuses
+# a resume of a Run still running, and this node runs inside it, so a detached
+# factory_core.resuming program asks for the resume when Archon no longer calls the Run running,
+# and, where Archon refuses it, never answers it or the wait runs out, sends today's Notice
+# instead -- saying so where the answer is missing -- and goes on with the next piece from the
+# project's main checkout, which it is handed because this Run's own worktree may be gone by
+# then. The resume is marked in the Run's own `building-resume` note so its second
+# failure is told and not resumed; a changed git setting is told instead of either, then and
+# there. An Epic that is not
+# being built keeps every line above, and a final review or a resolver never takes this path.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -164,6 +186,20 @@ closed() {
 	esac
 }
 
+# bead_closed <bead>: whether bd shows the Bead closed, for a landed Run whose close-bead node left
+# no bead-state note saying so.
+bead_closed() {
+	bd show "$1" --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+	shown = json.load(sys.stdin)
+	row = shown[0] if isinstance(shown, list) and shown else shown
+	sys.exit(0 if isinstance(row, dict) and row.get("status") == "closed" else 1)
+except Exception:
+	sys.exit(1)
+'
+}
+
 # attempts_on_bead <bead>: how many refusals the Bead holds, or nothing when it holds none;
 # fails when its comments cannot be read. A refusal's comment opens with the words the build
 # Workflow gives it, so a comment that only mentions one counts nothing, and no second record
@@ -177,6 +213,7 @@ print(sum(comment.get("text", "").startswith(openings) for comment in json.load(
 }
 
 landing=$(note landing)
+config_changed=$(note git-config-changed.txt)
 held=$(note held)
 rejected=$(note rejected)
 withheld=$(note withheld)
@@ -206,6 +243,20 @@ if [ "$workflow" = factory-research ]; then
 	notice="Research Run $run $how"
 else
 	bead=$("$here/bead" --id "$message")
+	# Whether this Run's Bead sits in an Epic being built, read through `factory epic` as
+	# factory_core/epics.py reads the label: an Epic or a Bead bd cannot read, and every other
+	# Epic, keep today's Notice below. The final review and a resolver are never handed to
+	# `factory build --next` from here: the review's own start already took the mark off, and a
+	# resolver serves a landing, not a piece.
+	building_epic=
+	epic_id=
+	building_action=
+	if [ "$workflow" != factory-epic-review ] && [ "$workflow" != factory-resolver ]; then
+		epic_id=$("$here/factory" epic "$bead" id 2>/dev/null) || epic_id=
+		if [ -n "$epic_id" ] && [ "$("$here/factory" epic "$bead" building 2>/dev/null || true)" = yes ]; then
+			building_epic=1
+		fi
+	fi
 	# What an epic review judged, from the artifacts its epic-target node saved beside
 	# the notes: the base branch and its commit, the Epic head and the joined tree. A
 	# review-only or withheld epic review's Notice names them, so the starter Manager
@@ -229,6 +280,7 @@ else
 		# The task node's checks leave this marker instead of running the check when
 		# the Run made no commits, so its branch carries nothing unlanded either.
 		nothing_unlanded=1
+		building_action=tell_next
 		how="finished without changing files; its answer is the task node's output in archon workflow get $run"
 	elif [ -e "$artifacts/rejected" ] && fresh rejected; then
 		# The gate's answer is the Run's ending, not the hold it decided on: a reject skips
@@ -236,8 +288,10 @@ else
 		# and would report a landing that never happened. A Human may reject without words.
 		how="was rejected at the gate and did not land"
 		rejected_ending=1
+		building_action=tell_next
 		[ -z "$rejected" ] || how="$how: $rejected"
 	elif [ -n "$withheld" ]; then
+		building_action=tell_next
 		# A withheld review ends the Run before the landing, and its node comments the
 		# findings on the Bead before it writes this note. A review stop is not a broken
 		# Run, so the Notice names the review and where its findings are rather than
@@ -283,6 +337,9 @@ else
 			how="$how; the spec review left $spec_notes notes on Bead $bead"
 		fi
 	elif [ -n "$no_gate" ]; then
+		# The demo or its gate's question failed before any gate opened: a failure, not a
+		# refusal, so a building Epic's Run is resumed once below rather than told.
+		building_action=resume
 		# The Run ended before its gate, so `landing` and `held` are the notes bin/land wrote
 		# ahead of it and would report a landing no gate decided (fac-fse, fac-as77.170.2).
 		how="ended because $no_gate, so the Human gate did not open; "
@@ -321,9 +378,36 @@ else
 		if [ -z "$landed" ] && [ -n "$resumed_pass" ]; then
 			how="$how; $failed_node_sentence"
 		fi
+		# What a building Epic hears of this ending: a landing that closed its piece is
+		# silent, one that left steps (or changed a git setting) is told, and a landing
+		# that did not happen is told where bin/land refused it -- its `held` note from
+		# before the gate is no hold any longer -- or, where the land node died after
+		# the yes with the gate undecided in the notes, resumed once below.
+		if [ -n "$landed" ]; then
+			if [ -z "$config_changed" ]; then
+				case $bead_state in
+				"left the Bead open"*) building_action=tell_next ;;
+				'')
+					if bead_closed "$bead"; then building_action=silent_next; else building_action=tell_next; fi
+					;;
+				*) building_action=silent_next ;;
+				esac
+			else
+				building_action=tell_next
+			fi
+		elif [ -n "$held" ]; then
+			case $landing in
+			"refused to land"*) building_action=tell_next ;;
+			*) building_action=resume ;;
+			esac
+		else
+			building_action=tell_next
+		fi
 	elif [ -n "$held" ]; then
+		building_action=resume
 		how="held $held and did not land it; $failed_node_sentence"
 	else
+		building_action=resume
 		how="ended without a landing; $failed_node_sentence"
 	fi
 	notice=$(closed "Run $run ($workflow) for Bead $bead $how")
@@ -409,6 +493,52 @@ fi
 # failure the reviews judged.
 [ -z "$failures" ] || printf 'failed checks:\n%s\n' "$failures"
 
+# A building Epic hears only what needs its judgment (see the header): a silent ending hands
+# Archon the next thing and leaves no Notice; a failure without a refusal resumes this Run
+# once, marked in its own artifacts so the resumed pass's same failure is told, not resumed
+# again; a told ending sends today's Notice below and then goes on with the next thing.
+# `factory build --next` decides what comes next and is itself silent for its own call, and a
+# nonzero end from it (a waiting resume Archon cannot name, say) says nothing here about this
+# Epic's own start, so it is never read as a failure of this ending.
+tell_and_next=
+if [ -n "${building_epic:-}" ]; then
+	case ${building_action:-tell_next} in
+	resume)
+		# Once only: a second failure is told, and a changed git setting is told on this pass
+		# rather than carried silently into a resumed one, whose notes would then be stale.
+		if [ -e "$artifacts/building-resume" ] || [ -n "$config_changed" ]; then
+			tell_and_next=1
+		else
+			printf '%s\n' "$run" >"$artifacts/building-resume"
+			archon_bin=$(command -v archon || true)
+			main_dir=$("$here/epic-owner-pane" --main-checkout) || main_dir=$PWD
+			# factory_core.resuming asks Archon itself, through run_bounded, once this Run has
+			# ended, and tells today's Notice and goes on with the next piece where Archon
+			# refuses that resume, never answers it or the wait runs out. It is handed the
+			# project's main checkout, from where it asks for the next piece, because this
+			# Run's own worktree -- its working folder -- may be gone by then. Started
+			# detached in a session of its own, as bin/run-slots starts Archon, so this
+			# node's ending does not end it.
+			if [ -n "$archon_bin" ] && PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
+import subprocess, sys
+subprocess.Popen([sys.executable, "-m", "factory_core.resuming", *sys.argv[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+' "$run" "$archon_bin" "$pane" "$epic_id" "$notice" "$main_dir"; then
+				exit 0
+			fi
+			rm -f "$artifacts/building-resume"
+			tell_and_next=1
+		fi
+		;;
+	silent_next)
+		"$here/factory" build "$epic_id" --next --ignore-run "$run" || true
+		exit 0
+		;;
+	*)
+		tell_and_next=1
+		;;
+	esac
+fi
+
 printf '%s\n' "$notice"
 # Where the Notice goes, as the header says: tell-pm opens a stopped Owner it is allowed to open,
 # and finish's --allow-in-run below allows it.
@@ -438,3 +568,6 @@ fi
 # --allow-in-run: finish is a fixed program and not an agent, so it may open the closed Manager
 # its Notice goes to from inside a Run, where an agent may open nothing (fac-as77.179.5).
 "$here/tell-pm" --known --allow-in-run "$notice_pane" "$notice"
+if [ -n "$tell_and_next" ]; then
+	"$here/factory" build "$epic_id" --next --ignore-run "$run" || true
+fi

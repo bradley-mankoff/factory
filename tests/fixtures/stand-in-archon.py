@@ -162,6 +162,8 @@ elif args[:2] in (["workflow", "run"], ["workflow", "resume"]):
         hang()
     if args[1] == "resume":
         run = next((each for each in runs if each["id"] == args[2]), None) or {"id": args[2]}
+        if run.get("status") == "running" and run.get("owner") != "unreachable":
+            sys.exit(f"Run {args[2]} is still running: its owner answers on this host. Resuming it would start a second executor, so run {args[2]} was not changed. Resume it once that process is gone")
         if hanging != "silent":
             print(f"Started 'resume' for run {args[2]} in the background.", flush=True)
     else:
